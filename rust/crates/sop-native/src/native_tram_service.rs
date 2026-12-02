@@ -11,8 +11,19 @@ use sop_core::{
 };
 use sop_world::{models::tram_service::PreparedTrams, tram_service::PreparedService};
 use std::{mem::size_of, sync::Arc};
+/// Fixed native runtime envelope for the authenticated 442-actor/2,552-halt bank.
+/// Additional candidate storage is charged while it coexists with the live owner.
+pub const RUNTIME_STAGING_BYTES: usize = 16 * 1024 * 1024;
 const ALONG: [f64; 7] = [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85];
 pub use crate::native_motion::trams::{TramBody as Body, TramKey as Key};
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Landing {
+    pub tram: TramId,
+    pub route: usize,
+    pub halt: usize,
+    pub exit: [f64; 2],
+    pub point: [f64; 2],
+}
 pub struct Seat {
     pub part: Part,
     pub velocity: [f64; 2],
@@ -38,6 +49,10 @@ pub struct State {
     boardings: u64,
     alightings: u64,
     fault: Option<String>,
+    pub last_landing: Option<Landing>,
+    constructor_draws: usize,
+    constructor_population: usize,
+    constructor_clock: f64,
     _memory: GraphMemory,
 }
 impl State {
@@ -52,16 +67,6 @@ impl State {
         random: &mut impl FnMut() -> f64,
     ) -> Result<Self> {
         ensure!(serial > 0, "tram source lifetime serial");
-        let sha: String = prepared
-            .source_sha256
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        ensure!(
-            models.metadata.label_source["lines_sha256"].as_str() == Some(sha.as_str())
-                && models.metadata.label_source["line"]["ref"] == prepared.line.reference,
-            "tram actual line/headsign model binding"
-        );
         // Every fallible retained allocation precedes the first Source constructor draw.
         let memory = budget.reserve_memory(
             size_of::<Self>()
@@ -71,12 +76,30 @@ impl State {
                         + size_of::<audio::TramActor>())
                 + 2 * size_of::<usize>(),
         )?;
-        let pictures = Pictures::new(&models, budget)?;
+        let pictures = Pictures::new(&models, &prepared.lines, budget)?;
         let bodies = Vec::with_capacity(MAX_TRAMS);
         let obstacles = Vec::with_capacity(MAX_TRAMS * 21);
         let audio_rows = Vec::with_capacity(MAX_TRAMS);
-        let board = sop_core::trams::board::Board::new(prepared.line.clone(), budget)?;
-        let service = Service::new(prepared.line.clone(), budget, clock, random)?;
+        let board = sop_core::trams::board::Board::new_all(prepared.lines.clone(), budget)?;
+        ensure!(
+            size_of::<Self>()
+                + bodies.capacity() * size_of::<Body>()
+                + obstacles.capacity() * size_of::<sop_core::traffic::Obstacle>()
+                + audio_rows.capacity() * size_of::<audio::TramActor>()
+                + pictures.retained_bytes()
+                - size_of::<Pictures>()
+                + board.retained_bytes()
+                - size_of::<sop_core::trams::board::Board>()
+                + Service::reservation_bytes(&prepared.lines)?
+                <= RUNTIME_STAGING_BYTES,
+            "tram runtime constructor peak exceeds reserved capacity"
+        );
+        let mut constructor_draws = 0;
+        let service = Service::new_all(prepared.lines.clone(), budget, clock, &mut || {
+            constructor_draws += 1;
+            random()
+        })?;
+        let constructor_population = service.actors().len();
         Ok(Self {
             epoch,
             scope: Arc::new(()),
@@ -98,6 +121,10 @@ impl State {
             boardings: 0,
             alightings: 0,
             fault: None,
+            last_landing: None,
+            constructor_population,
+            constructor_draws,
+            constructor_clock: clock.t,
             _memory: memory,
         })
     }
@@ -372,12 +399,11 @@ impl State {
                 dwell: v.dwell,
                 halt: u32::try_from(v.halt)?,
                 front: self.service.front(v),
-                halt_ahead: self
-                    .service
-                    .line
-                    .halts
-                    .get(v.halt)
-                    .map(|h| self.service.line.ahead(self.service.front(v), h.station)),
+                halt_ahead: self.service.line_for(v).halts.get(v.halt).map(|h| {
+                    self.service
+                        .line_for(v)
+                        .ahead(self.service.front(v), h.station)
+                }),
                 ring: None,
                 spotted: v.spotted,
                 for_player: v.for_player,
@@ -387,6 +413,6 @@ impl State {
         Ok(&self.audio_rows)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_praha_line_14_ref_15","epoch":self.epoch,"scope":self.serial,"line":self.prepared.line.reference,"actors":self.service.actors(),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"wait_scale":self.wait_scale,"board":self.board.selected().map(|(i,h)|serde_json::json!({"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["other_36_lines","tram_driving_F","ambient_stop_queues","rapier_tram_proxies"]})
+        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":self.service.actors(),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"wait_scale":self.wait_scale,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["tram_driving_F","ambient_stop_queues","rapier_tram_proxies"]})
     }
 }

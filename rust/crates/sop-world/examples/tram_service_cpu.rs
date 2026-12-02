@@ -15,11 +15,16 @@ fn main() -> anyhow::Result<()> {
     let bytes = std::fs::read(data.join("lines.json"))?;
     let doc = sop_world::timetables::parse_trams(&bytes, Default::default())?;
     let budget = sop_core::network::GraphBudget::new(Default::default());
-    let service =
-        sop_world::tram_service::PreparedService::prepare(index, &doc, &bytes, &budget, &|| false)?;
+    let service = sop_world::tram_service::PreparedService::prepare_all(
+        index,
+        &doc,
+        &bytes,
+        &budget,
+        &|| false,
+    )?;
     println!(
         "{}",
-        serde_json::json!({"models":models.readiness(),"line":service.line.reference,"halts":service.line.halts.len(),"length":service.line.length,"graph_bytes":budget.usage().bytes,"render_ready":false})
+        serde_json::json!({"models":models.readiness(),"routes":service.lines.len(),"population_capacity":service.population_capacity,"halts":service.lines.iter().map(|l|l.halts.len()).sum::<usize>(),"graph_bytes":budget.usage().bytes,"render_ready":false})
     );
     Ok(())
 }

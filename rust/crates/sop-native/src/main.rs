@@ -411,6 +411,7 @@ struct MenuCandidate {
     cycles: Option<native_cycle_view::CycleView>,
     startup_contacts: Option<(native_crowd::NativeCrowd,native_motion_bridge::cycles::NativeCycleContacts,native_person_contacts::NativePersonContacts)>,
     startup_random: Option<(u64,sop_core::random::SessionRandom)>,
+    trams: Option<native_tram_main::Candidate>,
     shared_bikes:Option<Box<native_shared_bikes::NativeSharedBikes>>,
     startup: bool,
     epoch: u32,
@@ -1594,15 +1595,16 @@ impl App {
             game.walker.h=stock.heading().context("startup heading absent")?;
             stock.prepare(stream.index(),&stream.navigation,u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target,&mut game,&world)?
         }else{Default::default()};
+        let now = self.civil_clock.now()?;
+        let progress = sop_app::progress::Progress::new(now.time, f64::from(now.season_day))?;
         let mut startup_random=source_startup.then_some((self.random.draws(),self.random));
+        let trams=if let Some((_,random))=&mut startup_random{self.construct_tram_candidate(self.scene_epoch.checked_add(1).context("tram epoch exhausted")?,&progress.clock,random)?}else{None};
         let starter=if let Some((_,random))=&mut startup_random{
             let stream=self.streaming.as_ref().context("startup graph absent")?;
             let ids=match &self.city_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(stream.navigation.drive.budget(),1024)?};
             self.city_ids=Some(ids.clone());
             native_startup_stock_main::prepare_starter(self.startup_stock.as_mut().context("startup selection absent")?,&stream.navigation,&ids,&world,random)?
         }else{None};
-        let now = self.civil_clock.now()?;
-        let progress = sop_app::progress::Progress::new(now.time, f64::from(now.season_day))?;
         let epoch = self
             .scene_epoch
             .checked_add(1)
@@ -1807,6 +1809,7 @@ impl App {
             cycles,
             startup_contacts,
             startup_random,
+            trams,
             shared_bikes:fresh_shared_bikes,
             startup: !self.menu_loading,
             epoch,
@@ -1877,6 +1880,7 @@ impl App {
             cycles,
             startup_contacts,
             startup_random,
+            trams,
             shared_bikes,
             ..
         } = *candidate;
@@ -1913,6 +1917,7 @@ impl App {
         self.poses = Some(poses);
         self.photo.reset_on_commit();
         self.tram_service.replace_scene(epoch);
+        self.tram_service.publish_candidate(trams);
         self.scene_epoch = epoch;
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
         self.metro_trip.reset_scene(epoch);

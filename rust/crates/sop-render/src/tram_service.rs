@@ -9,13 +9,13 @@ use anyhow::{Context, Result, ensure};
 use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
 use std::{mem::size_of, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
-pub const MAX_INSTANCES: usize = 12 * 32;
+pub const MAX_INSTANCES: usize = sop_core::trams::MAX_TRAMS * 32;
 const DRAWS: usize = 79;
-const GPU_LIMIT: u64 = 34 * 1024 * 1024;
+const GPU_LIMIT: u64 = 64 * 1024 * 1024;
 const MIPS: u32 = 9;
-fn texture_bytes() -> u64 {
+fn texture_bytes(layers: usize) -> u64 {
     (0..MIPS)
-        .map(|m| u64::from((448u32 >> m).max(1) * (72u32 >> m).max(1)) * 6 * 4)
+        .map(|m| u64::from((448u32 >> m).max(1) * (72u32 >> m).max(1)) * layers as u64 * 4)
         .sum()
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,7 @@ pub enum Surface {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     pub id: u64,
+    pub route: usize,
     pub kind: usize,
     pub part: usize,
     pub draw: usize,
@@ -80,6 +81,7 @@ impl Frame {
             ensure!(
                 i.id <= u64::from(u32::MAX)
                     && i.destination < 2
+                    && i.route < source.metadata.labels.len()
                     && i.opening.is_finite()
                     && (0. ..=1.).contains(&i.opening),
                 "tram actual pose fields"
@@ -140,7 +142,17 @@ impl Frame {
                     control: [
                         i.opening,
                         i.surface as u32 as f32,
-                        ((if i.kind == 1 { 2 } else { 0 }) + i.destination) as f32,
+                        match i.surface {
+                            Surface::Roof => source.metadata.labels[i.route].roof,
+                            Surface::Fleet => source.metadata.fleet.unwrap(),
+                            _ => {
+                                if i.kind == 1 {
+                                    source.metadata.labels[i.route].classic[i.destination]
+                                } else {
+                                    source.metadata.labels[i.route].modern[i.destination]
+                                }
+                            }
+                        } as f32,
                         0.,
                     ],
                     text: [
@@ -379,14 +391,20 @@ impl Renderer {
         self.check_source_owner(scene)?;
         ensure!(
             scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost
-                && source.images.len() == 6,
+                && !source.images.is_empty()
+                && source.images.len() <= sop_world::models::tram_service::MAX_TEXTURES,
             "tram actual coherent scene/Source labels"
         );
         ensure!(
             (source.vertices.len() * 60 + MAX_INSTANCES * size_of::<Packed>()) as u64
-                + texture_bytes()
+                + texture_bytes(source.images.len())
                 <= GPU_LIMIT,
             "tram GPU family byte bound"
+        );
+        ensure!(
+            source.images.len() <= self.device.limits().max_texture_array_layers as usize
+                && 448 <= self.device.limits().max_texture_dimension_2d,
+            "actual tram atlas exceeds adapter layer/dimension limits"
         );
         let shared = &self
             .shared_atmosphere
@@ -413,7 +431,7 @@ impl Renderer {
             size: wgpu::Extent3d {
                 width: 448,
                 height: 72,
-                depth_or_array_layers: 6,
+                depth_or_array_layers: source.images.len() as u32,
             },
             mip_level_count: MIPS,
             sample_count: 1,
@@ -578,7 +596,7 @@ impl Renderer {
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let mut frame = Frame::new();
         frame.status.buffer_bytes = vertices.size() + poses.size();
-        frame.status.texture_bytes = texture_bytes();
+        frame.status.texture_bytes = texture_bytes(source.images.len());
         Ok(ReadyTrams {
             asset: source.identity(),
             renderer: self.hatch_owner.clone(),

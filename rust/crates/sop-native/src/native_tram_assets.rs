@@ -1,5 +1,5 @@
 //! One bounded cold preparation of the real scoped timetable and complete model bank.
-//! Caller owns the existing 128 MiB cache loan through worker completion and GPU
+//! Caller owns the existing 192 MiB cache loan through worker completion and GPU
 //! publication. No actor, service clock, RNG draw or live scene is touched here.
 use crate::assets::Assets;
 use anyhow::{Context, Result, ensure};
@@ -44,7 +44,7 @@ pub async fn prepare(
     let cache_source = Assets::new(parent.to_str().context("tram cache directory UTF8")?)?;
     let encoded = cache_source.read_bounded(file, MAX_CACHE_BYTES).await?;
     ensure!(
-        encoded.capacity() <= MAX_CACHE_BYTES * 2 + 1024,
+        encoded.capacity() <= encoded.len() * 2 + 1024,
         "tram encoded allocation budget"
     );
     let trams = assets.read_bounded("trams.glb", 4 * 1024 * 1024).await?;
@@ -74,9 +74,22 @@ pub async fn prepare(
         "tram preparation cancelled"
     );
     let document = sop_world::timetables::parse_trams(&bytes, Default::default())?;
-    let service = PreparedService::prepare(index, &document, &bytes, budget, &|| {
+    let service = PreparedService::prepare_all(index, &document, &bytes, budget, &|| {
         cancel.load(Ordering::Acquire)
     })?;
+    ensure!(
+        service.lines.iter().all(
+            |line| models
+                .metadata
+                .labels
+                .iter()
+                .any(|label| label.reference == line.reference
+                    && label.from == line.from
+                    && label.to == line.to
+                    && label.colour == line.colour)
+        ),
+        "The tram bank does not contain every actual route and destination; regenerate it with --all for this data"
+    );
     Ok(Prepared { models, service })
 }
 impl Prepared {

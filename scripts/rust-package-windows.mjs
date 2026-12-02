@@ -499,14 +499,17 @@ export function facadeTileIdentity(rel, bytes, index, readData) {
 
 /** Complete canonical native packet, never an arbitrary rendered proxy bank. */
 export function tramServiceIdentity(b,lines,tram,drivers){
-  if(!Buffer.isBuffer(b)||b.length<64||b.length>32*1024*1024||b.subarray(0,8).toString()!=='SOPTRAM1'||b.readUInt32LE(8)!==1)fail('tram complete bank header');
-  const n=b.readUInt32LE(12);if(n>256*1024||b.readUInt32LE(16)!==526773||b.readUInt32LE(20)!==60||b.readUInt32LE(24)!==526773*60+651264||b.length!==64+n+526773*60+651264)fail('tram complete bank dimensions');
+  if(!Buffer.isBuffer(b)||b.length<64||b.length>64*1024*1024||b.subarray(0,8).toString()!=='SOPTRAM1'||b.readUInt32LE(8)!==1)fail('tram complete bank header');
+  const n=b.readUInt32LE(12),p=b.readUInt32LE(24);if(n>256*1024||b.readUInt32LE(16)!==526773||b.readUInt32LE(20)!==60||p<526773*60||b.length!==64+n+p)fail('tram complete bank dimensions');
   if(sha256(b.subarray(64))!==b.subarray(32,64).toString('hex'))fail('tram whole bank fingerprint');
   const m=JSON.parse(b.subarray(64,64+n)),payload=sha256(b.subarray(64+n));
-  if(payload!=='9bcead3b4ff9d9c72b4d22990d1dc7ef8deee6eed41e7be2dc7803da400b300a'||m.payload_sha256!==payload||!tram||sha256(tram)!==m.tram_sha256||!drivers||sha256(drivers)!==m.drivers_sha256||!lines||sha256(lines)!==m.label_source.lines_sha256)fail('tram actual geometry/assets/line identity');
+  if(m.payload_sha256!==payload||!tram||sha256(tram)!==m.tram_sha256||!drivers||sha256(drivers)!==m.drivers_sha256||!lines||sha256(lines)!==m.label_source.lines_sha256)fail('tram actual geometry/assets/line identity');
   const canonical=['kinds','draws','driver_draws','materials','roof_draw','textures'].map(k=>JSON.stringify(m[k])).join('\n');
-  if(sha256(Buffer.from(canonical))!=='5a3e950543b7e40c7296280099159c4d479c068660ed4b0f4fc581d122d29064'||m.format!=='sop-tram-service-v1')fail('tram actual Source layout/materials');
-  return{bytes:b.length,sha256:sha256(b),format:m.format,vertices:526773,draws:m.draws.length,kinds:m.kinds.map(k=>({name:k.name,parts:k.sections.length})),line_sha256:sha256(lines),required_gaps:['other_36_lines','F_driving','ambient_stop_queues','rapier_tram_proxies']};
+  const legacy=m.format==='sop-tram-service-v1'&&payload==='9bcead3b4ff9d9c72b4d22990d1dc7ef8deee6eed41e7be2dc7803da400b300a'&&sha256(Buffer.from(canonical))==='5a3e950543b7e40c7296280099159c4d479c068660ed4b0f4fc581d122d29064';
+  const known=[['6f7466459e1136640f45372364dd151500c67d7bbfbf5bbd348d5805c81b291e','ddc2ae8aeee6dae87bacde9b18a3a8dcc6b534fd2e1f3be4ad1b0d0493bca8dd','278bf1b6d80d2d0e9b7a8c8497cfc8c0148f9d37909505f74bfecf5363bac742'],['59298921b63f8d269ed25823cea91193d14bad6914182ae7dce3355f624615df','64dc1529106dbf69b6c58a77d7bc06af44cefe03bee06eef65802eaca7ccd97c','33d02366ddeb09dec1a56fdd221d555736262169071221fced6ff80f945342f4']];
+  const all=m.format==='sop-tram-service-v2'&&known.some(([p,c,l])=>p===payload&&c===sha256(Buffer.from(canonical))&&l===sha256(Buffer.from(JSON.stringify({labels:m.labels,fleet:m.fleet}))));
+  if(!legacy&&!all)fail('tram actual Source layout/materials');
+  return{bytes:b.length,sha256:sha256(b),format:m.format,vertices:526773,draws:m.draws.length,kinds:m.kinds.map(k=>({name:k.name,parts:k.sections.length})),routes:all?m.labels.length:1,label_layers:m.textures.length,line_sha256:sha256(lines),required_gaps:[...(all?[]:['other_36_lines']),'F_driving','ambient_stop_queues','rapier_tram_proxies']};
 }
 
 /** Identity of one supplied/packaged preparation; refuses anything incomplete. */

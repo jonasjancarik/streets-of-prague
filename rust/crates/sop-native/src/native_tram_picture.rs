@@ -28,6 +28,7 @@ pub struct Missing {
 }
 pub struct Pictures {
     owner: ModelIdentity,
+    routes: Vec<usize>,
     retained: Vec<Retained>,
     staged: Vec<Retained>,
     rows: Vec<Instance>,
@@ -45,7 +46,11 @@ fn kind(k: Kind) -> usize {
     }
 }
 impl Pictures {
-    pub fn new(source: &PreparedTrams, budget: &GraphBudget) -> Result<Self> {
+    pub fn new(
+        source: &PreparedTrams,
+        lines: &[std::sync::Arc<sop_core::trams::Line>],
+        budget: &GraphBudget,
+    ) -> Result<Self> {
         ensure!(
             source.metadata.kinds.iter().all(|k| k
                 .sections
@@ -59,10 +64,36 @@ impl Pictures {
         let memory = budget.reserve_memory(
             size_of::<Self>()
                 + MAX_TRAMS * 2 * size_of::<Retained>()
-                + MAX_INSTANCES * size_of::<Instance>(),
+                + MAX_INSTANCES * size_of::<Instance>()
+                + lines.len() * size_of::<usize>(),
         )?;
+        // Raw-route identity is retained, even when two routes share a reference.
+        // Reusing the canonical art bank requires every actual semantic label.
+        let mut routes = Vec::with_capacity(lines.len());
+        for line in lines {
+            let route = source
+                .metadata
+                .labels
+                .iter()
+                .position(|label| {
+                    label.reference == line.reference
+                        && label.from == line.from
+                        && label.to == line.to
+                        && label.colour == line.colour
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "actual tram route has no canonical destination labels: {} {} -> {}",
+                        line.reference,
+                        line.from,
+                        line.to
+                    )
+                })?;
+            routes.push(route);
+        }
         Ok(Self {
             owner: source.identity(),
+            routes,
             retained: Vec::with_capacity(MAX_TRAMS),
             staged: Vec::with_capacity(MAX_TRAMS),
             rows: Vec::with_capacity(MAX_INSTANCES),
@@ -75,6 +106,7 @@ impl Pictures {
         size_of::<Self>()
             + (self.retained.capacity() + self.staged.capacity()) * size_of::<Retained>()
             + self.rows.capacity() * size_of::<Instance>()
+            + self.routes.capacity() * size_of::<usize>()
     }
     pub fn missing(&self) -> Option<Missing> {
         self.missing
@@ -134,6 +166,7 @@ impl Pictures {
         self.staged.clear();
         self.missing = None;
         for v in service.actors() {
+            let line = service.line_for(v);
             let p = v.parts[1];
             let distance = (p.x - camera.eye[0]).hypot(p.y + camera.eye[2]);
             if distance >= radius {
@@ -161,11 +194,11 @@ impl Pictures {
                 (row.opening + if v.dwell > 0. { dt * 1.25 } else { -dt * 1.25 }).clamp(0., 1.)
             };
             row.detailed = detailed;
-            let destination = usize::from(service.line.headsign(v.station) == service.line.to);
+            let destination = usize::from(line.headsign(v.station) == line.to);
             for (part, spec) in model.sections.iter().enumerate() {
                 let c = v.station + model.length / 2. - spec.front - spec.length / 2.;
-                let a = service.line.at(c + spec.pivot);
-                let b = service.line.at(c - spec.pivot);
+                let a = line.at(c + spec.pivot);
+                let b = line.at(c - spec.pivot);
                 let xy = [(a.x + b.x) / 2., (a.y + b.y) / 2.];
                 let support_index =
                     (((c - v.station) / STEP).round() as i32 + 1).clamp(0, 2) as usize;
@@ -200,6 +233,7 @@ impl Pictures {
                     );
                     self.rows.push(Instance {
                         id: v.id.0,
+                        route: self.routes[v.line],
                         kind: k,
                         part,
                         draw,
@@ -275,6 +309,6 @@ impl Pictures {
         Ok(true)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"actual_source_tram_parts","published":self.published,"pictured":self.retained.len(),"instances":self.rows.len(),"missing":self.missing,"cpu_bytes":size_of::<Self>()+(self.retained.capacity()+self.staged.capacity())*size_of::<Retained>()+self.rows.capacity()*size_of::<Instance>()})
+        serde_json::json!({"profile":"actual_source_tram_parts","published":self.published,"route_bindings":self.routes,"pictured":self.retained.len(),"instances":self.rows.len(),"missing":self.missing,"cpu_bytes":self.retained_bytes()})
     }
 }

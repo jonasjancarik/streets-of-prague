@@ -4,8 +4,9 @@ use crate::asset_hash::sha256;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{mem::size_of, sync::Arc};
-pub const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
-pub const PREPARATION_PEAK_BYTES: usize = 128 * 1024 * 1024;
+pub const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_TEXTURES: usize = 184;
+pub const PREPARATION_PEAK_BYTES: usize = 192 * 1024 * 1024;
 pub const VERTICES: usize = 526773;
 const PAYLOAD: &str = "9bcead3b4ff9d9c72b4d22990d1dc7ef8deee6eed41e7be2dc7803da400b300a";
 const TRAM: &str = "46048350f51527255febb7a2dd8d2a49d79e29226b156cb998be93f2567acbef";
@@ -64,6 +65,16 @@ pub struct Image {
     pub height: u32,
     pub rgba: Vec<u8>,
 }
+#[derive(Clone, Deserialize)]
+pub struct Labels {
+    pub reference: String,
+    pub from: String,
+    pub to: String,
+    pub colour: Option<String>,
+    pub modern: [usize; 2],
+    pub classic: [usize; 2],
+    pub roof: usize,
+}
 #[derive(Deserialize)]
 pub struct Metadata {
     pub format: String,
@@ -81,6 +92,10 @@ pub struct Metadata {
     pub textures: Vec<Texture>,
     pub label_source: serde_json::Value,
     pub materials: serde_json::Value,
+    #[serde(default)]
+    pub labels: Vec<Labels>,
+    #[serde(default)]
+    pub fleet: Option<usize>,
 }
 pub struct PreparedTrams {
     pub vertices: Vec<Vertex>,
@@ -105,13 +120,14 @@ impl PreparedTrams {
             "tram bank header/byte limit"
         );
         let metadata_len = u32_at(cache, 12);
+        let payload_len = u32_at(cache, 24);
         ensure!(
             u32_at(cache, 8) == 1
                 && metadata_len <= 256 * 1024
                 && u32_at(cache, 16) == VERTICES
                 && u32_at(cache, 20) == 60
-                && u32_at(cache, 24) == VERTICES * 60 + 651264
-                && cache.len() == 64 + metadata_len + VERTICES * 60 + 651264,
+                && (VERTICES * 60..=MAX_CACHE_BYTES).contains(&payload_len)
+                && cache.len() == 64 + metadata_len + payload_len,
             "complete five-kind tram bank dimensions"
         );
         ensure!(
@@ -139,6 +155,10 @@ impl PreparedTrams {
             roof_draw: &'a serde_json::value::RawValue,
             #[serde(borrow)]
             textures: &'a serde_json::value::RawValue,
+            #[serde(default, borrow)]
+            labels: Option<&'a serde_json::value::RawValue>,
+            #[serde(default, borrow)]
+            fleet: Option<&'a serde_json::value::RawValue>,
         }
         let canonical: Canonical = serde_json::from_slice(&cache[64..64 + metadata_len])?;
         let exact = [
@@ -150,29 +170,93 @@ impl PreparedTrams {
             canonical.textures.get(),
         ]
         .join("\n");
-        ensure!(
-            hex(sha256(exact.as_bytes()))
-                == "5a3e950543b7e40c7296280099159c4d479c068660ed4b0f4fc581d122d29064",
-            "tram actual Source layout/material/geometry ranges"
-        );
-        let metadata: Metadata = serde_json::from_slice(&cache[64..64 + metadata_len])?;
+        let canonical_hash = hex(sha256(exact.as_bytes()));
+        let mut metadata: Metadata = serde_json::from_slice(&cache[64..64 + metadata_len])?;
         let payload = &cache[64 + metadata_len..];
+        let actual_payload = hex(sha256(payload));
+        let legacy = metadata.format == "sop-tram-service-v1"
+            && actual_payload == PAYLOAD
+            && canonical_hash == "5a3e950543b7e40c7296280099159c4d479c068660ed4b0f4fc581d122d29064";
+        let all = metadata.format == "sop-tram-service-v2"
+            && [
+                (
+                    "6f7466459e1136640f45372364dd151500c67d7bbfbf5bbd348d5805c81b291e",
+                    "ddc2ae8aeee6dae87bacde9b18a3a8dcc6b534fd2e1f3be4ad1b0d0493bca8dd",
+                    "278bf1b6d80d2d0e9b7a8c8497cfc8c0148f9d37909505f74bfecf5363bac742",
+                ),
+                (
+                    "59298921b63f8d269ed25823cea91193d14bad6914182ae7dce3355f624615df",
+                    "64dc1529106dbf69b6c58a77d7bc06af44cefe03bee06eef65802eaca7ccd97c",
+                    "33d02366ddeb09dec1a56fdd221d555736262169071221fced6ff80f945342f4",
+                ),
+            ]
+            .iter()
+            .any(|(p, c, l)| {
+                actual_payload == *p
+                    && canonical_hash == *c
+                    && canonical
+                        .labels
+                        .zip(canonical.fleet)
+                        .is_some_and(|(labels, fleet)| {
+                            hex(sha256(
+                                format!(r#"{{"labels":{},"fleet":{}}}"#, labels.get(), fleet.get())
+                                    .as_bytes(),
+                            )) == *l
+                        })
+            });
         ensure!(
-            metadata.format == "sop-tram-service-v1"
-                && metadata.payload_sha256 == PAYLOAD
-                && hex(sha256(payload)) == PAYLOAD
+            (legacy || all)
+                && metadata.payload_sha256 == actual_payload
                 && metadata.tram_sha256 == TRAM
                 && metadata.drivers_sha256 == DRIVERS,
-            "canonical actual Source tram geometry"
+            "canonical actual Source tram geometry/labels"
         );
         ensure!(
             metadata.draws.len() == 79
                 && metadata.kinds.len() == 5
                 && metadata.driver_draws == [76, 77]
                 && metadata.roof_draw == 78
-                && metadata.textures.len() == 6,
+                && metadata.textures.len() <= MAX_TEXTURES,
             "tram complete kinds/driver/draws"
         );
+        if legacy {
+            ensure!(metadata.textures.len() == 6, "legacy complete tram labels");
+            let line = &metadata.label_source["line"];
+            metadata.labels = vec![Labels {
+                reference: line["ref"].as_str().context("legacy actual ref")?.into(),
+                from: metadata.textures[0]
+                    .role
+                    .strip_prefix("modern|")
+                    .context("legacy actual from")?
+                    .into(),
+                to: metadata.textures[1]
+                    .role
+                    .strip_prefix("modern|")
+                    .context("legacy actual to")?
+                    .into(),
+                colour: line["colour"].as_str().map(str::to_owned),
+                modern: [0, 1],
+                classic: [2, 3],
+                roof: 5,
+            }];
+            metadata.fleet = Some(4);
+        }
+        ensure!(
+            !metadata.labels.is_empty()
+                && metadata.labels.len() <= 64
+                && metadata.fleet.is_some_and(|i| i < metadata.textures.len()),
+            "tram actual label table"
+        );
+        for l in &metadata.labels {
+            ensure!(
+                l.modern
+                    .into_iter()
+                    .chain(l.classic)
+                    .chain([l.roof])
+                    .all(|i| i < metadata.textures.len()),
+                "tram actual label ranges"
+            );
+        }
         let mut end = 0usize;
         for d in &metadata.draws {
             ensure!(
@@ -246,15 +330,17 @@ impl PreparedTrams {
                 uv: a[13..15].try_into().unwrap(),
             });
         }
-        let mut images = Vec::with_capacity(6);
+        let mut images = Vec::with_capacity(metadata.textures.len());
         let mut offset = VERTICES * 60;
-        for (i, t) in metadata.textures.iter().enumerate() {
-            let (width, height) = if i < 4 {
-                (448, 72)
-            } else if i == 4 {
+        for t in &metadata.textures {
+            let (width, height) = if t.role == "fleet" {
                 (400, 64)
-            } else {
+            } else if t.role == "roof" || t.role.starts_with("roof|") {
                 (128, 64)
+            } else if t.role.starts_with("modern|") || t.role.starts_with("classic|") {
+                (448, 72)
+            } else {
+                anyhow::bail!("unknown tram Source label role")
             };
             ensure!(
                 t.width == width
@@ -301,6 +387,6 @@ impl PreparedTrams {
             + self.metadata_bytes
     }
     pub fn readiness(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"actual_source_tram_fittings_five_kinds","vertices":self.vertices.len(),"draws":self.metadata.draws.len(),"texture_bytes":self.images.iter().map(|i|i.rgba.len()).sum::<usize>(),"retained_cpu_bytes":self.retained_bytes(),"preparation_peak_bytes":PREPARATION_PEAK_BYTES,"render_ready":false})
+        serde_json::json!({"profile":"actual_source_tram_fittings_five_kinds","format":self.metadata.format,"routes":self.metadata.labels.len(),"label_layers":self.images.len(),"vertices":self.vertices.len(),"draws":self.metadata.draws.len(),"texture_bytes":self.images.iter().map(|i|i.rgba.len()).sum::<usize>(),"retained_cpu_bytes":self.retained_bytes(),"preparation_peak_bytes":PREPARATION_PEAK_BYTES,"render_ready":false})
     }
 }

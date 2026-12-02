@@ -110,7 +110,7 @@
     }
   },
   "preparations": {
-    "tramService": {"kind":"tram-service","target":"assets/native/tram-service-v1.bin","groups":["tramService"],"reader":"native_tram_assets.rs SOPTRAM1 complete models/headsigns bound to actual lines.json"},
+    "tramService": {"kind":"tram-service","target":"assets/native/tram-services-v2.bin","groups":["tramService"],"reader":"native_tram_assets.rs SOPTRAM1 v1/v2 complete models and all actual lines.json route/headsign bindings"},
     "facades": {
       "kind": "facade-tiles",
       "target": "assets/native/facades",

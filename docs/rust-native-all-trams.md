@@ -1,0 +1,94 @@
+# Native complete tram service owner
+
+`--trams` now constructs every raw tram route in the selected actual `lines.json`.
+This extends the first line-15 checkpoint described in
+[rust-native-tram-service.md](rust-native-tram-service.md). The passenger,
+Wallet/PID, inspector, camera, contact, audio and whole-world time consumers are
+shared. Physical remains the only handling mode. Ordinary device acceptance of
+this expansion belongs to the combined Root candidate.
+
+The actual Praha document has 37 raw routes, 35 public references, 37,656 path
+points, 2,552 prepared halts and 15,449 speed spans. References 3 and 22 each
+have two genuine route variants; neither is deduplicated. Weekday noon produces
+271 actual vehicles and 579 constructor draws. The measured maximum over the
+72 Source day-kind/hour slots is 360; the sum of individual route maxima is 442.
+The real zero-target route still consumes its Source layout offset draw.
+
+One global rail owner retains global vehicle IDs and the Source cell order.
+The bounded cell pool preserves push and swap-last/pop behavior; its storage
+scales with actual cells. Each rail step borrows the same actor and its actual
+preceding/following neighbors, avoiding actor copies or removal/reinsertion of
+the whole population. Far logical schedules continue without terrain requests.
+Only real camera pictures, nearby contacts and the ridden track/support probes
+produce the existing bounded interests. No far meshes, forced arrivals, density
+cuts or alternative mover are introduced.
+
+## Preparation and ownership
+
+Generate the complete actual fittings and Source Canvas labels with:
+
+```
+node scripts/rust-generate-tram-service.mjs --all
+```
+
+For another supported actual document, pass `--data=public/data/ujezd_now` and
+an explicit output filename. The generator keeps raw route order and actual
+Source label-cache sharing. Native requires the bank's actual line-document
+hash plus every exact reference/from/to/colour binding, before constructor RNG.
+The legacy single-line decoder remains compatible; it cannot admit a complete
+Praha fleet with missing labels.
+
+The complete Praha v2 cache is 52,049,180 B, SHA-256
+`1adbaa917c64cc6a62e2594202958384eea994ad3e2b2ffd2db4cc01c36a8149`.
+It shares 526,773 vertices and 79 source draw ranges across the five real models
+(3/2/5/3/5 visual sections), plus 184 authentic label layers. Decoded CPU is
+55,156,020 B. The padded mipmapped atlas is 31,641,376 B; geometry plus the
+14,144-pose buffer and atlas is 64,605,580 B, within the unchanged 64 MiB GPU
+family cap. Actual adapter array-layer and texture-dimension limits are checked
+before GPU construction and simulation RNG. Geometry and bindings are shared;
+poses are retained and batched by actual source draw.
+
+The loader uses a 64 MiB authenticated format/read bound and a 192 MiB family
+loan from the unchanged 768 MiB scene cache. Actual encoded capacities, decoded
+metadata, input staging and retained buffers remain charged; publication
+compacts to the actual retained allocation. Rail, board and picture storage also
+retain their real GraphBudget leases under the existing host graph limit.
+An additional 16 MiB runtime loan protects a load candidate while the old fleet
+still exists; its bounded constructor storage is checked before random draws.
+The permit survives until the old owner retires. There is no hidden fleet pin.
+
+Fresh cold startup and whole-scene menu load construct the fleet on the cloned
+SessionRandom **before** the genuine starter Bike, using the actual new scene
+clock. Fleet, stock and counter publish together. Failed candidates keep the
+old owners and random stream. Saved-clock restoration may then legitimately
+trigger the Source schedule relayout. Same-lifetime presentation/teleport
+rebinds keep the current service; menu load follows Source's actual reload.
+No ride or tram field is added to saves. The native Crowd/Traffic constructor
+prefix remains explicitly NativeKnown; this is not whole-app RNG equivalence.
+
+## Ordinary integration check
+
+```
+node scripts/rust-tram-passenger-smoke.mjs --all-services --binary=EXE --near-traffic-cache=FILE --tram-model-cache=.codex-attachments/cache/tram-services-v2.bin
+```
+
+The unchanged genuine Praha foot seed starts at (-4191.708683, 2248.027686).
+The observer follows an actual WalkRoute to Újezd B, waits for naturally
+scheduled arrivals, records two different real service references and boards
+an actual non-15 service. It buys the ordinary 46 Kč ticket with B, selects the
+real next halt with W, uses Shift's common fixed world substeps, then verifies
+the exact same-vehicle/route/halt supported landing. Pause/GPU recovery,
+manual save, menu load and fresh process reuse the existing ordinary lifecycle.
+Root's exact tram recovery receipt and required-support readiness checks are
+preserved. Neither clock, type, arrival, position nor RNG is forced.
+
+Focused CPU checks cover the actual line-15 600-step Source trace, complete
+37-route population/order/579-draw constructor, failed-candidate/no-RNG resource
+refusal, graph retirement, actual full-cache identity/decode and device-free
+WGSL validation. No lane game/GPU, audio-output or performance claim is made.
+One second-service practical check does not qualify every route independently.
+
+F tram driving, ambient stop queues and genuine R1/R2 tram proxies remain
+required open consumers. The combined Rapier/tram profile is refused. Source
+strip/probe reflections, local lamps and shadows retain the earlier explicit
+material boundary. This feature does not complete the entire transit stage.

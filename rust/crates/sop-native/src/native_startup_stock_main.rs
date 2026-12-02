@@ -69,7 +69,8 @@ impl App {
         let Some(target) = self.cold_startup else {
             return Ok(());
         };
-        if !self.startup_stock_ready()? || !self.cycle_resources_ready() {
+        if !self.startup_stock_ready()? || !self.cycle_resources_ready() || !self.tram_cold_ready()
+        {
             return Ok(());
         }
         let stream = self
@@ -103,6 +104,9 @@ impl App {
         game.refresh_support(&world);
         let people = native_person_contacts::NativePersonContacts::new(Default::default())?;
         let mut random = self.random;
+        let trams =
+            self.construct_tram_candidate(self.scene_epoch, &self.progress.clock, &mut random)?;
+        let stock = self.startup_stock.as_mut().unwrap();
         let starter = prepare_starter(stock, &stream.navigation, &ids, &world, &mut random)?;
         let mut motion = None;
         attach_starter(&mut motion, starter, &world)?;
@@ -146,12 +150,16 @@ impl App {
         self.cycle_contacts = Some(contacts);
         self.person_contacts = Some(people);
         self.random = random;
+        self.tram_service.publish_candidate(trams);
         self.poses = Some(poses);
         self.startup_stock.as_mut().unwrap().commit();
         self.cold_startup = None;
         Ok(())
     }
     pub(super) fn startup_stock_ready(&mut self) -> Result<bool> {
+        if !self.tram_cold_ready() {
+            return Ok(false);
+        }
         if !self.options.stream || self.options.foundation {
             return Ok(true);
         }

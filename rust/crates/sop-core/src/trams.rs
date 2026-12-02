@@ -6,14 +6,15 @@ use crate::{
     traffic::{CarKey, CarMode, Obstacle, ObstacleKind},
 };
 pub mod board;
+mod spatial;
 use std::{mem::size_of, sync::Arc};
 pub const SECTION: f64 = 10.2;
 pub const STEP: f64 = SECTION + 0.25;
 pub const HALF: f64 = STEP + SECTION / 2.;
 const BOGIE: f64 = SECTION / 2. - 1.6;
-pub const MAX_TRAMS: usize = 12;
+/// Complete actual Praha per-route maxima sum; no scheduled vehicle is truncated.
+pub const MAX_TRAMS: usize = 442;
 pub const MAX_SHOVE: usize = 64;
-const CELLS: usize = MAX_TRAMS * 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -245,6 +246,18 @@ impl Line {
             if n == 0 { self.limits.len() - 1 } else { n - 1 }
         }
     }
+    pub fn maximum_population(&self) -> Result<usize, NetworkError> {
+        let mut maximum = 0;
+        for day in [0., 5., 6.] {
+            for hour in 0..24 {
+                maximum = maximum.max(self.target(&Clock {
+                    t: day * 86400. + hour as f64 * 3600.,
+                    linked_time: false,
+                })?);
+            }
+        }
+        Ok(maximum)
+    }
     fn target(&self, clock: &Clock) -> Result<usize, NetworkError> {
         let n = self.timetable.target(self.length, clock);
         if !n.is_finite() || !(0. ..=MAX_TRAMS as f64).contains(&n) || n.fract() != 0. {
@@ -273,6 +286,10 @@ pub trait Scene {
 #[derive(serde::Serialize)]
 pub struct Actor {
     pub id: TramId,
+    /// Actual raw-route index; duplicate public refs remain distinct.
+    pub line: usize,
+    #[serde(skip)]
+    cell_nodes: [usize; 3],
     pub kind: Kind,
     pub station: f64,
     pub speed: f64,
@@ -311,15 +328,12 @@ struct Cell {
     c: f64,
     s: f64,
 }
-struct Bucket {
-    key: i64,
-    len: usize,
-    cells: [Cell; CELLS],
-}
 pub struct Service {
     pub line: Arc<Line>,
     actors: Vec<Actor>,
-    buckets: Vec<Bucket>,
+    spatial: spatial::Pool,
+    lines: Vec<Arc<Line>>,
+    capacity: usize,
     next_id: u64,
     schedule: TramScheduleClock,
     fault: Option<NetworkError>,
@@ -340,7 +354,8 @@ impl Service {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + self.actors.capacity() * size_of::<Actor>()
-            + self.buckets.capacity() * size_of::<Bucket>()
+            + self.spatial.retained_bytes()
+            + self.lines.capacity() * size_of::<Arc<Line>>()
     }
     pub fn new(
         line: Arc<Line>,
@@ -348,13 +363,36 @@ impl Service {
         clock: &Clock,
         random: &mut impl FnMut() -> f64,
     ) -> Result<Self, NetworkError> {
+        Self::new_all(vec![line], budget, clock, random)
+    }
+    /// Same Source Trams owner: one raw-route ordered population and spatial grid.
+    pub fn new_all(
+        lines: Vec<Arc<Line>>,
+        budget: &GraphBudget,
+        clock: &Clock,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<Self, NetworkError> {
+        if lines.is_empty() || lines.len() > 64 {
+            return Err(NetworkError::Limit("tram complete route set"));
+        }
+        let capacity = lines.iter().try_fold(0usize, |n, l| {
+            n.checked_add(l.maximum_population()?)
+                .ok_or(NetworkError::Limit("tram scheduled population"))
+        })?;
+        if capacity == 0 || capacity > MAX_TRAMS {
+            return Err(NetworkError::Limit("tram complete scheduled population"));
+        }
         let memory = budget.reserve_memory(
-            size_of::<Self>() + MAX_TRAMS * size_of::<Actor>() + CELLS * size_of::<Bucket>() + 4096,
+            Self::reservation_bytes(&lines)?
+                + (lines.capacity() - lines.len()) * size_of::<Arc<Line>>(),
         )?;
+        let spatial = spatial::Pool::new(capacity * 3)?;
         let mut s = Self {
-            line,
-            actors: Vec::with_capacity(MAX_TRAMS),
-            buckets: Vec::with_capacity(CELLS),
+            line: lines[0].clone(),
+            lines,
+            capacity,
+            actors: Vec::with_capacity(capacity),
+            spatial,
             next_id: 0,
             schedule: TramScheduleClock::new(clock),
             fault: None,
@@ -362,6 +400,31 @@ impl Service {
         };
         s.lay(clock, random)?;
         Ok(s)
+    }
+    /// Actual bounded constructor storage, before allocation or random draws.
+    /// A caller retaining spare input-vector capacity charges that separately.
+    pub fn reservation_bytes(lines: &[Arc<Line>]) -> Result<usize, NetworkError> {
+        if lines.is_empty() || lines.len() > 64 {
+            return Err(NetworkError::Limit("tram complete route set"));
+        }
+        let capacity = lines.iter().try_fold(0usize, |n, l| {
+            n.checked_add(l.maximum_population()?)
+                .ok_or(NetworkError::Limit("tram scheduled population"))
+        })?;
+        if capacity == 0 || capacity > MAX_TRAMS {
+            return Err(NetworkError::Limit("tram complete scheduled population"));
+        }
+        Ok(size_of::<Self>()
+            + capacity * size_of::<Actor>()
+            + std::mem::size_of_val(lines)
+            + spatial::Pool::bytes_for(capacity * 3)?
+            + MAX_TRAMS * 16)
+    }
+    pub fn lines(&self) -> &[Arc<Line>] {
+        &self.lines
+    }
+    pub fn line_for(&self, v: &Actor) -> &Line {
+        &self.lines[v.line]
     }
     pub fn fault(&self) -> Option<NetworkError> {
         self.fault
@@ -376,26 +439,22 @@ impl Service {
         self.actors.iter_mut().find(|a| a.id == id)
     }
     pub fn front(&self, v: &Actor) -> f64 {
-        self.line.wrap(v.station + HALF)
+        self.line_for(v).wrap(v.station + HALF)
     }
     fn next_halt(&self, v: &mut Actor) {
-        v.halt = (self.line.before(self.front(v), true) + 1) % self.line.halts.len();
+        next_halt_on(self.line_for(v), v)
     }
     fn place(&self, v: &mut Actor) {
-        for (n, p) in v.parts.iter_mut().enumerate() {
-            let o = (n as f64 - 1.) * STEP;
-            let a = self.line.at(v.station + o - BOGIE);
-            let b = self.line.at(v.station + o + BOGIE);
-            *p = Part {
-                x: (a.x + b.x) / 2.,
-                y: (a.y + b.y) / 2.,
-                angle: (b.y - a.y).atan2(b.x - a.x),
-            };
-        }
-        v.moved = true;
+        place_on(self.line_for(v), v)
     }
-    fn add(&mut self, station: f64, random: &mut impl FnMut() -> f64) -> Result<(), NetworkError> {
-        if self.actors.len() == MAX_TRAMS || self.next_id == u64::MAX {
+    fn add(
+        &mut self,
+        route: usize,
+        station: f64,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        let line = self.lines[route].clone();
+        if self.actors.len() == self.capacity || self.next_id == u64::MAX {
             return Err(NetworkError::Limit("tram actual population/identity"));
         }
         let x = draw(random)? * 100.;
@@ -413,6 +472,8 @@ impl Service {
         let pending = draw(random)? * 0.25;
         let mut v = Actor {
             id: TramId(self.next_id),
+            line: route,
+            cell_nodes: [usize::MAX; 3],
             kind,
             station,
             speed: 0.,
@@ -435,52 +496,64 @@ impl Service {
             shove_count: 0,
             moved: true,
         };
-        for h in &self.line.halts {
+        for h in &line.halts {
             if let Some(to) = h.to
                 && to != h.station
-                && self.line.ahead(h.station - HALF, v.station)
-                    < self.line.ahead(h.station, to) + 2. * HALF
+                && line.ahead(h.station - HALF, v.station) < line.ahead(h.station, to) + 2. * HALF
             {
                 v.station = to + HALF;
             }
         }
-        v.station = self.line.wrap(v.station);
+        v.station = line.wrap(v.station);
         self.next_halt(&mut v);
         self.place(&mut v);
         self.next_id += 1;
         self.actors.push(v);
         Ok(())
     }
-    fn remove(&mut self, i: usize) {
+    fn relocated(&mut self, moved: Option<(Cell, usize)>) -> Result<(), NetworkError> {
+        if let Some((cell, node)) = moved {
+            let actor = self
+                .actors
+                .iter_mut()
+                .find(|a| a.id == cell.actor)
+                .ok_or(NetworkError::Invalid("tram relocated spatial owner"))?;
+            actor.cell_nodes[usize::from(cell.part)] = node;
+        }
+        Ok(())
+    }
+    fn remove(&mut self, i: usize) -> Result<(), NetworkError> {
         let id = self.actors[i].id;
-        for b in &mut self.buckets {
-            let mut n = 0;
-            while n < b.len {
-                if b.cells[n].actor == id {
-                    b.len -= 1;
-                    b.cells[n] = b.cells[b.len];
-                } else {
-                    n += 1
-                }
+        for part in 0..3 {
+            let n = self.actors[i].cell_nodes[part];
+            if n != usize::MAX {
+                let moved = self.spatial.remove(n, id, part as u8)?;
+                self.actors[i].cell_nodes[part] = usize::MAX;
+                self.relocated(moved)?;
             }
         }
-        self.buckets.retain(|b| b.len > 0);
         self.actors.remove(i);
+        Ok(())
     }
     fn lay(&mut self, clock: &Clock, random: &mut impl FnMut() -> f64) -> Result<(), NetworkError> {
-        let want = self.line.target(clock)?;
-        let mut i = 0;
-        while i < self.actors.len() {
-            if !self.actors[i].rider && !self.actors[i].for_player {
-                self.remove(i)
-            } else {
-                i += 1
+        for route in 0..self.lines.len() {
+            let line = self.lines[route].clone();
+            let want = line.target(clock)?;
+            let mut i = 0;
+            while i < self.actors.len() {
+                let v = &self.actors[i];
+                if v.line == route && !v.rider && !v.for_player {
+                    self.remove(i)?;
+                } else {
+                    i += 1;
+                }
             }
-        }
-        let n = want.saturating_sub(self.actors.len());
-        let offset = draw(random)? * (self.line.length / n.max(1) as f64);
-        for k in 0..n {
-            self.add(offset + k as f64 * self.line.length / n as f64, random)?
+            let have = self.actors.iter().filter(|v| v.line == route).count();
+            let n = want.saturating_sub(have);
+            let offset = draw(random)? * (line.length / n.max(1) as f64);
+            for k in 0..n {
+                self.add(route, offset + k as f64 * line.length / n as f64, random)?;
+            }
         }
         Ok(())
     }
@@ -490,111 +563,95 @@ impl Service {
         scene: &impl Scene,
         random: &mut impl FnMut() -> f64,
     ) -> Result<(), NetworkError> {
-        let want = self.line.target(clock)?;
-        let have = self.actors.len();
-        if want == have {
-            return Ok(());
-        }
-        let mut order = [0usize; MAX_TRAMS];
-        for (i, o) in order.iter_mut().take(have).enumerate() {
-            *o = i;
-        }
-        for i in 1..have {
-            let mut j = i;
-            while j > 0 && self.actors[order[j]].station < self.actors[order[j - 1]].station {
-                order.swap(j, j - 1);
-                j -= 1;
+        for route in 0..self.lines.len() {
+            let line = self.lines[route].clone();
+            let want = line.target(clock)?;
+            let mut order = [0usize; MAX_TRAMS];
+            let mut have = 0;
+            for (i, v) in self.actors.iter().enumerate() {
+                if v.line == route {
+                    order[have] = i;
+                    have += 1;
+                }
             }
-        }
-        let mut gaps = [0.; MAX_TRAMS];
-        for i in 0..have {
-            let d = self.line.ahead(
-                self.actors[order[i]].station,
-                self.actors[order[(i + 1) % have]].station,
-            );
-            gaps[i] = if d == 0. { self.line.length } else { d };
-        }
-        if want > have {
-            let mut s = draw(random)? * self.line.length;
-            if have > 0 {
-                let mut i = 0;
-                for k in 1..have {
-                    if gaps[k] > gaps[i] {
-                        i = k
+            if want == have {
+                continue;
+            }
+            // Stable Source station sort, including ties in actual population order.
+            for i in 1..have {
+                let mut j = i;
+                while j > 0 && self.actors[order[j]].station < self.actors[order[j - 1]].station {
+                    order.swap(j, j - 1);
+                    j -= 1;
+                }
+            }
+            let mut gaps = [0.; MAX_TRAMS];
+            for i in 0..have {
+                let d = line.ahead(
+                    self.actors[order[i]].station,
+                    self.actors[order[(i + 1) % have]].station,
+                );
+                gaps[i] = if d == 0. { line.length } else { d };
+            }
+            if want > have {
+                let mut station = draw(random)? * line.length;
+                if have > 0 {
+                    let mut i = 0;
+                    for k in 1..have {
+                        if gaps[k] > gaps[i] {
+                            i = k;
+                        }
+                    }
+                    station = self.actors[order[i]].station + gaps[i] / 2.;
+                }
+                let p = line.at(station);
+                if !scene.seen([p.x, p.y]) {
+                    self.add(route, station, random)?;
+                }
+            } else {
+                let mut best = None;
+                let mut gap = f64::INFINITY;
+                for i in 0..have {
+                    let v = &self.actors[order[i]];
+                    let p = v.parts[1];
+                    let g = gaps[i] + gaps[(i + have - 1) % have];
+                    if !v.rider && !v.pictured && !scene.seen([p.x, p.y]) && g < gap {
+                        best = Some(order[i]);
+                        gap = g;
                     }
                 }
-                s = self.actors[order[i]].station + gaps[i] / 2.;
-            }
-            let p = self.line.at(s);
-            if !scene.seen([p.x, p.y]) {
-                self.add(s, random)?
-            }
-        } else {
-            let mut best = None;
-            let mut gap = f64::INFINITY;
-            for i in 0..have {
-                let v = &self.actors[order[i]];
-                let p = v.parts[1];
-                let g = gaps[i] + gaps[(i + have - 1) % have];
-                if !v.rider && !v.pictured && !scene.seen([p.x, p.y]) && g < gap {
-                    best = Some(order[i]);
-                    gap = g;
+                if let Some(i) = best {
+                    self.remove(i)?;
                 }
-            }
-            if let Some(i) = best {
-                self.remove(i)
             }
         }
         Ok(())
     }
     fn file(&mut self, i: usize) -> Result<(), NetworkError> {
         let id = self.actors[i].id;
-        for n in 0..3 {
-            let p = self.actors[i].parts[n];
+        for part in 0..3 {
+            let p = self.actors[i].parts[part];
             let key = cell_key(p);
-            let old = self.buckets.iter().enumerate().find_map(|(bi, b)| {
-                b.cells[..b.len]
-                    .iter()
-                    .position(|c| c.actor == id && usize::from(c.part) == n)
-                    .map(|ci| (bi, ci))
-            });
             let cell = Cell {
                 actor: id,
-                part: n as u8,
+                part: part as u8,
                 x: p.x,
                 y: p.y,
                 c: p.angle.cos(),
                 s: p.angle.sin(),
             };
-            if let Some((bi, ci)) = old {
-                if self.buckets[bi].key == key {
-                    self.buckets[bi].cells[ci] = cell;
-                    continue;
-                }
-                let b = &mut self.buckets[bi];
-                b.len -= 1;
-                b.cells[ci] = b.cells[b.len];
+            let old = self.actors[i].cell_nodes[part];
+            if self.spatial.matches(old, key) {
+                self.spatial.update(old, cell)?;
+                continue;
             }
-            self.buckets.retain(|b| b.len > 0);
-            let bi = if let Some(i) = self.buckets.iter().position(|b| b.key == key) {
-                i
-            } else {
-                if self.buckets.len() == CELLS {
-                    return Err(NetworkError::Limit("tram spatial bucket count"));
-                }
-                self.buckets.push(Bucket {
-                    key,
-                    len: 0,
-                    cells: [Cell::default(); CELLS],
-                });
-                self.buckets.len() - 1
-            };
-            let b = &mut self.buckets[bi];
-            if b.len == CELLS {
-                return Err(NetworkError::Limit("tram actual bucket entries"));
+            if old != usize::MAX {
+                let moved = self.spatial.remove(old, id, part as u8)?;
+                self.actors[i].cell_nodes[part] = usize::MAX;
+                self.relocated(moved)?;
             }
-            b.cells[b.len] = cell;
-            b.len += 1;
+            let n = self.spatial.push(key, cell)?;
+            self.actors[i].cell_nodes[part] = n;
         }
         self.actors[i].moved = false;
         Ok(())
@@ -606,233 +663,6 @@ impl Service {
             }
             v.shove[v.shove_count] = Some(key);
             v.shove_count += 1;
-        }
-        Ok(())
-    }
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Source step/clearAhead fields and genuine host providers"
-    )]
-    fn clear(
-        &self,
-        v: &mut Actor,
-        dt: f64,
-        front: f64,
-        look: f64,
-        scene: &impl Scene,
-        near: bool,
-        waiting: bool,
-    ) -> Result<f64, NetworkError> {
-        v.wait_for = None;
-        v.blocker = None;
-        v.for_player = false;
-        let mut saw = false;
-        let old = v.shove;
-        let count = v.shove_count;
-        v.shove_count = 0;
-        v.shove.fill(None);
-        if v.ghost > 0. {
-            v.ghost -= dt;
-        }
-        let mut d = 1.;
-        while d <= look {
-            let p = self.line.at(front + d);
-            if v.ghost <= 0. {
-                for i in ((p.x - 8.) / 20.).floor() as i64..=((p.x + 8.) / 20.).floor() as i64 {
-                    for j in ((p.y - 8.) / 20.).floor() as i64..=((p.y + 8.) / 20.).floor() as i64 {
-                        if let Some(b) = self.buckets.iter().find(|b| b.key == i * 131072 + j) {
-                            for o in &b.cells[..b.len] {
-                                if o.actor == v.id {
-                                    continue;
-                                }
-                                let dx = p.x - o.x;
-                                let dy = p.y - o.y;
-                                let along = dx * o.c + dy * o.s;
-                                if (along - along.clamp(-SECTION / 2., SECTION / 2.))
-                                    .hypot(dx * o.s - dy * o.c)
-                                    > 1.5
-                                {
-                                    continue;
-                                }
-                                let other = self
-                                    .actor(o.actor)
-                                    .ok_or(NetworkError::Invalid("tram spatial owner"))?;
-                                if other.wait_for == Some(v.id) && v.id.0 > other.id.0 {
-                                    continue;
-                                }
-                                v.wait_for = Some(other.id);
-                                if v.speed < 0.1 {
-                                    v.stuck += dt;
-                                } else {
-                                    v.stuck = 0.;
-                                }
-                                let head_on = o.c * p.angle.cos() + o.s * p.angle.sin() < -0.5;
-                                if head_on && v.stuck > 25.
-                                    || v.stuck > if waiting { 30. } else { 90. }
-                                        && !scene.seen([p.x, p.y])
-                                        && !scene.seen([v.parts[1].x, v.parts[1].y])
-                                {
-                                    v.ghost = 6.;
-                                    v.stuck = 0.;
-                                }
-                                return Ok(d);
-                            }
-                        }
-                    }
-                }
-            }
-            if near {
-                let mut blocked = false;
-                scene.near([p.x, p.y], 3., &mut |o| {
-                    if blocked
-                        || matches!(o.kind, ObstacleKind::Tram | ObstacleKind::Piece)
-                        || (o.x - p.x).hypot(o.y - p.y) >= 1.3 + o.r
-                    {
-                        return Ok(());
-                    }
-                    if let Some(k) = o.car_key
-                        && old[..count].contains(&Some(k))
-                    {
-                        Self::push(v, k)?;
-                        return Ok(());
-                    }
-                    if o.kind == ObstacleKind::Player {
-                        saw = true;
-                        if v.spotted < 0.8 {
-                            return Ok(());
-                        }
-                        v.for_player = true;
-                    }
-                    v.blocker = o.car_key;
-                    v.spotted = if saw { v.spotted + dt } else { 0. };
-                    blocked = true;
-                    Ok(())
-                })?;
-                if blocked {
-                    return Ok(d);
-                }
-            }
-            d += 3.5;
-        }
-        v.spotted = if saw { v.spotted + dt } else { 0. };
-        v.stuck = 0.;
-        Ok(f64::INFINITY)
-    }
-    fn step_actor(
-        &self,
-        v: &mut Actor,
-        dt: f64,
-        scene: &impl Scene,
-        near: bool,
-        waiting: bool,
-        random: &mut impl FnMut() -> f64,
-    ) -> Result<(), NetworkError> {
-        let h = &self.line.halts[v.halt];
-        if v.dwell > 0. {
-            v.speed = 0.;
-            if v.hold {
-                return Ok(());
-            }
-            v.dwell -= dt;
-            if v.dwell <= 0. && h.to.is_some_and(|to| to != h.station) && v.dwell > -60. && !v.rider
-            {
-                let b = self.line.at(h.to.unwrap());
-                let a = v.parts[1];
-                if scene.seen([a.x, a.y]) || scene.seen([b.x, b.y]) {
-                    return Ok(());
-                }
-            }
-            if v.dwell <= 0. {
-                v.dwell = 0.;
-                if let Some(to) = h.to {
-                    v.station = self.line.wrap(to + HALF);
-                    self.next_halt(v);
-                } else {
-                    v.halt = (v.halt + 1) % self.line.halts.len();
-                }
-            }
-            return Ok(());
-        }
-        let front = self.front(v);
-        let to = self.line.ahead(front, h.station);
-        if to > self.line.length - 30. {
-            self.next_halt(v);
-            return Ok(());
-        }
-        if to < 0.6 && v.speed < 0.5 {
-            v.dwell = h.dwell * (0.7 + 0.6 * draw(random)?);
-            let cut = v.late.min((v.dwell - 8.).max(0.)).max(0.);
-            v.dwell -= cut;
-            v.late -= cut;
-            v.speed = 0.;
-            return Ok(());
-        }
-        let look = v.speed * v.speed / (2. * 1.2) + 12.;
-        let i = self.line.before(front, false);
-        let mut target = self.line.limits[i].1;
-        for k in 1..self.line.limits.len() {
-            let j = (i + k) % self.line.limits.len();
-            let d = self.line.ahead(front, self.line.limits[j].0);
-            if d > look {
-                break;
-            }
-            target = target.min((self.line.limits[j].1.powi(2) + 2. * 1.2 * d).sqrt());
-        }
-        target = target.min(if to < 0.6 {
-            0.
-        } else {
-            0.8f64.max((2. * 1.2 * (to - 0.5)).sqrt())
-        });
-        let was = v.blocker;
-        let gap = self.clear(v, dt, front, look, scene, near, waiting)?;
-        if gap.is_finite() {
-            target = target.min((2. * 1.2 * (gap - 4.).max(0.)).sqrt());
-        }
-        v.held = if v.blocker.is_some() && v.blocker == was && v.speed < 0.1 {
-            v.held + dt
-        } else {
-            0.
-        };
-        if let Some(k) = v.blocker {
-            let info = scene.car(k)?;
-            let for_me = info.for_tram.is_some_and(|p| {
-                v.parts
-                    .iter()
-                    .any(|q| (q.x - p[0]).hypot(q.y - p[1]) < SECTION)
-            });
-            let hidden =
-                waiting && !scene.seen(info.point) && !scene.seen([v.parts[1].x, v.parts[1].y]);
-            let patience = if v.shove_count > 0 {
-                1.
-            } else if hidden {
-                2.
-            } else if info.mode == CarMode::Traffic {
-                if for_me {
-                    2.
-                } else if scene.seen(info.point) {
-                    30.
-                } else {
-                    12.
-                }
-            } else {
-                15.
-            };
-            if v.held > patience && !info.player {
-                Self::push(v, k)?;
-                v.held = 0.;
-            }
-        }
-        if v.shove_count > 0 {
-            target = target.min(1.5);
-        }
-        v.speed = if v.speed < target {
-            target.min(v.speed + 1.1 * dt)
-        } else {
-            target.max(v.speed - if v.for_player { 2.8 } else { 4.5 } * dt)
-        };
-        v.station = self.line.wrap(v.station + (v.speed * dt).min(to));
-        if gap.is_finite() && v.speed < 0.3 {
-            v.late += dt;
         }
         Ok(())
     }
@@ -893,25 +723,296 @@ impl Service {
             }
         }
         for i in 0..self.actors.len() {
-            let mut v = self.actors.remove(i);
+            let (before, current) = self.actors.split_at_mut(i);
+            let (v, after) = current.split_first_mut().unwrap();
+            let line = &self.lines[v.line];
+            let rail = RailStep {
+                line,
+                before,
+                after,
+                spatial: &self.spatial,
+            };
             let p = v.parts[1];
             let d = (p.x - at[0]).hypot(p.y - at[1]);
             let mut step = dt;
             if d > 800. {
                 v.pending += dt;
                 if v.pending < 0.25 {
-                    self.actors.insert(i, v);
                     continue;
                 }
                 step = v.pending;
             }
             v.pending = 0.;
-            let result = self.step_actor(&mut v, step, scene, d < radius, waiting, random);
+            let result = rail.step_actor(v, step, scene, d < radius, waiting, random);
             if result.is_ok() {
-                self.place(&mut v);
+                place_on(line, v);
             }
-            self.actors.insert(i, v);
             result?;
+        }
+        Ok(())
+    }
+}
+
+fn next_halt_on(line: &Line, v: &mut Actor) {
+    v.halt = (line.before(line.wrap(v.station + HALF), true) + 1) % line.halts.len();
+}
+fn place_on(line: &Line, v: &mut Actor) {
+    for (n, p) in v.parts.iter_mut().enumerate() {
+        let o = (n as f64 - 1.) * STEP;
+        let a = line.at(v.station + o - BOGIE);
+        let b = line.at(v.station + o + BOGIE);
+        *p = Part {
+            x: (a.x + b.x) / 2.,
+            y: (a.y + b.y) / 2.,
+            angle: (b.y - a.y).atan2(b.x - a.x),
+        };
+    }
+    v.moved = true;
+}
+/// A disjoint borrow of the same real ordered population. No Actor is cloned,
+/// removed, replaced or moved into a speculative owner to step it.
+struct RailStep<'a> {
+    line: &'a Line,
+    before: &'a [Actor],
+    after: &'a [Actor],
+    spatial: &'a spatial::Pool,
+}
+impl RailStep<'_> {
+    fn actor(&self, id: TramId) -> Option<&Actor> {
+        self.before.iter().chain(self.after).find(|a| a.id == id)
+    }
+    fn front(&self, v: &Actor) -> f64 {
+        self.line.wrap(v.station + HALF)
+    }
+    fn next_halt(&self, v: &mut Actor) {
+        next_halt_on(self.line, v)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Source step/clearAhead fields and genuine host providers"
+    )]
+    fn clear(
+        &self,
+        v: &mut Actor,
+        dt: f64,
+        front: f64,
+        look: f64,
+        scene: &impl Scene,
+        near: bool,
+        waiting: bool,
+    ) -> Result<f64, NetworkError> {
+        let line = self.line;
+        v.wait_for = None;
+        v.blocker = None;
+        v.for_player = false;
+        let mut saw = false;
+        let old = v.shove;
+        let count = v.shove_count;
+        v.shove_count = 0;
+        v.shove.fill(None);
+        if v.ghost > 0. {
+            v.ghost -= dt;
+        }
+        let mut d = 1.;
+        while d <= look {
+            let p = line.at(front + d);
+            if v.ghost <= 0. {
+                for i in ((p.x - 8.) / 20.).floor() as i64..=((p.x + 8.) / 20.).floor() as i64 {
+                    for j in ((p.y - 8.) / 20.).floor() as i64..=((p.y + 8.) / 20.).floor() as i64 {
+                        {
+                            for o in self.spatial.cells(i * 131072 + j) {
+                                if o.actor == v.id {
+                                    continue;
+                                }
+                                let dx = p.x - o.x;
+                                let dy = p.y - o.y;
+                                let along = dx * o.c + dy * o.s;
+                                if (along - along.clamp(-SECTION / 2., SECTION / 2.))
+                                    .hypot(dx * o.s - dy * o.c)
+                                    > 1.5
+                                {
+                                    continue;
+                                }
+                                let other = self
+                                    .actor(o.actor)
+                                    .ok_or(NetworkError::Invalid("tram spatial owner"))?;
+                                if other.wait_for == Some(v.id) && v.id.0 > other.id.0 {
+                                    continue;
+                                }
+                                v.wait_for = Some(other.id);
+                                if v.speed < 0.1 {
+                                    v.stuck += dt;
+                                } else {
+                                    v.stuck = 0.;
+                                }
+                                let head_on = o.c * p.angle.cos() + o.s * p.angle.sin() < -0.5;
+                                if head_on && v.stuck > 25.
+                                    || v.stuck > if waiting { 30. } else { 90. }
+                                        && !scene.seen([p.x, p.y])
+                                        && !scene.seen([v.parts[1].x, v.parts[1].y])
+                                {
+                                    v.ghost = 6.;
+                                    v.stuck = 0.;
+                                }
+                                return Ok(d);
+                            }
+                        }
+                    }
+                }
+            }
+            if near {
+                let mut blocked = false;
+                scene.near([p.x, p.y], 3., &mut |o| {
+                    if blocked
+                        || matches!(o.kind, ObstacleKind::Tram | ObstacleKind::Piece)
+                        || (o.x - p.x).hypot(o.y - p.y) >= 1.3 + o.r
+                    {
+                        return Ok(());
+                    }
+                    if let Some(k) = o.car_key
+                        && old[..count].contains(&Some(k))
+                    {
+                        Service::push(v, k)?;
+                        return Ok(());
+                    }
+                    if o.kind == ObstacleKind::Player {
+                        saw = true;
+                        if v.spotted < 0.8 {
+                            return Ok(());
+                        }
+                        v.for_player = true;
+                    }
+                    v.blocker = o.car_key;
+                    v.spotted = if saw { v.spotted + dt } else { 0. };
+                    blocked = true;
+                    Ok(())
+                })?;
+                if blocked {
+                    return Ok(d);
+                }
+            }
+            d += 3.5;
+        }
+        v.spotted = if saw { v.spotted + dt } else { 0. };
+        v.stuck = 0.;
+        Ok(f64::INFINITY)
+    }
+    fn step_actor(
+        &self,
+        v: &mut Actor,
+        dt: f64,
+        scene: &impl Scene,
+        near: bool,
+        waiting: bool,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        let line = self.line;
+        let h = &line.halts[v.halt];
+        if v.dwell > 0. {
+            v.speed = 0.;
+            if v.hold {
+                return Ok(());
+            }
+            v.dwell -= dt;
+            if v.dwell <= 0. && h.to.is_some_and(|to| to != h.station) && v.dwell > -60. && !v.rider
+            {
+                let b = line.at(h.to.unwrap());
+                let a = v.parts[1];
+                if scene.seen([a.x, a.y]) || scene.seen([b.x, b.y]) {
+                    return Ok(());
+                }
+            }
+            if v.dwell <= 0. {
+                v.dwell = 0.;
+                if let Some(to) = h.to {
+                    v.station = line.wrap(to + HALF);
+                    self.next_halt(v);
+                } else {
+                    v.halt = (v.halt + 1) % line.halts.len();
+                }
+            }
+            return Ok(());
+        }
+        let front = self.front(v);
+        let to = line.ahead(front, h.station);
+        if to > line.length - 30. {
+            self.next_halt(v);
+            return Ok(());
+        }
+        if to < 0.6 && v.speed < 0.5 {
+            v.dwell = h.dwell * (0.7 + 0.6 * draw(random)?);
+            let cut = v.late.min((v.dwell - 8.).max(0.)).max(0.);
+            v.dwell -= cut;
+            v.late -= cut;
+            v.speed = 0.;
+            return Ok(());
+        }
+        let look = v.speed * v.speed / (2. * 1.2) + 12.;
+        let i = line.before(front, false);
+        let mut target = line.limits[i].1;
+        for k in 1..line.limits.len() {
+            let j = (i + k) % line.limits.len();
+            let d = line.ahead(front, line.limits[j].0);
+            if d > look {
+                break;
+            }
+            target = target.min((line.limits[j].1.powi(2) + 2. * 1.2 * d).sqrt());
+        }
+        target = target.min(if to < 0.6 {
+            0.
+        } else {
+            0.8f64.max((2. * 1.2 * (to - 0.5)).sqrt())
+        });
+        let was = v.blocker;
+        let gap = self.clear(v, dt, front, look, scene, near, waiting)?;
+        if gap.is_finite() {
+            target = target.min((2. * 1.2 * (gap - 4.).max(0.)).sqrt());
+        }
+        v.held = if v.blocker.is_some() && v.blocker == was && v.speed < 0.1 {
+            v.held + dt
+        } else {
+            0.
+        };
+        if let Some(k) = v.blocker {
+            let info = scene.car(k)?;
+            let for_me = info.for_tram.is_some_and(|p| {
+                v.parts
+                    .iter()
+                    .any(|q| (q.x - p[0]).hypot(q.y - p[1]) < SECTION)
+            });
+            let hidden =
+                waiting && !scene.seen(info.point) && !scene.seen([v.parts[1].x, v.parts[1].y]);
+            let patience = if v.shove_count > 0 {
+                1.
+            } else if hidden {
+                2.
+            } else if info.mode == CarMode::Traffic {
+                if for_me {
+                    2.
+                } else if scene.seen(info.point) {
+                    30.
+                } else {
+                    12.
+                }
+            } else {
+                15.
+            };
+            if v.held > patience && !info.player {
+                Service::push(v, k)?;
+                v.held = 0.;
+            }
+        }
+        if v.shove_count > 0 {
+            target = target.min(1.5);
+        }
+        v.speed = if v.speed < target {
+            target.min(v.speed + 1.1 * dt)
+        } else {
+            target.max(v.speed - if v.for_player { 2.8 } else { 4.5 } * dt)
+        };
+        v.station = line.wrap(v.station + (v.speed * dt).min(to));
+        if gap.is_finite() && v.speed < 0.3 {
+            v.late += dt;
         }
         Ok(())
     }
@@ -982,10 +1083,11 @@ impl Ride {
     pub fn upcoming(&self, service: &Service) -> Result<([usize; 6], usize), NetworkError> {
         let v = self.actual(service)?;
         let mut result = [0; 6];
-        let count = 6usize.min(service.line.halts.len().saturating_sub(1));
+        let line = service.line_for(v);
+        let count = 6usize.min(line.halts.len().saturating_sub(1));
         let skip = usize::from(v.dwell > 0.);
         for (i, n) in result.iter_mut().take(count).enumerate() {
-            *n = (v.halt + skip + i) % service.line.halts.len();
+            *n = (v.halt + skip + i) % line.halts.len();
         }
         Ok((result, count))
     }
@@ -1028,8 +1130,8 @@ impl Ride {
         let v = self.actual(service)?;
         Ok(self.destination.map_or(f64::INFINITY, |i| {
             service
-                .line
-                .ahead(service.front(v), service.line.halts[i].station)
+                .line_for(v)
+                .ahead(service.front(v), service.line_for(v).halts[i].station)
         }))
     }
     /// Native host certifies actual available/loaded track probes, never an empty map.
@@ -1054,7 +1156,7 @@ impl Ride {
             let reach = 150f64.max(v.speed * 6. * 4.);
             let mut d = 0.;
             while d <= reach {
-                let p = service.line.at(v.station + d);
+                let p = service.line_for(v).at(v.station + d);
                 if !loaded([p.x, p.y])? {
                     ready = false;
                     break;

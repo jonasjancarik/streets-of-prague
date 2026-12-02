@@ -14,6 +14,7 @@ import {confirmsPort} from './rust-portable-smoke.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {projection,checkSeed} from './rust-courier-smoke.mjs';
 import {routeSummary} from './rust-courier-route.mjs';
+import {tramServiceIdentity} from './rust-package-windows.mjs';
 import {observeTram,selfTest} from './rust-tram-passenger-check.mjs';
 const heldBody=car=>{const {door,...body}=car;return body;};
 const root=resolve(import.meta.dirname,'..'),hash=b=>createHash('sha256').update(b).digest('hex');
@@ -22,6 +23,7 @@ const savePath=(profile,slot)=>join(profile,`kv-${Buffer.from(`save:${slot}`).to
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,value){const raw=JSON.stringify(value,null,2);assert(Buffer.byteLength(raw)<=16*1024*1024,'evidence bound');writeFileSync(p,raw);}
 export async function main(argv){
+  const allServices=argv.includes('--all-services');argv=argv.filter(a=>a!=='--all-services');
   assert(argv.every(a=>/^--(?:binary|data|near-traffic-cache|tram-model-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported tram passenger option; this is silent fixed1/60 correctness');
   const option=k=>argv.find(a=>a.startsWith(`--${k}=`))?.slice(k.length+3);
   assert(option('near-traffic-cache'),'--near-traffic-cache=FILE required');
@@ -30,7 +32,9 @@ export async function main(argv){
   const seedRaw=read(savePath(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),initial=checkSeed(seed,index),seedHash=hash(seedRaw),validator=await sourceValidator();assert(validator.upgrade(seed));
   assert.equal(seedHash,'8669bda791f2321684fd23f93b99e3a5c8713a56fb8e50d11e6ed8c81cd469bd','this ordinary demo uses the unchanged genuine Praha foot seed');
   const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024)),near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024));
-  assert(option('tram-model-cache'),'--tram-model-cache=FILE required');const tramCache=resolve(root,option('tram-model-cache')),tramHash=hash(read(tramCache,32*1024*1024));
+  assert(option('tram-model-cache'),'--tram-model-cache=FILE required');const tramCache=resolve(root,option('tram-model-cache')),tramHash=hash(read(tramCache,64*1024*1024));
+  const tramIdentity=tramServiceIdentity(read(tramCache,64*1024*1024),read(join(data,'lines.json'),1024*1024),read(join(root,'public/trams.glb'),4*1024*1024),read(join(root,'public/car-drivers.glb'),1024*1024));
+  if(allServices){assert.equal(tramIdentity.format,'sop-tram-service-v2');assert.equal(tramIdentity.routes,37);assert.equal(tramIdentity.label_layers,184);}
   const inputs=Object.fromEntries(['index.json','lines.json','signals.json','tiles/52_61.json'].map(n=>{const b=read(join(data,n),4*1024*1024);return[n,{bytes:b.length,sha256:hash(b)}];}));
   const sourceHashes=Object.fromEntries(['src/trams.ts','src/ride.ts','src/tramStreet.ts','src/main.ts','scripts/rust-tram-passenger-smoke.mjs','scripts/rust-tram-passenger-check.mjs','scripts/rust-metro-check.mjs','scripts/rust-fixed-steps.mjs','scripts/rust-control.mjs','scripts/game-lock.mjs'].map(p=>[p,hash(read(join(root,p),1024*1024))]));
   const out=join(root,'docs/evidence/rust-tram-passenger-smoke',`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(savePath(profile,seedSlot),seedRaw,{flag:'wx'});
@@ -42,13 +46,13 @@ export async function main(argv){
   async function call(command){bound();assert(child?.confirmed&&!child.exited,'only confirmed owned child may receive commands');const s=await send(command,child.port);if(s.game)last=s;return s;}
   function valid(s){bound();assert.equal(s.handling,'physical');assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual player support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));
     if(s.motion)assert.equal(s.motion.fault,null);if(s.traffic?.state)assert.equal(s.traffic.state.fault,null);if(s.crowd?.state)assert.equal(s.crowd.state.fault,null);assert(s.police?.requested);if(s.police.runtime)assert.equal(s.police.runtime.fault,null);if(s.police.arrest)assert.equal(s.police.arrest.fault,null);return s;}
-  function mark(label,s=last){assert(trace.length<96,'bounded tram trace');trace.push({label,run:child?.number,game:s.game,progress:s.progress,player_vehicle:s.player_vehicle,police:s.police,trams:s.trams,tram_wait:s.tram_wait,tram_ride:s.tram_ride,courier_walk:s.courier_walk,graphics:s.graphics});}
+  function mark(label,s=last){assert(trace.length<96,'bounded tram trace');const trams=structuredClone(s.trams);if(allServices&&trams?.runtime){const r=trams.runtime;r.actor_count=r.actors.length;r.actors=r.actors.filter(a=>a.rider||Math.hypot(a.parts[1].x-s.game.walker.x,a.parts[1].y-s.game.walker.y)<430);}trace.push({label,run:child?.number,game:s.game,progress:s.progress,player_vehicle:s.player_vehicle,police:s.police,trams,tram_wait:s.tram_wait,tram_ride:s.tram_ride,courier_walk:s.courier_walk,graphics:s.graphics});}
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
   async function ready(label,generation=-1){const until=Date.now()+90000;while(Date.now()<until){assert(!child.exited,child.log);const s=await call({op:'status'});assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert(!s.police?.error&&!s.police?.gpu_error,JSON.stringify(s.police));
     // Resources prepare on render/event turns. Optional distant scenery is
     // allowed to remain budget-refused; actual support/readiness is mandatory.
     assert(!s.trams?.error&&!s.trams?.gpu_error&&!s.trams?.runtime?.fault,JSON.stringify(s.trams));
-    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy){valid(s);if(s.trams?.ready&&s.trams.render){mark(label,s);return s;}}await sleep(30);
+    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy){valid(s);if(s.trams?.ready&&s.trams.render){assert.equal(s.trams.profile,allServices?'native_known_all_source_tram_services':'native_known_praha_line_14_ref_15');mark(label,s);return s;}}await sleep(30);
   }throw Error(`owned readiness timeout: ${label}`);}
   async function start(slot,label){bound();assert(!child);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
@@ -79,15 +83,15 @@ export async function main(argv){
     await call({op:'saved_games',action:'activate'});s=await call({op:'status'});assert(s.saved_games.state.confirming&&!s.restoring);await call({op:'saved_games',action:'activate'});s=await fresh(await ready('tram-menu-reloaded'));assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(savePath(profile,'auto'),1024*1024)),saved.sha256);return s;
   }
   try{await lease.take();deadline=Date.now()+600000;let s=await start(seedSlot,'genuine-cold-foot');assert.equal(s.progress.clock,seed.clock);assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003);
-    evidence=await observeTram({call,step,mark,shot,recover,recordWalkRoute:r=>record(walks,'walk',r)});
+    evidence=await observeTram({call,step,mark,shot,recover,recordWalkRoute:r=>record(walks,'walk',r),allServices});
     saved=await save();await menuLoad();await shot('tram-source-menu-third','third');await retire();s=await fresh(await start(saved.slot,'tram-fresh-source-resume'));await shot('tram-fresh-eye','eye');await shot('tram-fresh-top','overhead');await retire();passed=true;
   }catch(e){error=e;}finally{try{
     for(const a of runs)clearTimeout(a.timer);if(child&&!child.exited){if(child.confirmed)try{await send({op:'shutdown'},child.port);}catch{}await Promise.race([child.done,sleep(3000)]);if(!child.exited){child.process.kill();await Promise.race([child.done,sleep(3000)]);}}
     for(const a of runs)if(a.exited)a.cleanup??={exited:true,exit:a.exit??null};
-    try{assert.equal(hash(read(savePath(seedProfile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(savePath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);assert.equal(hash(read(tramCache,32*1024*1024)),tramHash);
+    try{assert.equal(hash(read(savePath(seedProfile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(savePath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);assert.equal(hash(read(tramCache,64*1024*1024)),tramHash);
       if(saved)assert.equal(hash(read(savePath(profile,saved.slot),1024*1024)),saved.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),1024*1024)),h);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),4*1024*1024)),b.sha256);
     }catch(e){error??=e;passed=false;}passed=passed&&!error&&!interrupted&&runs.length===2&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
-    json(join(out,'result.json'),{passed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,source_hashes:sourceHashes,save_source_sha256:validator.sha256,initial_local:initial,near_cache:near,near_sha256:nearHash,tram:evidence,tram_cache:tramCache,tram_cache_sha256:tramHash,saved,directions,walk_directions:walks,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.process.pid,args:a.args,cleanup:a.cleanup??null,timeout:!!a.timeout})),error:error?.stack??null});
+    json(join(out,'result.json'),{passed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,source_hashes:sourceHashes,save_source_sha256:validator.sha256,initial_local:initial,near_cache:near,near_sha256:nearHash,all_services:allServices,tram:evidence,tram_cache:tramCache,tram_cache_sha256:tramHash,tram_identity:tramIdentity,saved,directions,walk_directions:walks,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.process.pid,args:a.args,cleanup:a.cleanup??null,timeout:!!a.timeout})),error:error?.stack??null});
   }finally{for(const s of signals)process.removeListener(s,interrupt);lease.out();}}
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed ordinary Source tram passenger lifecycle: ${out}`);
 }

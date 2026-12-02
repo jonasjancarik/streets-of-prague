@@ -75,6 +75,10 @@ struct TransitFrame {
     next: usize,
     input: Controls,
 }
+pub struct Candidate {
+    owner: native_tram_service::State,
+    _staging: Option<TemporaryCpu>,
+}
 pub struct State {
     pub owner: Option<native_tram_service::State>,
     frame: Option<TransitFrame>,
@@ -140,6 +144,15 @@ impl State {
             o.rebind(epoch)
         }
     }
+    pub fn publish_candidate(&mut self, candidate: Option<Candidate>) {
+        let (owner, staging) = match candidate {
+            Some(c) => (Some(c.owner), c._staging),
+            None => (None, None),
+        };
+        let old = std::mem::replace(&mut self.owner, owner);
+        drop(old);
+        drop(staging);
+    }
     pub fn replace_scene(&mut self, epoch: u32) {
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release)
@@ -172,10 +185,6 @@ impl State {
             self.rebind(epoch)
         }
         if self.prepared.is_some() || self.pending.is_some() || self.error.is_some() {
-            return Ok(None);
-        }
-        if index.area != "praha" {
-            self.error = Some("The admitted tram service requires the actual Praha map".into());
             return Ok(None);
         }
         let graph = match budget.reserve_memory(native_tram_assets::LINE_STAGING_BYTES) {
@@ -246,7 +255,7 @@ impl State {
         let ahead = (0..4).filter_map(move |i| {
             let o = self.owner.as_ref().filter(|o| o.active())?;
             let v = o.ride.actual(&o.service).ok()?;
-            let p = o.service.line.at(v.station + i as f64 * 60.);
+            let p = o.service.line_for(v).at(v.station + i as f64 * 60.);
             Some(([p.x, p.y], [p.x, p.y]))
         });
         missing.into_iter().chain(ahead)
@@ -265,7 +274,14 @@ impl State {
         for r in &mut self.rows {
             r.clear()
         }
-        let _ = write!(self.rows[0], "TRAM {}", o.service.line.reference);
+        let route = o
+            .ride
+            .vehicle
+            .and_then(|id| o.service.actor(id))
+            .map(|v| v.line)
+            .or_else(|| o.board.selected_route())?;
+        let line = &o.service.lines()[route];
+        let _ = write!(self.rows[0], "TRAM {}", line.reference);
         if balance < 1e12 {
             let _ = write!(self.rows[0], "   {balance:.0} KC");
         } else {
@@ -295,7 +311,7 @@ impl State {
                 } else {
                     "  "
                 });
-                for c in o.service.line.halts[*h].name.chars().take(58) {
+                for c in line.halts[*h].name.chars().take(58) {
                     self.rows[3 + i].push(c)
                 }
             }
@@ -325,13 +341,19 @@ impl State {
                     self.rows[3 + i],
                     "{} {}  {}",
                     if r.mine { ">" } else { " " },
-                    o.service.line.reference,
+                    o.service.lines()[r.route].reference,
                     if r.here {
                         if cs { "VE STANICI" } else { "HERE" }
                     } else {
                         if cs { "PRIJIZDI" } else { "DUE" }
                     }
                 );
+                if let Some(v) = o.service.actor(r.tram) {
+                    self.rows[3 + i].push(' ');
+                    for c in o.service.line_for(v).headsign(v.station).chars().take(32) {
+                        self.rows[3 + i].push(c);
+                    }
+                }
                 if !r.here {
                     let _ = write!(self.rows[3 + i], " {:.0} MIN", (r.eta / 60.).ceil());
                 }
@@ -340,7 +362,7 @@ impl State {
         Some(&self.rows)
     }
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_praha_line_14_ref_15","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["other_36_lines","F_driving","ambient_stop_queues","rapier_tram_proxies"]})
+        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["F_driving","ambient_stop_queues","rapier_tram_proxies"]})
     }
 }
 impl App {
@@ -450,7 +472,7 @@ impl App {
                 let actor = owner.ride.actual(&owner.service)?;
                 let next = owner
                     .service
-                    .line
+                    .line_for(actor)
                     .at(actor.station + (actor.speed + 1.1 * frame.steps.dt) * frame.steps.dt);
                 let world = GroundView::new(
                     &self.mvp.as_ref().context("tram world")?.world,
@@ -534,7 +556,7 @@ impl App {
             self.tram_service.hold = Some("inspector_preparing");
             return Ok(true);
         };
-        let held_ticket=self.progress.wallet.held().is_some();
+        let held_ticket = self.progress.wallet.held().is_some();
         let owner = self.tram_service.owner.as_mut().unwrap();
         if let Err(e) = owner.board(
             &self.gpu.as_ref().context("tram renderer")?.renderer,
@@ -550,7 +572,7 @@ impl App {
         self.tram_service.ride_at = None;
         self.tram_service.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
         if held_ticket && self.progress.wallet.held().is_none() {
-            self.progress.ticket_capture=sop_app::persistence::live::TicketCapture::Expired;
+            self.progress.ticket_capture = sop_app::persistence::live::TicketCapture::Expired;
         }
         self.input.jump = false;
         self.game.walker.vx = 0.;
@@ -595,7 +617,17 @@ impl App {
                 );
             }
         }
-        self.tram_service.owner.as_mut().unwrap().leave()?;
+        let actor = owner.ride.actual(&owner.service)?;
+        let landing = native_tram_service::Landing {
+            tram: actor.id,
+            route: actor.line,
+            halt: actor.halt,
+            exit: [exit.x, exit.y],
+            point,
+        };
+        let owner = self.tram_service.owner.as_mut().unwrap();
+        owner.leave()?;
+        owner.last_landing = Some(landing);
         self.game.walker.x = point[0];
         self.game.walker.y = point[1];
         self.game.walker.h = exit.angle;
@@ -631,10 +663,10 @@ impl App {
             self.tram_service.ride_at = None;
             return Ok(());
         };
-        let held_ticket=self.progress.wallet.held().is_some();
+        let held_ticket = self.progress.wallet.held().is_some();
         let ticket = self.progress.wallet.has_ticket(self.progress.clock.t);
         if held_ticket && !ticket {
-            self.progress.ticket_capture=sop_app::persistence::live::TicketCapture::Expired;
+            self.progress.ticket_capture = sop_app::persistence::live::TicketCapture::Expired;
         }
         if self.tram_service.ticket_was && !ticket {
             owner
@@ -744,7 +776,8 @@ impl App {
                         self.progress.clock.t,
                         sop_core::money::TICKET,
                     ) {
-                        self.progress.ticket_capture=sop_app::persistence::live::TicketCapture::Purchased;
+                        self.progress.ticket_capture =
+                            sop_app::persistence::live::TicketCapture::Purchased;
                     }
                 }
             }
@@ -767,7 +800,8 @@ impl App {
                     self.progress.clock.t,
                     sop_core::money::TICKETS[n],
                 ) {
-                    self.progress.ticket_capture=sop_app::persistence::live::TicketCapture::Purchased;
+                    self.progress.ticket_capture =
+                        sop_app::persistence::live::TicketCapture::Purchased;
                 }
             }
             KeyCode::Space | KeyCode::KeyR => {}
@@ -827,6 +861,11 @@ impl App {
             });
             self.tram_service.gpu_error = result.err().map(|e| format!("{e:#}"));
         }
+        for row in &mut self.tram_service.rows {
+            if row.capacity() < 256 {
+                row.reserve(256 - row.len());
+            }
+        }
         if startup_pending
             || self.menu_loading
             || gpu.renderer.trams_admission(&prepared.models).is_err()
@@ -866,10 +905,8 @@ impl App {
             .prepare_trams(stream.navigation.drive.budget())
             .map_err(|e| anyhow::anyhow!("tram contact reservation: {e:?}"))?;
         if self.tram_service.owner.is_none() {
-            for row in &mut self.tram_service.rows {
-                row.reserve(192);
-            }
             let budget = stream.navigation.drive.budget();
+            let mut random = self.random;
             let owner = native_tram_service::State::new(
                 self.scene_epoch,
                 self.scene_epoch.max(1),
@@ -877,8 +914,9 @@ impl App {
                 prepared.models.clone(),
                 budget,
                 &self.progress.clock,
-                &mut || self.random.draw(),
+                &mut || random.draw(),
             )?;
+            self.random = random;
             self.tram_service.owner = Some(owner);
             self.tram_service.hold = None;
         }
@@ -903,6 +941,65 @@ impl App {
             self.tram_service.cpu_compact = true;
         }
         Ok(())
+    }
+    /// Cold assets and the actual adapter are ready before the unpublished
+    /// Source scene's constructors consume their cloned SessionRandom.
+    pub(super) fn tram_cold_ready(&self) -> bool {
+        !self.options.trams
+            || self
+                .streaming
+                .as_ref()
+                .zip(self.tram_service.prepared.as_ref())
+                .zip(self.gpu.as_ref())
+                .is_some_and(|((stream, p), gpu)| {
+                    p.service.owns_map(stream.index())
+                        && self.tram_service.error.is_none()
+                        && gpu.renderer.trams_admission(&p.models).is_ok()
+                })
+    }
+    pub(super) fn construct_tram_candidate(
+        &self,
+        epoch: u32,
+        clock: &sop_core::clock::Clock,
+        random: &mut sop_core::random::SessionRandom,
+    ) -> Result<Option<Candidate>> {
+        if !self.options.trams {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            self.tram_cold_ready(),
+            "actual tram cold admission unavailable"
+        );
+        let p = self.tram_service.prepared.as_ref().unwrap();
+        let stream = self.streaming.as_ref().unwrap();
+        // A menu candidate coexists with the live fleet until exact save publication.
+        let staging = if self.tram_service.owner.is_some() {
+            Some(
+                stream
+                    .cache
+                    .reserve_temporary_cpu(native_tram_service::RUNTIME_STAGING_BYTES)
+                    .context("tram candidate CPU budget unavailable")?,
+            )
+        } else {
+            None
+        };
+        let owner = native_tram_service::State::new(
+            epoch,
+            epoch.max(1),
+            p.service.clone(),
+            p.models.clone(),
+            stream.navigation.drive.budget(),
+            clock,
+            &mut || random.draw(),
+        )?;
+        anyhow::ensure!(
+            owner.retained_bytes() <= native_tram_service::RUNTIME_STAGING_BYTES,
+            "actual tram runtime exceeded staged bound"
+        );
+        Ok(Some(Candidate {
+            owner,
+            _staging: staging,
+        }))
     }
     pub(super) fn tram_status(&self) -> serde_json::Value {
         let mut status = self
