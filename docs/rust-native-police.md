@@ -98,9 +98,9 @@ incomplete subset, which is invalidated when real graph receipts change.
 
 Run from the repository root, after Root builds the combined candidate:
 
-`~powershell
+```powershell
 node scripts/rust-police-smoke.mjs --binary=rust/target/release/sop-native.exe --near-traffic-cache=PATH_TO_REAL_CACHE
-`~
+```
 
 The observer uses the unchanged genuine Praha foot seed
 `docs/evidence/rust-map-seed/1796120036036-47364/profile` (slot
@@ -124,3 +124,13 @@ dynamic beacon/glow and full formed police finishes remain open, alongside all
 higher-star/PIT/weapons/helicopter/roadblock and no-ticket inspector consumers.
 The packaged asset group and flag validation are ready, but existing launchers
 are unchanged pending that live review.
+
+Root integrated the aggregate with mature-trunk contacts and compact HUD for one
+shared candidate. Wanted appends a contextual row without replacing essential
+save/map/jobs text. Cold observer readiness waits for real assets/GPU resources;
+patrol runtime admission still advances through ordinary neutral fixed ticks.
+The focused observer checks and police package-admission case pass. A broader
+package test attempt retains three sandbox `EPERM` junction-creation failures;
+these do not become passing filesystem evidence. Root also repairs the inherited
+Core/World test-only style lints before its combined strict build; earlier failed
+checks remain historical failures.

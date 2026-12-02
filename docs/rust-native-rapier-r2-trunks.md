@@ -2,10 +2,11 @@
 
 This opt-in R2 slice gives nearby mature broadleaf lower stems genuine fixed
 colliders in the same Rapier Scene as the original Hatch and mapped bins.
-It closes the actual weather/bin route's tree5/36 contact barrier. It does not
+It implements the missing admission exposed at the weather/bin route's tree5/36
+contact barrier; live qualification is pending. It does not
 complete tree falling, young-tree/shrub/conifer interaction, upper branches,
-TreeEscape or the default driving migration. Existing legacy handling remains
-available; Physical is the sole handling mode.
+TreeEscape or the default driving migration. The existing Physical build remains
+the interim baseline; Physical is the sole handling mode.
 
 ## Actual failure and source geometry
 

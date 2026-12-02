@@ -146,7 +146,10 @@ impl State {
         let index = self.ordinary_rows[..rows.len()]
             .iter()
             .position(String::is_empty)
-            .unwrap_or(rows.len() - 1);
+            .unwrap_or(rows.len());
+        if index == self.ordinary_rows.len() {
+            return rows;
+        }
         let line = &mut self.ordinary_rows[index];
         line.clear();
         line.push_str(if language == sop_app::persistence::preferences::Lang::Cs {
@@ -162,7 +165,7 @@ impl State {
         } else {
             "  SEARCH"
         });
-        &self.ordinary_rows[..rows.len()]
+        &self.ordinary_rows[..rows.len().max(index + 1)]
     }
     pub fn on_wasted(&mut self, count: u64) {
         let previous = self.wasted_seen.replace(count);

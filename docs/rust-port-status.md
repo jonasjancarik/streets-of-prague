@@ -19,10 +19,12 @@ now follows a fixed real level-zero corridor and selects an actual nearby
 contact; that correction awaits the next compatible candidate. The weather/bin
 replay `1796187561800-41108` reaches the
 real bin hit, then truthfully stops at unsupported mapped mature trunk row5;
-row36 shares that corridor. Complete trunk collision is now the physics lane's
-next runnable slice. No world actors are removed and failed receipts remain
-failed. Native police/arrest and complete static tram rails/deck finishes advance
-in their independent worktrees. Ready precipitation after recovery/fresh remains
+row36 shares that corridor. The complete bounded mature-stem consumer is now
+integrated, together with the complete opt-in one-star police/arrest feature,
+for one shared runtime build and affected practical scenarios. No world actors
+are removed and failed receipts remain failed. Static tram rails/deck finishes
+continue independently, including measured projection admission. Ready
+precipitation after recovery/fresh remains
 open because this replay did not reach those stages.
 
 The ordinary [HUD](rust-native-hud.md#compact-ordinary-picture) is now compacted
@@ -108,8 +110,11 @@ CPU pressure left two ordinary tiles in sticky capacity failure. The integrated
 capacity refusals and reserves the actual retained size before rebuilding, with
 no raised budgets or semantic-error retry. Focused ownership/capacity checks pass;
 the complete later western route above passes without triggering a capacity retry.
-First-Hatch R2 is integrated within its accepted opt-in scope. Complete one-star
-police/arrest remains an independent worktree feature, not installed gameplay.
+First-Hatch R2 is integrated within its accepted opt-in scope. One-star
+[police/arrest](rust-native-police.md) is integrated in source: actual patrols,
+officers, wanted notices, kept-body arrest and supported custody arrival, HUD/
+siren and compatible heat saves. Shared-candidate live acceptance is pending;
+escape, higher-star responders and inspector integration remain open.
 
 The native pedestrian Courier now completes an actual Zborovská → Vítězná walk
 in frozen `601f468f` (source `427e2d01`), receipt `1796138805422-45432`: ordinary

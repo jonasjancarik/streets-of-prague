@@ -174,9 +174,9 @@ mod tests {
         );
         assert!(p.retained_bytes() < 240 * 1024);
         let fence = p.rgba(Atlas::Fence);
-        assert!(fence.chunks_exact(4).any(|p| p[3] == 0));
-        assert!(fence.chunks_exact(4).any(|p| p[3] == 255));
-        assert!(p.rgba(Atlas::Hedge).chunks_exact(4).all(|p| p[3] == 255));
+        assert!(fence.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
+        assert!(fence.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+        assert!(p.rgba(Atlas::Hedge).as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         let mut wrong = ENCODED.to_vec();
         let n = wrong.len();
         wrong[n - 1] ^= 1;
