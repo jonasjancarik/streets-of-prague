@@ -20,6 +20,21 @@ import {westernPlan,observeWestern,westernWalkingAllowance} from './rust-rapier-
 import {selfTest as treeWalkTest} from './rust-rapier-underpass-tree-walk.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+// Observer-only ordinary foot controls around the ACTUAL parked Hatch. These
+// corners are not a WalkingWay, placement change or a world/body collision fix.
+function parkedReviewCandidates(s,goal){
+  const c=s.game.car,w=s.game.walker,g=c.interaction_geometry;
+  assert(g&&[c.x,c.y,c.h,g.length,g.width].every(Number.isFinite)&&g.length>0&&g.width>0);
+  const co=Math.cos(c.h),si=Math.sin(c.h),local=p=>{const x=p[0]-c.x,y=p[1]-c.y;return[x*co+y*si,-x*si+y*co];};
+  const a=local([w.x,w.y]),b=local(goal);
+  if(a[1]*b[1]>=0||Math.abs(a[0])>g.length/2+.8)return[];
+  assert(Math.hypot(c.vx,c.vy)<.1,'review bypass requires actual parked body');
+  const door=Math.max(0,...g.doors.map(d=>Math.abs(d.front-d.back))),width=g.width/2+door+.6,length=g.length/2+.8,side=Math.sign(a[1]);
+  const world=([x,y])=>[c.x+x*co-y*si,c.y+x*si+y*co];
+  const candidates=[-length,length].map(x=>[[a[0],side*width],[x,side*width],[x,-side*width]].map(world));
+  const cost=points=>{let p=[w.x,w.y],sum=0;for(const q of [...points,goal]){sum+=Math.hypot(q[0]-p[0],q[1]-p[1]);p=q;}return sum;};
+  return candidates.sort((a,b)=>cost(a)-cost(b));
+}
 const slotPath=(p,s)=>join(p,'kv-'+Buffer.from('save:'+s).toString('hex')+'.json');
 export function initializingStatus(s){
   assert(s&&typeof s==='object','actual native status required');
@@ -101,7 +116,7 @@ export async function main(argv,scenario=null){
   async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(command.op==='status'||s.game)last=s;return s;}
   function valid(s){assert.equal(s.handling,'physical');assert(!s.physics?.error&&!s.physics?.scene?.fault&&!s.physics?.io?.upgrade?.error,JSON.stringify(s.physics));assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert.equal(s.presentation_error,null);scenario?.validate?.(s);return s;}
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
-  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk});}
+  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);assert.deepEqual(s.physics.home,source.home);assert.deepEqual(s.physics.home_rows,source.rows.map(r=>r.row));mark(label,s);return s;}await sleep(30);
   }throw Error('real source readiness timeout: '+label);}
@@ -117,7 +132,24 @@ export async function main(argv,scenario=null){
     const r={index:i,file,stored:file!==null,bytes,sha256:hash(raw),state:way.state,revision:way.revision,gap:way.gap,length:way.length,start_access:way.start_access,start_gap:way.start_gap};walkDirections.push(r);return r;}
   async function stop(){const a=active;await call({op:'shutdown'});await Promise.race([a.done,sleep(15000)]);assert(a.exited&&a.exit?.code===0,a.log);assert(!/panicked|uncaptured GPU error/i.test(a.log));a.cleanup={exited:true,exit:a.exit};clearTimeout(a.timer);active=null;}
   async function shot(label,view){await call({op:'view',view});await step({handbrake:last.game.driving},24);const status=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});checkFacadeCapture(captured,view,label==='r1-cold-third'?'cold-third':label,facadeProof);return captured;}
-  async function walkTo(point,label){let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play);await call({op:'view',view:'eye'});let best=Infinity,stalled=0;
+  async function walkTo(point,label){let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play);
+    if(label==='r1-actual-supported-pedestrian'){
+      const candidates=parkedReviewCandidates(s,point),level=s.game.walker_support.level,car=structuredClone(s.game.car);let queries=0,chosen=null;
+      for(const path of candidates){let from=[s.game.walker.x,s.game.walker.y],clear=true;
+        for(const to of [...path,point]){const n=Math.max(1,Math.ceil(Math.hypot(to[0]-from[0],to[1]-from[1])/.25));
+          for(let i=1;i<=n&&clear;i++)for(const [dx,dy] of [[0,0],[.3,0],[-.3,0],[0,.3],[0,-.3]]){
+            assert(++queries<=1200,'bounded parked-body surface preflight');
+            const p=await call({op:'surface',x:from[0]+(to[0]-from[0])*i/n+dx,y:from[1]+(to[1]-from[1])*i/n+dy,level});
+            if(!(p.ready&&p.level===level&&p.cell===0&&Number.isFinite(p.height))){clear=false;break;}
+          }if(!clear)break;from=to;
+        }if(clear){chosen=path;break;}
+      }
+      if(candidates.length){assert(chosen,'neither actual parked-body bypass has clear ready support');originalHatch(s,{occupied:false});
+        for(let i=0;i<chosen.length;i++){s=await walkTo(chosen[i],label+'-around-parked-'+i);assert(Math.hypot(s.game.car.x-car.x,s.game.car.y-car.y)<.2,'review bypass moved parked body');}
+        mark('r1-actual-parked-body-bypass',{...s,review_walk:{car:{position:[car.x,car.y],heading:car.h,geometry:car.interaction_geometry},goal:point,corners:chosen,surface_queries:queries,level,scope:'ordinary local controls around actual parked body; not a WalkingWay'}});
+      }
+    }
+    await call({op:'view',view:'eye'});let best=Infinity,stalled=0;
     for(let n=0;n<1500;n++){const w=s.game.walker,d=Math.hypot(w.x-point[0],w.y-point[1]);if(d<.3){mark(label,s);return s;}assert(d<25,'ordinary bounded review walk');await call({op:'orbit',yaw:wrap(Math.atan2(point[1]-w.y,point[0]-w.x)-w.h),pitch:0});s=await step({throttle:d<1?.4:.7});if(d<best-.03){best=d;stalled=0;}else stalled++;assert(stalled<240,'ordinary review walking is obstructed');}throw Error('bounded real walk did not arrive');}
   async function turnTo(point){
     // Let ordinary walking coast settle, then consume the queued body turn on
