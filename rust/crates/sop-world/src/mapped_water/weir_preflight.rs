@@ -39,7 +39,7 @@ fn actual_weir_pair_credit() -> Result<()> {
         &ready(files.read("street-furniture.json"))?,
         &ready(files.read("lamps.bin.gz"))?,
     )?);
-    let rows = std::fs::read_dir(&files.0.join("tiles"))?
+    let rows = std::fs::read_dir(files.0.join("tiles"))?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let p = e.path();
