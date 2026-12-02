@@ -149,6 +149,7 @@ impl App {
         }
         self.audio_events.r2_prop_preflight(u64::from(self.scene_epoch)).map_err(anyhow::Error::msg)?;
         self.physics.r2_consumer_wait(None);
+        if let Some((motion,_))=&mut self.city_motion{motion.prepare_external_capacity().map_err(|e|anyhow::anyhow!("R2 cold receipt capacity: {e:?}"))?;}
         macro_rules! hold {
             ($why:expr) => {{
                 self.physics.r2_consumer_wait(Some($why));
@@ -194,30 +195,39 @@ impl App {
             ||c.bags().iter().any(|b|!world.ready(b.x,b.y)||!world.height(b.x,b.y).is_finite())){
             hold!("actual_cycle_effect_frame_unavailable");
         }
+        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.physics.r2_ridden_ids(),owned_id,[at,owned.map_or(at,|(_,c,_)|[c.x,c.y])],&world){Ok(p)=>p,Err(reason)=>hold!(reason)};
         let mut riders=[None;8];
         let mut rider_count=0;
         let mut input = Inputs::default();
         let near = |x: f64, y: f64, v: f64| -> bool {
-            ([at,owned.map_or(at,|(_,c,_)|[c.x,c.y])]).into_iter().any(|at|
+            [at,owned.map_or(at,|(_,c,_)|[c.x,c.y])].into_iter().chain(ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0))).any(|at|
                 (x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt())
         };
+        // Source throws use the OTHER presolve contact-point velocity. Include
+        // actual admitted peer/profile/angular bounds, not only Bike.vmax.
+        let peer_speed=std::iter::once(original).chain(owned.map(|(_,c,_)|c))
+            .chain(self.city_traffic.iter().flat_map(|t|t.agents()).map(|a|&a.vehicle().car).filter(|c|near(c.x,c.y,c.speed())))
+            .chain(self.city_motion.iter().flat_map(|m|m.0.loose()).map(|v|&v.vehicle().car).filter(|c|near(c.x,c.y,c.speed())))
+            .map(|c|{let spin=c.external_motion.map_or(c.w.abs(),|m|glam::DVec3::from_array(m.angular_velocity).length());c.speed().max(c.vmax())+spin*c.dimensions().length}).fold(0.,f64::max);
+        ensure!(peer_speed.is_finite(),"R2 actual incoming rider velocity bound");
         if let Some(traffic) = &self.city_traffic {
             for a in traffic.agents() {
                 let v = a.vehicle();
-                if Some(v.id())!=owned_id&&near(v.car.x, v.car.y, v.car.speed()) {
+                if Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||near(v.car.x, v.car.y, v.car.speed())) {
                     let held=traffic.actor_held(v.id());
                     if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
                     if !held && let Some(rider)=v.car.cycle_rider(){
                         if v.support.level!=Some(0)||v.support.height.is_none(){hold!("actual_rider_level_support");}
                         if rider_count==riders.len(){hold!("actual_rider_capacity");}
                         let d=v.car.dimensions();
-                        let speed=v.car.speed().max(v.car.vmax());
+                        let speed=v.car.speed().max(v.car.vmax()).max(peer_speed*2.5+3.);
                         let reach=d.width/2.+0.5+speed*0.05+3.2+1.;
                         riders[rider_count]=Some(crate::native_crowd::rider_reservation::Request{
                             id:v.id(),rider,bag:v.car.courier.is_some(),
                             region:[[v.car.x-reach,v.car.y-reach],[v.car.x+reach,v.car.y+reach]],
                         });rider_count+=1;
                     }
+                    if ridden_plan.contains(v.id()){continue;}
                     let pose = if held { traffic.poses().iter().find(|p|p.id==v.id()).map(|p|p.transform)
                         .or_else(||traffic.cycle_poses().iter().find(|p|p.id==v.id()).map(|p|p.transform))
                         .context("R2 held Traffic pose unavailable")?
@@ -240,7 +250,7 @@ impl App {
         if let Some((motion, _)) = &self.city_motion {
             for a in motion.loose() {
                 let v = a.vehicle();
-                if Some(v.id())!=owned_id && near(v.car.x, v.car.y, v.car.speed()) {
+                if Some(v.id())!=owned_id && !ridden_plan.contains(v.id()) && near(v.car.x, v.car.y, v.car.speed()) {
                     if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&v.car,a.held(),&world).map_err(|e|anyhow::anyhow!("R2 loose consumer: {e:?}"))?{hold!(reason);}
                     let pose = if a.held() {
                         a.retained_transform()
@@ -345,7 +355,10 @@ impl App {
             .iter()
             .filter(|p| matches!(p.key, ActorKey::Car(_)))
             .count();
-        let possible_pairs=cars*if owned.is_some(){2}else{1}+usize::from(owned.is_some());
+        ensure!(cars+ridden_plan.len()<=32&&input.iter().count()+ridden_plan.len()<=41,"R2 combined actual actor capacity");
+        let dynamic=1+usize::from(owned.is_some())+ridden_plan.len();
+        let possible_pairs=cars*dynamic+dynamic*(dynamic-1)/2;
+
         if possible_pairs > 0 {
             let Some((motion, bridge)) = &self.city_motion else {
                 anyhow::bail!("R2 car contact owner absent");
@@ -388,6 +401,7 @@ impl App {
             }
             }
         }
+        if ridden_plan.len()>0&&self.cycle_visuals.as_ref().is_none_or(|v|self.gpu.as_ref().is_none_or(|g|!g.renderer.city_ridden_wheels_ready(&v.assets.bodies))){hold!("actual_ridden_wheel_picture");}
         if rider_count>0 {
             let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
             let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};
@@ -417,9 +431,8 @@ impl App {
             && self.gpu.as_ref().is_none_or(|g|!g.renderer.standing_tree_owns(source)){
             hold!("actual_trunk_model_picture_owner");
         }
-        if !self
-            .physics
-            .prepare_r2_pair(u64::from(self.scene_epoch), original, matrix, &input,self.standing_source.as_ref(),owned)?
+        let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),&world)?;
+        if !self.physics.prepare_r2_pair_ridden(u64::from(self.scene_epoch),original,matrix,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired)?
         {
             if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){contacts.cancel_external(crowd)?;}
             return Ok(false);
@@ -441,6 +454,7 @@ impl App {
                 ids,
             )?;
         }
+        self.r2_ridden_plan=ridden_plan;
         self.r2_input = Some(input);
         Ok(true)
     }
@@ -493,7 +507,7 @@ pub fn queue_car_contacts(
     let m = original
         .external_motion
         .context("R2 actual readback absent")?;
-    let mut records = [None; 32];
+    let mut records = [None; crate::native_motion::EXTERNAL_CONTACT_CAPACITY];
     let mut len = 0;
     for c in physics.r2_contacts() {
         if let ActorKey::Car(Some(id)) = c.key {
@@ -512,14 +526,16 @@ pub fn queue_car_contacts(
                 },
                 impulse: [c.impulse[0], -c.impulse[2]],
                 incoming_velocity:[c.hatch_velocity[0],-c.hatch_velocity[2]],
+                other_velocity:[c.other_velocity[0],-c.other_velocity[2]],
             });
             len += 1;
         }
     }
     if let Some(motion) = motion {
         motion
-            .queue_external_contacts(m.owner, m.sequence, &records)
+            .queue_external_contacts(m.owner, m.sequence, &records[..len])
             .map_err(|e| anyhow::anyhow!("R2 solved car receipt: {e:?}"))?;
+        motion.queue_external_falls(m.owner,m.sequence,physics.r2_ridden_falls()).map_err(|e|anyhow::anyhow!("R2 real Bike fall: {e:?}"))?;
     } else {
         ensure!(len == 0, "R2 solved actor without real legacy owner");
     }
@@ -582,6 +598,8 @@ pub fn tick(
     physics: &mut State,
     player: &mut NativePlayerVehicle,
     motion:Option<&mut crate::native_motion::NativeMotion>,
+    traffic:Option<&mut crate::native_traffic::NativeTraffic>,
+    plan:&crate::native_ridden_host::Plan,
     game: &mut Game,
     world: &impl Ground,
     ctl: Controls,
@@ -593,6 +611,7 @@ pub fn tick(
     let player_city=player.city_id();
     let original_in_game = player_city.is_none();
     let owned_id=physics.r2_owned_id();
+    let mut borrowed=crate::native_ridden_host::borrow(plan,traffic,motion,world,if original_in_game{owned_id}else{None})?;
     let ran = game.tick_with_car_step(
         world,
         ctl,
@@ -601,26 +620,27 @@ pub fn tick(
         |car, support, request, dt| -> Result<native_car::Step> {
             if original_in_game {
                 let step=if let Some(id)=owned_id{
-                    let v=motion.and_then(|m|m.vehicle_mut(id)).context("R2 loose vehicle owner absent")?;
-                    let(step,_)=physics.run_r2_pair(epoch,car,request.controls,Some((id,&mut v.car,None)),input,options.road_conditions)?;
+                    let v=borrowed.loose_owned.as_deref_mut().context("R2 loose vehicle owner absent")?;
+                    let(step,_)=physics.run_r2_pair_ridden(epoch,car,request.controls,Some((id,&mut v.car,None)),input,options.road_conditions,&mut borrowed.riders)?;
                     v.support.track(world,v.car.x,v.car.y);step
-                }else{physics.run_r2(epoch,car,request.controls,input,options.road_conditions)?};
+                }else{physics.run_r2_pair_ridden(epoch,car,request.controls,None,input,options.road_conditions,&mut borrowed.riders)?.0};
                 support.track(world, car.x, car.y);
                 Ok(step)
             } else {
                 let parked=player.parked_mut().context("R2 actual parked Hatch absent")?;
                 let out=if let Some(id)=owned_id{
                     ensure!(player_city==Some(id),"R2 hosted vehicle key mismatch");
-                    let(_,out)=physics.run_r2_pair(epoch,&mut parked.car,None,Some((id,car,request.controls)),input,options.road_conditions)?;
+                    let(_,out)=physics.run_r2_pair_ridden(epoch,&mut parked.car,None,Some((id,car,request.controls)),input,options.road_conditions,&mut borrowed.riders)?;
                     support.track(world,car.x,car.y);out.context("R2 owned vehicle readback absent")?
                 }else{
                     let out=request.advance_legacy(car,support,world,dt,options).map_err(|e|anyhow::anyhow!("R2 other legacy actor: {e:?}"))?;
-                    physics.run_r2(epoch,&mut parked.car,None,input,options.road_conditions)?;out
+                    physics.run_r2_pair_ridden(epoch,&mut parked.car,None,None,input,options.road_conditions,&mut borrowed.riders)?;out
                 };
                 parked.support.track(world,parked.car.x,parked.car.y);
                 Ok(out)
             }
         },
     )?;
+    for p in borrowed.riders.iter_mut().flatten(){p.vehicle.support.track(world,p.vehicle.car.x,p.vehicle.car.y);}
     Ok(ran)
 }

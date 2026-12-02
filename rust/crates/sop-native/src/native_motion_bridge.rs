@@ -125,6 +125,7 @@ impl TrafficAccess for Access<'_> {
     fn vehicle_mut(&mut self, id: CityActorId) -> Option<&mut CityVehicle> {
         self.0.vehicle_mut(id)
     }
+    fn pair_mut(&mut self,a:CityActorId,b:CityActorId)->Option<(&mut sop_core::driving::Car,&mut sop_core::driving::Car)>{self.0.body_pair_mut(a,b)}
     fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle> {
         self.0.take_for_shunt(id)
     }
@@ -1238,7 +1239,7 @@ impl NativeMotionBridge {
         let c = motion.counters();
         serde_json::json!({"profile":"native_known_actors","fault":self.fault.map(|e|format!("{e:?}")).or_else(||motion.fatal().map(|e|format!("{e:?}"))),
             "loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":self.poses,"cycles":self.cycle_poses,"cycle_poses":self.cycle_poses,"skipped_contacts":self.skipped,
-            "events":motion.events().iter().map(|e|serde_json::json!({"a":format!("{:?}",e.a),"b":format!("{:?}",e.b),"detached":e.detached,"hit":e.contact.hit,"crash":e.crash,"mass":e.mass,"point":e.contact.point,"normal":e.contact.normal,"kinematic_a":e.kinematic_a,"kinematic_b":e.kinematic_b})).collect::<Vec<_>>(),
+            "events":motion.events().iter().map(|e|serde_json::json!({"a":format!("{:?}",e.a),"b":format!("{:?}",e.b),"detached":e.detached,"detached_source":e.detached_source,"hit":e.contact.hit,"crash":e.crash,"mass":e.mass,"point":e.contact.point,"normal":e.contact.normal,"kinematic_a":e.kinematic_a,"kinematic_b":e.kinematic_b})).collect::<Vec<_>>(),
             "counters":{"queries":c.queries,"candidates":c.candidates,"pairs":c.pairs,"moved":c.moved,"held":c.held,"resumed":c.resumed,
                 "standing_queries":c.standing_queries,"standing_circles":c.standing_circles,"standing_hits":c.standing_hits,"standing_resolved":c.standing_resolved,"standing_work":c.standing_work},
             "held":motion.loose().iter().filter(|v|v.held()).map(|v|v.vehicle().id()).collect::<Vec<_>>(),

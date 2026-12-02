@@ -1,5 +1,6 @@
 // Genuine naturally admitted cycle encounter. No spawn/placement/body/effect API.
 import assert from'node:assert/strict';
+import{riddenState,riddenContact,selfTest as riddenTest}from'./rust-rapier-r2-ridden-check.mjs';
 import{createHash}from'node:crypto';
 import{pursuit}from'./rust-driving-controls.mjs';
 import{usableWay}from'./rust-taxi-route-check.mjs';
@@ -31,9 +32,9 @@ export function riderReceipt(s,old,event){
  validateCycles(s);
  assert(same(old.id,event.car)&&event.external?.[0]===s.physics.epoch
   &&event.external[1]===s.physics.scene.steps,'throw is not this same Scene frame');
- const solved=s.physics.r2.contacts.find(p=>p.key.Car&&same(p.key.Car,event.car));
+ const dynamic=riddenContact(s,event.car),solved=dynamic.solved;
  assert(solved?.closing_speed>3.5&&Math.hypot(...solved.impulse)>0,'actual solved cycle normal receipt absent');
- const impact=s.motion.events.find(e=>e.detached&&same(e.detached,event.car)
+ const impact=s.motion.events.find(e=>(e.detached&&same(e.detached,event.car)||e.detached_source&&same(e.detached_source,event.car))
   &&(e.a==='Foreground'||e.b==='Foreground'));
  assert(impact&&impact.hit===solved.closing_speed,'existing Source shunt consumer absent');
  const loose=s.motion.cycle_poses.find(p=>same(p.id,event.car));
@@ -45,7 +46,7 @@ export function riderReceipt(s,old,event){
  const bag=event.bag===null?null:s.cycles.contacts.bags.find(b=>b.bag_id===event.bag);
  assert.equal(Boolean(bag),old.courier!==null,'actual courier branch lost/created a bag');
  if(bag){assert.equal(bag.age,0);assert(Number.isFinite(bag.height));}
- return{event:structuredClone(event),solved:structuredClone(solved),impact:structuredClone(impact),
+ return{finite_mass:dynamic.body,event:structuredClone(event),solved:structuredClone(solved),impact:structuredClone(impact),
   cycle_before:structuredClone(old),cycle_after:structuredClone(loose),person:structuredClone(person),bag:structuredClone(bag)};
 }
 export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTurn}){
@@ -53,7 +54,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  assert(s.game.driving&&!s.game.boarding.play);await call({op:'view',view:'third'});
  const start={steps:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],collisions:s.game.collisions,damage:s.game.car.damage};
  const until=Date.now()+120000,directions=[];let ticks=0,probes=0,accepted=null,target=null,best=Infinity,stalled=0;
- const observed=new Map(),eventIds=new Set();
+ const observed=new Map(),eventIds=new Set(),dynamicObserved=new Map();
  let selection=null,lastControl=null,lastProbe=null,lastDirections=null,initialTurn=null,lastProbePose=null;
  async function clearForward(label){
   const car=s.game.car,ux=Math.cos(car.h),uy=Math.sin(car.h),samples=[];
@@ -80,6 +81,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
   lastControl={input:structuredClone(input),count:n,point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,
    target:target?{id:target.id,point:[target.x,target.y],velocity:[target.vx,target.vy]}:null};
   s=await step(input,n);ticks+=n;guard(s);validateCycles(s);
+  for(const node of s.physics.r2.ridden_bikes){const key=s.physics.epoch+':'+actorKey({id:node.id});dynamicObserved.set(key,riddenState(s,node.id,dynamicObserved.get(key)));}
   assert(s.game.driving&&!s.game.boarding.play,'encounter lost occupied original Hatch');
   for(const event of s.cycles.contacts.events){
    if(!event.external)continue;
@@ -208,7 +210,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  mark('r2-rider-original-remounted',s);
  return{status:s,receipt:{start,target:accepted.event.car,approach_target:approachTarget,approach_goal:approachGoal,selection,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,surface_probe_policy:'three actual forward samples per2m/.1rad/level-or-phase change; native support and contacts every fixed step',captures,
   observed_full_ids:[...observed.keys()],collision_count:s.game.collisions,damage:s.game.car.damage,
-  temporary_source_profile_kinematic_geometry:true,finite_count_only_reservation:true,
+  legacy_nonmigrated_peers_kinematic:true,encounter_cycle_authority:'same_scene_finite_mass_dynamic_bike',finite_count_only_reservation:true,
   bag_branch_qualified:accepted.bag!==null,ragdoll_qualified:false,forced_encounter:false,visual_review_required:true}};
  }catch(error){
   const way=directions.at(-1)?.way;
@@ -224,6 +226,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  }
 }
 export function selfTest(){
+ riddenTest();
  const driver={x:0,y:0,h:0};
  const candidate={x:12,y:0,vx:-6.75,vy:0,level:0,rider:{}};
  assert.equal(riderApproach(driver,candidate).closing_bound,15.75);
@@ -246,7 +249,7 @@ export function selfTest(){
  const s={cycles:{requested:true,contacts:{fault:null,bags:[]}},traffic:{cycle_poses:[]},
   motion:{cycle_poses:[loose],events:[{a:'Foreground',b:'City(CityActorId { slot: 1, generation: 1 })',detached:car,hit:6}]},
   crowd:{state:{active:1,poses:[{id:person,state:'down',held:false,height:0,appearance:{look},rider_seed:104729}]}},
-  physics:{epoch:7,scene:{steps:9},r2:{contacts:[{key:{Car:car},closing_speed:6,impulse:[900,0,0]}]}}};
+  physics:{epoch:7,scene:{steps:9},r2:{proxies:[],ridden_bikes:[{id:car,body_handle:[4,1],readback:{owner:7,sequence:9,mass:90,wheel_count:2,linear_velocity:[1,0,0],angular_velocity:[0,0,0],wheel_rotation:[0,0,0,0],wheel_steering:[0,0,0,0],suspension_length:[.1,.1,0,0],wheel_contact:[true,true,false,false],model:Array.from({length:4},(_,i)=>Array.from({length:4},(_,j)=>Number(i===j)))}}],contacts:[{key:{Car:car},already_solved:true,closing_speed:6,impulse:[900,0,0]}]}}};
  riderReceipt(s,old,event);
  for(const change of[
   (s,e)=>e.external[0]++, (s,e)=>e.source_look.hex[0]++,

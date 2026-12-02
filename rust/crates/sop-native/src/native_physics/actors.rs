@@ -10,8 +10,11 @@ use rapier3d_f64::{
     prelude::*,
 };
 use sop_core::city_identity::CityActorId;
-pub const CAPACITY: usize = 41;
-const CONTACT_CAPACITY:usize=2*CAPACITY+1;
+#[allow(clippy::duplicate_mod,reason="Exact bounded actor-pair layout shared with standalone native carriers")]
+#[path="../native_contact_capacity.rs"]
+pub(super) mod contact_capacity;
+pub const CAPACITY:usize=contact_capacity::ACTORS;
+const CONTACT_CAPACITY:usize=contact_capacity::PAIRS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Key {
     Car(Option<CityActorId>),
@@ -207,6 +210,7 @@ pub struct Contact {
     pub closing_speed: f64,
     pub mass: f64,
     pub hatch_velocity: [f64; 3],
+    pub other_velocity:[f64;3],
 }
 pub(super) struct Proxies {
     slots: [Option<Slot>; CAPACITY],
@@ -355,6 +359,7 @@ impl Proxies {
             let mut impulse = Vector::ZERO;
             let mut weighted_point = Vector::ZERO;
             let mut weighted_velocity = Vector::ZERO;
+            let mut peer_velocity=Vector::ZERO;
             let mut total = 0.;
             let mut dominant = 0.;
             let mut normal = Vector::ZERO;
@@ -393,6 +398,7 @@ impl Proxies {
                     closing = closing.max((hvel - pvel).dot(n).max(0.));
                     weighted_point += point * lambda;
                     weighted_velocity += hvel * lambda;
+                    peer_velocity+=pvel*lambda;
                     total += lambda;
                     sum += lambda;
                 }
@@ -417,6 +423,7 @@ impl Proxies {
                     closing_speed: closing,
                     mass: slot.source.mass,
                     hatch_velocity: hatch_velocity.to_array(),
+                    other_velocity:(peer_velocity/total).to_array(),
                 });
                 self.len += 1;
             }
@@ -429,11 +436,15 @@ impl Proxies {
     #[allow(clippy::too_many_arguments,reason="Actual full-ID pair, bodies and both presolve snapshots remain explicit")]
     pub fn dynamic_pair(&mut self,b:&Backend,other:CityActorId,a:Body,peer:Body,
         am:super::prop_impacts::Motion,bm:super::prop_impacts::Motion,mass:f64)->Result<(),Error>{
+        self.dynamic_pair_from(b,None,other,a,peer,am,bm,mass)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn dynamic_pair_from(&mut self,b:&Backend,source:Option<CityActorId>,other:CityActorId,a:Body,peer:Body,am:super::prop_impacts::Motion,bm:super::prop_impacts::Motion,mass:f64)->Result<(),Error>{
         if let Some(c)=super::prop_impacts::solved(b,a,peer,am,bm)?{
             if self.len==CONTACT_CAPACITY{return Err(Error::Limit);}
-            self.contacts[self.len]=Some(Contact{source:None,already_solved:true,key:Key::Car(Some(other)),
+            self.contacts[self.len]=Some(Contact{source,already_solved:true,key:Key::Car(Some(other)),
                 point:c.point.to_array(),normal:c.normal.to_array(),impulse:c.impulse.to_array(),
-                closing_speed:c.closing,mass,hatch_velocity:c.incoming.to_array()});
+                closing_speed:c.closing,mass,hatch_velocity:c.incoming.to_array(),other_velocity:c.other_incoming.to_array()});
             self.len+=1;
         }Ok(())
     }

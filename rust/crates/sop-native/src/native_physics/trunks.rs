@@ -476,6 +476,13 @@ impl Scene {
         car:&sop_core::driving::Car,matrix:[[f64;4];4],input:&actors::Inputs,
         owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,
     )->Result<Option<(TileId,usize)>,Error>{
+        self.prepare_r2_trunks_ridden(epoch,source,car,matrix,input,owned,&std::array::from_fn(|_|None))
+    }
+    #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
+    pub fn prepare_r2_trunks_ridden(&mut self,epoch:u64,source:Option<&Arc<PreparedTrees>>,
+        car:&sop_core::driving::Car,matrix:[[f64;4];4],input:&actors::Inputs,
+        owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,ridden:&super::ridden::PreparedInputs<'_>,
+    )->Result<Option<(TileId,usize)>,Error>{
         self.check_epoch(epoch)?;
         RigidPose::from_matrix(matrix)?;
         if self.r2.as_ref().is_some_and(|r| r.pending) {
@@ -483,7 +490,9 @@ impl Scene {
         }
         let Some(source) = source else {
             if let Some(hit)=self.r2_standing_contact(car,matrix,input)?{return Ok(Some(hit));}
-            return owned.map_or(Ok(None),|(c,m)|self.r2_standing_contact(c,m,input));
+            if let Some((c,m))=owned&&let Some(hit)=self.r2_standing_contact(c,m,input)?{return Ok(Some(hit));}
+            for p in ridden.iter().flatten(){if let Some(hit)=self.r2_standing_contact(&p.vehicle.car,p.matrix,input)?{return Ok(Some(hit));}}
+            return Ok(None);
         };
         if self
             .trunks
@@ -530,7 +539,7 @@ impl Scene {
         if !margin.is_finite() || margin > 5. {
             return Err(Error::Limit);
         }
-        let mut bodies = [None; 34];
+        let mut bodies = [None; 34+super::ridden::CAPACITY];
         bodies[0] = Some(
             Bounds::points([-d.length / 2., d.length / 2.].into_iter().flat_map(|x| {
                 [0., d.height].into_iter().flat_map(move |y| {
@@ -551,7 +560,19 @@ impl Scene {
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
             })).expand(extra));
         }
-        for (n, p) in (if owned.is_some(){2}else{1}..).zip(self.props.iter().filter(|p| p.detached)) {
+        let mut next=if owned.is_some(){2}else{1};
+        for p in ridden.iter().flatten(){
+            let c=&p.vehicle.car;let d=c.dimensions();let m=DMat4::from_cols_array_2d(&p.matrix);
+            RigidPose::from_matrix(p.matrix)?;
+            let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
+            let accel=sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike).spec().accel.abs();
+            let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
+            if !extra.is_finite()||extra>5.{return Err(Error::Limit);}
+            bodies[next]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
+                [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
+            })).expand(extra));next+=1;
+        }
+        for (n, p) in (next..).zip(self.props.iter().filter(|p| p.detached)) {
             if n == bodies.len() {
                 return Err(Error::Limit);
             }

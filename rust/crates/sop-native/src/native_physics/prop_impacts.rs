@@ -81,12 +81,14 @@ impl Motion {
         }
         Ok(out)
     }
+    pub fn components(self)->(Vector,Vector){(self.velocity,self.omega)}
     pub fn bound(self, radius: f64) -> f64 {
         self.velocity.length() + self.omega.length() * radius
     }
 }
 pub(super) struct Solved {
     pub incoming:Vector,
+    pub other_incoming:Vector,
     pub point: Vector,
     pub normal: Vector,
     pub impulse: Vector,
@@ -111,6 +113,7 @@ pub(super) fn solved(
     let (mut total, mut largest, mut closing) = (0., 0., 0f64);
     let (mut point, mut impulse, mut normal) = (Vector::ZERO, Vector::ZERO, Vector::ZERO);
     let mut incoming=Vector::ZERO;
+    let mut other_incoming=Vector::ZERO;
     for m in pair.solver_manifolds() {
         let n = m.data.normal * if first { 1. } else { -1. };
         let (mut seen, mut sum) = (0u32, 0.);
@@ -146,6 +149,7 @@ pub(super) fn solved(
             );
             point += at * lambda;
             incoming+=(am.velocity+am.omega.cross(da))*lambda;
+            other_incoming+=(bm.velocity+bm.omega.cross(db))*lambda;
             total += lambda;
             sum += lambda;
         }
@@ -160,12 +164,13 @@ pub(super) fn solved(
     }
     let out = Solved {
         incoming:incoming/total,
+        other_incoming:other_incoming/total,
         point: point / total,
         normal,
         impulse,
         closing,
     };
-    if !out.point.is_finite()
+    if !out.incoming.is_finite()||!out.other_incoming.is_finite()||!out.point.is_finite()
         || !out.normal.is_finite()
         || !out.impulse.is_finite()
         || !out.closing.is_finite()

@@ -1,6 +1,9 @@
 //! Ordinary source Traffic.update. Host providers preserve snapshot/live ordering.
 use super::*;
 use std::collections::{HashMap, HashSet};
+#[path="controller/external_motion.rs"]
+mod external_motion;
+pub use external_motion::MotionIntent;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CarKey(pub u64);
 impl CarKey {
@@ -150,6 +153,7 @@ pub(super) struct AgentController {
     around: Option<f64>,
     for_tram: Option<Point>,
     gone: bool,
+    motion_intent: Option<MotionIntent>,
     _allocation: Option<OwnedAllocation>,
 }
 #[derive(Debug)]
@@ -165,6 +169,7 @@ pub(super) struct Scratch {
     memo: HashMap<CarKey, f64>,
     events: Vec<TrafficEvent>,
     allowed: Vec<bool>,
+    migrated: Vec<bool>,
     _allocation: OwnedAllocation,
 }
 impl Scratch {
@@ -177,7 +182,7 @@ impl Scratch {
             .checked_mul(std::mem::size_of::<Obstacle>() * 2)
             .and_then(|n| n.checked_add(limits.lane_pieces.checked_mul(176)?))
             .and_then(|n| n.checked_add(limits.external_cars.checked_mul(320)?))
-            .and_then(|n| n.checked_add(agents.checked_mul(192)?))
+            .and_then(|n| n.checked_add(agents.checked_mul(193)?))
             .and_then(|n| n.checked_add(limits.pass_keys.checked_mul(64)?))
             .and_then(|n| n.checked_add(limits.events.checked_mul(64)?))
             .and_then(|n| n.checked_add(agents.div_ceil(8).checked_add(64)?))
@@ -200,6 +205,7 @@ impl Scratch {
             memo: HashMap::new(),
             events: Vec::new(),
             allowed: Vec::with_capacity(agents),
+            migrated: Vec::with_capacity(agents),
             _allocation: allocation,
         })
     }
@@ -294,6 +300,17 @@ impl Traffic {
         r: &mut dyn FnMut() -> f64,
         can_advance: &mut impl FnMut(&Agent) -> bool,
     ) -> Result<&[TrafficEvent], NetworkError> {
+        self.update_guarded_with_external(g,dt,inputs,r,can_advance,&mut |_|false)
+    }
+    pub fn update_guarded_with_external(
+        &mut self,
+        g: &DriveGraph,
+        dt: f64,
+        inputs: &mut ControllerInputs<'_>,
+        r: &mut dyn FnMut() -> f64,
+        can_advance: &mut impl FnMut(&Agent) -> bool,
+        external: &mut impl FnMut(&Agent)->bool,
+    ) -> Result<&[TrafficEvent], NetworkError> {
         if !dt.is_finite() || dt < 0. {
             return Err(NetworkError::Invalid("traffic dt"));
         }
@@ -319,8 +336,12 @@ impl Traffic {
             work.out.clear();
             work.external.clear();
             work.allowed.clear();
+            work.migrated.clear();
             for (i, a) in self.agents.iter_mut().enumerate() {
                 let allowed = can_advance(a);
+                let migrated=external(a);
+                if migrated != a.vehicle.car.external_motion.is_some(){return Err(NetworkError::Invalid("traffic external mover ownership"));}
+                work.migrated.push(migrated);
                 if !allowed {
                     hold(a);
                 }
@@ -378,7 +399,8 @@ impl Traffic {
                         index: &index,
                         external: &external,
                     };
-                    step(a, g, &others, &mut work, dt, inputs, r)?;
+                    let migrated=work.migrated[i];
+                    step(a, g, &others, &mut work, dt, inputs, r,migrated)?;
                 }
                 Ok(())
             })();
@@ -401,6 +423,7 @@ impl Traffic {
     }
 }
 fn hold(a: &mut Agent) {
+    if a.vehicle.car.external_motion.is_some(){a.controller.motion_intent=Some(MotionIntent{target:[a.vehicle.car.x,a.vehicle.car.y],heading:a.vehicle.car.h,speed:0.,braking:true});return;}
     a.vehicle.car.vx = 0.;
     a.vehicle.car.vy = 0.;
     a.speed = 0.;
@@ -619,8 +642,10 @@ fn step(
     dt: f64,
     inputs: &mut ControllerInputs<'_>,
     r: &mut dyn FnMut() -> f64,
+    migrated: bool,
 ) -> Result<(), NetworkError> {
     let key = CarKey(a.vehicle.id().encoded());
+    if migrated{a.speed=(a.vehicle.car.vx*a.vehicle.car.h.cos()+a.vehicle.car.vy*a.vehicle.car.h.sin()).max(0.);}
     let c = &a.vehicle.car;
     let shape = c.dimensions();
     let (length, width) = (shape.length, shape.width);
@@ -1182,15 +1207,13 @@ fn step(
         }
     }
     let acc = if target > a.speed { 3. } else { 9. };
-    a.vehicle.car.braking = target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
+    let braking=target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
+    if !migrated{a.vehicle.car.braking=braking;}
     a.speed += clamp(target - a.speed, -acc * dt, acc * dt);
+    let ds=if migrated {external_motion::actual_progress(a,work.limits.lane_pieces)?}else if retreat != 0. {-retreat}else{a.speed*dt};
     let p = a.route.advance(
         g,
-        if retreat != 0. {
-            -retreat
-        } else {
-            a.speed * dt
-        },
+        ds,
         &mut RouteChoice {
             random: r,
             pick: None,
@@ -1203,12 +1226,11 @@ fn step(
     let c = &mut a.vehicle.car;
     let prev_x = c.x;
     let prev_y = c.y;
-    c.x = p.x;
-    c.y = p.y;
+    let mut x=p.x;let mut y=p.y;
     let mut ang = p.ang;
     if let Some(kerb)=&mut a.kerb {
-        kerb.left-=a.speed*dt;let t=clamp(kerb.left/kerb.merge,0.,1.);let f=t*t*(3.-2.*t);
-        c.x+=p.ang.sin()*kerb.off*f;c.y-=p.ang.cos()*kerb.off*f;
+        kerb.left-=if migrated{ds.max(0.)}else{a.speed*dt};let t=clamp(kerb.left/kerb.merge,0.,1.);let f=t*t*(3.-2.*t);
+        x+=p.ang.sin()*kerb.off*f;y-=p.ang.cos()*kerb.off*f;
         ang+=(kerb.off*6.*t*(1.-t)/kerb.merge).atan();
         if kerb.left<=0.{a.kerb=None;}
     }
@@ -1218,14 +1240,16 @@ fn step(
     a.off_v = Some(v);
     a.off += v * dt;
     if a.off != 0. {
-        c.x += p.ang.sin() * a.off;
-        c.y -= p.ang.cos() * a.off;
+        x += p.ang.sin() * a.off;
+        y -= p.ang.cos() * a.off;
         ang -= v.atan2(a.speed.max(1.5));
     }
-    c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
+    if migrated{let ahead=a.route.lookahead(2.+a.speed*0.4).p;
+    a.controller.motion_intent=Some(MotionIntent{target:[ahead.x+ahead.ang.sin()*a.off,ahead.y-ahead.ang.cos()*a.off],heading:ang,speed:a.speed,braking});}
+    if !migrated{c.x=x;c.y=y;c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
     c.vx = (c.x - prev_x) / dt.max(1e-4);
     c.vy = (c.y - prev_y) / dt.max(1e-4);
-    c.w = 0.;
+    c.w = 0.;}
     let on = a.route.legs()[0].edge();
     let next_leg = a.route.legs().get(1);
     let next = on.or_else(|| next_leg.and_then(|l| l.edge()));
@@ -1239,6 +1263,7 @@ fn step(
             },
         )
     });
+    // Authored route/support level is still Source policy, not a pose mover.
     a.vehicle.support.road_level = if a.kerb.is_none() && (on.is_some() || named == a.vehicle.support.road_level) {
         named
     } else {

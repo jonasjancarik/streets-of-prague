@@ -21,6 +21,8 @@ mod native_physics_main;
 mod native_physics_host;
 #[cfg(feature="rapier-physics")]
 mod native_r2_host;
+#[cfg(feature="rapier-physics")]
+mod native_ridden_host;
 mod native_physics_io;
 mod native_gpu_retirement;
 mod native_contact_audio;
@@ -649,6 +651,8 @@ struct App {
     r2_input: Option<native_physics::actors::Inputs>,
     #[cfg(feature="rapier-physics")]
     r2_people: Option<native_r2_host::PeoplePrimitives>,
+    #[cfg(feature="rapier-physics")]
+    r2_ridden_plan:native_ridden_host::Plan,
     #[cfg(feature="rapier-physics")]
     r2_person_stamp: Option<(u64,u64)>,
     bin_source: Option<Arc<native_bin_assets::Prepared>>,
@@ -2594,13 +2598,15 @@ impl App {
         }else{self.lane_assist.filter(None,&self.game,assist_body,ctl)};
         if self.options.rapier_r2 {
             #[cfg(feature="rapier-physics")]
-            if !native_r2_host::tick(&mut self.physics,&mut self.player_vehicle,self.city_motion.as_mut().map(|m|&mut m.0),&mut self.game,&world,ctl,dt,play_options,self.r2_input.as_ref().context("R2 admitted actor input absent")?,u64::from(self.scene_epoch))?{self.physics.discard_wall_debt();return Ok(false);}
+            if !native_r2_host::tick(&mut self.physics,&mut self.player_vehicle,self.city_motion.as_mut().map(|m|&mut m.0),self.city_traffic.as_mut(),&self.r2_ridden_plan,&mut self.game,&world,ctl,dt,play_options,self.r2_input.as_ref().context("R2 admitted actor input absent")?,u64::from(self.scene_epoch))?{self.physics.discard_wall_debt();return Ok(false);}
             #[cfg(not(feature="rapier-physics"))]
             anyhow::bail!("R2 requires rapier-physics");
         }else{self.game.tick_with_options(&world, ctl, dt, play_options);}
         if self.options.rapier_r1 && !self.options.rapier_r2 {native_physics_host::initialize_driven_original(&self.player_vehicle,&mut self.game,&world)?;}
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 {
+            let stamp=self.physics.r2_contacts_stamp()?;
+            if let Some(t)=self.city_traffic.as_mut(){t.install_r2_movers(stamp.0,stamp.1,self.r2_ridden_plan.ids()).map_err(|e|anyhow::anyhow!("R2 Traffic readback: {e:?}"))?;}
             let original=self.player_vehicle.body(&self.game,native_motion::Key::Foreground).context("R2 original Hatch owner absent")?.0;
             native_r2_host::queue_car_contacts(&self.physics,self.city_motion.as_mut().map(|p|&mut p.0),original)?;
         }
@@ -4150,7 +4156,7 @@ impl App {
                 }
                 if let Some(source) = cycle_source {
                     let model = &mvp.as_ref().context("cycle foreground model absent")?.avatar;
-                    let ready = renderer.prepare_city_cycles_with_bike(&source.bodies, &source.parts,external_bike).await?;
+                    let ready = renderer.prepare_city_cycles_with_ridden(&source.bodies, &source.parts,external_bike,source.ridden_wheels.as_ref()).await?;
                     renderer.install_city_cycles(ready, &source.bodies)?;
                     let ready = renderer.prepare_simple_people(model, &source.figures).await?;
                     renderer.install_simple_people(ready, model)?;
@@ -8675,6 +8681,7 @@ fn main() -> Result<()> {
     let mute = options.mute;
     let streamed = options.stream;
     let capture_physics=options.rapier_r1;
+    let prepare_ridden=options.rapier_r2;
     let starter = options.stream && !options.foundation;
     let prepare_crowd = options.crowd || starter;
     let prepare_cycles = options.cycles || starter;
@@ -8817,9 +8824,10 @@ fn main() -> Result<()> {
                     None
                 };
                 let cycle_source = if prepare_cycles {
-                    Some(native_cycle_view::CycleAssets::prepare(
+                    Some(native_cycle_view::CycleAssets::prepare_with_ridden(
                         &mvp.avatar,
                         &model_assets.read("figures.glb").await?,
+                        prepare_ridden,
                     )?)
                 } else {
                     None
@@ -9028,6 +9036,8 @@ fn main() -> Result<()> {
         r2_input: None,
         #[cfg(feature="rapier-physics")]
         r2_people: None,
+        #[cfg(feature="rapier-physics")]
+        r2_ridden_plan:Default::default(),
         #[cfg(feature="rapier-physics")]
         r2_person_stamp: None,
         bin_source: None,

@@ -7,6 +7,9 @@ use std::{io::Read, sync::Arc};
 #[path = "cycles_descriptor.rs"]
 mod descriptor;
 #[path="cycles_wheels.rs"]mod wheels;
+#[path="cycles_ridden_wheels.rs"]
+mod ridden_wheels;
+pub use ridden_wheels::RiddenWheels;
 #[path = "cycles_parts.rs"]
 mod parts;
 pub use parts::{BagMesh, BagPose, CrankVertex, PreparedParts};

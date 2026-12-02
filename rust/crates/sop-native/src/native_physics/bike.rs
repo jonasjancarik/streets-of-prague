@@ -42,13 +42,20 @@ impl Bike {
         matrix: [[f64; 4]; 4],
         sequence: u64,
     ) -> Result<Self, Error> {
+        Self::insert_policy(backend,car,matrix,sequence,false)
+    }
+    pub fn insert_ridden(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        if car.cycle_rider().is_none(){return Err(Error::ForeignSource);}
+        Self::insert_policy(backend,car,matrix,sequence,true)
+    }
+    fn insert_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64,npc:bool)->Result<Self,Error>{
         if car.kind() != sop_core::driving::VehicleKind::TwoWheel(Kind::Bike)
-            || car.courier.is_some()
+            || car.courier.is_some() && !npc
             || car.external_motion.is_some()
             || car.physical.is_some()
             || car
                 .two_wheel()
-                .is_none_or(|s| s.wheels.is_some() || s.fell.is_some() || s.tipped.is_some())
+                .is_none_or(|s| s.wheels.is_some() && !npc || s.fell.is_some() || s.tipped.is_some())
         {
             return Err(Error::ForeignSource);
         }
@@ -143,6 +150,15 @@ impl Bike {
             landing: None,
         })
     }
+    pub fn observation(&self,backend:&Backend,epoch:u64)->serde_json::Value{
+        self.vehicle.snapshot_after_step(&backend.world).map_or(serde_json::Value::Null,|s|{
+            let q=glam::DQuat::from_array(s.pose.rotation.to_array());let t=glam::DVec3::from_array(s.pose.translation.to_array());
+            let b=&backend.world.bodies[self.body()];let v=b.velocity_at_point(s.pose.translation);
+            serde_json::json!({"owner":epoch,"sequence":self.sequence,"wheel_count":s.wheel_count,"mass":b.mass(),"model":glam::DMat4::from_rotation_translation(q,t).to_cols_array_2d(),"linear_velocity":[v.x,-v.z,v.y],"angular_velocity":[s.angvel.x,-s.angvel.z,s.angvel.y],"wheel_rotation":s.wheels.map(|w|w.rotation),"wheel_steering":s.wheels.map(|w|w.steering),"wheel_contact":s.wheels.map(|w|w.in_contact),"suspension_length":s.wheels.map(|w|w.suspension_length),"sleeping":b.is_sleeping()})
+        })
+    }
+    pub fn fallen(&self)->bool{self.fall.is_some()}
+    pub fn player_adopted(&mut self){self.was_driven=false;}
     pub fn body(&self) -> rapier3d_f64::dynamics::RigidBodyHandle {
         self.vehicle.chassis_handle()
     }

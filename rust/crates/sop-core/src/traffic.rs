@@ -9,6 +9,7 @@ use crate::{
 };
 use std::{borrow::Cow, sync::Arc};
 mod controller;
+pub use controller::MotionIntent;
 pub use controller::{
     CarKey, CarMode, ControllerInputs, ControllerLimits, Emergency, ExternalCar, Obstacle,
     ObstacleBuffer, ObstacleKind, SignalAhead, SignalProvider, TrafficEvent,
@@ -497,6 +498,7 @@ pub struct Traffic {
     _allocation: OwnedAllocation,
 }
 impl Traffic {
+
     pub fn new(g: &DriveGraph, ids: CityIds, limits: TrafficLimits) -> Result<Self, NetworkError> {
         let bytes = limits
             .agents

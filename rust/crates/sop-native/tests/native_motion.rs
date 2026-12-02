@@ -941,7 +941,7 @@ fn external_normal_receipt_keeps_hatch_authority_and_same_legacy_lease_once() {
     let mut motion=NativeMotion::new(Limits{slots:8,loose:8,..Default::default()}).unwrap();
     motion.preflight_external_contacts(1).unwrap();
     let mut records=[None;32];records[0]=Some(ExternalContact{source:Key::Foreground,response:ExternalResponse::LegacyRelay,other:Key::City(id),owner:7,sequence:1,
-        contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.]});
+        contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.],other_velocity:[0.;2]});
     motion.queue_external_contacts(7,1,&records).unwrap();
     assert_eq!(motion.queue_external_contacts(7,1,&records),Err(Error::Sequence));
     // The genuine legacy actor can move later in its normal phase. Identity,
@@ -964,7 +964,7 @@ fn actual_full_id_retirement_is_counted_once_but_unknown_missing_owner_faults(){
   let(_g,_batch,ids,mut host,id)=setup();let mut game=player(2.);
   game.car.external_motion=Some(sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
   let mut motion=NativeMotion::new(Limits::default()).unwrap();let mut records=[None;32];
-  records[0]=Some(ExternalContact{source:Key::Foreground,response:ExternalResponse::LegacyRelay,other:Key::City(id),owner:7,sequence:1,contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.]});
+  records[0]=Some(ExternalContact{source:Key::Foreground,response:ExternalResponse::LegacyRelay,other:Key::City(id),owner:7,sequence:1,contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.],other_velocity:[0.;2]});
   motion.queue_external_contacts(7,1,&records).unwrap();drop(host.traffic.detach(id));assert!(!ids.is_live(id));
   host.order.clear();host.retired=witnessed.then_some(id);motion.advance_loose(&Flat,1./60.,false).unwrap();
   let result=motion.collide(&mut game,&mut host,&Flat);
@@ -982,7 +982,7 @@ fn external_same_scene_solved_pair_delivers_gameplay_without_a_second_impulse(){
  let a=before(&game.car);let b=before(&host.vehicle(id).unwrap().car);
  let mut motion=NativeMotion::new(Limits::default()).unwrap();let mut records=[None;32];
  records[0]=Some(ExternalContact{source:Key::Foreground,other:Key::City(id),response:ExternalResponse::AlreadySolved,owner:7,sequence:1,
- contact:sop_core::driving::body_contact::Contact{hit:2.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.]});
+ contact:sop_core::driving::body_contact::Contact{hit:2.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.],other_velocity:[0.;2]});
  motion.queue_external_contacts(7,1,&records).unwrap();motion.advance_loose(&Flat,1./60.,false).unwrap();
  motion.collide(&mut game,&mut host,&Flat).unwrap();
  assert_eq!(before(&game.car),a);assert_eq!(before(&host.vehicle(id).unwrap().car),b);
@@ -1014,7 +1014,7 @@ fn initial_owned_pair_has_no_legacy_step_query_or_replay(){
   let before=(host.game.car.x,host.game.car.vx,host.van.car.x,host.van.car.vx,host.game.elapsed);
   let mut motion=NativeMotion::new(Limits::default()).unwrap();assert!(motion.initial_external_ready());motion.preflight_external_contacts(1).unwrap();
   let mut records=[None;32];records[0]=Some(ExternalContact{source:Key::Foreground,other:Key::City(id),response:if legacy{ExternalResponse::LegacyRelay}else{ExternalResponse::AlreadySolved},owner:7,sequence:1,
-   contact:sop_core::driving::body_contact::Contact{hit:2.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.]});
+   contact:sop_core::driving::body_contact::Contact{hit:2.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.],other_velocity:[0.;2]});
   motion.queue_external_contacts(7,1,&records).unwrap();let result=motion.finish_initial_external_owned(&mut host,&Flat);
   assert_eq!((host.game.car.x,host.game.car.vx,host.van.car.x,host.van.car.vx,host.game.elapsed),before);
   assert!(ids.is_live(id));assert_eq!(motion.counters().moved,0);

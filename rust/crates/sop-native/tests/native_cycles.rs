@@ -141,7 +141,8 @@ fn after_bags_hook_failure_skips_both_passes_and_cannot_replay_the_partial_step(
     cycle_contact_order(true,false);
 }
 #[cfg_attr(not(feature="rapier-physics"),allow(unused_variables,reason="External receiver case is feature gated"))]
-fn cycle_contact_order(fail_hook: bool,external:bool) {
+fn cycle_contact_order(fail_hook:bool,external:bool){cycle_contact_mode(fail_hook,external,0);}
+fn cycle_contact_mode(fail_hook: bool,external:bool,mode:u8) {
     let f: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/cycle_admission.json"
     ))
@@ -249,8 +250,17 @@ fn cycle_contact_order(fail_hook: bool,external:bool) {
         game.car.external_motion=Some(sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
         let mut records=[None;32];
         records[0]=Some(native_motion::ExternalContact{source:native_motion::Key::Foreground,response:native_motion::ExternalResponse::LegacyRelay,other:native_motion::Key::City(id),owner:7,sequence:1,
-            contact:sop_core::driving::body_contact::Contact{hit:6.,point:[car.x,car.y],normal:[1.,0.],impulse:true},impulse:[900.,0.],incoming_velocity:[6.,0.]});
+            contact:sop_core::driving::body_contact::Contact{hit:6.,point:[car.x,car.y],normal:[1.,0.],impulse:true},impulse:[900.,0.],incoming_velocity:[6.,0.],other_velocity:[0.;2]});
+        if mode>0 {
+            let v=traffic.vehicle_mut(id).unwrap();
+            v.car.external_motion=Some(sop_core::driving::ExternalMotion{wheel_count:2,owner:7,sequence:1,linear_velocity:[v.car.vx,v.car.vy,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true,true,false,false],suspension_length:[0.1,0.1,0.,0.],up:1.,sleeping:false});
+            records[0].as_mut().unwrap().response=native_motion::ExternalResponse::AlreadySolved;
+            if mode==2 {let c=records[0].as_mut().unwrap();std::mem::swap(&mut c.source,&mut c.other);c.contact.normal=[-1.,0.];c.other_velocity=[6.,0.];}
+            if mode==3 {v.car.publish_external_cycle(0.,false,Some(sop_core::two_wheel::Fall::Over)).unwrap();records[0]=None;}
+            traffic.install_r2_movers(7,1,[id]).unwrap();
+        }
         motion.queue_external_contacts(7,1,&records).unwrap();
+        if mode==3 {motion.queue_external_falls(7,1,std::iter::once((id,[0.,0.]))).unwrap();}
     }
     motion
         .advance_loose_guarded(&world, 1. / 60., false)
@@ -314,7 +324,7 @@ fn cycle_contact_order(fail_hook: bool,external:bool) {
             },
         )
         .unwrap();
-    assert!(motion.events().iter().any(|e| e.detached == Some(id)));
+    if mode!=3{assert!(motion.events().iter().any(|e|e.detached==Some(id)||e.detached_source==Some(id)));}else{assert!(motion.events().is_empty());}
     assert_eq!(state.events().len(), 1);
     let event = state.events()[0];
     assert_eq!(event.car, id);
@@ -344,6 +354,7 @@ fn cycle_contact_order(fail_hook: bool,external:bool) {
     #[cfg(feature="rapier-physics")]
     if external {
         assert_eq!(event.external,Some((7,1)));
+        if mode>0{let c=&motion.loose()[0].vehicle().car;assert!(c.speed()<20.,"already-solved finite body must receive no legacy impulse");}
         assert_eq!(event.source_look,Some(fallen.appearance.look));
         assert_eq!(fallen.rider_seed,original.rider.unwrap().seed);
         assert_eq!(state.bags()[0].age,0.);
@@ -599,3 +610,7 @@ fn cycle_contact_order(fail_hook: bool,external:bool) {
 #[cfg(feature="rapier-physics")]
 #[test]
 fn r2_count_reservation_reaches_the_same_contact_step_once(){cycle_contact_order(false,true);}
+
+#[cfg(feature="rapier-physics")]
+#[test]
+fn r2_solved_rider_both_pair_orders_and_natural_fall_use_one_credit_and_no_impulse_relay(){for mode in 1..=3{cycle_contact_mode(false,true,mode);}}

@@ -35,13 +35,18 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     let colliders = limits.colliders + bodies;
     size_of::<R2>()
         + size_of::<Inputs>()
+        + 2*size_of::<super::ridden::Inputs<'static>>() // prepared + mutable lease tables
+        + 2*actors::CAPACITY*80 // retained and candidate native full-ID/AI plan
+        + 2*actors::CAPACITY*32 // retained and transactional native fall queue
+        + actors::CAPACITY*64 // additional cold swept trunk bounds
+        + (actors::CAPACITY+2)*128 // presolve dynamic pair motion table
         + 512
         + bodies.next_power_of_two() * (size_of::<RigidBody>() + 32)
         + colliders.next_power_of_two() * (size_of::<Collider>() + 32)
         + bodies * 4 * size_of::<ColliderHandle>()
-        + 8 * size_of::<Wheel>()
-        + 16 * size_of::<Vector>()
-        + 2 * 32 * 256 // retained and temporary keyed host normal receipts
+        + (8 + 4*actors::CAPACITY) * size_of::<Wheel>()
+        + (16+8*actors::CAPACITY) * size_of::<Vector>()
+        + 2 * actors::contact_capacity::PAIRS * 256 // retained and temporary keyed host normal receipts
         + 2 * std::mem::size_of::<super::prop_impacts::Batch>()
         + 32 * std::mem::size_of::<super::prop_impacts::Motion>()
         + std::mem::size_of::<Option<u64>>() // fixed original prop audio sequence guard
@@ -50,6 +55,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
 pub(super) struct R2 {
     hatch: Hatch,
     owned: Option<OwnedVehicle>,
+    riders:super::ridden::Riders,
     proxies: Proxies,
     pub(super) pending: bool,
     last: Option<Readback>,
@@ -83,6 +89,27 @@ fn readback(car: &Car) -> Result<Readback, Error> {
     })
 }
 impl Scene {
+    pub fn prepare_r2_support(&mut self,car:&Car,matrix:[[f64;4];4],owned:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
+        let footprint=|c:&Car,m:[[f64;4];4]|->Result<pins::Footprint,Error>{
+            RigidPose::from_matrix(m)?;let d=c.dimensions();let r=(d.length*d.length+d.width*d.width+d.height*d.height).sqrt()/2.+1.+c.speed()*DT;
+            if !r.is_finite()||r>8.{return Err(Error::Limit);}
+            Ok(pins::Footprint{bounds:[m[3][0]-r,-m[3][2]-r,m[3][0]+r,-m[3][2]+r]})
+        };
+        self.prepare_pins_pair(None,None,Some(footprint(car,matrix)?),owned.map(|(c,m)|footprint(c,m)).transpose()?)
+    }
+    pub fn r2_ridden_falls(&self)->impl Iterator<Item=(sop_core::city_identity::CityActorId,[f64;2])>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.fallen()).map(|r|{let v=self.backend.velocity(Body{body:r.bike.body(),collider:r.bike.collider()});(r.id,[v[0],-v[2]])})}
+    pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.ids())}
+    pub fn set_r2_ridden_footprints(&mut self,input:&super::ridden::PreparedInputs<'_>)->Result<(),Error>{
+        let mut next=[None;actors::CAPACITY];for(i,p)in input.iter().enumerate(){if let Some(p)=p{RigidPose::from_matrix(p.matrix)?;let c=&p.vehicle.car;let r=8.+c.speed()*DT;if !r.is_finite()||r>16.{return Err(Error::Limit);}next[i]=Some(pins::Footprint{bounds:[c.x-r,c.y-r,c.x+r,c.y+r]});}}
+        self.r2_ridden_footprints=next;Ok(())
+    }
+    pub fn prepare_r2_ridden(&mut self,epoch:u64,input:&super::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<(),Error>{
+        self.check_epoch(epoch)?;let r=self.r2.as_mut().ok_or(Error::ForeignSource)?;
+        if r.pending||input.iter().flatten().any(|p|r.proxies.snapshots().any(|s|s.key==actors::Key::Car(Some(p.vehicle.id()))))||input.iter().flatten().count()+r.proxies.snapshots().count()>actors::CAPACITY||input.iter().flatten().count()+r.proxies.snapshots().filter(|s|matches!(s.key,actors::Key::Car(_))).count()>32{return Err(Error::ForeignSource);}
+        r.riders.prepare(&mut self.backend,input,epoch,self.steps,retired)
+    }
+
+
     pub(super) fn r2_body(&self) -> Option<Body> {
         self.r2.as_ref().map(|r| Body {
             body: r.hatch.body(),
@@ -92,7 +119,7 @@ impl Scene {
     pub fn r2_status(&self) -> serde_json::Value {
         self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"pending_contacts":r.pending,"readback":r.last,
             "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==2).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"tires":r.hatch.tires_status(),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.body().into_raw_parts(),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
-            "prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_lower_stems_with_explicit_remaining_guards","tree_fall":false}))
+            "ridden_bikes":r.riders.slots.iter().flatten().map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"npc_prop_gameplay_notices":false,"prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_lower_stems_with_explicit_remaining_guards","tree_fall":false}))
     }
     /// NativeKnown standing trunks have a genuine 2D disk but no authored rigid
     /// height. Do not invent a cylinder: first-profile admission holds before a
@@ -245,6 +272,7 @@ impl Scene {
             self.r2 = Some(Box::new(R2 {
                 hatch,
                 owned: None,
+                riders:Default::default(),
                 proxies: Proxies::default(),
                 pending: false,
                 last: None,
@@ -301,6 +329,7 @@ impl Scene {
         if r.pending {
             return Err(Error::ForeignSource);
         }
+        if r.riders.contains(id)&&(car.kind()!=sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=2||!m.valid_wheels())){return Err(Error::ForeignSource);}
         if let Some(v) = &r.owned
             && (v.id != id
                 || !v.hatch.matches(car)
@@ -332,7 +361,7 @@ impl Scene {
         )?;
         if self.r2.as_ref().unwrap().owned.is_some(){return Ok(());}
         RigidPose::from_matrix(matrix)?;
-        let mut hatch = super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?;
+        let mut hatch = if let Some(mut bike)=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();super::owned::Controller::Bike(bike)}else{super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?};
         // Both actual chassis must be query-visible on their very first frame,
         // before any controller ray or sole pipeline step. Use body×local pose,
         // never the potentially stale cached collider transform.
@@ -384,6 +413,22 @@ impl Scene {
         epoch: u64,
         car: &mut Car,
         controls: Option<Controls>,
+        owned: Option<(
+            sop_core::city_identity::CityActorId,
+            &mut Car,
+            Option<Controls>,
+        )>,
+        input: &Inputs,
+        road: sop_core::vehicle::RoadConditions,
+    ) -> Result<(native_car::Step, Option<native_car::Step>), Error> {
+        self.run_r2_pair_ridden(epoch,car,controls,owned,input,road,&mut std::array::from_fn(|_|None))
+    }
+    #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
+    pub fn run_r2_pair_ridden(
+        &mut self,
+        epoch: u64,
+        car: &mut Car,
+        controls: Option<Controls>,
         mut owned: Option<(
             sop_core::city_identity::CityActorId,
             &mut Car,
@@ -391,6 +436,7 @@ impl Scene {
         )>,
         input: &Inputs,
         road: sop_core::vehicle::RoadConditions,
+        ridden:&mut super::ridden::Inputs<'_>,
     ) -> Result<(native_car::Step, Option<native_car::Step>), Error> {
         self.check_epoch(epoch)?;
         if self.fault || self.steps == u64::MAX {
@@ -458,6 +504,7 @@ impl Scene {
                     source,
                 )?;
             }
+            r.riders.update(&mut self.backend,ridden,road)?;
             let am = super::prop_impacts::Motion::sample(&self.backend, chassis)?;
             let bm = peer
                 .map(|p| super::prop_impacts::Motion::sample(&self.backend, p))
@@ -508,27 +555,25 @@ impl Scene {
                     });
                 }
             }
+            let mut dynamic=[None;actors::CAPACITY+2];
+            dynamic[0]=Some((None,chassis,am,car.mass()));
+            let mut n=1;
+            if let Some((id,c,_))=owned.as_ref(){dynamic[n]=Some((Some(*id),peer.unwrap(),bm.unwrap(),c.mass()));n+=1;}
+            for (id,body) in r.riders.bodies(){dynamic[n]=Some((Some(id),body,super::prop_impacts::Motion::sample(&self.backend,body)?,ridden.iter().flatten().find(|p|p.vehicle.id()==id).ok_or(Error::ForeignSource)?.vehicle.car.mass()));n+=1;}
+            dynamic[..n].sort_unstable_by_key(|v|v.as_ref().unwrap().0.map_or(0,|id|id.encoded()));
             self.backend.step();
             self.steps += 1;
             if !self.backend.finite() {
                 return Err(Error::Backend);
             }
-            r.proxies
-                .after(&self.backend, chassis.collider, a_velocity, a_omega)?;
-            if let Some((id, c, _)) = owned.as_mut() {
-                let p = peer.unwrap();
-                let (v, w) = peer_motion.unwrap();
-                r.proxies
-                    .after_from(&self.backend, Some(*id), p.collider, v, w)?;
-                r.proxies.dynamic_pair(
-                    &self.backend,
-                    *id,
-                    chassis,
-                    p,
-                    am,
-                    bm.unwrap(),
-                    c.mass(),
-                )?;
+            for i in 0..n{let (source,body,motion,_)=dynamic[i].unwrap();let b=&self.backend.world.bodies[body.body];
+                // Presolve motion, not post-solve velocity, owns impact evidence.
+                let (v,w)=motion.components();r.proxies.after_from(&self.backend,source,body.collider,v,w)?;
+                for peer in dynamic.iter().take(n).skip(i+1).flatten(){r.proxies.dynamic_pair_from(&self.backend,source,peer.0.ok_or(Error::ForeignSource)?,body,peer.1,motion,peer.2,peer.3)?;}
+                let _=b;
+            }
+            r.riders.publish(&self.backend,ridden,epoch)?;
+            if let Some((_, c, _)) = owned.as_mut() {
                 let v = r.owned.as_mut().unwrap();
                 v.hatch.publish(&self.backend, epoch, c)?;
                 v.last = Some(readback(c)?);
@@ -775,6 +820,10 @@ mod tests {
     #[test]
     fn full_proxy_capacity_and_real_western_headroom_stay_inside_existing_scene() {
         let records = records_capacity_bytes(Limits::default());
+        let npc_controller = size_of::<super::super::bike::Bike>() + 4*size_of::<rapier3d_f64::control::Wheel>() + 8*size_of::<rapier3d_f64::math::Vector>();
+        let actor_pairs=(actors::CAPACITY+2)*(actors::CAPACITY+1)/2;
+        let proposed=records;
+        eprintln!("Ridden preflight BikeInline={} Wheel={} Vector={} per_controller={npc_controller} actor_pairs={actor_pairs} conservative_records={proposed}",size_of::<super::super::bike::Bike>(),size_of::<rapier3d_f64::control::Wheel>(),size_of::<rapier3d_f64::math::Vector>());
         assert!(records < 1024 * 1024);
         const {
             assert!(65_990_496 + SHAPE_CAPACITY_BYTES <= 63 * 1024 * 1024);

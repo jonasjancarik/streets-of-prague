@@ -6,6 +6,7 @@ mod backend;
 mod cook;
 pub mod hatch;
 mod bike;
+pub mod ridden;
 mod owned;
 mod r2;
 mod trunks;
@@ -278,6 +279,7 @@ pub struct Scene {
     props: Vec<Prop>,
     proxy: Option<(Body, [f64; 3])>,
     r2: Option<Box<r2::R2>>,
+    r2_ridden_footprints:[Option<pins::Footprint>;actors::CAPACITY],
     trunks: Option<Box<trunks::Trunks>>,
     pins: pins::Pins,
     poses: Vec<Pose>,
@@ -308,7 +310,7 @@ impl Scene {
         }
         // Props + legacy/physical Hatch + two source-owner trunk pins fit the
         // existing hard40-footprint envelope; no new residency limit.
-        let pins = pins::Pins::new(map.clone(), limits.chunks, limits.props + 5)
+        let pins = pins::Pins::new(map.clone(), limits.chunks, limits.props + 5 + actors::CAPACITY)
             .map_err(|_| Error::Limit)?;
         Ok(Self {
             epoch,
@@ -322,6 +324,7 @@ impl Scene {
             props: Vec::with_capacity(limits.props),
             proxy: None,
             r2: None,
+            r2_ridden_footprints:[None;actors::CAPACITY],
             trunks: None,
             pins,
             poses: Vec::with_capacity(limits.props),
@@ -641,7 +644,7 @@ impl Scene {
         });
         let trunks=self.trunks.iter().flat_map(|t|t.pins(&self.map));
         self.pins
-            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks))
+            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().flatten().copied()))
             .map_err(|e| match e {
                 pins::Error::ForeignMap => Error::ForeignMap,
                 pins::Error::Limit => Error::Limit,

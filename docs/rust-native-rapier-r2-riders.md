@@ -1,5 +1,9 @@
 # R2 rider contact consumer
 
+The current finite-mass replacement is described in
+[Nearby ridden Bike authority](rust-native-rapier-r2-ridden-bike.md). The kinematic
+receipt and implementation notes below retain the original failed profile.
+
 ## Actual northern encounter, 2 December
 
 Frozen `0a1573d5`, receipt `1796208197405-2356`, now cooks and publishes the

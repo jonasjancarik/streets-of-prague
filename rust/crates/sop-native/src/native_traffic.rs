@@ -547,6 +547,7 @@ fn cell(x: f64, y: f64) -> Result<[i32; 2], NetworkError> {
 }
 
 pub struct NativeTraffic {
+    r2_movers:Option<(u64,u64,[Option<CityActorId>;41])>,
     traffic: Traffic,
     signals: signals::State,
     ids: CityIds,
@@ -627,6 +628,7 @@ impl NativeTraffic {
             },
         )?;
         Ok(Self {
+            r2_movers:None,
             traffic,
             signals: signals::State::new(graph),
             ids,
@@ -676,6 +678,21 @@ impl NativeTraffic {
             life_rounds: 0,
             refill_rounds: 0,
         })
+    }
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Actual R2 borrowed movement authority; legacy default wrappers stay unchanged"))]
+    pub fn vehicles_mut(&mut self)->impl Iterator<Item=&mut CityVehicle>{self.traffic.vehicles_mut()}
+    pub fn body_pair_mut(&mut self,a:CityActorId,b:CityActorId)->Option<(&mut sop_core::driving::Car,&mut sop_core::driving::Car)>{
+        if a==b{return None;}let(mut aa,mut bb)=(None,None);for v in self.traffic.vehicles_mut(){if v.id()==a{aa=Some(&mut v.car);}else if v.id()==b{bb=Some(&mut v.car);}}Some((aa?,bb?))
+    }
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Actual R2 borrowed movement authority; legacy default wrappers stay unchanged"))]
+    pub fn install_r2_movers(&mut self,epoch:u64,sequence:u64,ids:impl IntoIterator<Item=CityActorId>)->Result<(),NetworkError>{
+        if epoch==0||sequence==0||self.fault.is_some(){return Err(NetworkError::Invalid("external Traffic frame"));}
+        let mut keys=[None;41];
+        for (len,id) in ids.into_iter().enumerate(){if len==keys.len(){return Err(NetworkError::Limit("external Traffic bodies"));}
+            if keys[..len].contains(&Some(id)){return Err(NetworkError::Invalid("duplicate external Traffic ID"));}
+            if let Some(v)=self.vehicle(id)&&v.car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=sequence||!m.valid_wheels()){return Err(NetworkError::Invalid("external Traffic readback"));}
+            keys[len]=Some(id);
+        }self.r2_movers=Some((epoch,sequence,keys));Ok(())
     }
     /// Optional Source rail snapshot storage is reserved before service RNG/admission.
     /// It shares the existing circle/query caps; tram identities are never City IDs.
@@ -1524,9 +1541,11 @@ impl NativeTraffic {
                 }
             }
         }
+        let movers=self.r2_movers.as_ref();
+        let mut external=|a:&traffic::Agent|movers.is_some_and(|(epoch,sequence,keys)|keys.contains(&Some(a.vehicle().id()))&&a.vehicle().car.external_motion.is_some_and(|m|m.owner==*epoch&&m.sequence==*sequence));
         for event in
             self.traffic
-                .update_guarded(graph, frame.dt, &mut inputs, random, &mut admitted)?
+                .update_guarded_with_external(graph, frame.dt, &mut inputs, random, &mut admitted,&mut external)?
         {
             self.events.push(Event::Controller(*event));
             if let TrafficEvent::Retired { actor } = *event {
@@ -1837,8 +1856,8 @@ impl NativeTraffic {
         self.latch(result)
     }
     pub fn scratch_bytes(&self) -> usize {
-        self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>()
-            + self.snapshot.circles.capacity() * std::mem::size_of::<Circle>()
+        std::mem::size_of_val(&self.r2_movers)+self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>()
+            + self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
             + self.events.capacity() * std::mem::size_of::<Event>()
             + self.retire.capacity() * std::mem::size_of::<(CityActorId, Recycle)>()
@@ -1902,7 +1921,7 @@ fn held_key(mask: &[Option<CityActorId>], key: CarKey) -> bool {
         .and_then(|slot| mask.get(slot as usize))
         .is_some_and(|id| id.is_some_and(|id| id.encoded() == key.0))
 }
-fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
+pub(crate) fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
     traffic_footprint_ready_at(world, [car.x, car.y])
 }
 fn traffic_footprint_ready_at(world: &impl Ground, p: [f64; 2]) -> bool {

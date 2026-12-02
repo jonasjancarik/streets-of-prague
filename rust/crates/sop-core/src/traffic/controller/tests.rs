@@ -470,3 +470,26 @@ fn controller_preparation_input_caps_errors_and_tracking_are_explicit_and_budget
     drop(traffic);
     assert_eq!(budget.usage().bytes, graph_bytes);
 }
+
+#[test]
+fn external_mover_keeps_real_body_and_lease_while_source_ai_advances_once(){
+    let fixture:Value=serde_json::from_slice(include_bytes!("../../../../../tests/fixtures/traffic-controller.json")).unwrap();
+    let c=&fixture["cases"][0];let d=&c["definition"];
+    let mut g=DriveGraph::default();let _batch=g.add_batch(serde_json::from_value(d["roads"].clone()).unwrap()).unwrap();
+    let ids=CityIds::new(g.budget(),1024).unwrap();let mut t=Traffic::new(&g,ids.clone(),TrafficLimits::default()).unwrap();
+    let mut n=0;let mut r=||{let v=c["random"][n].as_f64().unwrap_or(0.5);n+=1;v};
+    for a in d["agents"].as_array().unwrap(){seed_agent(&mut t,&g,a,&mut r);}
+    t.prepare_controller(&g,ControllerLimits::default()).unwrap();
+    let id=t.agents[0].vehicle.id();let car=&mut t.agents[0].vehicle.car;
+    car.external_motion=Some(crate::driving::ExternalMotion{wheel_count:4,owner:3,sequence:9,linear_velocity:[car.vx,car.vy,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+    let before=(car.x,car.y,car.h,car.vx,car.vy,car.w,car.external_motion);
+    t.agents[0].controller.heard=Some(2.);
+    let mut near=|_,_,_:&mut ObstacleBuffer|Ok(());
+    let mut inputs=ControllerInputs{near:&mut near,external_cars:&[],emergencies:&[],signals:SignalProvider::Absent};
+    t.update_guarded_with_external(&g,1./60.,&mut inputs,&mut r,&mut |_|true,&mut |a|a.vehicle.id()==id).unwrap();
+    let a=&t.agents[0];let car=&a.vehicle.car;
+    assert_eq!((car.x,car.y,car.h,car.vx,car.vy,car.w,car.external_motion),before);
+    assert!((a.controller.heard.unwrap()-(2.-0.5/60.)).abs()<1e-12);
+    let intent=a.motion_intent();assert!(intent.target.into_iter().chain([intent.speed,intent.heading]).all(f64::is_finite));assert!(ids.is_live(id));
+    assert!(t.update_guarded(&g,1./60.,&mut inputs,&mut r,&mut |_|true).is_err(),"legacy wrapper cannot silently advance an external body");
+}

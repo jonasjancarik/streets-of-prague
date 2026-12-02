@@ -38,13 +38,18 @@ pub type OutfitResolver = fn(&[[f64; 3]], AvatarLook) -> i8;
 pub struct CycleAssets {
     pub bodies: Arc<PreparedCycles>,
     pub parts: Arc<PreparedParts>,
+    pub ridden_wheels: Option<Arc<sop_world::models::cycles::RiddenWheels>>,
     pub figures: PreparedFigureParts,
     owner: ModelIdentity,
 }
 impl CycleAssets {
-    pub fn prepare(model: &Model, figures_glb: &[u8]) -> Result<Arc<Self>> {
+    pub fn prepare(model: &Model, figures_glb: &[u8]) -> Result<Arc<Self>> {Self::prepare_with_ridden(model,figures_glb,false)}
+    pub fn prepare_with_ridden(model:&Model,figures_glb:&[u8],ridden:bool)->Result<Arc<Self>>{
+        let bodies=Arc::new(PreparedCycles::prepare()?);
+        let ridden_wheels=ridden.then(||sop_world::models::cycles::RiddenWheels::prepare(&bodies).map(Arc::new)).transpose()?;
         Ok(Arc::new(Self {
-            bodies: Arc::new(PreparedCycles::prepare()?),
+            bodies,
+            ridden_wheels,
             parts: Arc::new(PreparedParts::prepare()?),
             figures: PreparedFigureParts::prepare(model, figures_glb)?,
             owner: model.identity(),
@@ -60,6 +65,7 @@ impl CycleAssets {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + self.bodies.retained_bytes()
+            + self.ridden_wheels.as_ref().map_or(0,|w|w.retained_bytes()+2*size_of::<usize>())
             + self.parts.retained_bytes()
             + self.figures.retained_bytes()
             - size_of::<PreparedFigureParts>()

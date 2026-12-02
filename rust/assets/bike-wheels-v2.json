@@ -1,0 +1,186 @@
+{
+  "schema": "SOPCYW02",
+  "producer": "actual figures.vehicle Tyre + twoWheelerStreet rim/spoke loop; same exact original cycles-v1 arrays",
+  "records": [
+    {
+      "key": "bike",
+      "vertices": 660,
+      "indices": 3060,
+      "counts": [
+        444,
+        108,
+        108
+      ],
+      "triangles": [
+        588,
+        216,
+        216
+      ],
+      "geometrySha256": "0a8c93d22bcfa67932a322a551ac6036aa3cc7b3a8641fa894611a7ec645fa8f",
+      "vertexSha256": "622425f209d7dcd5b4a76c6d6fcdcc6144b0aac5191598e792928bcfced759bf",
+      "indexSha256": "4d40bef1ee5fba97af4bc37923877cb079b2fbeee50c0fa257e0313cc5c27cbd",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    },
+    {
+      "key": "bike|fitted",
+      "vertices": 3896,
+      "indices": 11760,
+      "counts": [
+        1298,
+        1299,
+        1299
+      ],
+      "triangles": [
+        1568,
+        1176,
+        1176
+      ],
+      "geometrySha256": "31b93ef5b17cb2ab2da047095fe4a5c4c340fef299bf68612cdae2e38fba59d7",
+      "vertexSha256": "a9b096c7563e355f5ffa6d1d657d2f88a08f6633c867e04972444950c2f03a9d",
+      "indexSha256": "8b6e3e4914cc7dfa21f721e80c3a5ac914f4868373bcbf69f18b19f2788c8169",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    },
+    {
+      "key": "bike|box:#d70f64",
+      "vertices": 708,
+      "indices": 3132,
+      "counts": [
+        492,
+        108,
+        108
+      ],
+      "triangles": [
+        612,
+        216,
+        216
+      ],
+      "geometrySha256": "e639b0108ca857c09e6f9aeabb7157b47d9ee1a0e2defc50c3c70963b709ac16",
+      "vertexSha256": "ba7230a7f0d9f662295e841d1f216cd6864681231b96f84af985527aa67802e8",
+      "indexSha256": "5d70036a312c2cb4896dbe2ea1ba760130a6ed0f25afd040b58505b6ad5877b8",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    },
+    {
+      "key": "bike|box:#d70f64|fitted",
+      "vertices": 3944,
+      "indices": 11832,
+      "counts": [
+        1346,
+        1299,
+        1299
+      ],
+      "triangles": [
+        1592,
+        1176,
+        1176
+      ],
+      "geometrySha256": "acb6fd3c52bc2a5a7ac20e40382b97e99ab56fdce3ef54c397d3e4a48bbffb9c",
+      "vertexSha256": "b36ef57ed364d8c35c2eaa16a620a0a8854666323d9a946eb3f3d56f20fb62d9",
+      "indexSha256": "2bb89d3ade17c2ac24d4a7325a224532b178fc2ba80807b1cce312f6cc0777f4",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    },
+    {
+      "key": "bike|box:#2fbf71",
+      "vertices": 708,
+      "indices": 3132,
+      "counts": [
+        492,
+        108,
+        108
+      ],
+      "triangles": [
+        612,
+        216,
+        216
+      ],
+      "geometrySha256": "7b11957575602e67566daeee78c8afb00b9ac442e1a16da30fac236b96f17f9a",
+      "vertexSha256": "8088f87f642ff5e5501986113989002bf3a7248fc53f860be1461588567cb6b4",
+      "indexSha256": "5d70036a312c2cb4896dbe2ea1ba760130a6ed0f25afd040b58505b6ad5877b8",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    },
+    {
+      "key": "bike|box:#2fbf71|fitted",
+      "vertices": 3944,
+      "indices": 11832,
+      "counts": [
+        1346,
+        1299,
+        1299
+      ],
+      "triangles": [
+        1592,
+        1176,
+        1176
+      ],
+      "geometrySha256": "2f2d970c72a5e1417cf7124141b070fcf2ac305884f0bc1d032c680c2b81d936",
+      "vertexSha256": "5f76b5c5d2f063bceb6b1c8d657bb2361e55a8b461c43a585b7ba49babf7f261",
+      "indexSha256": "2bb89d3ade17c2ac24d4a7325a224532b178fc2ba80807b1cce312f6cc0777f4",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    },
+    {
+      "key": "bike|box:#0a9fdc",
+      "vertices": 708,
+      "indices": 3132,
+      "counts": [
+        492,
+        108,
+        108
+      ],
+      "triangles": [
+        612,
+        216,
+        216
+      ],
+      "geometrySha256": "a045211550d9a09e72398fbce218c9f5b06cc16e229015b18c8c83ed419fd53f",
+      "vertexSha256": "3cbadf3fa7aa2f5e338463e71e5ad801549230f720da12d32dc79da650fdb80d",
+      "indexSha256": "5d70036a312c2cb4896dbe2ea1ba760130a6ed0f25afd040b58505b6ad5877b8",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    },
+    {
+      "key": "bike|box:#0a9fdc|fitted",
+      "vertices": 3944,
+      "indices": 11832,
+      "counts": [
+        1346,
+        1299,
+        1299
+      ],
+      "triangles": [
+        1592,
+        1176,
+        1176
+      ],
+      "geometrySha256": "d83eb7d46389434c20f97367fb409ca1e87b07d28901a97b13938dafb0e26adf",
+      "vertexSha256": "48821c0d4af7d092fa5255e2a9b4a068ec101736ab9d1a78861114b98fbeb614",
+      "indexSha256": "2bb89d3ade17c2ac24d4a7325a224532b178fc2ba80807b1cce312f6cc0777f4",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    }
+  ],
+  "decodedBytes": 18552,
+  "encodedBytes": 125,
+  "sha256": "09deceea2889cd8e852ee8eea38f17a6dd9942709a2bbff40ff1e9479c40cda1",
+  "encodedSha256": "be7f88dee1f11a051429e185860391add1765b7ee1a2372388e23c403a0d6945"
+}

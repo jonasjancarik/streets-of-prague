@@ -445,3 +445,54 @@ fn real_home_bike_and_original_share_one_step_lease_and_two_actual_wheels() {
         id
     );
 }
+
+#[test]
+fn real_home_ridden_bike_replaces_proxy_solves_finite_mass_and_keeps_body_on_takeover(){
+    let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile=ready(TileBytes::fetch(&files,&map,TileId(2,1))).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested).build_r1(map.clone(),Some(context),None,||false).unwrap();
+    let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=Scene::new(1,map,assets,Limits{shape_bytes:63*1024*1024,..Default::default()}).unwrap();
+    let ticket=Ticket{tile:TileId(2,1),generation:1};scene.expect(1,ticket).unwrap();
+    scene.install(1,ticket,Cooked::prepare(tile.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();
+    let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,4).unwrap();
+    let mut hatch=Car::new(1.,-179.,std::f64::consts::FRAC_PI_2);let mut hs=Support::default();hs.track(&*tile.world,hatch.x,hatch.y);
+    let mut bs=Support::default();bs.track(&*tile.world,1.8,-184.);
+    let mut bike=CityVehicle::from_restored_cycle(&budget,&ids,Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap(),bs,"#12AbEF").unwrap();
+    bike.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();bike.car.vy=4.;
+    let id=bike.id();let input=Inputs::default();let trees=Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());let mut solved=false;let mut handle=None;
+    for _ in 0..120 {
+        let hm=pose(&hatch,&hs,&tile.world);let bm=pose(&bike.car,&bike.support,&tile.world);
+        let intent=Some(sop_core::traffic::MotionIntent{target:[bike.car.x,bike.car.y+4.],heading:std::f64::consts::FRAC_PI_2,speed:4.,braking:false});
+        let mut prepared=std::array::from_fn(|_|None);prepared[0]=Some(super::super::ridden::Prepared{vehicle:&bike,matrix:bm,intent});
+        scene.set_r2_ridden_footprints(&prepared).unwrap();assert_eq!(scene.prepare_r2_trunks_ridden(1,Some(&trees),&hatch,hm,&input,None,&prepared).unwrap(),None);scene.prepare_r2(1,&hatch,hm,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
+        let h=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().next().unwrap().bike.body();
+        if let Some(old)=handle{assert_eq!(h,old);}handle=Some(h);
+        assert!((scene.backend.world.bodies[h].mass()-90.).abs()<1e-10);
+        assert!(!scene.r2.as_ref().unwrap().proxies.snapshots().any(|p|p.key==actors::Key::Car(Some(id))));
+        let mut bodies=std::array::from_fn(|_|None);bodies[0]=Some(super::super::ridden::Input{vehicle:&mut bike,matrix:bm,intent});
+        let before=scene.steps();scene.run_r2_pair_ridden(1,&mut hatch,None,None,&input,Default::default(),&mut bodies).unwrap();assert_eq!(scene.steps(),before+1);
+        solved|=scene.r2_contacts().any(|c|c.already_solved&&c.key==actors::Key::Car(Some(id))&&c.closing_speed>1.);
+        assert!(bike.car.speed()<20.,"finite90kg Bike exploded: {}",bike.car.speed());
+        let m=bike.car.external_motion.unwrap();assert_eq!((m.owner,m.sequence,m.wheel_count),(1,scene.steps(),2));assert!(m.valid_wheels());
+        assert!(ids.is_live(id));scene.take_r2_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
+        hs.track(&*tile.world,hatch.x,hatch.y);bike.support.track(&*tile.world,bike.car.x,bike.car.y);
+    }
+    assert!(solved,"genuine floor approach must exercise solved finite pair");
+    let hm=pose(&hatch,&hs,&tile.world);let bm=pose(&bike.car,&bike.support,&tile.world);
+    let before=scene.backend.world.bodies.len();scene.prepare_r2_owned(1,id,&bike.car,bm,&hatch,hm).unwrap();
+    assert_eq!(scene.backend.world.bodies.len(),before);assert_eq!(scene.r2.as_ref().unwrap().owned.as_ref().unwrap().hatch.body(),handle.unwrap());
+    assert!(scene.r2_ridden_ids().next().is_none());assert_eq!(scene.r2_owned_id(),Some(id));
+    assert!(matches!(scene.retire(1,ticket),Err(Error::Pinned(_))));
+    eprintln!("same-Scene ridden actual shape={} records={}",scene.status().shape_reservation_bytes,scene.status().owned_bytes);
+    assert!(scene.status().owned_bytes<1024*1024);
+    // A genuine new candidate footprint can require2_2 before Original does.
+    // Missing collider IR publishes demand without adding/advancing a body.
+    let mut support=Support::default();support.track(&*tile.world,1.8,-60.);
+    let mut next=CityVehicle::from_restored_cycle(&budget,&ids,Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1.8,-60.,std::f64::consts::FRAC_PI_2).unwrap(),support,"#12AbEF").unwrap();next.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
+    let nm=pose(&next.car,&next.support,&tile.world);let mut pending=std::array::from_fn(|_|None);pending[0]=Some(super::super::ridden::Prepared{vehicle:&next,matrix:nm,intent:None});
+    let before=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len());scene.set_r2_ridden_footprints(&pending).unwrap();
+    assert!(matches!(scene.prepare_r2_support(&hatch,hm,Some((&bike.car,bm))),Err(Error::Support(TileId(2,2)))));
+    assert!(scene.support_demands().any(|d|d.tile==TileId(2,2)&&d.required));assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len()),before);assert!(ids.is_live(next.id()));
+}

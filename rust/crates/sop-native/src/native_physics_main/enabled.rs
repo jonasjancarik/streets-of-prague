@@ -129,24 +129,44 @@ impl State {
     pub fn prepare_r2(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>)->Result<bool> {
         self.prepare_r2_pair(epoch,car,matrix,input,trees,None)
     }
+    pub fn r2_ridden_falls(&self)->impl Iterator<Item=(sop_core::city_identity::CityActorId,[f64;2])>+'_ {self.scene.iter().flat_map(|s|s.r2_ridden_falls())}
+    pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.scene.iter().flat_map(|s|s.r2_ridden_ids())}
     pub fn r2_owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.scene.as_ref().and_then(Scene::r2_owned_id)}
     pub fn prepare_r2_pair(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,
         owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>)->Result<bool>{
+        self.prepare_r2_pair_ridden(epoch,car,matrix,input,trees,owned,&std::array::from_fn(|_|None),&[])
+    }
+    #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
+    pub fn prepare_r2_pair_ridden(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,
+        owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,ridden:&crate::native_physics::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<bool>{
         ensure!(self.r2_requested&&self.ready()&&epoch==self.epoch,"R2 source/epoch not ready");
         let scene=self.scene.as_mut().context("R2 Scene absent")?;
-        self.r2_hold=scene.prepare_r2_trunks_pair(epoch,trees,car,matrix,input,owned.map(|(_,c,m)|(c,m))).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
+        scene.set_r2_ridden_footprints(ridden).map_err(|e|anyhow::anyhow!("R2 ridden support pins: {e:?}"))?;
+        match scene.prepare_r2_support(car,matrix,owned.map(|(_,c,m)|(c,m))){
+            Ok(())=>{},
+            Err(crate::native_physics::Error::Support(_))=>{self.refresh_demands(matrix)?;self.hold_support();return Ok(false);},
+            Err(e)=>anyhow::bail!("R2 actual complete support admission: {e:?}"),
+        }
+        self.r2_hold=scene.prepare_r2_trunks_ridden(epoch,trees,car,matrix,input,owned.map(|(_,c,m)|(c,m)),ridden).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
         if self.r2_hold.is_some(){self.discard_wall_debt();return Ok(false);}
         scene.prepare_r2(epoch,car,matrix,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
         if let Some((id,c,m))=owned{scene.prepare_r2_owned(epoch,id,c,m,car,matrix).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
+        scene.prepare_r2_ridden(epoch,ridden,retired).map_err(|e|anyhow::anyhow!("R2 actual ridden admission: {e:?}"))?;
         Ok(true)
     }
+    #[allow(dead_code,reason="Legacy single-body CPU carrier compatibility")]
     pub fn run_r2(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions)->Result<sop_core::play::native_car::Step> {
         ensure!(self.r2_requested&&self.before.is_some()&&epoch==self.epoch,"R2 fixed boundary absent");
         self.scene.as_mut().context("R2 Scene absent")?.run_r2(epoch,car,controls,input,road).map_err(|e|anyhow::anyhow!("R2 one world step: {e:?}"))
     }
+    #[allow(dead_code,reason="Keyed two-body CPU carrier compatibility")]
     pub fn run_r2_pair(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<sop_core::driving::Controls>)>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions)->Result<(sop_core::play::native_car::Step,Option<sop_core::play::native_car::Step>)>{
+        self.run_r2_pair_ridden(epoch,car,controls,owned,input,road,&mut std::array::from_fn(|_|None))
+    }
+    #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
+    pub fn run_r2_pair_ridden(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<sop_core::driving::Controls>)>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut crate::native_physics::ridden::Inputs<'_>)->Result<(sop_core::play::native_car::Step,Option<sop_core::play::native_car::Step>)>{
         ensure!(self.r2_requested&&self.before.is_some()&&epoch==self.epoch,"R2 fixed boundary absent");
-        self.scene.as_mut().context("R2 Scene absent")?.run_r2_pair(epoch,car,controls,owned,input,road).map_err(|e|anyhow::anyhow!("R2 one keyed world step: {e:?}"))
+        self.scene.as_mut().context("R2 Scene absent")?.run_r2_pair_ridden(epoch,car,controls,owned,input,road,ridden).map_err(|e|anyhow::anyhow!("R2 one keyed world step: {e:?}"))
     }
     pub fn r2_weather_supported(&self)->bool{self.r2_requested}
     pub fn r2_trunks_active(&self)->bool{self.scene.as_ref().is_some_and(Scene::r2_trunks_active)}
@@ -156,7 +176,7 @@ impl State {
     }
     pub fn r2_consumer_wait(&mut self,reason:Option<&'static str>){self.r2_consumer_wait=reason;if reason.is_some(){self.discard_wall_debt();}}
     pub fn r2_contacts_stamp(&self)->Result<(u64,u64)>{self.scene.as_ref().context("R2 Scene absent")?.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("R2 actual contact stamp: {e:?}"))}
-    pub fn r2_next_sequence(&self)->Result<u64>{self.scene.as_ref().context("R2 Scene absent")?.r2_next_sequence().map_err(|e|anyhow::anyhow!("R2 sequence preflight: {e:?}"))}
+    pub fn r2_next_sequence(&self)->Result<u64>{self.scene.as_ref().context("R2 Scene absent")?.steps().checked_add(1).context("R2 sequence exhausted")}
     pub fn r2_contacts(&self)->impl Iterator<Item=&crate::native_physics::actors::Contact>{self.scene.iter().flat_map(|s|s.r2_contacts())}
     pub fn new(requested: bool) -> Self {
         Self {
