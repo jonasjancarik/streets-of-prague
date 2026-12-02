@@ -36,7 +36,7 @@ pub(super) fn game() -> Game {
 }
 #[test]
 fn funicular_attachment_keeps_source_base_anchor_capture_without_transport_fields(){
-    let mut live=game();live.driving=false;live.walker.x=-4440.3661892604305;live.walker.y=2561.0012264431566;live.walker.perch=1.2;
+    let mut live=game();live.driving=false;live.walker.x= -4440.3661892604305;live.walker.y=2561.0012264431566;live.walker.perch=1.2;
     let before=serde_json::to_value(&live).unwrap();
     let snapshot=Session::snapshot(2.,&live,&progress(),"#a03f3f",7).unwrap().with_funicular_anchor([-4441.99,2561.]).unwrap();
     assert_eq!([snapshot.pose.east,snapshot.pose.north],[-4441.99,2561.]);assert!(snapshot.car.is_none());
