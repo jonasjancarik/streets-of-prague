@@ -19,6 +19,24 @@ money, identity, boarding/jobs and logical Source-format saves stay compatible.
 Collider readiness/retirement and GPU recovery require their own evidence.
 No Rapier performance or browser-readiness gain is claimed.
 
+The combined [ordered land-use route](rust-native-land-use.md#connected-native-route-2-december)
+now passes on frozen `720b0ff4`/source `f4175279`: real surveyed lawn/earth,
+standing trees, paved walking targets, streamed Physical driving, GPU recovery,
+settings and Source save/menu/fresh reload, with zero collisions. Five selected
+route images and two unchanged Photo/export images were reviewed. Practical
+commands cover599.33 simulated seconds in54.55 seconds (about11×); this is not
+FPS/audio qualification. The weather owner now connects fixed Clear/Cloudy/Rain/
+Snow as one complete playable slice. Broader land detail and stages remain open.
+
+The latest western R1 run `1796174912541-3152` remains failed: genuine temporary
+CPU pressure left two ordinary tiles in sticky capacity failure. The integrated
+[typed admission repair](rust-native-tile-capacity.md) requeues only measured
+capacity refusals and reserves the actual retained size before rebuilding, with
+no raised budgets or semantic-error retry. Focused ownership/capacity checks pass;
+its live western qualification belongs to the next combined candidate. First
+Hatch R2 and complete one-star police/arrest remain independent worktree features
+in development, not installed or accepted gameplay.
+
 The native pedestrian Courier now completes an actual Zborovská → Vítězná walk
 in frozen `601f468f` (source `427e2d01`), receipt `1796138805422-45432`: ordinary
 sender/recipient E exchanges, visible parcel, exact174 Kč, compatible foot save,

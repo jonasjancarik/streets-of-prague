@@ -2,8 +2,36 @@
 
 This feature replaces the uniform green appearance on its supported Source
 profile with the actual ordered dry-ground polygons, seasonal palettes and
-patterns. Ground/support geometry and physical IR are unchanged. GPU/image and
-performance qualification remain Root-owned.
+patterns. Ground/support geometry and physical IR are unchanged. The bounded
+connected native route below passes; full appearance and performance remain open.
+
+## Connected native route, 2 December
+
+Frozen `720b0ff4` (source `f4175279`) passes the combined ordinary route
+`docs/evidence/rust-playable-route/1796175803236-21232`: actual surveyed lawn/earth
+under the mapped tree, ordinary walking through the paved-surface targets,
+Physical driving across streamed boundaries, return/exit, genuine GPU recovery,
+audio-settings persistence and Source-format save/menu/fresh reload. The complete
+ground bank is ready with1596 parts and no error. Five selected land Eye,
+standing-tree overhead, paved TPV, recreated TPV and resumed TPV images were
+reviewed. The final route records zero collisions.
+
+The same immutable executable already passed the early Photo controls/export
+checks in `1796175358101-40444`; two selected Photo UI/clean-export images were
+reviewed. That whole earlier run remains failed: its observer incorrectly
+required visible ground draws in an intentionally upward canopy view. The
+observer correction retains all bank/owner/budget checks in both canopy views
+and requires positive land/base draws in the purpose-ground and normal views.
+The later combined pass did not repeat unchanged Photo stages.
+
+Shared Native all-target strict Clippy, release build and shared Wasm checks
+pass in `.codex-attachments/build-native-land-admission-batch-20261202/result.json`.
+The route covers599.33 simulated seconds in54.55 command-wall seconds (about11×),
+with fixed1/60s physics and bounded six-step cruise input. It qualifies behavior,
+not matching numeric trajectories, audio output, hardware input or frame times.
+Earlier ordinary-budget and canopy-observer failures remain preserved. Plot,
+patio/wood-edge/sport detail, blades, hedges, broad seasons/weather and complete
+stage acceptance remain required work.
 
 ## Data, owner and admission
 
