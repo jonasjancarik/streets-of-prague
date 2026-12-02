@@ -16,6 +16,16 @@ use web_time::Instant;
 use wgpu::util::DeviceExt;
 pub const MAX_TARGET_BYTES: u64 = 128 * 1024 * 1024;
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+// Source surface.ts uses DoubleSide for visible base ground. Preserve its
+// underground bore range and explicitly one-sided walls; only select the
+// existing back-face-capable picture pipeline for this actual view/role.
+fn ground_base_double(
+    role: sop_world::render_roles::Role,
+    authored: bool,
+    view: (bool, bool),
+) -> bool {
+    authored || (view == (true, true) && role == sop_world::render_roles::Role::GroundBase)
+}
 fn elapsed(start: Option<Instant>) -> f64 {
     start.map_or(0., |t| t.elapsed().as_secs_f64() * 1000.)
 }
@@ -1459,7 +1469,9 @@ impl Renderer {
                                 stats.world_culled += 1;
                                 continue;
                             }
-                            kit.bind_base(&mut pass, chunk.double_sided);
+                            let double=ground_base_double(chunk.role,chunk.double_sided,self.world_view);
+                            kit.bind_base(&mut pass, double);
+                            if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
                             pass.set_vertex_buffer(0, chunk.vertices.slice(..));
                             pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
                             pass.draw_indexed(0..chunk.count, 0, 0..1);
@@ -1489,17 +1501,18 @@ impl Renderer {
                             stats.world_culled += 1;
                             continue;
                         }
-                        let state = (chunk.material, chunk.double_sided);
+                        let double=ground_base_double(chunk.role,chunk.double_sided,self.world_view);
+                        let state = (chunk.material, double);
                         if state != material_state {
-                            if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,chunk.double_sided);}
-                            else if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&let Some(kit)=setts{kit.bind(&mut pass,chunk.double_sided,chunk.material==sop_world::MaterialFamily::AreaSetts);}
+                            if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,double);}
+                            else if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&let Some(kit)=setts{kit.bind(&mut pass,double,chunk.material==sop_world::MaterialFamily::AreaSetts);}
                             else if matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt) && let Some((kit,_))=asphalt{
-                                kit.bind_for(&mut pass,chunk.double_sided,chunk.material);
+                                kit.bind_for(&mut pass,double,chunk.material);
                             } else if matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
-                                pass.set_pipeline(if matches!(chunk.material,sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::AreaFlatLit){&source.area_world[usize::from(chunk.double_sided)]}else{&source.world[usize::from(chunk.double_sided)]});
+                                pass.set_pipeline(if matches!(chunk.material,sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::AreaFlatLit){&source.area_world[usize::from(double)]}else{&source.world[usize::from(double)]});
                                 pass.set_bind_group(1, &source.empty, &[]);
                             } else {
-                                pass.set_pipeline(&source.tunnel[usize::from(chunk.double_sided)]);
+                                pass.set_pipeline(&source.tunnel[usize::from(double)]);
                                 pass.set_bind_group(
                                     1,
                                     self.tunnel_materials.as_ref().unwrap().bind(chunk.material),
@@ -1512,6 +1525,7 @@ impl Renderer {
                         pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
+                        if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
                         if matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt){if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::Pavement{if pavement.is_some(){stats.world_pavement_draws+=1;}else{stats.world_pavement_fallback_draws+=1;}}
                         if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts){if setts.is_some(){stats.world_setts_draws+=1;}else{stats.world_setts_fallback_draws+=1;}}
@@ -1853,5 +1867,24 @@ impl Renderer {
         }
         stats.total_cpu_ms = elapsed(start);
         Ok(stats)
+    }
+}
+
+#[cfg(test)]
+mod ground_base_sidedness_tests {
+    use super::*;
+    use sop_world::render_roles::Role;
+    #[test]
+    fn underground_base_picture_preserves_explicit_wall_and_bore_policies() {
+        assert!(ground_base_double(Role::GroundBase, false, (true, true)));
+        for view in [(false, false), (true, false), (false, true)] {
+            assert!(!ground_base_double(Role::GroundBase, false, view));
+        }
+        for role in [Role::Opaque, Role::GroundOverlay, Role::GroundKerb, Role::GroundTread] {
+            assert!(!ground_base_double(role, false, (true, true)));
+            assert!(ground_base_double(role, true, (true, true)));
+        }
+        assert!(!sop_world::Visibility { earth_bore: true, ..Default::default() }.visible(true, true));
+        assert!(!sop_world::Visibility { above_only: true, ..Default::default() }.visible(true, true));
     }
 }

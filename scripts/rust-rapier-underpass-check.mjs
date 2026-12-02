@@ -46,6 +46,16 @@ export function westernPlan(tile,contact){
     movement_scope:'ordinary westward reverse against mapped direction; not a legal DriveWay',
     foot_scope:'actual Core WalkingWay and legacy walker support; Rapier owns detached props only'};
 }
+// Submission proof only; Root still reviews the actual left slope. The central
+// opening matches current Source/data and is not a closure acceptance claim.
+export function underpassGroundPicture(capture,view){
+  assert.equal(capture.game.walker_support.level,-1);assert.equal(capture.game.view,view);
+  const n=capture.capture_draw.underground_ground_base_draws;
+  assert(Number.isSafeInteger(n)&&n>=0,'actual GroundBase picture counter required');
+  if(view==='eye')assert(n>0,'underground Eye did not submit the genuine two-sided GroundBase');
+  else assert.equal(n,0,'normal overhead changed authored base culling');
+  return{view,camera:capture.camera,two_sided_base_draws:n,central_opening:'shared current Source/data limitation',visual_review_required:true};
+}
 export async function observeWestern({call,step,shot,mark,source,recordWalkRoute}){
   const plan=source.western;assert(plan&&recordWalkRoute);
   let s=await call({op:'status'});const {p}=neighborStatus(s),epoch=p.epoch,
@@ -96,8 +106,8 @@ export async function observeWestern({call,step,shot,mark,source,recordWalkRoute
   assert.equal(s.game.walker_support.level,-1,'ordinary access-qualified portal approach did not naturally select level -1');
   walks.push(await walk(plan.tunnel[0],'western-real-underpass',undefined,-1));
   assert(traversal.every(Boolean),'actual walker did not traverse BOTH mapped ends on level -1 support; nearby arrival is not tunnel proof');
-  await shot('r1-western-underpass-eye','eye');await shot('r1-western-underpass-third','third');
-  await shot('r1-western-underpass-top','overhead');
+  const groundPictures={eye:underpassGroundPicture(await shot('r1-western-underpass-eye','eye'),'eye')};await shot('r1-western-underpass-third','third');
+  groundPictures.top=underpassGroundPicture(await shot('r1-western-underpass-top','overhead'),'overhead');
   walks.push(await walk(plan.portal.inside,'western-return-through-actual-bore',undefined,-1));
   const localExit={source:plan.portal,kind:'ordinary local controls; not a WalkingWay/access certificate',before:{point:[s.game.walker.x,s.game.walker.y],support:s.game.walker_support},steps:0};
   let best=Infinity,stalled=0;
@@ -119,7 +129,7 @@ export async function observeWestern({call,step,shot,mark,source,recordWalkRoute
   for(let n=0;n<120&&s.physics.installed.some(t=>same(t.tile,plan.tile));n++){await advance({handbrake:true});await sleep(16);}
   assert(!s.physics.required.some(t=>same(t,plan.tile))&&!s.physics.installed.some(t=>same(t.tile,plan.tile)),'unused western colliders did not retire');
   guard(s);await shot('r1-western-returned-home-third','third');
-  return {plan,samples,walks,local_tree_detours:localTrees.receipts,local_exit:localExit,steps,parked_initial:parked,reverse_steps:reverseSteps,reverse_distance:reverseDistance,actual_level_minus_one_traversed:true,traversal,
+  return {plan,samples,walks,ground_pictures:groundPictures,local_tree_detours:localTrees.receipts,local_exit:localExit,steps,parked_initial:parked,reverse_steps:reverseSteps,reverse_distance:reverseDistance,actual_level_minus_one_traversed:true,traversal,
     western_colliders_retired:true,upper_terrain_preserved:true,performance_qualified:false,
     walker_authority:'existing Source-support walker, not Rapier',prop_authority:'Rapier only after genuine knock'};
 }
