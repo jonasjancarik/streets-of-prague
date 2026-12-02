@@ -6,19 +6,19 @@ use std::{
 };
 struct Files(PathBuf);
 #[test]
-fn actual_row26_crown_uses_one_full_wood_collider_and_existing_wall_relay() {
+fn actual_mature_crown_uses_one_full_wood_collider_and_existing_wall_relay() {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
-    let tile = ready(TileBytes::fetch(&files, &index, TileId(52, 60)))
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(52, 61)))
         .unwrap()
         .with_standing_request(sop_world::standing_trees::Request::Requested)
         .build_r1(index.clone(), Some(context), None, || false)
         .unwrap();
     let models = Arc::new(PreparedTrees::prepare().unwrap());
     let trees = &tile.world.standing.as_ref().unwrap().instances;
-    let ordinal = 26;
+    let ordinal = 5;
     let kind = usize::from(ordinal >= trees.count() - trees.big - trees.shrubs - trees.conifers);
     let matrix = trees.matrices[ordinal];
     let year = trees.yearly[ordinal];
@@ -70,7 +70,7 @@ fn actual_row26_crown_uses_one_full_wood_collider_and_existing_wall_relay() {
     )
     .unwrap();
     let ticket = Ticket {
-        tile: TileId(52, 60),
+        tile: TileId(52, 61),
         generation: 1,
     };
     scene.expect(1, ticket).unwrap();
@@ -97,12 +97,9 @@ fn actual_row26_crown_uses_one_full_wood_collider_and_existing_wall_relay() {
     let input = actors::Inputs::default();
     let mut hit = None;
     for _ in 0..45 {
-        assert_eq!(
-            scene
-                .prepare_r2_trunks(1, Some(&models), &car, pose, &input)
-                .unwrap(),
-            None
-        );
+        let admitted=scene.prepare_r2_trunks(1,Some(&models),&car,pose,&input).unwrap();
+        if let Some((_,row))=admitted{eprintln!("crown readiness target={target:?}, car=({},{}), pose={pose:?}, wait={}, held_row={row} matrix={:?} year={} outline={:?}",car.x,car.y,scene.r2_trunk_status(),trees.matrices[row],trees.yearly[row],trees.outlines[row]);}
+        assert_eq!(admitted,None);
         scene.prepare_r2(1, &car, pose, &input).unwrap();
         let step = scene
             .run_r2(

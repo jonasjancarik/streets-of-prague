@@ -47,10 +47,22 @@ the new named whole-wood profile, with exact per-tree shape accounting. A whole
 wood collider does not imply the old route observed an upper-branch impact.
 
 Focused strict physics-test metadata passes against the bus worker's immutable
-complete dependency graph. Historical and full-wood observer checks pass. The
-new real Praha 52_60/26 crown case derives an actual outer canonical triangle,
-requires a solved Wall impulse outside the lower tube, one collider and retained
-support. CPU execution of that case and the existing lower contact/relay case
-is pending the shared warm linked build; no fresh lane dependency build or GPU
-run was started. The previous false-crown route replay and failed live receipts
-are retained without relabelling them as full-wood contact qualification.
+complete dependency graph. Historical and full-wood observer checks pass. Root
+R17d passed 66 physics and 11 people checks, including the existing lower relay,
+but its new positive crown fixture correctly held on young tree 52_60/2. That
+tree's 2.908 crown scale is below the Source mature cutoff and its root is next
+to the originally selected mature 52_60/26. The unsupported/falling guard remains;
+the failed R17d result is preserved.
+
+The positive fixture now uses the supported real mature 52_61/5 area. It derives
+the outer canonical triangle and requires a solved Wall impulse outside the
+lower tube, exactly one Source collision, one keyed collider and retained support.
+Only this corrected case was replayed against Root's new immutable linked
+dependencies: pass in 0.29 s. Target is [-4111.180144,21.216556,-2224.904383],
+actual contact [-4111.331124,21.177526,-2225.013351], closing speed 6 m/s and
+solver impulse 35,785.799 Ns. Scene shapes are 32,771,488 bytes, owner records
+1,899,508 bytes and trunk records 3,848 bytes. This is a controlled CPU geometry
+and relay check, not an ordinary-drive, visual or performance qualification.
+No native admission, capacity or contact assertion was weakened. No fresh lane
+dependency build or GPU run was started. The separate failed-row-26 false-crown
+regression and failed live receipts retain their original scope/results.
