@@ -1,9 +1,38 @@
 # Opt-in first Hatch Rapier slice
 
-This is a bounded first R2 implementation and an ordinary-control observer, not
-live acceptance or a replacement for the existing default Physical mover. Build
+This bounded first R2 implementation has the connected native acceptance below;
+it does not replace the existing default Physical mover yet. Build
 with `rapier-physics` and request both `--rapier-r1 --rapier-r2`; a flag/feature
 mismatch refuses. There is no handling menu or additional simulation clock.
+
+## Connected native route, 2 December
+
+Frozen `f9711f89` (source `5d45b0f2`) passes
+`docs/evidence/rust-rapier-r2-smoke/1796178165435-42920`: genuine unchanged Praha
+foot save, ordinary walking/E and timed entry, three-point turn,214.10m forward
+and167.38m reverse driving, full western collider crossing/return/retirement,
+exit/remount, paused genuine Destroyed callback, retained CPU body/wheels,
+Source F5/menu load and fresh process. Both processes exit zero; all route phases
+record zero collisions and damage. Reverse travel explicitly opposes the mapped
+one-way; it is not legal DriveWay acceptance.
+
+The same Scene advances9374 steps alongside156.2333s of Game time. All four
+wheels retain actual contact; full Home/West shapes rise to65,995,872B and return
+to32,447,264B after the unused western owner retires. Six selected TPV, normal
+overhead, pedestrian Eye, recovered parked, remounted and fresh images were
+reviewed. Close door-side Eye framing, coarse western facade coverage and fresh
+Source startup-stock/curb presentation remain visible limits; this is not complete
+appearance acceptance. No live legacy impact occurred: Person/Walker proxies
+were observed, but normal-contact delivery remains focused CPU evidence.
+
+The combined strict Native all-target, release and shared Wasm checks pass in
+`.codex-attachments/build-native-r2-shader-batch-20261202/result.json`. Practical
+commands cover160.78 simulated seconds in31.87 command-wall seconds (about5×),
+with fixed1/60s and single-step driving feedback. This is behavior evidence,
+not frame-time, audio, hardware-input or full driving qualification. The earlier
+test-only constant-assertion lint and CRLF startup failure remain preserved.
+Wet/snow, rider effects, real trunks, prop-impact notifications, police and all
+other admitted vehicle classes remain required before default migration.
 
 The existing Core `Game::tick_with_car_step` callback replaces exactly the old
 car advance. Source boarding consumes controls first; lane assistance and Satnav

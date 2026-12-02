@@ -19,6 +19,18 @@ money, identity, boarding/jobs and logical Source-format saves stay compatible.
 Collider readiness/retirement and GPU recovery require their own evidence.
 No Rapier performance or browser-readiness gain is claimed.
 
+The [first Rapier Hatch route](rust-native-rapier-r2-hatch.md#connected-native-route-2-december)
+now passes on frozen `f9711f89`/source `5d45b0f2`, receipt
+`1796178165435-42920`: genuine foot entry,214.10m forward/167.38m reverse travel,
+full western collider crossing/return/retirement, exit/remount, real GPU callback,
+CPU body/wheel retention and compatible Source save/menu/fresh reload. Zero
+collisions/damage, four actual wheel contacts and two clean exits; six selected
+views were reviewed. This accepts the bounded dry opt-in Hatch, not default R2
+migration or live legacy impacts. Wet/snow, riders, real trunks, prop-impact
+notifications, police and the remaining vehicle classes are still required.
+Existing coarse/close-view/curb presentation limits remain explicit. The first
+CRLF startup failure is preserved and its actual production shader fix is checked.
+
 The combined [ordered land-use route](rust-native-land-use.md#connected-native-route-2-december)
 now passes on frozen `720b0ff4`/source `f4175279`: real surveyed lawn/earth,
 standing trees, paved walking targets, streamed Physical driving, GPU recovery,
