@@ -292,3 +292,33 @@ owners produce18,930vertices/2,621,640B/work953,949, with4,399 indexed ground
 triangles and3,324,352B of preparation. Original failed Native and intermediate
 CPU results remain separate unchanged receipts. Root owns the coherent Native
 build and affected ordinary routes; no lane GPU/release run qualifies this slice.
+
+## R19 live route and enamel repairs
+
+R19 Home now publishes the complete OBUV frontage and captures its TPV, eye and
+overhead views. The subsequent ordinary house approach stops on genuine Source
+tile 1_0 preparation: its authored bounds `[-358.45,-556.12,-108.45,-306.12]`
+describe 250m sides, but subtracting the decimal endpoints produces
+`250.00000000000003` and `250.00000000000006`. The dimension guard now compares
+the actual upper coordinate with the lower coordinate plus 250m, allowing one
+directed coordinate ULP. It changes no Source coordinates, physical envelope,
+worker credit or collision geometry. Actual 1_0 capture and Rapier cooking pass:
+67,419 vertices, 81,341 triangles, 12 degenerate triangles, zero overlaps and
+14,333,220B retained shapes, within the unchanged cooking limits.
+
+The R19 Praha ordinary route passes its runtime observer, while the actual Újezd
+plate 1142 fails appearance review: the white border/text breaks into triangles.
+Its Source canvas paint was translated into opaque native layers only 50µm
+apart, which collapse onto equal f32 coordinates at the real Prague mount.
+Native paint now uses a minimum separation derived from two coordinate ULPs
+along the actual mount normal. The existing enamel bow, contours, colors,
+letter artwork and layer order remain; house-number paint uses the same narrow
+adaptation. No shader, font, texture, pipeline or geometry/work limit changes.
+This is an intentional native vector-layer adaptation for faithful visible
+paint, not a new precision acceptance requirement.
+
+The actual 1142 artwork replay confirms distinct native f32 depth planes for its
+overlapping colors. Strict World metadata checking passes. The previous Home
+route failure and Praha runtime-pass/appearance-failure receipts remain
+unchanged. Root owns the next combined native candidate and one short positive
+plate TPV/eye appearance check; CPU evidence does not claim GPU acceptance.

@@ -159,16 +159,17 @@ impl Draw {
         right: DVec3,
         art: &Artwork,
     ) -> Result<()> {
+        let layer = paint_layer_step(at, n, 0.00005);
         self.street_rect([0., 0., 512., 256.], at, n, right, 0., 0x172549)?;
-        self.street_rect([5., 5., 507., 251.], at, n, right, 0.00005, 0xeee9de)?;
-        self.street_rect([21., 21., 491., 235.], at, n, right, 0.0001, 0xa52b24)?;
+        self.street_rect([5., 5., 507., 251.], at, n, right, layer, 0xeee9de)?;
+        self.street_rect([21., 21., 491., 235.], at, n, right, 2. * layer, 0xa52b24)?;
         for b in [
             [10., 10., 502., 14.],
             [10., 242., 502., 246.],
             [10., 14., 14., 242.],
             [498., 14., 502., 242.],
         ] {
-            self.street_rect(b, at, n, right, 0.00015, 0x24345a)?;
+            self.street_rect(b, at, n, right, 3. * layer, 0x24345a)?;
         }
         for flipx in [false, true] {
             for flipy in [false, true] {
@@ -187,16 +188,16 @@ impl Draw {
                     [16., 64.],
                 ]
                 .map(point);
-                self.street_poly(&p, at, n, right, 0.0002, 0xeee9de)?;
+                self.street_poly(&p, at, n, right, 4. * layer, 0xeee9de)?;
                 for b in [[7., 17., 53., 21.], [17., 7., 21., 53.]] {
                     let [x, y, r, b] = b;
                     let p = [[x, y], [r, y], [r, b], [x, b]].map(point);
-                    self.street_poly(&p, at, n, right, 0.00025, 0x24345a)?;
+                    self.street_poly(&p, at, n, right, 5. * layer, 0x24345a)?;
                 }
             }
         }
         for tri in art.triangulate()? {
-            self.street_poly(&tri, at, n, right, 0.0003, 0xfff5e7)?;
+            self.street_poly(&tri, at, n, right, 6. * layer, 0xfff5e7)?;
         }
         for x in [14., 498.] {
             for y in [15., 241.] {
@@ -206,13 +207,13 @@ impl Draw {
                         [x + 4. * a.cos(), y + 4. * a.sin()]
                     })
                     .collect::<Vec<_>>();
-                self.street_poly(&points, at, n, right, 0.00035, 0x483d39)?;
+                self.street_poly(&points, at, n, right, 7. * layer, 0x483d39)?;
                 self.street_rect(
                     [x - 2., y - 2., x + 1., y - 1.],
                     at,
                     n,
                     right,
-                    0.0004,
+                    8. * layer,
                     0xad9b86,
                 )?;
             }

@@ -34,6 +34,18 @@ pub struct Draw {
     pub work: usize,
     pub peak_bytes: usize,
 }
+/// Native opaque vector paint needs distinct f32 depth planes. Source canvas
+/// colors are flat; preserve their order without letting distant map-coordinate
+/// rounding collapse consecutive layers onto the same enamel surface.
+fn paint_layer_step(at: DVec3, n: DVec3, authored: f64) -> f64 {
+    let axis = (0..3)
+        .max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
+        .unwrap();
+    // A one-metre envelope includes every actual panel corner and bowed face.
+    let coordinate = (at[axis].abs() + 1.) as f32;
+    let ulp = f64::from(coordinate.next_up() - coordinate);
+    authored.max(2. * ulp / n[axis].abs())
+}
 fn color(hex: u32) -> [f32; 3] {
     [16, 8, 0].map(|s| {
         let c = f64::from((hex >> s) & 255) / 255.;
@@ -233,13 +245,14 @@ impl Draw {
             }
             p
         };
+        let layer = paint_layer_step(at, n, 0.0001);
         self.polygon(&shape(2.), at, n, right, 0.009, 0xf1ede4)?;
         self.polygon(
             &shape(13.),
             at,
             n,
             right,
-            0.0091,
+            0.009 + layer,
             if red { 0xb3261e } else { 0x1d3f8c },
         )?;
         let font = if text.chars().count() > 4 { 92. } else { 112. };
@@ -255,7 +268,7 @@ impl Draw {
             if area < 0. {
                 p.swap(1, 2);
             }
-            self.push(&p, at, n, right, 0.0092, 0xf6f3ec)?;
+            self.push(&p, at, n, right, 0.009 + 2. * layer, 0xf6f3ec)?;
         }
         self.work += art.contours.iter().map(Vec::len).sum::<usize>() * art.contours.len()
             + self.vertices.len();
@@ -276,7 +289,10 @@ pub async fn prepare(
         peak_bytes: 0,
     };
     ensure!(
-        labels.streets.len() <= 4 && labels.streets.iter().all(|s| s.key.len() <= 256&&s.name.len()<=160&&s.caption.as_ref().is_some_and(|s|s.len()<=160)),
+        labels.streets.len() <= 4
+            && labels.streets.iter().all(|s| s.key.len() <= 256
+                && s.name.len() <= 160
+                && s.caption.as_ref().is_some_and(|s| s.len() <= 160)),
         "complete street offer metadata envelope"
     );
     ensure!(

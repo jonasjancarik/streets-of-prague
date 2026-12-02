@@ -419,7 +419,12 @@ impl TileBytes {
                 &index,
             )?);
             ensure!(
-                tile.r#box[2] - tile.r#box[0] <= 250. && tile.r#box[3] - tile.r#box[1] <= 250.,
+                // Check the authored upper coordinates directly. Subtracting
+                // the real decimal 1_0 bounds rounds 250m upward by two span
+                // ULPs; one directed coordinate ULP covers that arithmetic
+                // without changing the 250m physical envelope or source box.
+                tile.r#box[2] <= (tile.r#box[0] + 250.).next_up()
+                    && tile.r#box[3] <= (tile.r#box[1] + 250.).next_up(),
                 "R1 captured tile dimensions"
             );
             Ok(())
