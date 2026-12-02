@@ -158,3 +158,11 @@ suspension and exit-request flags under `photo.window_input`, so a persistent
 refusal can identify those live conditions. These are read-only diagnostics;
 no admission, focus, camera or gameplay behavior changes. The frozen `2a3230ba`
 does not contain these fields and is not rebuilt for this diagnostic alone.
+
+The 2 December shared `77ac0e18` batch passes Photo together with the complete
+representative paved route (`1796169300578-42872`). Entry needs zero extra status
+polls. Visible controls, clean 960×640 export without HUD/minimap, normal-view
+return, GPU recovery and save/fresh lifecycle pass. The oblique UI and actual
+clean export were reviewed. The earlier availability failure stays preserved;
+this result does not identify its original window condition or qualify hardware,
+free-camera full-city coverage, audio or performance.

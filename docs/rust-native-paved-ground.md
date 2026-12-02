@@ -149,3 +149,20 @@ These are CPU/build checks only. The new bundle has not run on a game/device
 or received visual, performance or extracted-package qualification. Root must
 review the ordinary route pictures and GPU/fresh lifecycle on a future frozen
 compatible candidate; existing asphalt/pavement/Foot receipts remain separate.
+
+## Connected representative batch, 2 December
+
+Shared `77ac0e18` (source `256165ab`) passes ordinary route
+`docs/evidence/rust-playable-route/1796169300578-42872` with paved-ground,
+Photo, fast control batch 6 and device-loss checks together. Actual parking,
+asphalt pavement, road setts and square setts walking precedes the streamed
+Physical drive, GPU recreation, settings and Source save/fresh resume; collisions
+stay zero. Nine selected surface Eye/TPV/top, Photo and recreated views were
+reviewed: intact source outlines, visible close patterns and no missing draws.
+
+568.25 simulated seconds take 43.02 seconds of step commands (about 13.2×), excluding
+startup/captures; muted low-rate rendering is not an FPS/audio result. This is
+representative clear-noon acceptance. Full base land-use, bridge finishes,
+unreviewed asphalt regions, relief/reflections and wider weather remain open.
+The separate early R1 GPU crash on this candidate remains failed and does not
+qualify western physics traversal.

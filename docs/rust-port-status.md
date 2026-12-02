@@ -240,7 +240,7 @@ hold repair is in progress; no neighbor crossing acceptance is claimed.
 | Required physics slice | Implementation | Acceptance still required |
 | --- | --- | --- |
 | R1: streamed colliders and loose bodies | Home contact/sleep, GPU retention, Source reconstruction, complete fine neighbor replacement/retirement and genuine Praha TIN Home contact qualified | Western underpass admission, broader contacts and interpolation |
-| R2: Rapier-owned driving | Planned after R1; custom Physical solver is interim | Hatch route first, heavy/two-wheel and all admitted classes later; one authority, tuned controls/suspension/contact, damage, boarding/jobs, compatible saves and lifecycle |
+| R2: Rapier-owned driving | First Hatch authority/contact implementation started in its worktree; custom Physical solver is interim | Hatch route first, heavy/two-wheel and all admitted classes later; one authority, tuned controls/suspension/contact, damage, boarding/jobs, compatible saves and lifecycle |
 
 The combined `2a3230ba` candidate (source `3d8c471e`) now connects actual
 [pavement mosaic](rust-native-pavement.md#connected-batch-1-december) to the
@@ -271,6 +271,26 @@ binary. Returned setts/squares/parking/asphalt work joins the next compatible
 batch; western underpasses and standing vegetation continue independently.
 These are correctness/appearance checkpoints, not current-scene performance or
 audio qualification, and no remaining stage is closed by them.
+
+Shared `77ac0e18` (source `256165ab`) now connects a
+[paid Metro journey](rust-native-metro.md#connected-paid-checkpoint-2-december),
+[representative paved-ground/Photo route](rust-native-paved-ground.md#connected-representative-batch-2-december)
+and [ordinary Shift assistance](rust-native-lane-assist.md#connected-ordinary-checkpoint-2-december).
+Metro uses the genuine generated entrance checkpoint; the earlier fourteen-leg
+receipt stays failed. Ticket/Wallet, real train, skip, supported same-ID arrival,
+atomic staged traffic cancellation, GPU and logical save/fresh reconstruction
+pass. Ground/Photo walking and streamed driving pass with zero collisions;
+assist chooses the actual left junction and releases to manual with zero damage.
+Twenty selected views were reviewed across these scenarios. One combined strict
+Native feature/release/shared-Wasm build passes, reusing focused lane checks.
+
+The same candidate's Western R1 attempt `1796169414258-45196` crashes during
+initial GPU recreation, before traversal: a streamed upload reaches a destroyed
+device and mapped buffer creation panics. The failed receipt is preserved;
+native recovery/upload ownership repair takes priority over R2. Standing-tree
+request/graphics admission is also being corrected before integration. These
+bounded successes do not close a stage, qualify complete appearance or provide
+current-scene FPS/audio/platform evidence.
 
 The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
 connects the [authentic formed Coupe](rust-native-formed-coupe.md#connected-native-checkpoint-1-december),

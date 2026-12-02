@@ -70,3 +70,20 @@ CPU checks cover retained intent/selection, graph-owner and retirement refusal,
 resource retirement, unavailable-provider rollback, mixed keyboard/directional
 input order and cached localized HUD rows. `--self-test` only checks observer
 contracts and actual map input; it launches no game/device.
+
+## Connected ordinary checkpoint, 2 December
+
+Shared `77ac0e18` (source `256165ab`) passes
+`docs/evidence/rust-lane-assist-smoke/1796169524674-15808`. The unchanged genuine
+foot seed walks/boards the Hatch, aligns on Zborovská 25674673>25674684>0 and
+retains the chosen left junction onto Petřínská 25674684>25674694>0 after 948
+controller steps. Shift release restores exact manual steering/cap. Collisions
+and damage remain zero; Wallet stays 10,000 Kč. Paused GPU recreation, ordinary
+exit, foot save, menu/fresh resume and two clean process exits pass.
+
+Five selected TPV/driver Eye/top/recovered/fresh views were reviewed. Existing
+coarse-world/cockpit limits remain. Mixed directional input has focused CPU
+coverage; physical hardware and every vehicle/junction are unqualified.
+66.62 simulated seconds / 10.88 seconds of commands are correctness throughput,
+not frame-time/audio results. Real picked Satnav preference remains separate;
+diagnostic directions still install no destination.

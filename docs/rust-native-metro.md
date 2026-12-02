@@ -295,3 +295,22 @@ closure/tamper checks pass after preserving their original missing-file failure.
 The checkpoint failure `1796167220973-18140` retained an initial traffic batch: seven mounted riders reserved all seven spare ejection slots, so the next genuine Bike remained `BodyNotReady`. Status-only polling advanced no controllers. `metro_trip.readiness` now reports the exact existing entry proof; the observer advances at most 3,600 neutral fixed steps / 60 wall seconds and retains the actual population/Crowd blockers. No admission, density, pending-candidate or ownership rule is relaxed. Failure to clear remains an explicit availability failure, not paid-journey acceptance.
 
 The bounded neutral continuation `1796167844677-33788` also failed after 3,600 genuine steps: the same Bike and seven mounted obligations remained. It is preserved as an availability failure. The supported arrival transition now cancels the exact unadopted native candidate/batch only at the destination-ready Source release loop (`main.ts:1705`). This staging has a graph reference/allocation and consumed selection draws, but no Car, City lease, Look or constructor RNG. Cancellation drops those exact resources without replay, separately records `traffic.state.arrival_population_cancelled` and keeps `initial_complete=false` via `initial_cancelled=true`. All adopted agent identities/event capacity are validated before mutation; only their actual leases are released. Loose/player/rental/mission bodies, allocator, city RNG and population clocks remain owned. An unfinished linear post-contact `pending_population` still refuses entry/release. Paid-trip completion remains unqualified until the next real run.
+
+## Connected paid checkpoint, 2 December
+
+Shared `77ac0e18` (source `256165ab`) passes
+`docs/evidence/rust-metro-trip-smoke/1796169214409-30296`. It starts a new logical
+scene from the unchanged generated foot checkpoint of the fourteen-leg approach.
+That earlier receipt stays failed; this continuation does not replay the road drive.
+
+Ordinary entrance walking, the 46 Kč/90-minute ticket, A9 Malostranská→A8
+Staroměstská, five train instances, pause/GPU recreation, repeat-E refusal,
+ordinary-E skip and supported arrival pass. Scene epoch and the current original
+Hatch body remain intact; the same civilian ID relocates with real support.
+Arrival releases 32 AI agents and cancels the exact initial candidate/seven
+remaining attempts without claiming natural population completion. Wallet ends
+at 9,954 Kč. Source foot save/ticket/Clock, menu and fresh resume pass; both
+processes exit zero. Six selected ticket/train/recovered/arrival/fresh views were
+reviewed. Coarse surroundings, active-job/rental combinations, hardware input,
+no-ticket inspection, wider stations/crowds, audio and performance remain open.
+Funicular/ferries and the police/arrest-dependent inspector remain required work.
