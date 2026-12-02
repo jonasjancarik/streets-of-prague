@@ -96,3 +96,13 @@ It retains no old renderer, publishes no synthetic signal and changes no
 physics state. The practical observer also waits for the pending slot to clear
 and explicitly checks the first callback reason. This follow-up awaits the next
 compatible shared build and actual recovery run.
+
+The compatible Satnav/recovery candidate `e2b66591` (source `070b5c63`) now
+passes both genuine Destroyed callbacks, generations1 and2, without a pending
+retirement slot in the western run `1796172797252-31940`. CPU/Scene/prop sleep
+retention, full western collider admission and ordinary car travel all pass.
+The run later fails on a separate genuine standing-tree obstruction in the
+WalkingWay approach, so it does not qualify whole western traversal. Native
+exits normally. The same executable passes actual paused Satnav recovery
+(`1796173243804-5788`) and the affected paid Metro recovery/arrival/save route
+(`1796172920406-42176`). No broader device/platform or performance claim follows.

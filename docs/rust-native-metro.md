@@ -314,3 +314,14 @@ processes exit zero. Six selected ticket/train/recovered/arrival/fresh views wer
 reviewed. Coarse surroundings, active-job/rental combinations, hardware input,
 no-ticket inspection, wider stations/crowds, audio and performance remain open.
 Funicular/ferries and the police/arrest-dependent inspector remain required work.
+
+The affected standing-tree/Satnav/recovery batch repeats this bounded journey
+successfully on frozen `e2b66591`/source `070b5c63` at
+`docs/evidence/rust-metro-trip-smoke/1796172920406-42176`. It reuses the same
+unchanged genuine entrance checkpoint, without promoting or replaying the old
+road approach. Actual train, pause/GPU callback, same-owner supported arrival,
+46 Kč ticket/Wallet and Source save/menu/fresh behavior pass with two clean
+exits. Five selected train/recovered/arrival-Eye/top/fresh images were reviewed;
+the actual Metro cut excludes standing trees inside the ride view. Coarse
+surroundings and close-wall fresh viewing direction remain appearance limits;
+all broader transit/audio/performance gates above remain open.

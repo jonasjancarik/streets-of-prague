@@ -188,3 +188,22 @@ observer now checks the actual validated `physics.home` rather than assuming
 Syntax/source-plan/neighbor-owner self-checks pass; Root must run and review the
 unchanged Western command before any new contact or underpass claim. No lane
 game, GPU, build or performance run was made.
+
+## Recovered western approach, 2 December
+
+Frozen `e2b66591`/source `070b5c63` advances past both recovery failures in
+`docs/evidence/rust-rapier-praha-smoke/1796172797252-31940`: actual Destroyed
+callbacks at generations1 and2, row16071 contact, reverse-clear, natural sleep,
+CPU owner retention, full western collider publication and ordinary reverse
+travel/exit pass. The complete Home/West shape reservation is65,990,496 bytes,
+under the unchanged63 MiB cap; Scene reports no fault and native exits zero.
+
+The complete scenario still **fails** before entering the underpass. Its real
+footway `300107401>300107403>0` runs through the grove; the walker stops at
+`[-4506.3467,2271.1202]` beside genuine standing tree855 at
+`[-4505.5,2271.19995]`. An access-qualified start does not certify every interior
+path point as clear of new standing obstacles. The tree and all support remain.
+A bounded ordinary local detour and fresh route query are being prepared;
+neither an invented WalkingWay nor a position patch can qualify traversal.
+The failed receipt stays preserved. No western return/retirement acceptance is
+claimed from this partial run.

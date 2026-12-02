@@ -312,6 +312,28 @@ Satnav, the first real Rapier Hatch and faithful ordered land-use rendering
 continue as complete feature workstreams, with builds and affected scenarios
 batched at integration rather than repeated per helper or material adjustment.
 
+The next compatible `e2b66591` candidate (source `070b5c63`) now connects
+[map-picked Satnav](rust-native-satnav.md#connected-neutral-junction-checkpoint-2-december):
+actual click, neutral Shift route choice into Petřínská, arrival, Stop/reselection,
+GPU recovery and Source save/menu/fresh behavior pass with zero collisions and
+damage (`1796173243804-5788`). Seven selected views were reviewed; normal map,
+HUD/minimap and road ribbon are connected. The earlier longer arrival/lifecycle
+receipt remains valid only for that scope; it did not prove neutral route choice.
+The failed global-revision observer check is preserved. These observer corrections
+reuse the same executable rather than triggering new builds.
+
+This candidate also passes the affected paid Metro/standing-cut checkpoint
+(`1796172920406-42176`, five reviewed views). The western R1 run now observes
+both real Destroyed callbacks and admits full colliders/contact/sleep without
+crashing, but stops at a genuine grove tree on its footpath approach. Its failed
+receipt remains; ordinary detour/traversal is still open. One combined strict
+Native feature/release/shared-Wasm build passes, reusing focused lane checks.
+First-Hatch R2, faithful ordered land-use rendering and a complete bounded
+police/pursuit/arrest feature advance in separate worktrees. Police uses explicit
+actual actor/person and confiscation contracts; Source car:null alone does not
+mean a parked body was confiscated. No stage, platform or full-scene timing/audio
+gate is closed by this batch.
+
 The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
 connects the [authentic formed Coupe](rust-native-formed-coupe.md#connected-native-checkpoint-1-december),
 including readable matching front/rear registration plates. Ordinary-control

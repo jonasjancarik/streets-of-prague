@@ -48,3 +48,35 @@ The runner copies the unchanged genuine Praha foot seed hand:1796120040582 from 
 The observer uses an exclusive game lock, owned PID cleanup, capped logs/receipts, immutable input/binary/source hashes and actual fixed1/60 completed-step receipts. Its correctness acceleration is not a frame-rate claim. It records normal overhead, TPV, driving Eye, map and pedestrian Eye views for review. Root must review normal-zoom readability and actual Eye-height realism before visual acceptance.
 
 CPU-only checks cover the real Praha selection/missing receipt/name flow, same/foreign map rebind, charged retirement, genuine gap-separated level geometry, Source priority/arrival/retained plans, manual junction override and renderer WGSL/DPR coordinate validation. No broader reference corpus was added.
+
+## Connected neutral-junction checkpoint, 2 December
+
+Frozen `e2b66591` (source `070b5c63`) passes
+`docs/evidence/rust-satnav-smoke/1796173243804-5788`. Ordinary map click selects
+Petřínská. After genuine manual alignment, the driver releases Shift and
+reacquires it with zero steering. The actual incoming Zborovská edge
+`25674673>25674684>0`/serial29 selects and enters the authenticated Petřínská
+edge `25674684>25674694>0`/serial31. Unrelated streamed revisions25→26→27
+revalidate the same identities; they do not freeze the graph or replace proof
+with a readiness flag.
+
+Actual arrival, Stop/reselection, paused genuine Destroyed callback/reupload,
+ordinary exit, F5/menu/fresh Source save behavior and two clean exits pass.
+Collision/damage stay zero; Wallet remains10,000 Kč. Same-process load retains
+only the live goal value and rebuilds guidance; a fresh process has no goal.
+Seven selected map/TPV/driving-Eye/normal-overhead/recovery/menu/fresh images
+were reviewed. Guidance is readable; the existing coarse walls, cockpit and
+close-wall saved viewing direction remain presentation limits.
+
+This focused route advances81.52 simulated seconds in11.06 seconds of fixed-step
+commands (about7.4 times real time). Straight cruise can hold input for six real
+1/60s ticks; acquisition, turns and interactions remain single-step. It is not
+FPS, audio or physical keyboard/controller qualification.
+
+The earlier `1796172745313-34668` passes actual arrival/save/recovery and has
+seven reviewed views, but its manual acquisition left a retained turn intent.
+It goes straight and replans around a longer route: it is functional lifecycle
+evidence, **not neutral Satnav junction acceptance**. The first corrected attempt
+`1796173026707-41328` remains failed because its observer rejected an unrelated
+metadata revision. Script-only corrections retain explicit edge identity and
+actual consumer checks; the executable was not rebuilt for these repeats.
