@@ -6,6 +6,163 @@ use std::{
 };
 struct Files(PathBuf);
 #[test]
+fn actual_row26_crown_uses_one_full_wood_collider_and_existing_wall_relay() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(52, 60)))
+        .unwrap()
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .build_r1(index.clone(), Some(context), None, || false)
+        .unwrap();
+    let models = Arc::new(PreparedTrees::prepare().unwrap());
+    let trees = &tile.world.standing.as_ref().unwrap().instances;
+    let ordinal = 26;
+    let kind = usize::from(ordinal >= trees.count() - trees.big - trees.shrubs - trees.conifers);
+    let matrix = trees.matrices[ordinal];
+    let year = trees.yearly[ordinal];
+    let outline = trees.outlines[ordinal];
+    let m = DMat4::from_cols_array(&matrix.map(f64::from));
+    let stem = (f64::from(year) / 4.).floor() / 128.;
+    let top = ((stem + 0.52) * 0.17).max(2.2 / m.y_axis.y.max(0.1)) - stem;
+    let rise = (0.2 - top) / 1.5;
+    let template = Template::prepare(&models, kind + 4).unwrap();
+    let (_, crown) = template.positions(matrix, year).unwrap();
+    let root = DVec3::new(
+        f64::from(matrix[12]),
+        f64::from(matrix[13]),
+        f64::from(matrix[14]),
+    );
+    let part = &models.parts()[kind + 4];
+    // Controlled CPU contact setup on ONE real Source tree. The highest eastern
+    // outer wood triangle comes from canonical geometry, not a branch guess.
+    let target = models.indices()[part.first as usize..(part.first + part.count) as usize]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter_map(|t| {
+            let v = t.map(|i| models.vertices()[i as usize]);
+            if !v.iter().all(|v| v.part[0] > 0.5 && v.part[1] < 0.) {
+                return None;
+            }
+            let p = v.map(|v| wood_point(v, &m, stem, rise, &outline));
+            let centre = (p[0] + p[1] + p[2]) / 3.;
+            (centre.x - root.x > 0.8 && centre.y > crown + 1.)
+                .then_some(centre)
+        })
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+        .expect("actual raised outer crown wood");
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(
+        1,
+        index,
+        assets,
+        Limits {
+            shape_bytes: 94 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ticket = Ticket {
+        tile: TileId(52, 60),
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene
+        .install(
+            1,
+            ticket,
+            Cooked::prepare(
+                tile.physics.as_ref().unwrap().as_ref().unwrap(),
+                CookLimits::default(),
+                || false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut car = sop_core::driving::Car::new(target.x - 2.05, -target.z, 0.);
+    car.vx = 6.;
+    let mut pose = DMat4::from_translation(DVec3::new(
+        car.x,
+        target.y - car.dimensions().height / 2.,
+        target.z,
+    ))
+    .to_cols_array_2d();
+    let input = actors::Inputs::default();
+    let mut hit = None;
+    for _ in 0..45 {
+        assert_eq!(
+            scene
+                .prepare_r2_trunks(1, Some(&models), &car, pose, &input)
+                .unwrap(),
+            None
+        );
+        scene.prepare_r2(1, &car, pose, &input).unwrap();
+        let step = scene
+            .run_r2(
+                1,
+                &mut car,
+                Some(sop_core::driving::Controls::default()),
+                &input,
+                Default::default(),
+            )
+            .unwrap();
+        if let Some(contact) = scene.trunks.as_ref().and_then(|b| b.last_wall)
+            && contact.ordinal == ordinal
+        {
+            assert_eq!(step.collisions, 1);
+            assert!(
+                contact.closing_speed > 1.2 && DVec3::from_array(contact.impulse).length() > 0.
+            );
+            assert_eq!(contact.ticket, ticket);
+            hit = Some(contact);
+        }
+        scene.take_r2_prop_impacts(1).unwrap();
+        scene.acknowledge_r2(1).unwrap();
+        pose = sop_core::presentation::Transform {
+            origin: car.origin,
+            axes: car.axes,
+        }
+        .render_matrix_f64()
+        .to_cols_array_2d();
+        if hit.is_some() {
+            break;
+        }
+    }
+    let hit = hit.expect("actual canonical crown must produce the existing solved Wall relay");
+    assert!(
+        (hit.point[0] - root.x).hypot(hit.point[2] - root.z) > 0.8,
+        "this must be actual upper wood outside the lower tube"
+    );
+    let bank = scene.trunks.as_ref().unwrap();
+    assert_eq!(
+        bank.slots
+            .iter()
+            .flatten()
+            .filter(|s| s.ordinal == ordinal)
+            .count(),
+        1
+    );
+    assert!(matches!(scene.retire(1, ticket), Err(Error::Pinned(_))));
+    assert!(scene.status().shape_reservation_bytes <= 94 * 1024 * 1024);
+    assert!(scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES);
+    eprintln!(
+        "actual full crown target={target:?} contact={:?} speed={} impulse={:?} shapes={} records={} tree_records={}",
+        hit.point,
+        hit.closing_speed,
+        hit.impulse,
+        scene.status().shape_reservation_bytes,
+        scene.status().owned_bytes,
+        Trunks::records_bytes()
+    );
+}
+#[test]
 fn actual_police_route_row26_distinguishes_empty_crown_space_from_canonical_wood() {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
@@ -321,8 +478,7 @@ fn actual_mature_pair_uses_canonical_stems_one_scene_and_real_wall_damage() {
     let shape = scene.status().shape_reservation_bytes;
     let handles = scene.trunks.as_ref().unwrap().handles();
     assert!(
-        scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES
-            && shape < 63 * 1024 * 1024
+        scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES && shape < 63 * 1024 * 1024
     );
     assert!(
         matches!(scene.retire(1, ticket), Err(Error::Pinned(_))),
@@ -354,15 +510,25 @@ fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
     for part in [4, 5] {
         let t = Template::prepare(&source, part).unwrap();
         assert!(t.vertices.iter().any(|v| v.rise == 0.) && t.vertices.iter().any(|v| v.rise == 1.));
-        assert!(
-            t.triangles
+        let p = &source.parts()[part];
+        assert_eq!(
+            source.indices()[p.first as usize..(p.first + p.count) as usize]
+                .as_chunks::<3>()
+                .0
                 .iter()
-                .flatten()
-                .all(|i| (*i as usize) < VERTICES)
+                .filter(|t| t.iter().all(|&i| {
+                    let v = source.vertices()[i as usize];
+                    v.part[0] > 0.5 && v.part[1] >= 0.
+                }))
+                .count(),
+            TRIANGLES
         );
     }
     const {
-        assert!(65_995_872 + 2 * SHAPE_BYTES <= 63 * 1024 * 1024);
+        // Preserve the frozen lower-only63MiB diagnostic, separately from the
+        // current full-wood94MiB shape partition.
+        assert!(65_995_872 + 2 * (VERTICES * 48 + TRIANGLES * 256 + 4096) <= 63 * 1024 * 1024);
+        assert!(65_995_872 + 4 * SHAPE_BYTES <= 94 * 1024 * 1024);
     }
     assert!(Trunks::records_bytes() < 16 * 1024);
 }

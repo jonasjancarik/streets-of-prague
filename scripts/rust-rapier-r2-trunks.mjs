@@ -7,8 +7,11 @@ const same=(a,b)=>a?.generation===b?.generation&&a?.tile?.[0]===b?.tile?.[0]&&a?
 const finite=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(Number.isFinite);
 export function trunkReceipt(s,{required=false}={}){
  const p=s.physics,t=p?.trunks;
- assert(t?.profile==='canonical_mature_broadleaf_lower_stems'&&!t.wait,'actual mature-trunk bank unavailable');
- assert.equal(t.capacity,2);assert(t.active.length<=2&&t.shape_bytes===t.active.length*22640);
+ assert(['canonical_mature_broadleaf_lower_stems','canonical_mature_broadleaf_wood'].includes(t?.profile)&&!t.wait,'actual mature-wood bank unavailable');
+ const full=t.profile==='canonical_mature_broadleaf_wood';
+ assert.equal(t.capacity,2);assert(t.active.length<=2);
+ if(full){assert.equal(t.upper_wood,true);assert.equal(t.shape_bytes_per_tree_max,431552);assert(t.active.every(a=>[320896,431552].includes(a.shape_bytes)));assert.equal(t.shape_bytes,t.active.reduce((n,a)=>n+a.shape_bytes,0));}
+ else assert.equal(t.shape_bytes,t.active.length*22640);
  assert(t.records_bytes<16*1024);sceneBudget(p);
  assert.equal(t.shared_model_counted_by,'App.standing_source');
  assert.equal(t.shared_model_bytes,s.standing_trees.model_cpu_bytes,'actual shared canonical model changed');
@@ -25,7 +28,7 @@ export function trunkReceipt(s,{required=false}={}){
  assert.equal(audio.length,1,'same existing Native Wall audio submission absent or duplicated');
  assert.equal(audio[0].mass,s.game.car.physical_spec.mass);
  return{contact:structuredClone(r),audio:structuredClone(audio[0]),active:structuredClone(t.active),shape_bytes:t.shape_bytes,
-  canonical_lower_stem:true,falling:false,upper_wood:false,destruction:false,audio_output_measured:false};
+  canonical_lower_stem:true,falling:false,upper_wood:full,contact_region:'not classified by this existing route observer',destruction:false,audio_output_measured:false};
 }
 export function trunkCapture(s){
  const r=trunkReceipt(s,{required:true});
@@ -116,6 +119,7 @@ export function selfTest(){
   standing_trees:{model_cpu_bytes:700420},game:{car:{damage:1.275,physical_spec:{mass:1100}},view:'third'},
   capture_draw:{standing_tree_instances:1,standing_tree_draws:1},audio:{car_key:2,crashes:{recent:[{epoch:2,kind:'wall',a:2,b:null,point:[1,3],speed:4.5,mass:1100}]}}};
  trunkCapture(s);
+ const full=structuredClone(s);Object.assign(full.physics,{reservation_bytes:96*1024*1024,owner_record_reservation_bytes:2*1024*1024,shape_reservation_limit_bytes:94*1024*1024});Object.assign(full.physics.trunks,{profile:'canonical_mature_broadleaf_wood',upper_wood:true,shape_bytes_per_tree_max:431552,shape_bytes:320896});full.physics.trunks.active[0].shape_bytes=320896;assert.equal(trunkCapture(full).upper_wood,true);full.physics.trunks.shape_bytes++;assert.throws(()=>trunkCapture(full));
  for(const change of[
   s=>s.physics.trunks.last_wall.epoch++,s=>s.physics.trunks.last_wall.impulse=[0,0,0],s=>s.physics.trunks.last_wall.ticket={...ticket,generation:2},
   s=>s.audio.crashes.recent=[],s=>s.physics.trunks.last_wall.damage=0,s=>s.capture_draw.standing_tree_instances=0,

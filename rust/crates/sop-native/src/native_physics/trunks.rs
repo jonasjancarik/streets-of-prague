@@ -1,6 +1,6 @@
-//! Canonical mature broadleaf lower stems in the existing Scene. Static rest
+//! Canonical mature broadleaf wood in the existing Scene. Static rest
 //! geometry is an explicit native adaptation; no wind solver, falling or wood
-//! destruction is implied. Unsupported Source kinds/upper wood still hold.
+//! destruction is implied. Unsupported Source kinds still hold.
 use super::*;
 use rapier3d_f64::{
     math::Vector,
@@ -14,6 +14,11 @@ pub(super) const CAPACITY: usize = 2;
 const VERTICES: usize = 45;
 const TRIANGLES: usize = 64;
 const SOURCE_RADIUS: f64 = 0.086;
+const WOOD_COUNTS: [(usize, usize); 2] = [(840, 1080), (1140, 1456)];
+fn wood_shape_bytes(kind: usize) -> usize {
+    let (v, t) = WOOD_COUNTS[kind];
+    v * 48 + t * 256 + 4096
+}
 /// A broad crown box includes empty space between branches. This narrow proof
 /// uses only the actual shared canonical wood triangles and Source rest fit;
 /// it never installs a fake crown or waives a genuine upper-wood intersection.
@@ -58,6 +63,34 @@ fn triangle_box(points: [DVec3; 3], body: Bounds) -> Result<bool, Error> {
     }
     Ok(true)
 }
+fn wood_point(
+    v: sop_world::models::standing_trees::Vertex,
+    m: &DMat4,
+    stem: f64,
+    rise: f64,
+    outline: &[f32; 8],
+) -> DVec3 {
+    let fit = |y: f64| 0.2 - (0.2 - y) * rise;
+    let p = DVec3::from_array(v.position.map(f64::from));
+    let radius = p.x.hypot(p.z);
+    let t = (-p.z).atan2(p.x) / (std::f64::consts::PI / 4.);
+    let mut shape = 0.;
+    for (k, value) in outline.iter().enumerate() {
+        let d = t - k as f64 + 4.;
+        let w = (1. - (d - (d / 8.).floor() * 8. - 4.).abs()).max(0.);
+        shape += f64::from(*value) * w;
+    }
+    let f = ((radius - 0.15) / 0.35).clamp(0., 1.);
+    let wide = 1. + (shape - 1.) * f * f * (3. - 2. * f);
+    let y = if v.part[1] >= 0. {
+        (-stem - 0.01) * (1. - f64::from(v.part[1])) + fit(-1.3) * f64::from(v.part[1])
+    } else if p.y < 0.2 {
+        fit(p.y)
+    } else {
+        p.y
+    };
+    m.transform_point3(DVec3::new(p.x * wide, y, p.z * wide))
+}
 #[allow(
     clippy::too_many_arguments,
     reason = "Actual canonical Source part, fit, outline and swept body remain explicit"
@@ -82,28 +115,6 @@ fn upper_contact(
     {
         return Err(Error::Invalid);
     }
-    let fit = |y: f64| 0.2 - (0.2 - y) * rise;
-    let point = |v: sop_world::models::standing_trees::Vertex| {
-        let p = DVec3::from_array(v.position.map(f64::from));
-        let radius = p.x.hypot(p.z);
-        let t = (-p.z).atan2(p.x) / (std::f64::consts::PI / 4.);
-        let mut shape = 0.;
-        for (k, value) in outline.into_iter().enumerate() {
-            let d = t - k as f64 + 4.;
-            let w = (1. - (d - (d / 8.).floor() * 8. - 4.).abs()).max(0.);
-            shape += f64::from(value) * w;
-        }
-        let f = ((radius - 0.15) / 0.35).clamp(0., 1.);
-        let wide = 1. + (shape - 1.) * f * f * (3. - 2. * f);
-        let y = if v.part[1] >= 0. {
-            (-stem - 0.01) * (1. - f64::from(v.part[1])) + fit(-1.3) * f64::from(v.part[1])
-        } else if p.y < 0.2 {
-            fit(p.y)
-        } else {
-            p.y
-        };
-        m.transform_point3(DVec3::new(p.x * wide, y, p.z * wide))
-    };
     let part = source.parts().get(part).ok_or(Error::Invalid)?;
     let end = part.first.checked_add(part.count).ok_or(Error::Limit)? as usize;
     for tri in source
@@ -125,14 +136,14 @@ fn upper_contact(
         if *work > 65536 {
             return Err(Error::Limit);
         }
-        if triangle_box(v.map(point), body)? {
+        if triangle_box(v.map(|v| wood_point(v, &m, stem, rise, &outline)), body)? {
             return Ok(true);
         }
     }
     Ok(false)
 }
 // Same conservative source-trimesh formula as cook.rs, including conversion.
-pub(super) const SHAPE_BYTES: usize = VERTICES * 48 + TRIANGLES * 256 + 4096;
+pub(super) const SHAPE_BYTES: usize = 1140 * 48 + 1456 * 256 + 4096;
 #[derive(Clone, Copy, Default)]
 struct Vertex {
     position: [f64; 3],
@@ -140,7 +151,6 @@ struct Vertex {
 }
 struct Template {
     vertices: [Vertex; VERTICES],
-    triangles: [[u32; 3]; TRIANGLES],
     upper: Bounds,
     junction: u64,
 }
@@ -149,7 +159,6 @@ impl Template {
         let part = source.parts().get(part).ok_or(Error::Invalid)?;
         let mut out = Self {
             vertices: [Vertex::default(); VERTICES],
-            triangles: [[0; 3]; TRIANGLES],
             upper: Bounds {
                 min: DVec3::splat(f64::INFINITY),
                 max: DVec3::splat(f64::NEG_INFINITY),
@@ -177,10 +186,8 @@ impl Template {
             if triangles == TRIANGLES {
                 return Err(Error::ForeignSource);
             }
-            for (k, &id) in tri.iter().enumerate() {
-                let i = if let Some(i) = ids[..vertices].iter().position(|v| *v == id) {
-                    i
-                } else {
+            for &id in tri {
+                if !ids[..vertices].contains(&id) {
                     if vertices == VERTICES {
                         return Err(Error::ForeignSource);
                     }
@@ -197,9 +204,7 @@ impl Template {
                         rise: f64::from(v.part[1]),
                     };
                     vertices += 1;
-                    vertices - 1
-                };
-                out.triangles[triangles][k] = i as u32;
+                }
             }
             triangles += 1;
         }
@@ -218,7 +223,10 @@ impl Template {
                     if v.part[1] >= 0. {
                         // Mixed junction triangles use the actual grown stem
                         // endpoint, not the crown's fit of its original Y.
-                        let at = ids.iter().position(|&i| i == id).ok_or(Error::ForeignSource)?;
+                        let at = ids
+                            .iter()
+                            .position(|&i| i == id)
+                            .ok_or(Error::ForeignSource)?;
                         out.junction |= 1 << at;
                     }
                     let p = DVec3::from_array(v.position.map(f64::from));
@@ -273,15 +281,17 @@ impl Template {
         let y_min = ys.into_iter().fold(f64::INFINITY, f64::min);
         let y_max = ys.into_iter().fold(f64::NEG_INFINITY, f64::max);
         let corners = [min.x * wide, max.x * wide].into_iter().flat_map(|x| {
-                [y_min, y_max].into_iter().flat_map(move |y| {
-                    [min.z * wide, max.z * wide]
-                        .into_iter()
-                        .map(move |z| m.transform_point3(DVec3::new(x, y, z)))
-                })
-            });
+            [y_min, y_max].into_iter().flat_map(move |y| {
+                [min.z * wide, max.z * wide]
+                    .into_iter()
+                    .map(move |z| m.transform_point3(DVec3::new(x, y, z)))
+            })
+        });
         let mut junction_mask = self.junction;
         let junction = std::iter::from_fn(|| {
-            if junction_mask == 0 {return None;}
+            if junction_mask == 0 {
+                return None;
+            }
             let i = junction_mask.trailing_zeros() as usize;
             junction_mask &= junction_mask - 1;
             let v = self.vertices[i];
@@ -326,25 +336,71 @@ impl Template {
         }
         Ok((positions, crown))
     }
-    fn cook(&self, c: &Candidate) -> Result<Collider, Error> {
-        let (positions, _) = self.positions(c.matrix, c.year)?;
+    fn cook(
+        &self,
+        source: &PreparedTrees,
+        c: &Candidate,
+        outline: [f32; 8],
+    ) -> Result<Collider, Error> {
+        // Validate the same actual source fit before the cold-only allocation.
+        self.positions(c.matrix, c.year)?;
+        let m = DMat4::from_cols_array(&c.matrix.map(f64::from));
+        let stem = (f64::from(c.year) / 4.).floor() / 128.;
+        let top = ((stem + 0.52) * 0.17).max(2.2 / m.y_axis.y.max(0.1)) - stem;
+        let rise = (0.2 - top) / 1.5;
         // Keep the BVH near its genuine root; map coordinates are not rounded
         // through a render mesh and no reference height is subtracted again.
         let pivot = DVec3::new(f64::from(c.matrix[12]), 0., f64::from(c.matrix[14]));
         let mut vertices = Vec::new();
         vertices
-            .try_reserve_exact(VERTICES)
+            .try_reserve_exact(WOOD_COUNTS[c.kind].0)
             .map_err(|_| Error::Limit)?;
-        vertices.extend(
-            positions
-                .into_iter()
-                .map(|p| Vector::from_array((p - pivot).to_array())),
-        );
         let mut triangles = Vec::new();
         triangles
-            .try_reserve_exact(TRIANGLES)
+            .try_reserve_exact(WOOD_COUNTS[c.kind].1)
             .map_err(|_| Error::Limit)?;
-        triangles.extend_from_slice(&self.triangles);
+        // A temporary source-index map belongs to the conservative converted
+        // shape credit. No expanded tree geometry is retained in owner records.
+        let mut ids = Vec::new();
+        ids.try_reserve_exact(source.vertices().len())
+            .map_err(|_| Error::Limit)?;
+        ids.resize(source.vertices().len(), u32::MAX);
+        let part = &source.parts()[c.kind + 4];
+        for tri in source.indices()[part.first as usize..(part.first + part.count) as usize]
+            .as_chunks::<3>()
+            .0
+        {
+            if !tri
+                .iter()
+                .all(|&i| source.vertices()[i as usize].part[0] > 0.5)
+            {
+                continue;
+            }
+            if triangles.len() == WOOD_COUNTS[c.kind].1 {
+                return Err(Error::ForeignSource);
+            }
+            let mut out = [0; 3];
+            for (k, &id) in tri.iter().enumerate() {
+                let at = &mut ids[id as usize];
+                if *at == u32::MAX {
+                    if vertices.len() == WOOD_COUNTS[c.kind].0 {
+                        return Err(Error::ForeignSource);
+                    }
+                    let p = wood_point(source.vertices()[id as usize], &m, stem, rise, &outline)
+                        - pivot;
+                    if !p.is_finite() {
+                        return Err(Error::Invalid);
+                    }
+                    *at = vertices.len() as u32;
+                    vertices.push(Vector::from_array(p.to_array()));
+                }
+                out[k] = *at;
+            }
+            triangles.push(out);
+        }
+        if (vertices.len(), triangles.len()) != WOOD_COUNTS[c.kind] {
+            return Err(Error::ForeignSource);
+        }
         Ok(ColliderBuilder::trimesh(vertices, triangles)
             .map_err(|_| Error::Invalid)?
             .translation(Vector::from_array(pivot.to_array()))
@@ -425,6 +481,10 @@ impl Installed {
             };
             same_kind
                 && s.instances.matrices.get(self.ordinal) == Some(&self.matrix)
+                && self.world.standing.as_ref().is_some_and(|old| {
+                    old.instances.outlines.get(self.ordinal)
+                        == s.instances.outlines.get(self.ordinal)
+                })
                 && s.instances
                     .yearly
                     .get(self.ordinal)
@@ -477,7 +537,11 @@ impl Trunks {
         self.slots.iter().flatten().count()
     }
     pub(super) fn bytes(&self) -> usize {
-        self.count() * SHAPE_BYTES
+        self.slots
+            .iter()
+            .flatten()
+            .map(|s| wood_shape_bytes(s.kind))
+            .sum()
     }
     pub(super) fn handles(&self) -> [Option<ColliderHandle>; CAPACITY] {
         std::array::from_fn(|i| self.slots[i].as_ref().map(|s| s.collider))
@@ -576,12 +640,12 @@ impl Trunks {
         })
     }
     pub(super) fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"canonical_mature_broadleaf_lower_stems","capacity":CAPACITY,"shape_bytes":self.bytes(),"records_bytes":Self::records_bytes(),
+        serde_json::json!({"profile":"canonical_mature_broadleaf_wood","capacity":CAPACITY,"shape_bytes":self.bytes(),"shape_bytes_per_tree_max":SHAPE_BYTES,"records_bytes":Self::records_bytes(),
             "shared_model_bytes":self.source.retained_bytes(),"shared_model_counted_by":"App.standing_source","wait":self.wait,
             "installed":self.installed,"retired":self.retired,"solved":self.solved,"contacts":self.contacts,"last_wall":self.last_wall,
             "receipt":"selected_solver_point_normal_impulse; existing max Wall notification",
-            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year})).collect::<Vec<_>>(),
-            "wind_deformation":false,"upper_wood":false,"falling":false,"destruction":false})
+            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":wood_shape_bytes(s.kind)})).collect::<Vec<_>>(),
+            "wind_deformation":false,"upper_wood":true,"falling":false,"destruction":false})
     }
 }
 impl Scene {
@@ -750,6 +814,7 @@ impl Scene {
                 let radius = (0.35 + 0.06 * crown).max(SOURCE_RADIUS * (crown + other));
                 let kind = usize::from(i >= broadleaf);
                 let mature = i < broadleaf + trees.big && (i >= broadleaf || crown > 3.2);
+                let mut needed = false;
                 if mature {
                     work += 8 + bank.templates[kind].junction.count_ones() as usize;
                     if work > 65536 {
@@ -776,8 +841,8 @@ impl Scene {
                                 &mut work,
                             )?
                         {
-                            hold = Some(((chunk.ticket.tile, i), "unsupported_upper_wood_contact"));
-                            break 'chunks;
+                            needed = true;
+                            break;
                         }
                     }
                 }
@@ -792,7 +857,7 @@ impl Scene {
                         break;
                     }
                 }
-                if !near {
+                if !near && !needed {
                     continue;
                 }
                 if i >= broadleaf + trees.big || i < broadleaf && crown <= 3.2 {
@@ -810,14 +875,13 @@ impl Scene {
                     .iter()
                     .flatten()
                     .filter(|b| b.horizontal(x, z, radius) && b.max.y >= bounds.min.y);
-                let mut needed = false;
                 for body in relevant {
                     work += 1;
                     if work > 65536 {
                         return Err(Error::Limit);
                     }
-                    // Every real upper-wood triangle was already checked
-                    // above. Height alone cannot make empty crown space solid.
+                    // Actual upper wood joins this SAME full-wood collider;
+                    // height alone cannot make empty crown space solid.
                     needed |= body.overlaps(bounds.expand(0.05));
                 }
                 if !needed {
@@ -853,17 +917,64 @@ impl Scene {
         };
         let current = self.status().shape_reservation_bytes;
         let old_bytes = self.trunks.as_ref().map_or(0, |t| t.bytes());
+        let candidate_bytes = selected
+            .iter()
+            .flatten()
+            .map(|c| wood_shape_bytes(c.kind))
+            .sum::<usize>();
+        let new_bytes = selected
+            .iter()
+            .flatten()
+            .filter(|c| {
+                !bank
+                    .slots
+                    .iter()
+                    .flatten()
+                    .any(|s| s.matches(c, &self.chunks))
+            })
+            .map(|c| wood_shape_bytes(c.kind))
+            .sum::<usize>();
+        let cold_work = selected
+            .iter()
+            .flatten()
+            .filter(|c| {
+                !bank
+                    .slots
+                    .iter()
+                    .flatten()
+                    .any(|s| s.matches(c, &self.chunks))
+            })
+            .map(|c| {
+                source.vertices().len()
+                    + VERTICES
+                    + source.parts()[c.kind + 4].count as usize / 3
+                    + WOOD_COUNTS[c.kind].0
+            })
+            .sum::<usize>();
         let shape = current
             .checked_sub(old_bytes)
             .and_then(|b| b.checked_add(primitive))
-            .and_then(|b| b.checked_add(needed * SHAPE_BYTES))
+            .and_then(|b| b.checked_add(candidate_bytes))
             .ok_or(Error::Limit)?;
         let colliders = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>() + needed + self.doorsteps.as_ref().map_or(0,|s|s.count());
-        if shape > self.limits.shape_bytes || colliders > self.limits.colliders {
+        let peak = current
+            .checked_add(primitive)
+            .and_then(|b| b.checked_add(new_bytes))
+            .ok_or(Error::Limit)?;
+        let work_hold = work.checked_add(cold_work).is_none_or(|n| n > 65536);
+        if work_hold
+            || shape > self.limits.shape_bytes
+            || peak > self.limits.shape_bytes
+            || colliders > self.limits.colliders
+        {
             if self.trunks.is_none() {
                 self.trunks = cold.take();
             }
-            self.trunks.as_mut().unwrap().wait = Some("scene_trunk_shape_capacity");
+            self.trunks.as_mut().unwrap().wait = Some(if work_hold {
+                "canonical_wood_cook_work_capacity"
+            } else {
+                "scene_trunk_shape_capacity"
+            });
             return Ok(selected
                 .iter()
                 .flatten()
@@ -875,6 +986,39 @@ impl Scene {
         }
         let bank = self.trunks.as_mut().unwrap();
         bank.wait = None;
+        let mut cooked: [Option<(Candidate, Collider)>; CAPACITY] = [None, None];
+        // Cook the COMPLETE replacement before mutating any installed body.
+        // No callback/tick can interleave with this bounded cold transaction.
+        for (c, output) in selected
+            .iter()
+            .flatten()
+            .filter(|c| {
+                !bank
+                    .slots
+                    .iter()
+                    .flatten()
+                    .any(|s| s.matches(c, &self.chunks))
+            })
+            .zip(&mut cooked)
+        {
+            let standing = self.chunks[c.chunk]
+                .world
+                .standing
+                .as_ref()
+                .ok_or(Error::Invalid)?;
+            *output = Some((
+                *c,
+                bank.templates[c.kind].cook(
+                    source,
+                    c,
+                    *standing
+                        .instances
+                        .outlines
+                        .get(c.ordinal)
+                        .ok_or(Error::Invalid)?,
+                )?,
+            ));
+        }
         // Independent cold retirement only for shapes proven clear of every
         // current/swept Hatch and detached/sleeping prop above. Their old source
         // pins remain charged until the normal pin transaction below.
@@ -888,21 +1032,6 @@ impl Scene {
                 self.backend.remove_static(slot.take().unwrap().collider);
                 bank.retired += 1;
             }
-        }
-        let mut cooked: [Option<(Candidate, Collider)>; CAPACITY] = [None, None];
-        for (c, output) in selected
-            .iter()
-            .flatten()
-            .filter(|c| {
-                !bank
-                    .slots
-                    .iter()
-                    .flatten()
-                    .any(|s| s.matches(c, &self.chunks))
-            })
-            .zip(&mut cooked)
-        {
-            *output = Some((*c, bank.templates[c.kind].cook(c)?));
         }
         for (c, collider) in cooked.into_iter().flatten() {
             let handle = self.backend.insert_static(collider);
