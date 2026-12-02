@@ -2,6 +2,28 @@
 
 ## Playable integration checkpoint, 2 December
 
+Combined frozen `d03aa490` (native source `ebd5a402`) passes five-crate
+all-target Rapier strict, default Native strict, release and shared Wasm in
+one compatible batch. Full-Praha Van receipt `1796213089078-6180` now passes
+drive/brake, Source save, menu reload, fresh process and GPU recovery with two
+clean children; TPV, pedestrian Eye and fresh overhead are reviewed. The retained
+cook-credit repair resolves the actual reload deadlock without increasing caps.
+
+The same build reaches genuine plain-stream Foot stock, zero-population walk,
+menu restore and ordinary starter-Bike E mount, then fails
+`1796213178821-31776`: cockpit preparation requests the cycle BodyFrame before
+its Ride clock initializes. The pending correction rejects unsupported two-wheel
+cabins before that request so the ordinary chase/presentation path can proceed.
+
+Line15 receipt `1796213334661-28920` completes an actual scheduled T15 boarding,
+46Kč fare, accelerated whole-world ride, supported next-stop alight and GPU
+recreation. Its manual save then fails because successful ticket purchase did
+not set the explicit persistence lifecycle. The pending correction records
+Purchased only after successful B/1–4 purchase and Expired when tram ticket
+queries actually clear an old ticket. Failed receipts remain failed; final
+starter/tram lifecycles await the next compatible build, alongside the complete
+dynamic nearby-Bike slice. Independent mapped-lamp night qualification follows.
+
 Frozen `0a1573d5` (source `7910297f`) passes ordinary owned Bike receipt
 `1796207695894-36612`: real drive/steer/brake, E dismount/remount, same-ID
 wheel rendering, pause, F5/menu/fresh load and GPU recreation. Four views are

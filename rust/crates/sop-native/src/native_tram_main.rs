@@ -534,6 +534,7 @@ impl App {
             self.tram_service.hold = Some("inspector_preparing");
             return Ok(true);
         };
+        let held_ticket=self.progress.wallet.held().is_some();
         let owner = self.tram_service.owner.as_mut().unwrap();
         if let Err(e) = owner.board(
             &self.gpu.as_ref().context("tram renderer")?.renderer,
@@ -548,6 +549,9 @@ impl App {
         self.tram_service.permit = Some(permit);
         self.tram_service.ride_at = None;
         self.tram_service.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
+        if held_ticket && self.progress.wallet.held().is_none() {
+            self.progress.ticket_capture=sop_app::persistence::live::TicketCapture::Expired;
+        }
         self.input.jump = false;
         self.game.walker.vx = 0.;
         self.game.walker.vy = 0.;
@@ -627,7 +631,11 @@ impl App {
             self.tram_service.ride_at = None;
             return Ok(());
         };
+        let held_ticket=self.progress.wallet.held().is_some();
         let ticket = self.progress.wallet.has_ticket(self.progress.clock.t);
+        if held_ticket && !ticket {
+            self.progress.ticket_capture=sop_app::persistence::live::TicketCapture::Expired;
+        }
         if self.tram_service.ticket_was && !ticket {
             owner
                 .pid
@@ -731,11 +739,13 @@ impl App {
             KeyCode::KeyB => {
                 if !self.inspector_pay()? {
                     let owner = self.tram_service.owner.as_mut().unwrap();
-                    owner.buy(
+                    if owner.buy(
                         &mut self.progress.wallet,
                         self.progress.clock.t,
                         sop_core::money::TICKET,
-                    );
+                    ) {
+                        self.progress.ticket_capture=sop_app::persistence::live::TicketCapture::Purchased;
+                    }
                 }
             }
             KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4
@@ -752,11 +762,13 @@ impl App {
                     KeyCode::Digit3 => 2,
                     _ => 3,
                 };
-                self.tram_service.owner.as_mut().unwrap().buy(
+                if self.tram_service.owner.as_mut().unwrap().buy(
                     &mut self.progress.wallet,
                     self.progress.clock.t,
                     sop_core::money::TICKETS[n],
-                );
+                ) {
+                    self.progress.ticket_capture=sop_app::persistence::live::TicketCapture::Purchased;
+                }
             }
             KeyCode::Space | KeyCode::KeyR => {}
             _ => return Ok(false),

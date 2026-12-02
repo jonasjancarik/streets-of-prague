@@ -4870,6 +4870,11 @@ impl App {
         if self.police.active()||self.game.view != View::Eye || !self.game.driving || self.game.boarding.play.is_some() {
             return Ok(None);
         }
+        // Cycles use the ordinary chase path. Reject the unsupported cabin
+        // before BodyFrame, whose rider pose is initialized later this refresh.
+        if self.game.car.two_wheel().is_some() {
+            return Err(Error::UnsupportedBody);
+        }
         let Some(gpu) = &self.gpu else {
             return Err(Error::Unready);
         };

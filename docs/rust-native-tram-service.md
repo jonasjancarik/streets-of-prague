@@ -140,3 +140,15 @@ are unchanged pending live acceptance. A custom reviewed launcher may add
 No all-service constructor-RNG parity is claimed: only the admitted real line
 constructs its scheduled vehicles. The other 36 services, F driving, ambient
 platform queues and R1/R2 rail proxies remain required open work.
+
+## First connected native ride, 2 December
+
+Frozen `d03aa490`, receipt `1796213334661-28920`, reaches a genuine scheduled
+T15 at Újezd B, pays46Kč, selects the next stop, preserves its real owners through
+pause/GPU recreation and alights on actual supported ground at Tyršův dům. The
+scenario then fails manual save: the purchase changed Wallet but omitted
+Progress's explicit Purchased lifecycle marker. That failure is preserved.
+The correction records only successful ticket purchases, leaves failed buys and
+inspector payments unchanged, and records actual query-driven ticket expiration.
+Final save/menu/fresh acceptance is pending the next compatible native build;
+this bounded ride does not qualify every model/service, audio output or R2.
