@@ -36,6 +36,20 @@ fn pose(c: &Car, s: &Support, w: &World) -> [[f64; 4]; 4] {
 }
 #[test]
 fn real_home_two_chassis_share_one_step_keys_support_and_wheels() {
+    real_home_four_wheel_pair(FourWheelClass::Van,None);
+}
+#[test]
+fn real_home_admitted_road_classes_keep_same_scene_and_actual_lease(){
+    for (class,name) in [
+        (FourWheelClass::Sedan,"Schade|Avanta|1.4 T"),
+        (FourWheelClass::Suv,"Schade|Vexa|1.5 T"),
+        (FourWheelClass::Estate,"Schade|Avanta Kombi|1.4 T"),
+        (FourWheelClass::Coupe,"Kronberg|Silhouette|3.0 S"),
+        (FourWheelClass::Pickup,"Prairie|Rancher|5.0 V8"),
+        (FourWheelClass::Taxi,"Schade|Avanta|1.5 T"),
+    ]{real_home_four_wheel_pair(class,Some(name));}
+}
+fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
     let files = Files(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
     );
@@ -87,13 +101,14 @@ fn real_home_two_chassis_share_one_step_keys_support_and_wheels() {
     let mut vs = Support::default();
     vs.track(&*tile.world, 2.7, -184.);
     let van = Car::from_profile(
-        vehicle::profile(FourWheelClass::Van, None).unwrap(),
+        vehicle::profile(class, variant).unwrap(),
         2.7,
         -184.,
         std::f64::consts::FRAC_PI_2,
     )
     .unwrap();
-    let mut van = CityVehicle::from_restored_four_wheel(&budget, &ids, van, vs, "#12AbEF").unwrap();
+    let paint=if class==FourWheelClass::Taxi{CityVehicle::PLAYER_TAXI_PAINT}else{"#12AbEF"};
+    let mut van = CityVehicle::from_restored_four_wheel(&budget, &ids, van, vs, paint).unwrap();
     let id = van.id();
     van.car.vy = 4.;
     let input = Inputs::default();
@@ -113,6 +128,10 @@ fn real_home_two_chassis_share_one_step_keys_support_and_wheels() {
             let before=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),hatch.external_motion,van.car.external_motion);
             assert!(matches!(scene.prepare_r2(1,&hatch,hm,&duplicate),Err(Error::ForeignSource)));
             assert!(matches!(scene.run_r2_pair(1,&mut hatch,None,Some((id,&mut van.car,None)),&duplicate,Default::default()),Err(Error::ForeignSource)));
+            assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),hatch.external_motion,van.car.external_motion),before);
+            let mut foreign_profile=Car::new(van.car.x,van.car.y,van.car.h);
+            foreign_profile.external_motion=van.car.external_motion;
+            assert!(matches!(scene.prepare_r2_owned(1,id,&foreign_profile,vm,&hatch,hm),Err(Error::ForeignSource)));
             assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),hatch.external_motion,van.car.external_motion),before);
             assert!(ids.is_live(id));
         }

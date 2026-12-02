@@ -1,4 +1,4 @@
-//! R2 Original Hatch and admitted Default Van controllers. Updates never step the Scene.
+//! R2 Original Hatch and Source-admitted road cars. Updates never step the Scene.
 //! Map/render coordinates are [east,up,-north]; model +X forward,+Y up.
 use super::{Error, backend::Backend, raycast_vehicle::*};
 use rapier3d_f64::{
@@ -11,6 +11,7 @@ use sop_core::{
 };
 
 pub struct Hatch {
+    class: FourWheelClass,
     vehicle: RaycastVehicle,
     spec: sop_core::vehicle::PhysicalSpec,
     tires: super::tires::Tires,
@@ -42,14 +43,20 @@ impl Hatch {
         vehicle.sequence=sequence;
         Ok(vehicle)
     }
-    /// Same four-wheel owner/math, admitted only for the actual default Van.
+    /// Same controller, only for exact profiles already admitted by the game.
     /// City lease/role and complete source support are the host's preflight.
-    pub(super) fn insert_owned_van(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
-        let mut vehicle=Self::insert_class(backend,car,matrix,FourWheelClass::Van)?;
+    pub(super) fn insert_owned_four_wheel(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        if !sop_core::traffic::CityVehicle::supported_player_four_wheel(car){return Err(Error::ForeignSource);}
+        let class=car.four_wheel().ok_or(Error::ForeignSource)?.class;
+        let mut vehicle=Self::insert_class(backend,car,matrix,class)?;
         // A later-admitted body joins the existing Scene clock, never starts a
         // second simulation sequence or advances a legacy owner to catch up.
         vehicle.sequence=sequence;
         Ok(vehicle)
+    }
+    pub(super) fn class(&self)->FourWheelClass{self.class}
+    pub(super) fn matches(&self,car:&Car)->bool{
+        car.four_wheel().is_some_and(|c|c.class==self.class&&c.physical_spec==self.spec&&c.axles==self.axles)
     }
     fn insert_class(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass)->Result<Self,Error>{
         let c = car.four_wheel().ok_or(Error::Invalid)?;
@@ -159,6 +166,7 @@ impl Hatch {
         );
         body.set_angvel(omega, false);
         Ok(Self {
+            class,
             vehicle,
             spec,
             tires,
@@ -422,7 +430,7 @@ mod tests {
         b.world
             .broad_phase
             .set_aabb(&b.world.integration_parameters, floor, aabb);
-        let mut h = if c.four_wheel().unwrap().class==FourWheelClass::Van{Hatch::insert_owned_van(&mut b,&c,glam::DMat4::IDENTITY.to_cols_array_2d(),0).unwrap()}else{Hatch::insert(&mut b, &c, glam::DMat4::IDENTITY.to_cols_array_2d()).unwrap()};
+        let mut h = if c.four_wheel().unwrap().class!=FourWheelClass::Hatch{Hatch::insert_owned_four_wheel(&mut b,&c,glam::DMat4::IDENTITY.to_cols_array_2d(),0).unwrap()}else{Hatch::insert(&mut b, &c, glam::DMat4::IDENTITY.to_cols_array_2d()).unwrap()};
         h.prepare_queries(&mut b).unwrap();
         (b, h, c)
     }
@@ -431,6 +439,34 @@ mod tests {
         h.update(b, ctl, tires).unwrap();
         b.step();
         h.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn admitted_four_wheel_profiles_drive_steer_and_stop(){
+        for (class,name) in [
+            (FourWheelClass::Sedan,"Schade|Avanta|1.4 T"),
+            (FourWheelClass::Suv,"Schade|Vexa|1.5 T"),
+            (FourWheelClass::Estate,"Schade|Avanta Kombi|1.4 T"),
+            (FourWheelClass::Coupe,"Kronberg|Silhouette|3.0 S"),
+            (FourWheelClass::Pickup,"Prairie|Rancher|5.0 V8"),
+            (FourWheelClass::Taxi,"Schade|Avanta|1.5 T"),
+        ]{
+            let profile=sop_core::vehicle::profile(class,Some(name)).unwrap();
+            let c=Car::from_profile(profile,0.,0.,0.).unwrap();
+            assert!(sop_core::traffic::CityVehicle::supported_player_four_wheel(&c));
+            let(mut b,mut h,mut c)=fixture_car(c);let body=h.body();
+            assert_eq!(h.spec,c.four_wheel().unwrap().physical_spec);
+            for _ in 0..180{step(&mut b,&mut h,&mut c,None);}
+            for _ in 0..120{step(&mut b,&mut h,&mut c,Some(Controls{throttle:0.35,..Default::default()}));}
+            assert!(c.speed()>0.5,"{class:?} actual drive speed={}",c.speed());
+            let heading=c.h;
+            for _ in 0..24{step(&mut b,&mut h,&mut c,Some(Controls{throttle:0.1,steer:0.15,..Default::default()}));}
+            assert!((c.h-heading).abs()>1e-5,"{class:?} actual steering");
+            for _ in 0..204{step(&mut b,&mut h,&mut c,Some(Controls{handbrake:true,..Default::default()}));}
+            assert!(c.speed()<0.05,"{class:?} braking speed={}",c.speed());
+            assert_eq!(h.body(),body);assert!(h.matches(&c));
+            assert_eq!(c.external_motion.unwrap().wheel_count,4);
+            assert_eq!(h.tire_targets(Default::default(),true).unwrap().multiplier,1.);
+        }
     }
     #[test]
     fn actual_rwd_van_handbrake_stops_same_body_after_real_drive(){

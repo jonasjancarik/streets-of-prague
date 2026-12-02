@@ -1,4 +1,4 @@
-//! R2 keyed Original/owned-Van adaptation. No IO, clock, spawn, RNG or second world.
+//! R2 keyed Original/owned-vehicle adaptation. No IO, clock, spawn, RNG or second world.
 use crate::{
     App, GroundView,
     native_motion::Key,
@@ -163,18 +163,21 @@ impl App {
             hold!("source_omitted_original_r2_unsupported");
         };
         let owned_id=self.physics.r2_owned_id().or_else(||self.player_vehicle.city_id().filter(|_|{
-            self.game.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Van)||self.game.car.kind()==sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)
+            // Cold source-restored cars can transfer directly. An already
+            // legacy-simulated takeover keeps its existing authority until the
+            // explicit hot handoff is implemented; never erase its state.
+            (sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)&&self.game.car.physical.is_none())||self.game.car.kind()==sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)
         }));
         if owned_id.is_some()&&self.player_vehicle.city_id().is_some_and(|id|Some(id)!=owned_id){hold!("actual_second_owned_vehicle_unsupported");}
         let owned=if let Some(id)=owned_id{
             let (car,support)=self.player_vehicle.body(&self.game,Key::City(id)).or_else(||{
                 self.city_motion.as_ref().and_then(|m|m.0.vehicle(id)).map(|v|(&v.car,&v.support))
-            }).context("R2 actual owned Van lease disappeared")?;
-            if !sop_core::play::native_car::ready(car,&world,native_physics_dt()){hold!("actual_owned_van_support");}
+            }).context("R2 actual owned vehicle lease disappeared")?;
+            if !sop_core::play::native_car::ready(car,&world,native_physics_dt()){hold!("actual_owned_vehicle_support");}
             let pose=match car_transform(car,support,&world){
                 Ok(p)=>p.render_matrix_f64().to_cols_array_2d(),
-                Err(sop_core::presentation::ExtractError::Unready)=>hold!("actual_owned_van_support"),
-                Err(e)=>anyhow::bail!("R2 actual owned Van pose: {e:?}"),
+                Err(sop_core::presentation::ExtractError::Unready)=>hold!("actual_owned_vehicle_support"),
+                Err(e)=>anyhow::bail!("R2 actual owned vehicle pose: {e:?}"),
             };
             Some((id,car,pose))
         }else{None};
@@ -598,7 +601,7 @@ pub fn tick(
         |car, support, request, dt| -> Result<native_car::Step> {
             if original_in_game {
                 let step=if let Some(id)=owned_id{
-                    let v=motion.and_then(|m|m.vehicle_mut(id)).context("R2 loose Van owner absent")?;
+                    let v=motion.and_then(|m|m.vehicle_mut(id)).context("R2 loose vehicle owner absent")?;
                     let(step,_)=physics.run_r2_pair(epoch,car,request.controls,Some((id,&mut v.car,None)),input,options.road_conditions)?;
                     v.support.track(world,v.car.x,v.car.y);step
                 }else{physics.run_r2(epoch,car,request.controls,input,options.road_conditions)?};
@@ -607,9 +610,9 @@ pub fn tick(
             } else {
                 let parked=player.parked_mut().context("R2 actual parked Hatch absent")?;
                 let out=if let Some(id)=owned_id{
-                    ensure!(player_city==Some(id),"R2 hosted Van key mismatch");
+                    ensure!(player_city==Some(id),"R2 hosted vehicle key mismatch");
                     let(_,out)=physics.run_r2_pair(epoch,&mut parked.car,None,Some((id,car,request.controls)),input,options.road_conditions)?;
-                    support.track(world,car.x,car.y);out.context("R2 owned Van readback absent")?
+                    support.track(world,car.x,car.y);out.context("R2 owned vehicle readback absent")?
                 }else{
                     let out=request.advance_legacy(car,support,world,dt,options).map_err(|e|anyhow::anyhow!("R2 other legacy actor: {e:?}"))?;
                     physics.run_r2(epoch,&mut parked.car,None,input,options.road_conditions)?;out

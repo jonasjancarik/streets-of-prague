@@ -20,7 +20,12 @@ actual shapes against the selected share.
 This solves a measured required-pair capacity problem, not an FPS optimization
 or a full-city residency proof. Longer routes, multiple retained support owners
 and more spatially local collider preparation remain required qualification.
-The new installation/accounting checks and connected replay remain pending.
+All 42 affected `native_physics_main` checks now pass at `2eba07e0`, including
+the actual northern pair, charged ownership/cancellation/reset, Van braking and
+the real bin-contact loop after R1 already stepped. The first 40/41 result
+exposed that late Original admission started a private sequence at zero; it now
+joins the existing Scene step. Both failed logs remain preserved. The next
+combined build and connected replay remain pending.
 
 The additive [rider consumer](rust-native-rapier-r2-riders.md) connects actual
 count-reserved Source ejection to the same contact pass. Its ordinary encounter

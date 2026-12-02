@@ -40,7 +40,7 @@ fn actual_northern_rider_boundary_install_budget() {
 }
 
 #[test]
-fn actual_western_pair_reports_shape_fit_but_current_conversion_refusal() {
+fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -76,7 +76,10 @@ fn actual_western_pair_reports_shape_fit_but_current_conversion_refusal() {
     assert_eq!(w.shape_reservation_bytes, 33_548_608);
     assert_eq!(w.converted_input_bytes, 3_724_704);
     assert!(h.shape_reservation_bytes + w.shape_reservation_bytes <= SHAPES);
-    let remaining = SHAPES - h.shape_reservation_bytes;
+    // Preserve the original 64 MiB Scene diagnostic explicitly; the current
+    // native partition is larger, while conversion still has its own charge.
+    let historical_shapes = 63 * 1024 * 1024;
+    let remaining = historical_shapes - h.shape_reservation_bytes;
     assert!(matches!(
         Cooked::prepare(
             west_ir,
@@ -89,7 +92,7 @@ fn actual_western_pair_reports_shape_fit_but_current_conversion_refusal() {
         Err(crate::native_physics::CookError::Limit)
     ));
     eprintln!(
-        "Actual western pair: Home={h:?} Western={w:?} shape_sum={} shape_limit={SHAPES} remaining={remaining}; current converted-plus-shape preflight REFUSES",
+        "Actual western pair: Home={h:?} Western={w:?} shape_sum={} historical_shape_limit={historical_shapes} remaining={remaining}; historical combined conversion preflight REFUSES",
         h.shape_reservation_bytes + w.shape_reservation_bytes
     );
     drop(home_cook);

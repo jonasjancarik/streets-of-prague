@@ -133,7 +133,7 @@ impl State {
         self.r2_hold=scene.prepare_r2_trunks_pair(epoch,trees,car,matrix,input,owned.map(|(_,c,m)|(c,m))).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
         if self.r2_hold.is_some(){self.discard_wall_debt();return Ok(false);}
         scene.prepare_r2(epoch,car,matrix,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
-        if let Some((id,c,m))=owned{scene.prepare_r2_owned(epoch,id,c,m,car,matrix).map_err(|e|anyhow::anyhow!("R2 owned Van admission: {e:?}"))?;}
+        if let Some((id,c,m))=owned{scene.prepare_r2_owned(epoch,id,c,m,car,matrix).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
         Ok(true)
     }
     pub fn run_r2(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions)->Result<sop_core::play::native_car::Step> {

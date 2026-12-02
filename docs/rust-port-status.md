@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+The next candidate also extends the existing second Rapier controller to every
+currently Source-admitted owned road-car class: Sedan, SUV, Estate, Coupe,
+Pickup and the admitted Taxi join Default Van and Bike. The same source
+factory, lease/door flow, draw bank, contact/readback and logical saves remain
+in use. All 44 affected physics checks pass, including each new class driving,
+steering, braking and sharing actual Home terrain with Original. The existing
+ordinary lifecycle observer now covers these classes; combined build/live
+acceptance remains pending. Moto, hot legacy takeovers, nearby dynamic traffic,
+broader variants/tuning and default migration remain required.
+
 The next compatible candidate integrates owned Bike R2 `8727e4fa` and the real
 RWD Van rear-handbrake correction `b8632279`. Actual northern collider cooking
 now proves its pair needs 68,137,456 B, exceeding the old 63 MiB share. The new
@@ -7,8 +17,9 @@ now proves its pair needs 68,137,456 B, exceeding the old 63 MiB share. The new
 source fidelity, per-tile cook and other bounds remain intact. Its first
 41-case check passes the northern install but exposes an existing late
 Original admission clock error: after R1 already stepped, Hatch started its
-readback sequence at zero. The correction joins the actual Scene sequence,
-with the failing result preserved for the affected rerun.
+readback sequence at zero. The correction joins the actual Scene sequence;
+the affected rerun now passes all 42 cases. The earlier failed result remains
+preserved. One shared strict/release/Wasm build follows the complete water fix.
 
 Frozen `6276c103` additionally passes ordinary B fare payment
 `1796204409533-27364` and actual police arrest/custody

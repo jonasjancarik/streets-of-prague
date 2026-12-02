@@ -1,12 +1,18 @@
-//! Only the admitted Default Van and Default Bike share the existing second slot.
+//! Only the admitted source-admitted four-wheel cars and Default Bike share the existing second slot.
 //! Each keeps its actual City lease/key in R2; this enum never steps the Scene.
 use super::{Error, backend::Backend, bike::Bike, hatch::Hatch, tires::Targets};
 use sop_core::driving::{Car, Controls};
 pub(super) enum Controller {
-    Van(Hatch),
+    FourWheel(Hatch),
     Bike(Bike),
 }
 impl Controller {
+    pub fn four_wheel_class(&self)->Option<sop_core::vehicle::FourWheelClass>{
+        match self {Self::FourWheel(v)=>Some(v.class()),Self::Bike(_)=>None}
+    }
+    pub fn matches(&self,car:&Car)->bool{
+        match self {Self::FourWheel(v)=>v.matches(car),Self::Bike(_)=>car.kind()==sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)}
+    }
     pub fn insert(
         b: &mut Backend,
         c: &Car,
@@ -14,8 +20,8 @@ impl Controller {
         sequence: u64,
     ) -> Result<Self, Error> {
         match c.kind() {
-            sop_core::driving::VehicleKind::FourWheel(sop_core::vehicle::FourWheelClass::Van) => {
-                Ok(Self::Van(Hatch::insert_owned_van(b, c, m, sequence)?))
+            sop_core::driving::VehicleKind::FourWheel(_) => {
+                Ok(Self::FourWheel(Hatch::insert_owned_four_wheel(b, c, m, sequence)?))
             }
             sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike) => {
                 Ok(Self::Bike(Bike::insert(b, c, m, sequence)?))
@@ -25,25 +31,25 @@ impl Controller {
     }
     pub fn wheel_count(&self) -> u8 {
         match self {
-            Self::Van(_) => 4,
+            Self::FourWheel(_) => 4,
             Self::Bike(_) => 2,
         }
     }
     pub fn body(&self) -> rapier3d_f64::dynamics::RigidBodyHandle {
         match self {
-            Self::Van(v) => v.body(),
+            Self::FourWheel(v) => v.body(),
             Self::Bike(v) => v.body(),
         }
     }
     pub fn collider(&self) -> rapier3d_f64::geometry::ColliderHandle {
         match self {
-            Self::Van(v) => v.collider(),
+            Self::FourWheel(v) => v.collider(),
             Self::Bike(v) => v.collider(),
         }
     }
     pub fn prepare_queries(&mut self, b: &mut Backend) -> Result<(), Error> {
         match self {
-            Self::Van(v) => v.prepare_queries(b),
+            Self::FourWheel(v) => v.prepare_queries(b),
             Self::Bike(v) => v.prepare_queries(b),
         }
     }
@@ -53,13 +59,13 @@ impl Controller {
         driven: bool,
     ) -> Result<Targets, Error> {
         match self {
-            Self::Van(v) => v.tire_targets(road, driven),
+            Self::FourWheel(v) => v.tire_targets(road, driven),
             Self::Bike(v) => v.tire_targets(road, driven),
         }
     }
     pub fn tires_status(&self) -> serde_json::Value {
         match self {
-            Self::Van(v) => v.tires_status(),
+            Self::FourWheel(v) => v.tires_status(),
             Self::Bike(v) => v.tires_status(),
         }
     }
@@ -71,19 +77,19 @@ impl Controller {
         source: &Car,
     ) -> Result<(), Error> {
         match self {
-            Self::Van(v) => v.update(b, ctl, t),
+            Self::FourWheel(v) => v.update(b, ctl, t),
             Self::Bike(v) => v.update(b, ctl, t, source.two_wheel().and_then(|s| s.tipped)),
         }
     }
     pub fn publish(&mut self, b: &Backend, epoch: u64, c: &mut Car) -> Result<(), Error> {
         match self {
-            Self::Van(v) => v.publish(b, epoch, c),
+            Self::FourWheel(v) => v.publish(b, epoch, c),
             Self::Bike(v) => v.publish(b, epoch, c),
         }
     }
     pub fn take_landing(&mut self) -> Option<sop_core::physical::Landing> {
         match self {
-            Self::Van(v) => v.take_landing(),
+            Self::FourWheel(v) => v.take_landing(),
             Self::Bike(v) => v.take_landing(),
         }
     }
