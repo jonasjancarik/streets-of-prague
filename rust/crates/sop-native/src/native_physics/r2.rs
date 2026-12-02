@@ -432,7 +432,7 @@ mod tests {
     fn full_proxy_capacity_and_real_western_headroom_stay_inside_existing_scene() {
         let records = records_capacity_bytes(Limits::default());
         assert!(records < 1024 * 1024);
-        assert!(65_990_496 + SHAPE_CAPACITY_BYTES <= 63 * 1024 * 1024);
+        const { assert!(65_990_496 + SHAPE_CAPACITY_BYTES <= 63 * 1024 * 1024); }
         use rapier3d_f64::parry::shape::{Capsule, Cuboid};
         assert!(std::mem::size_of::<Cuboid>() + 2 * std::mem::size_of::<usize>() <= 128);
         assert!(std::mem::size_of::<Capsule>() + 2 * std::mem::size_of::<usize>() <= 128);
