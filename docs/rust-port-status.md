@@ -2,6 +2,24 @@
 
 ## Playable integration checkpoint, 2 December
 
+The no-cache facade/funicular candidate `255ddb9b` (native `0b4b891d`)
+passes shared/all-target and default strict checks, release and shared Wasm.
+Home route `1796235508576-12272` passes an ordinary 441m streamed walk;
+`2_1-eye`, `2_2-third` and `1_1-overhead` pictures are reviewed. Existing
+Source wall styles, window modules, shop openings and lighting are visible
+without an optional facade cache. Complete close frontages remain in progress.
+The Prague route stops at its initial walking obstruction, and the funicular
+approach exhausts its bounded walk before boarding. Both failed receipts are
+preserved; neither route nor the funicular ride is accepted yet. The earlier
+logging/port-confirmation and wgpu error-scope failures are corrected.
+
+Local police/Inspector and Bus/Minibus R2 interoperability is integrated as
+`ff0f5d32`, including genuine Original confiscation, continued same-Scene play
+without a phantom car, retained gameplay prefix across IO holds and exact
+fixed transit substeps. Lane strict metadata and observer checks pass; actual
+execution and native lifecycle qualification remain pending the next shared
+batch. The local 66-slot envelope is explicit; full city density remains open.
+
 Combined `e96cd5d8` (native `a6d39d61`) passes startup4, physics58, corrected
 stop-render4, all-target/default strict, release and shared Wasm. The measured
 stack repair is present in the executable: retained main frame856B instead of
