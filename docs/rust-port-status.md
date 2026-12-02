@@ -2,6 +2,36 @@
 
 ## Playable integration checkpoint, 2 December
 
+Combined `bec7c846` (native `c15b6b12`) completes the actual funicular lifecycle:
+548m ordinary approach, real ticket/boarding, Petřín ride/alighting, paused GPU
+recreation, Source save/menu reload and fresh launch; two clean exits. Receipt
+`1796237255310-24476` remains passed. Source foot-follow and height-aware overhead
+readiness corrected the previous camera failure. Selected boarded TPV, Petřín Eye
+and fresh overhead images were inspected: the carriage floor intersects the
+avatar and the alighting Eye view is obstructed by a raised block. These visible
+height/support issues remain open; the lifecycle pass does not close appearance.
+
+The same batch passes motion10, physics60, police19 plus the focused loopback1,
+person/alighter10, CoreHold1 and follow-camera7. Shared/default strict, release
+and shared Wasm pass. The original loopback failure was Windows sandbox socket
+error10013; its focused retry passed without a test-source change. Actual police
+R2 advances to the genuine patrol/crime approach but holds at real tree52_60/26
+(`unsupported_upper_wood_contact`); receipt `1796237461421-23096` stays failed.
+The combined bus/R2/waiting/stop-bank launch refuses a late96MiB Scene credit
+(`R1 shared CPU reservation unavailable`); `1796237250836-21744` stays failed.
+Required-first reservation and actual trunk sweep fixes are active; no cap or
+collision proof is relaxed. StopWaiting is integrated, not yet live-qualified.
+
+The Rust browser host is integrated as `3d10f744`. The maintained ordinary
+walk/timed E entry/Physical drive/brake/E exit/pause/resize smoke passes in
+actual Chrome158 on NVIDIA RTX5060Ti through WebGPU and WebGL2/ANGLE D3D11.
+Integrated receipts are `1796237725336-25472` and `1796237735569-15884` in the
+browser worktree's ignored evidence. The first three WebGPU camera views were
+reviewed. Frozen bundle `.codex-attachments/qualified-browser/404ce783b70a`
+pins six bundle files and76 canonical asset inputs. This is bounded Stage2
+content; Source-compatible storage, audio activation, recovery, native state
+comparison, mobile/XR and wider presentation remain required browser work.
+
 The no-cache facade/funicular candidate `255ddb9b` (native `0b4b891d`)
 passes shared/all-target and default strict checks, release and shared Wasm.
 Home route `1796235508576-12272` passes an ordinary 441m streamed walk;
