@@ -193,6 +193,19 @@ source audit +observer SHA in result/failure records. Counters prove submission,
 not per-ID raster coverage; Root must review readable images. No teleport, height
 patch, hidden HUD, forced owner or pixel-identity claim.
 
+## Connected native acceptance, 2 December
+
+Frozen `ccb189db` (Rust `b894a022`), receipt `1796186636438-6680`, passes the
+ordinary supported193m fence/hedge walk, return, streamed Physical driving,
+GPU recovery, settings and Source save/menu/fresh reload, with zero collisions.
+All six new close/TPV/normal-overhead pictures were reviewed. Close wire mesh and
+layered hedge are visible; hedge TPV and normal overhead are readable. The small
+panel's TPV view is largely obscured by the existing MVP HUD, so this is not a
+claim of ideal framing. Real fixed steps cover414.87 simulated seconds in41.91
+command seconds (about9.9×); this is correctness evidence, not measured FPS.
+The immutable shared candidate also passes Native/Render strict, affected HUD,
+release and shared Wasm checks. Lane geometry/resource/Naga checks are reused.
+
 Remaining: Source loose/down/repair/TreeEscape registry and full hedge-volume
 contact; Source dynamic shadow/lamp-map completeness; live mapped railing/chain
-views outside the supplied small map; actual visual/GPU/performance acceptance.
+views outside the supplied small map; broader visual/performance acceptance.

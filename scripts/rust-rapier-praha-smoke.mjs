@@ -119,7 +119,9 @@ export async function main(argv,scenario=null){
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
   async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(command.op==='status'||s.game)last=s;return s;}
   function valid(s){assert.equal(s.handling,'physical');assert(!s.physics?.error&&!s.physics?.scene?.fault&&!s.physics?.io?.upgrade?.error,JSON.stringify(s.physics));assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert.equal(s.presentation_error,null);scenario?.validate?.(s);return s;}
-  const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
+  // Semantic refusals are not pending IO: surface them on a held step too.
+  // Keep the generic fixed stepper's real ground/preparation retry policy.
+  const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true}),step=fixed.step;
   function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);assert.deepEqual(s.physics.home,source.home);assert.deepEqual(s.physics.home_rows,source.rows.map(r=>r.row));mark(label,s);return s;}await sleep(30);

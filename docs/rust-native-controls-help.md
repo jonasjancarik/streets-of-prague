@@ -25,6 +25,15 @@ The focused native feature-bin strict Clippy check passes. The optional
 `--controls-help-check` on the existing Praha/R2 runner adds English/Czech
 pedestrian Eye and actual car overhead cards, frozen Game/Clock/weather/Scene
 checks, gameplay-input refusal and prior-pause restoration to that same scenario.
-No additional launch/release/lifecycle is required. Actual pictures and live
-acceptance await the next shared candidate; hardware-key testing and full UI
-acceptance are not claimed by compiling this implementation.
+No additional launch/release/lifecycle is required.
+
+## Connected native acceptance, 2 December
+
+Frozen `ccb189db` (Rust `b894a022`) passes the complete help checks in receipt
+`1796186113164-14092` before that run's unrelated live-traffic reverse failure.
+All three actual English/Czech pedestrian Eye and English car-overhead pictures
+were reviewed at960×640: readable text/glyphs, prior-pause restoration and held
+gameplay-input refusal pass. The entire receipt remains failed; these completed
+help stages are reused without a separate build or full replay. The shared
+Native/Render strict build, six affected HUD tests, release and shared Wasm pass.
+Hardware-key testing, Bike/Moto pictures and full accessibility remain open.

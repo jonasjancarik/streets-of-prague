@@ -48,13 +48,13 @@ export function riderReceipt(s,old,event){
  return{event:structuredClone(event),solved:structuredClone(solved),impact:structuredClone(impact),
   cycle_before:structuredClone(old),cycle_after:structuredClone(loose),person:structuredClone(person),bag:structuredClone(bag)};
 }
-export async function observeRiders({call,step,shot,mark,guard,turnTo}){
+export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTurn}){
  let s=await call({op:'status'});validateCycles(s);guard(s);
  assert(s.game.driving&&!s.game.boarding.play);await call({op:'view',view:'third'});
  const start={steps:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],collisions:s.game.collisions,damage:s.game.car.damage};
  const until=Date.now()+120000,directions=[];let ticks=0,probes=0,accepted=null,target=null,best=Infinity,stalled=0;
  const observed=new Map(),eventIds=new Set();
- let selection=null,lastControl=null,lastProbe=null,lastDirections=null;
+ let selection=null,lastControl=null,lastProbe=null,lastDirections=null,initialTurn=null;
  async function clearForward(label){
   const car=s.game.car,ux=Math.cos(car.h),uy=Math.sin(car.h),samples=[];
   for(const off of[-car.interaction_geometry.width/2,0,car.interaction_geometry.width/2]){
@@ -110,6 +110,21 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
    edge_count:rawWay.edges?.length,points:rawWay.points?.slice(0,256),points_truncated:(rawWay.points?.length??0)>256}:null;
   const way=usableWay(s,goal,8);assert(way.length<=500&&way.points.length<=256&&way.edges.length<=64,'actual encounter route exceeds bounded local profile');
   assert(way.levels.every(l=>l===0),'layered encounter approach is outside this level-zero rider profile');
+  if(query===0){
+   const a=way.points[0],b=way.points[1],heading=Math.atan2(b[1]-a[1],b[0]-a[0]);
+   const error=wrap(heading-s.game.car.h);
+   if(Math.abs(error)>Math.PI*.75){
+    // The genuine one-way route initially heads south from the north-facing
+    // parked Hatch. Reuse its ordinary three-point maneuver before following
+    // the road; pursuit cannot make a forward U-turn inside this narrow lane.
+    assert(typeof parkingTurn==='function');
+    const before={point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,route_heading:heading};
+    s=await parkingTurn(s);guard(s);validateCycles(s);
+    initialTurn={before,after:{point:[s.game.car.x,s.game.car.y],heading:s.game.car.h}};
+    mark('r2-rider-ordinary-route-alignment',s);
+    continue; // Requery from the actual body to the same live target.
+   }
+  }
   const raw=JSON.stringify(way);assert(Buffer.byteLength(raw)<=256*1024);
   directions.push({sha256:createHash('sha256').update(raw).digest('hex'),bytes:Buffer.byteLength(raw),way});
   let segment=1;
@@ -173,13 +188,13 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
  for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++){s=await step({handbrake:true},1);ticks++;guard(s);validateCycles(s);}
  assert(s.game.driving&&!s.game.boarding.play);
  mark('r2-rider-original-remounted',s);
- return{status:s,receipt:{start,target:targetId,selection,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,captures,
+ return{status:s,receipt:{start,target:targetId,selection,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,captures,
   observed_full_ids:[...observed.keys()],collision_count:s.game.collisions,damage:s.game.car.damage,
   temporary_source_profile_kinematic_geometry:true,finite_count_only_reservation:true,
   bag_branch_qualified:accepted.bag!==null,ragdoll_qualified:false,forced_encounter:false,visual_review_required:true}};
  }catch(error){
   const way=directions.at(-1)?.way;
-  const partial={start,target:target?.id,selection_radius:selectionRadius,selection,ticks,probes,accepted,last_control:lastControl,last_probe:lastProbe,last_directions:lastDirections,
+  const partial={start,target:target?.id,selection_radius:selectionRadius,selection,initial_turn:initialTurn,ticks,probes,accepted,last_control:lastControl,last_probe:lastProbe,last_directions:lastDirections,
    mounted_riders:(s.traffic.cycle_poses??[]).filter(p=>p.rider).slice(0,8).map(p=>({id:p.id,point:[p.x,p.y],velocity:[p.vx,p.vy],level:p.level,courier:p.courier,distance:Math.hypot(p.x-s.game.car.x,p.y-s.game.car.y),approach:riderApproach(s.game.car,p)})),
    nearby_vehicles:[...(s.traffic.poses??[]),...cyclePoses(s),...(s.motion?.poses??[])].map(p=>({id:p.id,point:[p.x,p.y],velocity:[p.vx,p.vy],rider:Boolean(p.rider)})).filter(p=>Math.hypot(p.point[0]-s.game.car.x,p.point[1]-s.game.car.y)<=20).slice(0,8),
    last:{point:[s.game.car.x,s.game.car.y],h:s.game.car.h,

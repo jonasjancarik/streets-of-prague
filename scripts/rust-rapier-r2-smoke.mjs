@@ -92,7 +92,7 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,walkTo,turn
   // oncoming car may correctly stop it. Keep all actors and qualify the new
   // receiver with a genuine local encounter; reuse separate western evidence.
   mark('r2-local-live-traffic-encounter-scope',s);
-  const result=await observeRiders({call,step:advance,shot,mark,guard,turnTo});s=result.status;riders=result.receipt;
+  const result=await observeRiders({call,step:advance,shot,mark,guard,turnTo,parkingTurn});s=result.status;riders=result.receipt;
  }
  const wheelCapture=wheels(await shot('r2-return-third','third'));
  assert(wheelCapture.actual.wheel_rotation.some((v,i)=>Math.abs(v-before.r2.readback.motion.wheel_rotation[i])>.1),'actual wheel rotation did not advance');

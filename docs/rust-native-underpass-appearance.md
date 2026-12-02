@@ -119,5 +119,15 @@ exclusive game lock. There is no extra GPU recovery/full route replay.
 
 CPU-only input/argument/source-direction check:
 `node scripts/rust-underpass-picture-smoke.mjs --self-test`.
-Syntax and this actual-data check pass. No lane game/GPU run was made; live
-qualification remains Root-owned and pending.
+Syntax and this actual-data check pass.
+
+## Connected local appearance acceptance, 2 December
+
+Root receipt `1796186849752-34996` on frozen `ccb189db` passes the short observer
+with two clean child exits. Both pictures were reviewed: the left-slope underside
+is present, with157 actual GroundBase override draws in Eye and zero in normal
+100m overhead. Ordinary portal access takes547 fixed steps (9.12 simulated
+seconds,1.49 command seconds). The central opening, visible trees and rough
+surroundings remain; the actual Source comparison identifies the same opening.
+This accepts the narrow culling repair, not full underpass appearance or another
+full R1 traversal. Earlier accepted western functional evidence is reused.

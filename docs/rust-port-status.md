@@ -1,11 +1,26 @@
 # Rust engine port: remaining-stage ledger
 
-Native [contextual keyboard help](rust-native-controls-help.md) is integrated in
-source for the next shared candidate: F1, actual foot/vehicle controls, Czech/
-English, existing HUD text and prior-pause restoration. Its focused native
-feature-bin strict check passes. The existing combined observer will add three
-help views and input/pause checks; no extra release or full lifecycle is required.
-Live appearance and complete accessibility remain open.
+Frozen `ccb189db` now passes the ordinary [mapped fence/close-hedge
+route](rust-native-mapped-fences.md#connected-native-acceptance-2-december): genuine
+walking, streamed Physical driving, GPU recovery, settings and Source save/reload,
+zero collisions, six reviewed views and about9.9× command-time fixed-step speed.
+The same candidate's [F1 controls help](rust-native-controls-help.md#connected-native-acceptance-2-december)
+passes three readable English/Czech foot/car views and pause/input checks, before
+an unrelated failed live-traffic reverse; that whole receipt remains failed.
+The [short underpass diagnostic](rust-native-underpass-appearance.md#connected-local-appearance-acceptance-2-december)
+also passes with two reviewed views: the left slope is fixed, while the central
+Source opening remains. These bounded capabilities do not close a stage.
+
+The shared Native/Render strict, six HUD tests, release and shared Wasm build
+passes once for this combined candidate. R2 rider runtime is integrated but not
+yet live-qualified: the early encounter observer needs ordinary alignment with
+its real one-way route. The weather/bin replay `1796187561800-41108` reaches the
+real bin hit, then truthfully stops at unsupported mapped mature trunk row5;
+row36 shares that corridor. Complete trunk collision is now the physics lane's
+next runnable slice. No world actors are removed and failed receipts remain
+failed. Native police/arrest and complete static tram rails/deck finishes advance
+in their independent worktrees. Ready precipitation after recovery/fresh remains
+open because this replay did not reach those stages.
 
 The active goal covers every remaining stage of [plan 042](../plans/042-rust-engine-port.md),
 including B1 and browser parity. **Physical is the only handling mode**, per the
@@ -34,7 +49,7 @@ collider retirement and Source save/menu/fresh. Five selected views were reviewe
 both processes exit zero. The intentional contact route records2 collisions and
 0.4562 damage. The subsequent actual-data comparison identifies one native
 left-slope back-face culling defect; the central opening is also present in
-Source geometry. The narrow ground fix is integrated, with device review pending;
+Source geometry. The narrow ground fix passes the later local device review above;
 this functional acceptance does not close Stage4 or qualify appearance. The old
 final-walk-through-car failure remains preserved; its observer-only correction
 needed no Rust rebuild. Actual capacity-retry attempts were0 in the passing run.
