@@ -48,7 +48,9 @@ export async function main(argv){
   async function ready(label,generation=-1){const until=Date.now()+90000;while(Date.now()<until){assert(!child.exited,child.log);const s=await call({op:'status'});assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert(!s.police?.error&&!s.police?.gpu_error,JSON.stringify(s.police));
     // Resources prepare on render/event turns. Runtime patrol ownership starts
     // on real neutral ticks in observePolice, after unchanged cold-save checks.
-    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&(!rapier||(s.physics?.ready&&s.physics?.r2_ready))&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy){valid(s);mark(label,s);return s;}await sleep(30);
+    // R2 installs on the first actual fixed tick after these unchanged cold
+    // save checks. Optional distant tiles may be explicitly budget-refused.
+    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&(!rapier||s.physics?.ready)&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy){valid(s);mark(label,s);return s;}await sleep(30);
   }throw Error(`owned readiness timeout: ${label}`);}
   async function start(slot,label){bound();assert(!child);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));

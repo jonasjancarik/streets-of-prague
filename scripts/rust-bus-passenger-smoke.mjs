@@ -57,7 +57,9 @@ export async function main(argv){
     // Resources prepare on render/event turns. Optional distant scenery is
     // allowed to remain budget-refused; actual support/readiness is mandatory.
     assert(!s.buses?.error&&!s.buses?.gpu_error&&!s.buses?.runtime?.fault,JSON.stringify(s.buses));
-    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&(!rapier||(s.physics?.ready&&s.physics?.r2_ready))&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy){valid(s);if(s.buses?.ready&&s.buses.render){assert.equal(s.buses.profile,'native_known_actual_complete_bus_feed');mark(label,s);return s;}}await sleep(30);
+    // R2 installs at the first real neutral tick, after authenticating the
+    // unchanged cold save. Captures retain their separate strict R2 proof.
+    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&(!rapier||s.physics?.ready)&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy){valid(s);if(s.buses?.ready&&s.buses.render){assert.equal(s.buses.profile,'native_known_actual_complete_bus_feed');mark(label,s);return s;}}await sleep(30);
   }throw Error(`owned readiness timeout: ${label}`);}
   async function start(slot,label){bound();assert(!child);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
