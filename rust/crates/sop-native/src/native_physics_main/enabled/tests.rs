@@ -51,6 +51,20 @@ fn shared_cook_credit_rejects_foreign_cache_and_survives_cancel_or_stale(){
 }
 
 #[test]
+fn cancelled_cook_credit_cannot_be_lent_again_before_stale_completion(){
+    let(mut state,cache,game,world)=setup();
+    let credit=Arc::new(cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap());
+    state.refresh_demands(pose(&game,&world)).unwrap();
+    let work=state.plan_with_worker_credit(&cache,0,Some(&credit)).unwrap().unwrap();
+    state.reset();
+    state.configure(2,map_scope(&cache,world.index.clone()),Arc::new(PreparedBins::prepare().unwrap()),&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
+    state.refresh_demands(pose(&game,&world)).unwrap();
+    assert!(state.plan_with_worker_credit(&cache,0,Some(&credit)).unwrap().is_none(),"old cancelled job still owns the single cook lane");
+    assert!(!state.complete(&cache,work.prepare()).unwrap());
+    assert_eq!(Arc::strong_count(&credit),1);
+    assert!(state.plan_with_worker_credit(&cache,0,Some(&credit)).unwrap().is_some(),"only acknowledged completion returns the lane");
+}
+#[test]
 fn actual_northern_rider_boundary_install_budget() {
     let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());

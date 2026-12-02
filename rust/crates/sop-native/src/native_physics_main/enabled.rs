@@ -555,6 +555,7 @@ impl State {
             || self.pending.is_some()
             || other_jobs >= 2
             || self.error.is_some()
+            || credit.is_some_and(|c|cache.owns_temporary_cpu(c)&&Arc::strong_count(c)>1)
         {
             return Ok(None);
         }
