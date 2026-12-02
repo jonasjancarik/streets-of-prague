@@ -1,5 +1,16 @@
 # Mapped street lamps and night lighting
 
+## Bounded Charles night views, 2 December
+
+Frozen `01418978`, receipt `1796221680511-22636`, passes the genuine clock-only
+night save setup and ordinary Na Kampě level0 footway approach. The actual
+Charles query banks prepare, and Root reviewed all three lantern TPV, Eye and
+normal-overhead pictures. The authenticated parapet lantern and warm bridge
+pools/glows are visible. This reuses the accepted mapped-lamp lifecycle; no
+extra GPU/save cycle was added just for these views. Bridge-level walking,
+missing bridge pier/underside presentation, detailed surrounding facades, higher
+shadow tiers and complete night appearance remain open. No audio/FPS claim.
+
 ## Connected Újezd night acceptance, 2 December
 
 Frozen `738727dd`, receipt `1796217716488-21276`, passes the genuine clock-only

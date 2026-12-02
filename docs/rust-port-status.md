@@ -2,6 +2,25 @@
 
 ## Playable integration checkpoint, 2 December
 
+The R10 ordinary batch completes bounded Charles night views in receipt
+`1796221680511-22636`: genuine Na Kampě footway approach, actual parapet model
+and warm mapped bridge pools/glows, with Eye/TPV/top pictures reviewed. This
+does not qualify bridge geometry or bridge-level walking. Starter receipt
+`1796221640852-2000` now completes the repaired omitted-Original save/menu
+transition with its genuine Bike and avatar pictured, then fails on GPU
+recreation. The new GPU bank receives the retained vehicle-light input before
+its first base upload. The lighting owner is repairing that precise readiness
+boundary; all-service tram receipt `1796221694176-19416` fails at the same
+recovery boundary. Both remain failed, and their unchanged successful behavior
+is retained as diagnostic evidence rather than a completed lifecycle.
+
+Headlight receipt `1796221650695-30336` stops before entry because the actual
+footway approaches the parked Hatch from the other side of a fixed door goal.
+Its walker is already inside the genuine Source interaction capsule. The
+observer now uses that established proximity predicate, then requires ordinary
+E to select and admit the real timed door entry. No runtime collision or body
+position is changed. Its previous failed receipt remains preserved.
+
 The current source batch `b850acc8` connects actual CoreCar headlights and tail
 pools/glows, NPC Bike-to-bin damage/cooldown rules and one audio drain. It also
 fixes two defects exposed by ordinary play: publishing a hidden actor slot as an

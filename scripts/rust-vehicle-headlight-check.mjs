@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join,resolve} from 'node:path';
-import {nearestFrontDoor} from './rust-courier-smoke.mjs';
+import {nearestFrontDoor,originalCarGap} from './rust-courier-smoke.mjs';
 const root=resolve(import.meta.dirname,'..');
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 export function auditHeadlights(){
@@ -39,7 +39,10 @@ export async function observeHeadlights({call,step,shot,mark,walk,ready,save,sto
  assert(selected?.edge===source.edge.id,'short drive requires genuine audited Source stock edge');
  assert(Math.abs(Math.atan2(Math.sin(s.game.car.h-selected.pose[2]),Math.cos(s.game.car.h-selected.pose[2])))<.02);
  const stock={key:s.player_vehicle.key,position:[s.game.car.x,s.game.car.y],selected};
- await walk(nearestFrontDoor(s),'ordinary-night-original-Hatch-door');
+ // The authored footway can approach the opposite real door from the one
+ // closest at the route start. Stop at Source's actual interaction capsule;
+ // ordinary E still selects/admit-checks the real door and timed entry.
+ await walk(nearestFrontDoor(s),'ordinary-night-original-Hatch-door',{arrived:s=>originalCarGap(s)<=1.8});
  await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:.1});
  s=await call({op:'interact'});assert.equal(s.game.boarding.play?.kind,'in','ordinary E must begin real timed entry');
  for(let n=0;n<360&&(!s.game.driving||s.game.boarding.play);n++)s=await step({handbrake:true});
