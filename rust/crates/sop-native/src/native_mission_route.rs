@@ -317,6 +317,16 @@ pub fn query(navigation: &Navigation, coverage: &Coverage, from: Driver, goal: P
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actual_police_metadata_worker_leaves_room_for_real_directions_under_same_global_cap() {
+        crate::navigation::tests::police_metadata_worker_directions_check(
+            |nav,coverage,from,goal|match query(nav,coverage,from,goal) {
+                Reply::Ready{..}=>true,
+                Reply::Error{kind:"limit",reason:"retained graph budget",..}=>false,
+                other=>panic!("unexpected actual directions result: {other:?}"),
+            },
+        );
+    }
     use sop_core::network::{DriveGraph, RawStreetEdge};
     fn same_source(actual: &serde_json::Value, expected: &serde_json::Value) {
         use serde_json::Value;

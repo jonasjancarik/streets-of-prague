@@ -410,7 +410,7 @@ impl Near<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use sop_world::{
         HeightGrid, MapIndex, Mesh, TileMetadata,
@@ -530,8 +530,10 @@ mod tests {
             "retired edge escaped shared accounting"
         );
     }
-    #[test]
-    fn actual_police_metadata_worker_leaves_room_for_real_directions_under_same_global_cap(){
+    #[allow(dead_code,reason="Actual directions carrier invokes this owned metadata fixture")]
+    pub(crate) fn police_metadata_worker_directions_check(
+        mut query:impl FnMut(&Navigation,&Coverage,sop_core::routing::Driver,sop_core::network::Point)->bool,
+    ){
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
         let index=Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
         let id=TileId(53,58);let raw=std::fs::read(root.join("tiles/53_58.json")).unwrap();
@@ -550,9 +552,9 @@ mod tests {
         let work=nav.next_metadata_work().unwrap().unwrap();
         let existing=nav.budget.reserve_memory(nav.budget.limits().bytes-nav.budget.usage().bytes-34*1024*1024).unwrap();
         let extra=nav.budget.reserve_memory(32*1024*1024).unwrap();
-        assert!(matches!(crate::native_mission_route::query(&nav,&coverage,from,goal),crate::native_mission_route::Reply::Error{kind:"limit",reason:"retained graph budget",..}));
+        assert!(!query(&nav,&coverage,from,goal));
         drop(extra);
-        assert!(matches!(crate::native_mission_route::query(&nav,&coverage,from,goal),crate::native_mission_route::Reply::Ready{..}));
+        assert!(query(&nav,&coverage,from,goal));
         assert!(nav.budget.usage().bytes<=128*1024*1024);
         nav.cancel_metadata();assert_eq!(nav.complete_metadata(work.fetch_failed("actual cancelled fetch")).unwrap(),MetadataCompletion::Cancelled);
         drop(existing);
