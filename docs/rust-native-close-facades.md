@@ -190,3 +190,37 @@ The observer records the latest status throughout its existing90s publication
 wait. Ordinary car bypass commands use three fixed steps only while farther than
 0.5m from the target; the original30s,1200-step,ground/collision and route limits
 remain. Root qualifies this coherent house/publication/pool batch in Native.
+
+## Source functionalist primary family
+
+The existing complete-wall consumer now accepts Source style2: functionalist,
+modern infill, sorela, postwar and interwar apartment elevations. It uses the
+original packed look/seed, real wall grouping, terrain and sky context. Interwar
+walls use Source's3.8m bay pitch from the pinned module table. Their rounded
+cast balconies (layer113) include the deck, underside, both returned cheeks,
+parapet caps and the genuinely open paired slots. Source permits eight upper
+rows here; ordinary windows above row3 use its plain masonry rule, while the
+balconies keep their full relief. Other style2 looks retain three modeled rows.
+All17 installed surface kits, source masks, complete-sidecar admission, cache,
+work, stream and Scene bounds remain in force. Panel/loggia geometry remains a
+separate family. Existing older/house infill publication is unchanged.
+
+The actual five-tile classification accounts for76 prior style2 refusals:
+53 Home/23 Praha. Thirty-six Home and twelve Praha clusters are complete with
+the matching staged artwork. The remaining17/11 have no modeled opening and
+stay coarse; they are explicit fallback work, alongside the prior20 house
+fallbacks. Complete-job peaks are19,183,343B Home/22,894,001B Praha, maximum
+retained outputs6,289,024B/6,590,996B and work2,014,616/2,014,945, within existing
+64MiB/20m limits. Seven groups require four additional real Home CP graphics
+(487,566,414,604) and two Praha graphics (414,604). These use the existing pinned
+whole-text artwork generator and font profile; no font/glyph software or texture
+is distributed. New files/manifests are staged separately for Root publication;
+all previous production artwork and frozen receipts remain unchanged.
+
+`--functionalist` extends the existing ordinary Home route to real interwar
+wall419 in1_1, through Source foot edge1550175799>1550175803. The actual facing
+stance[-191.79,-89.82] has level0 cell0 and ground12.6800001907,6.65m from the
+front. The same observer captures eye-height, third-person and overhead views
+and checks current complete ownership; Root retains Native/GPU acceptance.
+The flag composes with the existing `--close --houses` Home walk. Its original
+route, collision, ordinary-control and time limits stay intact.
