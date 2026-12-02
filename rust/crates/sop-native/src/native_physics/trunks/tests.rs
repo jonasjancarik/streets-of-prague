@@ -97,9 +97,21 @@ fn actual_mature_crown_uses_one_full_wood_collider_and_existing_wall_relay() {
     let input = actors::Inputs::default();
     let mut hit = None;
     for _ in 0..45 {
-        let admitted=scene.prepare_r2_trunks(1,Some(&models),&car,pose,&input).unwrap();
-        if let Some((_,row))=admitted{eprintln!("crown readiness target={target:?}, car=({},{}), pose={pose:?}, wait={}, held_row={row} matrix={:?} year={} outline={:?}",car.x,car.y,scene.r2_trunk_status(),trees.matrices[row],trees.yearly[row],trees.outlines[row]);}
-        assert_eq!(admitted,None);
+        let admitted = scene
+            .prepare_r2_trunks(1, Some(&models), &car, pose, &input)
+            .unwrap();
+        if let Some((_, row)) = admitted {
+            eprintln!(
+                "crown readiness target={target:?}, car=({},{}), pose={pose:?}, wait={}, held_row={row} matrix={:?} year={} outline={:?}",
+                car.x,
+                car.y,
+                scene.r2_trunk_status(),
+                trees.matrices[row],
+                trees.yearly[row],
+                trees.outlines[row]
+            );
+        }
+        assert_eq!(admitted, None);
         scene.prepare_r2(1, &car, pose, &input).unwrap();
         let step = scene
             .run_r2(
