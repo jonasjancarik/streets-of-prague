@@ -152,6 +152,9 @@ export async function main(argv,scenario=null){
     await call({op:'view',view:'eye'});let best=Infinity,stalled=0;
     for(let n=0;n<1500;n++){const w=s.game.walker,d=Math.hypot(w.x-point[0],w.y-point[1]);if(d<.3){mark(label,s);return s;}assert(d<25,'ordinary bounded review walk');await call({op:'orbit',yaw:wrap(Math.atan2(point[1]-w.y,point[0]-w.x)-w.h),pitch:0});s=await step({throttle:d<1?.4:.7});if(d<best-.03){best=d;stalled=0;}else stalled++;assert(stalled<240,'ordinary review walking is obstructed');}throw Error('bounded real walk did not arrive');}
   async function turnTo(point){
+    // Overhead orbit rotates its camera, not the walking body. The caller may
+    // have just captured a top view; select the real Eye controls explicitly.
+    await call({op:'view',view:'eye'});
     // Let ordinary walking coast settle, then consume the queued body turn on
     // a real tick before a later pitch command can replace its pending yaw.
     let s=await step({handbrake:true},30);const w=s.game.walker,at=[w.x,w.y];

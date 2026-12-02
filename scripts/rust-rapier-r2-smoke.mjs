@@ -92,7 +92,10 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,walkTo,turn
  for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)await advance({handbrake:true});assert(!s.game.driving&&!s.game.boarding.play);
  if(weatherCheck){const tires=checkTires(s);assert(!tires.conditions.driven&&tires.multiplier===1,'parked Original lost Source weather policy');}
  const exit=[s.game.walker.x,s.game.walker.y];assert(s.physics.r2.readback.motion.sequence>exitStart);assert.deepEqual(s.physics.r2.body_handle,body);
- await turnTo([s.game.car.x,s.game.car.y]);const eye=await shot('r2-parked-pedestrian-eye','eye');wheels(eye);assert(!eye.game.driving&&eye.camera.eye[1]-eye.ground>=1.5&&eye.camera.eye[1]-eye.ground<=1.95);
+ await turnTo([s.game.car.x,s.game.car.y]);
+ if(weatherCheck){const {waitWeather}=await import('./rust-weather-check.mjs');await waitWeather({call},weather.phases.at(-1).kind);}
+ const eye=await shot('r2-parked-pedestrian-eye','eye');wheels(eye);assert(!eye.game.driving&&eye.camera.eye[1]-eye.ground>=1.5&&eye.camera.eye[1]-eye.ground<=1.95);
+ if(weatherCheck){const {weatherCapture}=await import('./rust-weather-check.mjs');weather.phases.at(-1).pictures.push(weatherCapture(eye,weather.phases.at(-1).kind,'eye'));}
  if(props){s=await call({op:'status'});const bin=s.physics.poses.find(p=>p.row===props.row);await turnTo([bin.model[3][0],-bin.model[3][2]]);await call({op:'orbit',yaw:0,pitch:-.28});const p=await shot('r2-bin-rest-pedestrian-eye','eye');assert(p.bins.gpu.frame.rigid_visible>0&&p.capture_draw.furniture_bin_draws>0);}
  s=await call({op:'status'});guard(s);await call({op:'pause',value:true});s=await call({op:'status'});
  const held={game:s.game,progress:s.progress,physics:snapshot(s)},fine=facadeSnapshot(s,facadeProof),generation=s.graphics.generation;
