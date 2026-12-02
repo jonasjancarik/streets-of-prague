@@ -102,7 +102,7 @@ impl HatchInput {
             steering: car.steer,
             travel: car.travel,
             external:car.external_motion,
-            lamps: if on { 16 } else { 0 }
+            lamps: u32::from(car.damage_state().map_or(0,|d|d.broken())) + if on { 16 } else { 0 }
                 + if car.braking && driven {
                     64
                 } else if on {

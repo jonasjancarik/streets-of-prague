@@ -37,6 +37,8 @@ pub struct Status {
     pub gathers: u64,
     pub on: f32,
     pub shadow_level: u8,
+    pub vehicle_pools: usize,
+    pub vehicle_glows: usize,
 }
 struct Part {
     buffer: wgpu::Buffer,
@@ -61,6 +63,7 @@ pub(crate) struct Ready {
     pool: wgpu::RenderPipeline,
     ranges: [Range<u32>; 11],
     status: Status,
+    vehicle_frame: u64,
     samples: u32,
 }
 fn shader() -> Result<String> {
@@ -491,11 +494,15 @@ impl Renderer {
             pool,
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
+            vehicle_frame: 0,
             samples,
         });
         Ok(())
     }
-    #[allow(clippy::too_many_arguments,reason="One retained upload uses the authenticated model bank, bounded instance families and gather serial")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One retained upload uses the authenticated model bank, bounded instance families and gather serial"
+    )]
     pub fn update_street_lamps(
         &mut self,
         source: &Prepared,
@@ -611,8 +618,94 @@ impl Renderer {
             gathers: gather,
             on: input.uniform.control[1],
             shadow_level: 0,
+            vehicle_pools: 0,
+            vehicle_glows: 0,
         };
         Ok(())
+    }
+    /// Dynamic Source CoreCar tail of the same accepted base frame. Static
+    /// markers remain gather-only; only these actual active subranges upload.
+    pub fn append_vehicle_lights(
+        &mut self,
+        source: &Prepared,
+        pools: &[Pool],
+        glows: &[Glow],
+    ) -> Result<()> {
+        let s = self
+            .street_lamps
+            .as_ref()
+            .context("vehicle light base bank missing")?;
+        s.check(self)?;
+        ensure!(
+            s.source.identity().same(&source.identity())
+                && s.status.frame > 0
+                && s.vehicle_frame != s.status.frame,
+            "vehicle light owner/current single base frame"
+        );
+        ensure!(
+            s.status.pools + pools.len() <= MAX_POOLS && s.status.glows + glows.len() <= MAX_GLOWS,
+            "Source combined vehicle pool/glow cap"
+        );
+        ensure!(
+            bytemuck::cast_slice::<Pool, f32>(pools)
+                .iter()
+                .chain(bytemuck::cast_slice::<Glow, f32>(glows))
+                .all(|v| v.is_finite()),
+            "finite vehicle lights"
+        );
+        ensure!(
+            pools.iter().all(|p| [1., 3.].contains(&p.at[3])
+                && p.shape[2] > 0.
+                && p.shape[2] <= 32.
+                && p.shape[3] > 0.
+                && p.shape[3] <= 8.
+                && p.colour.iter().all(|v| (0. ..=8.).contains(v)))
+                && glows.iter().all(|g| g.at[3] > 0.
+                    && g.at[3] <= 4.
+                    && g.colour.iter().all(|v| (0. ..=2.).contains(v))),
+            "Source vehicle beam/marker domains"
+        );
+        let s = self.street_lamps.as_mut().unwrap();
+        if !pools.is_empty() {
+            self.queue.write_buffer(
+                &s.pools,
+                (s.status.pools * 48) as u64,
+                bytemuck::cast_slice(pools),
+            );
+        }
+        if !glows.is_empty() {
+            self.queue.write_buffer(
+                &s.glows,
+                (s.status.glows * 32) as u64,
+                bytemuck::cast_slice(glows),
+            );
+        }
+        s.status.pools += pools.len();
+        s.status.glows += glows.len();
+        s.status.high += pools.iter().filter(|p| p.at[3] >= 2.).count();
+        s.status.vehicle_pools = pools.len();
+        s.status.vehicle_glows = glows.len();
+        s.status.uploads += (pools.len() * 48 + glows.len() * 32) as u64;
+        s.vehicle_frame = s.status.frame;
+        Ok(())
+    }
+    pub fn original_hatch_light_mount(
+        &self,
+        source: &sop_world::models::PreparedHatch,
+    ) -> Result<Option<sop_world::models::headlights::Mount>> {
+        let Some(h) = &self.hatch else {
+            return Ok(None);
+        };
+        ensure!(
+            h.owns(&source.model),
+            "headlight original Hatch model identity"
+        );
+        if !self.original_hatch_visible {
+            return Ok(None);
+        }
+        Ok(Some(sop_world::models::headlights::Mount::fitted(
+            source.fittings.headlamp,
+        )?))
     }
     pub fn street_lamps_ready(&self) -> bool {
         self.street_lamps.is_some()

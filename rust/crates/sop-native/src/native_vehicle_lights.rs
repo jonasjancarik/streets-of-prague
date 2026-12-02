@@ -1,0 +1,508 @@
+//! Source lamps.ts CoreCar head/tail pools and horizontal markers. No solver,
+//! gameplay timer/RNG, inferred vehicle, air beam or shadow blocker registry.
+/// Read-only genuine picture identity; this owns no actor or CityId lease.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Key {
+    Original,
+    City(sop_core::city_identity::CityActorId),
+}
+use anyhow::{Context, Result, ensure};
+use sop_core::{driving::Car, presentation::Transform};
+use sop_render::street_lamps::{Glow, Pool};
+use sop_world::models::headlights::Mount;
+use std::mem::size_of;
+pub const MAX_BODIES: usize = 2048;
+const MAX_POOLS: usize = 6000;
+const MAX_GLOWS: usize = 8000;
+#[derive(Clone, Copy, Debug)]
+pub enum Mode {
+    Loose,
+    Driven,
+}
+#[derive(Clone, Copy)]
+pub struct Body {
+    key: Key,
+    point: [f64; 2],
+    heading: f64,
+    ground: f64,
+    below: f64,
+    length: f64,
+    width: f64,
+    speed: f64,
+    loose: bool,
+    two: bool,
+    broken: u8,
+    braking: bool,
+    mount: Option<Mount>,
+    fitted: bool,
+}
+impl Body {
+    /// Actual caller-owned Car/support/model packet only. Source lights use its
+    /// planar x/y/h and real ground, not a guessed 3D spotlight on a solver proxy.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_car(
+        key: Key,
+        car: &Car,
+        mode: Mode,
+        ground: f64,
+        below: f64,
+        transform: Transform,
+        mount: Option<Mount>,
+        fitted: bool,
+    ) -> Result<Self> {
+        let d = car.dimensions();
+        let two = car.two_wheel().is_some();
+        ensure!(
+            [
+                car.x,
+                car.y,
+                car.h,
+                car.speed(),
+                ground,
+                below,
+                d.length,
+                d.width
+            ]
+            .into_iter()
+            .chain(transform.origin)
+            .chain(transform.axes.into_iter().flatten())
+            .all(f64::is_finite)
+                && d.length > 0.
+                && d.width > 0.
+                && d.length <= 32.
+                && d.width <= 8.,
+            "real vehicle-light body/support"
+        );
+        if let Some(m) = mount {
+            m.validate()?;
+        }
+        ensure!(
+            !fitted || mount.is_some(),
+            "fitted body without actual optic mount"
+        );
+        Ok(Self {
+            key,
+            point: [car.x, car.y],
+            heading: car.h,
+            ground,
+            below,
+            length: d.length,
+            width: d.width,
+            speed: car.speed(),
+            loose: matches!(mode, Mode::Loose),
+            two,
+            broken: if two {
+                0
+            } else {
+                car.damage_state().map_or(0, |d| d.broken())
+            },
+            braking: car.braking,
+            mount,
+            fitted,
+        })
+    }
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub bodies: usize,
+    pub active: usize,
+    pub parked: usize,
+    pub pending: usize,
+    pub pools: usize,
+    pub glows: usize,
+    pub high: usize,
+    pub clipped_pools: usize,
+    pub clipped_glows: usize,
+    pub cpu_bytes: usize,
+    pub frame: u64,
+}
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Sample {
+    pub key: Key,
+    pub point: [f64; 2],
+    pub ground: f64,
+    pub high: bool,
+    pub two: bool,
+    pub loose: bool,
+    pub broken: u8,
+    pub braking: bool,
+    pub mount: Option<Mount>,
+    pub fitted: bool,
+}
+#[derive(Default)]
+pub struct State {
+    colours: [[f32; 3]; 2],
+    bodies: Vec<Body>,
+    ids: Vec<u64>,
+    pub pools: Vec<Pool>,
+    pub glows: Vec<Glow>,
+    pub status: Status,
+}
+fn reserve<T>(n: usize) -> Result<Vec<T>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)?;
+    ensure!(v.capacity() == n, "vehicle-light exact bounded buffer");
+    Ok(v)
+}
+impl State {
+    pub fn new(requested: bool) -> Result<Self> {
+        if !requested {
+            return Ok(Self::default());
+        }
+        let mut s = Self {
+            colours: sop_world::models::headlights::colours(),
+            bodies: reserve(MAX_BODIES)?,
+            ids: reserve(MAX_BODIES)?,
+            pools: reserve(MAX_POOLS)?,
+            glows: reserve(MAX_GLOWS)?,
+            status: Status::default(),
+        };
+        s.status.cpu_bytes = size_of::<Self>()
+            + s.bodies.capacity() * size_of::<Body>()
+            + s.ids.capacity() * 8
+            + s.pools.capacity() * 48
+            + s.glows.capacity() * 32;
+        ensure!(
+            s.status.cpu_bytes <= 2 * 1024 * 1024,
+            "vehicle light fixed CPU kit"
+        );
+        Ok(s)
+    }
+    pub fn begin(&mut self) {
+        self.bodies.clear();
+        self.ids.clear();
+        self.pools.clear();
+        self.glows.clear();
+        let bytes = self.status.cpu_bytes;
+        let frame = self.status.frame;
+        self.status = Status {
+            cpu_bytes: bytes,
+            frame,
+            ..Default::default()
+        };
+    }
+    pub fn pending(&mut self) {
+        self.status.pending += 1;
+    }
+    pub fn push(&mut self, b: Body) -> Result<()> {
+        ensure!(
+            self.bodies.len() < MAX_BODIES && self.bodies.len() < self.bodies.capacity(),
+            "vehicle light body cap"
+        );
+        self.ids.push(match b.key {
+            Key::Original => 2,
+            Key::City(id) => id.encoded(),
+        });
+        self.bodies.push(b);
+        Ok(())
+    }
+    pub fn samples(&self) -> [Option<Sample>; 8] {
+        let mut out = [None; 8];
+        for (o, b) in out.iter_mut().zip(&self.bodies) {
+            *o = Some(Sample {
+                key: b.key,
+                point: b.point,
+                ground: b.ground,
+                high: b.ground - b.below > 4.,
+                two: b.two,
+                loose: b.loose,
+                broken: b.broken,
+                braking: b.braking,
+                mount: b.mount,
+                fitted: b.fitted,
+            });
+        }
+        out
+    }
+    pub fn finish(
+        &mut self,
+        on: f64,
+        street: bool,
+        static_pools: usize,
+        static_glows: usize,
+    ) -> Result<()> {
+        ensure!(
+            on.is_finite()
+                && (0. ..=1.).contains(&on)
+                && static_pools <= MAX_POOLS
+                && static_glows <= MAX_GLOWS,
+            "vehicle light whole base frame"
+        );
+        self.ids.sort_unstable();
+        ensure!(
+            self.ids.windows(2).all(|p| p[0] != p[1]),
+            "duplicate actual vehicle light owner"
+        );
+        self.status.bodies = self.bodies.len();
+        self.status.frame = self
+            .status
+            .frame
+            .checked_add(1)
+            .context("vehicle light frame exhausted")?;
+        if on <= 0.005 {
+            return Ok(());
+        }
+        let [head, tail] = self.colours;
+        let pc = MAX_POOLS - static_pools;
+        let gc = MAX_GLOWS - static_glows;
+        for b in &self.bodies {
+            if b.loose && b.speed < 0.5 {
+                self.status.parked += 1;
+                continue;
+            }
+            self.status.active += 1;
+            let fx = b.heading.cos();
+            let fy = b.heading.sin();
+            let l = b.length / 2.;
+            let w = b.width / 2.;
+            let m = b.mount;
+            let hh = m.map_or(0.75, |m| m.height);
+            let across = m.map_or(w - 0.3, |m| m.across);
+            let origin = m.map_or(l, |m| m.forward);
+            let forward = m.map_or(l - 0.05, |m| m.forward);
+            let high = b.ground - b.below > 4.;
+            let brake = if b.braking { 2.4 } else { 1. };
+            let heads = b.broken & 3;
+            let mut add = |p: [f64; 2],
+                           dir: [f64; 2],
+                           len: f64,
+                           wid: f64,
+                           c: [f32; 3],
+                           intensity: f64,
+                           up: f64| {
+                if self.pools.len() >= pc {
+                    self.status.clipped_pools += 1;
+                    return;
+                }
+                self.pools.push(Pool {
+                    at: [
+                        p[0] as f32,
+                        -p[1] as f32,
+                        b.ground as f32,
+                        if high { 3. } else { 1. },
+                    ],
+                    shape: [dir[0] as f32, -dir[1] as f32, len as f32, wid as f32],
+                    colour: [
+                        c[0] * intensity as f32,
+                        c[1] * intensity as f32,
+                        c[2] * intensity as f32,
+                        up as f32,
+                    ],
+                });
+                self.status.high += usize::from(high);
+            };
+            if heads == 0 {
+                add(
+                    [b.point[0] + fx * origin, b.point[1] + fy * origin],
+                    [fx, fy],
+                    if b.two { 16. } else { 24. },
+                    if b.two { 3. } else { 5. },
+                    head,
+                    if b.two { 1.2 } else { 2.2 },
+                    hh,
+                )
+            } else if heads < 3 {
+                let side = if heads == 1 { -across } else { across };
+                add(
+                    [
+                        b.point[0] + fx * origin - fy * side,
+                        b.point[1] + fy * origin + fx * side,
+                    ],
+                    [fx, fy],
+                    22.,
+                    3.2,
+                    head,
+                    1.3,
+                    hh,
+                )
+            }
+            for side in if b.two { &[0.][..] } else { &[-1., 1.][..] } {
+                let x = side * (w - 0.3);
+                if b.broken & if *side > 0. { 4 } else { 8 } == 0 {
+                    add(
+                        [b.point[0] - fx * l - fy * x, b.point[1] - fy * l + fx * x],
+                        [-fx, -fy],
+                        if b.two { 2. } else { 3.5 },
+                        if b.two { 0.6 } else { 1.2 },
+                        tail,
+                        (if b.two { 0.3 } else { 0.22 }) * brake,
+                        0.75,
+                    )
+                }
+            }
+            for (along, c, size, left) in [
+                (forward, head, m.map_or(0.9, |m| m.glow), 1u8),
+                (-l - 0.05, tail, if b.braking { 0.8 } else { 0.5 }, 4),
+            ] {
+                // Exact Source current fitted optics suppress their own duplicate markers.
+                if m.is_some_and(|m| {
+                    street
+                        && if m.street_reach.is_none() {
+                            left == 1
+                        } else {
+                            b.fitted
+                        }
+                }) {
+                    continue;
+                }
+                for side in if b.two { &[0.][..] } else { &[-1., 1.][..] } {
+                    if b.broken & if *side > 0. { left } else { left * 2 } != 0 {
+                        continue;
+                    }
+                    if self.glows.len() >= gc {
+                        self.status.clipped_glows += 1;
+                        continue;
+                    }
+                    let x = side * if left == 1 { across } else { w - 0.3 };
+                    self.glows.push(Glow {
+                        at: [
+                            (b.point[0] + fx * along - fy * x) as f32,
+                            (b.ground + if left == 1 { hh } else { 0.75 }) as f32,
+                            (-(b.point[1] + fy * along + fx * x)) as f32,
+                            size as f32,
+                        ],
+                        colour: [c[0] * 0.8, c[1] * 0.8, c[2] * 0.8, 0.],
+                    });
+                }
+            }
+        }
+        self.status.pools = self.pools.len();
+        self.status.glows = self.glows.len();
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn source() -> (Car, Option<Mount>) {
+        let raw = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/cars.glb"),
+        )
+        .unwrap();
+        let source = sop_world::models::traffic::PreparedTrafficBodies::decode(&raw).unwrap();
+        (
+            Car::new(10., 20., 0.),
+            source.headlamp(sop_core::vehicle::FourWheelClass::Hatch),
+        )
+    }
+    fn body(c: &Car, m: Option<Mount>, mode: Mode, fitted: bool) -> Body {
+        Body::from_car(
+            Key::Original,
+            c,
+            mode,
+            12.,
+            5.,
+            Transform {
+                origin: c.origin,
+                axes: c.axes,
+            },
+            m,
+            fitted,
+        )
+        .unwrap()
+    }
+    #[test]
+    fn source_broken_sides_braking_and_real_mount_projection() {
+        let (mut c, m) = source();
+        let mt = m.unwrap();
+        let mut s = State::new(true).unwrap();
+        s.begin();
+        s.push(body(&c, m, Mode::Driven, false)).unwrap();
+        s.finish(1., false, 0, 0).unwrap();
+        assert_eq!((s.status.pools, s.status.glows, s.status.high), (3, 4, 3));
+        assert!((f64::from(s.pools[0].at[0]) - (10. + mt.forward)).abs() < 1e-5);
+        assert_eq!(s.pools[0].at[3], 3.);
+        assert_eq!(&s.pools[0].shape[2..], &[24., 5.]);
+        let tail = s.pools[1].colour[0];
+        c.braking = true;
+        c.restore_dents(sop_core::damage::DentState::from_saved(None, 1, false).unwrap())
+            .unwrap();
+        s.begin();
+        s.push(body(&c, m, Mode::Driven, false)).unwrap();
+        s.finish(1., false, 0, 0).unwrap();
+        assert_eq!((s.pools.len(), s.glows.len()), (3, 3));
+        assert_eq!(&s.pools[0].shape[2..], &[22., 3.2]);
+        assert!((f64::from(-s.pools[0].at[1]) - (20. - mt.across)).abs() < 1e-5);
+        assert!((s.pools[1].colour[0] / tail - 2.4).abs() < 1e-5);
+        c.restore_dents(sop_core::damage::DentState::from_saved(None, 15, false).unwrap())
+            .unwrap();
+        s.begin();
+        s.push(body(&c, m, Mode::Driven, false)).unwrap();
+        s.finish(1., false, 0, 0).unwrap();
+        assert!(s.pools.is_empty() && s.glows.is_empty());
+    }
+    #[test]
+    fn source_parked_day_and_fitted_markers_have_distinct_rules() {
+        let (c, m) = source();
+        let mut s = State::new(true).unwrap();
+        let cap = (s.bodies.capacity(), s.pools.capacity(), s.glows.capacity());
+        s.begin();
+        s.push(body(&c, m, Mode::Loose, false)).unwrap();
+        s.finish(1., false, 0, 0).unwrap();
+        assert_eq!(s.status.parked, 1);
+        assert!(s.pools.is_empty());
+        s.begin();
+        s.push(body(&c, m, Mode::Driven, true)).unwrap();
+        s.finish(1., true, 0, 0).unwrap();
+        assert_eq!(s.pools.len(), 3);
+        assert!(
+            s.glows.is_empty(),
+            "actual fitted street optics must not receive duplicate markers"
+        );
+        s.begin();
+        s.push(body(&c, m, Mode::Driven, true)).unwrap();
+        s.finish(0.005, true, 0, 0).unwrap();
+        assert!(s.pools.is_empty() && s.glows.is_empty());
+        s.begin();
+        s.push(body(&c, m, Mode::Driven, false)).unwrap();
+        s.finish(1., true, 0, 0).unwrap();
+        assert_eq!(
+            s.glows.len(),
+            4,
+            "preformed pages must retain Source markers"
+        );
+        assert_eq!(
+            cap,
+            (s.bodies.capacity(), s.pools.capacity(), s.glows.capacity())
+        );
+        s.begin();
+        s.push(body(&c, m, Mode::Driven, false)).unwrap();
+        s.push(body(&c, m, Mode::Driven, false)).unwrap();
+        assert!(s.finish(1., false, 0, 0).is_err());
+    }
+    #[test]
+    fn source_two_wheel_and_combined_capacity_rules_do_not_relabel_bodies() {
+        let budget = sop_core::network::GraphBudget::new(Default::default());
+        let ids = sop_core::city_identity::CityIds::new(&budget, 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let c = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, 10., 20., 0.).unwrap();
+        let b = Body::from_car(
+            Key::City(lease.id()),
+            &c,
+            Mode::Driven,
+            12.,
+            12.,
+            Transform {
+                origin: c.origin,
+                axes: c.axes,
+            },
+            None,
+            false,
+        )
+        .unwrap();
+        assert!(b.two);
+        let mut s = State::new(true).unwrap();
+        s.begin();
+        s.push(b).unwrap();
+        s.finish(1., false, 0, 0).unwrap();
+        assert_eq!((s.pools.len(), s.glows.len()), (2, 2));
+        assert_eq!(&s.pools[0].shape[2..], &[16., 3.]);
+        assert_eq!(s.pools[1].shape[2], 2.);
+        s.begin();
+        s.push(b).unwrap();
+        s.finish(1., false, 5999, 7999).unwrap();
+        assert_eq!((s.pools.len(), s.glows.len()), (1, 1));
+        assert_eq!((s.status.clipped_pools, s.status.clipped_glows), (1, 1));
+        assert!(s.status.cpu_bytes <= 2 * 1024 * 1024);
+    }
+}

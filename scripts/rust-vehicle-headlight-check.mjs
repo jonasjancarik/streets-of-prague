@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import {readFileSync,statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {join,resolve} from 'node:path';
+import {nearestFrontDoor} from './rust-courier-smoke.mjs';
+const root=resolve(import.meta.dirname,'..');
+const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
+export function auditHeadlights(){
+ const paths=['src/lamps.ts','src/car.ts','public/cars.glb','public/hatch-street.glb','public/data/ujezd_now/tiles/2_1.json'];
+ const files=paths.map(p=>{const f=join(root,p);assert(statSync(f).size<=8*1024*1024);return readFileSync(f);});
+ const tile=JSON.parse(files[4]),edge=tile.drive.find(e=>e.id==='25674673>25674684>0');
+ assert(edge&&edge.name==='Zborovská'&&!edge.bridge&&!edge.tunnel&&!edge.level&&edge.oneway);
+ const glb=files[2];assert.equal(glb.subarray(0,4).toString(),'glTF');assert.equal(glb.readUInt32LE(8),glb.length);
+ const doc=JSON.parse(glb.subarray(20,20+glb.readUInt32LE(12)).toString().trim());
+ const mount=doc.nodes.find(n=>n.name==='hatch_street_trim')?.extras?.headlamp;
+ assert(mount?.length===3&&mount.every(Number.isFinite),'actual Source Hatch headlamp metadata');
+ return{scope:'Source automatic CoreCar head/tail pools and markers on actual original fitted Hatch; ordinary E, short Physical motion/braking/parked, night TPV/cockpit/top and common pause/recovery/manual-save/fresh lifecycle. No glints/air beams, headlight shadows, tram lamps, audio or performance qualification',edge,base_mount:mount,files:Object.fromEntries(paths.map((p,i)=>[p,{bytes:files[i].length,sha256:createHash('sha256').update(files[i]).digest('hex')}]))};
+}
+export function vehiclePicture(s,{occupied=true,street=false,braking=false}={}){
+ const l=s.street_lamps,v=l?.vehicles,r=l?.render,c=s.game.car;
+ assert(l?.dynamic_headlights===true&&v&&r,'actual CoreCar-light capability absent');
+ assert.equal(c.class,'hatch');assert.equal(s.player_vehicle.id,null,'original Hatch substituted by city actor');
+ assert.equal(s.game.driving,occupied);assert(!s.game.boarding.play);
+ const sample=l.vehicle_samples?.find(p=>p?.key==='Original');assert(sample&&!sample.two&&sample.fitted&&sample.mount,'actual original fitted model/support receipt');
+ assert.equal(sample.loose,!occupied);assert.equal(sample.broken,0,'pristine ordinary scenario unexpectedly damaged');
+ assert(sample.point.every(Number.isFinite)&&Number.isFinite(sample.ground));
+ assert(Math.hypot(sample.point[0]-c.x,sample.point[1]-c.y)<1e-6,'light sample is not same current Car');
+ assert(v.cpu_bytes>0&&v.cpu_bytes<=2*1024*1024&&v.clipped_pools===0&&v.clipped_glows===0);
+ assert.equal(v.pools,occupied?3:0);assert.equal(v.glows,occupied&&!street?4:0);
+ assert.equal(r.vehicle_pools,v.pools);assert.equal(r.vehicle_glows,v.glows);
+ assert(r.pools>=v.pools&&r.pools<=6000&&r.glows>=v.glows&&r.glows<=8000);
+ if(braking){assert(c.braking&&sample.braking,'actual braking input did not reach same body/light frame');}
+ if(!occupied){assert(speed(s)<.5&&v.parked>=1,'Source stationary loose light suppression absent');}
+ return{sample,frame:v.frame,vehicle_pools:v.pools,vehicle_glows:v.glows,combined_pools:r.pools,combined_glows:r.glows,upload_bytes:r.uploads};
+}
+export async function observeHeadlights({call,step,shot,mark,walk,ready,save,stop,launch},source){
+ let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play);
+ const selected=s.startup_stock?.selected;
+ assert(selected?.edge===source.edge.id,'short drive requires genuine audited Source stock edge');
+ assert(Math.abs(Math.atan2(Math.sin(s.game.car.h-selected.pose[2]),Math.cos(s.game.car.h-selected.pose[2])))<.02);
+ const stock={key:s.player_vehicle.key,position:[s.game.car.x,s.game.car.y],selected};
+ await walk(nearestFrontDoor(s),'ordinary-night-original-Hatch-door');
+ await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:.1});
+ s=await call({op:'interact'});assert.equal(s.game.boarding.play?.kind,'in','ordinary E must begin real timed entry');
+ for(let n=0;n<360&&(!s.game.driving||s.game.boarding.play);n++)s=await step({handbrake:true});
+ assert(s.game.driving&&!s.game.boarding.play,'ordinary timed original Hatch entry failed');
+ await step({handbrake:true},30);
+ s=await shot('vehicle-night-third','third');const third=vehiclePicture(s,{street:true});
+ await call({op:'view',view:'eye'});await call({op:'orbit',yaw:0,pitch:0});await step({handbrake:true},24);
+ s=await shot('vehicle-night-cockpit','eye');const eye=vehiclePicture(s,{street:true});
+ await call({op:'view',view:'overhead'});await step({handbrake:true},24);
+ s=await shot('vehicle-night-top','overhead');const top=vehiclePicture(s);
+ await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:.1});
+ const start=[s.game.car.x,s.game.car.y],heading=s.game.car.h;
+ for(let n=0;n<90;n++){s=await step({throttle:.25});assert(s.game.driving&&!s.game.boarding.play);const c=s.game.car,dx=c.x-start[0],dy=c.y-start[1];assert(Math.hypot(dx,dy)<12&&Math.abs(-Math.sin(heading)*dx+Math.cos(heading)*dy)<.8&&speed(s)<8,'bounded ordinary straight stock-lane drive');}
+ const distance=Math.hypot(s.game.car.x-start[0],s.game.car.y-start[1]);assert(distance>.15&&speed(s)>.3,'actual Physical drive did not move');
+ await step({handbrake:true});await call({op:'view',view:'overhead'});
+ s=await shot('vehicle-night-braking-top','overhead');const braking=vehiclePicture(s,{braking:true});
+ for(let n=0;n<240&&speed(s)>.03;n++)s=await step({handbrake:true});
+ assert(speed(s)<.05,'bounded actual brake did not stop');await step({handbrake:true},24);
+ await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:.1});
+ await call({op:'pause',value:true});const held=await call({op:'status'});await step({throttle:1},12);s=await call({op:'status'});
+ assert.deepEqual(s.game,held.game);assert.equal(s.progress.clock,held.progress.clock);
+ const generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await ready('vehicle-night-GPU-recreated');
+ assert(s.graphics.generation>generation&&s.progress.clock===held.progress.clock);await call({op:'pause',value:false});
+ s=await shot('vehicle-night-recreated-third','third');const recreated=vehiclePicture(s,{street:true});
+ const saved=await save('hand:2');assert(saved.game.driving,'real saved night car missing');await stop();s=await launch('hand:2');
+ assert(s.game.driving&&!s.game.boarding.play,'Source fresh restore must quick-seat');
+ assert(Math.abs(s.progress.clock-saved.clock)<2&&Math.hypot(s.game.car.x-saved.game.car.x,s.game.car.y-saved.game.car.y)<.02);
+ await call({op:'view',view:'eye'});await call({op:'orbit',yaw:0,pitch:0});await step({handbrake:true},24);
+ s=await shot('vehicle-night-fresh-cockpit','eye');const fresh=vehiclePicture(s,{street:true});
+ await call({op:'view',view:'third'});s=await call({op:'interact'});assert(s.game.driving&&s.game.boarding.play?.kind==='out','ordinary E exit must retain Source timing');
+ for(let n=0;n<360&&(s.game.driving||s.game.boarding.play);n++)s=await step({handbrake:true});
+ assert(!s.game.driving&&!s.game.boarding.play);await step({},30);await call({op:'view',view:'overhead'});await step({},24);
+ s=await shot('vehicle-night-parked-top','overhead');const parked=vehiclePicture(s,{occupied:false});mark('ordinary-night-headlight-lifecycle-complete',s);await stop();
+ return{stock,ordinary_drive_metres:distance,third,eye,top,braking,recreated,fresh,parked,source_edge:source.edge.id,scope:source.scope};
+}
+export function selfTest(){const source=auditHeadlights();assert(source.edge.pts.length>=2);const s={game:{driving:true,boarding:{play:null},car:{class:'hatch',x:1,y:2,vx:0,vy:0,braking:false}},player_vehicle:{id:null},street_lamps:{dynamic_headlights:true,vehicle_samples:[{key:'Original',point:[1,2],ground:4,two:false,fitted:true,mount:{},loose:false,broken:0}],vehicles:{frame:1,cpu_bytes:100,pools:3,glows:0,clipped_pools:0,clipped_glows:0},render:{vehicle_pools:3,vehicle_glows:0,pools:40,glows:100,uploads:144}}};vehiclePicture(s,{street:true});assert.throws(()=>vehiclePicture({...s,game:{...s.game,car:{...s.game.car,x:2}}},{street:true}));assert.throws(()=>vehiclePicture({...s,street_lamps:{...s.street_lamps,dynamic_headlights:false}},{street:true}));return source;}

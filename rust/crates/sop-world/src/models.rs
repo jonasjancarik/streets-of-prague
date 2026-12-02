@@ -29,6 +29,7 @@ pub mod street_lamps;
 pub mod standing_trees;
 pub mod stop_signs;
 pub mod traffic;
+pub mod headlights;
 pub mod traffic_drivers;
 pub use hatch::{HatchDraw, HatchFittings, HatchSurface, HatchVertex, PreparedHatch};
 mod parachute;

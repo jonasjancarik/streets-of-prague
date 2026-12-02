@@ -235,6 +235,298 @@ impl App {
         }
     }
     pub(super) fn street_lamp_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"charles_query_sha256":sop_world::street_lamps::rails::canonical_hash(),"charles_queries":self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).filter(|p|sop_world::street_lamps::rails::requested(&p.world)).map(|p|serde_json::json!({"tile":[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j],"source_digest":p.source_digest,"ready":p.lamp_rails.as_ref().is_ok_and(|r|r.as_ref().is_some_and(|q|q.owns(&p.world,p.source_digest))),"error":p.lamp_rails.as_ref().err(),"bytes":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.retained_bytes()),"rails":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.rails().len())})).collect::<Vec<_>>()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":sop_render::street_lamps::MAP_BYTES,"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":0,"generated_fill":false,"dynamic_headlights":false,"post_physics":false})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"charles_query_sha256":sop_world::street_lamps::rails::canonical_hash(),"charles_queries":self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).filter(|p|sop_world::street_lamps::rails::requested(&p.world)).map(|p|serde_json::json!({"tile":[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j],"source_digest":p.source_digest,"ready":p.lamp_rails.as_ref().is_ok_and(|r|r.as_ref().is_some_and(|q|q.owns(&p.world,p.source_digest))),"error":p.lamp_rails.as_ref().err(),"bytes":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.retained_bytes()),"rails":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.rails().len())})).collect::<Vec<_>>()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"vehicles":self.street_lamps.vehicles.status,"vehicle_samples":self.street_lamps.vehicles.samples(),"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":sop_render::street_lamps::MAP_BYTES,"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":0,"generated_fill":false,"dynamic_headlights":true,"post_physics":false})
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Actual car, source support and picture identity remain explicit"
+)]
+fn light_body(
+    env: &Env<'_>,
+    state: &mut crate::native_vehicle_lights::State,
+    key: crate::native_vehicle_lights::Key,
+    car: &sop_core::driving::Car,
+    support: &sop_core::support::Support,
+    mode: crate::native_vehicle_lights::Mode,
+    transform: sop_core::presentation::Transform,
+    mount: Option<sop_world::models::headlights::Mount>,
+    fitted: bool,
+) -> Result<()> {
+    use sop_core::play::Ground;
+    let Some(w) = env.world([car.x, car.y]) else {
+        state.pending();
+        return Ok(());
+    };
+    let Some(below) = w.lamp_terrain(car.x, car.y) else {
+        state.pending();
+        return Ok(());
+    };
+    // Tracked Source support and its actual selected layer must both be ready.
+    // SupportView's general ground fallback must not manufacture a bridge light.
+    let Some(level) = support.level else {
+        state.pending();
+        return Ok(());
+    };
+    if !support.height.is_some_and(f64::is_finite)
+        || !(if level == sop_core::support::ROOFTOP {
+            w.rooftop_owned(car.x, car.y)
+        } else {
+            w.raw_level_height(car.x, car.y, level)
+        })
+        .is_finite()
+    {
+        state.pending();
+        return Ok(());
+    }
+    let ground = support.view(w).height(car.x, car.y);
+    if !ground.is_finite() {
+        state.pending();
+        return Ok(());
+    }
+    state.push(crate::native_vehicle_lights::Body::from_car(
+        key, car, mode, ground, below, transform, mount, fitted,
+    )?)
+}
+impl App {
+    /// Late current-picture composition. View spring/static gather still runs
+    /// exactly once in refresh; this has no timer or gameplay/RNG mutation.
+    pub(super) fn update_vehicle_lights(&mut self) -> Result<()> {
+        use crate::native_vehicle_lights::{Key, Mode};
+        if !self.options.stream || !self.options.source_atmosphere {
+            return Ok(());
+        }
+        let street = self.render_detail();
+        let Some(source) = self.street_lamp_source.as_ref() else {
+            return Ok(());
+        };
+        let Some(view) = self
+            .street_lamps
+            .view
+            .filter(|_| self.street_lamps.input.is_some() && self.street_lamps.error.is_none())
+        else {
+            return Ok(());
+        };
+        let Some(gpu) = self
+            .gpu
+            .as_mut()
+            .filter(|g| g.renderer.street_lamps_ready())
+        else {
+            return Ok(());
+        };
+        let mvp = self
+            .mvp
+            .as_ref()
+            .context("headlight actual model owner absent")?;
+        let models = mvp
+            .traffic_bodies
+            .as_ref()
+            .context("headlight actual CoreCar source metadata absent")?;
+        let env = Env {
+            world: &mvp.world,
+            stream: self.streaming.as_ref(),
+            navigation: None,
+        };
+        let lights = &mut self.street_lamps.vehicles;
+        lights.begin();
+        let near = |car: &sop_core::driving::Car| {
+            (car.x - view.point[0]).abs() < view.radius + 2.
+                && (car.y - view.point[1]).abs() < view.radius + 2.
+        };
+        if self.player_vehicle.original_present() {
+            let (car, support) = self
+                .player_vehicle
+                .body(&self.game, crate::native_motion::Key::Foreground)
+                .context("original headlight body absent")?;
+            if near(car) || self.game.driving && self.player_vehicle.city_id().is_none() {
+                if let (Some(b), Some(formed)) =
+                    (self.foreground_bodies.as_ref(), mvp.formed_hatch.as_ref())
+                {
+                    if b.frame.actors[1].visible {
+                        if let Some(mount) = gpu.renderer.original_hatch_light_mount(formed)? {
+                            light_body(
+                                &env,
+                                lights,
+                                Key::Original,
+                                car,
+                                support,
+                                if self.game.driving && self.player_vehicle.city_id().is_none() {
+                                    Mode::Driven
+                                } else {
+                                    Mode::Loose
+                                },
+                                b.frame.actors[1].transform,
+                                Some(mount),
+                                true,
+                            )?;
+                        } else {
+                            lights.pending()
+                        }
+                    }
+                } else {
+                    lights.pending()
+                }
+            }
+        }
+        if let Some(id) = self.player_vehicle.city_id() {
+            if let Some(b) = self.foreground_bodies.as_ref() {
+                let c = &self.game.car;
+                if c.two_wheel().is_some() {
+                    if let Some(cycle) = b.cycle.filter(|_| gpu.renderer.city_cycles_ready()) {
+                        light_body(
+                            &env,
+                            lights,
+                            Key::City(id),
+                            c,
+                            &self.game.car_support,
+                            if self.game.driving {
+                                Mode::Driven
+                            } else {
+                                Mode::Loose
+                            },
+                            cycle.frame,
+                            None,
+                            false,
+                        )?;
+                    } else {
+                        lights.pending()
+                    }
+                } else if let Some(body) = b.city_four_wheel.filter(|b| b.id == id) {
+                    if let Some((fitted, overridden)) =
+                        gpu.renderer.city_light_picture(id, body.class)?
+                    {
+                        light_body(
+                            &env,
+                            lights,
+                            Key::City(id),
+                            c,
+                            &self.game.car_support,
+                            if self.game.driving {
+                                Mode::Driven
+                            } else {
+                                Mode::Loose
+                            },
+                            body.transform,
+                            overridden.or_else(|| models.headlamp_body(c.body_key())),
+                            fitted,
+                        )?;
+                    } else {
+                        lights.pending()
+                    }
+                } else {
+                    lights.pending()
+                }
+            } else {
+                lights.pending()
+            }
+        }
+        if let (Some(traffic), Some((motion, bridge))) = (&self.city_traffic, &self.city_motion) {
+            for p in bridge.merged_poses(traffic) {
+                if self.player_vehicle.city_id() == Some(p.id) {
+                    continue;
+                }
+                let vehicle = motion
+                    .vehicle(p.id)
+                    .or_else(|| traffic.vehicle(p.id))
+                    .context("headlight same city body absent")?;
+                let c = &vehicle.car;
+                if !near(c) {
+                    continue;
+                }
+                if [c.x, c.y, c.h] != [p.x, p.y, p.h] {
+                    lights.pending();
+                    continue;
+                }
+                let picture = if p.class == sop_core::vehicle::FourWheelClass::Police {
+                    gpu.renderer
+                        .police_light_picture(p.id)?
+                        .then_some((false, None))
+                } else if gpu.renderer.near_city_cars_ready() {
+                    gpu.renderer.city_light_picture(p.id, p.class)?
+                } else {
+                    gpu.renderer.city_cars_ready().then_some((false, None))
+                };
+                if let Some((fitted, overridden)) = picture {
+                    light_body(
+                        &env,
+                        lights,
+                        Key::City(p.id),
+                        c,
+                        &vehicle.support,
+                        if p.loose { Mode::Loose } else { Mode::Driven },
+                        p.transform,
+                        overridden.or_else(|| models.headlamp_body(c.body_key())),
+                        fitted,
+                    )?;
+                } else {
+                    lights.pending()
+                }
+            }
+            for p in bridge.merged_cycle_poses(traffic) {
+                if self.player_vehicle.city_id() == Some(p.id) {
+                    continue;
+                }
+                let vehicle = motion
+                    .vehicle(p.id)
+                    .or_else(|| traffic.vehicle(p.id))
+                    .context("headlight same cycle body absent")?;
+                let c = &vehicle.car;
+                if !near(c) {
+                    continue;
+                }
+                if !gpu.renderer.city_cycles_ready() || [c.x, c.y, c.h] != [p.x, p.y, p.h] {
+                    lights.pending();
+                    continue;
+                }
+                light_body(
+                    &env,
+                    lights,
+                    Key::City(p.id),
+                    c,
+                    &vehicle.support,
+                    if p.loose { Mode::Loose } else { Mode::Driven },
+                    p.transform,
+                    None,
+                    false,
+                )?;
+            }
+        }
+        if let Some(police) = self.police.owner.as_ref() {
+            for chase in police.cars() {
+                let v = &chase.vehicle;
+                let c = &v.car;
+                if !near(c) {
+                    continue;
+                }
+                if !gpu.renderer.police_light_picture(v.id())? {
+                    lights.pending();
+                    continue;
+                }
+                light_body(
+                    &env,
+                    lights,
+                    Key::City(v.id()),
+                    c,
+                    &v.support,
+                    Mode::Driven,
+                    chase.transform,
+                    models.headlamp_body(c.body_key()),
+                    false,
+                )?;
+            }
+        }
+        let on = self
+            .lighting_state
+            .context("actual headlight sky frame unavailable")?
+            .dark;
+        lights.finish(
+            on,
+            street,
+            self.street_lamps.pools.len(),
+            self.street_lamps.glows.len(),
+        )?;
+        gpu.renderer
+            .append_vehicle_lights(&source.models, &lights.pools, &lights.glows)
     }
 }

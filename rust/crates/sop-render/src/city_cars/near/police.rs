@@ -493,6 +493,13 @@ impl Renderer {
             r.frame.inputs.clear();
         }
     }
+    pub fn police_light_picture(&self, id: CityActorId) -> Result<bool> {
+        let Some(p) = &self.police_cars else {
+            return Ok(false);
+        };
+        p.check(self)?;
+        Ok(p.frame.inputs.iter().any(|i| i.id == id))
+    }
     pub fn police_car_status(&self) -> Option<Status> {
         self.police_cars.as_ref().map(|r| r.frame.status)
     }

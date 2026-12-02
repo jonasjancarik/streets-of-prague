@@ -235,3 +235,78 @@ no base/trunk block and open level-zero cell. Height ranges approximately
 including its99,960B query bank. This is support/solid preparation evidence,
 not a camera/visibility or ordinary gameplay PASS; Root reviews the live views.
 Node syntax and both launch groups/self-tests pass; no game/GPU was run in lane.
+## Dynamic CoreCar lights (new bounded shadow-zero consumer)
+
+The next source slice composes genuine current CoreCar head/tail pools and
+horizontal markers into the existing mapped-lamp maps. It adds no headlight
+switch: `lamps.ts` uses actual sky darkness, the real Car mode/speed, braking and
+broken-lamp bits. A stationary loose body below0.5m/s emits no lights. A seated
+player/traffic/police body stays lit at rest. Source front beams are24×5m for
+four wheels or16×3m for two, with the original single-broken-side22×3.2m case;
+actual braking multiplies tail intensity by2.4. Two-wheel Source lights ignore
+four-wheel broken bits. Colours are the original linear HEAD/TAIL values.
+
+Mounts are decoded from real `cars.glb` `_street_trim` extras, including separate
+police body names. The explicit Source Coupe base mount is retained even though
+that GLB has no Coupe trim. Current fitted Hatch/Sedan/Coupe optics override the
+base mount only through their actual installed model/current cohort receipts.
+Source street-view suppression prevents duplicate fitted head/tail markers;
+normal overhead keeps the actual Source markers. Preformed/far and two-wheel
+inputs keep their own Source rules. Bus/minibus fitted metadata must be admitted
+by that model owner; no generic body alias is introduced here.
+
+The Native adapter samples actual original/controlled/Traffic/Motion/Police cars,
+real tracked support and actual current accepted body transforms. Missing actual
+World/layer/model/cohort stays counted pending; SupportView's general ground
+fallback cannot authorize a missing bridge light. It owns no actor, CityId lease,
+solver, new clock or gameplay RNG. Source's planar optics use Car x/y/h and
+selected real ground; rigid tilt does not create an invented three-dimensional
+spotlight. The original Hatch's material packet now also receives its actual
+broken bits, matching the already-qualified controlled/NPC input rule.
+
+The existing camera-dt static gather stays in refresh. `update_vehicle_lights`
+runs only after the current city/body preparations in capture and ordinary draw,
+then appends into the same actual Renderer/source frame. The new child retains
+fixed2048 body/identity slots and Source6000 pool/8000 glow buffers below2MiB,
+charged within the existing Native8MiB lighting kit. The shared GPU buffers keep
+their48B/32B strides and existing6000/8000 COMBINED caps; static lights consume
+credit first. There are no new textures, bindings, pipelines, GPU buffers,
+shipping files or flags. The shared16MiB low/high maps remain charged once.
+Only active dynamic subranges upload each frame; model/static markers remain
+gather-driven. Cold source preparation, duplicate-owner rejection, exact current
+Renderer/source identity and same-frame append checks protect recovery. No
+per-frame allocation, file access or resource rebuild is added.
+
+Source shadow-level-zero remains the scoped tier. Headlight shadows, glints,
+air beams, tram lamps, generated fill, cables/banners and close shadow maps are
+still required follow-ons. No full night-light, audio or performance claim is
+made by CPU/Naga checks. The embedded/existing model closure means the current
+portable packager needs no new asset whitelist entry.
+
+```powershell
+node scripts/rust-street-lamp-smoke.mjs --binary=ABS_NEW_FROZEN_EXE --headlights
+```
+
+This opt-in retains the genuine manual Foot save/clock-only22:00 setup and real
+mapped-night pictures. It then uses Source front-door geometry, ordinary timed E,
+a short straight Physical drive/braking on the actual stock Zborovská edge
+25674673>25674684>0, fitted TPV/cockpit and normal100m overhead. It reuses one
+pause/GPU/manual-save/fresh lifecycle, then ordinary timed exit proves Source
+stationary-loose suppression. It refuses an old binary without the actual
+CoreCar-light capability. Evidence retains source/observer hashes, actual
+same-Car samples, combined counters and upload bytes; these are draw/input
+proof, not per-ID raster or pixel-identity proof. Root reviews actual road/beam
+readability at Eye/TPV/top. The existing base and Charles observer modes also
+accept the additive new capability while preserving their own assertions.
+
+Focused lane evidence: Final Native host feature check passes with the narrow
+support readiness guard; three actual-mount/broken/brake/parked/day/fitted/two-wheel/
+combined-capacity tests pass. The existing real Home carrier also passes with the new
+combined Native state at5,488,448B (below8MiB). Pool/model WGSL validates through
+Naga. Node syntax
+and the two old launch groups plus opt-in observer self-check pass. The final
+actual installed-model/Charles support audit also passes (nine actual class
+mounts,33 supported clear footway points). Final merged strict/default/release/
+Wasm and all real views remain Root-owned. Initial compile failures (private colour helper and old window
+borrow) remain preserved in lane evidence. No game/GPU/performance run occurred
+in this lane.

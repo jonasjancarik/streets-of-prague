@@ -1003,6 +1003,50 @@ impl Renderer {
             .as_ref()
             .is_some_and(|c| c.check(self).is_ok())
     }
+    /// Actual current accepted cohort/LOD, including formed-family identity.
+    /// A retained old wheel history is NOT sufficient to authorize a light.
+    pub fn city_light_picture(
+        &self,
+        id: CityActorId,
+        class: FourWheelClass,
+    ) -> Result<Option<(bool, Option<sop_world::models::headlights::Mount>)>> {
+        let Some(n) = &self.near_city_cars else {
+            return Ok(None);
+        };
+        n.check(self)?;
+        if n.frame.ids.binary_search(&id.encoded()).is_err() {
+            return Ok(None);
+        }
+        let h = n
+            .frame
+            .history
+            .iter()
+            .find(|h| h.id == id)
+            .context("current light body history absent")?;
+        ensure!(h.class == class, "vehicle light class/identity changed");
+        if h.near && class == FourWheelClass::Sedan && n.frame.formed_active {
+            let f = self
+                .formed_sedan
+                .as_ref()
+                .context("current formed light body missing")?;
+            f.check(self)?;
+            return Ok(Some((true, Some(f.headlamp()?))));
+        }
+        if h.near && class == FourWheelClass::Coupe && n.frame.formed_coupe_active {
+            let f = self
+                .formed_coupe
+                .as_ref()
+                .context("current formed Coupe light body missing")?;
+            f.check(self)?;
+            return Ok(Some((
+                true,
+                Some(sop_world::models::headlights::Mount::fitted(
+                    f.source.provenance.headlamp,
+                )?),
+            )));
+        }
+        Ok(Some((false, None)))
+    }
     pub fn near_city_car_status(&self) -> Option<Status> {
         self.near_city_cars.as_ref().map(|c| c.frame.status)
     }

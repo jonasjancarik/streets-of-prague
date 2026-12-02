@@ -1,6 +1,9 @@
 #[allow(dead_code)]
 #[path = "../src/native_street_lamps.rs"]
 mod native_street_lamps;
+#[allow(dead_code)]
+#[path = "../src/native_vehicle_lights.rs"]
+mod native_vehicle_lights;
 use native_street_lamps::*;
 use sop_world::{AssetSource, MapIndex, streaming::TileId, tile_job::TileBytes};
 use std::{path::PathBuf, sync::Arc};

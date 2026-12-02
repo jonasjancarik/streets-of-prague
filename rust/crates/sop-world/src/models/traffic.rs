@@ -11,14 +11,28 @@ struct Metadata {
 }
 #[derive(serde::Deserialize)]
 struct MetaNode {
+    name: Option<String>,
     extras: Option<MetaExtras>,
 }
 #[derive(serde::Deserialize)]
 struct MetaExtras {
     #[serde(rename = "cabinLayout")]
     cabin_layout: Option<Vec<f64>>,
+    headlamp: Option<[f64; 3]>,
 }
 
+const HEADLIGHT_KEYS: [&str; 10] = [
+    "hatch",
+    "sedan",
+    "suv",
+    "van",
+    "coupe",
+    "estate",
+    "taxi",
+    "pickup",
+    "police",
+    "police_city",
+];
 pub const CLASSES: [FourWheelClass; 8] = [
     FourWheelClass::Hatch,
     FourWheelClass::Sedan,
@@ -50,8 +64,16 @@ impl Body {
 }
 pub struct PreparedTrafficBodies {
     bodies: Vec<Body>,
+    headlights: [Option<super::headlights::Mount>; 10],
 }
 impl PreparedTrafficBodies {
+    pub fn headlamp(&self, class: FourWheelClass) -> Option<super::headlights::Mount> {
+        self.headlamp_body(class.body_key())
+    }
+    pub fn headlamp_body(&self, key: &str) -> Option<super::headlights::Mount> {
+        let at = HEADLIGHT_KEYS.iter().position(|k| *k == key)?;
+        self.headlights[at]
+    }
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
     }
@@ -262,7 +284,33 @@ impl PreparedTrafficBodies {
             }
             bodies.push(body);
         }
-        let prepared = Self { bodies };
+        let mut headlights = [None; 10];
+        // TYPES.coupe is the one ordinary explicit Spec mount not overwritten
+        // by loadCars (there is no coupe_street_trim in cars.glb).
+        headlights[4] = Some(super::headlights::Mount {
+            forward: 1.937,
+            across: 0.557,
+            height: 0.583,
+            glow: 0.30,
+            street_reach: None,
+        });
+        for (i, key) in HEADLIGHT_KEYS.iter().enumerate() {
+            let name = format!("{key}_street_trim");
+            let mut matching = metadata
+                .nodes
+                .iter()
+                .filter(|n| n.name.as_deref() == Some(&name));
+            if let Some(node) = matching.next() {
+                ensure!(
+                    matching.next().is_none(),
+                    "duplicate actual headlamp fitting node"
+                );
+                if let Some(p) = node.extras.as_ref().and_then(|e| e.headlamp) {
+                    headlights[i] = Some(super::headlights::Mount::fitted(p)?);
+                }
+            }
+        }
+        let prepared = Self { bodies, headlights };
         ensure!(
             prepared.retained_bytes() <= crate::MAX_ASSET_BYTES,
             "retained traffic body budget"

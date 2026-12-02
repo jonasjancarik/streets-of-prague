@@ -170,6 +170,7 @@ pub struct Status {
     pub suppressed_rows: usize,
 }
 pub struct State {
+    pub vehicles: crate::native_vehicle_lights::State,
     owners: Vec<Weak<sop_world::bounded::World>>,
     owner_revision: u64,
     origin: ViewOrigin,
@@ -261,6 +262,7 @@ impl State {
             return Self::new();
         }
         Ok(Self {
+            vehicles: crate::native_vehicle_lights::State::default(),
             owners: Vec::new(),
             owner_revision: 0,
             origin: ViewOrigin::default(),
@@ -292,6 +294,7 @@ impl State {
             })?;
         }
         let mut s = Self {
+            vehicles: crate::native_vehicle_lights::State::new(true)?,
             owners: reserve(64)?,
             owner_revision: 0,
             origin: ViewOrigin::default(),
@@ -317,6 +320,8 @@ impl State {
                 + size_of::<sop_world::bounded::World>()
                 + 16)
             + size_of::<Self>()
+            + s.vehicles.status.cpu_bytes
+            - size_of::<crate::native_vehicle_lights::State>()
             + s.near.capacity() * size_of::<Row>()
             + s.positions.capacity() * size_of::<Position>()
             + s.rail_heights.capacity() * size_of::<(u32, Option<Option<f64>>)>()

@@ -9,6 +9,9 @@ pub(super) struct Installed {
     near: Arc<()>,
 }
 impl Installed {
+    pub(crate) fn headlamp(&self) -> anyhow::Result<sop_world::models::headlights::Mount> {
+        sop_world::models::headlights::Mount::fitted(self.source.provenance.headlamp)
+    }
     pub fn check(&self, r: &Renderer) -> Result<()> {
         self.ready.check(r, &self.source)?;
         let near = r

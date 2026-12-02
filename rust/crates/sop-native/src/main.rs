@@ -55,6 +55,7 @@ mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
 mod native_street_lamps;
+mod native_vehicle_lights;
 mod native_street_lamps_main;
 mod native_static_tram;
 mod native_water_jobs;
@@ -4536,6 +4537,7 @@ impl App {
             self.lighting_state
                 .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
         )?;
+        self.update_vehicle_lights()?;
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -8238,7 +8240,7 @@ impl ApplicationHandler<Event> for App {
                     self.sync_audio_state();
                 }
                 sample.audio_ms = elapsed(audio_clock);
-                let Some(window) = &self.window else {
+                let Some(window) = self.window.clone() else {
                     return;
                 };
                 let size = window.inner_size();
@@ -8298,6 +8300,7 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
                 }
+                if let Err(error)=self.update_vehicle_lights(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 let source_packet = if self.options.source_lighting {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
