@@ -8,6 +8,16 @@ const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
 const encoded=id=>id.generation*4294967296+id.slot+3;
 export function bus(s){const b=s.buses;assert(b?.requested&&b.ready&&b.runtime,'actual complete bus service unavailable');assert.equal(b.profile,'native_known_actual_complete_bus_feed');assert(!b.error&&!b.gpu_error,JSON.stringify(b));assert.equal(b.runtime.epoch,s.pause_menu.scene_epoch);assert(b.runtime.captions.capacity===64&&b.runtime.captions.reserved.length<=64);assert(Array.isArray(b.runtime.actors)&&b.runtime.actors.length<=1024);assert(b.runtime.actors.every(a=>a.reference&&[a.x,a.y,a.h,a.speed,a.along,a.dwell].every(Number.isFinite)));assert.equal(new Set(b.runtime.actors.map(a=>encoded(a.id))).size,b.runtime.actors.length);return b;}
 export function passenger(s,id){const b=bus(s),r=b.runtime;assert(b.active&&same(r.vehicle,id));const a=r.actors.find(a=>same(a.id,id));assert(a?.hired,'the SAME actual Traffic agent must retain the passenger');assert(!s.game.driving&&!s.game.boarding.play);assert(Math.hypot(s.game.walker.x-a.x,s.game.walker.y-a.y)<1e-6,'seat must follow the actual Traffic-owned body');return a;}
+// Source BusRide.leave resets vx/vy but retains private Walker.speed. Main then
+// runs ordinary foot updates; a six-frame readback can follow the landing event.
+export function currentLanding(s,landing,frames=6){
+  assert(Number.isInteger(frames)&&frames>0&&frames<=6);
+  const w=s.game.walker;assert(landing.point.length===2&&landing.point.every(Number.isFinite));
+  assert([w.x,w.y,w.vx,w.vy,w.speed].every(Number.isFinite));
+  assert(Math.hypot(w.vx,w.vy)<=7.5+1e-8,'ordinary Source maximum foot speed after alighting');
+  assert(Math.hypot(w.x-landing.point[0],w.y-landing.point[1])<=7.5*frames/60+1e-8,'current foot left bounded post-alighting fixed steps');
+  assert(s.ground_ready&&!s.blocked&&!s.game.driving&&w.flight===null&&w.down<=0&&Math.abs(w.z)<.05,'current alighted foot lost real supported control');
+}
 export async function observeBus({call,step,mark,shot,recordWalkRoute,pauseResume=async s=>s}){
   let s=await call({op:'status'});bus(s);assert(!s.game.driving&&!s.buses.active);
   // The actual source path puts this stop on the westbound176 lane. Walking
@@ -32,8 +42,15 @@ export async function observeBus({call,step,mark,shot,recordWalkRoute,pauseResum
   s=await pauseResume(s);const heldClock=s.progress.clock,heldMoney=s.progress.money;
   let ticks=0;const world=s.buses.time.world_steps,real=s.buses.time.real_frames;
   while(s.buses.active){assert(ticks<10800,'actual selected bus stop was not reached');passenger(s,id);assert.equal(s.progress.money,heldMoney);assert.equal(s.buses.runtime.destination,destination);s=await step({run:true},6);ticks+=6;}
-  const b=bus(s);assert(b.time.world_steps-world>b.time.real_frames-real,'ordinary Shift must advance all fixed world steps');assert(s.progress.clock>heldClock);assert.equal(s.progress.money,money-46);assert.equal(b.runtime.boardings,1);assert.equal(b.runtime.alightings,1);const l=b.runtime.last_landing;assert(l&&same(l.id,id)&&l.route===SOURCE_STOP.route&&l.halt===destination);assert.deepEqual(l.point,[s.game.walker.x,s.game.walker.y]);assert(Math.hypot(l.exit[0]-l.point[0],l.exit[1]-l.point[1])<=60+1e-8);assert(s.ground_ready&&!s.blocked&&!s.game.driving);assert(!b.runtime.actors.find(a=>same(a.id,id))?.hired);mark('actual-bus176-supported-arrival',s);await shot('bus176-arrival-eye','eye');await shot('bus176-arrival-top','overhead');
+  const b=bus(s);assert(b.time.world_steps-world>b.time.real_frames-real,'ordinary Shift must advance all fixed world steps');assert(s.progress.clock>heldClock);assert.equal(s.progress.money,money-46);assert.equal(b.runtime.boardings,1);assert.equal(b.runtime.alightings,1);const l=b.runtime.last_landing;assert(l&&same(l.id,id)&&l.route===SOURCE_STOP.route&&l.halt===destination);currentLanding(s,l);assert(Math.hypot(l.exit[0]-l.point[0],l.exit[1]-l.point[1])<=60+1e-8);assert(s.ground_ready&&!s.blocked&&!s.game.driving);assert(!b.runtime.actors.find(a=>same(a.id,id))?.hired);mark('actual-bus176-supported-arrival',s);await shot('bus176-arrival-eye','eye');await shot('bus176-arrival-top','overhead');
   return {completed:true,id,route:SOURCE_STOP.route,reference:'176',destination,waiting_real_ticks:wait,ride_real_ticks:ticks,expected_money:money-46,arrival:l.point,due,audio_output_qualified:false,all_map_services_qualified:false};
 }
 export function selfTest(){const id={slot:4,generation:2};const s={pause_menu:{scene_epoch:3},game:{driving:false,boarding:{play:null},walker:{x:1,y:2}},buses:{requested:true,ready:true,active:true,profile:'native_known_actual_complete_bus_feed',error:null,gpu_error:null,runtime:{epoch:3,vehicle:id,captions:{capacity:64,reserved:[]},actors:[{id,route:152,reference:'176',x:1,y:2,h:0,speed:0,along:1733,dwell:8,hired:true}]}}};assert.equal(passenger(s,id).reference,'176');assert.throws(()=>passenger(s,{slot:5,generation:2}));const wrong=structuredClone(s);wrong.buses.runtime.epoch++;assert.throws(()=>bus(wrong));const unseated=structuredClone(s);unseated.game.walker.x++;assert.throws(()=>passenger(unseated,id));}
 if(process.argv[1]?.endsWith('rust-bus-passenger-check.mjs')&&process.argv.includes('--self-test')){selfTest();console.log('Bus actual-owner/ordinary observer contracts passed (no game/device).');}
+
+export function landingSelfTest(){
+ const l={point:[1,2]},s={ground_ready:true,blocked:false,game:{driving:false,walker:{x:1.07,y:2,vx:2,vy:0,speed:2,flight:null,down:0,z:0}}};
+ currentLanding(s,l);const far=structuredClone(s);far.game.walker.x=1.751;assert.throws(()=>currentLanding(far,l));
+ const unsupported=structuredClone(s);unsupported.ground_ready=false;assert.throws(()=>currentLanding(unsupported,l));
+ const fast=structuredClone(s);fast.game.walker.vx=7.6;assert.throws(()=>currentLanding(fast,l));
+}
