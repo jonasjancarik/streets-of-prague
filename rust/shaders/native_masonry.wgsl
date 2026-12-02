@@ -30,6 +30,6 @@ fn masonry_blocks(p:vec2<f32>,size:vec2<f32>)->vec2<f32>{let qy=p.y/size.y;let q
  let hemi=mix(light.ground.rgb,light.sky.rgb,nw.y*.5+.5);let cloud=textureSampleLevel(clouds,cloud_sampler,input.world.xz/2400.+light.cloud.xy,0.).r;
  let direction=normalize((transforms.view*vec4(transforms.sun_position.xyz-transforms.sun_target.xyz,0.)).xyz);
  let direct=vec3(clamp(dot(nv,direction),0.,1.))*(light.radiance.rgb*vec3(1.-light.cloud.z*smoothstep(.56,.66,cloud)))*(wall*vec3(.3183098861837907));
- let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);let rgba=max(vec4(direct+indirect,1.),vec4(0.));
+ let indirect=(hemi*(wall*vec3(.3183098861837907)))*(input.sky*.7+.3);let rgba=max(vec4(direct+indirect+wall*source_lamp_light(input.world,nw,true),1.),vec4(0.));
  if(atmosphere.fog_control.z<.5){return rgba;}return vec4(mix(rgba.rgb,atmosphere.fog_color.rgb,smoothstep(atmosphere.fog_control.x,atmosphere.fog_control.y,-input.view_position.z)),1.);
 }

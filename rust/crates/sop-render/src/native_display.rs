@@ -1,5 +1,6 @@
 //! Complete source display9 branch, within the explicit Native atmosphere profile.
-//! Opaque Lambert + emissive interiors/reflection. No scene/local-lamp claim.
+//! Opaque Lambert + emissive interiors/reflection and shared mapped shadow0 lamps.
+//! Scene reflections and full Source shadow tiers remain separate.
 use crate::{
     CameraUniform,
     display_textures::CanonicalDisplayTextures,
@@ -56,8 +57,8 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     ensure!(
         l.max_texture_dimension_2d >= 1024
             && l.max_bindings_per_bind_group >= 8
-            && l.max_samplers_per_shader_stage >= 5
-            && l.max_sampled_textures_per_shader_stage >= 7,
+            && l.max_samplers_per_shader_stage >= 6
+            && l.max_sampled_textures_per_shader_stage >= 9,
         "source display aggregate limits"
     );
     Ok(())

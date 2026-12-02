@@ -268,7 +268,11 @@ pub fn atmosphere_shader(f: Family) -> Result<String> {
         1
     };
     ensure!(count == expected, "source fragment fog membership changed");
-    Ok(format!("{ATMOSPHERE_BINDINGS}\n{s}"))
+    let lamp=crate::street_lamps::WGSL;
+    s=s.replace("return base_lambert(color,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),source_cloud(world),1.);","return base_lambert(color,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),source_cloud(world),1.)+color*source_lamp_light(world,n,false);");
+    s=s.replace("+color*max(in.lit,0.)*1.6;","+color*max(in.lit,0.)*1.6+color*source_lamp_light(in.world,n,false);");
+    s=s.replace("source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),diffuse,ss,ms);","source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),diffuse,ss,ms)+diffuse*source_lamp_light(world,n,false);");
+    Ok(format!("{ATMOSPHERE_BINDINGS}\n{lamp}\n{s}"))
 }
 #[cfg(test)]
 mod tests {

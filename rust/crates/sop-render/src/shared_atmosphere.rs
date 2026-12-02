@@ -10,8 +10,8 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
-pub const ATMOSPHERE_BUFFER_BYTES: u64 = 304;
-pub const ATMOSPHERE_TEXTURE_BYTES: u64 = 17_839_936;
+pub const ATMOSPHERE_BUFFER_BYTES: u64 = 304 + crate::street_lamps::UNIFORM_BYTES;
+pub const ATMOSPHERE_TEXTURE_BYTES: u64 = 17_839_936 + crate::street_lamps::MAP_BYTES;
 /// Actual host camera matrices/physical viewport. Current source draw admission
 /// requires a centered Core perspective camera, not the pure off-axis ray oracle.
 #[derive(Clone, Copy, Debug)]
@@ -220,15 +220,16 @@ pub struct AtmosphereBytes {
     pub uniform: u64,
     pub bank: u64,
     pub noise: u64,
+    pub lamps:u64,
 }
 impl AtmosphereBytes {
     pub const SOURCE: Self = Self {
-        uniform: 304,
+        uniform: 304 + crate::street_lamps::UNIFORM_BYTES,
         bank: 17_774_400,
-        noise: 65_536,
+        noise: 65_536,lamps:crate::street_lamps::MAP_BYTES,
     };
     pub const fn textures(self) -> u64 {
-        self.bank + self.noise
+        self.bank + self.noise+self.lamps
     }
     pub const fn total(self) -> u64 {
         self.uniform + self.textures()
@@ -238,12 +239,12 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<AtmosphereBytes> {
     crate::shared_lighting::validate_limits(l)?;
     ensure!(
         l.max_texture_dimension_2d >= BANK_WIDTH
-            && l.max_bindings_per_bind_group >= 8
-            && l.max_uniform_buffers_per_shader_stage >= 5
-            && l.max_sampled_textures_per_shader_stage >= 6
-            && l.max_samplers_per_shader_stage >= 3
-            && l.max_buffers_and_acceleration_structures_per_shader_stage >= 5
-            && l.max_non_sampler_bindings >= 6
+            && l.max_bindings_per_bind_group >= 12
+            && l.max_uniform_buffers_per_shader_stage >= 6
+            && l.max_sampled_textures_per_shader_stage >= 11
+            && l.max_samplers_per_shader_stage >= 8
+            && l.max_buffers_and_acceleration_structures_per_shader_stage >= 6
+            && l.max_non_sampler_bindings >= 10
             && l.max_uniform_buffer_binding_size >= 304
             && l.max_buffer_size >= 304,
         "source atmosphere family aggregate limits unsupported (bank needs2760)"
@@ -265,10 +266,12 @@ pub fn validate_formats(
     }
     Ok(())
 }
-pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 8] {
+pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 12] {
     let old = crate::shared_lighting::layout_entries();
     std::array::from_fn(|i| {
-        if i < 5 {
+        if i >= 8 {
+            wgpu::BindGroupLayoutEntry { binding:i as u32,visibility:wgpu::ShaderStages::FRAGMENT,count:None,ty:match i {8=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(32)},11=>wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),_=>wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}} }
+        } else if i < 5 {
             old[i]
         } else {
             wgpu::BindGroupLayoutEntry {
@@ -300,6 +303,7 @@ pub struct ReadyAtmosphere {
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) bind: wgpu::BindGroup,
     _textures: [wgpu::Texture; 2],
+    pub(crate) lamps:crate::street_lamps::Maps,
 }
 impl ReadyAtmosphere {
     pub const fn bytes(&self) -> AtmosphereBytes {
@@ -404,6 +408,8 @@ impl Renderer {
             NOISE_R8,
             256,
         );
+        let lamps=crate::street_lamps::Maps::new(self)?;
+        let lamp_views=lamps.textures.each_ref().map(|t|t.create_view(&Default::default()));
         let views = [
             light_textures[0].create_view(&Default::default()),
             light_textures[1].create_view(&Default::default()),
@@ -411,7 +417,7 @@ impl Renderer {
             noise.create_view(&Default::default()),
         ];
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("source complete atmosphere group3"),
+            label: Some("source complete atmosphere group3 with Source lamps"),
             layout: &layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -442,10 +448,11 @@ impl Renderer {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(&views[2]),
                 },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: wgpu::BindingResource::TextureView(&views[3]),
-                },
+                wgpu::BindGroupEntry {binding:7,resource:wgpu::BindingResource::TextureView(&views[3])},
+                wgpu::BindGroupEntry {binding:8,resource:lamps.uniform.as_entire_binding()},
+                wgpu::BindGroupEntry {binding:9,resource:wgpu::BindingResource::TextureView(&lamp_views[0])},
+                wgpu::BindGroupEntry {binding:10,resource:wgpu::BindingResource::TextureView(&lamp_views[1])},
+                wgpu::BindGroupEntry {binding:11,resource:wgpu::BindingResource::Sampler(&lamps.sampler)},
             ],
         });
         let validation = validation.pop();
@@ -463,7 +470,7 @@ impl Renderer {
             uniform,
             layout,
             bind,
-            _textures: [bank, noise],
+            _textures: [bank, noise],lamps,
         })
     }
     pub fn install_atmosphere(&mut self, ready: ReadyAtmosphere) -> Result<()> {
@@ -476,6 +483,7 @@ impl Renderer {
         self.native_stone = None;
         self.native_display = None;
         self.native_windows = None;
+        self.street_lamps=None;
         self.shared_atmosphere = Some(ready);
         self.source_generation = generation;
         Ok(())

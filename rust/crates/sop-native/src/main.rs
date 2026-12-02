@@ -52,6 +52,8 @@ mod native_pavement_main;
 mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
+mod native_street_lamps;
+mod native_street_lamps_main;
 mod native_static_tram;
 mod native_water_jobs;
 mod native_water_banks;
@@ -343,6 +345,7 @@ enum Event {
         Option<Result<Arc<native_bin_assets::Prepared>, String>>,
         Option<Result<Arc<sop_world::models::signal_heads::PreparedSignalHeads>, String>>,
         Option<Result<Arc<native_metro::Prepared>, String>>,
+        Option<Result<Arc<native_street_lamps::Loaded>,String>>,
     ),
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature Work is uninhabited; no cook event can be constructed"))]
     PhysicsCook(Box<native_physics_main::Finished>),
@@ -650,6 +653,9 @@ struct App {
     bin_source: Option<Arc<native_bin_assets::Prepared>>,
     bin_source_error: Option<String>,
     bin_view_error: Option<String>,
+    street_lamps:native_street_lamps::State,
+    street_lamp_source:Option<Arc<native_street_lamps::Loaded>>,
+    street_lamp_error:Option<String>,
     signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
     metro: Option<native_metro::State>,
     metro_error: Option<String>,
@@ -3798,6 +3804,7 @@ impl App {
         let metro_source = self.metro.as_ref().and_then(|m| m.source().cloned());
         let traffic_driver_source = self.traffic_driver_source.clone();
         let stop_sign_source = self.stop_sign_source.clone();
+        let lamp_source=self.street_lamp_source.clone();
         let prepare_stone = self.options.facade_cache.is_some() && source_atmosphere;
         let cached_sky = self.sky_source.clone();
         let cached_displays = self.display_source.clone();
@@ -3976,6 +3983,7 @@ impl App {
                             )
                             .await?;
                         renderer.install_atmosphere(ready)?;
+                        if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),4).await?;}
                         if prepare_stone {
                             let stone = async {
                                 let encoded = assets::Assets::new(&material_assets)?
@@ -4477,6 +4485,7 @@ impl App {
         let life_size=self.render_life_size();
         self.update_bins()?;
         self.update_signal_heads()?;
+        self.street_lamps.error=self.update_street_lamps(0.).err().map(|e|format!("{e:#}"));
         self.update_metro_markers()?;
         self.update_standing_trees(self.standing_tree_cut()?)?;
         let dimensions = self
@@ -4557,6 +4566,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
+            let packet=self.street_lamp_packet(packet)?;
             let packet=self.land_use_packet(packet)?;
             let packet=self.mapped_fence_packet(packet)?;
             let packet=self.static_tram_packet(packet)?;let packet=self.water_packet(packet)?;
@@ -4687,6 +4697,7 @@ impl App {
             "poses":self.city_traffic.as_ref().map(|t|t.poses()),"cycle_poses":self.city_traffic.as_ref().map(|t|t.cycle_poses()),"render":r.city_car_status(),
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["traffic_signals"] = self.traffic_signals.status();
+        record["street_lamps"]=self.street_lamp_status();
         record["signal_heads"] = self.signal_heads_status();
         record["metro_markers"] = self.metro_status();
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
@@ -6303,6 +6314,7 @@ impl App {
             self.cycle_error = Some(format!("{error:#}"));
         }
         if let Err(error)=self.refresh_police_view(camera_dt){self.police.gpu_error=Some(format!("{error:#}"));}
+        self.street_lamps.error=self.update_street_lamps(camera_dt).err().map(|e|format!("{e:#}"));
         self.standing_view_error=self.standing_tree_cut().and_then(|cut|self.update_standing_trees(cut)).err().map(|e|format!("{e:#}"));
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         self.signal_head_view_error = self
@@ -6529,6 +6541,7 @@ impl App {
                 "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
             value["traffic_signals"] = self.traffic_signals.status();
+            value["street_lamps"]=self.street_lamp_status();
             value["signal_heads"] = self.signal_heads_status();
             value["metro_markers"] = self.metro_status();
             value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
@@ -7436,7 +7449,9 @@ impl ApplicationHandler<Event> for App {
                 bin_source,
                 signal_head_source,
                 metro_source,
+                street_lamp_source,
             ) => {
+                if let Some(result)=street_lamp_source {match result {Ok(source)=>self.street_lamp_source=Some(source),Err(error)=>self.street_lamp_error=Some(error)}}
                 if let Some(result) = metro_source {
                     match result {
                         Ok(source) => self.metro = Some(native_metro::State::new(source)),
@@ -8281,7 +8296,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -8741,6 +8756,7 @@ fn main() -> Result<()> {
                     Some(native_metro_main::prepare(&assets, mvp.world.index.clone()).await
                         .map_err(|e| format!("{e:#}")))
                 } else { None };
+                let street_lamp_source=if streamed&&source_atmosphere{Some(async {let raw=assets.inner.read_bounded("lamps.bin.gz",sop_world::street_lamps::MAX_ENCODED).await?;native_street_lamps::Loaded::prepare(raw,Arc::clone(&mvp.world.index)).await}.await.map_err(|e|format!("{e:#}")))}else{None};
                 let signal_head_source = streamed.then(|| {
                     sop_world::models::signal_heads::PreparedSignalHeads::prepare()
                         .map(Arc::new)
@@ -8851,6 +8867,7 @@ fn main() -> Result<()> {
                     bin_source,
                     signal_head_source,
                     metro_source,
+                    street_lamp_source,
                 ))
             }
         }
@@ -8885,6 +8902,7 @@ fn main() -> Result<()> {
     let pad_device = native_gamepad::Device::new(!options.scripted);
     let rapier_r1 = options.rapier_r1;
     let rapier_r2 = options.rapier_r2;
+    let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;
     let mut app = App {
         police:Default::default(),
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
@@ -9002,6 +9020,7 @@ fn main() -> Result<()> {
         bin_source: None,
         bin_source_error: None,
         bin_view_error: None,
+        street_lamps,street_lamp_source:None,street_lamp_error:None,
         signal_head_source: None,
         metro: None,
         metro_error: None,

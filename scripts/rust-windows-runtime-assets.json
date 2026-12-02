@@ -1,6 +1,6 @@
 {
   "schema": "sop-native-runtime-assets/1",
-  "about": "Public runtime files the native game (sop-native) reads from --assets, grouped by the launch options that need them. Derived from the readers named in each group at 3c94eff2 and re-audited at abe08591; shaders, cycle models, stop-sign geometry, the canonical Source shop-sign mask and sky/noise tables are compiled into the binary. The map directory given by --data is copied whole and checked against its index.json separately. Optional preparations are packaged only when explicitly supplied to the packager; launchers then pass them with package-relative paths.",
+  "about": "Public runtime files the native game (sop-native) reads from --assets, grouped by the launch options that need them. Derived from the readers named in each group at 3c94eff2 and re-audited at abe08591; shaders, cycle models, stop-sign geometry, the canonical Source shop-sign mask, Source lamp model bank and sky/noise tables are compiled into the binary. The map directory given by --data is copied whole and checked against its index.json separately. Optional preparations are packaged only when explicitly supplied to the packager; launchers then pass them with package-relative paths.",
   "groups": {
     "tramService": {"reader":"native_tram_assets.rs (--trams), complete five Source kinds","files":["trams.glb","car-drivers.glb"]},
     "world": {

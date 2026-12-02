@@ -1,0 +1,660 @@
+use super::Input;
+use crate::{Renderer, diagnostics::DrawStats, source_scene::SCENE_FORMAT};
+use anyhow::{Context, Result, ensure};
+use sop_world::models::street_lamps::Prepared;
+use std::{ops::Range, sync::Arc};
+use wgpu::util::DeviceExt;
+pub const MAX_MODELS: usize = 7 * 4000 + 4 * 20;
+pub const MAX_POOLS: usize = 6000;
+pub const MAX_GLOWS: usize = 8000;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Model {
+    pub matrix: [[f32; 4]; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Pool {
+    pub at: [f32; 4],
+    pub shape: [f32; 4],
+    pub colour: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Glow {
+    pub at: [f32; 4],
+    pub colour: [f32; 4],
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub models: usize,
+    pub close: usize,
+    pub pools: usize,
+    pub high: usize,
+    pub glows: usize,
+    pub uploads: u64,
+    pub frame: u64,
+    pub gathers: u64,
+    pub on: f32,
+    pub shadow_level: u8,
+}
+struct Part {
+    buffer: wgpu::Buffer,
+    vertices: u32,
+    close: bool,
+    groups: Vec<sop_world::models::street_lamps::Group>,
+}
+pub(crate) struct Ready {
+    owner: Arc<()>,
+    shared: Arc<()>,
+    source: Arc<Prepared>,
+    parts: Vec<Part>,
+    models: wgpu::Buffer,
+    pools: wgpu::Buffer,
+    glows: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    pool_binds: [wgpu::BindGroup; 2],
+    opaque: wgpu::RenderPipeline,
+    close: wgpu::RenderPipeline,
+    panes: wgpu::RenderPipeline,
+    glow: wgpu::RenderPipeline,
+    pool: wgpu::RenderPipeline,
+    ranges: [Range<u32>; 11],
+    status: Status,
+    samples: u32,
+}
+fn shader() -> Result<String> {
+    let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
+    let at = s.find("struct Camera").context("lamp shared prefix")?;
+    let avatar = include_str!("../../../../shaders/avatar.wgsl");
+    let normal = &avatar[avatar.find("fn world_to_view_normal").unwrap()
+        ..avatar.find("@vertex fn vs_body").unwrap()];
+    let standard = &avatar
+        [avatar.find("fn material_roughness").unwrap()..avatar.find("fn standard_light").unwrap()];
+    Ok(format!(
+        "{}\n{normal}\n{standard}\n{}",
+        &s[..at],
+        include_str!("models.wgsl")
+    ))
+}
+fn entry(
+    binding: u32,
+    storage: bool,
+    bytes: u64,
+    visibility: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        count: None,
+        ty: wgpu::BindingType::Buffer {
+            ty: if storage {
+                wgpu::BufferBindingType::Storage { read_only: true }
+            } else {
+                wgpu::BufferBindingType::Uniform
+            },
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(bytes),
+        },
+    }
+}
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Cold declarative Source pipeline variants share one bounded builder"
+)]
+fn pipeline(
+    r: &Renderer,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    vs: &str,
+    fs: &str,
+    stride: u64,
+    attrs: &[wgpu::VertexAttribute],
+    mode: u8,
+    samples: u32,
+) -> wgpu::RenderPipeline {
+    let vertex = [Some(wgpu::VertexBufferLayout {
+        array_stride: stride,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: attrs,
+    })];
+    r.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Source lamp model/close/pane/glow"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: if stride == 0 { &[] } else { &vertex },
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: SCENE_FORMAT,
+                    blend: match mode {
+                        1 => Some(wgpu::BlendState::ALPHA_BLENDING),
+                        2 => Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::One,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                            alpha: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::Zero,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                        }),
+                        _ => None,
+                    },
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(mode == 0),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+}
+impl Ready {
+    pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(&self.owner, &r.lighting_owner)
+                && r.shared_atmosphere
+                    .as_ref()
+                    .is_some_and(|s| Arc::ptr_eq(&self.shared, &s.token))
+                && r.source_scene
+                    .as_ref()
+                    .is_none_or(|s| s.sample_count() == self.samples
+                        && s.profile()
+                            == crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost),
+            "lamp Renderer/atmosphere/samples retired"
+        );
+        r.device_loss.check_owner(&r.lighting_owner)
+    }
+    pub(crate) fn pools(&self, r: &Renderer, encoder: &mut wgpu::CommandEncoder) {
+        let maps = &r.shared_atmosphere.as_ref().unwrap().lamps;
+        for (layer, t) in maps.textures.iter().enumerate() {
+            let view = t.create_view(&Default::default());
+            let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Source low/high additive pools shadow0"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            if self.status.on > 0.005 && self.status.pools > 0 {
+                p.set_pipeline(&self.pool);
+                p.set_bind_group(0, &self.pool_binds[layer], &[]);
+                p.draw(0..6, 0..self.status.pools as u32);
+            }
+        }
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        transparent: bool,
+    ) {
+        p.set_bind_group(1, &self.bind, &[]);
+        for (part, range) in self.parts.iter().zip(&self.ranges) {
+            if range.is_empty() {
+                continue;
+            }
+            p.set_vertex_buffer(0, part.buffer.slice(..));
+            if part.close {
+                for g in &part.groups {
+                    if (g.material == 1) != transparent {
+                        continue;
+                    }
+                    p.set_pipeline(if transparent {
+                        &self.panes
+                    } else {
+                        &self.close
+                    });
+                    p.draw(g.start..g.start + g.count, range.clone());
+                    stats.street_lamp_draws += 1;
+                    stats.triangles += u64::from(g.count) * u64::from(range.end - range.start) / 3;
+                }
+            } else if !transparent {
+                p.set_pipeline(&self.opaque);
+                p.draw(0..part.vertices, range.clone());
+                stats.street_lamp_draws += 1;
+                stats.triangles +=
+                    u64::from(part.vertices) * u64::from(range.end - range.start) / 3;
+            }
+        }
+        if !transparent {
+            stats.street_lamp_models += self.status.models as u64;
+            stats.street_lamp_close += self.status.close as u64;
+        }
+        if transparent && self.status.on > 0.005 && self.status.glows > 0 {
+            p.set_pipeline(&self.glow);
+            p.draw(0..6, 0..self.status.glows as u32);
+            stats.street_lamp_draws += 1;
+            stats.street_lamp_glows += self.status.glows as u64;
+            stats.triangles += 2 * self.status.glows as u64;
+        }
+    }
+}
+impl Renderer {
+    pub async fn prepare_street_lamps(
+        &mut self,
+        source: Arc<Prepared>,
+        samples: u32,
+    ) -> Result<()> {
+        ensure!(
+            self.street_lamps.is_none() && [1, 2, 4, 8].contains(&samples),
+            "lamp duplicate/sample profile"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let shared = self
+            .shared_atmosphere
+            .as_ref()
+            .context("lamp actual atmosphere missing")?;
+        let bytes = (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32) as u64;
+        ensure!(
+            bytes + source.gpu_bytes() as u64 + 32 <= 8 * 1024 * 1024,
+            "lamp shared geometry/buffer envelope"
+        );
+        let l = self.device.limits();
+        ensure!(
+            l.max_storage_buffers_per_shader_stage >= 3
+                && u64::from(l.max_storage_buffer_binding_size) >= (MAX_MODELS * 64) as u64
+                && l.max_buffer_size >= bytes
+                && l.max_vertex_buffer_array_stride >= 44,
+            "lamp fixed retained hardware envelope"
+        );
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let buffer = |label, size| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let models = buffer("Source lamp matrices fixed", (MAX_MODELS * 64) as u64);
+        let pools = buffer("Source lamp pools fixed", (MAX_POOLS * 48) as u64);
+        let glows = buffer("Source lamp glows fixed", (MAX_GLOWS * 32) as u64);
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source lamp arrays"),
+                entries: &[
+                    entry(0, true, 64, wgpu::ShaderStages::VERTEX),
+                    entry(1, true, 32, wgpu::ShaderStages::VERTEX),
+                ],
+            });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Source lamp arrays"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: models.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: glows.as_entire_binding(),
+                },
+            ],
+        });
+        let empty = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("lamp empty2"),
+                entries: &[],
+            });
+        let pl = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Source lamp HDR complete shared layout"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&layout),
+                    Some(&empty),
+                    Some(&shared.layout),
+                ],
+                immediate_size: 0,
+            });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source lamp worn/standard/panes/glows"),
+                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+            });
+        const A: [wgpu::VertexAttribute; 3] =
+            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+        const C: [wgpu::VertexAttribute; 4] =
+            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
+        let opaque = pipeline(
+            self, &module, &pl, "vs_model", "fs_model", 36, &A, 0, samples,
+        );
+        let close = pipeline(
+            self, &module, &pl, "vs_close", "fs_close", 44, &C, 0, samples,
+        );
+        let panes = pipeline(
+            self, &module, &pl, "vs_close", "fs_panes", 44, &C, 1, samples,
+        );
+        let glow = pipeline(self, &module, &pl, "vs_glow", "fs_glow", 0, &[], 2, samples);
+        let pool_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source pool independent attachments layout"),
+                entries: &[
+                    entry(0, false, 32, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                    entry(1, true, 48, wgpu::ShaderStages::VERTEX),
+                    entry(2, false, 16, wgpu::ShaderStages::VERTEX),
+                ],
+            });
+        let pool_binds = std::array::from_fn(|layer| {
+            let layer = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Source low/high layer"),
+                    contents: bytemuck::cast_slice(&[layer as u32, 0, 0, 0]),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Source pool no attachment-as-sampler alias"),
+                layout: &pool_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: shared.lamps.uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: pools.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: layer.as_entire_binding(),
+                    },
+                ],
+            })
+        });
+        let pool_pl = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Source pool map-only"),
+                bind_group_layouts: &[Some(&pool_layout)],
+                immediate_size: 0,
+            });
+        let pool_module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source pool shadow0"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("pools.wgsl").into()),
+            });
+        let pool = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Source additive RGBA16F pools"),
+                layout: Some(&pool_pl),
+                vertex: wgpu::VertexState {
+                    module: &pool_module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &pool_module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::One,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                            alpha: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::One,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+        let parts = source
+            .meshes()
+            .iter()
+            .map(|m| Part {
+                buffer: self
+                    .device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("Canonical Source lamp geometry"),
+                        contents: m.bytes(),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                vertices: m.info.vertices as u32,
+                close: m.info.close,
+                groups: m.info.groups.clone(),
+            })
+            .collect();
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let validation = validation.await;
+        let oom = oom.await;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "Source lamp preparation {validation:?} {oom:?}"
+        );
+        self.street_lamps = Some(Ready {
+            owner: Arc::clone(&self.lighting_owner),
+            shared: Arc::clone(&shared.token),
+            source,
+            parts,
+            models,
+            pools,
+            glows,
+            bind,
+            pool_binds,
+            opaque,
+            close,
+            panes,
+            glow,
+            pool,
+            ranges: std::array::from_fn(|_| 0..0),
+            status: Status::default(),
+            samples,
+        });
+        Ok(())
+    }
+    pub fn update_street_lamps(
+        &mut self,
+        source: &Prepared,
+        models: &[Model],
+        counts: [u32; 11],
+        pools: &[Pool],
+        glows: &[Glow],
+        input: Input,
+        gather: u64,
+    ) -> Result<()> {
+        let s = self
+            .street_lamps
+            .as_ref()
+            .context("lamp GPU bank missing")?;
+        s.check(self)?;
+        ensure!(
+            s.source.identity().same(&source.identity())
+                && models.len() <= MAX_MODELS
+                && pools.len() <= MAX_POOLS
+                && glows.len() <= MAX_GLOWS
+                && counts.iter().map(|&n| n as usize).sum::<usize>() == models.len(),
+            "lamp whole source packet/caps"
+        );
+        ensure!(
+            source
+                .meshes()
+                .iter()
+                .zip(counts)
+                .all(|(m, n)| n <= if m.info.close { 20 } else { 4000 })
+                && source
+                    .meshes()
+                    .iter()
+                    .zip(counts)
+                    .filter(|(m, _)| m.info.close)
+                    .map(|(_, n)| n)
+                    .sum::<u32>()
+                    <= 20,
+            "Source lamp per-model/total close caps"
+        );
+        ensure!(
+            bytemuck::cast_slice::<Model, f32>(models)
+                .iter()
+                .chain(bytemuck::cast_slice::<Pool, f32>(pools))
+                .chain(bytemuck::cast_slice::<Glow, f32>(glows))
+                .all(|v| v.is_finite()),
+            "lamp finite packet"
+        );
+        ensure!(
+            models.iter().all(|p| {
+                let m = p.matrix;
+                m[0][3] == 0.
+                    && m[1][3] == 0.
+                    && m[2][3] == 0.
+                    && m[3][3] == 1.
+                    && m[1] == [0., 1., 0., 0.]
+                    && m[0][1] == 0.
+                    && m[2][1] == 0.
+                    && (m[0][0] * m[0][0] + m[0][2] * m[0][2] - 1.).abs() < 1e-5
+                    && (m[0][0] - m[2][2]).abs() < 1e-5
+                    && (m[0][2] + m[2][0]).abs() < 1e-5
+            }) && pools.iter().all(|p| [0., 2., 8., 10.].contains(&p.at[3])
+                && p.shape[2] > 0.
+                && p.shape[2] <= 32.
+                && p.shape[3] > 0.
+                && p.shape[3] <= 32.
+                && p.colour.iter().all(|&v| (0. ..=8.).contains(&v)))
+                && glows.iter().all(|p| p.at[3] > 0.
+                    && p.at[3] <= 4.
+                    && p.colour.iter().all(|&v| (0. ..=2.).contains(&v))),
+            "lamp genuine standing/pool/halo domains"
+        );
+        let frame = s
+            .status
+            .frame
+            .checked_add(1)
+            .context("lamp frame overflow")?;
+        ensure!(
+            gather > 0 && gather >= s.status.gathers,
+            "lamp ordered gather packet"
+        );
+        let geometry_changed = gather != s.status.gathers;
+        let s = self.street_lamps.as_mut().unwrap();
+        let mut first = 0;
+        for (range, n) in s.ranges.iter_mut().zip(counts) {
+            *range = first..first + n;
+            first += n;
+        }
+        let mut bytes = 0;
+        for (buffer, data) in [
+            (&s.models, bytemuck::cast_slice(models)),
+            (&s.pools, bytemuck::cast_slice(pools)),
+            (&s.glows, bytemuck::cast_slice(glows)),
+        ] {
+            if !data.is_empty() && (geometry_changed || std::ptr::eq(buffer, &s.pools)) {
+                self.queue.write_buffer(buffer, 0, data);
+                bytes += data.len() as u64;
+            }
+        }
+        s.status = Status {
+            models: models.len(),
+            close: source
+                .meshes()
+                .iter()
+                .zip(counts)
+                .filter(|(m, _)| m.info.close)
+                .map(|(_, n)| n as usize)
+                .sum(),
+            pools: pools.len(),
+            high: pools.iter().filter(|p| p.at[3] % 4. >= 2.).count(),
+            glows: glows.len(),
+            uploads: bytes,
+            frame,
+            gathers: gather,
+            on: input.uniform.control[1],
+            shadow_level: 0,
+        };
+        Ok(())
+    }
+    pub fn street_lamps_ready(&self) -> bool {
+        self.street_lamps.is_some()
+    }
+    pub fn street_lamp_status(&self) -> Option<Status> {
+        self.street_lamps.as_ref().map(|s| s.status)
+    }
+    pub fn street_lamp_gpu_bytes(&self) -> u64 {
+        self.street_lamps.as_ref().map_or(0, |s| {
+            s.source.gpu_bytes() as u64
+                + (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32 + 32) as u64
+        })
+    }
+    pub fn street_lamp_cpu_bytes(&self) -> usize {
+        self.street_lamps.as_ref().map_or(0, |s| {
+            std::mem::size_of::<Ready>()
+                + s.parts.capacity() * std::mem::size_of::<Part>()
+                + s.parts
+                    .iter()
+                    .map(|p| {
+                        p.groups.capacity()
+                            * std::mem::size_of::<sop_world::models::street_lamps::Group>()
+                    })
+                    .sum::<usize>()
+        })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use wgpu::naga;
+    #[test]
+    fn source_lamp_shaders_validate() {
+        for s in [
+            super::shader().unwrap(),
+            include_str!("pools.wgsl").to_owned(),
+        ] {
+            let m = naga::front::wgsl::parse_str(&s).unwrap();
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&m)
+            .unwrap();
+        }
+    }
+}

@@ -150,8 +150,8 @@ fn actual_camera_matrices_packet_coherence_profile_and_capture_mismatch_are_chec
 fn uniform_layout_family_caps_and_formats_are_explicit() {
     assert_eq!(std::mem::size_of::<AtmosphereUniform>(), 304);
     let bytes = shared_atmosphere::validate_limits(&wgpu::Limits::default()).unwrap();
-    assert_eq!(bytes.total(), 17_840_240);
-    assert_eq!(bytes.textures(), 17_839_936);
+    assert_eq!(bytes.total(), 17_840_240+16_777_216+32);
+    assert_eq!(bytes.textures(), 17_839_936+16_777_216);
     assert!(
         shared_atmosphere::validate_limits(&wgpu::Limits::downlevel_webgl2_defaults()).is_err()
     );
@@ -168,7 +168,7 @@ fn uniform_layout_family_caps_and_formats_are_explicit() {
         assert!(shared_atmosphere::validate_limits(&l).is_err());
     }
     let entries = shared_atmosphere::layout_entries();
-    assert_eq!(entries.len(), 8);
+    assert_eq!(entries.len(), 12);
     assert!(
         matches!(entries[5].ty,wgpu::BindingType::Buffer{min_binding_size:Some(n),..}if n.get()==304)
     );

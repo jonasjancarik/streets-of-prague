@@ -25,6 +25,7 @@ pub mod police;
 pub mod metro_markers;
 pub mod metro_ride;
 pub mod signal_heads;
+pub mod street_lamps;
 pub mod standing_trees;
 pub mod stop_signs;
 pub mod traffic;

@@ -158,9 +158,9 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     shared_atmosphere::validate_limits(l)?;
     ensure!(
         l.max_uniform_buffer_binding_size >= 320
-            && l.max_uniform_buffers_per_shader_stage >= 5
-            && l.max_samplers_per_shader_stage >= 4
-            && l.max_sampled_textures_per_shader_stage >= 6
+            && l.max_uniform_buffers_per_shader_stage >= 6
+            && l.max_samplers_per_shader_stage >= 5
+            && l.max_sampled_textures_per_shader_stage >= 8
             && l.max_vertex_buffers >= 2
             && l.max_vertex_attributes >= 6
             && l.max_vertex_buffer_array_stride >= 44

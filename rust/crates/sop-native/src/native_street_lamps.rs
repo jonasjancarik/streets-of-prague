@@ -1,0 +1,647 @@
+//! Mapped Source survey owner. Cosmetic buffers are fixed at Source caps; no
+//! traffic RNG, lamp-post physics, generated fill or new simulation clock.
+use anyhow::{Context, Result, ensure};
+use sop_render::street_lamps::{Glow, Input, Model, Pool};
+use sop_world::{
+    MapIndex,
+    models::street_lamps::Prepared,
+    street_lamps::{Row, Source},
+};
+use std::{
+    mem::size_of,
+    sync::{Arc, Weak},
+};
+pub const MAX_NEAR: usize = 5600;
+const MAX_WORK: u64 = 20_000_000;
+pub struct Loaded {
+    pub survey: Source,
+    pub models: Arc<Prepared>,
+}
+impl Loaded {
+    pub async fn prepare(encoded: Vec<u8>, index: Arc<MapIndex>) -> Result<Arc<Self>> {
+        let b = index
+            .bbox_wgs84
+            .context("lamp source geographic map bounds")?;
+        ensure!(
+            !(14.4073113 > b[0] && 14.4073113 < b[2] && 50.0871793 > b[1] && 50.0871793 < b[3]),
+            "Charles Bridge mapped-lamp parapet provider pending"
+        );
+        ensure!(
+            encoded.len() <= sop_world::street_lamps::MAX_ENCODED,
+            "lamp encoded input cap"
+        );
+        tokio::task::spawn_blocking(move || {
+            let budget = sop_core::network::GraphBudget::new(sop_core::network::GraphLimits {
+                bytes: 16 * 1024 * 1024,
+                ..Default::default()
+            });
+            Ok(Arc::new(Self {
+                survey: Source::decode(&index, &encoded, &budget)?,
+                models: Arc::new(Prepared::prepare()?),
+            }))
+        })
+        .await?
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>() + 32 + self.survey.retained_bytes() + self.models.retained_bytes()
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Actor {
+    pub point: [f64; 2],
+    pub velocity: [f64; 2],
+    pub height: f64,
+    pub lead: f64,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct View {
+    pub point: [f64; 2],
+    pub height: f64,
+    pub radius: f64,
+    pub box_xy: Option<[f64; 2]>,
+}
+#[derive(Default)]
+pub struct ViewOrigin {
+    epoch: Option<u32>,
+    point: [f64; 2],
+    height: f64,
+}
+impl ViewOrigin {
+    /// Existing accepted camera dt (zero while held), not Clock/Game elapsed.
+    /// Source's initial height100, actor look lead, dt4 follow, independent
+    /// overview-height spring, and genuine Photo target are explicit inputs.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual Source camera/Photo/timing inputs remain explicit"
+    )]
+    pub fn update(
+        &mut self,
+        epoch: u32,
+        actor: Actor,
+        zoom: f64,
+        photo: Option<[f64; 2]>,
+        street: bool,
+        fov: f64,
+        aspect: f64,
+        dt: f64,
+    ) -> Result<View> {
+        ensure!(
+            actor
+                .point
+                .into_iter()
+                .chain(actor.velocity)
+                .chain([actor.height, actor.lead, zoom, fov, aspect, dt])
+                .all(f64::is_finite)
+                && actor.height > 0.
+                && zoom > 0.
+                && aspect > 0.
+                && (1. ..179.).contains(&fov)
+                && (0. ..=1.).contains(&dt),
+            "lamp actual view inputs"
+        );
+        if self.epoch != Some(epoch) {
+            self.epoch = Some(epoch);
+            self.point = actor.point;
+            self.height = 100.;
+        }
+        let wanted = actor.height * zoom;
+        self.height +=
+            (wanted - self.height) * (dt * if wanted > self.height { 1.6 } else { 0.9 }).min(1.);
+        let target =
+            std::array::from_fn::<_, 2, _>(|i| actor.point[i] + actor.velocity[i] * actor.lead);
+        for (i, t) in target.into_iter().enumerate() {
+            self.point[i] += (t - self.point[i]) * (dt * 4.).min(1.);
+        }
+        if let Some(p) = photo {
+            ensure!(p.into_iter().all(f64::is_finite), "lamp Photo target");
+            self.point = p;
+        }
+        let half = self.height * (fov.to_radians() * 0.5).tan();
+        let radius = half * 1_f64.hypot(aspect) + 25.;
+        ensure!(
+            radius.is_finite() && radius > 0. && radius <= 2400.,
+            "lamp Source view radius bound"
+        );
+        Ok(View {
+            point: self.point,
+            height: self.height,
+            radius,
+            box_xy: (!street && photo.is_none()).then_some([half * aspect + 6., half + 6.]),
+        })
+    }
+}
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Sample {
+    pub id: u32,
+    pub point: [f64; 2],
+    pub kind: u8,
+    pub z: f64,
+    pub angle: f64,
+    pub known: bool,
+    pub high: bool,
+    pub distance: f64,
+}
+#[derive(Clone, Copy)]
+struct Placed {
+    row: Row,
+    z: f64,
+    angle: f64,
+    known: bool,
+    high: bool,
+}
+pub trait Environment {
+    fn terrain(&self, p: [f64; 2]) -> Option<f64>;
+    fn deck(&self, p: [f64; 2]) -> Result<Option<f64>>;
+    fn facing(&self, p: [f64; 2], work: &mut u64) -> Result<Option<f64>>;
+}
+#[derive(Clone, Copy, Default, serde::Serialize)]
+pub struct Status {
+    pub near: usize,
+    pub pending: usize,
+    pub models: usize,
+    pub close: usize,
+    pub pools: usize,
+    pub high: usize,
+    pub glows: usize,
+    pub gathers: u64,
+    pub work: u64,
+    pub cpu_bytes: usize,
+    pub source_rows: usize,
+}
+pub struct State {
+    owners: Vec<Weak<sop_world::bounded::World>>,
+    owner_revision: u64,
+    origin: ViewOrigin,
+    pub view: Option<View>,
+    last: Option<(View, f64, u64, u64, bool)>,
+    near: Vec<Row>,
+    placed: Vec<Placed>,
+    parts: [Vec<Model>; 11],
+    pub models: Vec<Model>,
+    pub pools: Vec<Pool>,
+    pub glows: Vec<Glow>,
+    pub counts: [u32; 11],
+    pub input: Option<Input>,
+    pub status: Status,
+    pub error: Option<String>,
+}
+fn reserve<T>(n: usize) -> Result<Vec<T>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)?;
+    ensure!(v.capacity() == n, "lamp exact retained capacity");
+    Ok(v)
+}
+pub fn charge(work: &mut u64) -> Result<()> {
+    *work = work.checked_add(1).context("lamp work overflow")?;
+    ensure!(*work <= MAX_WORK, "lamp gather work limit");
+    Ok(())
+}
+fn hash(id: u32) -> f64 {
+    let n = (f64::from(id) * 127.1 + 311.7).sin() * 43758.5453;
+    n - n.floor()
+}
+fn colour(source: &Prepared, row: Row) -> [f32; 3] {
+    let key = match row.kind {
+        2 | 8 => "GAS",
+        4 => "FLOOD",
+        7 => {
+            if hash(row.id) < 0.7 {
+                "WARM"
+            } else {
+                "SODIUM"
+            }
+        }
+        _ => {
+            if hash(row.id) < 0.55 {
+                "WARM"
+            } else if hash(row.id) < 0.85 {
+                "SODIUM"
+            } else {
+                "NEUTRAL"
+            }
+        }
+    };
+    source.metadata().palette[key].map(|n| n as f32)
+}
+fn model(row: Row) -> Option<u8> {
+    match row.kind {
+        0 => Some(0),
+        2 => Some(if hash(row.id + 7) < 0.5 { 1 } else { 2 }),
+        1 => Some(3),
+        3 => Some(4),
+        7 => Some(5),
+        8 => Some(6),
+        _ => None,
+    }
+}
+fn matrix(p: Placed) -> Model {
+    let (s, c) = p.angle.sin_cos();
+    Model {
+        matrix: [
+            [c as f32, 0., -s as f32, 0.],
+            [0., 1., 0., 0.],
+            [s as f32, 0., c as f32, 0.],
+            [
+                p.row.point[0] as f32,
+                p.z as f32,
+                -p.row.point[1] as f32,
+                1.,
+            ],
+        ],
+    }
+}
+impl State {
+    pub fn for_profile(requested: bool) -> Result<Self> {
+        if requested {
+            return Self::new();
+        }
+        Ok(Self {
+            owners: Vec::new(),
+            owner_revision: 0,
+            origin: ViewOrigin::default(),
+            view: None,
+            last: None,
+            near: Vec::new(),
+            placed: Vec::new(),
+            parts: std::array::from_fn(|_| Vec::new()),
+            models: Vec::new(),
+            pools: Vec::new(),
+            glows: Vec::new(),
+            counts: [0; 11],
+            input: None,
+            status: Status::default(),
+            error: None,
+        })
+    }
+    pub fn new() -> Result<Self> {
+        let mut parts: [Vec<Model>; 11] = std::array::from_fn(|_| Vec::new());
+        for (i, p) in parts.iter_mut().enumerate() {
+            *p = reserve(if sop_world::models::street_lamps::CLOSE_PARTS[i] {
+                20
+            } else {
+                4000
+            })?;
+        }
+        let mut s = Self {
+            owners: reserve(64)?,
+            owner_revision: 0,
+            origin: ViewOrigin::default(),
+            view: None,
+            last: None,
+            near: reserve(MAX_NEAR)?,
+            placed: reserve(MAX_NEAR)?,
+            parts,
+            models: reserve(28080)?,
+            pools: reserve(6000)?,
+            glows: reserve(8000)?,
+            counts: [0; 11],
+            input: None,
+            status: Status::default(),
+            error: None,
+        };
+        s.status.cpu_bytes = 64
+            * (size_of::<Weak<sop_world::bounded::World>>()
+                + size_of::<sop_world::bounded::World>()
+                + 16)
+            + size_of::<Self>()
+            + s.near.capacity() * size_of::<Row>()
+            + s.placed.capacity() * size_of::<Placed>()
+            + (s.models.capacity() + s.parts.iter().map(Vec::capacity).sum::<usize>()) * 64
+            + s.pools.capacity() * 48
+            + s.glows.capacity() * 32;
+        ensure!(
+            s.status.cpu_bytes <= 8 * 1024 * 1024,
+            "lamp retained CPU kit"
+        );
+        Ok(s)
+    }
+    pub fn samples(&self) -> [Option<Sample>; 8] {
+        let mut out: [Option<Sample>; 8] = [None; 8];
+        if let Some(view) = self.view {
+            for p in &self.placed {
+                let distance =
+                    (p.row.point[0] - view.point[0]).hypot(p.row.point[1] - view.point[1]);
+                let sample = Sample {
+                    id: p.row.id,
+                    point: p.row.point,
+                    kind: p.row.kind,
+                    z: p.z,
+                    angle: p.angle,
+                    known: p.known,
+                    high: p.high,
+                    distance,
+                };
+                if let Some(i) = out
+                    .iter()
+                    .position(|v| v.is_none_or(|v| distance < v.distance))
+                {
+                    for j in (i + 1..8).rev() {
+                        out[j] = out[j - 1];
+                    }
+                    out[i] = Some(sample);
+                }
+            }
+        }
+        out
+    }
+    pub fn sync_owners<'a>(
+        &mut self,
+        worlds: Option<impl Iterator<Item = &'a Arc<sop_world::bounded::World>>>,
+    ) -> Result<u64> {
+        let Some(worlds) = worlds else {
+            return Ok(self.owner_revision);
+        };
+        let mut changed = false;
+        let mut n = 0;
+        for world in worlds {
+            if n >= 64 {
+                self.last = None;
+                anyhow::bail!("lamp resident owner cap");
+            }
+            if self
+                .owners
+                .get(n)
+                .is_none_or(|old| !old.ptr_eq(&Arc::downgrade(world)))
+            {
+                changed = true;
+                if n < self.owners.len() {
+                    self.owners[n] = Arc::downgrade(world);
+                } else {
+                    self.owners.push(Arc::downgrade(world));
+                }
+            }
+            n += 1;
+        }
+        if n != self.owners.len() {
+            changed = true;
+            self.owners.truncate(n);
+        }
+        if changed {
+            self.owner_revision = self
+                .owner_revision
+                .checked_add(1)
+                .expect("lamp owner revision exhausted");
+        }
+        Ok(self.owner_revision)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual Source camera/Photo/timing inputs remain explicit"
+    )]
+    pub fn view(
+        &mut self,
+        epoch: u32,
+        actor: Actor,
+        zoom: f64,
+        photo: Option<[f64; 2]>,
+        street: bool,
+        fov: f64,
+        aspect: f64,
+        dt: f64,
+    ) -> Result<View> {
+        if self.origin.epoch != Some(epoch) {
+            self.last = None;
+            self.input = None;
+        }
+        let v = self
+            .origin
+            .update(epoch, actor, zoom, photo, street, fov, aspect, dt)?;
+        self.view = Some(v);
+        Ok(v)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual Source gather/frame owners remain explicit"
+    )]
+    pub fn prepare(
+        &mut self,
+        source: &Loaded,
+        env: &impl Environment,
+        view: View,
+        revision: u64,
+        owners: u64,
+        now_ms: f64,
+        street: bool,
+        on: f64,
+        seconds: f64,
+    ) -> Result<Input> {
+        ensure!(
+            now_ms.is_finite() && now_ms >= 0.,
+            "lamp actual performance time"
+        );
+        let gather = self.last.is_none_or(|(a, t, r, o, s)| {
+            r != revision
+                || o != owners
+                || s != street
+                || (view.point[0] - a.point[0]).hypot(view.point[1] - a.point[1]) >= 25.
+                || view.radius + 25. > a.radius * 1.25 + 40.
+                || view.radius <= a.radius * 0.6
+                || now_ms - t >= 3000.
+        });
+        if gather {
+            self.near.clear();
+            self.placed.clear();
+            for p in &mut self.parts {
+                p.clear();
+            }
+            self.models.clear();
+            self.glows.clear();
+            self.input = None;
+            self.last = None;
+            source
+                .survey
+                .near(view.point, view.radius * 1.25 + 40., MAX_NEAR, |r| {
+                    self.near.push(r)
+                })?;
+            let mut work = 0;
+            let mut pending = 0;
+            let mut close = 0;
+            for row in &self.near {
+                charge(&mut work)?;
+                let Some(below) = env.terrain(row.point) else {
+                    pending += 1;
+                    continue;
+                };
+                let k = source.models.metadata().kinds[row.kind as usize];
+                let mut deck = None;
+                let mut missing = false;
+                let reach = if k.raise != 0. {
+                    8
+                } else if k.head >= 3. {
+                    2
+                } else {
+                    0
+                };
+                if reach > 0 {
+                    'rings: for r in (0..=reach).step_by(2) {
+                        for j in 0..if r == 0 { 1 } else { 8 } {
+                            charge(&mut work)?;
+                            let a = f64::from(j) * std::f64::consts::TAU / 8.;
+                            let p = [
+                                row.point[0] + a.cos() * f64::from(r),
+                                row.point[1] + a.sin() * f64::from(r),
+                            ];
+                            match env.deck(p) {
+                                Ok(Some(h)) => {
+                                    deck = Some(h);
+                                    break 'rings;
+                                }
+                                Ok(None) => (),
+                                Err(_) => {
+                                    missing = true;
+                                    break 'rings;
+                                }
+                            }
+                        }
+                    }
+                }
+                if missing {
+                    pending += 1;
+                    continue;
+                }
+                let ground = if k.raise != 0. {
+                    below
+                } else {
+                    deck.unwrap_or(below)
+                };
+                let rise = if k.raise != 0. {
+                    if deck.is_none() { k.raise } else { 0. }
+                } else {
+                    ground - below
+                };
+                let known = env.facing(row.point, &mut work)?;
+                let placed = Placed {
+                    row: *row,
+                    z: ground,
+                    angle: known.unwrap_or_else(|| hash(row.id) * std::f64::consts::TAU),
+                    known: known.is_some(),
+                    high: ground - below > 4.,
+                };
+                self.placed.push(Placed {
+                    z: below + rise,
+                    ..placed
+                });
+                if let Some(m) = model(*row) {
+                    let detailed = street
+                        && (row.point[0] - view.point[0]).hypot(row.point[1] - view.point[1])
+                            <= 40.
+                        && close < 20
+                        && source.models.mesh(m, true).is_some();
+                    let part = source
+                        .models
+                        .meshes()
+                        .iter()
+                        .position(|p| p.info.model == m && p.info.close == detailed)
+                        .context("lamp actual canonical model")?;
+                    ensure!(
+                        self.parts[part].len() < if detailed { 20 } else { 4000 },
+                        "lamp Source model cap"
+                    );
+                    self.parts[part].push(matrix(placed));
+                    close += usize::from(detailed);
+                    let c = colour(&source.models, *row);
+                    let (si, co) = placed.angle.sin_cos();
+                    let info = &source.models.mesh(m, false).unwrap().info;
+                    for g in &info.glows {
+                        ensure!(self.glows.len() < 8000, "lamp Source halo cap");
+                        self.glows.push(Glow {
+                            at: [
+                                (row.point[0] + g[0] * co + g[2] * si) as f32,
+                                (placed.z + g[1]) as f32,
+                                (-row.point[1] - g[0] * si + g[2] * co) as f32,
+                                if detailed { 4. * 0.56 } else { 4. },
+                            ],
+                            colour: [
+                                c[0] * k.glow as f32 * if detailed { 1.05 } else { 2. },
+                                c[1] * k.glow as f32 * if detailed { 1.05 } else { 2. },
+                                c[2] * k.glow as f32 * if detailed { 1.05 } else { 2. },
+                                0.,
+                            ],
+                        });
+                    }
+                }
+            }
+            for (p, n) in self.parts.iter().zip(&mut self.counts) {
+                *n = p.len() as u32;
+                self.models.extend_from_slice(p);
+            }
+            self.status.near = self.near.len();
+            self.status.pending = pending;
+            self.status.models = self.models.len();
+            self.status.close = close;
+            self.status.glows = self.glows.len();
+            self.status.gathers = self
+                .status
+                .gathers
+                .checked_add(1)
+                .context("lamp gather serial")?;
+            self.status.work = work;
+            self.last = Some((view, now_ms, revision, owners, street));
+        }
+        self.pools.clear();
+        for p in &self.placed {
+            let row = p.row;
+            let k = source.models.metadata().kinds[row.kind as usize];
+            if (row.point[0] - view.point[0]).abs() > view.radius + k.r
+                || (row.point[1] - view.point[1]).abs() > view.radius + k.r
+            {
+                continue;
+            }
+            let towards = (row.kind == 0 || row.kind == 1) && p.known;
+            let dir = if towards {
+                [p.angle.cos(), -p.angle.sin()]
+            } else {
+                [1., 0.]
+            };
+            let arm = if towards {
+                source.models.metadata().pool.arm[row.kind as usize]
+            } else {
+                0.
+            };
+            let c = colour(&source.models, row);
+            let strength = k.i as f32;
+            self.pools.push(Pool {
+                at: [
+                    (row.point[0] + dir[0] * arm) as f32,
+                    (-row.point[1] + dir[1] * arm) as f32,
+                    p.z as f32,
+                    f32::from(p.high) * 2. + if row.kind == 4 { 8. } else { 0. },
+                ],
+                shape: [
+                    dir[0] as f32,
+                    dir[1] as f32,
+                    (k.r * if towards { 0.75 } else { 1. }) as f32,
+                    (k.r * if towards { 1.25 } else { 1. }) as f32,
+                ],
+                colour: [
+                    c[0] * strength,
+                    c[1] * strength,
+                    c[2] * strength,
+                    if k.raise != 0. || k.head < 3. {
+                        0.
+                    } else {
+                        k.head as f32
+                    },
+                ],
+            });
+        }
+        let reference = env
+            .terrain(view.point)
+            .context("lamp map reference terrain pending")?;
+        let high = self.pools.iter().any(|p| p.at[3] % 4. >= 2.);
+        let input = Input::from_source(
+            view.point,
+            view.radius,
+            view.box_xy,
+            reference,
+            on,
+            seconds,
+            high,
+        )?;
+        self.status.source_rows = source.survey.rows().len();
+        self.status.pools = self.pools.len();
+        self.status.high = self.pools.iter().filter(|p| p.at[3] % 4. >= 2.).count();
+        self.input = Some(input);
+        Ok(input)
+    }
+}

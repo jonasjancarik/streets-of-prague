@@ -1,0 +1,201 @@
+//! Ordinary host integration: real World/Navigation inputs only, no Page pins,
+//! new simulation timer, lamp-post collision or generated replacement lamps.
+use crate::{
+    App,
+    native_street_lamps::{self, Actor, Environment},
+    navigation::Navigation,
+    streaming::Streaming,
+};
+use anyhow::{Context, Result};
+use sop_world::bounded::World;
+struct Env<'a> {
+    world: &'a World,
+    stream: Option<&'a Streaming>,
+    navigation: Option<&'a Navigation>,
+}
+impl Env<'_> {
+    fn world(&self, p: [f64; 2]) -> Option<&World> {
+        if let Some(s) = self.stream {
+            s.cache
+                .residents()
+                .filter_map(|r| r.payload.as_ref())
+                .map(|p| p.world.as_ref())
+                .find(|w| w.lamp_terrain(p[0], p[1]).is_some())
+        } else {
+            self.world.lamp_terrain(p[0], p[1]).map(|_| self.world)
+        }
+    }
+}
+impl Environment for Env<'_> {
+    fn terrain(&self, p: [f64; 2]) -> Option<f64> {
+        self.world(p)?.lamp_terrain(p[0], p[1])
+    }
+    fn deck(&self, p: [f64; 2]) -> Result<Option<f64>> {
+        self.world(p)
+            .context("lamp real neighbour/bridge pending")?
+            .lamp_deck(p[0], p[1])
+    }
+    fn facing(&self, p: [f64; 2], work: &mut u64) -> Result<Option<f64>> {
+        let Some(nav) = self.navigation else {
+            return Ok(None);
+        };
+        let mut best = 30.;
+        let mut angle = None;
+        // Exact Source strict segment distance, insertion order and tunnel skip.
+        // Scanning the bounded immutable graph only on gather is equivalent to
+        // its50m expanded-segment cell lookup; irrelevant cells cannot win.
+        for edge in nav.drive.edges() {
+            let raw = edge.raw();
+            if raw.tunnel {
+                continue;
+            }
+            for line in raw.pts.windows(2) {
+                native_street_lamps::charge(work)?;
+                let a = line[0];
+                let b = line[1];
+                if p[0] < a[0].min(b[0]) - 30.
+                    || p[0] > a[0].max(b[0]) + 30.
+                    || p[1] < a[1].min(b[1]) - 30.
+                    || p[1] > a[1].max(b[1]) + 30.
+                {
+                    continue;
+                }
+                let ex = b[0] - a[0];
+                let ey = b[1] - a[1];
+                let d = ex * ex + ey * ey;
+                let t = (((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / if d == 0. { 1. } else { d })
+                    .clamp(0., 1.);
+                let dx = a[0] + ex * t - p[0];
+                let dy = a[1] + ey * t - p[1];
+                let distance = dx.hypot(dy);
+                if distance < best {
+                    best = distance;
+                    angle = Some(dy.atan2(dx));
+                }
+            }
+        }
+        Ok(angle)
+    }
+}
+impl App {
+    pub(super) fn update_street_lamps(&mut self, dt: f64) -> Result<()> {
+        if !self.options.stream || !self.options.source_atmosphere {
+            return Ok(());
+        }
+        let Some(source) = &self.street_lamp_source else {
+            self.street_lamps.input = None;
+            return Ok(());
+        };
+        let Some(gpu) = &mut self.gpu else {
+            return Ok(());
+        };
+        if !gpu.renderer.street_lamps_ready() {
+            self.street_lamps.input = None;
+            return Ok(());
+        }
+        let Some(camera) = self.camera else {
+            return Ok(());
+        };
+        let mvp = self.mvp.as_ref().context("lamp actual Mvp")?;
+        anyhow::ensure!(
+            source.survey.owns(&mvp.world.index),
+            "lamp actual map owner retired/replaced"
+        );
+        let metro = self.metro_trip.frame()?;
+        let actor = if let Some(m) = metro {
+            let p = m.picture;
+            Actor {
+                point: [p.x, p.y],
+                velocity: [p.angle.cos() * p.velocity, p.angle.sin() * p.velocity],
+                height: p.view_height(),
+                lead: 0.25,
+            }
+        } else if self.game.driving {
+            let c = &self.game.car;
+            Actor {
+                point: [c.x, c.y],
+                velocity: [c.vx, c.vy],
+                height: 120. + c.vx.hypot(c.vy) * 3.4,
+                lead: 0.7,
+            }
+        } else {
+            let w = &self.game.walker;
+            Actor {
+                point: [w.x, w.y],
+                velocity: [w.vx, w.vy],
+                height: 100.,
+                lead: 0.3,
+            }
+        };
+        let street = !self.photo.active() && self.game.view != sop_core::play::View::Overhead;
+        let photo = self.photo.picture().map(|p| [p.x, p.y]);
+        let view = self.street_lamps.view(
+            self.scene_epoch,
+            actor,
+            self.overhead_zoom.factor(),
+            photo,
+            street,
+            camera.fov,
+            f64::from(gpu.config.width) / f64::from(gpu.config.height),
+            if self.game.paused || self.suspended || self.occluded {
+                0.
+            } else {
+                dt
+            },
+        )?;
+        let owners = self
+            .street_lamps
+            .sync_owners(self.streaming.as_ref().map(|s| {
+                s.cache
+                    .residents()
+                    .filter_map(|r| r.payload.as_ref().map(|p| &p.world))
+            }))?;
+        let env = Env {
+            world: &mvp.world,
+            stream: self.streaming.as_ref(),
+            navigation: self.streaming.as_ref().map(|s| &s.navigation),
+        };
+        let input = self.street_lamps.prepare(
+            source,
+            &env,
+            view,
+            self.streaming
+                .as_ref()
+                .map_or(0, |s| s.navigation.revision()),
+            owners,
+            self.launched.elapsed().as_secs_f64() * 1000.,
+            street,
+            self.lighting_state
+                .context("lamp Source dark missing")?
+                .dark,
+            self.progress.clock.t,
+        )?;
+        gpu.renderer.update_street_lamps(
+            &source.models,
+            &self.street_lamps.models,
+            self.street_lamps.counts,
+            &self.street_lamps.pools,
+            &self.street_lamps.glows,
+            input,
+            self.street_lamps.status.gathers,
+        )?;
+        Ok(())
+    }
+    pub(super) fn street_lamp_packet(
+        &self,
+        packet: sop_render::source_scene::SourceFramePacket,
+    ) -> Result<sop_render::source_scene::SourceFramePacket> {
+        if let Some(input) = self
+            .street_lamps
+            .input
+            .filter(|_| self.street_lamps.error.is_none())
+        {
+            packet.with_street_lamps(input)
+        } else {
+            Ok(packet)
+        }
+    }
+    pub(super) fn street_lamp_status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":sop_render::street_lamps::MAP_BYTES,"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":0,"generated_fill":false,"dynamic_headlights":false,"post_physics":false})
+    }
+}

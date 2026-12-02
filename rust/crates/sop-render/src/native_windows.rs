@@ -63,9 +63,9 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     ensure!(
         l.max_texture_array_layers >= 144
             && l.max_bindings_per_bind_group >= 11
-            && l.max_samplers_per_shader_stage >= 7
-            && l.max_sampled_textures_per_shader_stage >= 8
-            && l.max_non_sampler_bindings >= 14
+            && l.max_samplers_per_shader_stage >= 8
+            && l.max_sampled_textures_per_shader_stage >= 10
+            && l.max_non_sampler_bindings >= 17
             && l.max_buffer_size >= crate::facade_atlas::BASE_BYTES as u64
             && l.max_uniform_buffer_binding_size >= crate::facade_tables::TABLE_BYTES,
         "source windows aggregate limits"

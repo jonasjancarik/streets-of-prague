@@ -30,6 +30,7 @@ pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
 pub mod shared_atmosphere;
+pub mod street_lamps;
 pub mod shared_lighting;
 pub mod sky_admission;
 pub mod sky_composition;
@@ -136,6 +137,7 @@ pub struct Renderer {
     device_loss: device_loss::DeviceLossState,
     shared_lighting: Option<shared_lighting::ReadyLighting>,
     shared_atmosphere: Option<shared_atmosphere::ReadyAtmosphere>,
+    street_lamps:Option<street_lamps::Ready>,
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
     native_stone: Option<native_stone::ReadyNativeStone>,
@@ -379,6 +381,7 @@ impl Renderer {
             device_loss,
             shared_lighting: None,
             shared_atmosphere: None,
+            street_lamps:None,
             source_generation: 0,
             source_scene: None,
             native_stone: None,
@@ -936,7 +939,7 @@ impl Renderer {
             + self.retained_city_avatar_buffer_bytes()
             + self.retained_police_person_buffer_bytes()
             + self.retained_lighting_buffer_bytes()
-            + self.retained_atmosphere_buffer_bytes()
+            + self.retained_atmosphere_buffer_bytes()+self.street_lamp_gpu_bytes()
             + self.retained_native_asphalt_uniform_bytes()
             + self.retained_standing_tree_buffer_bytes()
             + self.retained_source_scene_buffer_bytes()

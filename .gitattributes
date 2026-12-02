@@ -33,3 +33,8 @@ rust/assets/standing-trees-v1.bin.gz binary
 
 # Original canonical Source fence and hedge procedural atlases.
 rust/assets/mapped-fences-v1.bin binary
+# Canonical unmodified Source lamp constructor bank.
+rust/assets/street-lamps-v1.bin.gz binary
+
+rust/assets/street-lamps-v1.json text eol=lf
+rust/crates/sop-world/src/models/street_lamps_descriptor.rs text eol=lf

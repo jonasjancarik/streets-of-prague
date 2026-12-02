@@ -105,6 +105,7 @@ pub struct SourceFramePacket {
     static_tram:Option<crate::static_tram::Input>,
     mapped_water:Option<crate::mapped_water::Input>,
     precipitation:Option<crate::precipitation::Input>,
+    street_lamps:Option<crate::street_lamps::Input>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -135,6 +136,7 @@ impl SourceFramePacket {
         self.native_asphalt = Some(input);
         Ok(self)
     }
+    pub fn with_street_lamps(mut self,input:crate::street_lamps::Input)->Result<Self>{ensure!(self.atmosphere.is_some(),"lamps require actual atmosphere");self.street_lamps=Some(input);Ok(self)}
     pub fn with_precipitation(mut self,input:crate::precipitation::Input)->Result<Self>{ensure!(self.atmosphere.is_some(),"precipitation requires same Source atmosphere");self.precipitation=Some(input);Ok(self)}
     pub fn with_mapped_water(mut self,input:crate::mapped_water::Input)->Result<Self>{ensure!(self.native_asphalt.is_some(),"water requires actual shared weather");self.mapped_water=Some(input);Ok(self)}
     pub fn with_static_tram(mut self,input:crate::static_tram::Input)->Result<Self>{ensure!(self.native_asphalt.is_some()&&self.native_pavement,"tram requires same actual ground/weather resources");ensure!(input.view_ready(),"deck held view unavailable");self.static_tram=Some(input);Ok(self)}
@@ -171,7 +173,7 @@ impl SourceFramePacket {
             navigation_map:false,
             native_asphalt: None,
             native_pavement:false,
-            native_setts:false,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,
+            native_setts:false,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,
         })
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
@@ -1392,6 +1394,7 @@ impl Renderer {
         let land_use=if packet.land_use.is_some()&&asphalt.is_some(){self.land_use.as_ref()}else{None};
         if let Some(kit)=land_use{kit.check(self)?;}
         if let Some(input)=packet.precipitation {input.check(&camera,target.extent)?;self.precipitation.as_ref().context("precipitation requested without GPU bank")?.check(self)?;}
+        if packet.street_lamps.is_some(){self.street_lamps.as_ref().context("lamp GPU bank missing")?.check(self)?;}
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -1401,6 +1404,7 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
+        if let Some(shared)=&self.shared_atmosphere{let u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=32;stats.upload_calls+=1;}
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=64;stats.upload_calls+=1;}
@@ -1434,6 +1438,7 @@ impl Renderer {
                     "BaseLightingNoPost frame"
                 }),
             });
+        if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
         {
             let bg = packet.background;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1698,6 +1703,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().draw(&mut pass,&mut stats,false);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(heads) = &self.signal_heads {
                 let mut drawn = crate::signal_heads::DrawCounts::default();
                 heads.draw(&mut pass, &mut drawn);
@@ -1846,6 +1852,7 @@ impl Renderer {
                 kit.draw(&mut pass, stone, windows, camera.view_projection, &self.pages, &mut stats);
             }
             stats.foot_shade_encode_ms = elapsed(foot_shade_start);
+            if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().draw(&mut pass,&mut stats,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if packet.metro_ride && let Some(ride)=&self.metro_ride {
                 ride.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
             }
@@ -1926,6 +1933,7 @@ impl Renderer {
                     0
                 }
                 + if packet.precipitation.is_some(){192}else{0}
+                + if packet.atmospheric().is_some(){32}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
                     304
@@ -1936,6 +1944,7 @@ impl Renderer {
                 + u64::from(windows.is_some())
                 + u64::from(display.is_some())
                 + u64::from(packet.precipitation.is_some())
+                + u64::from(packet.atmospheric().is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())
                 + if stone.is_some() { 2 } else { 0 };

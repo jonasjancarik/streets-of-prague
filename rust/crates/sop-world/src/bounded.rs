@@ -1032,6 +1032,28 @@ impl World {
     pub(crate) fn mapped_fence_height(&self, x:f64, y:f64)->f64 {
         self.capture_height(x,y)
     }
+    /// Source Lamps.height uses terrainAt BEFORE the kerb drop. Absence is
+    /// explicit: the raw sampler's outside-zero is never a placement proof.
+    pub fn lamp_terrain(&self, x: f64, y: f64) -> Option<f64> {
+        if ![x,y].into_iter().all(f64::is_finite) || !self.tiles.iter().any(|t| {
+            let b=t.metadata.r#box; x>=b[0]&&y>=b[1]&&x<b[2]&&y<b[3]
+        }) { return None; }
+        let h=self.base_ground_on(x,y,None); h.is_finite().then_some(h)
+    }
+    /// Source lowestBridge: smallest positive level ID among actual masked
+    /// bridge samplers. A missing declared grid is pending, not NoDeck.
+    pub fn lamp_deck(&self, x:f64,y:f64)->Result<Option<f64>> {
+        ensure!(self.lamp_terrain(x,y).is_some(), "lamp terrain owner missing");
+        ensure!(self.levels.len()==self.tiles[0].metadata.structures.len(), "lamp declared bridge grids pending");
+        let mut best:Option<(i32,f64)>=None;
+        for (l,s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {
+            if s.kind!=crate::levels::Kind::Bridge || s.level<=0 || !l.mask.at(x,y) {continue;}
+            let h=self.unmasked_level_height(l,s,x,y);
+            ensure!(h.is_finite(), "lamp actual bridge sample pending");
+            if best.is_none_or(|(id,_)|s.level<id) {best=Some((s.level,h));}
+        }
+        Ok(best.map(|(_,h)|h))
+    }
     pub fn ground(&self, x: f64, y: f64) -> f64 {
         self.ground_on(x, y, None)
     }
