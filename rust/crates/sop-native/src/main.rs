@@ -5947,7 +5947,8 @@ impl App {
                 return;
             }
         };
-        self.original_hatch_pose = Some((self.scene_epoch, bodies.frame.actors[1].transform));
+        self.original_hatch_pose = bodies.original_present
+            .then_some((self.scene_epoch, bodies.frame.actors[1].transform));
         self.foreground_bodies = Some(bodies);
         let bag_life_size = !self.photo.active() && self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
             && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.detailed_avatar_active());
