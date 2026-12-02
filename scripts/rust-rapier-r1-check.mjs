@@ -87,7 +87,7 @@ export function neighborStatus(s) {
   assert(u&&u.error===null,`captured neighbor refused: ${JSON.stringify(u)}`);
   assert(p.scene.shape_reservation_bytes<=63*1024*1024,'combined actual shapes exceed scene bound');
   assert(p.io.cache_cpu_bytes_including_temporary<=768*1024*1024,'inclusive captured-neighbor CPU bound');
-  assert(Array.isArray(p.installed)&&p.installed.some(t=>sameTile(t,[2,1])),'Home collider/pin was lost');
+  assert(Array.isArray(p.installed)&&p.installed.some(t=>sameTile(t,p.home??[2,1])),'Home collider/pin was lost');
   assert(p.poses.filter(x=>x.detached).every(x=>x.sleeping&&!x.proxy_contact),'sleeping Home prop changed while crossing');
   assert(!u.pending||u.pending.worker_reservation_bytes===384*1024*1024,'wrong upgrade worker reservation');
   if(u.wait==='failed_source_or_preflight')assert.fail(`required neighbor source failed: ${u.error}`);
@@ -183,15 +183,40 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
   assert.equal(segment,points.length,'ordinary street approach did not complete');
   s=await inspectBins(s); // Genuine E exit, audited road walk/Eye, original E remount.
   check(s);assert.equal(s.physics.knocks,0,'unexpected contact before the mapped-bin approach');
+  let approachReposition=null;
+  if(source.contact_reverse_point) {
+    const from=[s.game.car.x,s.game.car.y],target=source.contact_reverse_point,
+      collisions=s.game.collisions;let count=0,distance=0,best=Infinity,stalled=0,reached=false;
+    assert(Math.hypot(target[0]-from[0],target[1]-from[1])<30,'bounded just-driven street reposition');
+    for(;count<2400;count++) {
+      const c=s.game.car,travel={...s,game:{...s.game,car:{...c,h:c.h+Math.PI}}},
+        ctl=pursuit(travel,0,from,[target],{cruise:1.4,turnSpeed:1,arrival:.5});
+      if(ctl.reached){reached=true;break;}
+      s=await step({throttle:-ctl.input.throttle,steer:-ctl.input.steer});check(s);
+      distance+=Math.hypot(s.game.car.x-c.x,s.game.car.y-c.y);
+      assert.equal(s.game.collisions,collisions,'ordinary reverse contacted a genuine collider');
+      assert.equal(s.physics.knocks,0,'unexpected prop contact while reversing along the street');
+      const left=Math.hypot(s.game.car.x-target[0],s.game.car.y-target[1]);
+      if(left<best-.03){best=left;stalled=0;}else stalled++;
+      assert(stalled<240,'ordinary reverse reposition is obstructed');
+    }
+    assert(reached,'ordinary reverse did not reach the just-driven source segment');
+    s=await step({handbrake:true},180);check(s);
+    assert.equal(s.game.collisions,collisions);assert.equal(s.physics.knocks,0);
+    approachReposition={from,target,steps:count,distance,direction:'ordinary reverse',source:source.contact_reverse_source};
+    mark('r1-ordinary-contact-reposition',s);
+  }
   const target=source.rows.find(r=>r.row===contactRow).point;
-  const contactStart=[s.game.car.x,s.game.car.y];let accepted;
+  const contactStart=[s.game.car.x,s.game.car.y],contactCollisions=s.game.collisions;let accepted;
   for(let i=0;i<1200;i++) {
     const control=pursuit(s,0,contactStart,[target],{cruise:3.8,turnSpeed:2.8,arrival:.1});
     assert(!control.reached,'actual mapped target reached without an accepted bin contact');
     s=await step(control.input);const p=check(s);
+    if(approachReposition)assert.equal(s.game.collisions,contactCollisions,'mapped-bin approach hit a genuine legacy collider');
     if(p.knocks){accepted=structuredClone(p.last_knocks);break;}
   }
   assert(accepted?.length,'ordinary Physical input produced no accepted Rapier prop contact');
+  if(approachReposition)assert(accepted.some(k=>k.row===contactRow),'selected genuine bin contact absent');
   assert(accepted.every(k=>source.rows.some(r=>r.row===k.row)&&k.speed>2.5&&k.point.every(Number.isFinite)&&k.normal.every(Number.isFinite)));
   assert(s.physics.poses.some(p=>p.detached),'accepted Source knock did not transition the same prop');
   mark('r1-actual-knock',s);
@@ -254,7 +279,7 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
   assert.equal(s.progress.clock,clock);
   assert.deepEqual(facadeSnapshot(s,facadeProof),frozenFacades,'same-map Source load lost authenticated fine tile ownership');
   await shot('r1-loaded-standing-third','third');mark('r1-source-load-reset',s);
-  return {accepted,neighbor,retreat:{steps:retreatSteps,distance:retreatDistance,direction:'ordinary reverse along just-driven street',
+  return {accepted,neighbor,approach_reposition:approachReposition,retreat:{steps:retreatSteps,distance:retreatDistance,direction:'ordinary reverse along just-driven street',
     clear_of_proxy:true},after_contact:beforeLoad,after_load:retained(s),fixed_boundaries:steps,
     fine_facades:facadeProof?{authentication:facadeProof,owner:facadeSnapshot(s,facadeProof),
       scope:'complete selected parent groups only; other coarse buildings retained; source colliders/support unchanged'}:null,
@@ -285,6 +310,8 @@ export function selfTest(){
     scene:{...s.physics.scene,shape_reservation_bytes:55_004_480},
     io:{cache_cpu_bytes_including_temporary:700*1024*1024,upgrade:{error:null,pending:{worker_reservation_bytes:384*1024*1024}}}}};
   neighborStatus(neighbor);
+  const praha=structuredClone(neighbor);praha.physics.home=[52,61];praha.physics.installed=[{tile:[52,61],generation:1}];neighborStatus(praha);
+  praha.physics.installed=[{tile:[2,1],generation:1}];assert.throws(()=>neighborStatus(praha));
   for(const mutate of [s=>s.physics.installed=[],s=>s.physics.io.upgrade.error='MissingTerrain',
     s=>s.physics.io.cache_cpu_bytes_including_temporary=769*1024*1024,
     s=>s.physics.scene.shape_reservation_bytes=64*1024*1024]) {

@@ -143,3 +143,39 @@ failed: `1796166084578-37080` exposed pre-world status handling,
 `1796166511373-34628` exposed an unconsumed observer camera turn. They are
 preserved alongside the focused observer repairs. Western underpass admission,
 wider contacts/interpolation and required R2 driving remain open.
+
+## Standing-tree contact approach revision
+
+The later complete-standing candidate `47f5abdf` (source `6230f237`)
+passes the early real GPU callback/recovery and unchanged CPU Scene checks in
+`docs/evidence/rust-rapier-praha-smoke/1796170730836-47620`. Its subsequent
+row16072 contact attempt remains **failed**: 86 legitimate legacy collisions,
+0.460 damage and no accepted knock after 107.23 simulated seconds. Prepared
+tree ordinal26 at `[-4113.2998,2218.5]` is adjacent to that bin at
+`[-4113.1001,2217.69995]`; its admitted NativeKnown cells obstruct the old
+approach. This receipt is not a native exit/recovery failure or a prop-contact
+qualification, and the standing cells remain intact.
+
+The observer now selects the other genuinely admitted Home row16071 at
+`[-4113.7998046875,2225.89990234375]`. After the same ordinary inspection and
+remount, it reverses along the already-driven actual Petřínská segment
+`25674684>25674694>0` to `[-4146.223095324163,2218.018681690901]`,
+22 m behind the authored `[-4124.28,2219.6]` point, then makes the shallow
+forward curb approach. The reverse goes against the mapped one-way direction;
+it is ordinary input, with no legal DriveWay claim. Actual reverse steps and
+distance are retained in `r1.approach_reposition`. A new legacy collision or
+bounded obstruction fails promptly rather than repeatedly driving into a trunk.
+Contact speed >2.5 m/s, selected-row identity, natural sleep, support, owner,
+GPU/save and source-data guards remain required.
+
+A read-only candidate check against the eight genuine nearby trunk rasters
+recorded in the failure finds no blocked footprint samples on the ideal shallow
+approach (13.662 degrees); the actual northern building outline also stays
+clear of that candidate. This is **not** a swept controller, World/support or
+live path certificate. The ordinary controls and real collision/support remain
+authoritative. Both source rows and all trees are unchanged. The shared neighbor
+observer now checks the actual validated `physics.home` rather than assuming
+Újezd `[2,1]`, with focused checks for the real Praha `[52,61]` owner.
+Syntax/source-plan/neighbor-owner self-checks pass; Root must run and review the
+unchanged Western command before any new contact or underpass claim. No lane
+game, GPU, build or performance run was made.
