@@ -1,0 +1,117 @@
+# Canonical mature lower-stem contacts in the R2 Scene
+
+This opt-in R2 slice gives nearby mature broadleaf lower stems genuine fixed
+colliders in the same Rapier Scene as the original Hatch and mapped bins.
+It closes the actual weather/bin route's tree5/36 contact barrier. It does not
+complete tree falling, young-tree/shrub/conifer interaction, upper branches,
+TreeEscape or the default driving migration. Existing legacy handling remains
+available; Physical is the sole handling mode.
+
+## Actual failure and source geometry
+
+Immutable `ccb189db` receipt `1796187561800-41108` remains failed. The original
+Hatch genuinely detached bin16071 at4.7146226m/s and delivered one Bin event
+with0.10018573 damage. The next capture requested24 ordinary braked ticks;
+after one tick, the next preflight held at mature tree52_61/5. World/ground and
+all25 collision/fine tiles were ready, with no pending jobs/errors. This was
+missing rigid-tree admission, not delayed IO or a reason to waive the guard.
+
+Actual PreparedStanding rows5 and36 are at(-4113.1001,2225.2) and
+(-4113,2226.2), with Source crown scales3.349733 and3.206576. Both exceed the
+Source normal-broadleaf3.2 snap cutoff. Mature27 at(-4113.2998,2235.1001) has
+scale4.009683. These are provenance/eligibility observations, never heights.
+
+The immutable authenticated PreparedTrees bank executes the original
+`streetTreeGeometry` constructors. Parts4/5 each have an explicit lower-stem
+wood component:45 original vertices and64 original triangles, selected by
+`part.x>0.5 && part.y>=0` for every triangle vertex. The original tube is open;
+no fabricated endpoint caps, cylinder, collision-grid mesh or recovered render
+mesh is substituted. Its canonical radius is below0.086 source units, below
+the Source outline-fitting threshold0.15. X/Z remain authored. Y uses the
+actual packed yearly stem, real matrix-Y scale, Source crown_base and per-vertex
+rise. Tree5's fitted model-ground is12.34910 and crown foot14.54910. Full source
+matrix transforms and f64 map-space cooking retain the original winding.
+
+Physical rest geometry deliberately excludes visual wind deformation. This is
+an explicit native static-tree approximation, not a bound on nonlinear visual
+animation. Possible upper-wood contact and non-mature/non-broadleaf candidates
+still produce typed pre-step holds rather than omitted colliders or guessed
+heights. Source neighbor helper trees are removed before prepared instance
+output. Runtime identity is the actual World/ticket/ordinal plus the shared
+canonical model owner, not a numeric placement hash or row whitelist.
+
+## Admission, ownership and budgets
+
+The host borrows its already retained `Arc<PreparedTrees>` and verifies that the
+current standing renderer owns that exact model. The Scene cold-caches two
+bounded canonical templates. Every pre-step scan includes the current/swept
+original Hatch and every detached prop, including parked/sleeping states.
+The scan charges at most65,536 row/body/bound operations and allocates nothing
+on unchanged steps. All relevant overlapping stems must fit the two slots; capacity/unsupported
+kind/upper-wood conditions hold before simulation. Fixed standing bins do not
+need static-static contact pairs.
+
+Each stem uses the same conservative source-trimesh reservation as the world
+cooker:45×48 +64×256 +4096 =22,640B, including converted inputs. The pair is
+45,280B. Full accepted Western+R2 shapes65,995,872B become66,041,152B, below
+63MiB66,060,288B by19,136B. No global limit or opaque shape estimate changed.
+The actual CPU Home fixture reports32,492,544B shapes. Bounded template/slot/
+receipt storage stays below16KiB inside the existing1MiB records allowance;
+the actual Scene reports its real total. The canonical model payload is shared
+with `App.standing_source` and reported separately, not allocated/charged twice.
+Backend allocator scratch/RSS remains unmeasured.
+
+Only shapes proved clear of all relevant bodies can retire at the cold boundary
+before another cook. Candidate input, final shape and collider counts preflight
+before allocation; all needed old/new storage remains under the same Scene
+reservation. Required shapes are not retired for visibility. Explicit source
+owner footprints join the existing support-pin transaction, including sleeping
+prop contacts. This keeps the actual World/IR/cache payload resident and charged.
+Source replacement preflights exact row matrix/year data, then rebinds the same
+collider to the new ticket/World synchronously. A source change refuses.
+
+New fixed colliders publish their real broad-phase AABBs before the next vehicle
+query, without a second physics step or consuming modified-body state through a
+separate collision pipeline. GPU loss preserves the CPU Scene/model/poses.
+Logical Source load creates a new Scene rather than serializing backend state.
+
+## Damage, events and practical observer
+
+Real solved contacts against these colliders enter the existing max-per-step
+Wall path. Original Hatch damage, dent bookkeeping, collision scalar and ordinary
+CoreImpacts/audio submission remain its existing once-only consumers. There is
+no second shove, timber snap sound, fallback wall event or synthetic impulse.
+Mature trees are fixed collision-grid obstacles in Source; timber/hedge sounds
+belong to actual snapping, which this slice leaves pending.
+
+`physics.trunks` exposes current exact contacts and the strongest genuinely
+delivered Wall candidate retained across captures, with epoch/Scene sequence,
+ticket/ordinal, source digest, real point/normal and selected solver-point normal
+impulse. That impulse is not claimed to be a whole-pair tangent/momentum total.
+Its damage is the exact amount applied by the existing Wall consumer. Native
+audio retains its own real submission/cooldown/output result.
+
+Add `--trunk-contact-check` to the existing `--prop-impact-check` R2 weather/bin
+scenario. It requires the genuine delivered Wall receipt, exact Source damage, one
+matching existing Native Wall audio submission and actual standing aggregate
+draws in the existing TPV/top pictures. Damage may legitimately be zero below
+the Source threshold; the receipt records whether it was met. It adds no actor, route, game process,
+clock manipulation, lifecycle or source mutation. The shared ordinary exit/Eye,
+pause/GPU, save/menu/fresh lifecycle remains Root's combined qualification.
+Visible dent shading, high-speed/falling/destruction and audible output are not
+claimed. Root must review the same actual street/tree/bin pictures and run the
+ordinary encounter before any live acceptance claim.
+
+## Focused checks
+
+Two CPU checks pass: the actual52_61 mature pair cooks and gives the real Hatch
+a solved Wall impact/damage through one Scene; the canonical component/reservation
+case stays within existing envelopes. The actual case proves query visibility
+before stepping, actual World/model identity, parked support retention and
+foreign-model refusal. Primitive floors and a new geometry/precision corpus are
+not used. Native feature-bin and affected physics-test strict checks pass,
+as does default Native bin strict. Final actual pair totals are32,492,544B
+shapes/287,628B records. Observer syntax and full R2 self-check pass. Early
+private checks caught two style lints and one array type-inference error;
+those attempts failed and were corrected. No lane release/GPU/game run was
+made. Shared Wasm/build and live device acceptance remain Root's combined gate.

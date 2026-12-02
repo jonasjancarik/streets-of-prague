@@ -118,10 +118,10 @@ impl State {
         ensure!(self.scene.is_none()&&!requested||self.scene.is_none()&&self.requested,"R2 admission requires the shared Scene before configuration");
         self.r2_requested=requested;Ok(())
     }
-    pub fn prepare_r2(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs)->Result<bool> {
+    pub fn prepare_r2(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>)->Result<bool> {
         ensure!(self.r2_requested&&self.ready()&&epoch==self.epoch,"R2 source/epoch not ready");
         let scene=self.scene.as_mut().context("R2 Scene absent")?;
-        self.r2_hold=scene.r2_standing_contact(car,matrix,input).map_err(|e|anyhow::anyhow!("R2 standing-contact preflight: {e:?}"))?;
+        self.r2_hold=scene.prepare_r2_trunks(epoch,trees,car,matrix,input).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
         if self.r2_hold.is_some(){self.discard_wall_debt();return Ok(false);}
         scene.prepare_r2(epoch,car,matrix,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;Ok(true)
     }
@@ -130,6 +130,7 @@ impl State {
         self.scene.as_mut().context("R2 Scene absent")?.run_r2(epoch,car,controls,input,road).map_err(|e|anyhow::anyhow!("R2 one world step: {e:?}"))
     }
     pub fn r2_weather_supported(&self)->bool{self.r2_requested}
+    pub fn r2_trunks_active(&self)->bool{self.scene.as_ref().is_some_and(Scene::r2_trunks_active)}
     pub fn take_r2_prop_impacts(&mut self,epoch:u64)->Result<crate::native_physics::prop_impacts::Batch>{
         ensure!(epoch==self.epoch&&self.r2_requested,"R2 prop owner absent");
         self.scene.as_mut().context("R2 prop Scene absent")?.take_r2_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 prop receipt: {e:?}"))
@@ -786,6 +787,6 @@ impl State {
         !self.requested || (self.ready && !self.support_unready)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

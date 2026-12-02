@@ -6,6 +6,7 @@ mod backend;
 mod cook;
 pub mod hatch;
 mod r2;
+mod trunks;
 pub mod prop_impacts;
 mod tires;
 mod raycast_vehicle;
@@ -274,6 +275,7 @@ pub struct Scene {
     props: Vec<Prop>,
     proxy: Option<(Body, [f64; 3])>,
     r2: Option<Box<r2::R2>>,
+    trunks: Option<Box<trunks::Trunks>>,
     pins: pins::Pins,
     poses: Vec<Pose>,
     knocks: Vec<Knock>,
@@ -301,7 +303,9 @@ impl Scene {
         {
             return Err(Error::Limit);
         }
-        let pins = pins::Pins::new(map.clone(), limits.chunks, limits.props + 1)
+        // Props + legacy/physical Hatch + two source-owner trunk pins fit the
+        // existing hard40-footprint envelope; no new residency limit.
+        let pins = pins::Pins::new(map.clone(), limits.chunks, limits.props + 5)
             .map_err(|_| Error::Limit)?;
         Ok(Self {
             epoch,
@@ -315,6 +319,7 @@ impl Scene {
             props: Vec::with_capacity(limits.props),
             proxy: None,
             r2: None,
+            trunks: None,
             pins,
             poses: Vec::with_capacity(limits.props),
             knocks: Vec::with_capacity(limits.props),
@@ -395,6 +400,9 @@ impl Scene {
         {
             return Err(Error::ForeignSource);
         }
+        if let Some(i)=old && let Some(trunks)=&self.trunks{
+            trunks.check_replace(self.chunks[i].ticket,&cooked.world)?;
+        }
         if old.is_none() && self.chunks.len() == self.limits.chunks {
             return Err(Error::Limit);
         }
@@ -403,6 +411,8 @@ impl Scene {
             .iter()
             .map(|c| c.colliders.len())
             .sum::<usize>()
+            .checked_add(self.trunks.as_ref().map_or(0,|t|t.count()))
+            .ok_or(Error::Limit)?
             .checked_add(cooked.colliders.len())
             .is_none_or(|n| n > self.limits.colliders)
         {
@@ -414,6 +424,8 @@ impl Scene {
             .iter()
             .map(|c| c.bytes)
             .sum::<usize>()
+            .checked_add(self.trunks.as_ref().map_or(0,|t|t.bytes()))
+            .ok_or(Error::Limit)?
             .checked_add(cooked.shape_bytes)
             .and_then(|b| {
                 b.checked_add(if self.r2.is_some() {
@@ -429,6 +441,9 @@ impl Scene {
         Ok(old)
     }
     fn commit_install(&mut self, ticket: Ticket, cooked: Cooked, old: Option<usize>) {
+        if let Some(i)=old && let Some(trunks)=self.trunks.as_mut(){
+            trunks.replace(self.chunks[i].ticket,ticket,&cooked.world);
+        }
         let mut colliders = Vec::with_capacity(cooked.colliders.len());
         for collider in cooked.colliders {
             let handle = self.backend.insert_static(collider);
@@ -616,8 +631,9 @@ impl Scene {
         let extra = extra.map(|c| pins::Footprint {
             bounds: [c[0] - radius, -c[2] - radius, c[0] + radius, -c[2] + radius],
         });
+        let trunks=self.trunks.iter().flat_map(|t|t.pins(&self.map));
         self.pins
-            .prepare(&self.map, props.chain(extra).chain(car).chain(physical))
+            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(trunks))
             .map_err(|e| match e {
                 pins::Error::ForeignMap => Error::ForeignMap,
                 pins::Error::Limit => Error::Limit,
@@ -696,6 +712,7 @@ impl Scene {
             + self.props.capacity() * std::mem::size_of::<Prop>()
             + self.poses.capacity() * std::mem::size_of::<Pose>()
             + self.knocks.capacity() * std::mem::size_of::<Knock>()
+            + self.trunks.as_ref().map_or(0,|_|trunks::Trunks::records_bytes())
             + self
                 .chunks
                 .iter()
@@ -718,6 +735,7 @@ impl Scene {
             fault: self.fault,
             owned_bytes,
             shape_reservation_bytes: self.chunks.iter().map(|c| c.bytes).sum::<usize>()
+                + self.trunks.as_ref().map_or(0,|t|t.bytes())
                 + if self.r2.is_some() {
                     r2::SHAPE_CAPACITY_BYTES
                 } else {

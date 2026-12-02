@@ -17,6 +17,7 @@ pub enum Finished {}
 pub enum Key {}
 impl State {
     pub fn r2_weather_supported(&self)->bool{false}
+    pub fn r2_trunks_active(&self)->bool{false}
     pub fn enable_r2(&mut self,requested:bool)->Result<()> {ensure!(!requested,"--rapier-r2 requires feature rapier-physics");Ok(())}
     pub fn new(requested: bool) -> Self {
         Self { requested }

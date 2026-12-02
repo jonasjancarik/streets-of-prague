@@ -386,9 +386,13 @@ impl App {
                 return Ok(false);
             }
         }
+        if let Some(source)=self.standing_source.as_ref()
+            && self.gpu.as_ref().is_none_or(|g|!g.renderer.standing_tree_owns(source)){
+            hold!("actual_trunk_model_picture_owner");
+        }
         if !self
             .physics
-            .prepare_r2(u64::from(self.scene_epoch), original, matrix, &input)?
+            .prepare_r2(u64::from(self.scene_epoch), original, matrix, &input,self.standing_source.as_ref())?
         {
             if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){contacts.cancel_external(crowd)?;}
             return Ok(false);

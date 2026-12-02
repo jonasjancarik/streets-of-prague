@@ -410,6 +410,10 @@ impl crate::Renderer {
     pub fn standing_tree_status(&self) -> Option<Status> {
         self.standing_trees.as_ref().map(|r| r.frame.status)
     }
+    /// The actual retained model bank, not a numerically equal second asset.
+    pub fn standing_tree_owns(&self,source:&PreparedTrees)->bool{
+        self.standing_trees.as_ref().is_some_and(|r|source.owns(&r.source.identity())&&r.check(self).is_ok())
+    }
     pub fn standing_tree_bytes(&self) -> (usize, u64) {
         self.standing_trees.as_ref().map_or((0, 0), |r| {
             (

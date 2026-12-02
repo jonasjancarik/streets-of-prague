@@ -44,7 +44,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
 pub(super) struct R2 {
     hatch: Hatch,
     proxies: Proxies,
-    pending: bool,
+    pub(super) pending: bool,
     last: Option<Readback>,
     prop_effects: super::prop_impacts::Effects,
 }
@@ -66,7 +66,7 @@ impl Scene {
     pub fn r2_status(&self) -> serde_json::Value {
         self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"pending_contacts":r.pending,"readback":r.last,
             "tires":r.hatch.tires_status(),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.body().into_raw_parts(),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
-            "prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"unsupported_before_step","tree_fall":false}))
+            "prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_lower_stems_with_explicit_remaining_guards","tree_fall":false}))
     }
     /// NativeKnown standing trunks have a genuine 2D disk but no authored rigid
     /// height. Do not invent a cylinder: first-profile admission holds before a
@@ -345,8 +345,11 @@ impl Scene {
             y: l.y,
             mass: car.mass(),
         });
-        for chunk in &self.chunks {
-            for &other in &chunk.colliders {
+        let trunk_handles=self.trunks.as_ref().map_or([None;super::trunks::CAPACITY],|t|t.handles());
+        if let Some(trunks)=self.trunks.as_mut(){trunks.begin();}
+        // The same solver response and existing Source Wall notification path
+        // owns mature fixed-stem impacts; no second shove or timber snap event.
+        for other in self.chunks.iter().flat_map(|c|c.colliders.iter().copied()).chain(trunk_handles.into_iter().flatten()) {
                 let Some(pair) = self
                     .backend
                     .world
@@ -377,6 +380,9 @@ impl Scene {
                             .position()
                             .transform_point(local);
                         let speed = (velocity + omega.cross(lever)).dot(normal).max(0.);
+                        if let Some(trunks)=self.trunks.as_mut(){
+                            trunks.contact((self.epoch,self.steps),other,point.to_array(),normal.to_array(),(normal*p.data.impulse).to_array(),speed);
+                        }
                         let vertical = normal.y.abs() > 0.7;
                         let hit = motion::Impact {
                             speed,
@@ -397,8 +403,9 @@ impl Scene {
                         }
                     }
                 }
-            }
         }
+        let wall_damage=wall.map_or(0.,|hit|(hit.speed-3.).max(0.)*0.85);
+        if let Some(trunks)=self.trunks.as_mut(){trunks.finish(wall,controls.is_some(),wall_damage);}
         let collisions = u64::from(wall.is_some());
         let impact = wall
             .iter()
@@ -406,7 +413,7 @@ impl Scene {
             .map(|r| r.speed)
             .fold(0., f64::max);
         if let Some(hit) = wall {
-            car.damage += (hit.speed - 3.).max(0.) * 0.85;
+            car.damage += wall_damage;
             car.knock_dent(hit.x, hit.y, hit.speed, None)
                 .map_err(|_| Error::Invalid)?;
         }

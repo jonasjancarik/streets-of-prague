@@ -1,0 +1,247 @@
+use super::*;
+use sop_world::{AssetSource, tile_job::TileBytes};
+use std::{
+    path::PathBuf,
+    task::{Context, Poll, Waker},
+};
+struct Files(PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+fn ready<F: std::future::Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        _ => panic!("local files"),
+    }
+}
+#[test]
+fn actual_mature_pair_uses_canonical_stems_one_scene_and_real_wall_damage() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(52, 61)))
+        .unwrap()
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .build_r1(index.clone(), Some(context), None, || false)
+        .unwrap();
+    let models = Arc::new(PreparedTrees::prepare().unwrap());
+    let trees = &tile.world.standing.as_ref().unwrap().instances;
+    assert!((f64::from(trees.matrices[5][12]) + 4113.10009765625).abs() < 1e-8);
+    assert!((f64::from(trees.matrices[36][14]) + 2226.199951171875).abs() < 1e-8);
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(
+        1,
+        index,
+        assets,
+        Limits {
+            shape_bytes: 63 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ticket = Ticket {
+        tile: TileId(52, 61),
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene
+        .install(
+            1,
+            ticket,
+            Cooked::prepare(
+                tile.physics.as_ref().unwrap().as_ref().unwrap(),
+                CookLimits::default(),
+                || false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    // Controlled CPU contact setup on the actual source World, not an ordinary
+    // live driving receipt. No primitive floor or patched tree geometry.
+    let mut car = sop_core::driving::Car::new(
+        f64::from(trees.matrices[5][12]) - 3.1,
+        -f64::from(trees.matrices[5][14]),
+        0.,
+    );
+    car.vx = 4.8;
+    let mut support = sop_core::support::Support::default();
+    support.track(&*tile.world, car.x, car.y);
+    let mut matrix = sop_core::presentation::car_transform(&car, &support, &*tile.world)
+        .unwrap()
+        .render_matrix_f64()
+        .to_cols_array_2d();
+    let input = actors::Inputs::default();
+    let mut hit = None;
+    let mut admitted = false;
+    for _ in 0..180 {
+        assert_eq!(
+            scene
+                .prepare_r2_trunks(1, Some(&models), &car, matrix, &input)
+                .unwrap(),
+            None
+        );
+        scene.prepare_r2(1, &car, matrix, &input).unwrap();
+        let before = scene.steps();
+        if scene.r2_trunks_active() {
+            let first = !admitted;
+            admitted = true;
+            let t = scene.trunks.as_ref().unwrap();
+            assert!(
+                t.slots
+                    .iter()
+                    .flatten()
+                    .all(|s| Arc::ptr_eq(&s.world, &tile.world))
+            );
+            assert!(t.slots.iter().flatten().any(|s| s.ordinal == 5));
+            assert_eq!(
+                scene.steps(),
+                before,
+                "cold first-use admission must not step"
+            );
+            if first {
+                use rapier3d_f64::{parry::query::Ray, prelude::QueryFilter};
+                let stem = scene.trunks.as_ref().unwrap().templates[0]
+                    .positions(trees.matrices[5], trees.yearly[5])
+                    .unwrap()
+                    .0;
+                let ground = stem.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+                let hit = scene
+                    .backend
+                    .world
+                    .broad_phase
+                    .as_query_pipeline(
+                        scene.backend.world.narrow_phase.query_dispatcher(),
+                        &scene.backend.world.bodies,
+                        &scene.backend.world.colliders,
+                        QueryFilter::default().exclude_collider(scene.r2_body().unwrap().collider),
+                    )
+                    .cast_ray(
+                        &Ray::new(
+                            Vector::new(
+                                f64::from(trees.matrices[5][12]) - 1.,
+                                ground + 0.8,
+                                f64::from(trees.matrices[5][14]),
+                            ),
+                            Vector::X,
+                        ),
+                        2.,
+                        true,
+                    )
+                    .unwrap();
+                assert!(
+                    scene
+                        .trunks
+                        .as_ref()
+                        .unwrap()
+                        .handles()
+                        .into_iter()
+                        .flatten()
+                        .any(|h| h == hit.0),
+                    "new canonical stem must be visible to actual queries before stepping"
+                );
+                assert_eq!(scene.steps(), before);
+            }
+        }
+        let step = scene
+            .run_r2(
+                1,
+                &mut car,
+                Some(sop_core::driving::Controls {
+                    handbrake: hit.is_some(),
+                    ..Default::default()
+                }),
+                &input,
+                Default::default(),
+            )
+            .unwrap();
+        if step.collisions > 0 {
+            hit = Some((car.damage, scene.trunks.as_ref().unwrap().contacts));
+        }
+        scene.take_r2_prop_impacts(1).unwrap();
+        scene.acknowledge_r2(1).unwrap();
+        matrix = sop_core::presentation::Transform {
+            origin: car.origin,
+            axes: car.axes,
+        }
+        .render_matrix_f64()
+        .to_cols_array_2d();
+    }
+    assert!(admitted);
+    let (damage, contacts) = hit.expect("actual mature stem needs a genuine solved wall impact");
+    assert!(
+        damage > 0.
+            && contacts.into_iter().flatten().any(|c| c.ordinal == 5
+                && c.closing_speed > 1.2
+                && DVec3::from_array(c.impulse).length() > 0.)
+    );
+    let wall = scene
+        .trunks
+        .as_ref()
+        .unwrap()
+        .last_wall
+        .expect("retain the genuine delivered Wall receipt across quiet frames");
+    assert_eq!(wall.epoch, 1);
+    assert!(wall.sequence <= scene.steps());
+    assert!(wall.damage > 0.);
+    assert!((wall.damage - (wall.closing_speed - 3.).max(0.) * 0.85).abs() < 1e-12);
+    let shape = scene.status().shape_reservation_bytes;
+    let handles = scene.trunks.as_ref().unwrap().handles();
+    assert!(scene.status().owned_bytes < 1024 * 1024 && shape < 63 * 1024 * 1024);
+    assert!(
+        matches!(scene.retire(1, ticket), Err(Error::Pinned(_))),
+        "parked supported owner must remain resident"
+    );
+    assert!(
+        Arc::strong_count(&models) > 1,
+        "GPU-independent Scene must retain its actual canonical model"
+    );
+    assert_eq!(scene.trunks.as_ref().unwrap().handles(), handles);
+    assert_eq!(scene.status().shape_reservation_bytes, shape);
+    let foreign = Arc::new(PreparedTrees::prepare().unwrap());
+    assert!(matches!(
+        scene.prepare_r2_trunks(1, Some(&foreign), &car, matrix, &input),
+        Err(Error::ForeignSource)
+    ));
+    assert_eq!(scene.trunks.as_ref().unwrap().handles(), handles);
+    eprintln!(
+        "actual mature pair shape={} records={} canonicalSlot={} WesternWith2={}",
+        shape,
+        scene.status().owned_bytes,
+        SHAPE_BYTES,
+        65_995_872 + 2 * SHAPE_BYTES
+    );
+}
+#[test]
+fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
+    let source = PreparedTrees::prepare().unwrap();
+    for part in [4, 5] {
+        let t = Template::prepare(&source, part).unwrap();
+        assert!(t.vertices.iter().any(|v| v.rise == 0.) && t.vertices.iter().any(|v| v.rise == 1.));
+        assert!(
+            t.triangles
+                .iter()
+                .flatten()
+                .all(|i| (*i as usize) < VERTICES)
+        );
+    }
+    const {
+        assert!(65_995_872 + 2 * SHAPE_BYTES <= 63 * 1024 * 1024);
+    }
+    assert!(Trunks::records_bytes() < 16 * 1024);
+}
