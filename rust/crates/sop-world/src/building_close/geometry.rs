@@ -346,11 +346,18 @@ pub(crate) fn prepare_limited(
     let f = w.input[0].facade.map(f64::from);
     let style = f[3].floor() as usize;
     ensure!(
-        style <= 1 || style == 4,
-        "close current supported complete older houses and houses; other profiles remain coarse"
+        style <= 2 || style == 4,
+        "close current supported complete older, functionalist and family houses; panel profiles remain coarse"
     );
+    let look = (((f[3] - style as f64) * 32768.).floor() as usize) % 16;
+    let interwar = look == 13;
     let width = f[2] % 1024.;
-    let bays = (width / tables().f_bay[style] + 0.5).floor() as usize;
+    let pitch = if interwar {
+        tables().f_mod[13]
+    } else {
+        tables().f_bay[style]
+    };
+    let bays = (width / pitch + 0.5).floor() as usize;
     ensure!(bays > 0 && bays <= 35, "Source bays");
     let bay = width / bays as f64;
     let seed = ((f[3] - style as f64) * 32768.).floor() % 997.;
@@ -483,8 +490,13 @@ pub(crate) fn prepare_limited(
             Ok(())
         };
         band(&mut out, miny, 0f64.min(maxy))?;
-        band(&mut out, (ground + 3. * storey).max(miny), maxy)?;
-        for row in 0..=3 {
+        let upper_rows = if interwar { 8 } else { 3 };
+        band(
+            &mut out,
+            (ground + upper_rows as f64 * storey).max(miny),
+            maxy,
+        )?;
+        for row in 0..=upper_rows {
             let bottom = if row > 0 {
                 ground + (row - 1) as f64 * storey
             } else {
@@ -501,7 +513,14 @@ pub(crate) fn prepare_limited(
                 let fits = *eligibility
                     .entry((j, row))
                     .or_insert_with(|| fits(w, layer, j, bottom, h, bay));
-                if !fits {
+                if !fits || (row > 3 && layer != 113) {
+                    // This family uses Source's high-floor masonry and clipped
+                    // infill. Retain the already-published older/house contract.
+                    let infill = if style == 2 {
+                        if fits { 0 } else { 10 }
+                    } else {
+                        16
+                    };
                     let lo = j as f64 * bay;
                     let hi = lo + bay;
                     let top = bottom + h;
@@ -514,7 +533,7 @@ pub(crate) fn prepare_limited(
                         ],
                         layer as i32,
                         1.,
-                        16,
+                        infill,
                         None,
                         None,
                         bay,
@@ -528,7 +547,7 @@ pub(crate) fn prepare_limited(
                         ],
                         layer as i32,
                         1.,
-                        16,
+                        infill,
                         None,
                         None,
                         bay,

@@ -206,8 +206,8 @@ pub fn shape(
     awning: bool,
 ) -> Result<Shape> {
     ensure!(
-        (style <= 1 || style == 4) && !matches!(layer, 28 | 122 | 123 | 125 | 113),
-        "close current complete older-house and house profiles; other styles stay coarse"
+        (style <= 2 || style == 4) && !matches!(layer, 28 | 122 | 123 | 125),
+        "close current complete older, functionalist and family-house profiles; panel styles stay coarse"
     );
     let data = tables();
     let regions = data.openings.get(layer).context("Source opening layer")?;
@@ -667,6 +667,96 @@ pub fn shape(
             c.light = if i < 2 { fade } else { 1. };
             d.light = if i > 0 { fade } else { 1. };
             s.quad([a, b, c, d], 1., 0, false);
+        }
+    }
+    if layer == 113 {
+        // Source cast balcony, including both wall-return cheeks and the
+        // genuinely open paired slots in its rounded parapet.
+        let half = mw * 0.47;
+        let centre = bay * 0.5;
+        let reach = 0.82;
+        let contour = |inset: f64| {
+            let radius = 0.23 - inset;
+            let edge = half - inset;
+            let front = reach - inset;
+            let mut points = vec![[centre - edge, 0.]];
+            for side in [-1., 1.] {
+                for i in 0..=4 {
+                    let a =
+                        (if side == -1. { i } else { 4 - i }) as f64 * std::f64::consts::PI / 8.;
+                    points.push([
+                        centre + side * (edge - radius + radius * a.cos()),
+                        front - radius + radius * a.sin(),
+                    ]);
+                }
+            }
+            points.push([centre + edge, 0.]);
+            points
+        };
+        let outside = contour(0.);
+        let inside = contour(0.09);
+        let deck = storey * 28. / 512.;
+        let top = storey * 176. / 512.;
+        let at = |p: V, y| P::new(p[0], y, p[1]);
+        for i in 1..outside.len() {
+            let (a, b, c, d) = (outside[i - 1], outside[i], inside[i], inside[i - 1]);
+            s.quad(
+                [
+                    at(a, deck - 0.12),
+                    at(b, deck - 0.12),
+                    at(b, deck),
+                    at(a, deck),
+                ],
+                1.,
+                3,
+                false,
+            );
+            if (a[1] - reach).abs() < 0.001 && (b[1] - reach).abs() < 0.001 {
+                let low = deck + (top - deck) * 0.13;
+                let high = deck + (top - deck) * 0.24;
+                let cuts = [0.08, 0.43, 0.57, 0.92].map(|u| a[0] + (b[0] - a[0]) * u);
+                let face = rect(a[0], deck, b[0], top);
+                let slots = [
+                    rect(cuts[0], low, cuts[1], high),
+                    rect(cuts[2], low, cuts[3], high),
+                ];
+                s.fill(&face, &slots, reach, 1., 10)?;
+                let start = s.tris.len();
+                s.fill(&face, &slots, reach - 0.09, 0.84, 10)?;
+                for t in &mut s.tris[start..] {
+                    t.p.swap(0, 1);
+                }
+                for slot in slots {
+                    s.ring(&slot, &slot, reach, reach - 0.09, 0.76, 10);
+                }
+            } else {
+                s.quad(
+                    [at(a, deck), at(b, deck), at(b, top), at(a, top)],
+                    1.,
+                    10,
+                    false,
+                );
+                s.quad(
+                    [at(c, deck), at(d, deck), at(d, top), at(c, top)],
+                    1.,
+                    10,
+                    false,
+                );
+            }
+            s.quad(
+                [at(a, top), at(b, top), at(c, top), at(d, top)],
+                1.,
+                3,
+                false,
+            );
+            s.tri(P::new(centre, deck, 0.), at(a, deck), at(b, deck), 1., 3);
+            s.tri(
+                P::new(centre, deck - 0.12, 0.),
+                at(b, deck - 0.12),
+                at(a, deck - 0.12),
+                0.8,
+                10,
+            );
         }
     }
     ensure!(s.tris.len() <= 8192, "authored cell shape scratch bound");
