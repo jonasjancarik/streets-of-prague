@@ -11,6 +11,9 @@ pub struct Input {
     street: bool,
 }
 impl Input {
+    /// Actual Source unscaled animation phase. The old clock-based constructor
+    /// remains compatible for independently qualified callers.
+    pub fn with_visual_time(mut self,time:f64)->Result<Self>{ensure!(time.is_finite()&&time>=0.&&(time as f32).is_finite(),"asphalt actual visual phase");self.time=time as f32;Ok(self)}
     pub fn from_source(
         wet: f64,
         cover: f64,

@@ -1,3 +1,4 @@
+import{checkWeather,weatherStatus,weatherCapture,waitWeather}from'./rust-weather-check.mjs';
 import{auditLandUse,landUseStatus,landUseCapture,waitLandUse,groundLandEye}from'./rust-land-use-check.mjs';
 // Playable native integration, not a performance or audible-loudness qualification.
 // Build the current release first, then: node scripts/rust-route-smoke.mjs
@@ -53,6 +54,7 @@ const fast = process.argv.includes('--fast')||rapierCheck;
 const gamepadCheck=process.argv.includes('--gamepad-check');
 assert(!gamepadCheck||fast,'controller practical check requires --fast silent fixed-step mode');
 let gamepadReceipt;
+const weatherCheck=process.argv.includes('--weather-check');let weatherReceipt=null;const weatherEvidence=()=>weatherCheck?{receipt:weatherReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-weather-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const photoCheck=process.argv.includes('--photo-check');let photoReceipt;
 assert(!photoCheck||fast,'Photo correctness requires --fast silent fixed-step mode');
 const fastControlBatch = controlBatchOption(process.argv.slice(2));
@@ -741,7 +743,7 @@ try {
   if(shopSignsCheck){shopSignsReceipt=await checkShopSigns({call,step:steps,shot:capture,mark:record,source:shopSignsSource});s=await call({op:'status'});}
   if(paintCheck){paintReceipt=await checkPaint({call,step:steps,shot:capture,mark:record,source:paintSource});s=await call({op:'status'});}
   await capture('cold-third');
-  if(deviceLoss) {
+  if(deviceLoss&&!weatherCheck) {
     const before={game:s.game,progress:s.progress,facades:s.facades};
     const binsBefore=binsCheck?binResources(s):null;
     const generation=s.graphics.generation;
@@ -825,7 +827,7 @@ try {
     await capture('quick-restored-pedestrian-eye','eye');
     await stop();
     writeFileSync(join(out,'result.json'),JSON.stringify({passed:true,correctness_only:true,
-      performance_qualified:false,land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),audio_output_checked:!fast,fast_correctness:fast,
+      performance_qualified:false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),audio_output_checked:!fast,fast_correctness:fast,
       scope:'ordinary timed Hatch entry, exact-clock immediate menu/fresh restore, ordinary timed exit and pedestrian Eye',
       binary,binary_sha256:binaryHash,fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed native immediate occupied restore and ordinary timed exit: ${out}`);
@@ -874,7 +876,7 @@ try {
     assert.equal(s.audio_preferences.radio_station_index,station);
     await capture('radio-process-resumed','eye');record('radio-process-resumed-real-pcm',s);
     await stop();
-    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
+    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
       scope:'native real source radio PCM, R/F10, hold/mute, exit/reentry, exact save, menu audio-context recreation and fresh occupied resume',
       binary,binary_sha256:binaryHash,radio:result.receipt,station,trace},null,2));
     console.log(`Passed native real radio controls and saved-station reload: ${out}`);
@@ -942,6 +944,7 @@ try {
     s=checked.state;firstPersonReceipt=checked.receipt;
   }
 
+  if(weatherCheck){weatherReceipt=await checkWeather({call,step:steps,shot:capture,mark:record,recreate:deviceLoss?()=>ready('weather-recreated-pages'):null});s=await call({op:'status'});}
   const engineBefore = s.audio_preferences.volumes[0];
   assert(engineBefore >= .05, 'fresh default engine setting cannot decrease by five percent');
   s = await call({op: 'audio_settings', action: 'toggle'}); // Same action as F10, not an independent settings path.
@@ -977,14 +980,15 @@ try {
   let progress = s.progress;
   const savePath = join(profile, `kv-${Buffer.from('save:hand:1').toString('hex')}.json`);
   const savedData = JSON.parse(readFileSync(savePath, 'utf8'));
-  assert.equal(savedData.v, 2); assert.equal(savedData.car, null);
-  if(binsCheck||firstPersonCheck) {
+  assert.equal(savedData.v, 2); assert.equal(savedData.car, null);if(weatherCheck){assert.equal(savedData.weather.kind,'snow');assert.equal(savedData.weather.fixed,true);}
+  if(binsCheck||firstPersonCheck||weatherCheck) {
     const resources=binsCheck?binResources(s):null,generation=s.graphics.generation;
     s=await menuReload('bin-world-retained-menu-load');
     if(binsCheck)assert.deepEqual(binResources(s),resources,'menu load changed real map/model/GPU bin owners or budgets');
     assert.equal(s.graphics.generation,generation,'menu load recreated the GPU');
     assert.equal(s.progress.clock,savedData.clock,'menu load advanced the source saved clock');
     assert(Math.hypot(s.game.walker.x-foot[0],s.game.walker.y-foot[1])<.001,'menu load changed saved on-foot geography');
+    if(weatherCheck){await call({op:'view',view:'eye'});s=await waitWeather({call},'snow');const p=await capture('weather-snow-menu-loaded-eye','eye');weatherReceipt.menu=weatherCapture(p,'snow','eye');}
     if(firstPersonCheck) {
       retainedFirstPerson(s,firstPersonReceipt,profile);
       progress=s.progress; // The manual slot retains this exact restored Source clock.
@@ -998,6 +1002,7 @@ try {
   await stop();
 
   s = await start(['--resume', 'hand:1']);
+  if(weatherCheck){weatherStatus(s,'snow');assert.equal(s.progress.weather.conditions.cover,1);assert.equal(s.audio_preferences.volumes[6],weatherReceipt.weather_gain_after);}
   assert(!s.game.driving && !s.game.paused);
   assert(Math.hypot(s.game.walker.x - foot[0], s.game.walker.y - foot[1]) < .001, 'resume changed saved geographic position');
   // Source on-foot resume intentionally ignores saved heading.
@@ -1024,9 +1029,10 @@ try {
   if(standingCheck)s=await waitStanding({call,step:steps});if(landUseCheck)s=await waitLandUse({call,step:steps});
     if(pavedGroundCheck)s=await waitForPavedGround({call,step:steps});
   if(footShadeCheck)s=await waitForFootShade({call,step:steps});
+  if(weatherCheck){await call({op:'view',view:'eye'});s=await waitWeather({call},'snow');const p=await capture('weather-snow-fresh-eye','eye');weatherReceipt.fresh=weatherCapture(p,'snow','eye');}
   const resumedThird=await capture('resumed-third', 'third');if(footShadeCheck)checkFootShadeCapture(resumedThird,'third');if(asphaltCheck)checkAsphaltCapture(resumedThird);if(pavementCheck)checkPavementCapture(resumedThird);if(pavedGroundCheck)checkPavedGroundCapture(resumedThird);if(standingCheck)standingCapture(resumedThird,'third');if(landUseCheck)landUseCapture(resumedThird);record('resumed-foot-and-settings',s);
   await stop();
-  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
+  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
@@ -1053,7 +1059,7 @@ try {
     }
   }
   for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
-  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
+  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
   if(rapierCheck&&existsSync(join(out,'result.json'))) {
     const result=JSON.parse(readFileSync(join(out,'result.json')));
     result.cleanup=children.map(a=>({run:a.number,exited:a.exited}));

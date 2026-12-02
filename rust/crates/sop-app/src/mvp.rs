@@ -405,11 +405,16 @@ pub enum Command {
         level: Option<i32>,
     },
     RetryTiles,
+    WeatherSettings {action: WeatherSettingsAction},
     Shutdown,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum WeatherSettingsAction {Close,Up,Down,Activate}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all="snake_case")]
 pub enum AudioSettingsAction {
     Toggle,
     Close,

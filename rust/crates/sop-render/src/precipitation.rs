@@ -1,0 +1,443 @@
+//! Retained Source WeatherFx rain/snow. Cosmetic seeds never touch gameplay RNG.
+use anyhow::{Context, Result, ensure};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+pub const RAIN: u32 = 13000;
+pub const SNOW: u32 = 10000;
+pub const COVER_BYTES: usize = 36 * 36 * 4;
+pub const GPU_BUFFER_BYTES: u64 = (RAIN + SNOW) as u64 * 16 + 192;
+pub const GPU_TEXTURE_BYTES: u64 = COVER_BYTES as u64;
+pub const WGSL: &str = include_str!("../../../shaders/precipitation.wgsl");
+#[derive(Clone, Copy, Debug)]
+pub struct Input {
+    pub(crate) values: [[f32; 4]; 12],
+    view_projection: [[f32; 4]; 4],
+    eye: [f32; 4],
+    extent: [u32; 2],
+    rain: u32,
+    snow: u32,
+}
+pub struct View {
+    pub camera: sop_core::Camera,
+    pub extent: [u32; 2],
+    pub street: bool,
+    pub ground: f64,
+    pub radius: f64,
+    pub time: f64,
+    pub cover: [f64; 4],
+}
+impl Input {
+    pub fn counts(&self) -> [u32; 2] {
+        [self.rain, self.snow]
+    }
+    pub(crate) fn check(
+        &self,
+        camera: &crate::CameraUniform,
+        extent: crate::source_scene::SourceExtent,
+    ) -> Result<()> {
+        ensure!(
+            self.view_projection == camera.view_projection
+                && self.eye == camera.eye
+                && self.extent == [extent.width(), extent.height()],
+            "precipitation actual camera/extent mismatch"
+        );
+        Ok(())
+    }
+    pub fn from_source(
+        v: View,
+        w: sop_core::weather::Conditions,
+        sky: &crate::atmosphere::SourceSkyFrame,
+    ) -> Result<Self> {
+        ensure!(
+            v.extent.into_iter().all(|n| n > 0)
+                && v.ground.is_finite()
+                && v.radius.is_finite()
+                && v.radius > 0.
+                && v.time.is_finite()
+                && v.time >= 0.
+                && v.cover.into_iter().all(f64::is_finite),
+            "precipitation actual view/cover"
+        );
+        ensure!(
+            [w.rain, w.snow, w.storm]
+                .into_iter()
+                .all(|n| n.is_finite() && (0. ..=1.).contains(&n)),
+            "precipitation actual conditions"
+        );
+        let mut values = [[0.; 4]; 12];
+        let (_, view) = v.camera.matrices(v.extent[0] as f32 / v.extent[1] as f32);
+        values[..4].copy_from_slice(&view.to_cols_array_2d().map(|r| r.map(|n| n as f32)));
+        let height = v.camera.eye[1] - v.ground;
+        values[4] = if v.street {
+            [
+                v.camera.eye[0] as f32,
+                (v.camera.eye[1] - 4.) as f32,
+                v.camera.eye[2] as f32,
+                42.,
+            ]
+        } else {
+            [
+                v.camera.target[0] as f32,
+                (v.ground - 2.) as f32,
+                v.camera.target[2] as f32,
+                (2. * v.radius + 20.) as f32,
+            ]
+        };
+        values[5] = [
+            if v.street {
+                18.
+            } else {
+                (height - 15.).clamp(10., 45.) as f32
+            },
+            (1.5 + 5. * w.storm) as f32,
+            (0.6 + 2. * w.storm) as f32,
+            v.time as f32,
+        ];
+        let linear = |x: f64| {
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let rain = crate::atmosphere::before_curve(
+            sky.atmosphere.tint.map(|x| linear(x).min(0.7)),
+            sky.lighting.exposure,
+        );
+        let snow = crate::atmosphere::before_curve(
+            std::array::from_fn(|i| {
+                linear(
+                    (sky.atmosphere.tint[i] * 1.3)
+                        .max([0.32, 0.34, 0.38][i])
+                        .min(1.),
+                )
+                .min(0.7)
+            }),
+            sky.lighting.exposure,
+        );
+        values[6] = [
+            rain[0] as f32,
+            rain[1] as f32,
+            rain[2] as f32,
+            w.rain as f32,
+        ];
+        values[7] = [
+            snow[0] as f32,
+            snow[1] as f32,
+            snow[2] as f32,
+            w.snow as f32,
+        ];
+        values[8] = [
+            v.extent[0] as f32,
+            v.extent[1] as f32,
+            v.extent[1] as f32 * 1.4,
+            f32::from(v.street),
+        ];
+        values[9] = v.cover.map(|n| n as f32);
+        ensure!(
+            values.iter().flatten().all(|v| v.is_finite()),
+            "precipitation representable actual frame"
+        );
+        let exposed = !v.street || v.cover[3] > 0.;
+        let camera = crate::CameraUniform::new(v.camera, v.extent[0] as f32 / v.extent[1] as f32);
+        Ok(Self {
+            view_projection: camera.view_projection,
+            eye: camera.eye,
+            extent: v.extent,
+            values,
+            rain: if exposed && w.rain > 0.01 {
+                if v.street { 3500 } else { RAIN }
+            } else {
+                0
+            },
+            snow: if exposed && w.snow > 0.01 {
+                if v.street { 2500 } else { SNOW }
+            } else {
+                0
+            },
+        })
+    }
+}
+pub(crate) struct Ready {
+    owner: Arc<()>,
+    samples: u32,
+    pipelines: [wgpu::RenderPipeline; 2],
+    bind: wgpu::BindGroup,
+    uniform: wgpu::Buffer,
+    _seeds: wgpu::Buffer,
+    cover: wgpu::Texture,
+    generation: AtomicU64,
+}
+impl Ready {
+    pub fn check(&self, r: &crate::Renderer) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(&self.owner, &r.lighting_owner)
+                && r.source_scene
+                    .as_ref()
+                    .is_none_or(|s| s.sample_count() == self.samples),
+            "precipitation actual owner/sample mismatch"
+        );
+        r.device_loss.check_owner(&self.owner)?;
+        Ok(())
+    }
+    pub fn upload(&self, q: &wgpu::Queue, input: Input) {
+        q.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&input.values));
+    }
+    pub fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        input: Input,
+        stats: &mut crate::diagnostics::DrawStats,
+    ) {
+        p.set_bind_group(1, &self.bind, &[]);
+        if input.rain > 0 {
+            p.set_pipeline(&self.pipelines[0]);
+            p.draw(0..2, 0..input.rain);
+            stats.rain_draws += 1;
+            stats.rain_instances += u64::from(input.rain);
+        }
+        if input.snow > 0 {
+            p.set_pipeline(&self.pipelines[1]);
+            p.draw(0..6, 0..input.snow);
+            stats.snow_draws += 1;
+            stats.snow_instances += u64::from(input.snow);
+            stats.triangles += u64::from(input.snow) * 2;
+        }
+    }
+}
+/// Native cosmetic distribution only. Source independent uniform seeds/ranges;
+/// this deterministic retained bank survives renderer/context recreation.
+fn seeds() -> Vec<[f32; 4]> {
+    let mut state = 0x94d049bbu32;
+    (0..RAIN + SNOW)
+        .map(|_| {
+            std::array::from_fn(|_| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                ((state >> 8) as f64 / 16777216.) as f32
+            })
+        })
+        .collect()
+}
+impl crate::Renderer {
+    pub fn precipitation_ready(&self) -> bool {
+        self.precipitation.is_some()
+    }
+    pub fn precipitation_cover(&self, pixels: &[u8; COVER_BYTES], generation: u64) -> Result<()> {
+        let bank = self
+            .precipitation
+            .as_ref()
+            .context("precipitation GPU bank unavailable")?;
+        bank.check(self)?;
+        if bank.generation.load(Ordering::Acquire) != generation {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &bank.cover,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(36 * 4),
+                    rows_per_image: Some(36),
+                },
+                wgpu::Extent3d {
+                    width: 36,
+                    height: 36,
+                    depth_or_array_layers: 1,
+                },
+            );
+            bank.generation.store(generation, Ordering::Release);
+            let mut uploads = self.uploads.lock().unwrap();
+            uploads.0 += COVER_BYTES as u64;
+            uploads.1 += 1;
+        }
+        Ok(())
+    }
+    pub async fn prepare_precipitation(&mut self, samples: u32) -> Result<()> {
+        ensure!(
+            self.precipitation.is_none(),
+            "precipitation already prepared"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source precipitation"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: std::num::NonZeroU64::new(192),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let uniform = crate::buffer_upload::create(
+            &self.device,
+            "weather actual frame",
+            &[0; 192],
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        )?;
+        let seeds = crate::buffer_upload::create(
+            &self.device,
+            "weather retained cosmetic seeds",
+            bytemuck::cast_slice(&seeds()),
+            wgpu::BufferUsages::STORAGE,
+        )?;
+        let cover = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Source complete precipitation cover"),
+            size: wgpu::Extent3d {
+                width: 36,
+                height: 36,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let cover_view = cover.create_view(&Default::default());
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Source precipitation"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: seeds.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&cover_view),
+                },
+            ],
+        });
+        let pipeline_layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Source precipitation"),
+                bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
+                immediate_size: 0,
+            });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source rain and snow"),
+                source: wgpu::ShaderSource::Wgsl(WGSL.into()),
+            });
+        let pipelines = std::array::from_fn(|i| {
+            self.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Source rain/snow blend"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some(if i == 0 { "rain_vertex" } else { "snow_vertex" }),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(if i == 0 {
+                            "rain_fragment"
+                        } else {
+                            "snow_fragment"
+                        }),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: crate::source_scene::SCENE_FORMAT,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: if i == 0 {
+                            wgpu::PrimitiveTopology::LineList
+                        } else {
+                            wgpu::PrimitiveTopology::TriangleList
+                        },
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+        });
+        let submission = self.queue.submit([]);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(30)),
+        })?;
+        let v = validation.await;
+        let o = oom.await;
+        ensure!(
+            v.is_none() && o.is_none(),
+            "precipitation GPU preparation: {v:?} {o:?}"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        self.precipitation = Some(Ready {
+            owner: self.lighting_owner.clone(),
+            samples,
+            pipelines,
+            bind,
+            uniform,
+            _seeds: seeds,
+            cover,
+            generation: AtomicU64::new(u64::MAX),
+        });
+        Ok(())
+    }
+}

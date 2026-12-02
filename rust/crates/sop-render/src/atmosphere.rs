@@ -99,7 +99,7 @@ pub struct SourceSkyFrame {
     pub lighting: SourceLightingSnapshot,
     pub atmosphere: AtmosphereSnapshot,
 }
-fn before_curve(seen: [f64; 3], exposure: f64) -> [f64; 3] {
+pub(crate) fn before_curve(seen: [f64; 3], exposure: f64) -> [f64; 3] {
     if exposure < 0. {
         return scale(seen, 1. / -exposure);
     }

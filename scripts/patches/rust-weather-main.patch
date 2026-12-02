@@ -1,0 +1,288 @@
+diff --git a/rust/crates/sop-native/src/main.rs b/rust/crates/sop-native/src/main.rs
+index 18ea641e..1ee8df54 100644
+--- a/rust/crates/sop-native/src/main.rs
++++ b/rust/crates/sop-native/src/main.rs
+@@ -90,6 +90,8 @@ mod native_motion;
+ mod native_motion_bridge;
+ mod native_near_traffic;
+ mod native_pause_menu;
++mod native_weather;
++mod native_weather_main;
+ mod native_person_contacts;
+ #[allow(
+     dead_code,
+@@ -528,6 +530,7 @@ struct App {
+     first_person_settings: native_first_person_settings::Panel,
+     first_person_receipt: Option<native_audio_preferences::Persistence>,
+     pause_menu: native_pause_menu::Menu,
++    weather:std::cell::RefCell<native_weather::State>,
+     game_hud: native_game_hud::State,
+     saved_games: native_saved_games::Panel,
+     transfer: native_save_transfer_host::State,
+@@ -1238,6 +1241,7 @@ impl App {
+         event_loop: &ActiveEventLoop,
+     ) -> Result<()> {
+         use native_pause_menu::{Action, Key, Notice, Transition};
++        if self.weather.borrow().open {return self.weather_action(match action {PauseMenuAction::Toggle|PauseMenuAction::Close=>native_weather::Action::Close,PauseMenuAction::Up=>native_weather::Action::Up,PauseMenuAction::Down=>native_weather::Action::Down,PauseMenuAction::Activate=>native_weather::Action::Activate,_=>return Ok(())});}
+         if self.first_person_settings.is_open() {
+             return match action {
+                 PauseMenuAction::Toggle | PauseMenuAction::Close =>
+@@ -1303,6 +1307,7 @@ impl App {
+                     self.refresh_saved_catalog()?;
+                 }
+                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
++                Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind());}},
+                 Action::Language => {
+                     use native_pause_menu::language::{Lang, Receipt, next};
+                     let language = next(self.pause_menu.status().language);
+@@ -1496,6 +1501,7 @@ impl App {
+         resume: saves::restore::Resume,
+         foot: [f64; 2],
+     ) -> Result<()> {
++        if resume.weather_kind!=sop_core::weather::Kind::Clear {self.require_weather_picture()?;}
+         // Reserve the fresh non-persisted book before candidate body adoption
+         // and exact auto write. Refusal preserves the complete live rental scene.
+         let fresh_shared_bikes=self.fresh_shared_book()?;
+@@ -1851,6 +1857,7 @@ impl App {
+         self.audio_settings.dismiss();
+         self.first_person_settings.dismiss();
+         self.pause_menu.dismiss();
++        {let mut weather=self.weather.borrow_mut();weather.open=false;weather.time=0.;weather.reset_cover();}
+         self.saved_games.dismiss();
+         self.pause_menu.report(native_pause_menu::Notice::Loaded);
+         self.menu_loading = false;
+@@ -2149,6 +2156,7 @@ impl App {
+             "last":self.audio_preference_receipt.map(|r|serde_json::json!({"persistence":format!("{:?}",r.persistence),"runtime":format!("{:?}",r.runtime),"context":format!("{:?}",r.context)}))})
+     }
+     fn settings_action(&mut self, action: AudioSettingsAction) -> Result<()> {
++        anyhow::ensure!(!self.weather.borrow().open,"weather selector is open");
+         anyhow::ensure!(!self.first_person_settings.is_open(), "camera settings are open");
+         anyhow::ensure!(
+             !self.transfer.busy() && !self.transfer.is_open(),
+@@ -2208,6 +2216,7 @@ impl App {
+         Ok(())
+     }
+     fn first_person_settings_action(&mut self, action: FirstPersonSettingsAction) -> Result<()> {
++        anyhow::ensure!(!self.weather.borrow().open,"weather selector is open");
+         use native_first_person_settings::{Action, Key, Transition};
+         anyhow::ensure!(
+             !self.exit_requested && self.pending_restore.is_none() && !self.menu_loading
+@@ -2379,11 +2388,12 @@ impl App {
+         if self.navigation_map.active(){if self.options.rapier_r1{native_physics_main::clock::FixedClock::scripted(dt)?;}self.physics.discard_wall_debt();self.input=Default::default();return Ok(true);}
+         if self.photo.active() {
+             if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
++            let actual_dt=if self.photo.original_paused().unwrap_or(true){0.}else{dt.min(0.05)};self.weather.borrow_mut().advance(actual_dt)?;self.update_weather_conditions(0.)?;
+             return Ok(true); // Source kit.paused: no actor, recovery, Wallet, RNG or mission step.
+         }
+         if self.metro_trip.active() {
+             if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
+-            self.input=Default::default();self.tick_metro_trip(dt)?;return Ok(true);
++            self.input=Default::default();self.tick_metro_trip(dt)?;let actual_dt=if self.game.paused{0.}else{dt.min(0.05)};self.weather.borrow_mut().advance(actual_dt)?;self.update_weather_conditions(actual_dt)?;return Ok(true);
+         }
+         if self.options.rapier_r1 && self.game.paused {
+             native_physics_main::clock::FixedClock::scripted(dt)?;
+@@ -2428,12 +2438,12 @@ impl App {
+             return Ok(false);
+         }
+         anyhow::ensure!(
+-            self.progress.weather.kind() == sop_core::weather::Kind::Clear
++            native_weather::supported(self.progress.weather.kind())
+                 && self.progress.weather.fixed
+                 && !self.progress.weather.live,
+             "native weather presentation/ambient randomness profile is not ready"
+         );
+-        let dt = dt.min(0.05);
++        let dt = if self.game.paused{0.}else{dt.min(0.05)};
+         let ctl = self.recovery.prefix(
+             &mut self.game,
+             &mut self.progress,
+@@ -2550,7 +2560,7 @@ impl App {
+                     w.perch,
+                     mesh_y,
+                     Some((weather.cover, weather.cleared)),
+-                    None,
++                    if weather.cover>0.48 {self.streaming.as_ref().and_then(|s|s.precipitation_top(w.x,w.y))}else{None},
+                 )
+             });
+             self.audio_events
+@@ -2567,6 +2577,7 @@ impl App {
+                 .context("native season invalid")?,
+             || f64::NAN,
+         )?;
++        self.weather.borrow_mut().advance(dt)?;
+         // Wallet's real-frame clock stays distinct from the simulation prefix.
+         // This host currently admits one unscaled step per frame/explicit step.
+         self.progress.wallet.update(dt);
+@@ -3501,7 +3512,7 @@ impl App {
+                         lighting::sky_with_policy(
+                             &self.progress,
+                             self.render_life_size(), self.photo.picture().map_or(self.render_life_size(),|p|p.sky()),
+-                            self.launched.elapsed().as_secs_f64(),
++                            self.weather.borrow().time,
+                             camera,
+                         )
+                     })
+@@ -3518,7 +3529,7 @@ impl App {
+                 lighting::sample_with_street(
+                     &self.progress,
+                     self.render_life_size(),
+-                    self.launched.elapsed().as_secs_f64(),
++                    self.weather.borrow().time,
+                 )
+             };
+             match sampled {
+@@ -3839,6 +3850,7 @@ impl App {
+                         if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,4).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
+                         if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,4).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
+                         if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(4).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
++                        if prepare_asphalt{renderer.prepare_precipitation(4).await.context("required precipitation picture bank")?;}
+                         if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,4).await.context("required standing tree picture bank")?;}
+                         SourceProfile::BaseLightingAtmosphereNoPost
+                     } else {
+@@ -4173,7 +4185,7 @@ impl App {
+                 view.player,
+                 sop_render::formed_sedan::Weather::new(
+                     view.weather.wet as f32,
+-                    view.weather.snow as f32,
++                    view.weather.cover as f32,
+                 )?,
+             )?;
+             if gpu.renderer.near_city_drivers_ready() {
+@@ -4295,7 +4307,7 @@ impl App {
+                     extent,
+                     self.progress.weather.conditions().wet as f32,
+                     lighting::paint_input(&self.progress).ok(),
+-                    native_asphalt_main::input(&self.progress,life_size).ok(),
++                    native_asphalt_main::input(&self.progress,life_size).and_then(|i|i.with_visual_time(self.weather.borrow().time)).ok(),
+                 )?
+             } else {
+                 lighting::frame(
+@@ -4305,6 +4317,7 @@ impl App {
+                 )?
+             };
+             let packet=self.land_use_packet(packet)?;
++            let packet=self.weather_packet(packet,extent)?;
+             let packet=packet.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
+             let draw = r.draw_source_frame(
+                 &target,
+@@ -4464,6 +4477,7 @@ impl App {
+         record["pavement_material"] = self.pavement_status();
+         record["paved_material"] = self.setts_status();
+         record["land_use_material"]=self.land_use_status();
++        record["weather_fx"]=self.weather_status();
+         record["standing_trees"]=self.standing_tree_status();
+         record["foot_shade"] = self.foot_shade_status();
+         record["paint_material"] = self.paint_status();
+@@ -4908,6 +4922,13 @@ impl App {
+             }
+             return;
+         }
++        if self.weather.borrow().open {
++            if state==ElementState::Pressed&&!repeat {
++                let action=match key{KeyCode::Escape|KeyCode::KeyP=>Some(native_weather::Action::Close),KeyCode::ArrowUp=>Some(native_weather::Action::Up),KeyCode::ArrowDown=>Some(native_weather::Action::Down),KeyCode::Enter=>Some(native_weather::Action::Activate),_=>None};
++                if let Some(action)=action&&let Err(error)=self.weather_action(action){tracing::warn!(%error,"weather control unavailable");}
++            }
++            self.window.as_ref().unwrap().request_redraw();return;
++        }
+         if self.map_key(key,state,repeat){return;}
+         if self.transfer.is_open() {
+             if state == ElementState::Pressed && !repeat {
+@@ -5708,11 +5729,7 @@ impl App {
+                     ))?
+                     .passage_at(x, y)
+             },
+-            |_, _| {
+-                Err(sop_world::sound_surface::Error::Missing(
+-                    sop_world::sound_surface::Missing::RoofCoverage,
+-                ))
+-            },
++            |x,y| {self.streaming.as_ref().and_then(|s|s.precipitation_roof(x,y)).ok_or(sop_world::sound_surface::Error::Missing(sop_world::sound_surface::Missing::RoofCoverage))},
+         );
+         let render_detail=self.photo.picture().map_or(self.game.view != View::Overhead,|p|p.detail());
+         let render_life_size=!self.photo.active() && self.game.view != View::Overhead;
+@@ -5735,7 +5752,7 @@ impl App {
+                 let sky = lighting::sky_with_policy(
+                     &self.progress,
+                     render_life_size, show_sky,
+-                    self.launched.elapsed().as_secs_f64(),
++                    self.weather.borrow().time,
+                     self.camera.expect("refreshed actual camera"),
+                 )
+                 .expect("validated source atmosphere owners");
+@@ -5745,7 +5762,7 @@ impl App {
+                 let (state, uniform) = lighting::sample_with_street(
+                     &self.progress,
+                     render_life_size,
+-                    self.launched.elapsed().as_secs_f64(),
++                    self.weather.borrow().time,
+                 )
+                 .expect("validated source lighting owners");
+                 if !self.options.source_lighting {
+@@ -5900,6 +5917,8 @@ impl App {
+                 .saved_games
+                 .rows(saved_snapshot, self.launched.elapsed());
+             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
++        } else if self.weather.borrow().open {
++            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind());gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+         } else if self.pause_menu.is_open() {
+             let rows = self.pause_menu.rows(pause_snapshot);
+             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+@@ -5999,7 +6018,7 @@ impl App {
+                 rental:self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).and_then(|(book,(motion,_))|book.hint(motion,&self.player_vehicle,g)).map(|h|native_game_hud::Rental{name:h.name,seconds:h.seconds,paid:h.paid,parked:h.parked}),
+                 notice,
+             });
+-            let rows=self.pad_hints.rows(rows,self.pad.using_pad());let rows=self.satnav.rows(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
++            let rows=self.pad_hints.rows(rows,self.pad.using_pad());let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+         }
+         if let Some(view)=&mut self.crowd_visuals && let Err(error)=view.picture_scale(if self.photo.active(){1.35}else{1.}) {
+             self.cycle_error=Some(format!("civilian picture scale: {error:#}"));
+@@ -6262,6 +6281,7 @@ impl App {
+             value["pavement_material"] = self.pavement_status();
+             value["paved_material"] = self.setts_status();
+             value["land_use_material"]=self.land_use_status();
++            value["weather_fx"]=self.weather_status();
+             value["standing_trees"]=self.standing_tree_status();
+             value["foot_shade"] = self.foot_shade_status();
+             value["paint_material"] = self.paint_status();
+@@ -6666,6 +6686,7 @@ impl App {
+                     error = Some(format!("{e:#}"));
+                 }
+             }
++            Command::WeatherSettings {action}=>{let action=match action{sop_app::mvp::WeatherSettingsAction::Close=>native_weather::Action::Close,sop_app::mvp::WeatherSettingsAction::Up=>native_weather::Action::Up,sop_app::mvp::WeatherSettingsAction::Down=>native_weather::Action::Down,sop_app::mvp::WeatherSettingsAction::Activate=>native_weather::Action::Activate};if let Err(e)=self.weather_action(action){error=Some(format!("{e:#}"));}}
+             Command::PauseMenu { action } => {
+                 if let Err(e) = self.pause_action(action, event_loop) {
+                     error = Some(format!("{e:#}"));
+@@ -7903,7 +7924,7 @@ impl ApplicationHandler<Event> for App {
+                                 extent,
+                                 self.progress.weather.conditions().wet as f32,
+                                 lighting::paint_input(&self.progress).ok(),
+-                                native_asphalt_main::input(&self.progress,photo_life_size).ok(),
++                                native_asphalt_main::input(&self.progress,photo_life_size).and_then(|i|i.with_visual_time(self.weather.borrow().time)).ok(),
+                             )
+                         })
+                     } else {
+@@ -7912,7 +7933,7 @@ impl ApplicationHandler<Event> for App {
+                             .context("source frame absent")
+                             .and_then(lighting::frame)
+                     };
+-                    match packet.and_then(|packet|self.land_use_packet(packet)) {
++                    match packet.and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
+                         Err(error) => {
+                             self.fail(event_loop, format!("source frame: {error:#}"));
+@@ -8389,6 +8410,7 @@ fn main() -> Result<()> {
+                 };
+                 if let Some(resume) = &resume {
+                     resume.qualify(&mvp.car_paint)?;
++                    anyhow::ensure!(resume.weather_kind==sop_core::weather::Kind::Clear||source_atmosphere,"saved weather requires actual Source atmosphere profile");
+                 }
+                 loader_trace.span("world_models_prepare", begin, None);
+                 let begin = Instant::now();
+@@ -8565,6 +8587,7 @@ fn main() -> Result<()> {
+         first_person_settings: Default::default(),
+         first_person_receipt: None,
+         pause_menu: native_pause_menu::Menu::default(),
++        weather:std::cell::RefCell::new(native_weather::State::default()),
+         game_hud: Default::default(),
+         saved_games: Default::default(),
+         transfer: Default::default(),

@@ -400,6 +400,14 @@ impl WriteJob {
             } else {
                 live::capture_existing(base, &self.index, input)?
             };
+            // Weather is now a genuine native owner. Patch only its two Source
+            // fields on capture; imported sibling metadata remains lossless.
+            let kind=serde_json::to_string(&p.weather.kind())?;
+            let fixed=if p.weather.fixed{"true"}else{"false"};
+            let data=data.patched([
+                persistence::SavePatch::from_raw(&["weather","kind"],&kind),
+                persistence::SavePatch::from_raw(&["weather","fixed"],fixed),
+            ])?;
             return match &s.car {
                 Some(c) => match &c.dents {
                     Some(dents) => damage::patch(data, dents),

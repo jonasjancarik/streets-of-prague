@@ -1,0 +1,95 @@
+use anyhow::Result;
+#[test]
+fn source_particle_shader_and_complete_street_admission() -> Result<()> {
+    let code = sop_render::precipitation::WGSL;
+    let module = wgpu::naga::front::wgsl::parse_str(code)
+        .map_err(|e| anyhow::anyhow!(e.emit_to_string(code)))?;
+    wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::all(),
+        wgpu::naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    assert_eq!(sop_render::precipitation::GPU_BUFFER_BYTES, 368192);
+    assert_eq!(sop_render::precipitation::GPU_TEXTURE_BYTES, 5184);
+    Ok(())
+}
+#[test]
+fn actual_source_weather_and_shelter_control_particle_counts() -> Result<()> {
+    use sop_core::{
+        Camera,
+        season::Season,
+        weather::{Kind, Weather},
+    };
+    use sop_render::{
+        atmosphere::{SourceAtmosphereInput, source_sky},
+        lighting::{GradeTune, LightTune, LightingWeather, SourceLightingInput},
+        precipitation::{Input, View},
+    };
+    let camera = Camera {
+        eye: [0., 2., 0.],
+        target: [0., 2., -1.],
+        up: [0., 1., 0.],
+        fov: 55.,
+        near: 0.1,
+    };
+    for kind in [Kind::Rain, Kind::Snow] {
+        let w = Weather::new(Some(kind), 43200., Season::at(110.).unwrap(), 11)?.conditions();
+        let sky = source_sky(
+            SourceAtmosphereInput {
+                lighting: SourceLightingInput {
+                    sec_of_day: 43200.,
+                    day_of_year: 110.,
+                    weather: LightingWeather {
+                        cloud: w.cloud,
+                        mist: w.mist,
+                        cover: w.cover,
+                        flash: w.flash,
+                    },
+                    street: true,
+                    real_seconds: 0.,
+                    curve: true,
+                },
+                rain: w.rain,
+                storm: w.storm,
+                snow: w.snow,
+                sky_height: 300.,
+                eye_reach: 400.,
+                mist_haze: 0.06,
+                show_dome: true,
+            },
+            LightTune::SOURCE,
+            GradeTune::SOURCE,
+        )?;
+        let view = |street, ready| View {
+            camera,
+            extent: [960, 640],
+            street,
+            ground: 0.,
+            radius: 100.,
+            time: 30.,
+            cover: [-36., -36., 72., ready],
+        };
+        assert_eq!(
+            Input::from_source(view(true, 0.), w, &sky)?.counts(),
+            [0, 0]
+        );
+        assert_eq!(
+            Input::from_source(view(true, 1.), w, &sky)?.counts(),
+            if kind == Kind::Rain {
+                [3500, 0]
+            } else {
+                [0, 2500]
+            }
+        );
+        assert_eq!(
+            Input::from_source(view(false, 0.), w, &sky)?.counts(),
+            if kind == Kind::Rain {
+                [13000, 0]
+            } else {
+                [0, 10000]
+            }
+        );
+    }
+    Ok(())
+}

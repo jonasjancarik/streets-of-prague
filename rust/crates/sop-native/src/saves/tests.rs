@@ -350,6 +350,31 @@ fn unsupported_ram_and_malformed_geometry_do_not_mutate_the_original_save() {
     );
 }
 struct Flat;
+#[test]
+fn fixed_weather_source_load_and_new_capture_preserve_opaque_siblings(){
+    for kind in ["clear","cloudy","rain","snow"]{
+        let data=capture(&game()).patched([
+            SavePatch::from_raw(&["car"],"null"),
+            SavePatch::from_raw(&["weather"],&format!(r#"{{"kind":"{kind}","fixed":true,"note":{{"text":"\udfff"}}}}"#)),
+        ]).unwrap();
+        let raw=persistence::encode(&data).unwrap();
+        let resume=restore::Resume::from_data(Arc::new(data.clone()),&index()).unwrap();
+        resume.qualify("#a03f3f").unwrap();let target=resume.target;let mut actual_game=Game::default();let mut actual_progress=progress();
+        let exact=resume.apply(&mut actual_game,&mut actual_progress,target,&Flat).unwrap();
+        assert_eq!(persistence::encode(&exact).unwrap(),raw,"load auto input stays exact");
+        assert_eq!(actual_progress.weather.kind(),sop_core::weather::Kind::parse(kind).unwrap());assert!(actual_progress.weather.fixed);
+        if kind=="snow"{assert_eq!(actual_progress.weather.conditions().cover,1.);}
+        if kind=="rain"{assert_eq!(actual_progress.weather.conditions().wet,1.);}
+        actual_progress.weather.set(sop_core::weather::Kind::Cloudy,false);
+        let saved=WriteJob{root:PathBuf::new(),index:index(),base:Some(exact),base_car_key:None,snapshot:Session::snapshot(2.,&actual_game,&actual_progress,"#a03f3f",7).unwrap(),slot:"hand:1".into()}.capture().unwrap();
+        assert_eq!(saved.field_value(&["weather","kind"]).unwrap(),Some(json!("cloudy")));
+        assert_eq!(saved.field_raw(&["weather","note"]).unwrap().unwrap().get(),r#"{"text":"\udfff"}"#);
+    }
+    for raw in [r#"{"kind":"storm","fixed":true}"#,r#"{"kind":"mist","fixed":true}"#,r#"{"kind":"rain","fixed":false}"#]{
+        let data=capture(&game()).patched([SavePatch::from_raw(&["weather"],raw)]).unwrap();let original=persistence::encode(&data).unwrap();
+        let resume=restore::Resume::from_data(Arc::new(data.clone()),&index()).unwrap();assert!(resume.qualify("#a03f3f").is_err());let target=resume.target;let mut live=Game::default();let mut progress=progress();let before=serde_json::to_value(&live).unwrap();let before_progress=progress.snapshot();assert!(resume.apply(&mut live,&mut progress,target,&Flat).is_err());assert_eq!(serde_json::to_value(&live).unwrap(),before);assert_eq!(progress.snapshot(),before_progress);assert_eq!(persistence::encode(&data).unwrap(),original);
+    }
+}
 impl Ground for Flat {
     fn height(&self, _: f64, _: f64) -> f64 {
         0.

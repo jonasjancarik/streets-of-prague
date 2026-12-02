@@ -23,9 +23,12 @@ pub struct Resume {
     four_wheel: Option<Box<super::four_wheel::Restored>>,
     dents: Option<Box<sop_core::damage::DentState>>,
     season_day: Option<f64>,
+    pub weather_kind:sop_core::weather::Kind,
+    weather_fixed:bool,
     mission_seed: Result<super::mission::Seed, super::mission::Unavailable>,
 }
 impl Resume {
+    fn weather_admitted(&self)->bool{self.weather_fixed&&matches!(self.weather_kind,sop_core::weather::Kind::Clear|sop_core::weather::Kind::Cloudy|sop_core::weather::Kind::Rain|sop_core::weather::Kind::Snow)}
     /// Prepared on the worker. Failure leaves this source save restorable;
     /// this getter does no JSON work on the event thread.
     #[allow(dead_code, reason = "Live mission seed preparation is host wiring")]
@@ -88,6 +91,8 @@ impl Resume {
         } else {
             None
         };
+        let weather_kind=data.field_value(&["weather","kind"])?.and_then(|v|v.as_str().and_then(sop_core::weather::Kind::parse)).context("saved weather kind")?;
+        let weather_fixed=data.field_value(&["weather","fixed"])?.and_then(|v|v.as_bool()).context("saved weather fixed")?;
         let mission_seed = super::mission::Seed::read(&data);
         Ok(Self {
             data,
@@ -98,7 +103,7 @@ impl Resume {
             cycle,
             four_wheel,
             dents,
-            season_day,
+            season_day,weather_kind,weather_fixed,
             mission_seed,
         })
     }
@@ -124,8 +129,7 @@ impl Resume {
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
         ensure!(
-            d.field_value(&["weather", "kind"])? == Some(serde_json::json!("clear"))
-                && d.field_value(&["weather", "fixed"])? == Some(serde_json::json!(true)),
+            self.weather_admitted(),
             "saved weather is not implemented by native presentation; original retained"
         );
         ensure!(
@@ -160,6 +164,7 @@ impl Resume {
         foot: [f64; 2],
         ground: &impl sop_core::play::Ground,
     ) -> Result<Arc<SaveData>> {
+        ensure!(self.weather_admitted(),"saved weather kind/mode is not admitted; original retained");
         ensure!(
             self.cycle.is_none() && self.four_wheel.is_none(),
             "owned vehicle restore requires actual city ownership adoption; original retained"
@@ -177,7 +182,10 @@ impl Resume {
         // source cold resume calls enterOrExit() with quick=true.
         game.paused = false;
         progress.clock.t = self.plan.clock_t;
-        progress.weather.set(sop_core::weather::Kind::Clear, true);
+        // Source load begins/settles at the loaded weekly clock, then restores fixed.
+        // Fixed supported weather never reads wall-clock expiry or lightning RNG.
+        progress.weather.begin(self.weather_kind,self.plan.clock_t,false,0.)?;
+        progress.weather.fixed=self.weather_fixed;
         progress.wallet.balance = self.plan.vitals.money;
         progress.wallet.set_held(self.plan.held_ticket);
         progress.health.resume_value(self.plan.vitals.health);

@@ -7,9 +7,9 @@
 )]
 pub mod language;
 use language::{Lang, text};
-const ROWS: usize = 12;
+const ROWS: usize = 13;
 const WIDTH: usize = 48;
-const ITEMS: u8 = 5;
+const ITEMS: u8 = 6;
 #[cfg(test)] // Frozen first-menu API checks; runtime uses source timestamped slots.
 #[allow(dead_code)] // Used by the separately compiled original menu harness.
 pub const MANUAL_SLOT: &str = "hand:1";
@@ -68,6 +68,7 @@ pub enum Action {
     SaveManual,
     LoadManual,
     AudioSettings,
+    WeatherSettings,
     Language,
     Quit,
 }
@@ -224,6 +225,7 @@ impl Menu {
                     }
                 }
                 3 => Action::AudioSettings,
+                4 => Action::WeatherSettings,
                 _ => Action::Quit,
             },
         }
@@ -266,6 +268,7 @@ impl Menu {
             "SAVE GAME",
             "LOAD GAME",
             "SOUND SETTINGS - F10",
+            "WEATHER",
             "QUIT GAME",
         ]
         .into_iter()
@@ -277,7 +280,7 @@ impl Menu {
             } else {
                 "   "
             });
-            line.push_str(text(self.lang, label));
+            line.push_str(if label=="WEATHER"&&self.lang==Lang::Cs{"POČASÍ"}else{text(self.lang,label)});
             let gate = match i {
                 1 => Some(snapshot.save),
                 2 => Some(snapshot.load),
@@ -310,10 +313,10 @@ impl Menu {
                 }
             },
         };
-        self.lines[9].push_str(text(self.lang, message));
-        self.lines[10].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
-        self.lines[11].push_str(text(self.lang, "ESC RESUME - F10 SOUND - F11 CAMERA"));
-        self.lines[11].push_str(if self.lang == Lang::En {
+        self.lines[10].push_str(text(self.lang, message));
+        self.lines[11].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
+        self.lines[12].push_str(text(self.lang, "ESC RESUME - F10 SOUND - F11 CAMERA"));
+        self.lines[12].push_str(if self.lang == Lang::En {
             " | L ČEŠTINA"
         } else {
             " | L ENGLISH"

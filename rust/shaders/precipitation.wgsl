@@ -1,0 +1,14 @@
+// src/weather.ts WeatherFx + webgpu/weather.ts. No gameplay random or timer.
+struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>};
+@group(0) @binding(0) var<uniform> camera:Camera;
+struct Frame{view:mat4x4<f32>,centre:vec4<f32>,wind_time:vec4<f32>,rain:vec4<f32>,snow:vec4<f32>,extent:vec4<f32>,cover:vec4<f32>,reserved:array<vec4<f32>,2>};
+@group(1) @binding(0) var<uniform> f:Frame;
+@group(1) @binding(1) var<storage,read> seeds:array<vec4<f32>>;
+@group(1) @binding(2) var cover:texture_2d<f32>;
+struct Out{@builtin(position) position:vec4<f32>,@location(0) colour:vec4<f32>,@location(1) corner:vec2<f32>};
+fn drop_at(seed:vec4<f32>,fall:f32,sway:f32)->vec3<f32>{let own=fract((seed.x+seed.y+seed.z)*97.);let size=pow(1.5,ceil(log(f.centre.w)/log(1.5)-own)+own);let t=f.wind_time.w;let drift=f.wind_time.yz*t+sway*vec2(sin(t*.9+seed.w*6.28),cos(t*.7+seed.w*4.1));let lo=f.centre.xz-size*.5;let xz=lo+fract(seed.xz+(drift-lo)/size)*size;let y=f.centre.y+fract(seed.y-(t*fall+f.centre.y)/f.wind_time.x)*f.wind_time.x;return vec3(xz.x,y,xz.y);}
+fn exposure(p:vec3<f32>)->f32{if f.extent.w<.5{return 1.;}let a=smoothstep(.45,1.8,distance(p,camera.eye.xyz));let uv=(p.xz-f.cover.xy)/f.cover.z;if f.cover.w<.5||any(uv<vec2(0.))||any(uv>=vec2(1.)){return a;}let rg=textureLoad(cover,vec2<i32>(floor(uv*36.)),0).rg;let top=dot(rg,vec2(65280.,255.))/16.-1024.;return a*smoothstep(-.08,.22,p.y-top);}
+@vertex fn rain_vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->Out{let seed=seeds[i];let tail=f32(v);let length=mix(.9+seed.w*.6,.15+seed.w*.14,f.extent.w);let p=drop_at(seed,9.,0.)-normalize(vec3(f.wind_time.y,-9.,f.wind_time.z))*tail*length;var o:Out;o.position=camera.view_projection*vec4(p,1.);o.colour=vec4(f.rain.rgb,step(seed.w,f.rain.w)*(1.-tail*.7)*exposure(p)*.35);o.corner=vec2(0.);return o;}
+@fragment fn rain_fragment(i:Out)->@location(0) vec4<f32>{return i.colour;}
+@vertex fn snow_vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) i:u32)->Out{let seed=seeds[13000u+i];let p=drop_at(seed,1.1*(.7+seed.w*.6),.8);let mv=f.view*vec4(p,1.);let scale=f.extent.z;let size=select(max(1.5,scale*(.12+.1*seed.w)/max(.1,-mv.z)),clamp(scale*(.017+.024*seed.w)/max(.1,-mv.z),1.,scale*.007),f.extent.w>.5);let corners=array<vec2<f32>,6>(vec2(-1.,-1.),vec2(1.,-1.),vec2(-1.,1.),vec2(-1.,1.),vec2(1.,-1.),vec2(1.,1.));let corner=corners[v];var o:Out;let clip=camera.view_projection*vec4(p,1.);o.position=vec4(clip.xy+corner*size/f.extent.xy*clip.w,clip.zw);o.colour=vec4(f.snow.rgb,step(seed.w,f.snow.w)*exposure(p)*.9);o.corner=corner;return o;}
+@fragment fn snow_fragment(i:Out)->@location(0) vec4<f32>{return vec4(i.colour.rgb,i.colour.a*(1.-smoothstep(.3,1.,length(i.corner))));}

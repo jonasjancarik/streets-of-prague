@@ -91,6 +91,7 @@ pub struct SourceFramePacket {
     native_pavement:bool,
     native_setts:bool,
     land_use:Option<crate::land_use::Input>,
+    precipitation:Option<crate::precipitation::Input>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -121,6 +122,7 @@ impl SourceFramePacket {
         self.native_asphalt = Some(input);
         Ok(self)
     }
+    pub fn with_precipitation(mut self,input:crate::precipitation::Input)->Result<Self>{ensure!(self.atmosphere.is_some(),"precipitation requires same Source atmosphere");self.precipitation=Some(input);Ok(self)}
     pub fn with_land_use(mut self,input:crate::land_use::Input)->Result<Self>{ensure!(self.native_asphalt.is_some(),"land requires same actual ground-weather frame");self.land_use=Some(input);Ok(self)}
     pub fn with_native_setts(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"setts requires actual shared ground-weather frame");self.native_setts=true;Ok(self)}
     pub fn with_native_pavement(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"pavement requires same actual ground-weather frame");self.native_pavement=true;Ok(self)}
@@ -153,7 +155,7 @@ impl SourceFramePacket {
             navigation_map:false,
             native_asphalt: None,
             native_pavement:false,
-            native_setts:false,land_use:None,
+            native_setts:false,land_use:None,precipitation:None,
         })
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
@@ -1341,6 +1343,7 @@ impl Renderer {
         let setts=if packet.native_setts&&asphalt.is_some(){if let Some(kit)=&self.native_setts{let shared=self.shared_atmosphere.as_ref().context("setts atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
         let land_use=if packet.land_use.is_some()&&asphalt.is_some(){self.land_use.as_ref()}else{None};
         if let Some(kit)=land_use{kit.check(self)?;}
+        if let Some(input)=packet.precipitation {input.check(&camera,target.extent)?;self.precipitation.as_ref().context("precipitation requested without GPU bank")?.check(self)?;}
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -1352,6 +1355,7 @@ impl Renderer {
         self.lighting_uniform(&packet.lighting)?;
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
+        if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=192;stats.upload_calls+=1;}
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
         if let Some(atmospheric) = packet.atmospheric() {
@@ -1758,6 +1762,7 @@ impl Renderer {
             if packet.metro_ride && let Some(ride)=&self.metro_ride {
                 ride.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
             }
+            if let Some(input)=packet.precipitation {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&mut stats);}
         }
         let display_start = self.profiling.then(Instant::now);
         {
@@ -1830,6 +1835,7 @@ impl Renderer {
                 } else {
                     0
                 }
+                + if packet.precipitation.is_some(){192}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
                     304
@@ -1839,6 +1845,7 @@ impl Renderer {
             stats.upload_calls = uploads.1
                 + u64::from(windows.is_some())
                 + u64::from(display.is_some())
+                + u64::from(packet.precipitation.is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())
                 + if stone.is_some() { 2 } else { 0 };

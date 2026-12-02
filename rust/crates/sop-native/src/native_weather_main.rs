@@ -1,0 +1,200 @@
+//! Actual source weather/settings, accepted dt, complete terrain/deck/roof inputs.
+use crate::{App, Ground, GroundView, native_weather};
+use anyhow::{Context, Result, ensure};
+impl crate::streaming::Streaming {
+    /// Known complete Source 3x3 roof cohort, not partial rooftop_at's -Infinity.
+    pub(crate) fn precipitation_roof(&self, x: f64, y: f64) -> Option<f64> {
+        use sop_world::streaming::TileId;
+        let home = self.coverage.at([x, y])?;
+        let mut top = f64::NEG_INFINITY;
+        for i in home.0.saturating_sub(1)..=home.0.saturating_add(1) {
+            for j in home.1.saturating_sub(1)..=home.1.saturating_add(1) {
+                let id = TileId(i, j);
+                let index = self.index();
+                let centre = [
+                    (f64::from(i) + 0.5) * index.tile - index.origin[0],
+                    (f64::from(j) + 0.5) * index.tile - index.origin[1],
+                ];
+                if self.coverage.at(centre) != Some(id) {
+                    continue;
+                }
+                let tile = self.cache.resident(id)?.payload.as_ref()?;
+                let h = tile.world.rooftop_owned(x, y);
+                if h.is_nan() {
+                    return None;
+                }
+                top = top.max(h);
+            }
+        }
+        Some(top)
+    }
+    pub(crate) fn precipitation_top(&self, x: f64, y: f64) -> Option<f64> {
+        if !self.ready(x, y) {
+            return None;
+        }
+        let mut top = self.terrain_height(x, y);
+        if !top.is_finite() {
+            return None;
+        }
+        let mut valid = true;
+        self.each_level(x, y, &mut |level, h| {
+            if level > 0 {
+                if !h.is_finite() {
+                    valid = false;
+                } else {
+                    top = top.max(h);
+                }
+            }
+        });
+        if !valid {
+            return None;
+        }
+        top = top.max(self.precipitation_roof(x, y)?);
+        top.is_finite().then_some(top)
+    }
+}
+impl App {
+    pub(super) fn require_weather_picture(&self) -> Result<()> {
+        ensure!(
+            self.options.stream
+                && self.options.source_atmosphere
+                && self
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|g| g.renderer.precipitation_ready()),
+            "weather picture requires actual prepared streamed Source atmosphere"
+        );
+        Ok(())
+    }
+    pub(super) fn weather_action(&mut self, action: native_weather::Action) -> Result<()> {
+        ensure!(
+            self.weather.borrow().open && self.pause_menu.is_open() && self.game.paused,
+            "weather selector is not open"
+        );
+        self.require_weather_picture()?;
+        if let Some(kind) = self.weather.borrow_mut().input(action) {
+            self.progress.weather.set(kind, false);
+        }
+        self.sync_audio_state();
+        Ok(())
+    }
+    pub(super) fn update_weather_conditions(&mut self, dt: f64) -> Result<()> {
+        ensure!(
+            native_weather::supported(self.progress.weather.kind())
+                && self.progress.weather.fixed
+                && !self.progress.weather.live,
+            "unsupported weather producer"
+        );
+        self.progress.weather.update(
+            dt,
+            self.progress.clock.t,
+            dt,
+            0.,
+            sop_core::season::Season::at(self.progress.season_day)
+                .context("weather actual season")?,
+            || f64::NAN,
+        )?;
+        Ok(())
+    }
+    pub(super) fn weather_packet(
+        &self,
+        packet: sop_render::source_scene::SourceFramePacket,
+        extent: sop_render::source_scene::SourceExtent,
+    ) -> Result<sop_render::source_scene::SourceFramePacket> {
+        if !self.options.source_atmosphere || !self.options.stream {
+            return Ok(packet);
+        }
+        let gpu = self.gpu.as_ref().context("weather actual GPU")?;
+        ensure!(
+            gpu.renderer.precipitation_ready(),
+            "weather GPU bank is not ready"
+        );
+        let camera = self.camera.context("weather actual camera")?;
+        let mvp = self.mvp.as_ref().context("weather actual world")?;
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let conditions = self.progress.weather.conditions();
+        let street = self.render_life_size() && !self.metro_trip.active();
+        let mut state = self.weather.borrow_mut();
+        if street && (conditions.rain > 0.01 || conditions.snow > 0.01) {
+            let mut current = self
+                .streaming
+                .as_ref()
+                .into_iter()
+                .flat_map(|s| s.cache.residents())
+                .filter_map(|r| {
+                    r.payload
+                        .as_ref()
+                        .map(|p| std::sync::Arc::downgrade(&p.world))
+                });
+            let owners: [Option<std::sync::Weak<sop_world::bounded::World>>; 49] =
+                std::array::from_fn(|_| current.next());
+            let changed = state.owners.iter().zip(&owners).any(|(a, b)| match (a, b) {
+                (Some(a), Some(b)) => !std::sync::Weak::ptr_eq(a, b),
+                (None, None) => false,
+                _ => true,
+            });
+            if changed {
+                state.owners = owners;
+                state.reset_cover();
+            }
+            // reset_cover uses an unavailable revision; publication serial is monotonic.
+            let revision = self.scene_epoch as u64;
+            state.update_cover(camera.eye, revision, |x, y| {
+                self.streaming.as_ref()?.precipitation_top(x, y)
+            })?;
+        }
+        gpu.renderer
+            .precipitation_cover(&state.pixels, state.published)?;
+        if !world
+            .terrain_height(camera.target[0], -camera.target[2])
+            .is_finite()
+        {
+            state.pending = true;
+            return Ok(packet);
+        }
+        let ground = self
+            .metro_trip
+            .frame()?
+            .map_or(camera.target[1], |f| f.ground);
+        // Actual overhead/free camera height. Street replaces both box axes.
+        let height = if street {
+            100.
+        } else {
+            camera.eye[1] - camera.target[1]
+        };
+        let radius = height
+            * (camera.fov.to_radians() / 2.).tan()
+            * 1f64.hypot(extent.width() as f64 / extent.height() as f64)
+            + 15.;
+        packet.with_precipitation(sop_render::precipitation::Input::from_source(
+            sop_render::precipitation::View {
+                camera,
+                extent: [extent.width(), extent.height()],
+                street,
+                ground,
+                radius,
+                time: state.time,
+                cover: state.cover,
+            },
+            conditions,
+            self.sky_state.as_ref().context("weather actual sky")?,
+        )?)
+    }
+    pub(super) fn weather_status(&self) -> serde_json::Value {
+        let mut status = self
+            .weather
+            .borrow()
+            .status(self.progress.weather.conditions());
+        status["kind"] = serde_json::json!(self.progress.weather.kind());
+        status["fixed"] = serde_json::json!(self.progress.weather.fixed);
+        status["ready"] = serde_json::json!(
+            self.gpu
+                .as_ref()
+                .is_some_and(|g| g.renderer.precipitation_ready())
+        );
+        status["gpu_buffer_bytes"] = serde_json::json!(sop_render::precipitation::GPU_BUFFER_BYTES);
+        status["gpu_texture_bytes"] =
+            serde_json::json!(sop_render::precipitation::GPU_TEXTURE_BYTES);
+        status
+    }
+}
