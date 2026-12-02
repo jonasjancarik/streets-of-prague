@@ -2,13 +2,23 @@
 
 ## Playable integration checkpoint, 2 December
 
+Combined Moto/tram-night candidate `14ed8eb1` (native source `1da7e39a`) passes
+all52 shared physics cases, affected World/Render/Native all-target strict,
+default Native strict, feature release and shared Wasm. Focused actual tram
+model, two light-rule and Home budget evidence is reused unchanged. Next live
+checks are the existing owned-Moto lifecycle, genuine nearby rider encounter
+and three short tram-night platform views. The accepted starter, all-service
+passenger, headlight and Charles lifecycles are not repeated for these additions.
+
 Frozen `6a962302` (native source `d992d551`) now passes three connected ordinary
 lifecycles: plain Foot/starter Bike `1796222510351-21084`, all-service tram
 passengers `1796222531307-27264`, and Original Hatch night headlights
 `1796222942339-8532`. Starter walk/mount/ride/exit/remount, Source save/menu/fresh
 and GPU recreation work with genuine startup stock and no NPC rewrite. Three
-selected fresh-Foot, recreated-top and fresh-Bike views are reviewed. Some HUD
-glyphs are incomplete in captures; that is a separate open presentation defect.
+selected fresh-Foot, recreated-top and fresh-Bike views are reviewed. An initial
+review suspected missing HUD glyph portions; focused original-PNG checks match
+the authored bitmap exactly. That hypothesis is withdrawn; no publication fix
+is claimed. Broader HUD readability remains open.
 
 The tram run encounters natural line20/T14 and line9/T15 services, boards line9,
 pays46Kč, rides to Národní divadlo, alights on actual supported footing, then
