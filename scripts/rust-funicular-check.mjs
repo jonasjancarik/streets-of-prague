@@ -5,11 +5,21 @@ import {walkSourceRoute} from './rust-courier-walk.mjs';
 import {trafficDetours} from './rust-bus-traffic-walk.mjs';
 import {currentLanding} from './rust-bus-passenger-check.mjs';
 export const UJEZD=[-4441.987885196978,2558.2000007986417];
+// The real549m/59point route exceeds the courier's default120sim-second budget.
+// Admit once from its qualified actual Way; never relax collision/stall/wall guards.
+export function funicularWalkingAllowance(way,consumed=0){
+ assert(Number.isFinite(way.length)&&way.length>0&&Number.isFinite(way.start_gap)&&way.start_gap>=0&&way.points?.length>=2);
+ const minimum_speed=2.5,point_settle_seconds=way.points.length*.15,settle_seconds=10;
+ const max_steps=Math.max(7200,consumed+Math.ceil(60*((way.length+way.start_gap)/minimum_speed+point_settle_seconds+settle_seconds)));
+ assert(max_steps<=18000,'actual funicular approach exceeds finite300sim-second allowance');
+ return{profile:'funicular_actual_first_way',max_steps,first_way_length:way.length,start_gap:way.start_gap,points:way.points.length,minimum_speed,point_settle_seconds,settle_seconds,hard_max_steps:18000};
+}
+
 export function funicular(s){const f=s.funicular;assert(f?.requested&&f.ready&&!f.error&&!f.gpu_error,JSON.stringify(f));assert.equal(f.profile,'native_known_actual_source_funiculars');assert.equal(f.epoch,s.pause_menu.scene_epoch);assert(f.cars?.length===3&&f.lines?.length===2&&f.runtime.poses.length===3&&f.render?.bytes<=4*1024*1024);assert(f.cars.every((c,id)=>c.id===id));return f;}
 export function seated(s,id){const f=funicular(s),p=f.runtime.poses[id];assert(f.active&&f.runtime.rider===id&&!s.game.driving&&!s.game.boarding.play);assert(p.visible&&s.game.walker.x===p.point[0]&&s.game.walker.y===p.point[1],'same real clock-owned cable car must own the seat');assert(Math.abs(s.game.walker.vx-p.velocity[0]*f.runtime.scale)<1e-8&&Math.abs(s.game.walker.vy-p.velocity[1]*f.runtime.scale)<1e-8);return p;}
 export async function observeFunicular({call,step,mark,shot,recordWalkRoute,pauseResume=async s=>s}){
  let s=await call({op:'status'});funicular(s);assert(!s.game.driving&&!s.funicular.active);
- await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:UJEZD,label:'funicular-ujezd-south',endpointGap:.5,onObstruction:trafficDetours().onObstruction,
+ await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:UJEZD,label:'funicular-ujezd-south',endpointGap:.5,onObstruction:trafficDetours().onObstruction,stepAllowance:funicularWalkingAllowance,
   arrived:s=>Math.hypot(s.game.walker.x-UJEZD[0],s.game.walker.y-UJEZD[1])<.4,guard:s=>{funicular(s);assert(!s.funicular.active);}});
  s=await call({op:'status'});let waiting=0;
  while(s.funicular.near===null||s.funicular.cars[s.funicular.near]?.line!==0||s.funicular.runtime.poses[s.funicular.near]?.stop!==0){assert(waiting<18000,'actual Petřín car did not reach open Újezd station');s=await step({},6);waiting+=6;funicular(s);}
