@@ -5950,7 +5950,7 @@ impl App {
                 return;
             }
         };
-        self.original_hatch_pose = bodies.original_present
+        self.original_hatch_pose = self.player_vehicle.original_present()
             .then_some((self.scene_epoch, bodies.frame.actors[1].transform));
         self.foreground_bodies = Some(bodies);
         let bag_life_size = !self.photo.active() && self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
