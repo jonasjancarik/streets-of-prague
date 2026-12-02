@@ -154,3 +154,29 @@ the civilian ID/Look and unchanged retired car/support storage. Save semantics
 remain on-foot `car:null`; a whole-scene/fresh Source startup constructs its own
 new stock, whereas the same-lifetime cell arrival retains actual absence.
 This CPU repair does not turn the failed live receipt into an arrest acceptance.
+
+The later frozen `6276c103` attempt `1796203893320-17856` remains failed.
+The real officer 41:1 was 3.38463 m from the occupied Hatch, outside Source's
+unchanged 3.35 m centre reach, with zero grip. Its XY stayed fixed despite
+nonzero steering velocity. A CPU preparation of actual Praha tile 51_57 with
+standing trunks confirmed clear current samples but a genuine trunk in each
+attempted axis move: X's +0.3 m sample at (-4403.810624, 1406.522980), and Y's
+-0.3 m sample at (-4404.172525, 1406.160190). Door 1 is statically clear; door 2
+is inside the actual building raster. The person-contact receipt has zero hits,
+so this is a real static/body-detour corner, not repeated contact push or a
+missing arrest timer. The stopped car had been pushed about 188 m from its
+initial braking point during pursuit.
+
+The ordinary observer now detects five seconds of the same nearby live officer
+trying to move while its anchored XY and the occupied car stay fixed, with no
+grip, hold or down state. It makes at most one low-speed ordinary reposition
+along a fresh real DriveRoute toward the already-recorded crime point. That
+read-only query does not select a destination or alter any actor. The same
+car/officer/notice identities remain pinned; all fixed time, collision, damage
+and Source reach/grip rules keep running. The attempt uses single physics steps,
+real support, retained edge-ownership and 18 m road-corridor checks, 8 m movement,
+20 s input/25 s braking, 5 s no-progress and bounded contact/damage limits. It
+stops immediately on a real catch; a repeated trap fails instead of waiting
+another idle 180 seconds. This is a proposed ordinary-control correction, not
+live acceptance. Syntax and the focused actual-trap/foreign-ID/moving/held
+observer checks pass; no game/GPU run was made in the worker lane.
