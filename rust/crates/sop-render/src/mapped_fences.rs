@@ -514,7 +514,7 @@ impl crate::Renderer {
             fences: Vec::new(),
             fence_expected: None,
             fence_source: false,
-            fence_identity: None,
+            fence_identity: None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,
         });
         ensure!(!page.ready, "fence expectation on committed page");

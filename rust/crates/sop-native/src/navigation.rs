@@ -445,7 +445,7 @@ mod tests {
         }
         let world_pin = sop_world::tile_job::WorldPin::prepare(&world, metadata_bytes.len()).unwrap();
         PreparedTile {
-            land_use:Ok(None),mapped_fences:Ok(None),
+            land_use:Ok(None),mapped_fences:Ok(None),static_tram:Ok(None),
             world_pin,
             bins: Ok(None),
             physics: Ok(None),

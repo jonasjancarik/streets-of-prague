@@ -149,7 +149,7 @@ pub async fn load_streamed_with_facades_bins_physics_and_standing<D:AssetSource,
             Default::default()
         }
     };
-    let mut bytes = sop_world::tile_job::TileBytes::fetch(data, &index, id).await?.with_standing_request(standing).with_mapped_fences_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::mapped_fences::Request::Requested}else{Default::default()}).with_land_use_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::land_use::Request::Requested}else{sop_world::land_use::Request::Unrequested});
+    let mut bytes = sop_world::tile_job::TileBytes::fetch(data, &index, id).await?.with_standing_request(standing).with_static_tram_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::static_tram::Request::Requested}else{Default::default()}).with_mapped_fences_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::mapped_fences::Request::Requested}else{Default::default()}).with_land_use_request(if standing==sop_world::standing_trees::Request::Requested{sop_world::land_use::Request::Requested}else{sop_world::land_use::Request::Unrequested});
     if let Some(cache) = facades {
         bytes.fetch_facades(cache, data).await;
     }

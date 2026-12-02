@@ -59,6 +59,12 @@ pub enum Error {
     LocalCandidates,
     Ambiguous,
     Foreign,
+    ProjectionLimit {
+        stage: &'static str,
+        work: u64,
+        bytes: usize,
+        face: usize,
+    },
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -117,6 +123,7 @@ pub struct Source {
     needed: Vec<TileId>,
     index: Weak<MapIndex>,
     facade: Weak<facade_route::PreparedTile>,
+    tram: Option<crate::static_tram::Kind>,
     world: Weak<crate::bounded::World>,
     pub ticket: crate::streaming::Ticket,
     pub source_digest: [u8; 32],
@@ -175,6 +182,62 @@ impl Source {
             needed,
             index: Arc::downgrade(&p.world.index),
             facade: Arc::downgrade(facade),
+            tram: None,
+            world: Arc::downgrade(&p.world),
+            ticket,
+            source_digest: p.source_digest,
+            work: meter.work,
+        })
+    }
+    /// Genuine static tram input, kept separate from facade provenance.
+    pub fn from_tram(
+        ticket: crate::streaming::Ticket,
+        p: &crate::tile_job::PreparedTile,
+        kind: crate::static_tram::Kind,
+        limits: Limits,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        limits.validate()?;
+        let bank = p
+            .static_tram
+            .as_ref()
+            .map_err(|_| Error::MissingGround)?
+            .as_deref()
+            .ok_or(Error::MissingGround)?;
+        bank.check(&p.world, p.source_digest)
+            .map_err(|_| Error::Foreign)?;
+        if ticket.tile != bank.tile
+            || !matches!(
+                kind,
+                crate::static_tram::Kind::Rail | crate::static_tram::Kind::Trambed
+            )
+        {
+            return Err(Error::Foreign);
+        }
+        let (needed, work) =
+            needed_geometry_work(&p.world.index, tram_triangles(bank, kind), limits)?;
+        let n = tram_triangles(bank, kind).count();
+        if n > limits.source_triangles {
+            return Err(Error::Limit);
+        }
+        let mut meter = Meter {
+            limits,
+            work,
+            bytes: std::mem::size_of::<Self>() + needed.capacity() * std::mem::size_of::<TileId>(),
+            cancelled,
+        };
+        let mut triangles = Vec::new();
+        meter.reserve(&mut triangles, n)?;
+        for t in tram_triangles(bank, kind) {
+            meter.tick(1)?;
+            triangles.push(t);
+        }
+        Ok(Self {
+            triangles,
+            needed,
+            index: Arc::downgrade(&p.world.index),
+            facade: Weak::new(),
+            tram: Some(kind),
             world: Arc::downgrade(&p.world),
             ticket,
             source_digest: p.source_digest,
@@ -194,9 +257,16 @@ impl Source {
     pub fn matches(&self, p: &crate::tile_job::PreparedTile) -> bool {
         self.source_digest == p.source_digest
             && self.world.ptr_eq(&Arc::downgrade(&p.world))
-            && p.facades
-                .as_ref()
-                .is_some_and(|f| self.facade.ptr_eq(&Arc::downgrade(f)))
+            && if let Some(kind) = self.tram {
+                p.static_tram.as_ref().is_ok_and(|b| {
+                    b.as_ref()
+                        .is_some_and(|b| b.parts.iter().any(|c| c.level == 0 && c.kind == kind))
+                })
+            } else {
+                p.facades
+                    .as_ref()
+                    .is_some_and(|f| self.facade.ptr_eq(&Arc::downgrade(f)))
+            }
     }
 }
 /// Exact positive-area footprint/metadata intersection, at most the approved
@@ -213,6 +283,13 @@ fn needed_tiles_work(
     f: &facade_route::PreparedTile,
     limits: Limits,
 ) -> Result<(Vec<TileId>, u64)> {
+    needed_geometry_work(index, source_triangles(f).copied(), limits)
+}
+fn needed_geometry_work(
+    index: &MapIndex,
+    triangles: impl IntoIterator<Item = [[f32; 4]; 3]>,
+    limits: Limits,
+) -> Result<(Vec<TileId>, u64)> {
     limits.validate()?;
     if limits.bytes < size_of::<Vec<TileId>>() + 9 * size_of::<TileId>() {
         return Err(Error::Limit);
@@ -226,7 +303,7 @@ fn needed_tiles_work(
         bytes: 0,
         cancelled: &|| false,
     };
-    for t in source_triangles(f) {
+    for t in triangles {
         meter.tick(1)?;
         count += 1;
         if count > limits.source_triangles {
@@ -384,4 +461,36 @@ pub(crate) fn intersects_triangle(p: [[f64; 2]; 3], q: [[f64; 2]; 3]) -> bool {
         }
     }
     n >= 3 && area(&a[..n]).abs() > 1e-14
+}
+
+fn tram_triangles(
+    bank: &crate::static_tram::Prepared,
+    kind: crate::static_tram::Kind,
+) -> impl Iterator<Item = [[f32; 4]; 3]> + '_ {
+    bank.parts
+        .iter()
+        .filter(move |p| p.level == 0 && p.kind == kind)
+        .flat_map(|p| {
+            p.indices.as_chunks::<3>().0.iter().map(|t| {
+                t.map(|i| {
+                    let v = p.vertices[i as usize];
+                    [v.position[0], v.position[1], v.position[2], v.coordinate]
+                })
+            })
+        })
+}
+pub fn needed_tram_tiles(
+    p: &crate::tile_job::PreparedTile,
+    kind: crate::static_tram::Kind,
+    limits: Limits,
+) -> Result<Vec<TileId>> {
+    let bank = p
+        .static_tram
+        .as_ref()
+        .map_err(|_| Error::MissingGround)?
+        .as_deref()
+        .ok_or(Error::MissingGround)?;
+    bank.check(&p.world, p.source_digest)
+        .map_err(|_| Error::Foreign)?;
+    needed_geometry_work(&p.world.index, tram_triangles(bank, kind), limits).map(|p| p.0)
 }

@@ -98,6 +98,7 @@ impl Seen {
 /// CPU total or payload, not after a same-ticket replacement has occurred.
 pub struct OwnerStamp(Seen);
 impl OwnerStamp {
+    pub fn ticket(&self)->Ticket{self.0.ticket}
     #[allow(
         dead_code,
         reason = "R1 actual replacement publisher consumes this pre-overwrite proof"

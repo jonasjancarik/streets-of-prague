@@ -4,6 +4,10 @@ use sop_world::{chunks::Chunk, streaming::Ticket};
 mod replacement;
 pub use replacement::PreparedTileReplacement;
 pub(super) struct Page {
+    pub trams:Vec<crate::static_tram::GpuPart>,
+    pub tram_masks:Vec<crate::static_tram::Mask>,
+    pub tram_expected:Option<usize>,pub tram_source:bool,
+    pub tram_identity:Option<sop_world::static_tram::Identity>,
     pub chunks: Vec<GpuChunk>,
     pub stone: Vec<crate::native_stone::GpuStoneChunk>,
     pub ready: bool,
@@ -48,13 +52,18 @@ impl Page {
             + self.stone.iter().map(|c| c.bytes()).sum::<u64>()
             + self.land.iter().map(crate::land_use::GpuPart::bytes).sum::<u64>()
             + self.fences.iter().map(crate::mapped_fences::GpuPart::bytes).sum::<u64>()
+            + self.trams.iter().map(crate::static_tram::GpuPart::bytes).sum::<u64>()
+            + self.tram_masks.iter().map(crate::static_tram::Mask::bytes).sum::<u64>()
     }
+    pub(crate) fn buffer_bytes(&self)->u64{self.bytes()-self.tram_masks.iter().map(|m|m.bytes()-16).sum::<u64>()}
     fn commit(&mut self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
         self.check_commit(normal_chunks, stone_chunks)?;
         self.ready = true;
         Ok(())
     }
     fn check_commit(&self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
+        anyhow::ensure!(self.tram_expected.is_none_or(|n|self.trams.len()==n),"incomplete Source tram page");
+        anyhow::ensure!(self.trams.iter().all(|p|p.level==0||self.tram_masks.iter().any(|m|m.level==p.level)),"incomplete tram deck masks");
         anyhow::ensure!(self.fence_expected.is_none_or(|n|self.fences.len()==n),"incomplete Source fence page");
         anyhow::ensure!(self.land_expected.is_none_or(|n|self.land.len()==n),"incomplete Source land page");
         anyhow::ensure!(
@@ -188,6 +197,7 @@ impl Renderer {
         self.vertices.clear();
         self.vertex_count = 0;
         self.pages.clear();
+        if let Some(kit)=&mut self.static_tram{kit.overlays.clear();}
         self.clear_formed_sedan_draws();
         self.clear_formed_coupe_draws();
         self.original_hatch_cockpit = false;
@@ -200,6 +210,7 @@ impl Renderer {
     }
     pub fn retire_tile(&mut self, ticket: Ticket) {
         self.pages.remove(&ticket);
+        if let Some(kit)=&mut self.static_tram{kit.overlays.retain(|p|p.ticket!=ticket);}
         if let Some(bins) = &mut self.furniture_bins {
             bins.retire(ticket);
         }
@@ -224,7 +235,7 @@ impl Renderer {
         self.poll_device_loss()?;
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
-            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,
+            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,
         });
         page.chunks.push(GpuChunk {
@@ -349,7 +360,7 @@ impl Renderer {
             .entry(ticket)
             .or_insert(Page {
                 chunks: Vec::new(),
-                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,
+                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
                 ready: false,
             })
             .stone
@@ -372,7 +383,7 @@ impl Renderer {
         if normal_chunks == 0 && stone_chunks == 0 {
             self.pages.entry(ticket).or_insert(Page {
                 chunks: Vec::new(),
-                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,
+                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
                 ready: false,
             });
         }
@@ -398,7 +409,7 @@ mod tests {
     fn missing_either_primary_stream_cannot_commit_page() {
         let mut p = Page {
             chunks: Vec::new(),
-            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,
+            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,
         };
         assert!(p.commit(1, 0).is_err());

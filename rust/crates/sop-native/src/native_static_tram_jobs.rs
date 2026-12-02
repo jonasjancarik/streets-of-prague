@@ -1,0 +1,639 @@
+//! Optional cold static tram projections under the existing tile cache budget.
+//! No IO, clock or gameplay readiness. Root supplies the actual cache and GPU.
+use sop_render::{Renderer, static_tram::Upload};
+use sop_world::static_tram::Kind;
+use sop_world::{
+    bounded::World,
+    chunks::Chunk,
+    facade_shade::{self, Ground, Limits, Prepared, Source},
+    streaming::{Cache, Ticket, TileId},
+    tile_job::PreparedTile,
+};
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+};
+const MAX_HOMES: usize = 49;
+pub const MAX_OUTPUT_CPU_BYTES: usize = 1024 * 1024;
+/// Fixed two-coordinator allowance covers bounded row/signature/error capacities
+/// and retained renderer overlay descriptors, charged once in the actual Cache.
+pub const COORDINATORS_CPU_BYTES: usize = 512 * 1024;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Limit,
+    Allocation,
+    Stale,
+    Sequence,
+    Accounting,
+}
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "static tram projection coordinator: {self:?}")
+    }
+}
+impl std::error::Error for Error {}
+fn message(e: impl std::fmt::Display) -> String {
+    struct Bounded(String);
+    impl std::fmt::Write for Bounded {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            let mut n = (1024 - self.0.len()).min(s.len());
+            while !s.is_char_boundary(n) {
+                n -= 1
+            }
+            self.0.push_str(&s[..n]);
+            Ok(())
+        }
+    }
+    let mut out = Bounded(String::with_capacity(1024));
+    let _ = std::fmt::write(&mut out, format_args!("{e}"));
+    out.0
+}
+#[derive(Clone)]
+struct Seen {
+    ticket: Ticket,
+    digest: [u8; 32],
+    world: Weak<World>,
+    chunks: Weak<Vec<Chunk>>,
+    tram: Option<sop_world::static_tram::Identity>,
+}
+impl Seen {
+    fn new(ticket: Ticket, p: &PreparedTile, source: bool) -> Self {
+        Self {
+            ticket,
+            digest: p.source_digest,
+            world: Arc::downgrade(&p.world),
+            chunks: Arc::downgrade(&p.chunks),
+            tram: if source {
+                p.static_tram
+                    .as_ref()
+                    .ok()
+                    .and_then(|b| b.as_deref())
+                    .map(|b| b.identity())
+            } else {
+                None
+            },
+        }
+    }
+    fn same_base(&self, b: &Self) -> bool {
+        self.ticket == b.ticket && self.world.ptr_eq(&b.world) && self.chunks.ptr_eq(&b.chunks)
+    }
+    fn base_current(&self, c: &Cache<PreparedTile>) -> bool {
+        c.resident(self.ticket.tile)
+            .filter(|r| r.ticket == self.ticket)
+            .and_then(|r| r.payload.as_ref())
+            .is_some_and(|p| {
+                self.world.ptr_eq(&Arc::downgrade(&p.world))
+                    && self.chunks.ptr_eq(&Arc::downgrade(&p.chunks))
+            })
+    }
+    fn current(&self, c: &Cache<PreparedTile>) -> bool {
+        c.resident(self.ticket.tile)
+            .filter(|r| r.ticket == self.ticket)
+            .and_then(|r| r.payload.as_ref())
+            .is_some_and(|p| {
+                p.source_digest == self.digest
+                    && self.base_current(c)
+                    && self.tram.is_none_or(|f| {
+                        p.static_tram
+                            .as_ref()
+                            .ok()
+                            .and_then(|p| p.as_deref())
+                            .is_some_and(|p| f == p.identity())
+                    })
+            })
+    }
+}
+/// Capture while the actual old base is still installed. Use before changing its
+/// CPU total or payload, not after a same-ticket replacement has occurred.
+pub struct OwnerStamp(Seen);
+impl OwnerStamp {
+    #[allow(
+        dead_code,
+        reason = "R1 actual replacement publisher consumes this pre-overwrite proof"
+    )]
+    pub fn new(ticket: Ticket, p: &PreparedTile) -> Self {
+        Self(Seen::new(ticket, p, false))
+    }
+}
+#[derive(Clone)]
+struct Signature {
+    home: Seen,
+    grounds: Vec<Seen>,
+}
+impl Signature {
+    fn current(&self, c: &Cache<PreparedTile>) -> bool {
+        self.home.current(c) && self.grounds.iter().all(|s| s.current(c))
+    }
+    fn contains(&self, s: &Seen) -> bool {
+        self.home.same_base(s) || self.grounds.iter().any(|g| g.same_base(s))
+    }
+}
+#[derive(Clone)]
+pub struct Key {
+    scope: Arc<()>,
+    serial: u64,
+    ticket: Ticket,
+    kind: Kind,
+}
+impl Key {
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+    fn same(&self, b: &Self) -> bool {
+        Arc::ptr_eq(&self.scope, &b.scope) && self.serial == b.serial && self.ticket == b.ticket
+    }
+}
+struct Pending {
+    key: Key,
+    signature: Signature,
+    cancel: Arc<AtomicBool>,
+}
+struct Row {
+    home: Seen,
+    needed: Vec<TileId>,
+    attempted: bool,
+    ready: Option<Arc<Prepared>>,
+    signature: Option<Signature>,
+    cpu_bytes: usize,
+    gpu: Option<Upload>,
+    error: Option<String>,
+    gpu_error: Option<String>,
+}
+struct Plan {
+    scope: Arc<()>,
+    signature: Signature,
+    grounds: Vec<Ground>,
+}
+
+pub struct Work<R> {
+    key: Key,
+    signature: Signature,
+    source: Source,
+    grounds: Vec<Ground>,
+    permit: R,
+    cancel: Arc<AtomicBool>,
+}
+impl<R> Work<R> {
+    pub fn key(&self) -> Key {
+        self.key.clone()
+    }
+    pub fn run(self) -> Finished<R> {
+        let Self {
+            key,
+            signature,
+            source,
+            grounds,
+            permit,
+            cancel,
+        } = self;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let p = facade_shade::prepare(&source, &grounds, Limits::default(), &|| {
+                cancel.load(Ordering::Acquire)
+            })
+            .map_err(|e| format!("tram ground projection: {e}"))?;
+            p.compact(Limits::default(), source.retained_bytes(), &|| {
+                cancel.load(Ordering::Acquire)
+            })
+            .map_err(|e| format!("tram index compaction: {e}"))
+        }))
+        .map_err(|_| "static tram projection worker panicked".to_owned())
+        .and_then(|r| r.map(Arc::new).map_err(message));
+        drop(grounds);
+        drop(source);
+        Finished {
+            key,
+            signature,
+            result,
+            permit: Some(permit),
+        }
+    }
+}
+impl<R> Finished<R> {
+    pub fn kind(&self) -> Kind {
+        self.key.kind
+    }
+    pub fn ticket(&self) -> Ticket {
+        self.key.ticket
+    }
+}
+pub struct Finished<R> {
+    key: Key,
+    signature: Signature,
+    result: Result<Arc<Prepared>, String>,
+    permit: Option<R>,
+}
+pub struct State {
+    kind: Kind,
+    scope: Arc<()>,
+    serial: u64,
+    rows: Vec<Row>,
+    pending: Option<Pending>,
+    backpressure: Option<&'static str>,
+}
+impl State {
+    pub fn new(kind: Kind) -> Result<Self, Error> {
+        if !matches!(kind, Kind::Rail | Kind::Trambed) {
+            return Err(Error::Sequence);
+        }
+        let rows = Vec::new();
+        Ok(Self {
+            kind,
+            scope: Arc::new(()),
+            serial: 0,
+            rows,
+            pending: None,
+            backpressure: None,
+        })
+    }
+    pub fn charged_for(&self, ticket: Ticket) -> usize {
+        self.rows
+            .iter()
+            .find(|r| r.home.ticket == ticket)
+            .map_or(0, |r| r.cpu_bytes)
+    }
+    pub fn uploaded_for(&self, ticket: Ticket) -> bool {
+        self.rows
+            .iter()
+            .find(|r| r.home.ticket == ticket)
+            .is_some_and(|r| r.gpu.is_some())
+    }
+    pub fn pending_jobs(&self) -> usize {
+        usize::from(self.pending.is_some())
+    }
+    pub fn cancel_all(&mut self) {
+        if let Some(p) = &self.pending {
+            p.cancel.store(true, Ordering::Release)
+        }
+    }
+    /// Call together with Cache.reset_render and actual Renderer destruction.
+    /// CPU outputs survive. Old GPU receipts NEVER release new owner's charges.
+    pub fn reset_render(&mut self) {
+        for row in &mut self.rows {
+            row.gpu = None;
+            row.gpu_error = None
+        }
+    }
+    fn release(
+        row: &mut Row,
+        cache: &mut Cache<PreparedTile>,
+        renderer: Option<&mut Renderer>,
+    ) -> Result<(), Error> {
+        let base_current = row.home.base_current(cache);
+        if let Some(upload) = row.gpu.take()
+            && let Some(renderer) = renderer
+            && renderer.owns_static_tram_upload(&upload)
+        {
+            renderer.forget_static_tram(&upload);
+            if base_current && !cache.release_fine_gpu_bytes(upload.ticket(), upload.bytes()) {
+                return Err(Error::Accounting);
+            }
+        }
+        if row.cpu_bytes != 0 {
+            // A new base may already have removed the old charge. Never subtract
+            // from it merely because the numerical tile ticket is unchanged.
+            if base_current && !cache.release_fine_cpu_bytes(row.home.ticket, row.cpu_bytes) {
+                return Err(Error::Accounting);
+            }
+            row.cpu_bytes = 0;
+        }
+        row.ready = None;
+        row.signature = None;
+        Ok(())
+    }
+    pub fn before_replace(
+        &mut self,
+        old: &OwnerStamp,
+        cache: &mut Cache<PreparedTile>,
+        mut renderer: Option<&mut Renderer>,
+    ) -> Result<(), Error> {
+        if !old.0.base_current(cache) {
+            return Err(Error::Stale);
+        }
+        if let Some(p) = &self.pending
+            && p.signature.contains(&old.0)
+        {
+            p.cancel.store(true, Ordering::Release)
+        }
+        for row in &mut self.rows {
+            if row.signature.as_ref().is_some_and(|s| s.contains(&old.0)) {
+                Self::release(row, cache, renderer.as_deref_mut())?;
+                row.attempted = false;
+            }
+        }
+        Ok(())
+    }
+    /// Residency/actual CPU receipt changes only; no clock or frame geometry work.
+    pub fn reconcile(
+        &mut self,
+        cache: &mut Cache<PreparedTile>,
+        mut renderer: Option<&mut Renderer>,
+    ) -> Result<(), Error> {
+        if let Some(p) = &self.pending
+            && !p.signature.current(cache)
+        {
+            p.cancel.store(true, Ordering::Release)
+        }
+        let mut i = 0;
+        while i < self.rows.len() {
+            if !self.rows[i].home.current(cache) {
+                Self::release(&mut self.rows[i], cache, renderer.as_deref_mut())?;
+                self.rows.remove(i);
+                continue;
+            }
+            if self.rows[i]
+                .signature
+                .as_ref()
+                .is_some_and(|s| !s.current(cache))
+            {
+                Self::release(&mut self.rows[i], cache, renderer.as_deref_mut())?;
+                self.rows[i].attempted = false;
+            }
+            i += 1;
+        }
+        for r in cache.residents() {
+            let Some(p) = &r.payload else { continue };
+            let Some(bank) = p.static_tram.as_ref().ok().and_then(|p| p.as_deref()) else {
+                continue;
+            };
+            if !bank
+                .parts
+                .iter()
+                .any(|c| c.level == 0 && c.kind == self.kind && !c.indices.is_empty())
+            {
+                continue;
+            }
+            if self.rows.iter().any(|row| row.home.ticket == r.ticket) {
+                continue;
+            }
+            if self.rows.len() == MAX_HOMES {
+                return Err(Error::Limit);
+            }
+            if self.rows.is_empty() {
+                self.rows
+                    .try_reserve_exact(MAX_HOMES)
+                    .map_err(|_| Error::Allocation)?;
+            }
+            let (needed, error) =
+                match facade_shade::needed_tram_tiles(p, self.kind, Limits::default()) {
+                    Ok(n) => (n, None),
+                    Err(e) => (Vec::new(), Some(message(e))),
+                };
+            self.rows.push(Row {
+                home: Seen::new(r.ticket, p, true),
+                needed,
+                attempted: error.is_some(),
+                ready: None,
+                signature: None,
+                cpu_bytes: 0,
+                gpu: None,
+                error,
+                gpu_error: None,
+            });
+        }
+        Ok(())
+    }
+    pub fn next_work(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        other_jobs: usize,
+    ) -> Result<Option<Work<sop_world::streaming::TemporaryCpu>>, Error> {
+        self.backpressure = None;
+        if self.pending.is_some() || other_jobs != 0 || cache.counts().pending_jobs != 0 {
+            return Ok(None);
+        }
+        for row in &self.rows {
+            if row.attempted || !row.home.current(cache) {
+                continue;
+            }
+            let mut pin = 0usize;
+            let mut complete = true;
+            for id in &row.needed {
+                let Some(r) = cache.resident(*id) else {
+                    complete = false;
+                    break;
+                };
+                let Some(p) = &r.payload else {
+                    complete = false;
+                    break;
+                };
+                pin = pin
+                    .checked_add(p.ground_world_pin_bytes())
+                    .and_then(|b| b.checked_add(p.ground_chunks_pin_bytes()))
+                    .ok_or(Error::Limit)?;
+            }
+            if !complete {
+                self.backpressure = Some("actual ground cohort unavailable");
+                continue;
+            }
+            let temporary = pin
+                .checked_add(Limits::default().bytes)
+                .ok_or(Error::Limit)?;
+            let Some(permit) = cache.reserve_temporary_cpu(temporary) else {
+                self.backpressure = Some("shared CPU budget");
+                continue;
+            };
+            // Every allocating/copying worker input is prepared AFTER admission.
+            let mut grounds = Vec::new();
+            grounds
+                .try_reserve_exact(row.needed.len())
+                .map_err(|_| Error::Allocation)?;
+            let mut seen = Vec::new();
+            seen.try_reserve_exact(row.needed.len())
+                .map_err(|_| Error::Allocation)?;
+            for id in &row.needed {
+                let r = cache.resident(*id).ok_or(Error::Stale)?;
+                let p = r.payload.as_ref().ok_or(Error::Stale)?;
+                grounds.push(Ground::from_tile(r.ticket, p).map_err(|_| Error::Stale)?);
+                seen.push(Seen::new(r.ticket, p, false));
+            }
+            let plan = Plan {
+                scope: self.scope.clone(),
+                signature: Signature {
+                    home: row.home.clone(),
+                    grounds: seen,
+                },
+                grounds,
+            };
+            return self.begin(plan, cache, permit).map(Some);
+        }
+        Ok(None)
+    }
+    fn begin<R>(
+        &mut self,
+        plan: Plan,
+        cache: &Cache<PreparedTile>,
+        permit: R,
+    ) -> Result<Work<R>, Error> {
+        if self.pending.is_some()
+            || !Arc::ptr_eq(&self.scope, &plan.scope)
+            || !plan.signature.current(cache)
+        {
+            return Err(Error::Stale);
+        }
+        let serial = self.serial.checked_add(1).ok_or(Error::Sequence)?;
+        let p = cache
+            .resident(plan.signature.home.ticket.tile)
+            .and_then(|r| r.payload.as_ref())
+            .ok_or(Error::Stale)?;
+        let source = Source::from_tram(
+            plan.signature.home.ticket,
+            p,
+            self.kind,
+            Limits::default(),
+            &|| false,
+        )
+        .map_err(|_| Error::Stale)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let key = Key {
+            scope: self.scope.clone(),
+            serial,
+            ticket: plan.signature.home.ticket,
+            kind: self.kind,
+        };
+        self.serial = serial;
+        self.pending = Some(Pending {
+            key: key.clone(),
+            signature: plan.signature.clone(),
+            cancel: cancel.clone(),
+        });
+        if let Some(row) = self.rows.iter_mut().find(|r| r.home.ticket == key.ticket) {
+            row.attempted = true;
+            row.error = None;
+        }
+        Ok(Work {
+            key,
+            signature: plan.signature,
+            source,
+            grounds: plan.grounds,
+            permit,
+            cancel,
+        })
+    }
+    pub fn complete<R>(
+        &mut self,
+        mut finished: Finished<R>,
+        cache: &mut Cache<PreparedTile>,
+        other_projection_bytes: usize,
+    ) -> Result<bool, Error> {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.key.same(&finished.key))
+        {
+            return Err(Error::Stale);
+        }
+        let pending = self.pending.take().unwrap();
+        drop(finished.permit.take());
+        if pending.cancel.load(Ordering::Acquire) || !finished.signature.current(cache) {
+            return Ok(false);
+        }
+        let Some(row) = self
+            .rows
+            .iter_mut()
+            .find(|r| r.home.ticket == finished.key.ticket)
+        else {
+            return Ok(false);
+        };
+        match finished.result {
+            Ok(geometry) => {
+                let bytes = geometry.retained_bytes() + 2 * std::mem::size_of::<usize>();
+                if bytes
+                    .checked_add(other_projection_bytes)
+                    .is_none_or(|b| b > MAX_OUTPUT_CPU_BYTES)
+                {
+                    row.error = Some(format!(
+                        "per-tile auxiliary CPU cap: {bytes}+{other_projection_bytes}>{MAX_OUTPUT_CPU_BYTES}"
+                    ));
+                    return Ok(false);
+                }
+                if !cache.add_fine_cpu_bytes(row.home.ticket, bytes) {
+                    row.error = Some("shared CPU budget".into());
+                    return Ok(false);
+                }
+                row.cpu_bytes = bytes;
+                row.ready = Some(geometry);
+                row.signature = Some(finished.signature);
+                Ok(true)
+            }
+            Err(e) => {
+                row.signature = Some(finished.signature);
+                row.error = Some(e);
+                Ok(false)
+            }
+        }
+    }
+    pub fn worker_failed(&mut self, key: &Key, error: String) -> Result<(), Error> {
+        if !self.pending.as_ref().is_some_and(|p| p.key.same(key)) {
+            return Err(Error::Stale);
+        }
+        self.pending = None;
+        if let Some(row) = self.rows.iter_mut().find(|r| r.home.ticket == key.ticket) {
+            row.error = Some(message(error));
+        }
+        Ok(())
+    }
+    pub fn upload(
+        &mut self,
+        cache: &mut Cache<PreparedTile>,
+        renderer: &mut Renderer,
+        bytes_left: &mut usize,
+    ) -> Result<(), Error> {
+        if !renderer.static_tram_ready() {
+            return Ok(());
+        }
+        for row in &mut self.rows {
+            if row.gpu.is_some()
+                || row.gpu_error.is_some()
+                || !row.signature.as_ref().is_some_and(|s| s.current(cache))
+            {
+                continue;
+            }
+            let Some(geometry) = &row.ready else { continue };
+            if !renderer.static_tram_page_ready(row.home.ticket) {
+                self.backpressure = Some("primary Page preparing");
+                continue;
+            }
+            let bytes = match renderer.can_install_static_tram_overlay(
+                row.home.ticket,
+                self.kind,
+                geometry,
+            ) {
+                Ok(b) => b,
+                Err(e) => {
+                    row.gpu_error = Some(message(e));
+                    continue;
+                }
+            };
+            if bytes > *bytes_left {
+                self.backpressure = Some("frame upload allowance");
+                break;
+            }
+            if !cache.add_fine_gpu_bytes(row.home.ticket, bytes) {
+                self.backpressure = Some("shared GPU budget");
+                break;
+            }
+            match renderer.install_static_tram_overlay(row.home.ticket, self.kind, geometry) {
+                Ok(upload) => {
+                    row.gpu = Some(upload);
+                    *bytes_left -= bytes;
+                }
+                Err(e) => {
+                    if !cache.release_fine_gpu_bytes(row.home.ticket, bytes) {
+                        return Err(Error::Accounting);
+                    }
+                    row.gpu_error = Some(message(e));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn status(&self) -> serde_json::Value {
+        let ready = self.rows.iter().filter_map(|r| r.ready.as_ref());
+        serde_json::json!({"per_tile_aux_cpu_cap":MAX_OUTPUT_CPU_BYTES,"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.source_triangles).sum::<usize>(),"plane_crossings":ready.clone().map(|r|r.plane_crossings).sum::<usize>(),"subfaces":ready.clone().map(|r|r.subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.vertices().len()).sum::<usize>(),"indices":ready.clone().map(|r|r.indices().len()).sum::<usize>(),"preparation_peak":ready.clone().map(|r|r.preparation_bytes).max().unwrap_or(0),"work":ready.clone().map(|r|r.work).sum::<u64>(),"quantized_area":ready.clone().map(|r|r.quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
+    }
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        self.cancel_all()
+    }
+}

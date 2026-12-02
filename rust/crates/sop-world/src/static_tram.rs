@@ -1,0 +1,306 @@
+//! Authored static tram tracks and tram-bearing deck finishes. No tram movement,
+//! support rewrite, rigid contact or railway/funicular substitution.
+mod decks;
+mod finish;
+mod geometry;
+use crate::{bounded::World, streaming::TileId};
+use anyhow::{Context, Result, ensure};
+use std::{
+    mem::size_of,
+    sync::{Arc, Weak},
+};
+#[derive(Debug, serde::Deserialize)]
+pub struct Rail {
+    pub kind: String,
+    pub pts: Vec<[f64; 2]>,
+}
+#[derive(Debug, serde::Deserialize)]
+pub struct DeckRail {
+    pub level: i32,
+    pub pts: Vec<[f64; 2]>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+    #[default]
+    Unrequested,
+    Requested,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub coordinate: f32,
+}
+const _: () = assert!(size_of::<Vertex>() == 16);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[repr(u8)]
+pub enum Kind {
+    Rail,
+    Trambed,
+    DeckMosaic,
+    DeckAsphalt,
+    DeckKerb,
+    SurveyPavement,
+    SurveyRoad,
+}
+pub struct Part {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    pub bounds: [[f32; 3]; 2],
+    pub kind: Kind,
+    pub level: i32,
+    pub order: i32,
+}
+impl Part {
+    pub fn bytes(&self) -> usize {
+        self.vertices.len() * 16 + self.indices.len() * 4
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.vertices.capacity() * 16 + self.indices.capacity() * 4
+    }
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Stats {
+    pub lines: usize,
+    pub deck_spans: usize,
+    pub decks: usize,
+    pub parts: usize,
+    pub vertices: usize,
+    pub indices: usize,
+    pub work: u64,
+    pub preparation_peak: usize,
+    pub retained_bytes: usize,
+    pub mask_bytes: usize,
+}
+pub struct Prepared {
+    world: Weak<World>,
+    pub tile: TileId,
+    pub source_digest: [u8; 32],
+    pub parts: Vec<Part>,
+    pub stats: Stats,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    world: usize,
+    tile: TileId,
+    digest: [u8; 32],
+}
+impl Prepared {
+    pub fn identity(&self) -> Identity {
+        Identity {
+            world: self.world.as_ptr() as usize,
+            tile: self.tile,
+            digest: self.source_digest,
+        }
+    }
+    pub fn is_live(&self) -> bool {
+        self.world.strong_count() > 0
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.parts.capacity() * size_of::<Part>()
+            + self.parts.iter().map(Part::retained_bytes).sum::<usize>()
+            + 128
+            + self.parts.len() * 256
+    }
+    pub fn upload_parts(&self) -> usize {
+        self.parts.iter().filter(|p| p.level != 0).count()
+    }
+    pub fn upload_part(&self, at: usize) -> Result<&Part> {
+        self.parts
+            .iter()
+            .filter(|p| p.level != 0)
+            .nth(at)
+            .context("static tram deck upload part")
+    }
+    pub fn upload_part_bytes(&self, at: usize) -> Result<usize> {
+        let p = self.upload_part(at)?;
+        let mut n = p.bytes();
+        if !self
+            .parts
+            .iter()
+            .filter(|p| p.level != 0)
+            .take(at)
+            .any(|q| q.level == p.level)
+        {
+            let world = self
+                .world
+                .upgrade()
+                .context("static tram upload World retired")?;
+            let mask = self.mask(&world, p)?.context("static tram upload mask")?;
+            n += mask.cells.len() + 16;
+        }
+        Ok(n)
+    }
+    pub fn gpu_bytes(&self) -> usize {
+        self.parts
+            .iter()
+            .filter(|p| p.level != 0)
+            .map(Part::bytes)
+            .sum::<usize>()
+            + self.stats.mask_bytes
+    }
+    pub fn check(&self, world: &Arc<World>, digest: [u8; 32]) -> Result<()> {
+        ensure!(
+            self.world.ptr_eq(&Arc::downgrade(world)) && self.source_digest == digest,
+            "static tram foreign/retired source"
+        );
+        Ok(())
+    }
+    /// Upload borrows the actual already-charged mask. No copied CPU raster or
+    /// hidden strong World owner is retained by this presentation receipt.
+    pub fn mask<'a>(
+        &self,
+        world: &'a Arc<World>,
+        part: &Part,
+    ) -> Result<Option<&'a crate::levels::Mask>> {
+        self.check(world, self.source_digest)?;
+        if part.level == 0 {
+            return Ok(None);
+        }
+        let i = world.tiles[0]
+            .metadata
+            .structures
+            .iter()
+            .position(|s| s.level == part.level)
+            .context("static tram source mask level")?;
+        Ok(Some(
+            &world
+                .declared_level(i)
+                .context("static tram source mask")?
+                .0
+                .mask,
+        ))
+    }
+}
+#[cfg(test)]
+mod tests;
+pub const PREPARATION_BYTES: usize = 32 * 1024 * 1024;
+pub const OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+pub const WORK: u64 = 10_000_000;
+#[derive(Clone, Copy)]
+pub struct Budget {
+    pub preparation_bytes: usize,
+    pub retained_bytes: usize,
+}
+pub(super) struct Meter<'a> {
+    pub budget: Budget,
+    pub stats: Stats,
+    pub cancel: &'a dyn Fn() -> bool,
+}
+impl Meter<'_> {
+    fn work(&mut self, n: u64) -> Result<()> {
+        ensure!(!(self.cancel)(), "static tram cancelled");
+        self.stats.work = self
+            .stats
+            .work
+            .checked_add(n)
+            .context("static tram work overflow")?;
+        ensure!(self.stats.work <= WORK, "static tram work limit");
+        Ok(())
+    }
+    fn phase(&mut self, n: usize) -> Result<()> {
+        self.stats.preparation_peak = self.stats.preparation_peak.max(n);
+        ensure!(
+            n <= self.budget.preparation_bytes,
+            "static tram phase limit"
+        );
+        Ok(())
+    }
+}
+pub fn prepare(
+    world: &Arc<World>,
+    digest: [u8; 32],
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Prepared> {
+    ensure!(
+        budget.preparation_bytes <= PREPARATION_BYTES,
+        "static tram preparation bound"
+    );
+    ensure!(world.tiles.len() == 1, "static tram single actual tile");
+    let t = &world.tiles[0].metadata;
+    let mut m = Meter {
+        budget,
+        stats: Stats::default(),
+        cancel,
+    };
+    let rails = t
+        .rails
+        .as_deref()
+        .context("static tram source rails field absent")?;
+    ensure!(
+        t.drive.len() <= 4096
+            && t.drive
+                .iter()
+                .map(|e| e.pts.len() + e.levels.as_ref().map_or(0, Vec::len) * 2)
+                .sum::<usize>()
+                <= 32768,
+        "static tram bounded deck road input"
+    );
+    let points = rails.iter().map(|r| r.pts.len()).sum::<usize>()
+        + t.deck_rails
+            .as_ref()
+            .map_or(0, |v| v.iter().map(|r| r.pts.len()).sum());
+    ensure!(
+        rails.len() <= 4096
+            && t.deck_rails.as_ref().is_none_or(|r| r.len() <= 4096)
+            && points <= 32768,
+        "static tram source count limit"
+    );
+    ensure!(
+        rails
+            .iter()
+            .flat_map(|r| &r.pts)
+            .chain(t.deck_rails.iter().flatten().flat_map(|r| &r.pts))
+            .flatten()
+            .all(|v| v.is_finite() && v.abs() <= 1e6),
+        "static tram finite source"
+    );
+    m.work(points as u64)?;
+    let lines = rails
+        .iter()
+        .filter(|r| r.kind == "tram")
+        .map(|r| r.pts.as_slice())
+        .collect::<Vec<_>>();
+    m.stats.lines = lines.len();
+    let mut out = Prepared {
+        world: Arc::downgrade(world),
+        tile: TileId(t.i, t.j),
+        source_digest: digest,
+        parts: Vec::new(),
+        stats: Stats::default(),
+    };
+    if !lines.is_empty() {
+        let g = geometry::ribbons(&lines, &[[-0.648, -0.792], [0.648, 0.792]], true, &mut m)?;
+        finish::append(&mut out, world, g, Kind::Rail, None, -919, &mut m)?;
+    }
+    if let Some(polys) = t.roads.get("trambed").filter(|p| !p.is_empty()) {
+        let g = geometry::polygons(polys, &mut m)?;
+        finish::append(&mut out, world, g, Kind::Trambed, None, -927, &mut m)?;
+    }
+    decks::prepare(&mut out, world, &lines, &mut m)?;
+    out.parts.sort_by_key(|p| p.order);
+    let mut mask_levels = Vec::new();
+    for p in &out.parts {
+        if p.level != 0 && !mask_levels.contains(&p.level) {
+            let mask = out.mask(world, p)?.context("static tram deck mask")?;
+            ensure!(
+                mask.width <= 2048 && mask.height <= 2048,
+                "static tram deck mask dimensions"
+            );
+            m.stats.mask_bytes += mask.cells.len() + 16;
+            mask_levels.push(p.level);
+        }
+    }
+    out.stats = m.stats;
+    out.stats.parts = out.parts.len();
+    out.stats.retained_bytes = out.retained_bytes();
+    ensure!(
+        out.stats.retained_bytes <= OUTPUT_BYTES.min(budget.retained_bytes),
+        "static tram remaining packet"
+    );
+    ensure!(!cancel(), "static tram cancelled");
+    Ok(out)
+}

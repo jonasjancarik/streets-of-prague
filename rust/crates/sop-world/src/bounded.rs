@@ -9,6 +9,7 @@ fn point(p: [f64; 2], h: f64) -> [f32; 3] {
 pub(crate) mod physics;
 mod tunnels;
 pub mod paved;
+mod tram_source;
 #[cfg(test)]
 #[path = "bounded/bridge_source_tests.rs"]
 mod bridge_source_tests;
@@ -61,6 +62,7 @@ pub struct World {
     pub standing_request:crate::standing_trees::Request,
     pub land_use_request:crate::land_use::Request,
     pub mapped_fences_request:crate::mapped_fences::Request,
+    pub static_tram_request:crate::static_tram::Request,
     pub standing:Option<crate::standing_trees::Prepared>,
     pub standing_error:Option<String>,
     pub tiles: Vec<Tile>,
@@ -351,7 +353,7 @@ impl World {
             step_triangles: 0,
             structure_triangles: 0,
             bounds,
-            standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),
+            standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),static_tram_request:Default::default(),
             cells: vec![0; width * height],
             width,
             height,

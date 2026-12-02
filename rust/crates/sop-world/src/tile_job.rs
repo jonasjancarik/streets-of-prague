@@ -17,6 +17,7 @@ pub struct TileBytes {
     standing_request:crate::standing_trees::Request,
     land_use_request:crate::land_use::Request,
     mapped_fences_request:crate::mapped_fences::Request,
+    static_tram_request:crate::static_tram::Request,
     metadata: Vec<u8>,
     heights: Vec<u8>,
     ipr: Option<Vec<u8>>,
@@ -50,6 +51,7 @@ pub struct PreparedTile {
     pub world: Arc<World>,
     pub land_use:Result<Option<crate::land_use::Prepared>,String>,
     pub mapped_fences:Result<Option<Box<crate::mapped_fences::Prepared>>,String>,
+    pub static_tram:Result<Option<Box<crate::static_tram::Prepared>>,String>,
     pub source_digest: [u8; 32],
     pub chunks: Arc<Vec<crate::chunks::Chunk>>,
     pub world_pin: WorldPin,
@@ -106,6 +108,8 @@ impl TileBytes {
     pub fn with_standing_request(mut self,request:crate::standing_trees::Request)->Self{self.standing_request=request;self}
 
     pub fn with_land_use_request(mut self,request:crate::land_use::Request)->Self{self.land_use_request=request;self}
+
+    pub fn with_static_tram_request(mut self,request:crate::static_tram::Request)->Self{self.static_tram_request=request;self}
 
     pub fn with_mapped_fences_request(mut self,request:crate::mapped_fences::Request)->Self{self.mapped_fences_request=request;self}
 
@@ -168,7 +172,7 @@ impl TileBytes {
             levels.as_ref().map_or(0, Vec::len),
         ])?;
         Ok(Self {
-            standing_request:Default::default(),land_use_request:Default::default(),mapped_fences_request:Default::default(),
+            standing_request:Default::default(),land_use_request:Default::default(),mapped_fences_request:Default::default(),static_tram_request:Default::default(),
             id,
             metadata,
             heights,
@@ -718,7 +722,7 @@ impl TileBytes {
         world.mesh = Mesh::default();
         // Standing picture + NativeKnown occupancy publish together, before Arc.
         // This is a separate cold phase after actual geometry/IR preparation.
-        world.land_use_request=self.land_use_request;world.mapped_fences_request=self.mapped_fences_request;
+        world.land_use_request=self.land_use_request;world.mapped_fences_request=self.mapped_fences_request;world.static_tram_request=self.static_tram_request;
         world.standing_request=self.standing_request;
         if self.standing_request==crate::standing_trees::Request::Requested {
         let tree_live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,
@@ -854,6 +858,15 @@ impl TileBytes {
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,mapped_fences.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
+        let static_tram=if self.static_tram_request==crate::static_tram::Request::Requested {
+            (||->Result<Option<Box<crate::static_tram::Prepared>>>{
+                let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
+                let preparation_bytes=physics_budget::WORKER_BYTES.checked_sub(live).context("static tram remaining worker phase")?.min(crate::static_tram::PREPARATION_BYTES);
+                let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("static tram remaining R1 packet")?}else{preparation_bytes};
+                Ok(Some(Box::new(crate::static_tram::prepare(&world,source_digest,crate::static_tram::Budget{preparation_bytes,retained_bytes},&cancelled)?)))
+            })().map_err(|e|format!("{e:#}"))
+        }else{Ok(None)};
+        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,static_tram.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
         ensure!(!cancelled(),"tile preparation cancelled");
         #[cfg(test)]
         if capture_physics {eprintln!("R1 retained tile={:?} total={} World={} normal={} facadeOwner={} typed={} IR={} metadata={} meshCapacity={}",
@@ -861,7 +874,7 @@ impl TileBytes {
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),
             physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget,world.mesh.vertices.capacity());}
         Ok(PreparedTile {
-            world,land_use,mapped_fences,
+            world,land_use,mapped_fences,static_tram,
             source_digest,
             chunks: Arc::new(chunks),
             world_pin,

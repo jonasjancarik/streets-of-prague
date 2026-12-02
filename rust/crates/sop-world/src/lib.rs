@@ -29,6 +29,7 @@ mod map_index_owner;
 pub mod models;
 pub mod mission_places;
 pub mod mapped_fences;
+pub mod static_tram;
 pub mod metro_markers;
 pub mod native_bins;
 pub mod native_wires;
@@ -245,6 +246,10 @@ pub struct IprCounts {
 }
 #[derive(Debug, Deserialize)]
 pub struct TileMetadata {
+    #[serde(default)]
+    pub rails: Option<Vec<static_tram::Rail>>,
+    #[serde(default, rename="deckRails")]
+    pub deck_rails: Option<Vec<static_tram::DeckRail>>,
     pub i: u32,
     pub j: u32,
     pub r#box: [f64; 4],

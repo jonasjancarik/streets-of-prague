@@ -88,6 +88,17 @@ impl<'a> GroundIndex<'a> {
         limits: Limits,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self> {
+        Self::prepare_in_bounds(owners, limits, cancelled, None)
+    }
+    /// Optional conservative source XY extent. All ground faces are still
+    /// scanned/charged; only faces that cannot intersect any source face are
+    /// omitted from the worker-local index. Query/overlap ordering is unchanged.
+    pub(crate) fn prepare_in_bounds(
+        owners: &'a [Ground],
+        limits: Limits,
+        cancelled: &dyn Fn() -> bool,
+        source_bounds: Option<[f32; 4]>,
+    ) -> Result<Self> {
         limits.validate()?;
         if owners.is_empty() || owners.len() > 9 {
             return Err(Error::MissingGround);
@@ -116,7 +127,7 @@ impl<'a> GroundIndex<'a> {
                     if p.iter().flatten().any(|v| !v.is_finite()) {
                         return Err(Error::Invalid);
                     }
-                    if nonvertical(p) {
+                    if nonvertical(p) && source_bounds.is_none_or(|b| overlaps(bounds(p), b)) {
                         count = count.checked_add(1).ok_or(Error::Limit)?;
                     }
                 }
@@ -126,16 +137,13 @@ impl<'a> GroundIndex<'a> {
         meter.reserve(&mut triangles, count)?;
         let mut order = 0u32;
         for (oi, o) in owners.iter().enumerate() {
-            for (ci, c) in o
-                .chunks
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.role.ground_level() == Some(0))
-            {
+            for (ci, c) in o.chunks.iter().enumerate().filter(|(_, c)| {
+                c.role.ground_level() == Some(0) && c.visibility.visible(true, false)
+            }) {
                 for (ti, t) in c.indices.as_chunks::<3>().0.iter().enumerate() {
                     meter.tick(1)?;
                     let p = t.map(|i| c.vertices[i as usize].position);
-                    if !nonvertical(p) {
+                    if !nonvertical(p) || source_bounds.is_some_and(|b| !overlaps(bounds(p), b)) {
                         continue;
                     }
                     triangles.push(Tri {

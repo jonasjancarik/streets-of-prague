@@ -31,8 +31,96 @@ pub struct Prepared {
     pub collapsed_area: f64,
     pub max_quantized_width: f64,
     pub max_quantized_ulp: f64,
+    pub plane_crossings: usize,
 }
 impl Prepared {
+    /// Lossless final-f32 index compaction for retained surface projections.
+    /// Triangle order and all position/coordinate bit patterns are preserved.
+    /// Existing contact-shade callers retain their original allocation policy.
+    pub fn compact(
+        mut self,
+        limits: Limits,
+        external_bytes: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
+        limits.validate()?;
+        let n = self.vertices.len();
+        let scratch = n
+            .checked_mul(44)
+            .and_then(|b| b.checked_add(self.indices.len() * 4 + STACK_ALLOWANCE))
+            .and_then(|b| b.checked_add(self.retained_bytes()))
+            .and_then(|b| b.checked_add(external_bytes))
+            .ok_or(Error::Limit)?;
+        if scratch > limits.bytes || cancelled() {
+            return Err(if cancelled() {
+                Error::Cancelled
+            } else {
+                Error::Limit
+            });
+        }
+        let mut entries = Vec::new();
+        entries
+            .try_reserve_exact(n)
+            .map_err(|_| Error::Allocation)?;
+        for (i, v) in self.vertices.iter().enumerate() {
+            entries.push((
+                [
+                    v.position[0].to_bits(),
+                    v.position[1].to_bits(),
+                    v.position[2].to_bits(),
+                    v.alpha.to_bits(),
+                ],
+                i,
+            ));
+        }
+        let comparisons = std::cell::Cell::new(0_u64);
+        entries.sort_unstable_by(|a, b| {
+            comparisons.set(comparisons.get() + 1);
+            a.0.cmp(&b.0)
+        });
+        let work = comparisons
+            .get()
+            .checked_add(n as u64 * 5 + self.indices.len() as u64)
+            .ok_or(Error::Limit)?;
+        self.work = self.work.checked_add(work).ok_or(Error::Limit)?;
+        if self.work > limits.work || cancelled() {
+            return Err(if cancelled() {
+                Error::Cancelled
+            } else {
+                Error::Limit
+            });
+        }
+        let unique = entries.windows(2).filter(|p| p[0].0 != p[1].0).count()
+            + usize::from(!entries.is_empty());
+        let mut vertices = Vec::new();
+        vertices
+            .try_reserve_exact(unique)
+            .map_err(|_| Error::Allocation)?;
+        let mut remap = Vec::new();
+        remap.try_reserve_exact(n).map_err(|_| Error::Allocation)?;
+        remap.resize(n, 0_u32);
+        let mut previous = None;
+        let mut id = 0;
+        for (key, original) in entries {
+            if previous != Some(key) {
+                id = vertices.len().try_into().map_err(|_| Error::Limit)?;
+                vertices.push(self.vertices[original]);
+                previous = Some(key);
+            }
+            remap[original] = id;
+        }
+        let mut indices = Vec::new();
+        indices
+            .try_reserve_exact(self.indices.len())
+            .map_err(|_| Error::Allocation)?;
+        for &i in &self.indices {
+            indices.push(*remap.get(i as usize).ok_or(Error::Invalid)?);
+        }
+        self.vertices = vertices;
+        self.indices = indices;
+        self.preparation_bytes = self.preparation_bytes.max(scratch);
+        Ok(self)
+    }
     pub fn vertices(&self) -> &[Vertex] {
         &self.vertices
     }
@@ -151,12 +239,14 @@ fn push(out: &mut Vec<Cell>, c: Cell) -> Result<()> {
     out.push(c);
     Ok(())
 }
+#[allow(clippy::too_many_arguments)]
 fn cells(
     source: [[f64; 4]; 3],
     candidates: &[GroundTriangle],
     current: &mut Vec<Cell>,
     next: &mut Vec<Cell>,
     input_ulp: f64,
+    resolve_crossings: bool,
     meter: &mut Meter<'_>,
 ) -> Result<Slivers> {
     current.clear();
@@ -165,6 +255,7 @@ fn cells(
         first.push([p[0], p[2], p[3]])?
     }
     push(current, first)?;
+    let mut crossings = 0;
     for (ci, t) in candidates.iter().enumerate() {
         next.clear();
         let [a, b, c] = t.points;
@@ -195,7 +286,36 @@ fn cells(
                     higher &= delta >= -HEIGHT_EPS;
                 }
                 if !lower && !higher {
-                    return Err(Error::Ambiguous);
+                    if !resolve_crossings {
+                        return Err(Error::Ambiguous);
+                    }
+                    // Split real final render planes at their equal-height
+                    // line; select the genuine visible upper plane on each side.
+                    let mut above = Cell::empty(Some(ci));
+                    let mut below = Cell::empty(Some(old));
+                    for i in 0..inside.len {
+                        meter.tick(4)?;
+                        let p = inside.points[i];
+                        let q = inside.points[(i + 1) % inside.len];
+                        let dp = plane(t, p) - plane(&candidates[old], p);
+                        let dq = plane(t, q) - plane(&candidates[old], q);
+                        if dp >= 0. {
+                            above.push(p)?
+                        }
+                        if dp <= 0. {
+                            below.push(p)?
+                        }
+                        if (dp < 0. && dq > 0.) || (dp > 0. && dq < 0.) {
+                            let f = dp / (dp - dq);
+                            let r = std::array::from_fn(|k| p[k] + (q[k] - p[k]) * f);
+                            above.push(r)?;
+                            below.push(r)?;
+                        }
+                    }
+                    push(next, above)?;
+                    push(next, below)?;
+                    crossings += 1;
+                    continue;
                 }
                 if higher && !lower {
                     inside.winner = Some(ci)
@@ -207,7 +327,10 @@ fn cells(
         }
         std::mem::swap(current, next);
     }
-    let mut skipped = Slivers::default();
+    let mut skipped = Slivers {
+        crossings,
+        ..Default::default()
+    };
     for c in current.iter().filter(|c| c.winner.is_none()) {
         let point = [
             c.points[..c.len].iter().map(|p| p[0]).sum::<f64>() / c.len as f64,
@@ -275,6 +398,7 @@ fn cells(
 
 #[derive(Default, Debug, PartialEq)]
 struct Slivers {
+    crossings: usize,
     cells: usize,
     area: f64,
     collapsed: usize,
@@ -295,6 +419,7 @@ fn project_piece(
     index: &GroundIndex<'_>,
     t: [[f64; 4]; 3],
     depth: u32,
+    resolve_crossings: bool,
     source_ulp: f64,
     candidates: &mut Vec<GroundTriangle>,
     current: &mut Vec<Cell>,
@@ -333,6 +458,7 @@ fn project_piece(
                 index,
                 [t[edge], mid, t[k]],
                 depth + 1,
+                resolve_crossings,
                 source_ulp,
                 candidates,
                 current,
@@ -347,6 +473,7 @@ fn project_piece(
                 index,
                 [mid, t[j], t[k]],
                 depth + 1,
+                resolve_crossings,
                 source_ulp,
                 candidates,
                 current,
@@ -372,7 +499,16 @@ fn project_piece(
             input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
         }
     }
-    let skipped = cells(t, candidates, current, next, input_ulp, meter)?;
+    let skipped = cells(
+        t,
+        candidates,
+        current,
+        next,
+        input_ulp,
+        resolve_crossings,
+        meter,
+    )?;
+    stats.skipped.crossings += skipped.crossings;
     stats.skipped.cells += skipped.cells;
     stats.skipped.area += skipped.area;
     stats.skipped.collapsed += skipped.collapsed;
@@ -456,6 +592,7 @@ pub fn prepare(
             collapsed_area: 0.,
             max_quantized_width: 0.,
             max_quantized_ulp: 0.,
+            plane_crossings: 0,
         });
     }
     let mut vertices = Vec::new();
@@ -470,7 +607,44 @@ pub fn prepare(
     meter.reserve(&mut candidates, limits.local_candidates)?;
     let mut index_limits = limits;
     index_limits.bytes = limits.bytes.checked_sub(meter.bytes).ok_or(Error::Limit)?;
-    let index = GroundIndex::prepare(owners, index_limits, cancelled)?;
+    let source_bounds = if source.tram.is_some() {
+        let mut b = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for t in &source.triangles {
+            meter.tick(3)?;
+            for p in t {
+                b[0] = b[0].min(p[0]);
+                b[1] = b[1].min(p[2]);
+                b[2] = b[2].max(p[0]);
+                b[3] = b[3].max(p[2]);
+            }
+        }
+        Some([
+            b[0].next_down(),
+            b[1].next_down(),
+            b[2].next_up(),
+            b[3].next_up(),
+        ])
+    } else {
+        None
+    };
+    let index = GroundIndex::prepare_in_bounds(owners, index_limits, cancelled, source_bounds)
+        .map_err(|e| {
+            if source.tram.is_some() && e == Error::Limit {
+                Error::ProjectionLimit {
+                    stage: "ground index",
+                    work: meter.work,
+                    bytes: meter.bytes,
+                    face: 0,
+                }
+            } else {
+                e
+            }
+        })?;
     meter.bytes += index.retained_bytes();
     meter.tick(index.work())?;
     let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
@@ -494,6 +668,7 @@ pub fn prepare(
             &index,
             t.map(|p| p.map(f64::from)),
             0,
+            source.tram.is_some(),
             t.iter()
                 .flat_map(|p| [p[0], p[2]])
                 .map(ulp)
@@ -506,7 +681,19 @@ pub fn prepare(
             &mut indices,
             &mut bounds,
             &mut stats,
-        )?;
+        )
+        .map_err(|e| {
+            if source.tram.is_some() && e == Error::Limit {
+                Error::ProjectionLimit {
+                    stage: "project face",
+                    work: meter.work,
+                    bytes: meter.bytes,
+                    face: count,
+                }
+            } else {
+                e
+            }
+        })?;
     }
     if (source_area - stats.covered_area - stats.skipped.area - stats.skipped.collapsed_area).abs()
         > 1e-9 * (1. + source_area)
@@ -535,6 +722,7 @@ pub fn prepare(
         collapsed_area: stats.skipped.collapsed_area,
         max_quantized_width: stats.skipped.max_width,
         max_quantized_ulp: stats.skipped.max_ulp,
+        plane_crossings: stats.skipped.crossings,
     })
 }
 #[cfg(test)]
@@ -559,7 +747,7 @@ mod tests {
         let mut a = Vec::with_capacity(MAX_CELLS);
         let mut b = Vec::with_capacity(MAX_CELLS);
         let planes = [tri(1.), tri(2.)];
-        cells(source, &planes, &mut a, &mut b, 0., &mut meter).unwrap();
+        cells(source, &planes, &mut a, &mut b, 0., false, &mut meter).unwrap();
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].winner, Some(1));
         assert_eq!(a[0].area(), 2.);
@@ -568,18 +756,36 @@ mod tests {
             [[0., 0., 0.4], [2., 0., 0.4], [0., 2., 0.]]
         );
         assert!(matches!(
-            cells(source, &[], &mut a, &mut b, 0., &mut meter),
+            cells(source, &[], &mut a, &mut b, 0., false, &mut meter),
             Err(Error::Uncovered { .. })
         ));
         let mut crossing = tri(0.);
         crossing.points[1][1] = 3.;
         assert_eq!(
-            cells(source, &[tri(1.), crossing], &mut a, &mut b, 0., &mut meter),
+            cells(
+                source,
+                &[tri(1.), crossing],
+                &mut a,
+                &mut b,
+                0.,
+                false,
+                &mut meter
+            ),
             Err(Error::Ambiguous)
         );
+        let planes = [tri(1.), crossing];
+        let split = cells(source, &planes, &mut a, &mut b, 0., true, &mut meter).unwrap();
+        assert_eq!(split.crossings, 1);
+        assert!((a.iter().map(|c| c.area().abs()).sum::<f64>() - 2.).abs() < 1e-12);
+        for c in &a {
+            for &p in &c.points[..c.len] {
+                let h = plane(&planes[c.winner.unwrap()], p);
+                assert!((h - plane(&planes[0], p).max(plane(&planes[1], p))).abs() < 1e-12);
+            }
+        }
         meter.limits.work = meter.work;
         assert_eq!(
-            cells(source, &planes, &mut a, &mut b, 0., &mut meter),
+            cells(source, &planes, &mut a, &mut b, 0., false, &mut meter),
             Err(Error::Limit)
         );
     }

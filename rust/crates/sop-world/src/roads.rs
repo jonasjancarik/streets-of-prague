@@ -86,6 +86,9 @@ pub fn level_lines(
     tile: &crate::TileMetadata,
     levels: &[crate::levels::Level],
 ) -> anyhow::Result<Vec<LevelLine>> {
+    Ok(level_lines_bounded(tile,levels,16_777_216)?.0)
+}
+pub(crate) fn level_lines_bounded(tile:&crate::TileMetadata,levels:&[crate::levels::Level],limit:usize)->anyhow::Result<(Vec<LevelLine>,usize)>{
     let mut out = Vec::new();
     let mut work = 0_usize;
     for (source, e) in tile.drive.iter().enumerate() {
@@ -107,7 +110,7 @@ pub fn level_lines(
                         let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / 3.).ceil().max(1.) as usize;
                         work = work.saturating_add(n.saturating_mul(levels.len().max(1)));
                         anyhow::ensure!(
-                            work <= 16_777_216,
+                            work <= limit.min(16_777_216),
                             "level road selection exceeds preparation budget"
                         );
                         for k in 0..n {
@@ -144,7 +147,7 @@ pub fn level_lines(
             }
         }
     }
-    Ok(out)
+    Ok((out,work))
 }
 pub fn by_level(edge: &Street) -> Vec<Span> {
     let Some(levels) = edge.levels.as_ref().filter(|l| l.len() >= 2) else {

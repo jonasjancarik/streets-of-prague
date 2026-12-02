@@ -102,6 +102,7 @@ pub struct SourceFramePacket {
     native_setts:bool,
     land_use:Option<crate::land_use::Input>,
     mapped_fences:Option<crate::mapped_fences::Input>,
+    static_tram:Option<crate::static_tram::Input>,
     precipitation:Option<crate::precipitation::Input>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
@@ -134,6 +135,7 @@ impl SourceFramePacket {
         Ok(self)
     }
     pub fn with_precipitation(mut self,input:crate::precipitation::Input)->Result<Self>{ensure!(self.atmosphere.is_some(),"precipitation requires same Source atmosphere");self.precipitation=Some(input);Ok(self)}
+    pub fn with_static_tram(mut self,input:crate::static_tram::Input)->Result<Self>{ensure!(self.native_asphalt.is_some()&&self.native_pavement,"tram requires same actual ground/weather resources");self.static_tram=Some(input);Ok(self)}
     pub fn with_mapped_fences(mut self,input:crate::mapped_fences::Input)->Self{self.mapped_fences=Some(input);self}
     pub fn with_land_use(mut self,input:crate::land_use::Input)->Result<Self>{ensure!(self.native_asphalt.is_some(),"land requires same actual ground-weather frame");self.land_use=Some(input);Ok(self)}
     pub fn with_native_setts(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"setts requires actual shared ground-weather frame");self.native_setts=true;Ok(self)}
@@ -167,7 +169,7 @@ impl SourceFramePacket {
             navigation_map:false,
             native_asphalt: None,
             native_pavement:false,
-            native_setts:false,land_use:None,mapped_fences:None,precipitation:None,
+            native_setts:false,land_use:None,mapped_fences:None,static_tram:None,precipitation:None,
         })
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
@@ -1378,6 +1380,8 @@ impl Renderer {
         }else{None};
         let pavement=if packet.native_pavement&&asphalt.is_some(){if let Some(kit)=&self.native_pavement{let shared=self.shared_atmosphere.as_ref().context("pavement atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
         let setts=if packet.native_setts&&asphalt.is_some(){if let Some(kit)=&self.native_setts{let shared=self.shared_atmosphere.as_ref().context("setts atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
+        let static_tram=if packet.static_tram.is_some()&&asphalt.is_some()&&pavement.is_some(){self.static_tram.as_ref()}else{None};
+        if let Some(kit)=static_tram{kit.check(self)?;}
         let fences=packet.mapped_fences.and(self.mapped_fences.as_ref());
         if let Some(kit)=fences{kit.check(self)?;}
         let land_use=if packet.land_use.is_some()&&asphalt.is_some(){self.land_use.as_ref()}else{None};
@@ -1393,6 +1397,7 @@ impl Renderer {
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);stats.upload_bytes+=16;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
         if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=192;stats.upload_calls+=1;}
@@ -1666,6 +1671,7 @@ impl Renderer {
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
+                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,camera.view_projection,&mut stats);}
                 // Every other family retains its original exact group layouts.
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
