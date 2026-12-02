@@ -3889,7 +3889,9 @@ impl App {
         let initial_hatch = self
             .mvp
             .as_ref()
-            .filter(|m| m.formed_hatch.is_some())
+            // Before restore/startup commits, Game.car is provisional storage.
+            // GPU resources must bootstrap streaming without querying its pose.
+            .filter(|m| m.formed_hatch.is_some() && self.pending_restore.is_none() && self.cold_startup.is_none())
             .map(|mvp| {
                 self.foreground_body_frame(&PreparedGround::new(
                     &mvp.world,
@@ -3966,10 +3968,13 @@ impl App {
                         )?;
                     }
                     if let Some(source) = &mvp.formed_hatch {
-                        let (input, frame) = initial_hatch.context("formed initial pose absent")?;
-                        let pose = presentation::initial_hatch_pose(mvp, input, frame)?;
                         let ready = renderer.prepare_hatch(source).await?;
-                        renderer.install_hatch(ready, &source.model, &pose)?;
+                        if let Some((input, frame)) = initial_hatch {
+                            let pose = presentation::initial_hatch_pose(mvp, input, frame)?;
+                            renderer.install_hatch(ready, &source.model, &pose)?;
+                        } else {
+                            renderer.install_hatch_unposed(ready, &source.model)?;
+                        }
                     }
                 }
                 if prepare_city {
@@ -4808,6 +4813,7 @@ impl App {
         }
         record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
         record["hatch_active"] = r.hatch_active().into();
+        record["hatch_pose_ready"] = r.hatch_pose_ready().into();
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["game_hud"] = self.game_hud_status();
         record["trams"] = self.tram_status();
@@ -5719,7 +5725,9 @@ impl App {
         }
         // A retired/preparing device has no visual consumer. Preserve the CPU
         // pose/history and render clocks until its resources are installed.
-        if self.gpu.is_none() || self.initializing {
+        // Cold Game.car storage is not a world actor until real stock/restore
+        // commits. Keep its GPU bank unposed while streaming resolves readiness.
+        if self.gpu.is_none() || self.initializing || self.pending_restore.is_some() || self.cold_startup.is_some() {
             return;
         }
         let tram_detail=self.render_detail();
@@ -7244,7 +7252,7 @@ impl App {
             (self.game.walker.x, self.game.walker.y)
         };
         let support = self.game.active_ground(&world);
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":(self.pending_restore.is_some() || self.cold_startup.is_some()),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":(self.pending_restore.is_some() || self.cold_startup.is_some()),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":self.camera.map(|c|support.solid(c.eye[0],-c.eye[2])),"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -9277,6 +9285,41 @@ fn main() -> Result<()> {
 mod startup_tests {
     use super::{Options, startup_position};
     use clap::Parser;
+
+    #[test]
+    fn actual_saved_foot_seed_requires_neighbor_for_provisional_hatch_but_never_invents_pose() {
+        use sop_core::{play::Ground, presentation::ExtractError};
+        use sop_world::{AssetSource, MapIndex, streaming::{Coverage, TileId}, tile_job::TileBytes};
+        use std::{path::PathBuf, sync::Arc, task::{Context, Poll, Waker}};
+        struct Files(PathBuf);
+        impl AssetSource for Files {
+            async fn read(&self,p:&str)->anyhow::Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+            async fn read_optional(&self,p:&str)->anyhow::Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+        }
+        fn ready<F:std::future::Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut Context::from_waker(Waker::noop())){Poll::Ready(v)=>v,_=>panic!("local files")}}
+        // Exact fresh-child location from failed genuine14ed rider receipt
+        // 1796226123803-15168. This is the pre-restore provisional storage,
+        // not an authored original-car placement or a synthetic saved actor.
+        let at=[-4191.300302264855,2175.1526944033358];
+        let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let coverage=Coverage::new(&index);assert_eq!(coverage.at(at),Some(TileId(52,60)));
+        let sources=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+        let tile=ready(TileBytes::fetch(&files,&index,TileId(52,60))).unwrap().build_with_sources(index.clone(),Some(sources)).unwrap();
+        let mut game=sop_core::play::Game::default();game.walker.x=at[0];game.walker.y=at[1];
+        game.car=sop_core::driving::Car::new(at[0]-2.,at[1]+5.,game.walker.h);game.paused=true;
+        let before=serde_json::to_value(&game).unwrap();
+        let ground=super::streaming::PreparedGround::new(&tile.world,None);
+        assert!(ground.ready(at[0],at[1])&&ground.ready(game.car.x,game.car.y));
+        let corner=[game.car.x+game.car.h.cos()*game.car.dimensions().length/2.,game.car.y+game.car.h.sin()*game.car.dimensions().length/2.];
+        assert_eq!(coverage.at(corner),Some(TileId(52,61)));assert!(!ground.ready(corner[0],corner[1]));
+        assert!(matches!(sop_core::presentation::car_transform(&game.car,&game.car_support,&ground),Err(ExtractError::Unready)));
+        let owner=super::native_player_vehicle::NativePlayerVehicle::default();
+        let failed=super::presentation::BodyContext::from_owner(&game,&owner,None,None).unwrap().extract(&ground,false).err().unwrap();
+        assert!(format!("{failed:#}").contains("ordinary foreground pose: Unready"));
+        assert_eq!(serde_json::to_value(&game).unwrap(),before);
+        eprintln!("actual seed={:?}, provisional centre={:?}, missing corner={corner:?}, seed bounds={:?}; centre readiness does not authorize a body pose",TileId(52,60),[game.car.x,game.car.y],tile.world.bounds);
+    }
 
     #[test]
     fn streamed_launcher_default_does_not_override_saved_location() {

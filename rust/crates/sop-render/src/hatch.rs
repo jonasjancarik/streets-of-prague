@@ -315,6 +315,7 @@ pub struct ReadyHatch {
     pose: wgpu::Buffer,
     external_wheels:wgpu::Buffer,
     external_active:bool,
+    pose_ready: bool,
     _texture: wgpu::Texture,
     _sampler: wgpu::Sampler,
     bind: wgpu::BindGroup,
@@ -327,6 +328,7 @@ pub struct ReadyHatch {
     pub preparation_chain_bytes: u64,
 }
 impl ReadyHatch {
+    pub(crate) fn pose_ready(&self) -> bool { self.pose_ready }
     pub(crate) fn registration_resources(&self) -> (&wgpu::Texture, &wgpu::Sampler, u64) {
         (&self._texture, &self._sampler, self.texture_bytes)
     }
@@ -358,6 +360,9 @@ impl ReadyHatch {
         stats: &mut DrawStats,
         pipeline: &'a wgpu::RenderPipeline,
     ) {
+        // A prepared bank may bootstrap streaming before the restored body's
+        // real world pose exists. No placeholder pose can reach a draw.
+        if !self.pose_ready { return; }
         let range = if glazing {
             self.glazing.clone()
         } else {
@@ -646,6 +651,7 @@ impl Renderer {
             pose,
             external_wheels,
             external_active:false,
+            pose_ready: false,
             _texture: texture,
             _sampler: sampler,
             bind,
@@ -663,6 +669,14 @@ impl Renderer {
         model: &Model,
         initial: &HatchPose,
     ) -> Result<()> {
+        self.install_hatch_bank(ready, model, Some(initial))
+    }
+    /// Install genuine geometry/registration for cold restore resource readiness.
+    /// It remains undrawable until an actual validated pose is published.
+    pub fn install_hatch_unposed(&mut self, ready: ReadyHatch, model: &Model) -> Result<()> {
+        self.install_hatch_bank(ready, model, None)
+    }
+    fn install_hatch_bank(&mut self, mut ready: ReadyHatch, model: &Model, initial: Option<&HatchPose>) -> Result<()> {
         let generation = self.next_source_generation()?;
         ensure!(
             Arc::ptr_eq(&self.hatch_owner, &ready.renderer) && ready.owns(model),
@@ -672,9 +686,13 @@ impl Renderer {
             !self.actors.is_empty(),
             "foreground must be prepared before hatch activation"
         );
-        initial.validate()?;
-        self.queue
-            .write_buffer(&ready.pose, 0, bytemuck::bytes_of(initial));
+        if let Some(initial) = initial {
+            initial.validate()?;
+            self.queue.write_buffer(&ready.pose, 0, bytemuck::bytes_of(initial));
+            ready.pose_ready = true;
+        } else {
+            self.original_hatch_visible = false;
+        }
         // Fixed foreground car slot1 is replaced atomically, no double drawing.
         self.actors.truncate(1);
         self.hatch = Some(ready);
@@ -698,6 +716,7 @@ impl Renderer {
         hatch.external_active=active;
         self.queue
             .write_buffer(&hatch.pose, 0, bytemuck::bytes_of(pose));
+        hatch.pose_ready = true;
         if self.profiling {
             let mut upload = self.uploads.lock().unwrap();
             upload.0 += std::mem::size_of_val(pose) as u64+if wheel_write{64}else{0};
@@ -707,6 +726,9 @@ impl Renderer {
     }
     pub fn hatch_active(&self) -> bool {
         self.hatch.is_some()
+    }
+    pub fn hatch_pose_ready(&self) -> bool {
+        self.hatch.as_ref().is_some_and(ReadyHatch::pose_ready)
     }
     pub fn retained_hatch_buffer_bytes(&self) -> u64 {
         self.hatch.as_ref().map_or(0, ReadyHatch::buffer_bytes)

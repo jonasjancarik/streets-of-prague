@@ -733,7 +733,7 @@ impl Renderer {
             h.owns(&source.model),
             "headlight original Hatch model identity"
         );
-        if !self.original_hatch_visible {
+        if !self.original_hatch_visible || !h.pose_ready() {
             return Ok(None);
         }
         Ok(Some(sop_world::models::headlights::Mount::fitted(
