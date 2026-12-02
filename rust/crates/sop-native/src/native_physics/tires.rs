@@ -5,12 +5,14 @@ use rapier3d_f64::control::{DynamicRayCastVehicleController, WheelTuning};
 use sop_core::vehicle::{PhysicalSpec, RoadConditions};
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub(super) struct Targets {
+    pub wheel_count:u8,
     pub conditions: RoadConditions,
     pub multiplier: f64,
     pub friction_slip: [f64; 4],
     pub side_friction_stiffness: [f64; 4],
 }
 pub(super) struct Tires {
+    wheel_count:u8,
     baseline_slip: [f64; 4],
     baseline_side: [f64; 4],
     last: Option<Targets>,
@@ -19,13 +21,16 @@ fn valid(v: f64) -> bool {
     v.is_finite() && (0. ..=super::raycast_vehicle::MAX_TUNING).contains(&v)
 }
 impl Tires {
-    pub fn new(tuning: &[WheelTuning; 4]) -> Result<Self, Error> {
-        let baseline_slip = std::array::from_fn(|i| tuning[i].friction_slip);
-        let baseline_side = std::array::from_fn(|i| tuning[i].side_friction_stiffness);
+    pub fn new(tuning: &[WheelTuning; 4]) -> Result<Self, Error> {Self::new_count(tuning,4)}
+    pub fn new_count(tuning:&[WheelTuning;4],wheel_count:u8)->Result<Self,Error>{
+        if !matches!(wheel_count,2|4){return Err(Error::Invalid);}
+        let baseline_slip = std::array::from_fn(|i| if i<usize::from(wheel_count){tuning[i].friction_slip}else{0.});
+        let baseline_side = std::array::from_fn(|i| if i<usize::from(wheel_count){tuning[i].side_friction_stiffness}else{0.});
         if !baseline_slip.into_iter().chain(baseline_side).all(valid) {
             return Err(Error::Invalid);
         }
         Ok(Self {
+            wheel_count,
             baseline_slip,
             baseline_side,
             last: None,
@@ -34,9 +39,10 @@ impl Tires {
     pub fn targets(
         &self,
         spec: PhysicalSpec,
-        mut conditions: RoadConditions,
+        conditions: RoadConditions,
         driven: bool,
-    ) -> Result<Targets, Error> {
+    ) -> Result<Targets, Error> {self.targets_weather(spec.weather,conditions,driven)}
+    pub fn targets_weather(&self,weather:f64,mut conditions:RoadConditions,driven:bool)->Result<Targets,Error>{
         if ![
             conditions.wet,
             conditions.snow,
@@ -44,13 +50,14 @@ impl Tires {
         ]
         .into_iter()
         .all(|v| v.is_finite() && (0. ..=1.).contains(&v))
-            || !spec.weather.is_finite() || spec.weather < 0.
+            || !weather.is_finite() || weather < 0.
         {
             return Err(Error::Invalid);
         }
         conditions.driven = driven; // actual post-boarding callback role, not prior view.
-        let multiplier = conditions.multiplier(spec);
+        let multiplier = conditions.multiplier_for_weather(weather);
         let out = Targets {
+            wheel_count:self.wheel_count,
             conditions,
             multiplier,
             friction_slip: self.baseline_slip.map(|v| v * multiplier),
@@ -60,7 +67,7 @@ impl Tires {
         Ok(out)
     }
     fn validate(target: Targets) -> Result<(), Error> {
-        if !target.multiplier.is_finite()
+        if (usize::from(target.wheel_count)..4).any(|i|target.friction_slip[i]!=0.||target.side_friction_stiffness[i]!=0.) || !matches!(target.wheel_count,2|4) || !target.multiplier.is_finite()
             || target.multiplier < 0.
             || !target
                 .friction_slip
@@ -78,7 +85,7 @@ impl Tires {
         target: Targets,
     ) -> Result<bool, Error> {
         Self::validate(target)?;
-        if controller.wheels().len() != 4 {
+        if target.wheel_count!=self.wheel_count || controller.wheels().len() != usize::from(self.wheel_count) {
             return Err(Error::Backend);
         }
         let changed = controller.wheels().iter().enumerate().any(|(i, w)| {
@@ -93,6 +100,6 @@ impl Tires {
         Ok(changed)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_road_multiplier_rapier_grip_limit","baseline_friction_slip":self.baseline_slip,"baseline_side_friction_stiffness":self.baseline_side,"applied":self.last})
+        serde_json::json!({"wheel_count":self.wheel_count,"profile":"source_road_multiplier_rapier_grip_limit","baseline_friction_slip":self.baseline_slip,"baseline_side_friction_stiffness":self.baseline_side,"applied":self.last})
     }
 }

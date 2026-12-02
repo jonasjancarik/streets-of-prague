@@ -103,6 +103,7 @@ impl std::error::Error for VehicleError {}
 /// Authored vehicle description. All vectors are chassis-local (up = +Y, forward = +X).
 #[derive(Clone, Copy, Debug)]
 pub struct VehicleConfig {
+    pub wheel_count: u8,
     /// Actual cuboid half-extents of the chassis collider.
     pub half_extents: Vector,
     /// Total chassis mass, assigned to its single collider.
@@ -150,6 +151,7 @@ impl VehicleConfig {
                 Err(VehicleError::InvalidConfig(field))
             }
         };
+        ok(matches!(self.wheel_count,2|4),"wheel_count")?;
         let h = self.half_extents;
         ok(
             positive_bounded(h.x, MAX_LENGTH)
@@ -209,7 +211,7 @@ impl VehicleConfig {
             positive_bounded(self.wheel_radius, MAX_LENGTH),
             "wheel_radius",
         )?;
-        for t in &self.tuning {
+        for t in self.tuning.iter().take(usize::from(self.wheel_count)) {
             ok(
                 positive_bounded(t.suspension_stiffness, MAX_TUNING),
                 "tuning.suspension_stiffness",
@@ -353,6 +355,7 @@ impl WheelSnapshot {
 /// Rapier rigid body; call it after the caller's `world.step()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VehicleSnapshot {
+    pub wheel_count: u8,
     pub pose: Pose,
     pub linvel: Vector,
     pub angvel: AngVector,
@@ -363,6 +366,7 @@ pub struct VehicleSnapshot {
 /// wheels. Not `Clone`, so one world entry never has two owners.
 #[derive(Debug)]
 pub struct RaycastVehicle {
+    wheel_count: u8,
     chassis: RigidBodyHandle,
     collider: ColliderHandle,
     controller: DynamicRayCastVehicleController,
@@ -391,7 +395,7 @@ impl RaycastVehicle {
         let mut controller = DynamicRayCastVehicleController::new(chassis);
         controller.index_up_axis = UP_AXIS_INDEX;
         controller.index_forward_axis = FORWARD_AXIS_INDEX;
-        for (i, hardpoint) in config.hardpoints_cs.into_iter().enumerate() {
+        for (i, hardpoint) in config.hardpoints_cs.into_iter().take(usize::from(config.wheel_count)).enumerate() {
             let _ = controller.add_wheel(
                 hardpoint,
                 config.suspension_direction_cs,
@@ -402,6 +406,7 @@ impl RaycastVehicle {
             );
         }
         Ok(Self {
+            wheel_count:config.wheel_count,
             chassis,
             collider,
             controller,
@@ -414,11 +419,11 @@ impl RaycastVehicle {
     pub fn prepare_scratch(&mut self, world: &mut PhysicsWorld) -> Result<(), VehicleError> {
         self.check_live(world)?;
         let saved = world.bodies[self.chassis].clone();
-        let wheels: [Wheel; 4] = std::array::from_fn(|i| self.controller.wheels()[i]);
+        let wheels: [Option<Wheel>;4] = std::array::from_fn(|i|self.controller.wheels().get(i).copied());
         let speed = self.controller.current_vehicle_speed;
         let result = self.update_before_step(world, FIXED_DT, &VehicleCommand::default());
         world.bodies[self.chassis] = saved;
-        self.controller.wheels_mut().copy_from_slice(&wheels);
+        for (out,saved) in self.controller.wheels_mut().iter_mut().zip(wheels.into_iter().flatten()){*out=saved;}
         self.controller.current_vehicle_speed = speed;
         result
     }
@@ -440,6 +445,7 @@ impl RaycastVehicle {
     /// Checks that our handles are live and linked in `world`. This cannot prove that
     /// `world` is the world this vehicle was inserted into; see the module docs.
     fn check_live(&self, world: &PhysicsWorld) -> Result<(), VehicleError> {
+        if !matches!(self.wheel_count,2|4)||self.controller.wheels().len()!=usize::from(self.wheel_count){return Err(VehicleError::InvalidConfig("wheel_count"));}
         let body = world
             .bodies
             .get(self.chassis)
@@ -471,6 +477,7 @@ impl RaycastVehicle {
         validate_dt(world, dt)?;
         command.validate()?;
         self.check_live(world)?;
+        for i in usize::from(self.wheel_count)..WHEEL_COUNT{if command.steering[i]!=0.||command.engine_force[i]!=0.||command.brake[i]!=0.{return Err(VehicleError::InvalidCommand("unused_wheel"));}}
 
         for (wheel, i) in self.controller.wheels_mut().iter_mut().zip(0..WHEEL_COUNT) {
             wheel.steering = command.steering[i];
@@ -532,6 +539,7 @@ impl RaycastVehicle {
             *slot = WheelSnapshot::from_wheel(wheel);
         }
         Ok(VehicleSnapshot {
+            wheel_count:self.wheel_count,
             pose: *body.position(),
             linvel: body.linvel(),
             angvel: body.angvel(),

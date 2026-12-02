@@ -3711,6 +3711,7 @@ impl App {
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
         let inspector_requested=self.options.police;
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
+        let external_bike=self.options.rapier_r2;
         let people_source = self.people_visuals.as_ref().map(|v| v.assets.clone());
         let near_traffic_source = self.near_traffic_source.clone();
         let formed_sedan_source = self.formed_sedan_source.clone();
@@ -4059,7 +4060,7 @@ impl App {
                 }
                 if let Some(source) = cycle_source {
                     let model = &mvp.as_ref().context("cycle foreground model absent")?.avatar;
-                    let ready = renderer.prepare_city_cycles(&source.bodies, &source.parts).await?;
+                    let ready = renderer.prepare_city_cycles_with_bike(&source.bodies, &source.parts,external_bike).await?;
                     renderer.install_city_cycles(ready, &source.bodies)?;
                     let ready = renderer.prepare_simple_people(model, &source.figures).await?;
                     renderer.install_simple_people(ready, model)?;

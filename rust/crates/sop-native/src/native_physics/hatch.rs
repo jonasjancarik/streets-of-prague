@@ -125,6 +125,7 @@ impl Hatch {
         });
         let tires = super::tires::Tires::new(&tuning)?;
         let config = VehicleConfig {
+            wheel_count:4,
             half_extents: Vector::new(d.length / 2., (d.height - ground_floor) / 2., d.width / 2.),
             mass,
             collider_offset: Vector::new(0., (d.height + ground_floor) / 2., 0.),
@@ -377,7 +378,7 @@ impl Hatch {
         car.pitch = f.y.atan2(f.x.hypot(f.z));
         car.roll = pose.axes[1][2].atan2(pose.axes[2][2]);
         car.travel = std::array::from_fn(|i| self.neutral[i] - s.wheels[i].suspension_length);
-        car.external_motion = Some(ExternalMotion {
+        car.external_motion = Some(ExternalMotion {wheel_count:4,
             owner: epoch,
             sequence: self.sequence,
             linear_velocity: [v.x, -v.z, v.y],

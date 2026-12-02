@@ -231,3 +231,198 @@ fn real_home_two_chassis_share_one_step_keys_support_and_wheels() {
         id
     );
 }
+
+#[test]
+fn real_home_bike_and_original_share_one_step_lease_and_two_actual_wheels() {
+    let files = Files(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
+    );
+    let map = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &map, TileId(2, 1)))
+        .unwrap()
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .build_r1(map.clone(), Some(context), None, || false)
+        .unwrap();
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(
+        1,
+        map,
+        assets,
+        Limits {
+            shape_bytes: 63 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ticket = Ticket {
+        tile: TileId(2, 1),
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene
+        .install(
+            1,
+            ticket,
+            Cooked::prepare(
+                tile.physics.as_ref().unwrap().as_ref().unwrap(),
+                CookLimits::default(),
+                || false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let budget = GraphBudget::new(Default::default());
+    let ids = CityIds::new(&budget, 2).unwrap();
+    let mut hatch = Car::new(1., -179., std::f64::consts::FRAC_PI_2);
+    let mut hs = Support::default();
+    hs.track(&*tile.world, hatch.x, hatch.y);
+    let mut vs = Support::default();
+    vs.track(&*tile.world, 1.8, -184.);
+    let bike = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap();
+    let mut bike = CityVehicle::from_restored_cycle(&budget, &ids, bike, vs, "#12AbEF").unwrap();
+    let id = bike.id();
+    bike.car.vy = 4.;
+    let input = Inputs::default();
+    let trees = Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());
+    let mut solved = false;
+    for _ in 0..120 {
+        let hm = pose(&hatch, &hs, &tile.world);
+        let vm = pose(&bike.car, &bike.support, &tile.world);
+        if scene.steps()==1 {
+            // Actual returned-body snapshot shape/pose, deliberately presented
+            // as a contradictory legacy proxy. No Scene/car state may change.
+            let d=bike.car.dimensions();let motion=bike.car.external_motion.unwrap();
+            let mut duplicate=Inputs::default();duplicate.push(actors::Snapshot{
+                key:actors::Key::Car(Some(id)),primitive:actors::Primitive::Box{half:[d.length/2.,d.height/2.,d.width/2.],offset:[0.,d.height/2.,0.]},
+                matrix:vm,velocity:motion.linear_velocity,angular_velocity:motion.angular_velocity,mass:bike.car.mass(),
+            }).unwrap();
+            let before=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),hatch.external_motion,bike.car.external_motion);
+            assert!(matches!(scene.prepare_r2(1,&hatch,hm,&duplicate),Err(Error::ForeignSource)));
+            assert!(matches!(scene.run_r2_pair(1,&mut hatch,None,Some((id,&mut bike.car,None)),&duplicate,Default::default()),Err(Error::ForeignSource)));
+            assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),hatch.external_motion,bike.car.external_motion),before);
+            assert!(ids.is_live(id));
+        }
+        assert_eq!(scene.prepare_r2_trunks_pair(1,Some(&trees),&hatch,hm,&input,Some((&bike.car,vm))).unwrap(),None);
+        scene.prepare_r2(1, &hatch, hm, &input).unwrap();
+        scene
+            .prepare_r2_owned(1, id, &bike.car, vm, &hatch, hm)
+            .unwrap();
+        let before = scene.steps();
+        let handles = (
+            scene.r2_body().unwrap().body,
+            scene
+                .r2
+                .as_ref()
+                .unwrap()
+                .owned
+                .as_ref()
+                .unwrap()
+                .hatch
+                .body(),
+        );
+        assert_ne!(handles.0, handles.1);
+        assert_eq!(scene.steps(), before);
+        if before == 0 {
+            use rapier3d_f64::{parry::query::Ray, prelude::QueryFilter};
+            let collider = scene
+                .r2
+                .as_ref()
+                .unwrap()
+                .owned
+                .as_ref()
+                .unwrap()
+                .hatch
+                .collider();
+            let hit = scene
+                .backend
+                .world
+                .broad_phase
+                .as_query_pipeline(
+                    scene.backend.world.narrow_phase.query_dispatcher(),
+                    &scene.backend.world.bodies,
+                    &scene.backend.world.colliders,
+                    QueryFilter::only_dynamic().exclude_collider(scene.r2_body().unwrap().collider),
+                )
+                .cast_ray(
+                    &Ray::new(
+                        Vector::new(vm[3][0] - 4., vm[3][1] + 1., vm[3][2]),
+                        Vector::X,
+                    ),
+                    8.,
+                    true,
+                )
+                .unwrap();
+            assert_eq!(
+                hit.0, collider,
+                "new actual Bike collider must be query-visible before the first world step"
+            );
+        }
+        scene
+            .run_r2_pair(
+                1,
+                &mut hatch,
+                None,
+                Some((id, &mut bike.car, Some(Controls::default()))),
+                &input,
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(scene.steps(), before + 1);
+        assert_eq!(scene.r2_owned_id(), Some(id));
+        assert!(ids.is_live(id));
+        assert_eq!(bike.car.external_motion.unwrap().wheel_count,2);
+        assert!(bike.car.external_motion.unwrap().valid_wheels());
+        assert!(bike.car.two_wheel().unwrap().wheels.is_none());
+        for c in [&hatch, &bike.car] {
+            let m = c.external_motion.unwrap();
+            assert_eq!((m.owner, m.sequence), (1, scene.steps()));
+            assert!(c.physical.is_none());
+            assert!(
+                m.suspension_length
+                    .into_iter()
+                    .all(|v| v.is_finite() && v >= 0.)
+            );
+        }
+        solved |= scene
+            .r2_contacts()
+            .any(|c| c.already_solved && c.source.is_none() && c.key == actors::Key::Car(Some(id)));
+        scene.take_r2_prop_impacts(1).unwrap();
+        scene.acknowledge_r2(1).unwrap();
+        hs.track(&*tile.world, hatch.x, hatch.y);
+        bike.support.track(&*tile.world, bike.car.x, bike.car.y);
+    }
+    assert!(
+        solved,
+        "controlled CPU approach on genuine source terrain must exercise the actual dynamic pair"
+    );
+    let foreign = ids.allocate().unwrap();
+    let before = scene.steps();
+    assert!(matches!(
+        scene.prepare_r2_owned(
+            1,
+            foreign.id(),
+            &bike.car,
+            pose(&bike.car, &bike.support, &tile.world),
+            &hatch,
+            pose(&hatch, &hs, &tile.world)
+        ),
+        Err(Error::ForeignSource)
+    ));
+    assert_eq!(scene.steps(), before);
+    assert!(matches!(scene.retire(1, ticket), Err(Error::Pinned(_))));
+    let status = scene.status();
+    assert!(status.owned_bytes < 1024 * 1024 && status.shape_reservation_bytes <= 63 * 1024 * 1024);
+    eprintln!(
+        "real owned Bike shape={} records={} both sequences={} lease={:?}",
+        status.shape_reservation_bytes,
+        status.owned_bytes,
+        scene.steps(),
+        id
+    );
+}

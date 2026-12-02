@@ -728,7 +728,7 @@ fn external_van_left_rise_loose_and_remount_keep_actual_lease_and_readback(){
     use native_player_vehicle::{CabinAction,CabinProgress};
     let (mut player,mut game,mut motion,ids)=owned_cabin(Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),0.,0.,0.).unwrap());
     let id=player.city_id().unwrap();
-    let readback=sop_core::driving::ExternalMotion{owner:2,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[1.,2.,3.,4.],wheel_steering:[0.1,0.2,0.,0.],wheel_contact:[true;4],suspension_length:[0.11,0.12,0.13,0.14],up:1.,sleeping:false};
+    let readback=sop_core::driving::ExternalMotion {wheel_count:4,owner:2,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[1.,2.,3.,4.],wheel_steering:[0.1,0.2,0.,0.],wheel_contact:[true;4],suspension_length:[0.11,0.12,0.13,0.14],up:1.,sleeping:false};
     game.car.external_motion=Some(readback);game.car.origin[2]=2.;
     // Receiver-only frozen external readback. The real-world dual-body case
     // separately proves the sole Scene step and rejects duplicate proxy input.

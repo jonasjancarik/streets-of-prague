@@ -202,9 +202,9 @@ impl Effects {
         if count > CAPACITY
             || self.total.checked_add(CAPACITY as u64).is_none()
             || self.notices.checked_add(CAPACITY as u64).is_none()
-            || car
+            || (car.four_wheel().is_some() && car
                 .damage_state()
-                .is_none_or(|d| d.version().checked_add(CAPACITY as u64 + 1).is_none())
+                .is_none_or(|d| d.version().checked_add(CAPACITY as u64 + 1).is_none()))
             || !max_speed.is_finite()
             || !car.damage.is_finite()
             || !(car.damage + max_speed * bins::GIVE * 0.5 * 0.85 * CAPACITY as f64).is_finite()

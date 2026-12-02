@@ -515,7 +515,7 @@ impl NativeMotion {
             for key in [hit.source,hit.other]{
                 if !host.keys().contains(&Some(key)){return Err(Error::Provider);}
                 let c=host.body(key).ok_or(Error::MissingBody)?.car;
-                if c.four_wheel().is_none()||c.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence){return Err(Error::Sequence);}
+                if (c.four_wheel().is_none()&&c.kind()!=sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike))||c.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence||!m.valid_wheels()){return Err(Error::Sequence);}
                 body_contact::validate(c).map_err(Error::Contact)?;
                 if !native_car::ready(c,world,1./60.){return Err(Error::Unready);}
             }

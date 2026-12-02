@@ -935,7 +935,7 @@ fn standing_work_limit_refuses_before_shunt_and_cannot_replay() {
 fn external_normal_receipt_keeps_hatch_authority_and_same_legacy_lease_once() {
     let (_g, _batch, ids, mut host, id) = setup();
     let mut game=player(2.);
-    let state=sop_core::driving::ExternalMotion {owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
+    let state=sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
     game.car.external_motion=Some(state);
     let before=(game.car.x,game.car.y,game.car.vx,game.car.vy,game.car.w);
     let mut motion=NativeMotion::new(Limits{slots:8,loose:8,..Default::default()}).unwrap();
@@ -962,7 +962,7 @@ fn external_normal_receipt_keeps_hatch_authority_and_same_legacy_lease_once() {
 fn actual_full_id_retirement_is_counted_once_but_unknown_missing_owner_faults(){
  for witnessed in [true,false]{
   let(_g,_batch,ids,mut host,id)=setup();let mut game=player(2.);
-  game.car.external_motion=Some(sop_core::driving::ExternalMotion{owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+  game.car.external_motion=Some(sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
   let mut motion=NativeMotion::new(Limits::default()).unwrap();let mut records=[None;32];
   records[0]=Some(ExternalContact{source:Key::Foreground,response:ExternalResponse::LegacyRelay,other:Key::City(id),owner:7,sequence:1,contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.]});
   motion.queue_external_contacts(7,1,&records).unwrap();drop(host.traffic.detach(id));assert!(!ids.is_live(id));
@@ -976,7 +976,7 @@ fn actual_full_id_retirement_is_counted_once_but_unknown_missing_owner_faults(){
 #[test]
 fn external_same_scene_solved_pair_delivers_gameplay_without_a_second_impulse(){
  let(_g,_batch,ids,mut host,id)=setup();let mut game=player(2.);
- let state=sop_core::driving::ExternalMotion{owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
+ let state=sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
  game.car.external_motion=Some(state);host.vehicle_mut(id).unwrap().car.external_motion=Some(state);
  let before=|c:&Car|(c.x,c.y,c.vx,c.vy,c.w);
  let a=before(&game.car);let b=before(&host.vehicle(id).unwrap().car);
@@ -1009,7 +1009,7 @@ fn initial_owned_pair_has_no_legacy_step_query_or_replay(){
   let car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Van,None).unwrap(),2.,0.,0.).unwrap();
   let van=CityVehicle::from_restored_four_wheel(&budget,&ids,car,Default::default(),"#12AbEF").unwrap();
   let mut host=Owned{game:player(2.),van};let id=host.van.id();
-  let state=sop_core::driving::ExternalMotion{owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
+  let state=sop_core::driving::ExternalMotion {wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
   host.game.car.external_motion=Some(state);host.van.car.external_motion=Some(state);
   let before=(host.game.car.x,host.game.car.vx,host.van.car.x,host.van.car.vx,host.game.elapsed);
   let mut motion=NativeMotion::new(Limits::default()).unwrap();assert!(motion.initial_external_ready());motion.preflight_external_contacts(1).unwrap();

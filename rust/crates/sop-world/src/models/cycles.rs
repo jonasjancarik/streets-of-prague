@@ -6,6 +6,7 @@ use sop_core::{driving::CourierColour, two_wheel::Kind};
 use std::{io::Read, sync::Arc};
 #[path = "cycles_descriptor.rs"]
 mod descriptor;
+#[path="cycles_wheels.rs"]mod wheels;
 #[path = "cycles_parts.rs"]
 mod parts;
 pub use parts::{BagMesh, BagPose, CrankVertex, PreparedParts};
@@ -96,6 +97,7 @@ impl Mesh {
 }
 struct Assets {
     meshes: [Mesh; 16],
+    wheels:wheels::Wheels,
     bytes: usize,
 }
 /// Immutable, shared, independently owned source frame set; unrelated to CityId.
@@ -148,6 +150,7 @@ impl PreparedCycles {
     pub fn meshes(&self) -> &[Mesh; 16] {
         &self.0.meshes
     }
+    pub fn bike_part_indices(&self,detail:Detail,part:usize)->&[u32]{self.0.wheels.indices(detail,part)}
     pub fn retained_bytes(&self) -> usize {
         self.0.bytes
     }
@@ -176,7 +179,8 @@ fn prepare(
         + INDICES * 4
         + 16 * std::mem::size_of::<Mesh>()
         + std::mem::size_of::<Assets>()
-        + 64;
+        + 64
+        + (3060+11760)*4;
     let peak = encoded
         .len()
         .checked_add(DECODED_BYTES + 1)
@@ -184,7 +188,7 @@ fn prepare(
         .ok_or(Error::Limit("bytes"))?;
     let work = encoded
         .len()
-        .checked_add(DECODED_BYTES * 4 + VERTICES * 20 + INDICES * 2)
+        .checked_add(DECODED_BYTES * 4 + VERTICES * 20 + INDICES * 2 + (660+3896)*40 + (3060+11760)*10 + 4572*4)
         .ok_or(Error::Limit("work"))?;
     if peak > limits.bytes || work > limits.work {
         return Err(Error::Limit("bytes/work"));
@@ -282,7 +286,10 @@ fn prepare(
         return Err(Error::Invalid("trailing/count"));
     }
     cancelled(cancel)?;
+    let wheels=wheels::Wheels::prepare(&meshes,cancel)?;
+    debug_assert_eq!(wheels.bytes(),(3060+11760)*4);
     Ok(PreparedCycles(Arc::new(Assets {
+        wheels,
         meshes: meshes
             .try_into()
             .map_err(|_| Error::Invalid("layout count"))?,

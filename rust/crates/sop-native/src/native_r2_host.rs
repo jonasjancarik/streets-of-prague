@@ -163,7 +163,7 @@ impl App {
             hold!("source_omitted_original_r2_unsupported");
         };
         let owned_id=self.physics.r2_owned_id().or_else(||self.player_vehicle.city_id().filter(|_|{
-            self.game.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Van)
+            self.game.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Van)||self.game.car.kind()==sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)
         }));
         if owned_id.is_some()&&self.player_vehicle.city_id().is_some_and(|id|Some(id)!=owned_id){hold!("actual_second_owned_vehicle_unsupported");}
         let owned=if let Some(id)=owned_id{
@@ -351,7 +351,10 @@ impl App {
                 .preflight_external_contacts(possible_pairs)
                 .map_err(|e| anyhow::anyhow!("R2 car receipt capacity: {e:?}"))?;
             ensure!(bridge.fault().is_none(), "R2 car bridge fault");
-            if owned.is_some() && self.gpu.as_ref().is_none_or(|g|self.near_traffic_source.as_ref().is_none_or(|s|g.renderer.check_near_city_source(s).is_err())){hold!("actual_owned_van_picture");}
+            if let Some((_,car,_))=owned{
+                let ready=self.gpu.as_ref().is_some_and(|g|if car.two_wheel().is_some(){self.cycle_visuals.as_ref().is_some_and(|s|s.assets.owns(&mvp.avatar)&&g.renderer.city_bike_wheels_ready(&s.assets.bodies))}else{self.near_traffic_source.as_ref().is_some_and(|s|g.renderer.check_near_city_source(s).is_ok())});
+                if !ready{hold!("actual_owned_vehicle_picture");}
+            }
             if cars==0 {
                 if self.city_traffic.as_ref().is_none_or(|t|!t.initialized()&&(!t.agents().is_empty()||!motion.initial_external_ready())){hold!("actual_initial_owned_pair_consumer");}
             }else{

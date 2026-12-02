@@ -27,6 +27,23 @@ pub struct ExternalMotion {
     pub suspension_length: [f64; 4],
     pub up: f64,
     pub sleeping: bool,
+    /// Real active wheels. Four-slot storage is retained; unused two-wheel
+    /// entries must be exactly zero/false, never phantom suspension contacts.
+    pub wheel_count: u8,
+}
+/// Real two-wheel readback only; SCALE/overhead fitting belongs to presentation.
+#[derive(Clone,Copy,Debug,serde::Serialize)]
+pub struct CycleWheels{pub rotation:[f64;2],pub steering:[f64;2],pub travel:[f64;2]}
+impl ExternalMotion {
+    pub fn valid_wheels(self)->bool{
+        let count=usize::from(self.wheel_count);
+        if !matches!(count,2|4){return false;}
+        for i in 0..4{
+            if ![self.wheel_rotation[i],self.wheel_steering[i],self.suspension_length[i]].into_iter().all(f64::is_finite)||self.suspension_length[i]<0.{return false;}
+            if i>=count&&(self.wheel_rotation[i]!=0.||self.wheel_steering[i]!=0.||self.suspension_length[i]!=0.||self.wheel_contact[i]){return false;}
+        }
+        true
+    }
 }
 #[path = "cycle_velocity.rs"]
 pub mod cycle_velocity;

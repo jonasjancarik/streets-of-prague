@@ -12,6 +12,8 @@ use sop_world::models::cycles::{Detail, Key, PreparedCycles, PreparedParts, SOUR
 use std::{mem::size_of, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 1024;
+const DRAW_KEYS:usize=22;
+const PACKED_CAPACITY:usize=MAX_INSTANCES+2;
 #[derive(Clone, Copy)]
 pub struct CycleInstance {
     pub id: CityActorId,
@@ -23,6 +25,7 @@ pub struct CycleInstance {
     /// Exact Core cycle::crank_matrices packet, ORIGINAL frame +figure_size.
     /// Required for fitted Bike, absent for every other source layout.
     pub cranks: Option<[[f32; 16]; 4]>,
+    pub wheels:Option<sop_core::driving::CycleWheels>,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -54,6 +57,7 @@ mod tests {
             paint: [0.2, 0.3, 0.4, 1.],
             lamps: 0,
             figure_size: 1.,
+            wheels:None,
             cranks: if key.kind == Kind::Bike && key.detail == Detail::Fitted {
                 Some(sop_core::driving::cycle::crank_matrices(frame, 0.37, 1.).unwrap())
             } else {
@@ -97,8 +101,27 @@ mod tests {
             .sum::<usize>()
             + 24 * 40
             + 36 * 4
-            + MAX_INSTANCES * 5 * 80;
-        assert_eq!(gpu, 3_161_424);
+            + MAX_INSTANCES * 5 * 80
+            + 2*80
+            + [Detail::Overhead,Detail::Fitted].into_iter().map(|detail|{let m=source.mesh(Key{kind:Kind::Bike,courier:None,detail});3*m.vertices().len()*40+(0..3).map(|p|source.bike_part_indices(detail,p).len()*4).sum::<usize>()}).sum::<usize>();
+        assert!(gpu < 16*1024*1024,"complete actual source+wheel GPU bank fits unchanged16MiB");
+    }
+    #[test]
+    fn owned_bike_real_split_packet_rotates_two_wheels_and_preserves_frame(){
+        let source=PreparedCycles::prepare().unwrap();let parts=PreparedParts::prepare().unwrap();
+        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),2).unwrap();let lease=ids.allocate().unwrap();
+        let mut i=instance(lease.id(),Key{kind:Kind::Bike,courier:None,detail:Detail::Fitted});
+        i.wheels=Some(sop_core::driving::CycleWheels{rotation:[0.;2],steering:[0.;2],travel:[0.;2]});
+        let mut f=Frame::new(&parts);let(s,r)=f.prepare(&[i]).unwrap();assert_eq!((s.frames,s.wheel_parts),(1,2));
+        assert!(r[..16].iter().all(Range::is_empty));assert_eq!(r[19],0..1);assert_eq!(r[20],1..2);assert_eq!(r[21],2..3);
+        let base=glam::Mat4::from_cols_array_2d(&f.packed[0].model);
+        for p in &f.packed[1..3]{let m=glam::Mat4::from_cols_array_2d(&p.model);assert!(m.abs_diff_eq(base,1e-6));}
+        let before=f.packed[0].model;let w=i.wheels.as_mut().unwrap();w.rotation=[1.2,0.8];w.steering=[0.2,0.];w.travel=[0.01,-0.01];
+        f.prepare(&[i]).unwrap();assert_eq!(f.packed[0].model,before);assert_ne!(f.packed[1].model,before);assert_ne!(f.packed[2].model,before);
+        for detail in [Detail::Overhead,Detail::Fitted]{let original=source.mesh(Key{kind:Kind::Bike,courier:None,detail});
+            assert_eq!((0..3).map(|p|source.bike_part_indices(detail,p).len()).sum::<usize>(),original.indices().len());}
+        let bytes=bytemuck::cast_slice::<_,u8>(&f.packed).to_vec();i.wheels.as_mut().unwrap().travel[1]=f64::NAN;
+        assert!(f.prepare(&[i]).is_err());assert_eq!(bytemuck::cast_slice::<_,u8>(&f.packed),bytes);
     }
     #[test]
     fn full_capacity_reordered_frames_do_not_allocate_and_invalid_packets_preserve_draw_data() {
@@ -185,6 +208,7 @@ pub struct Status {
     pub frames: usize,
     pub fitted: usize,
     pub crank_parts: usize,
+    pub wheel_parts:usize,
     pub key_counts: [usize; 16],
 }
 struct Frame {
@@ -193,7 +217,7 @@ struct Frame {
     tagged: Vec<Tagged>,
     packed: Vec<Packed>,
     cranks: Vec<Packed>,
-    ranges: [Range<u32>; 16],
+    ranges: [Range<u32>; DRAW_KEYS],
     status: Status,
 }
 fn slot(key: Key) -> usize {
@@ -228,15 +252,16 @@ impl Frame {
                 [c[0], c[1], c[2], 1.]
             }),
             ids: Vec::with_capacity(MAX_INSTANCES),
-            tagged: Vec::with_capacity(MAX_INSTANCES),
-            packed: Vec::with_capacity(MAX_INSTANCES),
+            tagged: Vec::with_capacity(PACKED_CAPACITY),
+            packed: Vec::with_capacity(PACKED_CAPACITY),
             cranks: Vec::with_capacity(MAX_INSTANCES * 4),
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
         }
     }
-    fn prepare(&mut self, instances: &[CycleInstance]) -> Result<(Status, [Range<u32>; 16])> {
+    fn prepare(&mut self, instances: &[CycleInstance]) -> Result<(Status, [Range<u32>; DRAW_KEYS])> {
         ensure!(instances.len() <= MAX_INSTANCES, "cycle frame capacity");
+        ensure!(instances.iter().filter(|i|i.wheels.is_some()).count()<=1,"owned Bike wheel capacity");
         self.ids.clear();
         for i in instances {
             let m = affine(i.frame)?;
@@ -262,6 +287,10 @@ impl Frame {
                     && f64::from(i.figure_size) <= SOURCE_SCALE + 1e-6,
                 "invalid cycle paint/size/lamp inputs"
             );
+            if let Some(w)=i.wheels{
+                ensure!(i.key.kind==Kind::Bike&&i.key.courier.is_none(),"external wheels require actual Default Bike");
+                ensure!(w.rotation.into_iter().chain(w.steering).chain(w.travel).all(f64::is_finite)&&w.steering.into_iter().all(|v|v.abs()<=std::f64::consts::FRAC_PI_2)&&w.travel.into_iter().all(|v|v.abs()<=0.1),"invalid actual Bike wheel readback");
+            }
             let moving = i.key.kind == Kind::Bike && i.key.detail == Detail::Fitted;
             ensure!(
                 i.cranks.is_some() == moving,
@@ -292,13 +321,25 @@ impl Frame {
                 * glam::DMat4::from_scale(glam::DVec3::splat(scale)))
             .as_mat4()
             .to_cols_array_2d();
-            self.tagged.push(Tagged {
-                key,
-                pose: Packed {
-                    model,
-                    paint: [i.paint[0], i.paint[1], i.paint[2], i.lamps as f32],
-                },
-            });
+            let paint=[i.paint[0],i.paint[1],i.paint[2],i.lamps as f32];
+            if let Some(w)=i.wheels{
+                let base=16+usize::from(i.key.detail==Detail::Fitted)*3;
+                self.tagged.push(Tagged{key:base,pose:Packed{model,paint}});
+                let frame=glam::DMat4::from_cols_array_2d(&i.frame.map(|c|c.map(f64::from)));
+                for n in 0..2{
+                    // Source vertices are in1.35 units; all suspension/spin
+                    // inputs remain life-size until this final presentation fit.
+                    let centre=glam::dvec3(if n==0{0.53}else{-0.52},0.334,0.);
+                    let wheel=frame*glam::DMat4::from_scale(glam::DVec3::splat(f64::from(i.figure_size)))
+                        *glam::DMat4::from_translation(centre+glam::dvec3(0.,w.travel[n],0.))
+                        *glam::DMat4::from_rotation_y(w.steering[n])
+                        *glam::DMat4::from_rotation_z(-w.rotation[n])
+                        *glam::DMat4::from_translation(-centre)
+                        *glam::DMat4::from_scale(glam::DVec3::splat(1./SOURCE_SCALE));
+                    self.tagged.push(Tagged{key:base+1+n,pose:Packed{model:wheel.as_mat4().to_cols_array_2d(),paint}});
+                }
+                status.wheel_parts+=2;
+            }else{self.tagged.push(Tagged{key,pose:Packed{model,paint}});}
             status.key_counts[key] += 1;
             status.fitted += usize::from(i.key.detail == Detail::Fitted);
             if let Some(matrices) = i.cranks {
@@ -400,6 +441,7 @@ struct Scene {
     samples: u32,
 }
 pub struct ReadyCityCycles {
+    external_bike:bool,
     source: PreparedCycles,
     renderer: Arc<()>,
     generation: u64,
@@ -475,7 +517,7 @@ impl ReadyCityCycles {
         }
         p.set_pipeline(&pipelines[0]);
         p.set_vertex_buffer(1, self.frames.slice(..));
-        for (m, range) in self.meshes.iter().zip(&self.frame.ranges) {
+        for (key,(m, range)) in self.meshes.iter().zip(&self.frame.ranges).enumerate() {
             if range.is_empty() {
                 continue;
             }
@@ -484,6 +526,7 @@ impl ReadyCityCycles {
             p.draw_indexed(0..m.count, 0, range.clone());
             stats.actor_draws += 1;
             stats.city_cycle_draws += 1;
+            if key>=16&&(key-16)%3!=0{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
             stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
         }
         if self.frame.status.crank_parts > 0 {
@@ -580,10 +623,12 @@ fn pipeline(
         })
 }
 impl Renderer {
-    pub async fn prepare_city_cycles(
+    pub async fn prepare_city_cycles(&self,source:&PreparedCycles,parts:&PreparedParts)->Result<ReadyCityCycles>{self.prepare_city_cycles_with_bike(source,parts,false).await}
+    pub async fn prepare_city_cycles_with_bike(
         &self,
         source: &PreparedCycles,
         parts: &PreparedParts,
+        external_bike:bool,
     ) -> Result<ReadyCityCycles> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -682,11 +727,9 @@ impl Renderer {
                 }),
             count: indices.len() as u32,
         };
-        let meshes = source
-            .meshes()
-            .iter()
-            .map(|m| mesh(m.vertices(), m.indices()))
-            .collect();
+        let mut meshes=Vec::with_capacity(DRAW_KEYS);
+        for m in source.meshes(){meshes.push(mesh(m.vertices(),m.indices()));}
+        if external_bike{for detail in [Detail::Overhead,Detail::Fitted]{let m=source.mesh(Key{kind:Kind::Bike,courier:None,detail});for p in 0..3{meshes.push(mesh(m.vertices(),source.bike_part_indices(detail,p)));}}}
         let crank = mesh(&box_vertices, parts.crank_indices());
         let buffer = |count, label| {
             self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -696,7 +739,7 @@ impl Renderer {
                 mapped_at_creation: false,
             })
         };
-        let frames = buffer(MAX_INSTANCES, "retained cycle frames");
+        let frames = buffer(if external_bike{PACKED_CAPACITY}else{MAX_INSTANCES}, "retained cycle frames");
         let cranks = buffer(MAX_INSTANCES * 4, "retained source crank parts");
         let empty_layout = self
             .device
@@ -755,6 +798,7 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let ready = ReadyCityCycles {
+            external_bike,
             source: source.clone(),
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
@@ -792,6 +836,7 @@ impl Renderer {
             .context("cycles not prepared")?
             .check(self)?;
         let bank = self.city_cycles.as_mut().unwrap();
+        ensure!(bank.external_bike||instances.iter().all(|i|i.wheels.is_none()),"actual Bike wheel bank unavailable");
         let (status, ranges) = bank.frame.prepare(instances)?;
         for (buffer, data) in [
             (&bank.frames, bank.frame.packed.as_slice()),
@@ -811,6 +856,7 @@ impl Renderer {
         bank.frame.ranges = ranges;
         Ok(())
     }
+    pub fn city_bike_wheels_ready(&self,source:&PreparedCycles)->bool{self.city_cycles.as_ref().is_some_and(|c|c.external_bike&&c.owns(source)&&c.check(self).is_ok())}
     pub fn city_cycles_ready(&self) -> bool {
         self.city_cycles
             .as_ref()

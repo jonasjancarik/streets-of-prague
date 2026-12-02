@@ -1505,7 +1505,7 @@ mod tests {
     fn external_four_wheel_picture_keeps_phase_and_rigid_body_through_loose_updates(){
         let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),1).unwrap();let lease=ids.allocate().unwrap();
         let mut car=instance(lease.id(),FourWheelClass::Van,1.);
-        let external=sop_core::driving::ExternalMotion{owner:2,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[1.,2.,3.,4.],wheel_steering:[0.1,0.2,0.,0.],wheel_contact:[true;4],suspension_length:[0.2;4],up:1.,sleeping:false};
+        let external=sop_core::driving::ExternalMotion {wheel_count:4,owner:2,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[1.,2.,3.,4.],wheel_steering:[0.1,0.2,0.,0.],wheel_contact:[true;4],suspension_length:[0.2;4],up:1.,sleeping:false};
         car.wheel_picture=Some(WheelPicture{external:Some(external),steering:0.1,travel:[0.01,0.02,0.03,0.04],doors:[0.2,0.,0.,0.],physical:false});
         let view=NearView{cockpit:None,street:true,reach:30.};let mut frame=Frame::new();commit(&mut frame,&[car],view);
         let actual=frame.external[0];let registration=frame.packed[0].roll[3];

@@ -1,0 +1,54 @@
+{
+  "schema": "SOPCYW01",
+  "producer": "actual figures.vehicle Tyre + twoWheelerStreet rim/spoke loop; same exact original cycles-v1 arrays",
+  "records": [
+    {
+      "key": "bike",
+      "vertices": 660,
+      "indices": 3060,
+      "counts": [
+        444,
+        108,
+        108
+      ],
+      "triangles": [
+        588,
+        216,
+        216
+      ],
+      "geometrySha256": "0a8c93d22bcfa67932a322a551ac6036aa3cc7b3a8641fa894611a7ec645fa8f",
+      "vertexSha256": "622425f209d7dcd5b4a76c6d6fcdcc6144b0aac5191598e792928bcfced759bf",
+      "indexSha256": "4d40bef1ee5fba97af4bc37923877cb079b2fbeee50c0fa257e0313cc5c27cbd",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    },
+    {
+      "key": "bike|fitted",
+      "vertices": 3896,
+      "indices": 11760,
+      "counts": [
+        1298,
+        1299,
+        1299
+      ],
+      "triangles": [
+        1568,
+        1176,
+        1176
+      ],
+      "geometrySha256": "31b93ef5b17cb2ab2da047095fe4a5c4c340fef299bf68612cdae2e38fba59d7",
+      "vertexSha256": "a9b096c7563e355f5ffa6d1d657d2f88a08f6633c867e04972444950c2f03a9d",
+      "indexSha256": "8b6e3e4914cc7dfa21f721e80c3a5ac914f4868373bcbf69f18b19f2788c8169",
+      "wheelRadii": [
+        0.33400005348028633,
+        0.33400004041373943
+      ]
+    }
+  ],
+  "decodedBytes": 4572,
+  "encodedBytes": 76,
+  "sha256": "7f73cbbd1edf2d68e9b21cf5098125996dea330a4bc7b595933620203087cf6d",
+  "encodedSha256": "74d2570ec88bebdf39bad85cafaefd8e394c85729e7be8dc9c4a1214c3eb099e"
+}

@@ -544,7 +544,7 @@ impl Scene {
         if let Some((c,matrix))=owned{
             let d=c.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
             let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
-            let accel=c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel.abs();
+            let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
             let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
             if !extra.is_finite()||extra>5.{return Err(Error::Limit);}
             bodies[1]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{

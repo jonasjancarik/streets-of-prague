@@ -182,6 +182,7 @@ pub struct CycleHonkOrigin {
 /// Genuine cycle data; never a FourWheel class/body proxy.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CyclePose {
+    pub wheels:Option<sop_core::driving::CycleWheels>,
     pub id: CityActorId,
     pub kind: CycleKind,
     pub courier: Option<CourierColour>,
@@ -1718,6 +1719,7 @@ impl NativeTraffic {
                         return Err(NetworkError::Limit("native cycle pose preview"));
                     }
                     self.next_cycle_poses.push(CyclePose {
+                        wheels:None,
                         id: v.id(),
                         kind,
                         courier: c.courier,

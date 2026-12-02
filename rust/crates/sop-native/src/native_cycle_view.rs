@@ -552,6 +552,7 @@ impl CycleView {
                 None
             };
             self.frames.push(CycleInstance {
+                wheels:p.wheels,
                 id: p.id,
                 key: selected.key,
                 frame: frame.as_mat4().to_cols_array_2d(),

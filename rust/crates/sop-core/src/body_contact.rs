@@ -163,6 +163,7 @@ impl Car {
     }
 }
 pub fn validate(c: &Car) -> Result<(), Error> {
+    if c.external_motion.is_some_and(|m|!m.valid_wheels()||(m.wheel_count==2&&c.travel[2..].iter().any(|v|*v!=0.))||m.wheel_count!=if c.two_wheel().is_some(){2}else{4}) {return Err(Error::Invalid); }
     if c.two_wheel().is_some() && c.physical.is_some() {
         return Err(Error::Unsupported);
     }

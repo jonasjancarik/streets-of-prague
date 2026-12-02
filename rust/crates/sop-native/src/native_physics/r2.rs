@@ -49,15 +49,15 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
 }
 pub(super) struct R2 {
     hatch: Hatch,
-    owned: Option<OwnedVan>,
+    owned: Option<OwnedVehicle>,
     proxies: Proxies,
     pub(super) pending: bool,
     last: Option<Readback>,
     prop_effects: super::prop_impacts::Effects,
 }
-struct OwnedVan {
+struct OwnedVehicle {
     id: sop_core::city_identity::CityActorId,
-    hatch: Hatch,
+    hatch: super::owned::Controller,
     last: Option<Readback>,
 }
 #[derive(Clone, Copy, serde::Serialize)]
@@ -91,7 +91,7 @@ impl Scene {
     }
     pub fn r2_status(&self) -> serde_json::Value {
         self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"pending_contacts":r.pending,"readback":r.last,
-            "owned_van":r.owned.as_ref().map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"tires":r.hatch.tires_status(),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.body().into_raw_parts(),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
+            "owned_van":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==2).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"tires":r.hatch.tires_status(),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.body().into_raw_parts(),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
             "prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_lower_stems_with_explicit_remaining_guards","tree_fall":false}))
     }
     /// NativeKnown standing trunks have a genuine 2D disk but no authored rigid
@@ -305,7 +305,7 @@ impl Scene {
             && (v.id != id
                 || car
                     .external_motion
-                    .is_none_or(|m| m.owner != epoch || m.sequence != self.steps))
+                    .is_none_or(|m| m.owner != epoch || m.sequence != self.steps || m.wheel_count!=v.hatch.wheel_count()))
             {
                 return Err(Error::ForeignSource);
             }
@@ -331,7 +331,7 @@ impl Scene {
         )?;
         if self.r2.as_ref().unwrap().owned.is_some(){return Ok(());}
         RigidPose::from_matrix(matrix)?;
-        let mut hatch = Hatch::insert_owned_van(&mut self.backend, car, matrix, self.steps)?;
+        let mut hatch = super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?;
         // Both actual chassis must be query-visible on their very first frame,
         // before any controller ray or sole pipeline step. Use body×local pose,
         // never the potentially stale cached collider transform.
@@ -358,7 +358,7 @@ impl Scene {
             });
             return Err(error);
         }
-        self.r2.as_mut().unwrap().owned = Some(OwnedVan {
+        self.r2.as_mut().unwrap().owned = Some(OwnedVehicle {
             id,
             hatch,
             last: None,
@@ -449,11 +449,12 @@ impl Scene {
             let before = [car.x, car.y];
             let peer_before = owned.as_ref().map(|(_, c, _)| [c.x, c.y]);
             r.hatch.update(&mut self.backend, controls, tires)?;
-            if let Some((_, _, ctl)) = owned.as_ref() {
+            if let Some((_, source, ctl)) = owned.as_ref() {
                 r.owned.as_mut().unwrap().hatch.update(
                     &mut self.backend,
                     *ctl,
                     other_tires.unwrap(),
+                    source,
                 )?;
             }
             let am = super::prop_impacts::Motion::sample(&self.backend, chassis)?;
@@ -539,7 +540,7 @@ impl Scene {
                 t.begin();
             }
             let a = self.finish_r2_body(
-                &mut r.hatch,
+                r.hatch.take_landing(),
                 &mut r.prop_effects,
                 None,
                 car,
@@ -554,7 +555,7 @@ impl Scene {
             let other = if let Some((id, c, ctl)) = owned.as_mut() {
                 let (v, w) = peer_motion.unwrap();
                 Some(self.finish_r2_body(
-                    &mut r.owned.as_mut().unwrap().hatch,
+                    r.owned.as_mut().unwrap().hatch.take_landing(),
                     &mut r.prop_effects,
                     Some(*id),
                     c,
@@ -584,7 +585,7 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn finish_r2_body(
         &mut self,
-        vehicle: &mut Hatch,
+        vehicle_landing: Option<sop_core::physical::Landing>,
         effects: &mut super::prop_impacts::Effects,
         source: Option<sop_core::city_identity::CityActorId>,
         car: &mut Car,
@@ -618,7 +619,7 @@ impl Scene {
                 wall = Some(hit);
             }
         }
-        let mut landing = vehicle.take_landing().map(|l| motion::Impact {
+        let mut landing = vehicle_landing.map(|l| motion::Impact {
             speed: l.speed,
             kind: motion::ImpactKind::Car,
             x: l.x,
@@ -698,7 +699,7 @@ impl Scene {
                 }
             }
         }
-        let toughness = car.four_wheel().ok_or(Error::Invalid)?.toughness;
+        let toughness = match car.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>car.four_wheel().ok_or(Error::Invalid)?.toughness,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().toughness};
         let wall_damage = wall.map_or(0., |hit| (hit.speed - toughness).max(0.) * 0.85);
         if let Some(trunks) = self.trunks.as_mut() {
             trunks.finish(wall, controls.is_some(), wall_damage);
@@ -735,9 +736,9 @@ impl Scene {
                 0.
             },
             collisions,
+            fall:car.two_wheel().and_then(|s|s.fell),
             impact,
             impacts: native_car::Impacts::from_records(notices).map_err(|_| Error::Backend)?,
-            ..Default::default()
         })
     }
     pub fn r2_contacts(&self) -> impl Iterator<Item = &actors::Contact> {

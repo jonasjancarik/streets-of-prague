@@ -268,6 +268,7 @@ impl<'a> BodyContext<'a> {
             courier: c.courier,
             appearance: self.appearance.unwrap(),
             braking: c.braking,
+            wheels:c.external_cycle_wheels(),
         };
         Ok(BodyFrame {
             frame,
@@ -286,6 +287,7 @@ pub struct MountedSelf {
     courier: Option<sop_core::driving::CourierColour>,
     appearance: ControlledAppearance,
     braking: bool,
+    wheels:Option<sop_core::driving::CycleWheels>,
 }
 impl MountedSelf {
     pub fn action(self) -> AvatarAction<'static> {
@@ -314,6 +316,7 @@ impl MountedSelf {
     ) -> Result<CycleInstance> {
         let size = if life_size { 1. } else { 1.35 };
         Ok(CycleInstance {
+            wheels:self.wheels,
             id: self.id,
             key: CycleKey {
                 kind: self.ride.kind,

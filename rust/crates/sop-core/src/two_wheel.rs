@@ -22,14 +22,14 @@ pub struct Spec {
     pub toughness: f64,
 }
 #[derive(Clone, Copy, Debug)]
-struct Ride {
-    lean: f64,
-    rate: f64,
-    mu: f64,
-    flip: f64,
-    stop: f64,
-    hop: f64,
-    hit: f64,
+pub struct Ride {
+    pub lean: f64,
+    pub rate: f64,
+    pub mu: f64,
+    pub flip: f64,
+    pub stop: f64,
+    pub hop: f64,
+    pub hit: f64,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Profile {
@@ -54,6 +54,8 @@ impl Profile {
             Kind::Moto => "moto",
         }
     }
+    /// Exact authored Source RIDE values; no motion or tuning mutation.
+    pub fn ride(self)->Ride {self.ride}
     pub fn spec(self) -> Spec {
         self.spec
     }

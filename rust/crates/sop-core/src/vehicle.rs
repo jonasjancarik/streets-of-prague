@@ -231,9 +231,10 @@ impl Default for RoadConditions {
     }
 }
 impl RoadConditions {
-    pub fn multiplier(self, spec: PhysicalSpec) -> f64 {
+    pub fn multiplier(self, spec: PhysicalSpec) -> f64 { self.multiplier_for_weather(spec.weather) }
+    pub fn multiplier_for_weather(self,weather:f64)->f64 {
         1. - if self.driven {
-            spec.weather
+            weather
                 * (0.25 * self.wet)
                     .max(0.45 * self.snow * self.street_snow)
                     .max(0.25 * self.snow)

@@ -42,6 +42,20 @@ impl crate::crowd::Look {
     };
 }
 impl Car {
+    pub fn external_cycle_wheels(&self)->Option<super::CycleWheels>{
+        let m=self.external_motion?;
+        if self.two_wheel().is_none()||m.wheel_count!=2||!m.valid_wheels(){return None;}
+        Some(super::CycleWheels{rotation:[m.wheel_rotation[0],m.wheel_rotation[1]],steering:[m.wheel_steering[0],m.wheel_steering[1]],travel:[self.travel[0],self.travel[1]]})
+    }
+    /// Publish only the visual/gameplay state of a real external two-wheel mover.
+    /// Position, velocity and the shared Scene clock remain owned by that mover.
+    pub fn publish_external_cycle(&mut self,lean:f64,pedaling:bool,fall:Option<crate::two_wheel::Fall>)->Result<(),Error>{
+        if !lean.is_finite() || self.external_motion.is_none_or(|m|m.wheel_count!=2||!m.valid_wheels()) {return Err(Error::Invalid);}
+        let Chassis::TwoWheel(_,s)=&mut self.chassis else{return Err(Error::Invalid);};
+        s.wheels=None;s.lean=lean;s.pedaling=pedaling;s.last_h=Some(self.h);
+        s.fell=fall;
+        Ok(())
+    }
     /// Source immediate two-wheel takeSeat. Controller/wheel state survives;
     /// only an existing tip clears lean. SELF never receives an NPC render seed.
     pub fn seat_cycle(&mut self, look: crate::crowd::Look) -> Result<(), Error> {
@@ -185,6 +199,7 @@ impl Car {
         {
             return Err(Error::Invalid);
         }
+        if self.external_motion.is_some(){return Ok(());}
         let speed = crate::interaction::distance(self.vx, self.vy);
         let forward = self.vx * self.h.cos() + self.vy * self.h.sin();
         let Chassis::TwoWheel(_, s) = &mut self.chassis else {

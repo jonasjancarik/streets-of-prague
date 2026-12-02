@@ -79,6 +79,8 @@ pub struct DrawStats {
     pub near_city_driver_instances: u64,
     pub city_cycle_draws: u64,
     pub city_cycle_instances: u64,
+    pub cycle_wheel_draws:u64,
+    pub cycle_wheel_instances:u64,
     pub cycle_crank_draws: u64,
     pub cycle_crank_instances: u64,
     pub simple_person_draws: u64,

@@ -91,7 +91,7 @@ fn external_car_callback_is_once_after_boarding_and_never_legacy_advanced(){
         let ran=g.tick_with_car_step(&Flat,Controls{throttle:1.,steer:1.,..Default::default()},1./60.,PlayOptions::default(),|car,_support,request,dt|->Result<_,()>{
             calls+=1;assert_eq!(dt,1./60.);assert_eq!([car.x,car.y],[0.,0.]);
             if scripted && let Some(c)=request.controls{assert!(c.handbrake);assert_eq!(c.throttle,0.);}
-            car.external_motion=Some(ExternalMotion{owner:7,sequence:calls,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+            car.external_motion=Some(ExternalMotion {wheel_count:4,owner:7,sequence:calls,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
             Ok(Default::default())
         }).unwrap();assert!(ran);
         if g.driving&&!g.boarding.active(){break;}

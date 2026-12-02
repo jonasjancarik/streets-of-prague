@@ -1006,6 +1006,7 @@ impl NativeMotionBridge {
                 };
                 match c.kind() {
                     VehicleKind::TwoWheel(kind) => self.next_cycles.push(CyclePose {
+                        wheels:c.external_cycle_wheels(),
                         id,
                         kind,
                         courier: c.courier,

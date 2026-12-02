@@ -1,0 +1,582 @@
+//! First owned Default Bike in the existing Scene. Two real rays; no world step.
+//! Source supplies mass, gameplay dimensions/RIDE and exact street wheel centres.
+//! COM, uniform-box inertia, compliance and finite roll torque are native tuning.
+use super::{Error, backend::Backend, raycast_vehicle::*};
+use rapier3d_f64::{
+    control::WheelTuning,
+    math::{Pose, Rotation, Vector},
+};
+use sop_core::{
+    driving::{Car, Controls, ExternalMotion},
+    two_wheel::{Fall, Kind, Profile},
+};
+pub(super) const FRONT: f64 = 0.53;
+pub(super) const REAR: f64 = -0.52;
+pub(super) const RADIUS: f64 = 0.334;
+const COM_Y: f64 = 0.70;
+const REST: f64 = 0.045;
+const TRAVEL: f64 = 0.02;
+const HZ: f64 = 10.;
+pub(super) struct Bike {
+    vehicle: RaycastVehicle,
+    profile: Profile,
+    tires: super::tires::Tires,
+    neutral: [f64; 4],
+    prepared: bool,
+    sequence: u64,
+    steer: f64,
+    pedaling: bool,
+    braking: bool,
+    roll_target: f64,
+    roll_impulse: f64,
+    fall: Option<Fall>,
+    had_ground: bool,
+    recovering: u16,
+    was_driven: bool,
+    landing: Option<sop_core::physical::Landing>,
+}
+impl Bike {
+    pub fn insert(
+        backend: &mut Backend,
+        car: &Car,
+        matrix: [[f64; 4]; 4],
+        sequence: u64,
+    ) -> Result<Self, Error> {
+        if car.kind() != sop_core::driving::VehicleKind::TwoWheel(Kind::Bike)
+            || car.courier.is_some()
+            || car.external_motion.is_some()
+            || car.physical.is_some()
+            || car
+                .two_wheel()
+                .is_none_or(|s| s.wheels.is_some() || s.fell.is_some() || s.tipped.is_some())
+        {
+            return Err(Error::ForeignSource);
+        }
+        let profile = sop_core::two_wheel::profile(Kind::Bike);
+        let spec = profile.spec();
+        let mass = spec.mass;
+        let d = car.dimensions();
+        let cg = Vector::new(0., COM_Y, 0.);
+        let inertia = Vector::new(
+            mass * (d.width * d.width + d.height * d.height) / 12.,
+            mass * (d.length * d.length + d.width * d.width) / 12.,
+            mass * (d.length * d.length + d.height * d.height) / 12.,
+        );
+        let tuning = std::array::from_fn(|i| {
+            let load = if i == 0 {
+                -REAR / (FRONT - REAR)
+            } else {
+                FRONT / (FRONT - REAR)
+            };
+            let stiffness = load * (2. * std::f64::consts::PI * HZ).powi(2);
+            let critical = 2. * (stiffness * load).sqrt();
+            WheelTuning {
+                suspension_stiffness: stiffness,
+                suspension_compression: 0.6 * critical,
+                suspension_damping: 0.8 * critical,
+                max_suspension_travel: TRAVEL,
+                max_suspension_force: mass * 9.81 * load * 4.,
+                friction_slip: profile.ride().mu,
+                ..WheelTuning::default()
+            }
+        });
+        let neutral = std::array::from_fn(|i| {
+            if i < 2 {
+                REST - (if i == 0 { -REAR } else { FRONT }) / (FRONT - REAR) * 9.81
+                    / tuning[i].suspension_stiffness
+            } else {
+                0.
+            }
+        });
+        let m = glam::DMat4::from_cols_array_2d(&matrix);
+        let (_, q, t) = m.to_scale_rotation_translation();
+        let config = VehicleConfig {
+            wheel_count: 2,
+            half_extents: Vector::new(d.length / 2., (d.height - 0.08) / 2., d.width / 2.),
+            collider_offset: Vector::new(0., (d.height + 0.08) / 2., 0.),
+            mass,
+            centre_of_mass: cg,
+            inertia,
+            initial_pose: Pose::from_parts(
+                Vector::from_array(t.to_array()),
+                Rotation::from_array(q.to_array()),
+            ),
+            hardpoints_cs: std::array::from_fn(|i| {
+                if i < 2 {
+                    Vector::new(if i == 0 { FRONT } else { REAR }, RADIUS + neutral[i], 0.)
+                } else {
+                    Vector::ZERO
+                }
+            }),
+            suspension_direction_cs: Vector::NEG_Y,
+            axle_cs: Vector::Z,
+            suspension_rest_length: REST,
+            wheel_radius: RADIUS,
+            tuning,
+        };
+        let tires = super::tires::Tires::new_count(&tuning, 2)?;
+        let vehicle =
+            RaycastVehicle::insert(&mut backend.world, &config).map_err(|_| Error::Invalid)?;
+        let b = &mut backend.world.bodies[vehicle.chassis_handle()];
+        let omega = Vector::new(0., car.w, 0.);
+        b.set_linvel(
+            Vector::new(car.vx, 0., -car.vy) + omega.cross(b.rotation() * cg),
+            false,
+        );
+        b.set_angvel(omega, false);
+        Ok(Self {
+            vehicle,
+            profile,
+            tires,
+            neutral,
+            prepared: false,
+            sequence,
+            steer: 0.,
+            pedaling: false,
+            braking: false,
+            roll_target: 0.,
+            roll_impulse: 0.,
+            fall: None,
+            had_ground: false,
+            recovering: 0,
+            was_driven: false,
+            landing: None,
+        })
+    }
+    pub fn body(&self) -> rapier3d_f64::dynamics::RigidBodyHandle {
+        self.vehicle.chassis_handle()
+    }
+    pub fn collider(&self) -> rapier3d_f64::geometry::ColliderHandle {
+        self.vehicle.collider_handle()
+    }
+    pub fn prepare_queries(&mut self, backend: &mut Backend) -> Result<(), Error> {
+        if !self.prepared {
+            self.vehicle
+                .prepare_scratch(&mut backend.world)
+                .map_err(|_| Error::Backend)?;
+            self.prepared = true;
+        }
+        Ok(())
+    }
+    pub fn tire_targets(
+        &self,
+        road: sop_core::vehicle::RoadConditions,
+        driven: bool,
+    ) -> Result<super::tires::Targets, Error> {
+        self.tires
+            .targets_weather(self.profile.spec().weather, road, driven)
+    }
+    pub fn tires_status(&self) -> serde_json::Value {
+        serde_json::json!({"tires":self.tires.status(),"roll_target":self.roll_target,"roll_torque_impulse":self.roll_impulse,"balance":"finite_contact_torque_native_tuning","fallen":self.fall,"recovery_steps_remaining":self.recovering})
+    }
+    pub fn take_landing(&mut self) -> Option<sop_core::physical::Landing> {
+        self.landing.take()
+    }
+    pub fn update(
+        &mut self,
+        backend: &mut Backend,
+        controls: Option<Controls>,
+        tires: super::tires::Targets,
+        source_tip: Option<i8>,
+    ) -> Result<(), Error> {
+        if source_tip.is_some_and(|s| s != -1 && s != 1) {
+            return Err(Error::Invalid);
+        }
+        let ctl = controls.unwrap_or_default();
+        if ![ctl.throttle, ctl.steer].into_iter().all(f64::is_finite)
+            || ctl.cap.is_some_and(|v| !v.is_finite())
+        {
+            return Err(Error::Invalid);
+        }
+        if self.tires.apply(self.vehicle.controller_mut(), tires)? {
+            backend.world.wake_up(self.body(), true);
+        }
+        let b = &backend.world.bodies[self.body()];
+        let forward = b.rotation() * Vector::X;
+        let speed = b.linvel().dot(forward);
+        let velocity = b.linvel();
+        let omega = b.angvel();
+        let com = b.center_of_mass();
+        if controls.is_some() && !self.was_driven && self.fall.is_some() {
+            self.fall = None;
+            self.recovering = 120;
+        }
+        self.was_driven = controls.is_some();
+        let spec = self.profile.spec();
+        let ride = self.profile.ride();
+        let max_steer = ((FRONT - REAR) / spec.radius)
+            .atan()
+            .min(((FRONT - REAR) * 9.81 * ride.lean.tan() / (speed * speed + 1.)).atan());
+        let wanted = ctl.steer.clamp(-1., 1.) * max_steer;
+        self.steer += (wanted - self.steer) * (1. - (-ride.rate * 3. * FIXED_DT).exp());
+        let input = ctl.throttle.clamp(-1., 1.);
+        let brake = if input * speed < -0.15 {
+            input.abs()
+        } else {
+            0.
+        };
+        let cap = ctl.cap.map_or(1., |v| ((v - speed) / 1.5).clamp(0., 1.));
+        let gas = if brake > 0. || ctl.handbrake || self.fall.is_some() {
+            0.
+        } else {
+            input * if input > 0. { cap } else { 1. }
+        };
+        let vmax = if gas < 0. { 2.5 } else { spec.vmax };
+        let engine = gas * spec.mass * spec.accel * (1. - (speed.abs() / vmax).powi(2)).max(0.);
+        let over = ctl.cap.map_or(0., |v| (speed - v).max(0.));
+        self.braking = controls.is_some() && (brake > 0. || ctl.handbrake || over > 0.);
+        let stopping = (brake * spec.brake)
+            .max(if ctl.handbrake { spec.brake } else { 0. })
+            .max((over * 2.).min(spec.brake));
+        let rolling = if gas.abs() < 0.01 {
+            spec.drag * spec.mass
+        } else {
+            0.
+        };
+        let command = VehicleCommand {
+            steering: [self.steer, 0., 0., 0.],
+            engine_force: [0., engine, 0., 0.],
+            brake: [
+                (stopping * spec.mass * 0.6 + rolling * 0.5) * FIXED_DT,
+                (stopping * spec.mass * 0.4 + rolling * 0.5) * FIXED_DT,
+                0.,
+                0.,
+            ],
+        };
+        self.vehicle
+            .update_before_step(&mut backend.world, FIXED_DT, &command)
+            .map_err(|_| Error::Backend)?;
+        self.pedaling = controls.is_some() && gas > 0.;
+        self.landing = None;
+        let wheels = self.vehicle.controller().wheels();
+        let ground = wheels.iter().any(|w| w.raycast_info().is_in_contact);
+        if ground && !self.had_ground {
+            for w in wheels {
+                let hit = w.raycast_info();
+                if hit.is_in_contact {
+                    let closing = -(velocity + omega.cross(hit.contact_point_ws - com))
+                        .dot(hit.contact_normal_ws);
+                    if closing > 0.8 && self.landing.is_none_or(|l| closing > l.speed) {
+                        self.landing = Some(sop_core::physical::Landing {
+                            speed: closing,
+                            x: hit.contact_point_ws.x,
+                            y: -hit.contact_point_ws.z,
+                        });
+                    }
+                }
+            }
+        }
+        self.had_ground = ground;
+        // Tire impulses above establish real current contact. The balancing aid is
+        // a bounded torque about the actual chassis forward axis, never a pose lock.
+        let b = &backend.world.bodies[self.body()];
+        let q = b.rotation();
+        let side = q * Vector::Z;
+        let up = q * Vector::Y;
+        let f = q * Vector::X;
+        let roll = (-side.y).atan2(up.y);
+        let rate = b.angvel().dot(f);
+        let supported = ground
+            || backend
+                .world
+                .contact_pairs_with(self.collider())
+                .any(|p| p.has_any_active_contact());
+        let by = ((speed.abs() - 1.5) / 4.).clamp(0., 1.);
+        let most = ride.lean.min((0.88 * ride.mu * tires.multiplier).atan());
+        let direct = ctl.steer.clamp(-1., 1.) * speed / spec.radius;
+        if source_tip.is_some() && controls.is_none() {
+            self.fall = Some(Fall::Over);
+        }
+        self.roll_target = if let Some(side) = source_tip.filter(|_| controls.is_none()) {
+            -f64::from(side) * std::f64::consts::FRAC_PI_2
+        } else if controls.is_none() {
+            0.12
+        } else {
+            -((1. - by) * (speed * direct / 9.81).atan() + by * ctl.steer.clamp(-1., 1.) * most)
+        };
+        self.roll_impulse = 0.;
+        if supported
+            && (self.fall.is_none() || source_tip.is_some())
+            && (up.y > 0.2 || self.recovering > 0 || source_tip.is_some())
+        {
+            let inertia = b.mass_properties().local_mprops.principal_inertia().x;
+            let hz = 3.;
+            let w = 2. * std::f64::consts::PI * hz;
+            let gravity = spec.mass * 9.81 * COM_Y;
+            let torque = (inertia * (w * w * (self.roll_target - roll) - 2. * w * rate)
+                - gravity * roll.sin())
+            .clamp(-2. * gravity, 2. * gravity);
+            self.roll_impulse = torque * FIXED_DT;
+            backend.world.bodies[self.body()]
+                .apply_torque_impulse(f * self.roll_impulse, self.roll_impulse.abs() > 1e-8);
+        }
+        Ok(())
+    }
+    pub fn publish(&mut self, backend: &Backend, epoch: u64, car: &mut Car) -> Result<(), Error> {
+        let s = self
+            .vehicle
+            .snapshot_after_step(&backend.world)
+            .map_err(|_| Error::Backend)?;
+        let q = glam::DQuat::from_array(s.pose.rotation.to_array());
+        let t = glam::DVec3::from_array(s.pose.translation.to_array());
+        let m = glam::DMat4::from_rotation_translation(q, t);
+        let map = |v: glam::DVec4| [v.x, -v.z, v.y];
+        let pose = sop_core::presentation::Transform {
+            origin: map(m.w_axis),
+            axes: [map(m.x_axis), map(-m.z_axis), map(m.y_axis)],
+        };
+        let b = &backend.world.bodies[self.body()];
+        let v = b.velocity_at_point(s.pose.translation);
+        if !m.is_finite() || !v.is_finite() {
+            return Err(Error::Backend);
+        }
+        self.sequence = self.sequence.checked_add(1).ok_or(Error::Limit)?;
+        car.physical = None;
+        car.origin = pose.origin;
+        car.axes = pose.axes;
+        car.x = t.x;
+        car.y = -t.z;
+        let f = q * glam::DVec3::X;
+        if f.x.hypot(f.z) > 0.15 {
+            car.h = (-f.z).atan2(f.x);
+        }
+        car.vx = v.x;
+        car.vy = -v.z;
+        car.w = s.angvel.y;
+        car.steer = self.steer;
+        car.braking = self.braking;
+        car.pitch = f.y.atan2(f.x.hypot(f.z));
+        car.roll = pose.axes[1][2].atan2(pose.axes[2][2]);
+        car.travel = std::array::from_fn(|i| {
+            if i < 2 {
+                self.neutral[i] - s.wheels[i].suspension_length
+            } else {
+                0.
+            }
+        });
+        car.external_motion = Some(ExternalMotion {
+            wheel_count: 2,
+            owner: epoch,
+            sequence: self.sequence,
+            linear_velocity: [v.x, -v.z, v.y],
+            angular_velocity: [s.angvel.x, -s.angvel.z, s.angvel.y],
+            wheel_rotation: std::array::from_fn(|i| s.wheels[i].rotation),
+            wheel_steering: std::array::from_fn(|i| s.wheels[i].steering),
+            wheel_contact: std::array::from_fn(|i| s.wheels[i].in_contact),
+            suspension_length: std::array::from_fn(|i| s.wheels[i].suspension_length),
+            up: pose.axes[2][2],
+            sleeping: b.is_sleeping(),
+        });
+        // A real supported roll beyond the native balance envelope enters the SAME
+        // Source SELF fall/quick-exit/health consumer. No artificial rider actor.
+        if self.recovering > 0 {
+            self.recovering -= 1;
+        }
+        let supported = self.had_ground
+            || backend
+                .world
+                .contact_pairs_with(self.collider())
+                .any(|p| p.has_any_active_contact());
+        if self.fall.is_none()
+            && self.recovering == 0
+            && supported
+            && (car.roll.abs() > 1.1 || car.pitch.abs() > 1.1)
+        {
+            self.fall = Some(Fall::Over);
+        }
+        car.publish_external_cycle(-car.roll, self.pedaling, self.fall)
+            .map_err(|_| Error::Invalid)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rapier3d_f64::prelude::ColliderBuilder;
+    fn fixture() -> (Backend, Bike, Car) {
+        let mut b = Backend::new();
+        let h = b.insert_static(
+            ColliderBuilder::cuboid(200., 0.1, 200.)
+                .translation(Vector::new(0., -0.1, 0.))
+                .build(),
+        );
+        let a = b.world.colliders[h].compute_aabb();
+        b.world
+            .broad_phase
+            .set_aabb(&b.world.integration_parameters, h, a);
+        let c = Car::from_two_wheel(Kind::Bike, 0., 0., 0.).unwrap();
+        let mut bike =
+            Bike::insert(&mut b, &c, glam::DMat4::IDENTITY.to_cols_array_2d(), 0).unwrap();
+        bike.prepare_queries(&mut b).unwrap();
+        (b, bike, c)
+    }
+    fn step(b: &mut Backend, v: &mut Bike, c: &mut Car, ctl: Option<Controls>) {
+        let t = v.tire_targets(Default::default(), ctl.is_some()).unwrap();
+        v.update(b, ctl, t, c.two_wheel().unwrap().tipped).unwrap();
+        b.step();
+        v.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn actual_bike_two_rays_drive_balance_and_park_on_the_same_body() {
+        let (mut b, mut v, mut c) = fixture();
+        let body = v.body();
+        let before = v.vehicle.snapshot_after_step(&b.world).unwrap();
+        assert_eq!(v.vehicle.controller().wheels().len(), 2);
+        assert_eq!(before.pose, Pose::IDENTITY);
+        assert_eq!(b.world.bodies[body].mass(), 90.);
+        let t = v.tire_targets(Default::default(), false).unwrap();
+        v.update(&mut b, None, t, None).unwrap();
+        assert!(
+            v.vehicle
+                .controller()
+                .wheels()
+                .iter()
+                .all(|w| w.raycast_info().is_in_contact)
+        );
+        assert_eq!(*b.world.bodies[body].position(), before.pose);
+        for _ in 0..180 {
+            step(&mut b, &mut v, &mut c, None);
+        }
+        for _ in 0..240 {
+            step(
+                &mut b,
+                &mut v,
+                &mut c,
+                Some(Controls {
+                    throttle: 0.65,
+                    cap: Some(5.),
+                    ..Default::default()
+                }),
+            );
+        }
+        eprintln!(
+            "Bike x={} y={} v={} roll={} height={} fall={:?}",
+            c.x,
+            c.y,
+            c.speed(),
+            c.roll,
+            c.origin[2],
+            v.fall
+        );
+        assert!(c.x > 8. && c.speed() > 2. && c.roll.abs() < 0.3 && v.fall.is_none());
+        let m = c.external_motion.unwrap();
+        assert_eq!(m.wheel_count, 2);
+        assert!(m.valid_wheels());
+        assert!(m.wheel_rotation[..2].iter().all(|r| *r > 1.));
+        assert!(c.two_wheel().unwrap().wheels.is_none());
+        let real = c.origin;
+        let lean = c.lean();
+        c.advance_cycle_lean(1. / 60.).unwrap();
+        assert_eq!(c.lean(), lean);
+        assert_eq!(c.origin, real);
+        for _ in 0..120 {
+            step(
+                &mut b,
+                &mut v,
+                &mut c,
+                Some(Controls {
+                    throttle: 0.3,
+                    steer: 0.2,
+                    cap: Some(4.),
+                    ..Default::default()
+                }),
+            );
+        }
+        assert!(
+            c.h > 0.02 && v.fall.is_none(),
+            "heading={} roll={}",
+            c.h,
+            c.roll
+        );
+        for _ in 0..240 {
+            step(
+                &mut b,
+                &mut v,
+                &mut c,
+                Some(Controls {
+                    handbrake: true,
+                    ..Default::default()
+                }),
+            );
+        }
+        assert!(c.speed() < 0.2, "speed={}", c.speed());
+        let sequence = c.external_motion.unwrap().sequence;
+        for _ in 0..120 {
+            step(&mut b, &mut v, &mut c, None);
+        }
+        assert_eq!(body, v.body());
+        assert_eq!(c.external_motion.unwrap().sequence, sequence + 120);
+        assert!(c.roll.abs() < 0.3);
+    }
+    #[test]
+    fn real_supported_fall_exits_and_remount_rights_by_torque_without_replacing_body() {
+        let (mut b, mut v, mut c) = fixture();
+        c.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
+        let owner = v.body();
+        for _ in 0..120 {
+            step(&mut b, &mut v, &mut c, Some(Controls::default()));
+        }
+        b.world.bodies[owner].apply_torque_impulse(Vector::X * 300., true);
+        for _ in 0..180 {
+            step(&mut b, &mut v, &mut c, Some(Controls::default()));
+            if c.two_wheel().unwrap().fell.is_some() {
+                break;
+            }
+        }
+        assert!(
+            c.two_wheel().unwrap().fell.is_some(),
+            "actual angular impact did not produce native fall"
+        );
+        c.clear_cycle_fall();
+        c.leave_cycle().unwrap();
+        c.tip_cycle(0., 1.).unwrap();
+        for _ in 0..120 {
+            step(&mut b, &mut v, &mut c, None);
+        }
+        assert_eq!(owner, v.body());
+        c.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
+        for _ in 0..120 {
+            step(
+                &mut b,
+                &mut v,
+                &mut c,
+                Some(Controls {
+                    handbrake: true,
+                    ..Default::default()
+                }),
+            );
+        }
+        assert!(
+            c.roll.abs() < 0.3 && c.two_wheel().unwrap().fell.is_none(),
+            "force recovery roll={} fall={:?}",
+            c.roll,
+            v.fall
+        );
+        assert_eq!(owner, v.body());
+        assert!(c.external_motion.unwrap().valid_wheels());
+    }
+    #[test]
+    fn bike_weather_targets_and_invalid_tail_are_atomic() {
+        let (b, mut v, _) = fixture();
+        let dry = v.tire_targets(Default::default(), true).unwrap();
+        assert_eq!(dry.wheel_count, 2);
+        assert_eq!(dry.friction_slip, [0.85, 0.85, 0., 0.]);
+        let snow = v
+            .tire_targets(
+                sop_core::vehicle::RoadConditions {
+                    snow: 1.,
+                    street_snow: 1.,
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        assert!((snow.multiplier - 0.415).abs() < 1e-14);
+        let before = v.vehicle.snapshot_after_step(&b.world).unwrap();
+        let mut bad = dry;
+        bad.friction_slip[2] = 0.1;
+        assert!(v.tires.apply(v.vehicle.controller_mut(), bad).is_err());
+        assert_eq!(v.vehicle.snapshot_after_step(&b.world).unwrap(), before);
+    }
+}

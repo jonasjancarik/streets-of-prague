@@ -5,6 +5,8 @@ pub mod actors;
 mod backend;
 mod cook;
 pub mod hatch;
+mod bike;
+mod owned;
 mod r2;
 mod trunks;
 pub mod prop_impacts;

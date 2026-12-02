@@ -110,6 +110,7 @@ mod native_cycle_view {
             let leases: Vec<_> = (0..MAX_CYCLES).map(|_| ids.allocate().unwrap()).collect();
             let body = car(Kind::Bike, 3., None);
             let make = |id| CycleInstance {
+                wheels:None,
                 id,
                 key: Key {
                     kind: Kind::Bike,
@@ -205,6 +206,7 @@ mod native_cycle_view {
             };
             let (co, si) = (c.h.cos(), c.h.sin());
             CyclePose {
+                wheels:c.external_cycle_wheels(),
                 id,
                 kind,
                 courier: c.courier,
