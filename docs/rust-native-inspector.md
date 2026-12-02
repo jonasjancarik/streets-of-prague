@@ -23,3 +23,38 @@ The runner retains Source validator, isolated copied profile, immutable original
 Failed live receipt1796193834722-14380 had131,345,357/134,217,728 graph bytes,20 World owners and22 total graph tiles. These are shared tile batches, not42 duplicated graphs. One metadata worker held64MiB while native directions conservatively reserved scratch+output (about11MiB); the synchronous read-only query correctly refused its cap. The repair keeps the128MiB global cap and charges a32MiB worker only after a pre-typed-decode peak proof. It bounds row Vec growth/Street DTOs/cloned Input, numeric/text payload, encoded capacity and16MiB fingerprint coexistence; actual MapIndex pins stay separately charged. Oversized/foreign/cancelled inputs still refuse before publication.
 
 Navigation publishes `retired_revision` only when the last real tile receipt is released. The external police controller retains its already certified Way across unrelated graph additions, and requeries on any actual retirement, moved pinned target or consumed endpoint. Old binaries retain the conservative global-revision fallback. Diagnostic route queries remain read-only; no route, budget, witness range or actor control guard is waived.
+
+Functional receipt `1796199662858-9496` on frozen `f9dccb44` remains a
+functional pass: two genuine no-ticket journeys (rolls .4469 then .04515),
+inspection/chase/catch, the 1200 Kč fine, Wallet 8800 and save/menu/fresh/GPU.
+It is not a close-view visual acceptance: those captures used the simple
+FigureKit fallback, and the pause menu obscured the actor.
+
+The close consumer now shares the existing canonical civilian `PreparedAvatar`
+Arc and reserves a third retained city-avatar draw slot before no-ticket
+admission. Its independent evaluator is charged to the same GraphBudget before
+allocation (the existing 256 KiB controller bound plus its owner/packet, then actual retained capacities). It uses
+the inspector's same full ID, immutable Source Look, Core animation and actual
+support transform. It allocates no actor and consumes no extra gameplay or
+appearance randomness. This reuses the established NativeKnown canonical
+civilian/outfit adaptation; it does not claim the full Source avatar roster or
+material appearance parity.
+
+Civilian, rider and inspector detailed packets publish as one bounded cohort.
+The inspector's simple picture is suppressed only for its matching ready
+detailed packet; preparation/recovery retains the coarse fallback. The CPU
+owner survives GPU recreation, and scene teardown/retirement clears only its
+actual role. Source movement, credit, money and inspection rules are unchanged.
+Diagnostics expose `crowd.visual.inspector` with the actual ID/encoded ID/Look,
+visibility and retained CPU bytes; `crowd.render.ids` identifies the actual GPU
+cohort. The observer now requires that same detailed ID in both TPV and Eye,
+uses direct pause without opening the menu, and restores the prior pause state
+in `finally`. New live visual review remains required.
+The focused actual-asset check also pins the observed live Look
+`C08EAA/2326AE/D4A683/B9BBA6` (sleeves): Source's existing canonical outfit
+resolver selects M013 outfit 3, and the draw packet contains that catalogue's
+actual top/bottom dye values. Look is therefore material input, not just a
+status copy. Direct RGB skin/hair recolouring is not invented.
+The focused identity/Look/uniform/pause/owner/budget test and strict affected
+native binary/carrier Clippy pass. Observer syntax/self-check passes; the next
+Root build must still review the actual close pictures.

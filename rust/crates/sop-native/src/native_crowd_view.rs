@@ -17,6 +17,7 @@ pub struct CivilianView {
     pub prepared: Arc<PreparedAvatar>,
     actor: Option<Actor>,
     random: sop_core::random::SessionRandom,
+    pub inspector:Option<crate::native_inspector_view::View>,
 }
 struct Actor {
     id: CityActorId,
@@ -49,10 +50,12 @@ impl CivilianView {
             prepared,
             actor: None,
             random: Default::default(),
+            inspector:None,
         }
     }
     pub fn reset(&mut self) {
         self.actor = None;
+        self.inspector=None;
     }
     pub fn ready_person(&self, p: &sop_core::crowd::Person) -> bool {
         p.appearance.choice == 9 && p.appearance.group == 1 && p.appearance.person == 0
@@ -186,7 +189,7 @@ impl CivilianView {
                 "outfit":a.outfit,"root":a.controller.state().root.to_cols_array(),
                 "phase":a.controller.state().phase,"speed":a.controller.state().speed,
                 "phone":a.controller.state().phone_visible,"controller_cpu_bytes":a.controller.retained_bytes()})),
-            "visual_random_draws":self.random.draws()})
+            "visual_random_draws":self.random.draws(),"inspector":self.inspector.as_ref().map(|v|v.status())})
     }
 }
 /// Source avatarDyes.outfit: stable colours, no gameplay RNG or per-frame heap.

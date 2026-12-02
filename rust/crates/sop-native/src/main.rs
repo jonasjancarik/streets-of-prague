@@ -27,6 +27,7 @@ mod native_contact_audio;
 mod native_controlled_view;
 mod native_crowd;
 mod native_crowd_view;
+mod native_inspector_view;
 mod native_cycle_scene;
 #[allow(
     dead_code,
@@ -3263,6 +3264,7 @@ impl App {
         if let Some((view, crowd)) = self.crowd_visuals.as_mut().zip(self.city_crowd.as_ref()) {
             view.update(crowd, camera, dt)?;
         }
+        native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),Some(camera),dt,bodies.game().view!=View::Overhead,bodies.game().view!=View::Overhead)?;
         Ok(())
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
@@ -3707,6 +3709,7 @@ impl App {
         let material_assets = self.options.assets.clone();
         let prepare_city = self.options.traffic;
         let civilian_source = self.crowd_visuals.as_ref().map(|v| v.prepared.clone());
+        let inspector_requested=self.options.police;
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let people_source = self.people_visuals.as_ref().map(|v| v.assets.clone());
         let near_traffic_source = self.near_traffic_source.clone();
@@ -4051,7 +4054,7 @@ impl App {
                     renderer.install_stop_signs(ready, &source)?;
                 }
                 if let Some(source) = civilian_source {
-                    let ready = renderer.prepare_city_avatars(&source, if cycle_source.is_some() {2} else {1}).await?;
+                    let ready = renderer.prepare_city_avatars(&source, if cycle_source.is_some() {if inspector_requested{3}else{2}} else {1}).await?;
                     renderer.install_city_avatars(ready, &source.source)?;
                 }
                 if let Some(source) = cycle_source {
@@ -6198,6 +6201,8 @@ impl App {
             });
             let rows=self.pad_hints.rows(rows,self.pad.using_pad());let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language);let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         }
+        let inspector_life_size=self.render_life_size();let inspector_detail=self.render_detail();
+        if let Err(error)=native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),self.camera,0.,inspector_life_size,inspector_detail){self.cycle_error=Some(format!("inspector presentation: {error:#}"));}
         if let Some(view)=&mut self.crowd_visuals && let Err(error)=view.picture_scale(if self.photo.active(){1.35}else{1.}) {
             self.cycle_error=Some(format!("civilian picture scale: {error:#}"));
         }
@@ -6369,20 +6374,13 @@ impl App {
                 .filter(|_| !life_size || mvp.detailed_avatar.is_none())
                 .map(|c| c.simple_instance(&mvp.avatar, life_size))
                 .transpose()?;
-            let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten();
-            view.render_with_player_and_inspector(&mut gpu.renderer, &mvp.avatar, cycle_packet, simple_packet,inspector)?;
-            match (civilian.instance(), view.instance()) {
-                (Some(a), Some(b)) => gpu
-                    .renderer
-                    .update_city_avatars(&civilian.prepared.source, &[a, b]),
-                (Some(a), None) | (None, Some(a)) => gpu
-                    .renderer
-                    .update_city_avatars(&civilian.prepared.source, &[a]),
-                (None, None) => {
-                    gpu.renderer.clear_city_avatars();
-                    Ok(())
-                }
-            }
+            let detailed= civilian.inspector.as_ref().filter(|i|i.owns(&civilian.prepared)&&i.ready(&gpu.renderer)).and_then(|i|i.instance());
+            // Validate and publish all actual same-model roles in ONE retained
+            // cohort; the coarse inspector is suppressed only for that same ID.
+            let roles=[civilian.instance(),view.instance(),detailed];
+            if let Some(first)=roles.iter().flatten().next().copied(){let mut cohort=[first;3];let mut count=0;for role in roles.into_iter().flatten(){cohort[count]=role;count+=1;}gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}else{gpu.renderer.clear_city_avatars();}
+            let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten().filter(|p|detailed.is_none_or(|d|d.id!=p.id));
+            view.render_with_player_and_inspector(&mut gpu.renderer,&mvp.avatar,cycle_packet,simple_packet,inspector)
         } else {
             if let Some(people) = people {
                 people.render(&mut gpu.renderer, &mvp.context("extra Crowd model absent")?.avatar)?;
@@ -7366,7 +7364,7 @@ impl ApplicationHandler<Event> for App {
                         Err(error) => self.departures.failed(error),
                     }
                 }
-                self.crowd_visuals = civilian_source.map(native_crowd_view::CivilianView::new);
+                if !self.crowd_visuals.as_ref().zip(civilian_source.as_ref()).is_some_and(|(old,new)|Arc::ptr_eq(&old.prepared,new)){self.crowd_visuals=civilian_source.map(native_crowd_view::CivilianView::new);}
                 if let Some(source) = people_source {
                     match native_people_view::PeopleView::new(source, &mvp.avatar) {
                         Ok(view) => self.people_visuals = Some(view),

@@ -1,5 +1,11 @@
 //! CPU carrier for actual police owners/assets. No device/game acceptance.
 #[allow(dead_code)]
+#[path="../src/native_crowd_view.rs"]
+mod native_crowd_view;
+#[allow(dead_code)]
+#[path="../src/native_inspector_view.rs"]
+mod native_inspector_view;
+#[allow(dead_code)]
 #[path = "../src/native_crowd.rs"]
 mod native_crowd;
 #[allow(dead_code)]
@@ -49,3 +55,32 @@ mod native_police_metadata;
 #[allow(dead_code)]
 #[path = "../src/native_mission_route.rs"]
 mod native_mission_route;
+
+#[test]
+fn inspector_canonical_picture_keeps_full_identity_look_and_retained_owner(){
+ use std::sync::Arc;
+ use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},player::AnimationState,presentation::Transform,Camera};
+ use native_inspector_view::{View,Person};
+ let runtime=tokio::runtime::Runtime::new().unwrap();
+ let assets=assets::Assets::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public").to_str().unwrap()).unwrap();
+ let source=runtime.block_on(native_crowd_view::prepare(&assets)).unwrap();
+ let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,3).unwrap();
+ let civilian=ids.allocate().unwrap();let rider=ids.allocate().unwrap();let inspector=ids.allocate().unwrap();
+ let before=budget.usage().bytes;let mut view=View::prepare(source.clone(),&budget).unwrap();assert!(view.owns(&source));
+ assert_eq!(budget.usage().bytes-before,view.status()["cpu_bytes"].as_u64().unwrap()as usize);
+ let look=sop_core::crowd::Look{hex:[0xc08eaa,0x2326ae,0xd4a683,0xb9bba6],sleeves:true};
+ let person=Person{id:inspector.id(),look,animation:AnimationState::default(),transform:Transform{origin:[10.,20.,3.],axes:[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]}};
+ let camera=Camera{eye:[8.,4.7,-20.],target:[10.,4.7,-20.],up:[0.,1.,0.],fov:55.,near:0.055};
+ view.update(Some(person),camera,1./60.,true,true).unwrap();
+ let packet=view.instance().unwrap();assert_eq!(packet.id,inspector.id());assert!(packet.packet.owns(&source.source));
+ let expected=source.wardrobe.wear(3).unwrap();assert_eq!(packet.packet.uniform().body.dye.top,expected.top);assert_eq!(packet.packet.uniform().body.dye.bottom,expected.bottom);
+ let bytes=packet.packet.bytes().to_vec();let state=view.status();assert_eq!(state["outfit"],3);assert_eq!(state["look"],serde_json::to_value(look).unwrap());
+ view.update(Some(person),camera,0.,true,true).unwrap();assert_eq!(view.instance().unwrap().packet.bytes(),bytes);
+ let mut wrong=person;wrong.look.hex[0]^=1;assert!(view.update(Some(wrong),camera,0.,true,true).is_err());assert_eq!(view.status(),state);
+ view.update(Some(person),camera,0.,false,false).unwrap();assert!(view.instance().is_none());
+ view.update(Some(person),camera,0.,true,true).unwrap();assert_eq!(view.instance().unwrap().id,inspector.id());
+ let foreign=runtime.block_on(native_crowd_view::prepare(&assets)).unwrap();assert!(!Arc::ptr_eq(&source,&foreign));assert!(!view.owns(&foreign));
+ view.update(None,camera,0.,true,true).unwrap();assert!(view.instance().is_none());assert!(ids.is_live(civilian.id())&&ids.is_live(rider.id())&&ids.is_live(inspector.id()));
+ drop(view);assert_eq!(budget.usage().bytes,before);
+ let blocked=GraphBudget::new(GraphLimits{bytes:1,..Default::default()});assert!(View::prepare(source,&blocked).is_err());assert_eq!(blocked.usage().bytes,0);
+}

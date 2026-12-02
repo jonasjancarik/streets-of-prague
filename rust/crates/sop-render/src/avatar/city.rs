@@ -640,6 +640,7 @@ impl Renderer {
         }
         Ok(())
     }
+    pub fn city_avatars_ready_for(&self,source:&AvatarSource)->bool{self.city_avatars.as_ref().is_some_and(|r|r.check(self).is_ok()&&r.owns(source))}
     pub fn city_avatars_ready(&self) -> bool {
         self.city_avatars
             .as_ref()

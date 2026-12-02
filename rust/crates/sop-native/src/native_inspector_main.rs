@@ -128,6 +128,9 @@ impl App {
         else {
             return Ok(false);
         };
+        let (Some(civilian),Some(stream))=(&mut self.crowd_visuals,&self.streaming)else{return Ok(false)};
+        if civilian.inspector.is_none(){civilian.inspector=Some(crate::native_inspector_view::View::prepare(civilian.prepared.clone(),stream.navigation.walk.budget())?);}
+        if !civilian.inspector.as_ref().is_some_and(|v|v.owns(&civilian.prepared)&&v.ready(&gpu.renderer)){return Ok(false)}
         let protected = traffic
             .mounted_riders()
             .checked_add(motion.mounted_riders())
@@ -149,4 +152,12 @@ impl App {
         self.metro_trip.authorize_without(permit, inspector)?;
         Ok(true)
     }
+}
+
+/// Same actual owner on logical ticks and zero-dt camera/scale refreshes.
+pub(super) fn picture(civilian:Option<&mut native_crowd_view::CivilianView>,inspector:Option<&native_police::inspector::Inspector>,camera:Option<Camera>,dt:f64,life_size:bool,detail:bool)->Result<()>{
+ let(Some(civilian),Some(camera))=(civilian,camera)else{return Ok(())};
+ let Some(view)=&mut civilian.inspector else{return Ok(())};
+ let person=inspector.map(|i|i.visual()).transpose()?.flatten().map(|p|native_inspector_view::Person{id:p.id,look:p.look,animation:p.animation,transform:p.transform});
+ view.update(person,camera,dt,life_size,detail)
 }

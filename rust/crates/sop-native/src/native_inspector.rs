@@ -10,6 +10,12 @@ use sop_world::models::{
     ActionSample, Model, ModelIdentity, avatar::AvatarLook, figure_parts::PreparedFigureParts,
 };
 use std::cell::RefCell;
+pub struct Visual {
+    pub id: CityActorId,
+    pub look: Look,
+    pub animation: sop_core::player::AnimationState,
+    pub transform: Transform,
+}
 pub struct NoTicketPermit {
     scope: Arc<()>,
     epoch: u64,
@@ -197,25 +203,16 @@ impl Inspector {
             self.model = None;
         }
     }
-    pub fn picture(
-        &self,
-        model: &Model,
-        life_size: bool,
-    ) -> anyhow::Result<Option<sop_render::simple_people::Instance>> {
+    pub fn visual(&self) -> anyhow::Result<Option<Visual>> {
         let Some(p) = self.core.person.as_ref().filter(|_| self.core.delay <= 0.) else {
             return Ok(None);
         };
-        anyhow::ensure!(
-            self.model.as_ref().is_some_and(|id| model.owns(id)),
-            "inspector actual model owner"
-        );
         let id = self
             .id()
             .ok_or_else(|| anyhow::anyhow!("inspector actual actor absent"))?;
         let look = self
             .look
             .ok_or_else(|| anyhow::anyhow!("inspector actual Look absent"))?;
-        let a = p.animation;
         let (c, s) = (p.heading.cos(), p.heading.sin());
         let transform = Transform {
             origin: [
@@ -227,9 +224,29 @@ impl Inspector {
             ],
             axes: [[c, s, 0.], [-s, c, 0.], [0., 0., 1.]],
         };
-        Ok(Some(sop_render::simple_people::Instance {
+        Ok(Some(Visual {
             id,
-            frame: transform.render_matrix_f64().as_mat4().to_cols_array_2d(),
+            look,
+            animation: p.animation,
+            transform,
+        }))
+    }
+    pub fn picture(
+        &self,
+        model: &Model,
+        life_size: bool,
+    ) -> anyhow::Result<Option<sop_render::simple_people::Instance>> {
+        let Some(v) = self.visual()? else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            self.model.as_ref().is_some_and(|id| model.owns(id)),
+            "inspector actual model owner"
+        );
+        let a = v.animation;
+        Ok(Some(sop_render::simple_people::Instance {
+            id: v.id,
+            frame: v.transform.render_matrix_f64().as_mat4().to_cols_array_2d(),
             sample: model.action_sample(ActionSample {
                 clip: a.name.as_str(),
                 time: a.t,
@@ -237,7 +254,7 @@ impl Inspector {
                 from_time: a.ft,
                 weight: a.w,
             })?,
-            look: AvatarLook::from_hex(look.hex, look.sleeves)?,
+            look: AvatarLook::from_hex(v.look.hex, v.look.sleeves)?,
             figure_size: if life_size { 1. } else { 1.35 },
         }))
     }
