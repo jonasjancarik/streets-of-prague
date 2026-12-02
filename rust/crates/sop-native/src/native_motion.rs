@@ -568,7 +568,6 @@ impl NativeMotion {
         }}
         Ok(())
     }
-    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
     #[allow(dead_code,reason="Slice-based existing CPU carriers; live R2 streams the identical checked records")]
     pub fn queue_external_contacts(&mut self,owner:u64,sequence:u64,records:&[Option<ExternalContact>])->Result<(),Error>{
         self.queue_external_contacts_iter(owner,sequence,records.iter().copied())
