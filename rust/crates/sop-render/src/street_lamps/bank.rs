@@ -283,7 +283,7 @@ impl Renderer {
         let l = self.device.limits();
         ensure!(
             l.max_storage_buffers_per_shader_stage >= 3
-                && u64::from(l.max_storage_buffer_binding_size) >= (MAX_MODELS * 64) as u64
+                && l.max_storage_buffer_binding_size >= (MAX_MODELS * 64) as u64
                 && l.max_buffer_size >= bytes
                 && l.max_vertex_buffer_array_stride >= 44,
             "lamp fixed retained hardware envelope"
@@ -495,6 +495,7 @@ impl Renderer {
         });
         Ok(())
     }
+    #[allow(clippy::too_many_arguments,reason="One retained upload uses the authenticated model bank, bounded instance families and gather serial")]
     pub fn update_street_lamps(
         &mut self,
         source: &Prepared,

@@ -252,7 +252,7 @@ impl Prepared {
             let geometry = if info.close {
                 let mut out = Vec::new();
                 out.try_reserve_exact(info.vertices)?;
-                for b in bytes.chunks_exact(44) {
+                for b in bytes.as_chunks::<44>().0 {
                     let v: CloseVertex = bytemuck::pod_read_unaligned(b);
                     examine(v.position, v.normal, v.colour)?;
                     ensure!(
@@ -265,7 +265,7 @@ impl Prepared {
             } else {
                 let mut out = Vec::new();
                 out.try_reserve_exact(info.vertices)?;
-                for b in bytes.chunks_exact(36) {
+                for b in bytes.as_chunks::<36>().0 {
                     let v: Vertex = bytemuck::pod_read_unaligned(b);
                     examine(v.position, v.normal, v.colour)?;
                     out.push(v);

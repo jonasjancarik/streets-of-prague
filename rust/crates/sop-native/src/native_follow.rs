@@ -70,6 +70,7 @@ impl NativeFollow {
     }
     /// Source main.ts3612: front logical rail part, ordinary retained chase state.
     /// The caller provides the genuine middle-seat support floor, not a GLB height.
+    #[cfg_attr(test,allow(dead_code,reason="Standalone follow-camera carrier excludes the live tram host caller"))]
     pub fn tram_frame(
         &mut self,
         game: &mut Game,
