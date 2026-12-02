@@ -826,7 +826,19 @@ impl TileBytes {
         let land_use = if self.land_use_request==crate::land_use::Request::Requested {
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
             let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);
-            (||->Result<Option<crate::land_use::Prepared>>{let preparation_bytes=physics_budget::WORKER_BYTES.checked_sub(live).context("land final phase budget")?.min(crate::land_use::PREPARATION_BYTES);let extra_peak=crate::land_use::validate_extra(&self.metadata,preparation_bytes)?;let retained_bytes=physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("land remaining packet")?;let mut prepared=crate::land_use::prepare(&world,&chunks,source_digest,crate::land_use::Budget{preparation_bytes,retained_bytes,prior_work:prior},&cancelled)?;prepared.stats.preparation_peak=prepared.stats.preparation_peak.max(extra_peak);Ok(Some(prepared))})().map_err(|e|format!("{e:#}"))
+            (||->Result<Option<crate::land_use::Prepared>>{
+                let preparation_bytes=physics_budget::WORKER_BYTES.checked_sub(live).context("land final phase budget")?.min(crate::land_use::PREPARATION_BYTES);
+                let extra_peak=crate::land_use::validate_extra(&self.metadata,preparation_bytes)?;
+                // The96MiB packet contract belongs to the captured R1 builder.
+                // Ordinary packets retain their existing layout and are charged
+                // in full by Streaming's residency admission. Their land output
+                // still fits inside this SAME bounded preparation phase.
+                let retained_bytes=if capture_physics {
+                    physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("land remaining R1 packet")?
+                }else{preparation_bytes};
+                let mut prepared=crate::land_use::prepare(&world,&chunks,source_digest,crate::land_use::Budget{preparation_bytes,retained_bytes,prior_work:prior},&cancelled)?;
+                prepared.stats.preparation_peak=prepared.stats.preparation_peak.max(extra_peak);Ok(Some(prepared))
+            })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,land_use.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,crate::land_use::Prepared::heap_bytes))])?;
         ensure!(!cancelled(),"tile preparation cancelled");

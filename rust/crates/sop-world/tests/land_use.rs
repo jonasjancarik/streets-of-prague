@@ -46,7 +46,13 @@ fn actual_land_packets_and_refusal() -> Result<()> {
         &ready(files.read("street-furniture.json"))?,
         &ready(files.read("lamps.bin.gz"))?,
     )?);
-    for tile in [TileId(2, 1), TileId(2, 2), TileId(1, 1)] {
+    for (tile, captured) in [
+        (TileId(2, 1), true),
+        (TileId(2, 2), true),
+        (TileId(2, 1), false),
+        (TileId(2, 2), false),
+        (TileId(1, 1), false),
+    ] {
         let mut bytes = ready(TileBytes::fetch(&files, &index, tile))?
             .with_standing_request(sop_world::standing_trees::Request::Requested)
             .with_land_use_request(Request::Requested);
@@ -54,7 +60,7 @@ fn actual_land_packets_and_refusal() -> Result<()> {
         if fine {
             ready(bytes.fetch_facades(&cache, &files));
         }
-        let p = if fine {
+        let p = if captured {
             bytes.build_r1(
                 index.clone(),
                 Some(sources.clone()),
@@ -62,7 +68,13 @@ fn actual_land_packets_and_refusal() -> Result<()> {
                 || false,
             )?
         } else {
-            bytes.build(index.clone())?
+            bytes.build_with_sources_and_coverage_and_bins(
+                index.clone(),
+                Some(sources.clone()),
+                &[],
+                Some(catalogue.clone()),
+                || false,
+            )?
         };
         let bank = p
             .land_use
@@ -76,7 +88,26 @@ fn actual_land_packets_and_refusal() -> Result<()> {
         ));
         assert_eq!(bank.source_digest, p.source_digest);
         assert_eq!(bank.tile, tile);
-        assert!(p.cpu_budget_bytes <= 96 * 1024 * 1024);
+        if captured {
+            assert!(p.cpu_budget_bytes <= 96 * 1024 * 1024);
+        }
+        assert!(bank.heap_bytes() <= bank.stats.preparation_limit);
+        // The real ordinary streaming cache admits the exact whole packet,
+        // including this bank. It cannot hide output behind an auxiliary cap.
+        let mut residency = sop_world::streaming::Cache::new(sop_world::streaming::Budget {
+            tiles: 49,
+            jobs: 2,
+            cpu_bytes: 768 * 1024 * 1024,
+            gpu_bytes: 512 * 1024 * 1024,
+        })?;
+        residency.reconcile([sop_world::streaming::Demand {
+            tile,
+            priority: 0,
+            required: true,
+        }])?;
+        let ticket = residency.requests()[0];
+        assert!(residency.finish(ticket, Ok(((), p.cpu_budget_bytes))));
+        assert_eq!(residency.counts().cpu_bytes, p.cpu_budget_bytes);
         assert!(!bank.parts.is_empty());
         assert!(bank.stats.work + bank.stats.prior_work <= 100_000_000);
         assert!(bank.parts.iter().all(|c| {
@@ -93,7 +124,7 @@ fn actual_land_packets_and_refusal() -> Result<()> {
             );
         }
         println!(
-            "LAND actual tile={tile:?} fine={fine} packet={} bank={} gpu={} stats={:?}",
+            "LAND actual tile={tile:?} fine={fine} captured={captured} packet={} bank={} gpu={} stats={:?}",
             p.cpu_budget_bytes,
             bank.heap_bytes(),
             bank.gpu_bytes(),

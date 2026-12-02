@@ -28,8 +28,12 @@ height comes only from those completed triangles. Original bore/above-only flags
 survive layer grouping; the dense1_1 fixture exercises them.
 
 A32MiB bounded preparation allowance is additionally capped by the real remaining
-384MiB worker budget. Retained output must fit the actual remaining96MiB packet
-budget. The existing100M shared clip/work ceiling is not widened: actual prior
+384MiB worker budget. Captured R1 retained output must fit the actual remaining
+96MiB packet budget. Ordinary builds have their existing different facade and
+ground layout: their land output remains inside the SAME remaining preparation
+envelope (at most32MiB), and the complete final packet, including the bank, is
+charged to normal Streaming's existing768MiB CPU residency admission. There is
+no extra land residency allowance. The existing100M shared clip/work ceiling is not widened: actual prior
 terrain/paved/laying work is reserved before new work. Candidate/index/mask/
 subdivision caps and cancellation remain enforced. Any failure drops the whole
 optional family and reports unavailable, preserving the existing ground picture.
@@ -80,6 +84,23 @@ dense fixtures have no such unsupported patch/profile inputs.
 
 ## Checks and ordinary observer
 
+The first ordinary combined run on frozen7860b50e/source47616302,
+`rust-playable-route/1796174686914-25996`, remains a failed receipt: the new
+land producer incorrectly applied the R1-only96MiB packet remainder to an
+ordinary Home packet already over that threshold. The correction selects the
+actual builder policy; it does not raise an existing cap or change any source
+content. Focused offline checks now build BOTH captured and ordinary Home and
+neighbor packets with the same full directed cache, and submit the exact full
+byte charge through the real normal Cache admission.
+
+Actual ordinary Home2_1 is123,019,112B including1,005,352B of land output
+(993,560B GPU); neighbor2_2 is126,433,013B including873,944B of land output
+(862,152B GPU). Their land phase peaks are18,156,823B and20,105,790B inside
+the unchanged32MiB envelope. Combined new/prior work is27,551,191 and25,278,379
+of the unchanged100M ceiling. These are separate ordinary layout measurements,
+not R1 packet-fit claims. Dense ordinary1_1 with actual source/bin owners is
+14,439,661B; its unchanged land bank is1,895,016B.
+
 The real Home2_1 and neighbor2_2 use the SAME requested standing/full directed
 fine cache profile. Dense1_1 is explicitly ordinary/no fine. Final measured packets (including real headers and conservative Weak allocation
 allowance):
@@ -88,7 +109,7 @@ allowance):
 | --- | ---: | ---: | ---: | --- | ---: |
 | Home2_1 requested/full-fine | 96241702B | 1339596B | 1327804B | 18380247 /56103103 | 19917815B |
 | Neighbor2_2 requested/full-fine | 99954759B | 1365308B | 1353516B | 19384355 /70671642 | 20680731B |
-| Dense1_1 ordinary | 8764679B | 1895016B | 1872984B | 27331542 /8287886 | 20330357B |
+| Dense1_1 ordinary, source/bin owners | 14439661B | 1895016B | 1872984B | 27331542 /8287886 | 20330357B |
 
 All remain within the actual packet/work/preparation gates. The neighbor has
 708537B remaining below96MiB. Preparation peaks are conservative logical overlap
