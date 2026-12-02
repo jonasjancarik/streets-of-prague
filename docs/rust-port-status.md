@@ -2,6 +2,41 @@
 
 ## Playable integration checkpoint, 2 December
 
+The current source batch `b850acc8` connects actual CoreCar headlights and tail
+pools/glows, NPC Bike-to-bin damage/cooldown rules and one audio drain. It also
+fixes two defects exposed by ordinary play: publishing a hidden actor slot as an
+actual omitted Original pose, and rejecting the moving tram's overhead height
+before applying zoom. The latter left the previous Eye camera behind while the
+passenger travelled. The corrected camera validates the genuine Core100m frame,
+then applies the actual passenger height and user zoom to its current target.
+
+Combined R10c freezes binary `01418978` (source `b850acc8`) after affected
+physics/camera, five-crate all-target strict, default Native strict, release
+and shared Wasm checks pass. R10b compiled and
+passed48 of49 shared physics cases; its sole failure was a test still asserting
+the former1MiB record limit. The production record size1,095,602B fits the
+approved2MiB owner /94MiB shape partition inside the unchanged96MiB Scene and
+768MiB cache. `cbdec988` updates that assertion; R10c passes that affected case
+and the overhead camera regression, reusing the48 unchanged passes. R10's prior
+compile failure from the wrong presence-field reference remains recorded; the
+correct guard uses the existing player's `original_present()` owner method.
+
+Live acceptance of this candidate remains pending: plain Foot/starter Bike
+save/menu/fresh, night vehicle headlights, bounded Charles street views and the
+all-service tram lifecycle. Tram receipt `1796220502430-16308` fails the actual
+camera defect after genuine non15 boarding, fare and pause/GPU recreation; it
+is not a completed ride/save pass. Earlier failed landing/door observers and
+omitted-Original receipts remain preserved. The reachable-rider run now reaches
+a legal local route, then truthfully refuses the unavailable ridden Moto
+authority; do not filter that actor or reroll to bypass the missing controller.
+
+Independent complete-feature owners continue actual176 bus/minibus passengers,
+owned/NPC Moto Rapier authority and authentic tram night lighting. Bus feed,
+model and bounded caption preparation pass focused CPU checks, but Main and
+passenger integration remain unfinished. No live or full-stage acceptance is
+claimed for these worktrees. Broader native content, presentation, performance,
+platform and secondary-browser gates remain open.
+
 Mapped Újezd night lamps now pass connected receipt `1796217716488-21276`
 on frozen `738727dd`: real pole/hung-head footway walk, pause, GPU recreation,
 manual save and fresh load, with all six Eye/TPV/normal-overhead views reviewed.
