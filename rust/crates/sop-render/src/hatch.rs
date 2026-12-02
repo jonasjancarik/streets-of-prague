@@ -176,7 +176,9 @@ impl ExternalWheels {
 /// Only the original Hatch bank uses this extra binding. Shared NPC near/cycle
 /// shaders keep the unmodified Source compact pose and their existing layouts.
 pub(crate) fn external_wheel_shader(input:&str)->Result<String>{
-    let mut s=input.to_owned();
+    // include_str follows checkout line endings. Normalize the actual complete
+    // assembled source before matching the checked semantic fragments.
+    let mut s=input.replace("\r\n","\n");
     let uniform="@group(1) @binding(2) var registration_sampler:sampler;";
     ensure!(s.matches(uniform).count()==1,"external wheel binding contract");
     s=s.replacen(uniform,&format!("{uniform}\nstruct ExternalWheels {{values:array<vec4<f32>,4>}};\n@group(1) @binding(3) var<uniform> external_wheels:ExternalWheels;\nfn external_wheel_id(h:vec3<f32>)->u32{{return select(2u,0u,h.x>0.)+select(0u,1u,h.y>0.);}}"),1);
@@ -730,9 +732,17 @@ impl Renderer {
   assert_eq!(actual.values[0][2],0.2);assert_ne!(actual.values[0][0],actual.values[1][0]);
   assert!(ExternalWheels::from_readback([f64::NAN;4],[0.;4],[0.;4]).is_err());
   let mut shaders=vec![include_str!("../../../shaders/hatch.wgsl").to_owned(),crate::source_shaders::shader(crate::source_shaders::Family::Hatch).unwrap(),crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::Hatch).unwrap()];
-  for source in shaders.drain(..){let source=external_wheel_shader(&source).unwrap();
+  for source in shaders.drain(..){
+   // These are the ACTUAL standalone and SourceScene/atmosphere production
+   // assemblers, not a copied helper shader. Windows Root/QA uses CRLF.
+   let lf=source.replace("\r\n","\n");
+   let crlf=lf.replace("\n","\r\n");
+   let expected=external_wheel_shader(&lf).unwrap();
+   for input in [&source,&crlf]{let source=external_wheel_shader(input).unwrap();
+   assert_eq!(source,expected,"checkout newlines changed production wheel assembly");
    let module=wgpu::naga::front::wgsl::parse_str(&source).unwrap();
    wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap();
+   }
   }
  }
 }

@@ -149,3 +149,16 @@ solved-contact API assessment `public-rapier-contacts/candidate/src/lib.rs` SHA2
 The actual adapter uses the pinned installed0.36.1 public API and genuine
 source profile/owner data; prototype constants and unsupported tangent receipts
 are not installed as driving policy.
+
+First live R2 receipt `1796177860786-43716` on frozen
+`ffba6493` / source`9e0d57fa` remains failed: native exits1 during GPU
+preparation with `external wheel suspension contract`, before any fixed step.
+Root/QA checkouts include the actual Hatch WGSL with64CRLF lines; the lane
+checkout usedLF. The new multiline source-fragment matcher had not normalized
+those bytes. The repair normalizes the actual complete shader assembly toLF
+before the same strict matches. No WGSL geometry/material/hinge/wheel math or
+resource limits change. The focused case now feeds both original and CRLF
+encodings through the actual standalone, SourceScene and atmosphere assemblers,
+requires identical resulting source and validates each with Naga. This is a
+text-assembly regression check, not a pixel corpus or live recovery claim.
+Root owns the corrected combined build/device replay; no lane game/GPU run.
