@@ -80,3 +80,44 @@ existing DrawStats capture path.
 Focused policy test, affected Render library strict Clippy and the existing R1
 observer CPU self-test pass. The actual probe logs remain local working evidence;
 no new committed numeric fixture corpus is introduced.
+
+
+## Short local visual-only observer
+
+`scripts/rust-underpass-picture-smoke.mjs --binary=FROZEN_EXE` checks the same
+left-slope picture without replaying the roughly900m western R1 journey. It is
+explicitly a local supported visual diagnostic, not full ordinary traversal,
+Rapier contact, portal closure, audio or performance qualification. No Rust,
+world, renderer, camera policy or old runner is changed by this observer.
+
+The actual authored north portal from `westernPlan` gives outside
+`[-4479.0384695,2365.2693884]` and inside`[-4479.2147653,2363.0263058]`.
+The script cold-starts with matching`--tile51_61` and that real`--at` point,
+checks actual native Walker five-cell clearance and the actual Hatch's origin,
+body center/corners using read-only complete surface queries, and makes a
+native manual hand1 save. Only that isolated save's clock becomes noon; the
+original bytes/hash and Source validator receipt are recorded. The next fresh
+child resumes it WITHOUT`--at` and requires unchanged geography.
+
+From the real portal it uses ordinary Eye controls over17.154m via inside to
+actual tunnel edge start`[-4482.18,2348.42]`, requiring natural level−1 support.
+The underpass passes beneath4sampled upper-plane Source solid/building points:
+those outlines cannot certify or reject level−1 access. The script instead
+requires actual native level−1 ready/finite/clear surface receipts across the
+local path and keeps live support/collision/camera checks on every real step.
+No flat height, forced level, fake clear cell or invented walking connector.
+
+At the destination it looks south along the reverse authored edge bearing
+−1.64995rad, within0.02rad of the recorded−1.6567 defect direction. This keeps
+the meaningful left slope in view rather than opposite-facing tunnel scenery.
+It captures only Eye and normal100m top, checking actual submitted
+`underground_ground_base_draws >0 / ==0` respectively. These counters prove
+pipeline submission, not pixel identity or central closure. Root must review
+the images. The whole observer has1500fixed1/60-step and300s limits, two owned
+children/clean exits, bounded source/log/result/capture files and the existing
+exclusive game lock. There is no extra GPU recovery/full route replay.
+
+CPU-only input/argument/source-direction check:
+`node scripts/rust-underpass-picture-smoke.mjs --self-test`.
+Syntax and this actual-data check pass. No lane game/GPU run was made; live
+qualification remains Root-owned and pending.
