@@ -1,5 +1,24 @@
 # Rust engine port: remaining-stage ledger
 
+Metro inspection now has a functional pass on frozen`f9dccb44`, receipt
+`1796199662858-9496`: two genuine no-ticket journeys, natural15% inspection,
+street chase/catch,1200Kč fine and8800Kč preserved through save/menu/fresh/GPU.
+Close pictures expose a coarse-person fallback; `09ca9272` connects the existing
+detailed civilian bank and unobscured captures, with visual acceptance pending.
+
+The next compatible candidate also integrates complete non-weir river/pool
+water, geographic Source startup stock, actual absent-car Crowd handling and
+the returned Van's sole dynamic authority. A rider replay successfully cooks
+its real52_62 candidate but stops at retained-publication headroom: the new
+packet grows by8,551,092B against5,382,472B spare. `62b34280` makes that room
+through existing optional-distant-page retirement hooks, retaining every actual
+Scene/parked/sleeping support owner, required page, camera ring, mission and
+Photo target. Logical actors retain IDs and hold their last valid pose while
+real street metadata is retained independently. The768MiB cache/384MiB cook
+bounds remain unchanged. The water/geography/cooking union passes a focused
+Native feature-bin strict check in33s; the later detailed-avatar delta has its
+lane checks. Final combined build and affected live scenarios remain pending.
+
 The new [general bridge/held-paint slice](rust-native-general-decks.md#connected-native-acceptance-2-december)
 passes real Jiráskův bridge receipt`1796197263337-37760` on frozen`08f001c2`:
 cold/noon resume, genuine32m level-one walk, return and GPU recreation, four
