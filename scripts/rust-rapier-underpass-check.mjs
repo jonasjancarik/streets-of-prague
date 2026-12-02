@@ -5,6 +5,7 @@ import {walkSourceRoute} from './rust-courier-walk.mjs';
 import {nearestFrontDoor,originalCarGap} from './rust-courier-smoke.mjs';
 import {originalHatch} from './rust-courier-route.mjs';
 import {neighborStatus} from './rust-rapier-r1-check.mjs';
+import {treeDetours} from './rust-rapier-underpass-tree-walk.mjs';
 const same=(a,b)=>a[0]===b[0]&&a[1]===b[1],speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function westernPlan(tile,contact){
@@ -36,7 +37,7 @@ export async function observeWestern({call,step,shot,mark,source,recordWalkRoute
   let s=await call({op:'status'});const {p}=neighborStatus(s),epoch=p.epoch,
     home=structuredClone(p.poses),start=[s.game.car.x,s.game.car.y],published=p.io.upgrade.published;
   let steps=0,reverseSteps=0,reverseDistance=0,installed=false;
-  const traversal=[null,null];
+  const traversal=[null,null],localTrees=treeDetours();
   const samples=[];
   function guard(v){const {p}=neighborStatus(v);assert.equal(p.epoch,epoch);assert.deepEqual(p.poses,home,'western journey changed sleeping Home props');
     installed ||= p.installed.some(t=>same(t.tile,plan.tile));return p;}
@@ -71,7 +72,7 @@ export async function observeWestern({call,step,shot,mark,source,recordWalkRoute
     const result=await walkSourceRoute({call,step:async(input,count=1)=>{await advance(input,count);const w=s.game.walker;
       if(s.game.walker_support.level===-1)for(let i=0;i<plan.tunnel.length;i++)if(!traversal[i]&&Math.hypot(w.x-plan.tunnel[i][0],w.y-plan.tunnel[i][1])<1)
         traversal[i]={point:[w.x,w.y],level:s.game.walker_support.level,height:s.game.walker_support.height,elapsed:s.game.elapsed};
-      return s;},mark,recordWalkRoute},{goal,label,arrived,endpointGap:.5,goalLevel,guard:v=>{
+      return s;},mark,recordWalkRoute},{goal,label,arrived,endpointGap:.5,goalLevel,onObstruction:localTrees.onObstruction,guard:v=>{
         guard(v);assert(!v.game.driving);originalHatch(v,{occupied:false});
         assert(Math.hypot(v.game.car.x-parked.x,v.game.car.y-parked.y)<5,'actual null-control Hatch rolled outside this bounded review');
       }});s=await call({op:'status'});return result;
@@ -104,7 +105,7 @@ export async function observeWestern({call,step,shot,mark,source,recordWalkRoute
   for(let n=0;n<120&&s.physics.installed.some(t=>same(t.tile,plan.tile));n++){await advance({handbrake:true});await sleep(16);}
   assert(!s.physics.required.some(t=>same(t,plan.tile))&&!s.physics.installed.some(t=>same(t.tile,plan.tile)),'unused western colliders did not retire');
   guard(s);await shot('r1-western-returned-home-third','third');
-  return {plan,samples,walks,local_exit:localExit,steps,parked_initial:parked,reverse_steps:reverseSteps,reverse_distance:reverseDistance,actual_level_minus_one_traversed:true,traversal,
+  return {plan,samples,walks,local_tree_detours:localTrees.receipts,local_exit:localExit,steps,parked_initial:parked,reverse_steps:reverseSteps,reverse_distance:reverseDistance,actual_level_minus_one_traversed:true,traversal,
     western_colliders_retired:true,upper_terrain_preserved:true,performance_qualified:false,
     walker_authority:'existing Source-support walker, not Rapier',prop_authority:'Rapier only after genuine knock'};
 }

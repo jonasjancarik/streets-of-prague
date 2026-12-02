@@ -125,3 +125,42 @@ Root practical command (feature build required):
 ```powershell
 node scripts/rust-rapier-praha-smoke.mjs --western-check --binary=YOUR_FEATURE_EXE "--facade-cache=.codex-attachments/portable-praha-20261201-27f3/Streets of Prague (native 27f3) & Praha/assets/native/facades"
 ```
+
+## Standing-grove walking boundary
+
+The later complete-standing run on `e2b66591`, receipt
+`docs/evidence/rust-rapier-praha-smoke/1796172797252-31940`, verifies two
+genuine Destroyed callbacks, unchanged CPU props, row16071 contact/natural sleep
+and the whole western65,990,496-byte collider admission. It then **fails** the
+ordinary portal approach at `[-4506.3467,2271.1202]`; the process exits cleanly.
+No complete native underpass traversal is claimed from that receipt.
+
+The genuine Way follows footway `300107401>300107403>0` along
+`[-4514.97,2229.44] → [-4505.09,2278.06]`. Prepared tree855 is at
+`[-4505.5,2271.19995]`, with another real tree526 to the left at
+`[-4509.3999,2270.5]`. The interior standing obstacle is separate from the
+actual first-connector `start_access` proof. The external walking driver does
+not already route around every interior NativeKnown trunk.
+
+Only the Western observer now has a bounded ordinary local detour callback. On
+real lack of progress near a reported standing tree at level0, it considers
+short left/right offsets from the **actual current Core Way segment** and
+rejoins an exact interpolated point at most4m ahead on that same segment,
+retaining its real endpoints/fraction. Before movement, all segments require
+real read-only Surface readiness, exact current level, finite height, clear
+cells and the genuine .3 m foot probes at intervals no greater than .2 m.
+A conservative local height discontinuity also refuses the candidate. At most
+four local maneuvers are admitted within the unchanged overall walking step/time
+bounds; each keeps its actual tree, Surface refusal/selected points and controls.
+Slow normal Eye input remains subject to real movement/collision. No tree, cell,
+geometry, support, clock or actor pose is patched.
+
+This maneuver is explicitly **local controls, not a WalkingWay/access
+certificate**. After its actual arrival, the old route is discarded and a NEW
+Core route is requested to the unchanged portal goal. Missing/blocked corridors
+or an actual runtime obstruction still fail. The ordinary Courier helper's
+default controls are unchanged. The Praha wrapper now retains the supplied
+`courier_walk` summary, including the final actual target/control even when its
+first64 sampled rows are full; local preflight failures are retained too.
+Focused Node syntax/source-plan/local-refusal checks pass without a game, GPU
+or Rust rebuild. Root must replay/review before any new traversal qualification.
