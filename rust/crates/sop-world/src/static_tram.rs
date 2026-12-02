@@ -1,8 +1,10 @@
-//! Authored static tram tracks and tram-bearing deck finishes. No tram movement,
+//! Authored static tram tracks, declared road/pedestrian deck finishes and paint.
+//! No tram movement,
 //! support rewrite, rigid contact or railway/funicular substitution.
 mod decks;
 mod finish;
 mod geometry;
+mod paint;
 use crate::{bounded::World, streaming::TileId};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -18,6 +20,11 @@ pub struct Rail {
 pub struct DeckRail {
     pub level: i32,
     pub pts: Vec<[f64; 2]>,
+}
+#[derive(Debug, serde::Deserialize)]
+pub struct StationDeckTracks {
+    #[serde(default, rename = "bridgeTracks")]
+    pub bridge_tracks: Option<Vec<DeckRail>>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,21 +50,30 @@ pub enum Kind {
     DeckKerb,
     SurveyPavement,
     SurveyRoad,
+    Paint,
 }
 pub struct Part {
     pub vertices: Vec<Vertex>,
+    /// Source held paint offsets (east, minus north, real strip width), measured
+    /// after final ground finishing. Other families do not allocate this stream.
+    pub hold: Option<Vec<[f32; 3]>>,
     pub indices: Vec<u32>,
     pub bounds: [[f32; 3]; 2],
     pub kind: Kind,
     pub level: i32,
     pub order: i32,
+    pub top_only: bool,
 }
 impl Part {
     pub fn bytes(&self) -> usize {
-        self.vertices.len() * 16 + self.indices.len() * 4
+        self.vertices.len() * 16
+            + self.indices.len() * 4
+            + self.hold.as_ref().map_or(0, |h| h.len() * 12)
     }
     pub fn retained_bytes(&self) -> usize {
-        self.vertices.capacity() * 16 + self.indices.capacity() * 4
+        self.vertices.capacity() * 16
+            + self.indices.capacity() * 4
+            + self.hold.as_ref().map_or(0, |h| h.capacity() * 12)
     }
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -72,6 +88,12 @@ pub struct Stats {
     pub preparation_peak: usize,
     pub retained_bytes: usize,
     pub mask_bytes: usize,
+    pub plain_decks: usize,
+    pub road_decks: usize,
+    pub paint_dashed: usize,
+    pub paint_solid: usize,
+    pub held_vertices: usize,
+    pub terrain_fallback_samples: usize,
 }
 pub struct Prepared {
     world: Weak<World>,
@@ -102,7 +124,7 @@ impl Prepared {
             + self.parts.capacity() * size_of::<Part>()
             + self.parts.iter().map(Part::retained_bytes).sum::<usize>()
             + 128
-            + self.parts.len() * 256
+            + self.parts.len() * PAGE_PART_ALLOWANCE
     }
     pub fn upload_parts(&self) -> usize {
         self.parts.iter().filter(|p| p.level != 0).count()
@@ -179,6 +201,7 @@ mod tests;
 pub const PREPARATION_BYTES: usize = 32 * 1024 * 1024;
 pub const OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 pub const WORK: u64 = 10_000_000;
+pub const PAGE_PART_ALLOWANCE: usize = 384;
 #[derive(Clone, Copy)]
 pub struct Budget {
     pub preparation_bytes: usize,
@@ -188,6 +211,7 @@ pub(super) struct Meter<'a> {
     pub budget: Budget,
     pub stats: Stats,
     pub cancel: &'a dyn Fn() -> bool,
+    pub external_bytes: usize,
 }
 impl Meter<'_> {
     fn work(&mut self, n: u64) -> Result<()> {
@@ -201,6 +225,9 @@ impl Meter<'_> {
         Ok(())
     }
     fn phase(&mut self, n: usize) -> Result<()> {
+        let n = n
+            .checked_add(self.external_bytes)
+            .context("deck preparation overlap overflow")?;
         self.stats.preparation_peak = self.stats.preparation_peak.max(n);
         ensure!(
             n <= self.budget.preparation_bytes,
@@ -225,6 +252,7 @@ pub fn prepare(
         budget,
         stats: Stats::default(),
         cancel,
+        external_bytes: 0,
     };
     let rails = t
         .rails

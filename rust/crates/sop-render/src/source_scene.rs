@@ -135,7 +135,7 @@ impl SourceFramePacket {
         Ok(self)
     }
     pub fn with_precipitation(mut self,input:crate::precipitation::Input)->Result<Self>{ensure!(self.atmosphere.is_some(),"precipitation requires same Source atmosphere");self.precipitation=Some(input);Ok(self)}
-    pub fn with_static_tram(mut self,input:crate::static_tram::Input)->Result<Self>{ensure!(self.native_asphalt.is_some()&&self.native_pavement,"tram requires same actual ground/weather resources");self.static_tram=Some(input);Ok(self)}
+    pub fn with_static_tram(mut self,input:crate::static_tram::Input)->Result<Self>{ensure!(self.native_asphalt.is_some()&&self.native_pavement,"tram requires same actual ground/weather resources");ensure!(input.view_ready(),"deck held view unavailable");self.static_tram=Some(input);Ok(self)}
     pub fn with_mapped_fences(mut self,input:crate::mapped_fences::Input)->Self{self.mapped_fences=Some(input);self}
     pub fn with_land_use(mut self,input:crate::land_use::Input)->Result<Self>{ensure!(self.native_asphalt.is_some(),"land requires same actual ground-weather frame");self.land_use=Some(input);Ok(self)}
     pub fn with_native_setts(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"setts requires actual shared ground-weather frame");self.native_setts=true;Ok(self)}
@@ -1397,7 +1397,7 @@ impl Renderer {
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
-        if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);stats.upload_bytes+=16;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
         if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=192;stats.upload_calls+=1;}

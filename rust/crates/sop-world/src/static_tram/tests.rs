@@ -1,5 +1,143 @@
 use super::*;
 #[test]
+#[ignore = "actual complete general deck inputs; no game/GPU"]
+fn actual_general_deck_packets() {
+    use crate::{AssetSource, MapIndex, tile_job::TileBytes};
+    use std::{
+        future::Future,
+        path::PathBuf,
+        task::{Context, Poll, Waker},
+    };
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+        async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+            match std::fs::read(self.0.join(p)) {
+                Ok(v) => Ok(Some(v)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
+    }
+    fn ready<F: Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(v) => v,
+            _ => panic!("immediate real file input"),
+        }
+    }
+    for (map, id, paint, plain) in [
+        ("ujezd_now", TileId(2, 3), (0, 0), 1),
+        ("centrum_now", TileId(5, 3), (5, 10), 0),
+    ] {
+        let files = Files(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/data")
+                .join(map),
+        );
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+        let catalogue = Arc::new(
+            crate::native_bins::Catalogue::decode(
+                index.clone(),
+                &ready(files.read("street-furniture.json")).unwrap(),
+                &ready(files.read("lamps.bin.gz")).unwrap(),
+            )
+            .unwrap(),
+        );
+        for captured in [false, true] {
+            let input = ready(TileBytes::fetch(&files, &index, id))
+                .unwrap()
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .with_land_use_request(crate::land_use::Request::Requested)
+                .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+                .with_static_tram_request(Request::Requested);
+            let result = if captured {
+                input.build_r1(
+                    index.clone(),
+                    Some(sources.clone()),
+                    Some(catalogue.clone()),
+                    || false,
+                )
+            } else {
+                input.build_with_sources_and_coverage_and_bins(
+                    index.clone(),
+                    Some(sources.clone()),
+                    &[],
+                    Some(catalogue.clone()),
+                    || false,
+                )
+            };
+            let tile = match result {
+                Ok(p) => p,
+                Err(e) if captured && map == "centrum_now" => {
+                    let error = format!("{e:#}");
+                    assert!(
+                        error.contains("nonfinite draped source height"),
+                        "unexpected R1 source refusal: {error}"
+                    );
+                    eprintln!(
+                        "GENERAL_DECK {map} {id:?} captured=true UNAVAILABLE existing IR: {error}"
+                    );
+                    continue;
+                }
+                Err(e) => panic!("{e:#}"),
+            };
+            eprintln!(
+                "GENERAL_DECK {map} {id:?} captured={captured} packet={} bank={:?}",
+                tile.cpu_budget_bytes,
+                tile.static_tram
+                    .as_ref()
+                    .map(|b| b.as_ref().map(|b| b.stats))
+            );
+            let bank = tile.static_tram.as_ref().unwrap().as_ref().unwrap();
+            if map == "centrum_now" {
+                // Exact midpoint of the real approach footway, then 32m on
+                // the authored south bridge footway. No fabricated level/height.
+                let start = [-780.455, -717.84];
+                for d in [[0., 0.], [1., 0.], [-1., 0.], [0., 1.], [0., -1.]] {
+                    let [x, y] = [start[0] + d[0], start[1] + d[1]];
+                    let h = tile.world.ground(x, y);
+                    assert!(h.is_finite());
+                    assert_eq!(tile.world.cell_at(x, y, 0, h), 0);
+                }
+                let a = [-751.76, -689.14];
+                let b = [-499.77, -651.30];
+                let length = f64::hypot(b[0] - a[0], b[1] - a[1]);
+                for distance in [0., 16., 32.] {
+                    let [x, y] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * distance / length);
+                    let h = tile.world.level_height(x, y, 1);
+                    assert!(h.is_finite());
+                    assert_eq!(tile.world.cell_at(x, y, 1, h), 0);
+                }
+            }
+            assert_eq!((bank.stats.paint_dashed, bank.stats.paint_solid), paint);
+            assert_eq!(bank.stats.plain_decks, plain);
+            assert!(bank.stats.decks > 0);
+            for p in &bank.parts {
+                if p.kind == Kind::Paint {
+                    assert_eq!(p.hold.as_ref().unwrap().len(), p.vertices.len());
+                    assert!(
+                        p.hold
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .all(|h| h.iter().all(|v| v.is_finite()) && h[2] == 0.13)
+                    );
+                } else {
+                    assert!(p.hold.is_none());
+                }
+                assert!(!p.top_only);
+            }
+            if captured {
+                assert!(tile.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES);
+            }
+        }
+    }
+}
+#[test]
 fn source_gauge_and_direction_keep_track_coordinate() {
     let cancel = || false;
     let mut m = Meter {
@@ -9,8 +147,9 @@ fn source_gauge_and_direction_keep_track_coordinate() {
         },
         stats: Stats::default(),
         cancel: &cancel,
+        external_bytes: 0,
     };
-    let lines = &[&[[0., 0.], [0., 10.]][..]][..];
+    let lines = &[&[[0., 0.], [0., 10.]][0..]][0..];
     let g = geometry::ribbons(lines, &[[-0.648, -0.792], [0.648, 0.792]], true, &mut m).unwrap();
     assert_eq!(
         g.positions,
@@ -35,7 +174,8 @@ fn source_gauge_and_direction_keep_track_coordinate() {
             &mut Meter {
                 budget: m.budget,
                 stats: m.stats,
-                cancel: &|| true
+                cancel: &|| true,
+                external_bytes: 0
             }
         )
         .is_err()

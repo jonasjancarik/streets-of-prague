@@ -6,15 +6,24 @@ struct Source<'a> {
     deck: Option<usize>,
     street: bool,
     cancel: &'a dyn Fn() -> bool,
+    terrain_fallback_samples: std::cell::Cell<usize>,
 }
 impl Source<'_> {
     fn height(&self, x: f64, y: f64, side: Side) -> Result<f64> {
         ensure!(!(self.cancel)(), "static tram cancelled");
         let h = if let Some(d) = self.deck {
-            self.world
+            let h = self
+                .world
                 .declared_level_sample(d, x, y)
-                .context("static tram missing declared height")?
-                + 0.12
+                .context("static tram missing declared height")?;
+            let h = if h.is_nan() {
+                self.terrain_fallback_samples
+                    .set(self.terrain_fallback_samples.get() + 1);
+                self.world.deck_terrain(x, y)
+            } else {
+                h
+            };
+            h + 0.12
         } else {
             let side = match side {
                 Side::Label(n) => Some(n),
@@ -23,7 +32,11 @@ impl Source<'_> {
             };
             self.world.tram_ground(x, y, side)
         };
-        ensure!(h.is_finite(), "static tram unready height");
+        ensure!(
+            h.is_finite(),
+            "static tram unready height at {x},{y} deck {:?}",
+            self.deck
+        );
         Ok(h)
     }
 }
@@ -102,7 +115,8 @@ pub(super) fn append(
         bytes: m
             .budget
             .preparation_bytes
-            .saturating_sub(out.retained_bytes()),
+            .saturating_sub(out.retained_bytes())
+            .saturating_sub(m.external_bytes),
         work: WORK.saturating_sub(m.stats.work),
     };
     ensure!(
@@ -115,6 +129,7 @@ pub(super) fn append(
         deck,
         street: kind == Kind::Trambed,
         cancel: m.cancel,
+        terrain_fallback_samples: std::cell::Cell::new(0),
     };
     let p = if deck.is_some() {
         kernel(g::prepare::<anyhow::Error>(
@@ -153,15 +168,18 @@ pub(super) fn append(
         kernel(g::conform(p, sides, t.r#box, 2., limits))?
     };
     let arrays = kernel(g::pack_draped(conformed, false, &mut source, limits))?;
+    m.stats.terrain_fallback_samples += source.terrain_fallback_samples.get();
     m.work(arrays.work)?;
     m.phase(out.retained_bytes() + arrays.peak_bytes)?;
     let mut part = Part {
         vertices: Vec::new(),
+        hold: None,
         indices: arrays.indices,
         bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
         kind,
         level: deck.map_or(0, |d| t.structures[d].level),
         order,
+        top_only: false,
     };
     let n = arrays.positions.len();
     part.vertices.try_reserve_exact(n)?;

@@ -10,6 +10,7 @@ pub use overlay::Upload;
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     cut: [f32; 4],
+    held: [f32; 4],
 }
 impl Input {
     pub fn from_source(cut: Option<[f32; 4]>) -> Result<Self> {
@@ -19,7 +20,37 @@ impl Input {
         );
         Ok(Self {
             cut: cut.unwrap_or([0.; 4]),
+            held: [0.; 4],
         })
+    }
+}
+impl Input {
+    /// Real current perspective and physical drawing-buffer height, including
+    /// capture/Photo. No assumed viewport, DPR or invented world zoom.
+    pub fn with_source_view(
+        mut self,
+        camera: sop_core::Camera,
+        extent: crate::source_scene::SourceExtent,
+    ) -> Result<Self> {
+        ensure!(
+            camera.fov.is_finite() && (0. ..180.).contains(&camera.fov) && camera.fov > 0.,
+            "deck held camera unavailable"
+        );
+        let factor = 2. * (camera.fov.to_radians() * 0.5).tan() / f64::from(extent.height());
+        let factor = factor as f32;
+        ensure!(
+            factor.is_finite() && factor > 0.,
+            "deck held projection unavailable"
+        );
+        self.held = [factor, 1.6, 0., 0.];
+        Ok(self)
+    }
+    pub(crate) fn record_view(&self, stats: &mut crate::diagnostics::DrawStats) {
+        stats.static_tram_held_factor = self.held[0];
+        stats.static_tram_held_min_pixels = self.held[1];
+    }
+    pub(crate) fn view_ready(&self) -> bool {
+        self.held[0] > 0.
     }
 }
 pub fn shader(pavement: bool) -> Result<String> {
@@ -52,7 +83,7 @@ pub fn shader(pavement: bool) -> Result<String> {
             start..end,
             "fn pavement_layout(p:vec2<f32>,s:vec4<f32>)->f32{return s.r;}",
         );
-        s.push_str("@fragment fn fs_tram_mosaic(i:Output)->@location(0) vec4<f32>{let c=pavement_surface(i,tram_normal(i.world));tram_keep(i.world);return c;}");
+        s.push_str("@fragment fn fs_tram_mosaic(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{let c=pavement_surface(i,tram_normal(i.world,front));tram_keep(i.world);return c;}");
     }
     Ok(s)
 }
@@ -78,6 +109,8 @@ pub(crate) struct Mask {
 pub(crate) struct GpuPart {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
+    hold: Option<wgpu::Buffer>,
+    top_only: bool,
     count: u32,
     bounds: [[f32; 3]; 2],
     kind: Kind,
@@ -85,7 +118,7 @@ pub(crate) struct GpuPart {
 }
 impl GpuPart {
     pub(crate) fn bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.size()
+        self.vertices.size() + self.indices.size() + self.hold.as_ref().map_or(0, |h| h.size())
     }
     fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
         sop_world::chunks::Chunk {
@@ -105,7 +138,7 @@ impl Mask {
         self.bytes
     }
 }
-const GPU_BYTES: u64 = 16 + 1 + 16;
+const GPU_BYTES: u64 = 32 + 1 + 16;
 impl Ready {
     pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
         ensure!(
@@ -122,7 +155,7 @@ impl Ready {
         Ok(())
     }
     pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
-        q.write_buffer(&self.cut, 0, bytemuck::cast_slice(&input.cut));
+        q.write_buffer(&self.cut, 0, bytemuck::cast_slice(&[input.cut, input.held]));
     }
     fn draw_part<'a>(
         &'a self,
@@ -135,7 +168,7 @@ impl Ready {
         if !part.visible(camera) {
             return;
         }
-        p.set_pipeline(&self.pipeline[part.kind as usize]);
+        p.set_pipeline(&self.pipeline[part.kind as usize * 2 + usize::from(part.top_only)]);
         p.set_bind_group(
             1,
             if part.kind == Kind::DeckMosaic {
@@ -147,9 +180,15 @@ impl Ready {
         );
         p.set_bind_group(2, &mask.bind, &[]);
         p.set_vertex_buffer(0, part.vertices.slice(..));
+        if let Some(hold) = &part.hold {
+            p.set_vertex_buffer(1, hold.slice(..));
+        }
         p.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
         p.draw_indexed(0..part.count, 0, 0..1);
         stats.static_tram_draws += 1;
+        stats.static_tram_paint_draws += u64::from(part.kind == Kind::Paint);
+        stats.static_tram_double_draws += u64::from(!part.top_only);
+        stats.static_tram_top_only_draws += u64::from(part.top_only);
         stats.static_tram_rail_draws += u64::from(part.kind == Kind::Rail);
         stats.static_tram_indices += u64::from(part.count);
         stats.static_tram_deck_draws += u64::from(part.level != 0);
@@ -271,7 +310,7 @@ fn mask(
 }
 impl crate::Renderer {
     pub fn static_tram_buffer_bytes(&self) -> u64 {
-        self.static_tram.as_ref().map_or(0, |_| 32) + self.static_tram_overlay_bytes() as u64
+        self.static_tram.as_ref().map_or(0, |_| 48) + self.static_tram_overlay_bytes() as u64
     }
     pub fn static_tram_texture_bytes(&self) -> u64 {
         self.static_tram.as_ref().map_or(0, |_| 1)
@@ -321,7 +360,7 @@ impl crate::Renderer {
                 wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: std::num::NonZeroU64::new(16),
+                    min_binding_size: std::num::NonZeroU64::new(32),
                 },
             ),
             (
@@ -344,7 +383,11 @@ impl crate::Renderer {
         .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
             binding,
             ty,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: if binding == 0 {
+                wgpu::ShaderStages::VERTEX_FRAGMENT
+            } else {
+                wgpu::ShaderStages::FRAGMENT
+            },
             count: None,
         });
         let layout = self
@@ -356,7 +399,7 @@ impl crate::Renderer {
         let cut = crate::buffer_upload::create(
             &self.device,
             "tram actual Metro cut",
-            bytemuck::cast_slice(&[0_f32; 4]),
+            bytemuck::cast_slice(&[0_f32; 8]),
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         )?;
         let mut pipelines = Vec::new();
@@ -380,6 +423,7 @@ impl crate::Renderer {
             (Kind::DeckKerb, "fs_tram_kerb"),
             (Kind::SurveyPavement, "fs_tram_survey_pavement"),
             (Kind::SurveyRoad, "fs_tram_survey_road"),
+            (Kind::Paint, "fs_deck_paint"),
         ] {
             let mosaic = kind == Kind::DeckMosaic;
             let module = if mosaic { &b } else { &a };
@@ -401,20 +445,37 @@ impl crate::Renderer {
                     immediate_size: 0,
                 });
             let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
-            pipelines.push(
-                self.device
-                    .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            let held_attrs = wgpu::vertex_attr_array![2=>Float32x3];
+            let layouts = [
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: 16,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attrs,
+                }),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: 12,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &held_attrs,
+                }),
+            ];
+            for top_only in [false, true] {
+                pipelines.push(self.device.create_render_pipeline(
+                    &wgpu::RenderPipelineDescriptor {
                         label: Some("Source static tram surface"),
                         layout: Some(&pl),
                         vertex: wgpu::VertexState {
                             module,
-                            entry_point: Some("vs_static_tram"),
+                            entry_point: Some(if kind == Kind::Paint {
+                                "vs_deck_paint"
+                            } else {
+                                "vs_static_tram"
+                            }),
                             compilation_options: Default::default(),
-                            buffers: &[Some(wgpu::VertexBufferLayout {
-                                array_stride: 16,
-                                step_mode: wgpu::VertexStepMode::Vertex,
-                                attributes: &attrs,
-                            })],
+                            buffers: if kind == Kind::Paint {
+                                &layouts
+                            } else {
+                                &layouts[..1]
+                            },
                         },
                         fragment: Some(wgpu::FragmentState {
                             module,
@@ -427,7 +488,11 @@ impl crate::Renderer {
                             })],
                         }),
                         primitive: wgpu::PrimitiveState {
-                            cull_mode: Some(wgpu::Face::Back),
+                            cull_mode: if top_only {
+                                Some(wgpu::Face::Back)
+                            } else {
+                                None
+                            },
                             ..Default::default()
                         },
                         depth_stencil: Some(wgpu::DepthStencilState {
@@ -447,8 +512,9 @@ impl crate::Renderer {
                         },
                         multiview_mask: None,
                         cache: None,
-                    }),
-            );
+                    },
+                ));
+            }
         }
         let ground = mask(self, &layout, &cut, 0, None)?;
         let validation = validation.pop();
@@ -536,7 +602,7 @@ impl crate::Renderer {
         ensure!(
             page.trams.capacity() * std::mem::size_of::<GpuPart>()
                 + page.tram_masks.capacity() * std::mem::size_of::<Mask>()
-                <= n * 256,
+                <= n * sop_world::static_tram::PAGE_PART_ALLOWANCE,
             "tram actual Page allocation reservation"
         );
         Ok(())
@@ -596,6 +662,30 @@ impl crate::Renderer {
             bytemuck::cast_slice(&part.indices),
             wgpu::BufferUsages::INDEX,
         )?;
+        ensure!(
+            part.hold
+                .as_ref()
+                .is_none_or(|h| h.len() == part.vertices.len()
+                    && h.iter()
+                        .all(|v| v.iter().all(|v| v.is_finite()) && v[2] == 0.13)),
+            "deck paint complete held input"
+        );
+        ensure!(
+            (part.kind == Kind::Paint) == part.hold.is_some(),
+            "deck paint attribute family"
+        );
+        let hold = part
+            .hold
+            .as_ref()
+            .map(|h| {
+                crate::buffer_upload::create(
+                    &self.device,
+                    "Source deck held offsets/width",
+                    bytemuck::cast_slice(h),
+                    wgpu::BufferUsages::VERTEX,
+                )
+            })
+            .transpose()?;
         self.poll_device_loss()?;
         let page = self
             .pages
@@ -605,6 +695,8 @@ impl crate::Renderer {
             page.tram_masks.push(mask);
         }
         page.trams.push(GpuPart {
+            hold,
+            top_only: part.top_only,
             vertices,
             indices,
             count: u32::try_from(part.indices.len())?,
@@ -615,7 +707,10 @@ impl crate::Renderer {
         Ok(())
     }
 }
-const _: () = assert!(std::mem::size_of::<GpuPart>() + std::mem::size_of::<Mask>() <= 256);
+const _: () = assert!(
+    std::mem::size_of::<GpuPart>() + std::mem::size_of::<Mask>()
+        <= sop_world::static_tram::PAGE_PART_ALLOWANCE
+);
 #[cfg(test)]
 mod tests {
     use wgpu::naga;

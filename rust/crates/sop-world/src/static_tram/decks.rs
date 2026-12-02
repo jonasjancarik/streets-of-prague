@@ -1,57 +1,12 @@
 use super::*;
 use crate::{bounded::World, roads};
 type Point = [f64; 2];
-struct Edge<'a> {
-    source: &'a roads::Street,
-    pts: Vec<Point>,
+pub(super) struct Edge<'a> {
+    pub(super) source: &'a roads::Street,
+    pub(super) pts: Vec<Point>,
 }
 fn same(a: &roads::Street, b: &roads::Street) -> bool {
     std::ptr::eq(a, b) || (a.u == b.u && a.v == b.v) || (a.u == b.v && a.v == b.u)
-}
-fn near_tram(p: Point, trams: &[&[Point]]) -> bool {
-    trams.iter().any(|line| {
-        line.windows(2)
-            .any(|s| sop_core::network::seg_dist(p[0], p[1], s[0], s[1]) < 3.)
-    })
-}
-fn paints(e: &Edge<'_>, trams: &[&[Point]]) -> bool {
-    let s = e.source;
-    let n = s.lanes.unwrap_or(0.);
-    let major = matches!(
-        s.hw.as_str(),
-        "motorway"
-            | "trunk"
-            | "primary"
-            | "secondary"
-            | "tertiary"
-            | "motorway_link"
-            | "trunk_link"
-            | "primary_link"
-            | "secondary_link"
-            | "tertiary_link"
-    );
-    if matches!(
-        s.surface.as_deref(),
-        Some("sett" | "cobblestone" | "unhewn_cobblestone" | "paving_stones")
-    ) || (!major && n < 2.)
-        || (!s.oneway && s.u > s.v)
-    {
-        return false;
-    }
-    let edge = matches!(
-        s.hw.as_str(),
-        "motorway" | "trunk" | "primary" | "motorway_link" | "trunk_link"
-    );
-    if s.oneway {
-        return edge
-            || n > 1.
-            || s.hw.ends_with("_link")
-            || (major && (s.maxspeed.unwrap_or(0.) >= 70. || s.name.is_none()));
-    }
-    edge || n >= 4.
-        || ![e.pts[0], e.pts[e.pts.len() / 2], *e.pts.last().unwrap()]
-            .into_iter()
-            .any(|p| near_tram(p, trams))
 }
 fn sides(e: &Edge<'_>, trams: &[&[Point]], m: &mut Meter<'_>) -> Result<Vec<[f64; 2]>> {
     let width = e.source.width.context("static tram source street width")?;
@@ -104,7 +59,7 @@ fn sides(e: &Edge<'_>, trams: &[&[Point]], m: &mut Meter<'_>) -> Result<Vec<[f64
         })
         .collect())
 }
-fn off_others(
+pub(super) fn off_others(
     line: Vec<Point>,
     own: &Edge<'_>,
     edges: &[Edge<'_>],
@@ -282,8 +237,29 @@ pub(super) fn prepare(
             }
         }
     }
-    if tracks.iter().all(Vec::is_empty) {
+    if !t
+        .structures
+        .iter()
+        .any(|s| s.kind == crate::levels::Kind::Bridge)
+    {
         return Ok(());
+    }
+    let railway = t
+        .station
+        .as_ref()
+        .and_then(|s| s.bridge_tracks.as_ref())
+        .or(t.bridge_tracks.as_ref());
+    if let Some(rs) = railway {
+        ensure!(
+            rs.len() <= 4096
+                && rs.iter().map(|r| r.pts.len()).sum::<usize>() <= 32768
+                && rs
+                    .iter()
+                    .flat_map(|r| r.pts.iter().flatten())
+                    .all(|v| v.is_finite()),
+            "general deck railway classification bound"
+        );
+        m.work(rs.iter().map(|r| r.pts.len() as u64).sum())?;
     }
     let (level_lines, work) = world.tram_level_lines((WORK - m.stats.work) as usize)?;
     m.work(work as u64)?;
@@ -301,7 +277,21 @@ pub(super) fn prepare(
             .map(|l| l.pts.capacity() * 16)
             .sum::<usize>();
     ensure!(scratch <= 1024 * 1024, "static tram deck input scratch");
-    for (i, trams) in tracks.iter().enumerate().filter(|(_, r)| !r.is_empty()) {
+    let original_external = m.external_bytes;
+    m.external_bytes = m
+        .external_bytes
+        .checked_add(scratch)
+        .context("deck source overlap")?;
+    m.phase(out.retained_bytes())?;
+    for (i, trams) in tracks
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| t.structures[*i].kind == crate::levels::Kind::Bridge)
+    {
+        ensure!(
+            railway.is_none_or(|rs| !rs.iter().any(|r| r.level == t.structures[i].level)),
+            "general deck railway/station finish remains unavailable"
+        );
         m.stats.decks += 1;
         let trams = trams.iter().map(Vec::as_slice).collect::<Vec<_>>();
         let mut edges = Vec::new();
@@ -314,19 +304,24 @@ pub(super) fn prepare(
             }
         }
         ensure!(edges.len() <= 1024, "static tram deck street bound");
-        // Held lane-paint is a separate missing native family. Refuse only a
-        // deck which actually requires it; the two genuine Ujezd spans do not.
-        ensure!(
-            !edges.iter().any(|e| paints(e, &trams)),
-            "static tram deck held lane paint unavailable"
-        );
+        let level_external = m.external_bytes;
+        m.external_bytes = m
+            .external_bytes
+            .checked_add(
+                trams.capacity() * size_of::<&[Point]>()
+                    + edges.capacity() * size_of::<Edge<'_>>()
+                    + edges.iter().map(|e| e.pts.capacity() * 16).sum::<usize>(),
+            )
+            .context("deck actual edge overlap")?;
         let structure = &t.structures[i];
         let mut order = -599;
         if edges.is_empty() {
+            m.stats.plain_decks += 1;
             let g = geometry::polygons(&structure.polys, m)?;
             finish::append(out, world, g, Kind::DeckAsphalt, Some(i), order, m)?;
             order += 1;
         } else {
+            m.stats.road_decks += 1;
             let g = geometry::polygons(&structure.polys, m)?;
             finish::append(out, world, g, Kind::DeckMosaic, Some(i), order, m)?;
             order += 1;
@@ -334,6 +329,9 @@ pub(super) fn prepare(
                 .iter()
                 .map(|e| sides(e, &trams, m))
                 .collect::<Result<Vec<_>>>()?;
+            let width_bytes = widths.capacity() * size_of::<Vec<[f64; 2]>>()
+                + widths.iter().map(|s| s.capacity() * 16).sum::<usize>();
+            m.external_bytes += width_bytes;
             for (e, s) in edges.iter().zip(&widths) {
                 let g = geometry::ribbon(&e.pts, s, m)?;
                 finish::append(out, world, g, Kind::DeckAsphalt, Some(i), order, m)?;
@@ -349,10 +347,15 @@ pub(super) fn prepare(
                     kerbs.extend(off_others(line, e, &edges, m)?);
                 }
             }
+            let kerb_bytes = kerbs.capacity() * size_of::<Vec<Point>>()
+                + kerbs.iter().map(|k| k.capacity() * 16).sum::<usize>();
+            m.external_bytes += kerb_bytes;
             let refs = kerbs.iter().map(Vec::as_slice).collect::<Vec<_>>();
+            m.external_bytes += refs.capacity() * size_of::<&[Point]>();
             let g = geometry::ribbons(&refs, &[[-0.125, 0.125]], false, m)?;
             finish::append(out, world, g, Kind::DeckKerb, Some(i), order, m)?;
             order += 1;
+            m.external_bytes -= width_bytes + kerb_bytes + refs.capacity() * size_of::<&[Point]>();
         }
         if let Some(s) = &structure.deck_surface {
             for (polys, kind) in [
@@ -366,6 +369,19 @@ pub(super) fn prepare(
         }
         let g = geometry::ribbons(&trams, &[[-0.648, -0.792], [0.648, 0.792]], true, m)?;
         finish::append(out, world, g, Kind::Rail, Some(i), order, m)?;
+        order += 1;
+        let outputs = out.retained_bytes();
+        m.external_bytes += outputs;
+        let marks = super::paint::lines(&edges, &trams, m)?;
+        m.external_bytes -= outputs;
+        m.stats.paint_dashed += marks.dashed.len();
+        m.stats.paint_solid += marks.solid.len();
+        m.external_bytes += marks.bytes();
+        super::paint::append(out, world, &marks.dashed, true, i, order, m)?;
+        order += 1;
+        super::paint::append(out, world, &marks.solid, false, i, order, m)?;
+        m.external_bytes = level_external;
     }
+    m.external_bytes = original_external;
     Ok(())
 }

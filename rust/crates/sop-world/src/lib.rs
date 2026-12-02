@@ -250,6 +250,10 @@ pub struct TileMetadata {
     pub rails: Option<Vec<static_tram::Rail>>,
     #[serde(default, rename="deckRails")]
     pub deck_rails: Option<Vec<static_tram::DeckRail>>,
+    #[serde(default,rename="bridgeTracks")]
+    pub bridge_tracks:Option<Vec<static_tram::DeckRail>>,
+    #[serde(default)]
+    pub station:Option<static_tram::StationDeckTracks>,
     pub i: u32,
     pub j: u32,
     pub r#box: [f64; 4],

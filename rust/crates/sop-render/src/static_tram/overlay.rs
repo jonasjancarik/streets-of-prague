@@ -102,6 +102,8 @@ impl crate::Renderer {
             ticket,
             geometry: weak.clone(),
             part: GpuPart {
+                hold: None,
+                top_only: false,
                 vertices,
                 indices,
                 count: u32::try_from(geometry.indices().len())?,
@@ -148,7 +150,9 @@ impl crate::Renderer {
     }
     pub fn static_tram_cpu_bytes(&self) -> usize {
         self.static_tram.as_ref().map_or(0, |p| {
-            std::mem::size_of::<Ready>() + p.overlays.capacity() * std::mem::size_of::<Overlay>()
+            std::mem::size_of::<Ready>()
+                + p.overlays.capacity() * std::mem::size_of::<Overlay>()
+                + p.pipeline.capacity() * std::mem::size_of::<wgpu::RenderPipeline>()
         })
     }
 }

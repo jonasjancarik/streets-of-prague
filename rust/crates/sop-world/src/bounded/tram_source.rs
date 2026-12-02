@@ -1,6 +1,11 @@
 //! Borrowed existing support inputs for cold Source tram presentation.
 use super::World;
 impl World {
+    /// Source builtGround's T is its genuine groundAt input, before kerb depth
+    /// or presentation lift. Its bridge H wrapper uses T only for NaN samples.
+    pub(crate) fn deck_terrain(&self, x: f64, y: f64) -> f64 {
+        self.capture_base_on(x, y, None)
+    }
     pub(crate) fn tram_level_lines(
         &self,
         limit: usize,

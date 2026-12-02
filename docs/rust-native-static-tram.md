@@ -163,3 +163,13 @@ checks pass once for this candidate; unchanged lane geometry/resource/Naga cases
 are reused. Below-deck DoubleSide/topOnly fidelity, general non-tram finishes,
 paint, moving-tram behavior, railway/station finishes and full Stage4/8 remain
 open. The subsequent general-deck slice owns that known sidedness correction.
+
+## General road/pedestrian extension
+
+The later complete general-deck and held-paint extension is described in
+[rust-native-general-decks.md](rust-native-general-decks.md). The tram-only CPU
+and visual checkpoints above remain historical evidence. The extension adds
+actual declared non-tram decks and Source worn/held paint, replaces the prior
+back-face-only deck pipelines with faithful DoubleSide/topOnly choices, and
+extends the shared frame from 16 to 32 bytes. Railway/station finishes and water
+remain unavailable. Captured Centrum's nonfinite source IR remains explicit.
