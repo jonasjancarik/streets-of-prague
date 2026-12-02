@@ -554,6 +554,15 @@ pub fn prepare(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
     limits.validate()?;
+    // Close facade foot shadows share the same genuine intersecting render
+    // planes as tram decals. Split at their real equal-height line; retain
+    // legacy offline-facade refusal when no actual close bank participates.
+    let resolve_crossings = source.tram.is_some()
+        || source
+            .close
+            .as_ref()
+            .and_then(|b| b.upgrade())
+            .is_some_and(|b| !b.is_empty());
     let mut meter = Meter {
         limits,
         work: source.work,
@@ -668,7 +677,7 @@ pub fn prepare(
             &index,
             t.map(|p| p.map(f64::from)),
             0,
-            source.tram.is_some(),
+            resolve_crossings,
             t.iter()
                 .flat_map(|p| [p[0], p[2]])
                 .map(ulp)

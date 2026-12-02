@@ -2,7 +2,7 @@
 
 The first connected ordinary-route slice is Home2_1 → 2_2 → 1_1 and the genuine
 OBUV frontage, raw parents2188/2189. Native code now produces eligible older-house
-Source style0/1 cells: openings, reveals, sashes, doors, handles, rainpipes,
+Source style0/1 and house-style4 cells: openings, reveals, sashes, doors, handles, rainpipes,
 window boxes, projecting signs, awnings, mapped trade fixtures and raised steps.
 It uses the original retained grouping/style/seed, real IPR triangles, terrain,
 sky context, address cells and named road junctions. No prepared facade cache is
@@ -105,7 +105,7 @@ Its166,579 frozen bytes and bounded street status/key storage are charged once
 to the existing cache metadata invoice; actual per-job caption decode overlaps
 are included inside the existing24MiB label phase of the64MiB job.
 
-Five actual route tiles contain779 primary-supported clusters. Before artifact
+At the street-label checkpoint, five actual route tiles contained779 primary-supported clusters. Before artifact
 generation111 Home and87 Praha clusters lacked required whole house-number
 artwork. Real generated requests now provide128 Home and102 Praha house strings,
 plus seven unique Praha title/caption artworks for eight actual offers. All779
@@ -136,3 +136,55 @@ For the genuine positive street-family route use the same observer with
 `--praha --plates --binary=PATH`. It walks the ordinary Praha52_61→51_61 route,
 then an actual Source walk edge beside a currently published real street plate,
 and records the actual Czech title/caption and Eye/Third/Overhead captures.
+
+## Source house-style primary family
+
+Actual classification of the prior208 primary refusals found132 house-style4
+fronts (79 Home/53 Praha), the largest missing family. The remaining76 are
+functionalist looks:11 functionalist,9 modern,16 sorela,11 postwar and29 interwar
+flats. Their different geometry remains an explicit separate completion slice.
+
+House cells now use their real Source2.8m bay pitch,3m ground and fitted2.9m
+upper floors. Source timber/glazed door and window modules36–47 retain their
+original wall/seed/group/terrain/sky authority. Thinner52mm surrounds,22mm frame
+projection,75mm sill projection and the105mm modern cornice follow Source;
+older-house surrounds/cornices retain their original values. Actual rainpipes,
+utility fittings, satellite choices, mapped frontage and supported required
+sidecars use the existing complete-wall producer. No new kit, texture, pipeline,
+frame, timer, Main hook or physics owner is introduced.
+
+Real production admits64 Home and48 Praha house clusters. Fifteen Home and five
+Praha groups still have no complete modeled opening and stay coarse; no window
+is invented in a clipped/blank group. The112 admitted clusters need no additional
+address/street/memorial artwork in these actual inputs. Accounted complete-job
+peaks are at most13,928,027B Home/18,070,042B Praha; retained outputs at most
+946,820B/1,232,576B and work317,444/506,156. Existing caps stay unchanged. Current
+owner summaries include style/look; their additional384B reservation is
+charged inside the existing cache metadata allowance (now363,891B).
+
+The existing observer's `--houses --binary=PATH` extends the ordinary Home route
+to genuine wall3296 and Source foot edge8525186764>8525186765. Its facing stance
+[-114.17208535911064,-245.1497989902835] is1.57m from the wall and has actual
+level0 cell0 with ground13.6419078586. Movement uses real route queries and
+ordinary controls; Eye/Third/Overhead captures require Root visual review. This
+does not qualify all-city coverage or the remaining functionalist/panel families.
+
+## Shared-run publication repair
+
+The failed R17 receipts remain unchanged. The actual Home 21-wanted-wall bank
+prepared 18 complete clusters but its contact shade refused crossing real planes.
+Close banks now use the existing bounded genuine-plane intersection resolver,
+with the same Source XY, interpolated heights, alpha, work and output limits.
+Tram behavior and legacy offline facades without a close bank stay unchanged.
+The same actual aggregate replay now produces48,453 vertices/2,621,640B and
+work5,057,391 for48,830,256B of retained complete walls. The authored chalkboard
+and two absent modeled-wall refusals remain explicit.
+
+Close jobs receive charged64MiB credit from the common Source worker provider.
+Both the actual child and its Finished payload retain that same Arc guard;
+detached work cannot escape accounting and retained publication is charged before
+its guard drops. Common priority and lazy idle-credit ownership live in Streaming.
+The observer records the latest status throughout its existing90s publication
+wait. Ordinary car bypass commands use three fixed steps only while farther than
+0.5m from the target; the original30s,1200-step,ground/collision and route limits
+remain. Root qualifies this coherent house/publication/pool batch in Native.

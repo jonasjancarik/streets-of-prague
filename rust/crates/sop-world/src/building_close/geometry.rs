@@ -345,7 +345,10 @@ pub(crate) fn prepare_limited(
     );
     let f = w.input[0].facade.map(f64::from);
     let style = f[3].floor() as usize;
-    ensure!(style <= 1, "close current supported complete older houses");
+    ensure!(
+        style <= 1 || style == 4,
+        "close current supported complete older houses and houses; other profiles remain coarse"
+    );
     let width = f[2] % 1024.;
     let bays = (width / tables().f_bay[style] + 0.5).floor() as usize;
     ensure!(bays > 0 && bays <= 35, "Source bays");

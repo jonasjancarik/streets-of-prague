@@ -206,8 +206,8 @@ pub fn shape(
     awning: bool,
 ) -> Result<Shape> {
     ensure!(
-        style <= 1 && !matches!(layer, 28 | 122 | 123 | 125 | 113),
-        "close current complete older-house profile; other styles stay coarse"
+        (style <= 1 || style == 4) && !matches!(layer, 28 | 122 | 123 | 125 | 113),
+        "close current complete older-house and house profiles; other styles stay coarse"
     );
     let data = tables();
     let regions = data.openings.get(layer).context("Source opening layer")?;
@@ -227,7 +227,7 @@ pub fn shape(
         let t = (1. - y0 / 512.) * storey;
         let doorway = !upper && t - b > storey * 0.49 && b < storey * 0.22;
         let inset = if doorway {
-            if arch > 0. { 0.39 } else { 0.255 }
+            if arch > 0. && style <= 1 { 0.39 } else { 0.255 }
         } else if upper {
             0.145
         } else if t - b < 1.15 {
@@ -235,7 +235,7 @@ pub fn shape(
         } else {
             0.175
         };
-        let pad = 0.086f64
+        let pad = (if style <= 1 { 0.086f64 } else { 0.052 })
             .min(l * 0.75)
             .min((bay - r) * 0.75)
             .min(b * 0.72)
@@ -266,14 +266,16 @@ pub fn shape(
         interruptions.push([l - pad, r + pad, b - pad, t + pad]);
         if !doorway && !oval && b - pad > 0.12 {
             let sill = rect(l - pad, b - pad, r + pad, b - 0.006);
-            s.ring(&sill, &sill, 0.002, 0.115, 0.94, 3);
-            s.fill(&sill, &[], 0.115, 1., 3)?;
+            let depth = if style <= 1 { 0.115 } else { 0.075 };
+            s.ring(&sill, &sill, 0.002, depth, 0.94, 3);
+            s.fill(&sill, &[], depth, 1., 3)?;
             shaded.push([l - pad, r + pad, b - pad, 0.5, 0.5, 0.09]);
         }
-        s.ring(&outer, &bead, 0., 0.047 * 0.88, 0.94, 0);
-        s.ring(&bead, &lip, 0.047 * 0.88, 0.047, 1., 0);
+        let projection = if style <= 1 { 0.047 } else { 0.022 };
+        s.ring(&outer, &bead, 0., projection * 0.88, 0.94, 0);
+        s.ring(&bead, &lip, projection * 0.88, projection, 1., 0);
         let inner = outline(l + 0.014, b + 0.010, r - 0.014, t - 0.014, rise, oval);
-        s.ring(&lip, &inner, 0.047, -inset, 0.75, 2);
+        s.ring(&lip, &inner, projection, -inset, 0.75, 2);
         let glass = if !upper && data.shopfronts.contains(&layer) {
             9
         } else {
@@ -424,7 +426,7 @@ pub fn shape(
                 }
             }
         }
-        if rise > 0.12 && !oval {
+        if rise > 0.12 && !oval && style <= 1 {
             let cx = (l + r) * 0.5;
             let cy = t - rise;
             let rx = (r - l) * 0.5;
@@ -543,7 +545,7 @@ pub fn shape(
             s.ring(&f, &f, -inset + 0.009, -inset + 0.039, 1., 6);
         }
         if doorway && house_door(layer) {
-            let reach = if rise > 0.12 { 0.19 } else { pad };
+            let reach = if rise > 0.12 && style <= 1 { 0.19 } else { pad };
             let x0 = r + reach + 0.05;
             let x1 = x0 + 0.13;
             let top = 1.17 + 0.34;
@@ -614,7 +616,7 @@ pub fn shape(
             None,
         );
         let e = storey - 0.025;
-        s.course(
+        let profile: &[[f64; 2]] = if style < 2 {
             &[
                 [e - 0.25, 0.003],
                 [e - 0.23, 0.045],
@@ -624,14 +626,21 @@ pub fn shape(
                 [e - 0.052, 0.16],
                 [e - 0.019, 0.16],
                 [e, 0.003],
-            ],
-            &interruptions,
-            bay,
-            3,
-            None,
-        );
+            ]
+        } else {
+            &[
+                [e - 0.105, 0.003],
+                [e - 0.096, 0.054],
+                [e - 0.018, 0.054],
+                [e, 0.003],
+            ]
+        };
+        s.course(profile, &interruptions, bay, 3, None);
         s.course(
-            &[[e - 0.25 - 0.6, 0.006], [e - 0.25, 0.006]],
+            &[
+                [e - if style < 2 { 0.25 } else { 0.105 } - 0.6, 0.006],
+                [e - if style < 2 { 0.25 } else { 0.105 }, 0.006],
+            ],
             &interruptions,
             bay,
             0,

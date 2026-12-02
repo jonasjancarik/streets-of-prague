@@ -17,7 +17,8 @@ use std::sync::{
 const WALLS: usize = 24;
 const FLIGHTS: usize = 16;
 const JOB_BYTES: usize = 64 * 1024 * 1024;
-const METADATA_BYTES: usize = 128 * 1024
+const METADATA_BYTES: usize = 2 * WALLS * std::mem::size_of::<usize>()
+    + 128 * 1024
     + building_close::captions::BOROUGH_BYTES
     + WALLS
         * 4
@@ -76,6 +77,8 @@ struct Row {
 }
 #[derive(serde::Serialize)]
 struct Summary {
+    style: usize,
+    look: usize,
     streets: Vec<StreetSummary>,
     target: [f32; 3],
     triangles: [usize; 17],
@@ -117,6 +120,12 @@ impl Summary {
             bounds = wall.bounds;
         }
         Self {
+            style: wall.input[0].facade[3].floor() as usize,
+            look: (((f64::from(wall.input[0].facade[3])
+                - f64::from(wall.input[0].facade[3]).floor())
+                * 32768.)
+                .floor() as usize)
+                % 16,
             streets: c
                 .labels
                 .streets
@@ -175,7 +184,7 @@ pub struct Finished {
     scope: Weak<()>,
     key: Key,
     result: Result<Complete, String>,
-    _permit: TemporaryCpu,
+    _permit: Arc<TemporaryCpu>,
 }
 #[derive(Default)]
 pub struct State {
@@ -330,6 +339,7 @@ impl State {
         runtime: &tokio::runtime::Runtime,
         proxy: &winit::event_loop::EventLoopProxy<Event>,
         other_jobs: usize,
+        mut reserve_job: impl FnMut(&Cache<PreparedTile>, usize) -> Option<Arc<TemporaryCpu>>,
     ) -> Result<()> {
         self.backpressure = None;
         self.dirty
@@ -821,10 +831,14 @@ impl State {
             .iter_mut()
             .find(|r| r.wanted && !r.attempted && r.current(cache))
         {
-            let Some(permit) = cache.reserve_temporary_cpu(JOB_BYTES) else {
-                self.backpressure = Some("shared close64MiB job budget");
+            let Some(permit) = reserve_job(cache, JOB_BYTES) else {
+                self.backpressure = Some("shared source worker / close64MiB budget");
                 return Ok(());
             };
+            ensure!(
+                cache.owns_temporary_cpu(&permit) && permit.bytes() >= JOB_BYTES,
+                "close actual shared worker credit"
+            );
             let p = cache
                 .resident(row.key.ticket.tile)
                 .unwrap()
@@ -849,6 +863,10 @@ impl State {
             let scope = Arc::downgrade(&self.scope);
             runtime.spawn(async move {
                 let worker_key = key.clone();
+                // The actual child keeps the same charged credit if its awaiting
+                // task is cancelled/detached. A detached result drops before its
+                // guard; normal publication keeps the outer guard in Finished.
+                let worker_guard = permit.clone();
                 let result = match tokio::spawn(async move {
                     let result = building_close::prepare_complete_bounded(
                         source,
@@ -869,11 +887,11 @@ impl State {
                     .map_err(bounded);
                     drop(world);
                     drop(assets);
-                    result
+                    (result, worker_guard)
                 })
                 .await
                 {
-                    Ok(result) => result,
+                    Ok((result, _worker_guard)) => result,
                     Err(error) => Err(bounded(format!("close worker join: {error}"))),
                 };
                 let _ = proxy.send_event(Event::CloseFacade(Box::new(Finished {
