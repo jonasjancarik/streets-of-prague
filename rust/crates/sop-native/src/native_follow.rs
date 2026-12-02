@@ -11,6 +11,14 @@ use sop_core::{
 const MAX_PROBES: usize = 256;
 const MAX_RADIUS: f64 = 20.;
 
+/// A horizontal actor footprint is not an overhead eye collision. The host
+/// supplies a complete prepared terrain/deck/roof top; absent proof stays solid.
+/// This does not change the ordinary Foot/TPV collision sampler or move a camera.
+pub fn overhead_eye_blocked(camera: Camera, complete_top: Option<f64>) -> bool {
+    !camera.eye.into_iter().all(f64::is_finite)
+        || complete_top.is_none_or(|top| !top.is_finite() || camera.eye[1] <= top + 0.05)
+}
+
 #[derive(Clone, Copy)]
 struct State {
     follow: FollowCamera,

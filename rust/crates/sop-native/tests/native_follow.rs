@@ -7,6 +7,18 @@ use sop_core::{
     play::{Game, Ground, View},
 };
 
+#[test]
+fn overhead_eye_uses_real_prepared_vertical_clearance_and_refuses_unknown() {
+    let mut c = Camera::default();
+    c.eye = [-4800.569217461394, 203.7583269770223, -2509.1519817668864];
+    assert!(!native_follow::overhead_eye_blocked(c, Some(119.)));
+    assert!(native_follow::overhead_eye_blocked(c, Some(210.)));
+    assert!(native_follow::overhead_eye_blocked(c, None));
+    assert!(native_follow::overhead_eye_blocked(c, Some(f64::NAN)));
+    c.eye[1] = f64::NAN;
+    assert!(native_follow::overhead_eye_blocked(c, Some(119.)));
+}
+
 struct Scene {
     wall: f64,
     edge: f64,
