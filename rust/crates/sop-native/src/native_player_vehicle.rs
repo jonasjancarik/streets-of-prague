@@ -60,6 +60,8 @@ pub enum ControlPhase {
 #[derive(Debug, Default)]
 pub struct NativePlayerVehicle {
     original_absent: bool,
+    // Authentic fresh Source exclusion, distinct from a later taken() body.
+    original_omitted: bool,
     retirement_scope: std::sync::Arc<()>,
     city: Option<CityVehicleOwner>,
     phase: Option<ControlPhase>,
@@ -83,12 +85,15 @@ impl NativePlayerVehicle {
         let mut blocked=false;
         for p in car.world_samples(){if !world.ready(p[0],p[1]){return Err(Error::Unready);}blocked|=world.base_cell(p[0],p[1])!=0;}
         let absent=blocked||owned_at.is_some_and(|p|(car.x-p[0]).hypot(car.y-p[1])<5.);
-        let mut player=Self{original_absent:absent,..Self::default()};
+        let mut player=Self{original_absent:absent,original_omitted:absent,..Self::default()};
         game.car=car;game.car_support=Support::default();
         player.prepare_original(game,world)?;Ok(player)
     }
     pub fn original_present(&self) -> bool {
         !self.original_absent
+    }
+    pub(crate) fn original_omitted(&self) -> bool {
+        self.original_absent && self.original_omitted
     }
     pub fn current_present(&self) -> bool {
         self.city.is_some() || self.original_present()

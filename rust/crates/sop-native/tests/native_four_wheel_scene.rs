@@ -549,6 +549,41 @@ fn actual_praha_startup_stock_requires_real_metadata_and_ready_source_footprint(
 }
 
 #[test]
+fn startup_omission_restores_actual_van_without_retired_pose_or_original_queries() {
+    struct Absent;
+    impl Ground for Absent {
+        fn ready(&self, _: f64, _: f64) -> bool { false }
+        fn height(&self, _: f64, _: f64) -> f64 { panic!("omitted Original ground queried") }
+        fn solid(&self, _: f64, _: f64) -> bool { panic!("omitted Original collision queried") }
+    }
+    let a = assets();
+    let (root, raw, _) = source_for(FourWheelClass::Van, None);
+    let graph = DriveGraph::default();
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let before = ids.available();
+    let mut game = Game::default();
+    let owner = native_player_vehicle::NativePlayerVehicle::from_source_startup(
+        &mut game, Car::new(-1., -160., 0.7), [-1., -160.], a.mvp.world.as_ref(),
+    ).unwrap();
+    assert!(owner.original_omitted() && owner.retired_original_pose().is_none());
+    let resumed = resume(&root);
+    let foot = resumed.target;
+    let candidate = native_four_wheel_scene::prepare_with_original(
+        resumed, game, progress(), foot,
+        Inputs { mvp: &a.mvp, near: &a.near, ground: &a.mvp.world, original_ground: &Absent, ready: Ready::cpu_only(&a.near) },
+        &graph, &ids, owner,
+    ).unwrap();
+    assert!(candidate.player.original_omitted());
+    assert!(candidate.original_transform.is_none());
+    assert!(candidate.player.body(&candidate.prepared.game, native_motion::Key::Foreground).is_none());
+    assert!(!candidate.bodies.frame.actors[1].visible);
+    assert_eq!(candidate.bodies.city_four_wheel.unwrap().id, candidate.city_id);
+    assert_eq!(ids.available(), before - 1);
+    assert_eq!(persistence::encode(&candidate.prepared.data).unwrap(), persistence::encode(&raw).unwrap());
+    drop(candidate);
+    assert_eq!(ids.available(), before);
+}
+#[test]
 fn startup_omission_is_exact_known_source_rule_not_missing_support(){
     struct Known{ready:bool,cell:u8}
     impl Ground for Known{

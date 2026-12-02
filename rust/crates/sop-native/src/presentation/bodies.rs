@@ -82,6 +82,7 @@ pub struct BodyContext<'a> {
     appearance: Option<ControlledAppearance>,
     held: Option<Transform>,
     original_present: bool,
+    original_omitted: bool,
 }
 impl<'a> BodyContext<'a> {
     pub fn from_owner(
@@ -92,6 +93,7 @@ impl<'a> BodyContext<'a> {
     ) -> Result<Self> {
         let (hatch, support) = owner.original_storage(game);
         let original_present = owner.original_present();
+        let original_omitted = owner.original_omitted();
         let held = held_parked
             .map(|(key, pose)| {
                 ensure!(
@@ -108,7 +110,10 @@ impl<'a> BodyContext<'a> {
                 Ok(pose)
             })
             .transpose()?;
-        let held = if original_present {
+        let held = if original_omitted {
+            ensure!(held.is_none(), "omitted original cannot have a held body pose");
+            None
+        } else if original_present {
             held
         } else {
             Some(
@@ -148,11 +153,15 @@ impl<'a> BodyContext<'a> {
             appearance,
             held,
             original_present,
+            original_omitted,
         })
     }
     pub fn extract(&self, world: &impl Ground, night: bool) -> Result<BodyFrame> {
         let Some(id) = self.owner.city_id() else {
-            let frame = if !self.original_present {
+            let frame = if self.original_omitted {
+                presentation::try_extract_without_hatch(self.game, None, world)
+                    .map_err(|e| anyhow::anyhow!("Source omitted original foreground: {e:?}"))?
+            } else if !self.original_present {
                 presentation::try_extract_with_retired_hatch(
                     self.game,
                     self.hatch,
@@ -185,16 +194,18 @@ impl<'a> BodyContext<'a> {
                 city_four_wheel: None,
             });
         };
-        let pose = if !self.original_present {
-            self.held.context("actual retired pose absent")?
+        let pose = if self.original_omitted {
+            None
+        } else if !self.original_present {
+            Some(self.held.context("actual retired pose absent")?)
         } else {
-            match presentation::car_transform(self.hatch, self.support, world) {
+            Some(match presentation::car_transform(self.hatch, self.support, world) {
                 Ok(p) => p,
                 Err(presentation::ExtractError::Unready) => self
                     .held
                     .context("unresident parked hatch needs its genuine retained transform")?,
                 Err(e) => anyhow::bail!("invalid parked hatch pose: {e:?}"),
-            }
+            })
         };
         let active = presentation::car_transform(&self.game.car, &self.game.car_support, world)
             .map_err(|e| anyhow::anyhow!("actual controlled body pose: {e:?}"))?;
@@ -203,14 +214,16 @@ impl<'a> BodyContext<'a> {
         } else {
             presentation::try_extract_with_retired_hatch
         };
-        let mut frame = extract(
+        let mut frame = if self.original_omitted {
+            presentation::try_extract_without_hatch(self.game, Some(active), world)
+        } else { extract(
             self.game,
             self.hatch,
             self.support,
-            pose,
+            pose.context("actual original pose absent")?,
             Some(active),
             world,
-        )
+        ) }
         .map_err(|e| anyhow::anyhow!("explicit foreground pose: {e:?}"))?;
         let c = &self.game.car;
         if supported_four_wheel(c) {

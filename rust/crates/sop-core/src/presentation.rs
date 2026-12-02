@@ -239,11 +239,35 @@ pub fn try_extract_with_retired_hatch(
     frame.actors[1].visible=false;
     Ok(frame)
 }
+/// Genuine Source startup exclusion has no Original pose or support to query.
+/// The fixed hidden model slot aliases the actual player root; it is not an
+/// Original-body transform and must never be published as a world body.
+pub fn try_extract_without_hatch(
+    game: &Game,
+    active: Option<Transform>,
+    world: &impl Ground,
+) -> Result<ForegroundFrame, ExtractError> {
+    if game.driving && active.is_none() {
+        return Err(ExtractError::Unsupported);
+    }
+    if active.is_some_and(|p| !p.origin.into_iter().chain(p.axes.into_iter().flatten()).all(f64::is_finite)) {
+        return Err(ExtractError::NonFinite);
+    }
+    extract_with_optional_car_pose(game, None, if game.driving { active } else { None }, world)
+}
 fn extract_with_car_pose(
     game: &Game,
     c: &crate::driving::Car,
     support: &crate::support::Support,
     car_transform: Transform,
+    mounted: Option<Transform>,
+    world: &impl Ground,
+) -> Result<ForegroundFrame, ExtractError> {
+    extract_with_optional_car_pose(game, Some((c, support, car_transform)), mounted, world)
+}
+fn extract_with_optional_car_pose(
+    game: &Game,
+    car: Option<(&crate::driving::Car, &crate::support::Support, Transform)>,
     mounted: Option<Transform>,
     world: &impl Ground,
 ) -> Result<ForegroundFrame, ExtractError> {
@@ -303,7 +327,7 @@ fn extract_with_car_pose(
                     door_angles: [0.; 4],
                 },
             },
-            ActorFrame {
+            if let Some((c, support, car_transform)) = car { ActorFrame {
                 id: PLAYER_CAR,
                 model: ModelId::Hatchback,
                 transform: car_transform,
@@ -319,7 +343,18 @@ fn extract_with_car_pose(
                     steering: c.steer,
                     door_angles: c.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
                 },
-            },
+            } } else { ActorFrame {
+                id: PLAYER_CAR,
+                model: ModelId::Hatchback,
+                transform: Transform::from_render_matrix(matrix),
+                horizontal_velocity: [w.vx, w.vy],
+                support_level: None,
+                visible: false,
+                animation: AnimationInput {
+                    action: None, elapsed: game.elapsed, gait_phase: 0.,
+                    walk_blend: 0., speed: 0., steering: 0., door_angles: [0.; 4],
+                },
+            } },
         ],
         view: game.view,
         paused: game.paused,

@@ -170,6 +170,47 @@ fn resume(root: &std::path::Path) -> saves::restore::Resume {
 }
 
 #[test]
+fn startup_omission_restores_actual_cycle_without_retired_pose_or_original_queries() {
+    struct Absent;
+    impl Ground for Absent {
+        fn ready(&self, _: f64, _: f64) -> bool { false }
+        fn height(&self, _: f64, _: f64) -> f64 { panic!("omitted Original ground queried") }
+        fn solid(&self, _: f64, _: f64) -> bool { panic!("omitted Original collision queried") }
+    }
+    let r = resources();
+    let (root, raw, _) = data(Kind::Bike, false);
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new(&budget, 1024).unwrap();
+    let before = ids.available();
+    let mut game = Game::default();
+    let owner = native_player_vehicle::NativePlayerVehicle::from_source_startup(
+        &mut game, Car::new(-1., -160., 0.7), [-1., -160.], r.mvp.world.as_ref(),
+    ).unwrap();
+    assert!(owner.original_omitted() && !owner.original_present());
+    assert!(owner.retired_original_pose().is_none());
+    let foot_frame = presentation::BodyContext::from_owner(&game, &owner, None, None).unwrap()
+        .extract(r.mvp.world.as_ref(), false).unwrap();
+    assert!(!foot_frame.frame.actors[1].visible);
+    assert_eq!(foot_frame.frame.actors[1].transform.origin, foot_frame.frame.actors[0].transform.origin);
+    assert_eq!(foot_frame.frame.actors[1].transform.axes, foot_frame.frame.actors[0].transform.axes);
+    let resumed = resume(&root);
+    let foot = resumed.target;
+    let candidate = native_cycle_scene::prepare_with_original(
+        resumed, game, progress(), foot,
+        Inputs { mvp: &r.mvp, cycles: &r.cycles, ground: r.mvp.world.as_ref(), original_ground: &Absent, ready: ready() },
+        &budget, &ids, owner,
+    ).unwrap();
+    assert!(candidate.player.original_omitted());
+    assert!(candidate.original_transform.is_none());
+    assert!(candidate.player.body(&candidate.prepared.game, native_motion::Key::Foreground).is_none());
+    assert!(!candidate.bodies.frame.actors[1].visible);
+    assert_eq!(candidate.bodies.cycle.unwrap().id, candidate.city_id);
+    assert_eq!(ids.available(), before - 1);
+    assert_eq!(persistence::encode(&candidate.prepared.data).unwrap(), persistence::encode(&raw).unwrap());
+    drop(candidate);
+    assert_eq!(ids.available(), before);
+}
+#[test]
 fn both_source_cycles_prepare_one_reserved_owned_candidate_before_exact_auto_write() {
     let r = resources();
     for kind in [Kind::Bike, Kind::Moto] {

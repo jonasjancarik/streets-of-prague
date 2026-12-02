@@ -60,6 +60,8 @@ fn taken_keeps_only_actual_in_car_body_and_retains_city_lease_through_proxy_remo
     assert_eq!(proof.epoch(),4); assert_eq!(proof.key(),Key::Foreground);
     assert!(proof.owns(&player)); assert!(!proof.owns(&foreign));
     assert!(!player.current_present());
+    assert!(!player.original_omitted());
+    assert!(player.retired_original_pose().is_some());
     assert!(player.body(&game,Key::Foreground).is_none());
     assert_eq!(serde_json::to_value(&game).unwrap(),before);
     assert!(original.is_none());

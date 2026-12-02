@@ -181,3 +181,33 @@ Original pose/support, zero elapsed and zero collisions remain intact (PASS1,
 0.30s). This is not an event-loop or GPU acceptance claim. Root must replay the
 failed ordinary cold night/starter path with the next coherent executable; the
 original failed receipt remains failed.
+
+## Source omission versus retirement during presentation
+
+Plain-starter receipt1796216522311-10204 on frozen738727dd passed real Foot,
+mount/drive/dismount/remount and Source Bike F5 save, then menu restore refused
+with `actual retired original pose absent`. A genuine Source startup exclusion
+never creates an Original world body, so it cannot supply a historical retired
+pose. It is distinct from a later `taken()` retirement of an existing body.
+
+The player owner now retains that authenticated startup-omission provenance.
+Common foreground extraction skips the nonexistent Original's pose/support
+entirely for Foot, restored cycles and owned road cars. Its fixed unused model
+slot is invisible and aliases the genuine player root only; this is explicitly
+not an Original pose. Actual retirement continues to require its real retained
+transform. Physics/body/contact admission and Source save fields are unchanged.
+
+Focused CPU carriers restore genuine saved Bike and Default Van candidates
+with Source's actual less-than-5m startup exclusion. They require a live exact
+City lease, unchanged save payload, no Original body/draw, and no fabricated
+retired transform. A ground provider that panics on Original height/collision
+queries proves the omitted body is not sampled. The existing actual-retirement
+carrier separately requires the retained pose and rejects omission provenance.
+The failed receipt stays failed; ordinary menu restore/GPU acceptance belongs
+to the next Root replay, with no lane game or performance claim.
+
+Focused results: Bike omission PASS1/0.33s; Van omission plus exact known-source
+omission/missing-support rule PASS2/0.28s; actual taken/retained-pose ownership
+PASS1/0.00s; Core library strict Clippy PASS. The first carrier compilation
+rejected a test-only Transform equality (no PartialEq); comparison now checks
+the actual origin and basis arrays. Shared Native build remains Root-owned.
