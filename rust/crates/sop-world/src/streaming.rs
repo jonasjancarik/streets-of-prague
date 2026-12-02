@@ -108,6 +108,9 @@ pub struct TemporaryCpu {
     used: Arc<AtomicUsize>,
     bytes: usize,
 }
+impl TemporaryCpu {
+    pub fn bytes(&self)->usize { self.bytes }
+}
 impl Drop for TemporaryCpu {
     fn drop(&mut self) {
         let previous = self.used.fetch_sub(self.bytes, Ordering::AcqRel);

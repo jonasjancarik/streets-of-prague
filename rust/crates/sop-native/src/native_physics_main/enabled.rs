@@ -42,13 +42,17 @@ struct Pending {
     source_bytes: usize,
     conversion_bytes: usize,
 }
+enum CookPin {
+    Fresh { _permit:TemporaryCpu },
+    SharedWorker { _permit:Arc<TemporaryCpu> },
+}
 pub struct Work {
     key: Key,
     source: Arc<sop_world::physics_source::Prepared>,
     limits: CookLimits,
     conversion_bytes: usize,
     cancel: Arc<AtomicBool>,
-    _pin: TemporaryCpu,
+    _pin: CookPin,
     _scene_charge: Arc<TemporaryCpu>,
     _map_scope: Arc<MapScope>,
 }
@@ -56,7 +60,7 @@ pub struct Finished {
     key: Key,
     source: Arc<sop_world::physics_source::Prepared>,
     result: Result<Cooked, String>,
-    _pin: TemporaryCpu,
+    _pin: CookPin,
     _scene_charge: Arc<TemporaryCpu>,
     _map_scope: Arc<MapScope>,
 }
@@ -541,7 +545,11 @@ impl State {
     }
     /// One actual cook at a time; caller shares its pending count with existing
     /// coarse/wire jobs. The source pin remains charged through stale completion.
+    #[cfg(test)]
     pub fn plan(&mut self, cache: &Cache<PreparedTile>, other_jobs: usize) -> Result<Option<Work>> {
+        self.plan_with_worker_credit(cache,other_jobs,None)
+    }
+    pub fn plan_with_worker_credit(&mut self,cache:&Cache<PreparedTile>,other_jobs:usize,credit:Option<&Arc<TemporaryCpu>>)->Result<Option<Work>> {
         if !self.requested
             || self.scene.is_none()
             || self.pending.is_some()
@@ -584,9 +592,14 @@ impl State {
                 .cpu_budget_bytes
                 .checked_add(conversion_bytes)
                 .context("R1 source/conversion pin overflow")?;
-            let Some(pin) = cache.reserve_temporary_cpu(pin_bytes) else {
-                return Ok(None);
-            };
+            let pin=if let Some(credit)=credit.filter(|c|cache.owns_temporary_cpu(c)&&c.bytes()>=pin_bytes){
+                // Reuse the already charged cook lane, including an escaping
+                // Source/converted-input pin. Arc keeps it charged through
+                // cancellation, stale completion and event destruction.
+                CookPin::SharedWorker{_permit:Arc::clone(credit)}
+            }else if let Some(permit)=cache.reserve_temporary_cpu(pin_bytes){
+                CookPin::Fresh{_permit:permit}
+            }else{return Ok(None);};
             self.sequence = self
                 .sequence
                 .checked_add(1)

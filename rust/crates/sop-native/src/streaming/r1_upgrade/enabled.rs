@@ -449,6 +449,7 @@ impl Streaming {
         if self.upgrades.pending.is_some() || !physics.requested() || physics.epoch() == 0 {
             return Ok(());
         }
+        if self.r1_worker_lent(){self.upgrades.wait=Some("direct_source_cook");return Ok(());}
         if self.cache.counts().pending_jobs.saturating_add(external) >= 2 {
             self.upgrades.wait = Some("shared_job_slots");
             return Ok(());
@@ -484,7 +485,7 @@ impl Streaming {
         let Some((old, digest, world, chunks)) = selected else {
             return Ok(());
         };
-        let mut permit=self.r1_idle_worker.take().or_else(||self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES));
+        let mut permit=self.take_r1_worker().or_else(||self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES));
         if permit.is_none() {
             self.upgrades.budget_refusals = self.upgrades.budget_refusals.saturating_add(1);
             self.upgrades.budget_before = self.cache.counts().cpu_bytes;
@@ -499,7 +500,7 @@ impl Streaming {
             return Ok(());
         };
         let Some(replacement) = self.cache.begin_replacement(old, external) else {
-            self.r1_idle_worker=Some(permit);
+            self.r1_idle_worker=Some(Arc::new(permit));
             return Ok(());
         };
         if let Err(e) = physics.expect_upgrade(physics.epoch(), replacement.next()) {

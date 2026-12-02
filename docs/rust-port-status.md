@@ -1,5 +1,52 @@
 # Rust engine port: remaining-stage ledger
 
+## Playable integration checkpoint, 2 December
+
+Frozen `0a1573d5` (source `7910297f`) passes ordinary owned Bike receipt
+`1796207695894-36612`: real drive/steer/brake, E dismount/remount, same-ID
+wheel rendering, pause, F5/menu/fresh load and GPU recreation. Four views are
+reviewed. Eye still uses the established chase fallback, so Bike first-person
+presentation remains open. Fixed-step command throughput was about7.44 times
+simulated time; this is correctness throughput, not FPS.
+
+The same build passes corrected pool/river `1796207825563-21980` and authored
+weir `1796211162397-15044` routes and views. Eye, TPV, normal overhead, Rain
+and recreated-GPU weir pictures show continuous water and the actual weir,
+without former Base facets. Two weir observer failures remain preserved: a
+real parked-Hatch obstruction and a regular-water-height query at authored
+weir geometry. The observer now uses the real footway and actual bank support
+for its ordinary look direction. Full water reflections/Stage8 remain open.
+
+Complete ordinary geographic Foot/starter Bike startup `6c8b8055` and complete
+Praha line15 passenger service `3aa661c2` are integrated for the next combined
+build. Trams include authentic models/labels, shared contacts, boarding,
+tickets, stop selection, ride/alight, inspector, HUD/audio and actual real-frame
+versus fixed-world-step clocks. Ordinary live qualification remains pending.
+Independent owners now advance all actual tram services, mapped night lamps
+and genuine dynamic nearby ridden Bikes.
+
+Two real blockers remain. Full-Praha Van drives and brakes, but
+`1796209963197-40852` stalls on menu reload: direct collider cooking tries to
+reserve a source pin in addition to its already charged384MiB worker credit.
+Root is repairing credit ownership without increasing the768MiB cache or
+bypassing readiness. Nearby-rider receipt `1796208197405-2356` exposes a
+125.6m/s loose Bike after an infinite-mass kinematic-proxy contact. Its flat
+event observer is corrected; physical acceptance stays failed until actual
+dynamic rider ownership replaces that proxy. No velocity clamp is accepted.
+
+The direct-cook repair now passes all46 affected physics cases. Work and its
+completed event borrow the already charged worker token through an `Arc`;
+capture/upgrade cannot take it while lent. No source or converted-input pin is
+released early, and canceled/stale work retains its charge until acknowledged.
+The new full-cache regression refuses duplicate reservation, then cooks with
+the existing credit; foreign-cache credit is rejected. Live reload remains
+pending the combined binary.
+
+The next checkpoint batches compatible starter/tram/reload changes into one
+strict/release/shared-Wasm candidate and affected ordinary scenarios. Existing
+unchanged inspector, police and water evidence is reused; performance/device
+qualification remains serialized and separate.
+
 The next candidate also extends the existing second Rapier controller to every
 currently Source-admitted owned road-car class: Sedan, SUV, Estate, Coupe,
 Pickup and the admitted Taxi join Default Van and Bike. The same source

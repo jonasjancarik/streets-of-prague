@@ -11,6 +11,46 @@ use std::{
 struct Files(PathBuf);
 
 #[test]
+fn sealed_source_recook_uses_existing_worker_credit_when_cache_is_full(){
+    let(mut state,cache,game,world)=setup();
+    state.refresh_demands(pose(&game,&world)).unwrap();
+    let credit=Arc::new(cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap());
+    let _pressure=cache.reserve_temporary_cpu(cache.cpu_headroom()-1024).unwrap();
+    let baseline=cache.counts().cpu_bytes;
+    assert!(state.plan(&cache,0).unwrap().is_none(),"ordinary duplicate source pin cannot fit");
+    let work=state.plan_with_worker_credit(&cache,0,Some(&credit)).unwrap().unwrap();
+    assert_eq!(Arc::strong_count(&credit),2);
+    assert_eq!(cache.counts().cpu_bytes,baseline,"loan must not charge the same credit twice");
+    let done=work.prepare();
+    assert_eq!(Arc::strong_count(&credit),2,"completed event still owns its escaping source");
+    assert!(state.complete(&cache,done).unwrap());
+    assert_eq!(Arc::strong_count(&credit),1);
+    assert_eq!(cache.counts().cpu_bytes,baseline);
+    assert_eq!(state.scene.as_ref().unwrap().status().chunks,1);
+}
+#[test]
+fn shared_cook_credit_rejects_foreign_cache_and_survives_cancel_or_stale(){
+    for stale in [false,true]{
+        let(mut state,mut cache,game,world)=setup();
+        state.refresh_demands(pose(&game,&world)).unwrap();
+        let credit=Arc::new(cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap());
+        let _pressure=cache.reserve_temporary_cpu(cache.cpu_headroom()-1024).unwrap();
+        let foreign=Cache::<PreparedTile>::new(Budget{tiles:1,jobs:1,cpu_bytes:768*1024*1024,gpu_bytes:1}).unwrap();
+        let foreign_credit=Arc::new(foreign.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap());
+        assert!(state.plan_with_worker_credit(&cache,0,Some(&foreign_credit)).unwrap().is_none());
+        assert_eq!(Arc::strong_count(&foreign_credit),1);
+        let work=state.plan_with_worker_credit(&cache,0,Some(&credit)).unwrap().unwrap();
+        if stale {cache.reconcile([]).unwrap();}else{state.reset();}
+        let done=work.prepare();
+        assert_eq!(Arc::strong_count(&credit),2);
+        assert!(!state.complete(&cache,done).unwrap());
+        assert_eq!(Arc::strong_count(&credit),1);
+        assert!(cache.owns_temporary_cpu(&credit));
+        assert!(cache.counts().cpu_bytes<=768*1024*1024);
+    }
+}
+
+#[test]
 fn actual_northern_rider_boundary_install_budget() {
     let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());

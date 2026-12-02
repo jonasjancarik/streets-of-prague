@@ -82,7 +82,7 @@ pub struct Streaming {
     upgrades: r1_upgrade::State,
     // Keep the existing cook envelope available before ordinary/fine residency
     // fills the cache. A capture or replacement borrows this exact token.
-    r1_idle_worker: Option<sop_world::streaming::TemporaryCpu>,
+    r1_idle_worker: Option<Arc<sop_world::streaming::TemporaryCpu>>,
     cpu_admission_attempts:u64,
     cpu_admission_recent:[Option<CpuAttempt>;8],
     _cpu_admission_charge:Arc<sop_world::streaming::TemporaryCpu>,
@@ -379,8 +379,8 @@ impl Streaming {
         let bytes = seed.cpu_budget_bytes;
         cache.finish(ticket, Ok((seed, bytes)));
         let r1_idle_worker = if physics {
-            Some(cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
-                .ok_or_else(||anyhow::anyhow!("R1 initial cook headroom unavailable"))?)
+            Some(Arc::new(cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
+                .ok_or_else(||anyhow::anyhow!("R1 initial cook headroom unavailable"))?))
         } else { None };
         let mut navigation = crate::navigation::Navigation::default();
         navigation.queue(ticket);
@@ -448,7 +448,14 @@ impl Streaming {
             && self.physics_jobs.is_empty() && !self.upgrades.active() {
             // Cancelled workers keep their real permit until their completion
             // arrives. That temporary refusal never creates a second credit.
-            self.r1_idle_worker=self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES);
+            self.r1_idle_worker=self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).map(Arc::new);
+        }
+    }
+    fn r1_worker_lent(&self)->bool {self.r1_idle_worker.as_ref().is_some_and(|p|Arc::strong_count(p)>1)}
+    fn take_r1_worker(&mut self)->Option<sop_world::streaming::TemporaryCpu>{
+        match Arc::try_unwrap(self.r1_idle_worker.take()?){
+            Ok(permit)=>Some(permit),
+            Err(lent)=>{self.r1_idle_worker=Some(lent);None}
         }
     }
     pub fn cpu_admission_status(&self)->serde_json::Value{
@@ -457,7 +464,8 @@ impl Streaming {
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),
-            "idle_cook_reservation_bytes":self.r1_idle_worker.as_ref().map_or(0,|_|sop_world::tile_job::physics_budget::WORKER_BYTES),
+            "idle_cook_reservation_bytes":if self.r1_worker_lent(){0}else{self.r1_idle_worker.as_ref().map_or(0,|_|sop_world::tile_job::physics_budget::WORKER_BYTES)},
+            "direct_cook_worker_reservation_bytes":if self.r1_worker_lent(){sop_world::tile_job::physics_budget::WORKER_BYTES}else{0},
             "captured_worker_reservation_bytes":self.physics_jobs.len()*sop_world::tile_job::physics_budget::WORKER_BYTES,
             "cache_cpu_bytes_including_temporary":self.cache.counts().cpu_bytes,
             "cancelled_jobs":self.physics_jobs.values().filter(|c|c.load(std::sync::atomic::Ordering::Acquire)).count(),"upgrade":self.r1_upgrade_status(),"cpu_admission":self.cpu_admission_status()})
@@ -591,12 +599,14 @@ impl Streaming {
             );
         }
         if let Some(p)=physics.as_deref_mut() {
+            let other=self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs();
+            #[cfg(feature="rapier-physics")]
+            let work=if self.upgrades.active()||!self.physics_jobs.is_empty(){None}else{p.plan_with_worker_credit(&self.cache,other,self.r1_idle_worker.as_ref())?};
+            #[cfg(not(feature="rapier-physics"))]
+            let work=p.plan(&self.cache,other)?;
+            if let Some(work)=work {crate::native_physics_io::start_cook(work,runtime,proxy);}
             let other=self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+p.pending_jobs();
             self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy)?;
-        }
-        if let Some(p)=physics.as_deref_mut()
-            && let Some(work)=p.plan(&self.cache,self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs())? {
-            crate::native_physics_io::start_cook(work,runtime,proxy);
         }
         let external=self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
         // Only typed retained-capacity failures are automatically requeued.
@@ -605,7 +615,8 @@ impl Streaming {
         let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu)>;2]=[None,None];
         let mut reserved=0;
-        let mut idle_worker=self.r1_idle_worker.take();
+        let mut idle_worker=self.take_r1_worker();
+        let worker_lent=self.r1_worker_lent();
         let tickets=self.cache.requests_admitted(external,|cache,ticket| {
             if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()) {return false;}
             if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile)){
@@ -622,12 +633,12 @@ impl Streaming {
                 && cache.cpu_headroom()<(if idle_worker.is_some(){0}else{sop_world::tile_job::physics_budget::WORKER_BYTES}).saturating_add(rejected.needed_bytes){return false;}
             // One bounded source cook at a time; ordinary work may use the
             // other shared slot. Idle credit is lent, never reserved twice.
-            if reserved!=0 || !self.physics_jobs.is_empty() || self.upgrades.active(){return false;}
+            if worker_lent || reserved!=0 || !self.physics_jobs.is_empty() || self.upgrades.active(){return false;}
             let Some(permit)=idle_worker.take().or_else(||cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)) else{return false;};
             permits[reserved]=Some((ticket,permit));reserved+=1;
             true
         });
-        self.r1_idle_worker=idle_worker;
+        if let Some(permit)=idle_worker {self.r1_idle_worker=Some(Arc::new(permit));}
         for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));

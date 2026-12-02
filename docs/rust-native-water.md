@@ -277,3 +277,18 @@ collision-circle clearance against the complete approach and resamples its real
 support every metre. Ordinary path, body, save geography and collision guards
 are unchanged. Node syntax and actual-data/launch-group self-check pass. No
 Native rebuild or lane GPU run is needed; Root owns the same-binary replay.
+
+## Corrected connected views, 2 December
+
+Frozen `0a1573d5` passes ordinary pool/river receipt
+`1796207825563-21980` and short authored-weir receipt
+`1796211162397-15044`. Root reviewed pool Eye and river Eye/top/Rain, plus
+all five weir Eye/TPV/top/Rain/recreated views: continuous water, actual Source
+weir and no covering Base facets. The genuine parked Hatch remains present
+and legitimately occludes part of the close view. The repeated weir observer
+failure `1796209881065-26460` is preserved: its camera query incorrectly
+required regular water height at authored weir geometry. Ordinary camera aim
+now uses actual bank Foot support as its height reference, without changing
+water, terrain, collision or the immutable binary. Earlier failed receipts
+remain failed. Scene/model/lamp reflections and full water acceptance remain
+required follow-ons.
