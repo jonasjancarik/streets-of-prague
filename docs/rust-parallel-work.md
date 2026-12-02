@@ -8,15 +8,24 @@ ordinary checks resume. Old terminal sessions and worker PIDs are invalidated
 against actual reboot/process state. Existing accepted starter, tram passenger,
 headlight and Charles evidence is reused.
 
-- `rust-bus-passenger` / `codex/rust-bus-passenger` resumes its existing complete
-  route176 passenger WIP, including native consumers, shared transit clock,
-  inspector/HUD/audio/save and proposed Main wiring.
-- `rust-presentation-sedan` / `codex/rust-rapier-r2-nearby-sedan` resumes measured
-  finite nearby Sedan authority, genuine catalogue admission, solved NPC world/
-  landing notices, existing presentation and Source ownership/save consumers.
-- `rust-generated-lighting` / `codex/rust-generated-lighting` continues authentic
-  street/path fill after preserving the clean tram-night tree. All source rows,
-  the shared16MiB map budget and existing8MiB runtime lamp kit remain explicit.
+- Bus passenger owner returned `c62120b1`, integrated as `87882254`, including
+  native consumers, shared transit clock, inspector/HUD/audio/save and Main.
+  Follow-on: all-map stop signs from the combined base in a new worktree;
+  retain actual3102 signs and23-route labels through bounded residency.
+- Sedan owner returned `664f111d`, integrated as `f6d42f6e`: finite nearby Sedan
+  authority, exact catalogue, solved NPC world/landing notices and existing
+  presentation/save consumers. Follow-on `rust-cold-resume` fixes the actual
+  saved Foot tile-edge graphics bootstrap dependency. Prepared model resources
+  and validated authoritative pose readiness remain separate; no fake support.
+- Generated lighting owner returned `d1ab8fe8`, integrated as `83644947`.
+  Follow-on in `rust-generated-lighting`: authentic hung cables with unchanged
+  frame ownership and map/runtime/GPU caps. Source row ownership and shared
+  anchors stay explicit; no lane GPU or release runs.
+
+Root batches these returned features and the cold-resume correction into one
+candidate build. Owned-Moto and short tram-night pictures pass on unchanged14ed;
+the actual rider encounter passes contact/ejection/menu reload but its complete
+receipt remains failed at fresh launch. Accepted unrelated lifecycles are reused.
 
 Root retains shared-contract/application and serialized GPU acceptance ownership.
 Workers return complete runnable slices and focused checks with separate Cargo

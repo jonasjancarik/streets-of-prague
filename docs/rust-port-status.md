@@ -2,6 +2,30 @@
 
 ## Playable integration checkpoint, 2 December
 
+The shared candidate now integrates complete bus passenger wiring (`87882254`),
+nearby Sedan Rapier authority and solved NPC world effects (`f6d42f6e`), and
+Source generated street/path lighting (`83644947`). The borrowed identity check
+also authenticates actual Bus/Minibus records (`48f89351`), without enabling
+player bus driving. These are integrated source, pending one combined build and
+affected practical checks. Each lane's unchanged focused evidence is reused.
+
+Owned-Moto receipt `1796225161078-18856` passes the corrected ordinary lifecycle
+on immutable `14ed8eb1`: actual two-ray260kg owner, drive/steer/brake/coast,
+same-lease exit/remount, pause/GPU, Source F5/menu/fresh. Four selected mounted
+TPV, parked pedestrian-eye, recreated normal-overhead and fresh TPV pictures
+are reviewed. This does not qualify every Moto variant, rider falls or performance.
+
+Rider receipt `1796226123803-15168` records genuine finite90kg Bike32:1 contact
+at6.207m/s closing speed, Source ejection/personDown/courier bag, remount, exit,
+paused GPU recovery, F5 and menu reload. The full receipt remains **failed**:
+fresh launch exits with `initial car presentation: ordinary foreground pose:
+Unready`. The provisional bootstrap Hatch straddles the seed52_60 boundary before
+the saved Foot scene commits. A dedicated cold-resume lane is correcting this
+readiness dependency; no actor relocation, fake terrain or second physics owner
+is admitted. Earlier observer failures remain preserved. The restored Scene home
+now follows its actual Source tile, and facade proof follows its authenticated
+cache tile independently. No nearby-prop contact is claimed by this encounter.
+
 After the16:03:57CET machine reboot, integration is recovered at `79f26e9c`.
 The immutable `14ed8eb1` hash and completed R12 build receipts match. The old
 terminal/PID claims are retired: no game, build or lane process survived, and
@@ -27,14 +51,15 @@ now hands off to ordinary local pursuit within32m, retaining a48m region and
 using a13m/s control target so it can overtake a6.75m/s courier above the unchanged
 Source contact threshold. These are recorded control inputs, not native motion,
 actor, clock or RNG edits; no rider kind is filtered. Both failed receipts remain
-failed and will be replayed together on the unchanged binary.
+failed. The owned-Moto replay now passes; the latest rider outcome is recorded
+above, including its genuine native startup failure.
 
 Combined Moto/tram-night candidate `14ed8eb1` (native source `1da7e39a`) passes
 all52 shared physics cases, affected World/Render/Native all-target strict,
 default Native strict, feature release and shared Wasm. Focused actual tram
 model, two light-rule and Home budget evidence is reused unchanged. Next live
-checks are the existing owned-Moto lifecycle, genuine nearby rider encounter
-and three short tram-night platform views. The accepted starter, all-service
+checks have produced the owned-Moto and tram-night passes above; the genuine
+rider lifecycle needs its fresh-launch correction. The accepted starter, all-service
 passenger, headlight and Charles lifecycles are not repeated for these additions.
 
 Frozen `6a962302` (native source `d992d551`) now passes three connected ordinary
