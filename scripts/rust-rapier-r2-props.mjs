@@ -2,7 +2,7 @@
 import assert from'node:assert/strict';
 import{pursuit}from'./rust-driving-controls.mjs';
 import{retreatInput}from'./rust-rapier-r1-check.mjs';
-import{trunkReceipt,trunkCapture}from'./rust-rapier-r2-trunks.mjs';
+import{trunkReceipt,trunkCapture,nudgeTrunkContact}from'./rust-rapier-r2-trunks.mjs';
 export function checkPropReceipt(s,r){
  const p=s.physics,f=p.r2?.prop_impacts;
  assert(p.r2.prop_impact_notices&&f?.profile==='source_bin_rules_solved_cuboid_pairs'&&!f.pending,'sealed prop consumer unavailable');
@@ -46,6 +46,7 @@ export async function observeProps({call,step,shot,mark,guard,drive,source,trunk
  else assert.equal(audio.length,0,'quiet Source knock manufactured an audible event');
  mark('r2-genuine-source-bin-impact',s);const contactPicture=await shot('r2-bin-contact-third','third');
  let trunks=trunkCheck?trunkReceipt(contactPicture):null;
+ const trunkNudge=trunkCheck&&!trunks?await nudgeTrunkContact({call,step,inspect,mark}):null;
  s=await call({op:'status'});const retreatFrom=[s.game.car.x,s.game.car.y];let retreatSteps=0,retreatDistance=0;
  while(!separated(s)&&retreatSteps<900){const c=s.game.car;s=await step(retreatInput(s,retreatFrom,from),1);inspect(s);retreatSteps++;retreatDistance+=Math.hypot(s.game.car.x-c.x,s.game.car.y-c.y);}
  assert(separated(s),'ordinary retreat did not clear the actual detached bin');
@@ -57,7 +58,7 @@ export async function observeProps({call,step,shot,mark,guard,drive,source,trunk
  for(const view of['third','overhead']){const c=await shot('r2-bin-rest-'+view,view);guard(c);assert(c.capture_draw.furniture_bin_draws>0);if(trunkCheck){trunks=trunkReceipt(c,{required:true});trunkPictures.push(trunkCapture(c));}}
  if(trunkCheck){trunks.damage_threshold_met=trunks.contact.damage>0;mark('r2-genuine-canonical-mature-trunk-contact',await call({op:'status'}));}
  s=await call({op:'status'});mark('r2-bin-natural-rest',s);
- return{status:s,receipt:{row,accepted,audio,records,trunks:trunkCheck?{...trunks,pictures:trunkPictures}:null,retreat:{steps:retreatSteps,distance:retreatDistance},start,end:{steps:s.physics.scene.steps,damage:s.game.car.damage,collisions:s.game.collisions,audio:s.audio.crashes.observed},audible_threshold_met:Boolean(accepted.notice),same_scene:true,source_scalar_collision_return:0,moving_prop_live_contact_qualified:false,visible_dent_shader_qualified:false,spill_qualified:false,audio_output_measured:false,visual_review_required:true}};
+ return{status:s,receipt:{row,accepted,audio,records,trunks:trunkCheck?{...trunks,pictures:trunkPictures,nudge:trunkNudge?.receipt??null}:null,retreat:{steps:retreatSteps,distance:retreatDistance},start,end:{steps:s.physics.scene.steps,damage:s.game.car.damage,collisions:s.game.collisions,audio:s.audio.crashes.observed},audible_threshold_met:Boolean(accepted.notice),same_scene:true,source_scalar_collision_return:0,moving_prop_live_contact_qualified:false,visible_dent_shader_qualified:false,spill_qualified:false,audio_output_measured:false,visual_review_required:true}};
 }
 export function selfTest(){
  const r={row:905,home:[2,1],source_digest:Array(32).fill(7),rule:'detachment',point:[1,2,3],normal:[1,0,0],impulse_to_prop:[100,0,0],closing_speed:3.673,fixing_speed:3.673,damage:3.673*.05*.5*.85,dent_force:3.673*.05,heard:3.673*.3,notice:null};

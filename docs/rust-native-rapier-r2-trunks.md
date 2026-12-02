@@ -103,6 +103,20 @@ Visible dent shading, high-speed/falling/destruction and audible output are not
 claimed. Root must review the same actual street/tree/bin pictures and run the
 ordinary encounter before any live acceptance claim.
 
+The failed combined receipt `1796191678905-39476` remains failed: its genuine
+stems5/36 were installed, but braking for the bin capture stopped short of their
+slim wood meshes. With `--trunk-contact-check`, a missing Wall receipt now permits
+one bounded ordinary straight nudge before the existing retreat/rest phase.
+It selects an actual active, still-installed stem in the current forward lane;
+the recorded pose selects36,0.675m beyond the nose and0.043m laterally. This is
+target selection, not a path-clearance certificate. Ordinary input uses cap1.8,
+measured speed at most2.2m/s, at most1.2m travel plus one fixed-step tolerance,
+360ticks and15s wall time. It stops at a genuine active-stem Wall receipt,
+including a legal zero-damage result below3m/s, or fails with bounded actual
+target/control/pose diagnostics. No Source tree, support, physics or pose changes
+are involved. Syntax and the existing full R2 observer self-test pass; no game or
+device run was made for this amendment.
+
 ## Focused checks
 
 Two CPU checks pass: the actual52_61 mature pair cooks and gives the real Hatch
