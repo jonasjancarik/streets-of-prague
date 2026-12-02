@@ -527,7 +527,7 @@ impl Streaming {
         if let Some(p)=physics.as_deref_mut() {
             #[cfg(feature="rapier-physics")]
             p.retire_unused()?;
-            self.update_r1_upgrade(p,renderer,&mut bytes_left)?;
+            self.update_r1_upgrade(p,renderer,&mut bytes_left,eye)?;
         }
         self.restore_r1_worker();
         if self

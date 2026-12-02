@@ -180,6 +180,35 @@ impl Work {
     }
 }
 impl Streaming {
+    fn make_r1_replacement_room(
+        &mut self,physics:&mut Physics,renderer:&mut Renderer,eye:[f64;2],keep:Ticket,bytes:usize,
+    )->Result<bool>{
+        let camera=self.coverage.at(eye);
+        let room=self.cache.replacement_room_candidates(bytes,|tile|{
+            tile==keep.tile||physics.capture_required(tile)
+                ||camera.is_some_and(|c|c.0.abs_diff(tile.0)<=1&&c.1.abs_diff(tile.1)<=1)
+                ||self.cache.resident(tile).is_some_and(|r|matches!(r.priority(),1750|super::super::PHOTO_TARGET_PRIORITY))
+        });
+        let Some(room)=room else{return Ok(false);};
+        if self.upgrades.retired.capacity()<64{self.upgrades.retired.try_reserve_exact(64-self.upgrades.retired.len())?;}
+        for ticket in room {
+            let stamp=crate::native_foot_shade::OwnerStamp::new(ticket,self.cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap());
+            // Actual Scene/parked/sleeping support and camera/mission/Photo
+            // owners stay pinned. Distant optional logical actors retain IDs
+            // and their last valid pose, holding if support is unavailable;
+            // their real street metadata has an independent receipt.
+            physics.retire(ticket)?;
+            self.before_foot_shade_source_replace(&stamp,Some(renderer))?;
+            self.wires.retire(ticket);self.navigation.retire(ticket);
+            self.uploads.remove(&ticket);renderer.retire_tile(ticket);
+            ensure!(self.cache.retire_optional_for_replacement(ticket),"R1 optional retirement owner changed");
+            self.geometry_changed();
+            if self.upgrades.retired.len()==64{self.upgrades.retired.remove(0);}
+            self.upgrades.retired.push(ticket);
+        }
+        self.upgrades.budget_after=self.cache.counts().cpu_bytes;
+        Ok(true)
+    }
     fn release_upgrade_gpu(&mut self, p: &mut Pending, renderer: &mut Renderer) -> Result<()> {
         if !p.charged {
             return Ok(());
@@ -217,6 +246,7 @@ impl Streaming {
         physics: &mut Physics,
         renderer: &mut Renderer,
         bytes_left: &mut usize,
+        eye: [f64;2],
     ) -> Result<()> {
         if self.upgrades.epoch != physics.epoch() {
             self.upgrades.epoch = physics.epoch();
@@ -267,14 +297,19 @@ impl Streaming {
             {
                 return Ok(true);
             }
-            let candidate = pending.candidate.as_mut().unwrap();
+            let candidate = pending.candidate.as_ref().unwrap();
             if !self.cache.replacement_leaves_temporary_room(
                 &pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,
                 sop_world::tile_job::physics_budget::WORKER_BYTES,
             ) {
-                self.upgrades.wait=Some("replacement_retained_cook_headroom");
-                return Ok(true);
+                let growth=candidate.tile.cpu_budget_bytes.saturating_sub(self.cache.resident(old.tile).unwrap().cpu_bytes);
+                if !self.make_r1_replacement_room(physics,renderer,eye,old,growth)?
+                    ||!self.cache.replacement_leaves_temporary_room(&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,sop_world::tile_job::physics_budget::WORKER_BYTES){
+                    self.upgrades.wait=Some("replacement_retained_cook_headroom");
+                    return Ok(true);
+                }
             }
+            let candidate = pending.candidate.as_mut().unwrap();
             if !pending.charged {
                 candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes());
                 if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
@@ -452,50 +487,10 @@ impl Streaming {
         if permit.is_none() {
             self.upgrades.budget_refusals = self.upgrades.budget_refusals.saturating_add(1);
             self.upgrades.budget_before = self.cache.counts().cpu_bytes;
-            let camera = self.coverage.at(eye);
-            let room=self.cache.replacement_room_candidates(sop_world::tile_job::physics_budget::WORKER_BYTES,|tile| {
-                tile==old.tile || physics.capture_required(tile)
-                    || camera.is_some_and(|c|c.0.abs_diff(tile.0)<=1 && c.1.abs_diff(tile.1)<=1)
-                    // Actual city/pending mission/Photo-target support precedes
-                    // optional camera-radius2 scenery in the existing tiers.
-                    || self.cache.resident(tile).is_some_and(|r|r.priority()<=1900)
-            });
-            let Some(room) = room else {
+            if !self.make_r1_replacement_room(physics,renderer,eye,old,sop_world::tile_job::physics_budget::WORKER_BYTES)? {
                 self.upgrades.wait = Some("required_gameplay_or_camera_cpu_pins");
                 return Ok(());
-            };
-            if self.upgrades.retired.capacity() < 64 {
-                self.upgrades
-                    .retired
-                    .try_reserve_exact(64 - self.upgrades.retired.len())?;
             }
-            for ticket in room {
-                let stamp = crate::native_foot_shade::OwnerStamp::new(
-                    ticket,
-                    self.cache
-                        .resident(ticket.tile)
-                        .unwrap()
-                        .payload
-                        .as_ref()
-                        .unwrap(),
-                );
-                physics.retire(ticket)?;
-                self.before_foot_shade_source_replace(&stamp, Some(renderer))?;
-                self.wires.retire(ticket);
-                self.navigation.retire(ticket);
-                self.uploads.remove(&ticket);
-                renderer.retire_tile(ticket);
-                ensure!(
-                    self.cache.retire_optional_for_replacement(ticket),
-                    "R1 optional retirement owner changed"
-                );
-                self.geometry_changed();
-                if self.upgrades.retired.len() == 64 {
-                    self.upgrades.retired.remove(0);
-                }
-                self.upgrades.retired.push(ticket);
-            }
-            self.upgrades.budget_after = self.cache.counts().cpu_bytes;
             permit=self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES);
         }
         let Some(permit) = permit else {

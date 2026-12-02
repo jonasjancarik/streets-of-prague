@@ -36,6 +36,7 @@ impl super::Streaming {
         physics: &mut crate::native_physics_main::State,
         _renderer: &mut sop_render::Renderer,
         _left: &mut usize,
+        _eye: [f64;2],
     ) -> anyhow::Result<()> {
         anyhow::ensure!(!physics.requested(), "R1 upgrade requires rapier-physics");
         Ok(())
