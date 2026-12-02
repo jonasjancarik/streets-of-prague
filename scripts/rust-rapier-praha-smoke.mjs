@@ -54,6 +54,16 @@ function readinessSelfTest(){
 }
 function read(p,limit){assert(statSync(p).size<=limit,'bounded input: '+p);return readFileSync(p);}
 function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<=16*1024*1024);writeFileSync(p,b);}
+export function sourceSceneHome(index,mapped,car,tile){
+  assert([car.x,car.y,...index.origin,index.tile].every(Number.isFinite)&&index.tile>0);
+  const home=[car.x,car.y].map((v,i)=>Math.floor((v+index.origin[i])/index.tile));
+  assert.deepEqual([tile.i,tile.j],home,'actual fresh Original tile/source mismatch');
+  const [x0,y0,x1,y1]=tile.box;
+  const rows=mapped.points.flatMap((p,row)=>mapped.kinds[p[2]]==='bin'
+    &&Math.fround(p[0])>=x0&&Math.fround(p[0])<x1&&Math.fround(p[1])>=y0&&Math.fround(p[1])<y1?[row]:[]);
+  assert(rows.length<=32,'fresh home exceeds the actual Scene prop profile');
+  return{home,rows};
+}
 export function sourcePlan(index,reference,mapped,tile){
   assert.equal(index.area,'praha');
   const project=p=>proj4(projection(reference),projection(index),p);
@@ -87,6 +97,12 @@ export async function selfTest(){oldTest();readinessSelfTest();await treeWalkTes
   assert.equal(p.trunk_approach.road.id,'25674694>7874933580>0');assert.deepEqual(p.trunk_approach.tree,[-4113.2998046875,2235.10009765625]);
   assert.equal(p.contact_row,16071);assert.deepEqual(p.rows[0].point,[-4113.7998046875,2225.89990234375]);
   assert(Math.abs(Math.hypot(...p.contact_reverse_point.map((v,i)=>v-p.contact_reverse_source.segment[1][i]))-22)<1e-9);
+  // The genuine rider route saved Foot south of the original Home boundary.
+  const mapped=JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024));
+  const south=JSON.parse(read(join(root,'public/data/praha_now/tiles/52_60.json'),2*1024*1024));
+  const savedCar={x:-4195.946455907172,y:2175.427868640142};
+  assert.deepEqual(sourceSceneHome(index,mapped,savedCar,south),{home:[52,60],rows:[16060]});
+  assert.throws(()=>sourceSceneHome(index,mapped,savedCar,{...south,j:61}));
   assert(Math.hypot(p.rows[1].point[0]+4113.1,p.rows[1].point[1]-2217.7)<.001);console.log('Praha R1 source/projection observer checks passed; no game/device.');
   const tile=JSON.parse(read(join(root,'public/data/praha_now/tiles/51_61.json'),2*1024*1024)),west=westernPlan(tile,p);
   const allowance=westernWalkingAllowance({length:521.8677697983118,start_gap:10.159359615312598,points:Array(67)});
@@ -105,7 +121,8 @@ export async function main(argv,scenario=null){
   assert(argv.every(a=>a==='--western-check'||a==='--controls-help-check'||/^--(binary|seed-profile|seed-slot|facade-cache)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
-  const source=sourcePlan(index,reference,JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024)),JSON.parse(read(join(data,'tiles/52_61.json'),2*1024*1024)));
+  const mapped=JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024));
+  const source=sourcePlan(index,reference,mapped,JSON.parse(read(join(data,'tiles/52_61.json'),2*1024*1024)));
   if(scenario?.trunkCheck)assert(source.trunk_approach,'actual road27 source data unavailable');
   if(scenario||argv.includes('--western-check'))source.western=westernPlan(JSON.parse(read(join(data,'tiles/51_61.json'),2*1024*1024)),source);
   const seedProfile=resolve(root,option('seed-profile')??'docs/evidence/rust-map-seed/1796120036036-47364/profile'),seedSlot=option('seed-slot')??'hand:1796120040582';assert(/^hand:\d+$/.test(seedSlot));
@@ -118,7 +135,7 @@ export async function main(argv,scenario=null){
   const sourceHashes=Object.fromEntries(['rust/Cargo.lock','rust/crates/sop-native/src/main.rs','rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-native/src/native_physics/backend.rs','rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/map_scope.rs','rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-world/src/native_bins.rs','rust/crates/sop-world/src/tin.rs','rust/crates/sop-world/src/tin/capture.rs','rust/crates/sop-world/src/tin/delaunay.rs','rust/crates/sop-world/src/bounded/tunnels.rs','rust/crates/sop-world/src/tunnel_interior.rs','rust/crates/sop-world/src/tunnel_earth.rs','rust/crates/sop-native/src/native_physics/cook.rs','rust/crates/sop-world/src/tile_job.rs','src/looseFurniture.ts','scripts/rust-rapier-praha-smoke.mjs','scripts/rust-rapier-r1-check.mjs','scripts/rust-rapier-underpass-check.mjs','scripts/rust-courier-walk.mjs','scripts/rust-rapier-underpass-tree-walk.mjs','scripts/rust-driving-controls.mjs','scripts/rust-fixed-steps.mjs','scripts/game-lock.mjs','public/data/ujezd_now/index.json',...(scenario?.source_paths??[])].map(p=>[p,hash(read(join(root,p),4*1024*1024))]));
   const out=join(root,scenario?'docs/evidence/rust-rapier-r2-smoke':'docs/evidence/rust-rapier-praha-smoke',Date.now()+'-'+process.pid);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(slotPath(profile,seedSlot),seedRaw,{flag:'wx'});
   if(helpCheck)for(const p of ['scripts/rust-controls-help-check.mjs','rust/crates/sop-native/src/native_controls_help.rs','rust/crates/sop-native/src/native_game_hud.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
-  const trace=[],runs=[],walkDirections=[],preparingCaptures=[];let active,last,error,result,passed=false,savedRaw,deadline;
+  const trace=[],runs=[],walkDirections=[],preparingCaptures=[],sceneHomes=new Map();let active,last,error,result,passed=false,savedRaw,deadline;
   const signals=['SIGINT','SIGTERM','SIGHUP'],prior=new Map(signals.map(s=>[s,process.listeners(s)]));let interrupted=false;
   const lease=await checkIn('bench','Exclusive real Praha R1 contact correctness, no timing claim');
   for(const signal of signals)for(const listener of process.listeners(signal))if(!prior.get(signal).includes(listener))process.removeListener(signal,listener);
@@ -132,9 +149,22 @@ export async function main(argv,scenario=null){
   const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true}),step=fixed.step;
   function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
-    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);assert.deepEqual(s.physics.home,source.home);assert.deepEqual(s.physics.home_rows,source.rows.map(r=>r.row));mark(label,s);return s;}await sleep(30);
+    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);
+      let expected=sceneHomes.get(s.physics.epoch);
+      if(!expected){
+        assert.equal(s.physics.scene.steps,0,'new Scene home must be checked before its first step');
+        const home=[s.game.car.x,s.game.car.y].map((v,i)=>Math.floor((v+index.origin[i])/index.tile));
+        const stem='tiles/'+home.join('_');
+        const tile=JSON.parse(read(join(data,stem+'.json'),2*1024*1024));
+        expected=sourceSceneHome(index,mapped,s.game.car,tile);
+        for(const suffix of ['.json','.height.bin.gz','.tin.bin.gz','.levels.bin.gz','.ipr.bin.gz']){
+          const path=stem+suffix;if(existsSync(join(data,path))){const b=read(join(data,path),16*1024*1024);inputs[path]={bytes:b.length,sha256:hash(b)};}
+        }
+        sceneHomes.set(s.physics.epoch,expected);
+      }
+      assert.deepEqual(s.physics.home,expected.home);assert.deepEqual(s.physics.home_rows,expected.rows);mark(label,s);return s;}await sleep(30);
   }throw Error('real source readiness timeout: '+label);}
-  async function start(slot){assert(!active);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise(r=>server.close(r));
+  async function start(slot){assert(!active);sceneHomes.clear();assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise(r=>server.close(r));
     const args=['--stream','--rapier-r1',...(scenario?.flags??[]),'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[])];
     const child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}}),a=active={child,args,port,log:'',confirmed:false,exited:false};runs.push(a);
     a.done=new Promise(r=>{child.once('error',e=>{a.exited=true;r({error:String(e)});});child.once('exit',(code,signal)=>{a.exited=true;a.exit={code,signal};r(a.exit);});});
@@ -210,7 +240,7 @@ export async function main(argv,scenario=null){
     s=await walkTo(nearestFrontDoor(s),'walk-to-real-hatch');s=await board();if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},'car'));result=await (scenario?.observe??observe)({call,step,shot,mark,ready,parkingTurn,inspectBins,walkTo,turnTo,saved,menuReload,source,facadeProof,neighborObserver:source.western?context=>observeWestern({...context,source,recordWalkRoute}):null});if(helpCheck)result.controls_help=helpPictures;await stop();
     const savedSnapshot=validator.upgrade(JSON.parse(savedRaw));s=await start('hand:1');assert.equal(s.progress.clock,savedSnapshot.clock);assert(s.physics.poses.every(p=>!p.detached));await shot('r1-fresh-third','third');await stop();passed=true;
   }catch(e){error=e;}finally{try{for(const a of runs)clearTimeout(a.timer);if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);assert(active.exited,'owned child failed bounded cleanup');}}
-    try{assert.equal(hash(read(slotPath(seedProfile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(slotPath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),2*1024*1024)),b.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),4*1024*1024)),h);}catch(e){error??=e;passed=false;}
+    try{assert.equal(hash(read(slotPath(seedProfile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(slotPath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),16*1024*1024)),b.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),4*1024*1024)),h);}catch(e){error??=e;passed=false;}
     for(const [i,a]of runs.entries())writeFileSync(join(out,'native-'+i+'.log'),a.log);json(join(out,'last.json'),{last,trace});json(join(out,'result.json'),{passed:passed&&!error,correctness_only:true,performance_qualified:false,audio_contact_qualified:false,visual_review_required:true,binary,binary_sha256:binaryHash,data,inputs,index_sha256:hash(indexRaw),source_hashes:sourceHashes,save_validator_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],source,facades:facadeProof,profile:observerProfile,[observerProfile]:result,walk_directions:walkDirections,preparing_captures:preparingCaptures,weather_capture_pauses:scenario?.weatherCheck??false,fixed_steps:fixed.stats,runs:runs.map(a=>({pid:a.child.pid,args:a.args,cleanup:a.cleanup??{exited:a.exited,exit:a.exit}})),error:error?.stack??null});}finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}}
   if(error)throw error;assert(passed);console.log('Passed real Praha '+observerProfile+' correctness: '+out);
 }
