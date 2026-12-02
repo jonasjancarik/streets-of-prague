@@ -101,6 +101,10 @@
         "facades.webp",
         "facades-mask.webp"
       ]
+    },
+    "police": {
+      "reader": "sop-native/src/native_police_assets.rs (--police)",
+      "files": ["rocketbox/male-adult-10.glb", "rocketbox/police-male-adult-10.ktx2"]
     }
   },
   "preparations": {

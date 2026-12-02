@@ -24,6 +24,16 @@ pub enum Clip {
     #[serde(rename = "seatRight")]
     SeatRight,
     Pull,
+    Handsup,
+    Cuffed,
+    Cuffedwalk,
+    Escort,
+    Cuff,
+    Tackle,
+    Pin,
+    Tackled,
+    Pinned,
+    Cuffedup,
 }
 impl Clip {
     pub const fn as_str(self) -> &'static str {
@@ -41,6 +51,16 @@ impl Clip {
             Self::SeatLeft => "seatLeft",
             Self::SeatRight => "seatRight",
             Self::Pull => "pull",
+            Self::Handsup => "handsup",
+            Self::Cuffed => "cuffed",
+            Self::Cuffedwalk => "cuffedwalk",
+            Self::Escort => "escort",
+            Self::Cuff => "cuff",
+            Self::Tackle => "tackle",
+            Self::Pin => "pin",
+            Self::Tackled => "tackled",
+            Self::Pinned => "pinned",
+            Self::Cuffedup => "cuffedup",
         }
     }
     /// Source FigureKit quantizes these figures.glb clips to 24 fps.
@@ -55,10 +75,27 @@ impl Clip {
             Self::LatchLeft | Self::LatchRight => 9. / 24.,
             Self::SeatLeft | Self::SeatRight => 15. / 24.,
             Self::Pull => 17. / 24.,
+            Self::Handsup => 8. / 24.,
+            Self::Cuffed | Self::Pinned => 1. / 24.,
+            Self::Cuffedwalk | Self::Escort => 32. / 24.,
+            Self::Cuff | Self::Pin => 16. / 24.,
+            Self::Tackle => 37. / 24.,
+            Self::Tackled => 25. / 24.,
+            Self::Cuffedup => 33. / 24.,
         }
     }
     pub fn looping(self) -> bool {
-        matches!(self, Self::Idle | Self::Walk | Self::Jog | Self::Run)
+        matches!(
+            self,
+            Self::Idle
+                | Self::Walk
+                | Self::Jog
+                | Self::Run
+                | Self::Cuffedwalk
+                | Self::Escort
+                | Self::Cuff
+                | Self::Pin
+        )
     }
     fn gait(self) -> Option<usize> {
         match self {

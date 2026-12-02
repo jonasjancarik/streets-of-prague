@@ -155,6 +155,10 @@ pub struct NativeMotionBridge {
     host_transforms: [Option<(Key, presentation::Transform)>; 2],
 }
 impl NativeMotionBridge {
+    pub fn pre_snapshot_return(&self,motion:&NativeMotion,epoch:u64,stamp:u64,id:CityActorId)->Result<native_motion::PreSnapshotReturn,Error>{
+        if self.fault.is_some()||self.pending.is_some(){return Err(Error::Sequence)}
+        motion.pre_snapshot_return(epoch,stamp,id).map_err(Error::Motion)
+    }
     pub fn new() -> Result<Self, Error> {
         fn reserve<T>(n: usize) -> Result<Vec<T>, Error> {
             let mut v = Vec::new();
@@ -333,7 +337,7 @@ impl NativeMotionBridge {
         random: &mut dyn FnMut() -> f64,
         ready: &mut impl FnMut(FourWheelClass) -> bool,
     ) -> Result<Receipt, Error> {
-        let (snapshot, borrowed) = Self::owned_snapshot(host, frame)?;
+        let (snapshot, borrowed) = self.owned_snapshot(host, frame)?;
         self.step_traffic_impl(
             graph,
             world,
@@ -391,7 +395,7 @@ impl NativeMotionBridge {
         admission: VehicleAdmission,
         ready: &mut impl FnMut(VehicleNeed) -> bool,
     ) -> Result<Receipt, Error> {
-        let (snapshot, borrowed) = Self::owned_snapshot(host, frame)?;
+        let (snapshot, borrowed) = self.owned_snapshot(host, frame)?;
         self.step_traffic_impl(
             graph,
             world,
@@ -428,8 +432,8 @@ impl NativeMotionBridge {
             return Err(Error::Sequence);
         }
         let result = (|| {
-            let (snapshot, borrowed) = Self::owned_snapshot(host, frame)?;
-            self.prepare_external(motion, borrowed)?;
+            let (snapshot, borrowed) = self.owned_snapshot(host, frame)?;
+            self.prepare_external(motion, borrowed, true)?;
             let step = traffic
                 .step_owned_with_vehicles_deferred(
                     graph,
@@ -490,8 +494,12 @@ impl NativeMotionBridge {
         &mut self,
         motion: &NativeMotion,
         borrowed: Option<(usize, ExternalBody)>,
+        owned: bool,
     ) -> Result<(), Error> {
-        self.external.clear();
+        if !owned {
+            self.external.clear();
+        }
+        let extra_count = self.external.len();
         for v in motion.loose() {
             if self.external.len() == 1024 {
                 return Err(Error::Limit);
@@ -501,6 +509,7 @@ impl NativeMotionBridge {
                     .map_err(Error::Traffic)?,
             );
         }
+        self.external.rotate_left(extra_count);
         if let Some((position, body)) = borrowed {
             if self.external.len() == 1024 || position > self.external.len() {
                 return Err(Error::Ownership);
@@ -511,11 +520,41 @@ impl NativeMotionBridge {
         Ok(())
     }
     fn owned_snapshot(
+        &mut self,
         host: &impl native_motion::HostBodies,
         frame: &Frame<'_>,
     ) -> Result<(native_traffic::HostSnapshot, Option<(usize, ExternalBody)>), Error> {
         if !std::ptr::eq(host.game(), frame.game) {
             return Err(Error::Ownership);
+        }
+        self.external.clear();
+        if host.external_count() > 1024 {
+            return Err(Error::Limit);
+        }
+        for index in 0..host.external_count() {
+            let key = host.external_key(index).ok_or(Error::Ownership)?;
+            let Key::City(id) = key else {
+                return Err(Error::Ownership);
+            };
+            let body = host.body(key).ok_or(Error::Ownership)?;
+            if host.controls(key)
+                || host.keys().contains(&Some(key))
+                || host.borrowed_loose_index(key).is_some()
+            {
+                return Err(Error::Ownership);
+            }
+            self.external.push(
+                ExternalBody::from_car(
+                    BodyKey::City(id),
+                    body.car,
+                    body.support,
+                    host.external_active(key),
+                    body.held,
+                    false,
+                )
+                .map_err(Error::Traffic)?
+                .with_emergency(host.external_emergency(key)),
+            );
         }
         let mut values = [None; 2];
         let mut borrowed = None;
@@ -542,6 +581,16 @@ impl NativeMotionBridge {
                 values[i] = Some(value)
             }
         }
+        if host
+            .keys()
+            .into_iter()
+            .flatten()
+            .filter(|&key| host.controls(key))
+            .count()
+            != usize::from(frame.game.driving)
+        {
+            return Err(Error::Ownership);
+        }
         let snapshot = native_traffic::HostSnapshot::from_values(values).map_err(Error::Traffic)?;
         Ok((snapshot, borrowed))
     }
@@ -566,7 +615,7 @@ impl NativeMotionBridge {
             return Err(Error::Sequence);
         }
         let result = (|| {
-            self.prepare_external(motion, borrowed)?;
+            self.prepare_external(motion, borrowed, hosts.is_some())?;
             let receipt = match ready {
                 BodyReadiness::Legacy(ready) if hosts.is_some() => traffic.step_owned_with_people(
                     graph,
@@ -715,6 +764,16 @@ impl NativeMotionBridge {
             after_bags,
         )
     }
+    /// Actual pair callbacks share the existing Step/Crowd/RNG. Preflight is
+    /// pure; Released runs after real rider effects and before resolution;
+    /// Resolved runs after genuine low-closing/non-traffic correction/dents.
+    #[allow(clippy::too_many_arguments)]
+    pub fn collide_owned_with_contacts<H:native_motion::HostBodies>(
+        &mut self,motion:&mut NativeMotion,traffic:&mut NativeTraffic,host:&mut H,world:&impl Ground,
+        cycles:Option<(&mut cycles::NativeCycleContacts,&mut cycles::Inputs<'_>)>,
+        after_bags:impl FnOnce(&mut cycles::Inputs<'_>,&H,&NativeTraffic,&NativeMotion)->Result<(),Error>,
+        contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
+    )->Result<(),Error>{self.collide_impl_with_pair(motion,traffic,host,world,cycles,after_bags,contact)}
     #[allow(clippy::too_many_arguments)]
     fn collide_impl<H: native_motion::HostBodies>(
         &mut self,
@@ -729,6 +788,24 @@ impl NativeMotionBridge {
             &NativeTraffic,
             &NativeMotion,
         ) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.collide_impl_with_pair(motion,traffic,game,world,cycles,after_bags,|_,_,_,_,_|Ok(()))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn collide_impl_with_pair<H: native_motion::HostBodies>(
+        &mut self,
+        motion: &mut NativeMotion,
+        traffic: &mut NativeTraffic,
+        game: &mut H,
+        world: &impl Ground,
+        cycles: Option<(&mut cycles::NativeCycleContacts, &mut cycles::Inputs<'_>)>,
+        after_bags: impl FnOnce(
+            &mut cycles::Inputs<'_>,
+            &H,
+            &NativeTraffic,
+            &NativeMotion,
+        ) -> Result<(), Error>,
+        mut contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
     ) -> Result<(), Error> {
         if let Some(e) = self.fault {
             return Err(e);
@@ -754,7 +831,7 @@ impl NativeMotionBridge {
                         .with_inputs(|input| after_bags(input, game, traffic, motion))
                         .and_then(|()| {
                             motion
-                                .collide_owned(game, &mut Access(traffic), world, &mut effects)
+                                .collide_owned_with_contacts(game,&mut Access(traffic),world,&mut effects,&mut|motion,host,access,effects,notice|effects.with_inputs(|input|contact(Some(input),host,access.0,motion,notice)).map_err(|_|native_motion::Error::ContactCallback))
                                 .and_then(|()| {
                                     motion.collide_standing_owned(
                                         game,
@@ -769,7 +846,7 @@ impl NativeMotionBridge {
                 }
             } else {
                 motion
-                    .collide_owned_without_cycles(game, &mut Access(traffic), world)
+                    .collide_owned_without_cycles_with_contacts(game,&mut Access(traffic),world,&mut|motion,host,access,notice|contact(None,host,access.0,motion,notice).map_err(|_|native_motion::Error::ContactCallback))
                     .and_then(|()| {
                         motion.collide_standing_owned_without_cycles(
                             game,
@@ -1031,7 +1108,18 @@ impl NativeMotionBridge {
     ) -> Result<PresentationReadiness, Error> {
         let mut ready =
             self.presentation_readiness(motion, traffic, world)? == PresentationReadiness::Ready;
-        for key in host.keys().into_iter().flatten() {
+        let keys = host.keys();
+        if host.external_count() > 1024 {
+            return self.latch(Err(Error::Limit));
+        }
+        for index in 0..keys.len() + host.external_count() {
+            let key = if index < keys.len() {
+                let Some(key) = keys[index] else { continue };
+                key
+            } else {
+                host.external_key(index - keys.len())
+                    .ok_or(Error::Ownership)?
+            };
             let b = host.body(key).ok_or(Error::Ownership)?;
             sop_core::driving::body_contact::validate(b.car).map_err(|_| Error::Pose)?;
             if b.support.height.is_none_or(|h| !h.is_finite()) {
@@ -1094,6 +1182,13 @@ impl NativeMotionBridge {
                     Err(presentation::ExtractError::Unready) => (),
                     Err(_) => return self.latch(Err(Error::Pose)),
                 }
+            }
+        }
+        for index in 0..host.external_count() {
+            let key = host.external_key(index).ok_or(Error::Ownership)?;
+            let b = host.body(key).ok_or(Error::Ownership)?;
+            if !b.held {
+                host.refresh_transform(key, world).map_err(Error::Motion)?;
             }
         }
         self.refresh_poses(motion, traffic, world)?;

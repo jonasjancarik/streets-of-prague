@@ -351,6 +351,24 @@ fn unsupported_ram_and_malformed_geometry_do_not_mutate_the_original_save() {
 }
 struct Flat;
 #[test]
+fn one_star_heat_is_owned_opt_in_and_new_capture_keeps_source_schema() {
+    let data=capture(&game()).patched([
+        SavePatch::from_raw(&["heat"],"2.5"),
+        SavePatch::from_raw(&["car"],"null"),
+    ]).unwrap();
+    let original=persistence::encode(&data).unwrap();
+    let old=restore::Resume::from_data(Arc::new(data.clone()),&index()).unwrap();
+    assert!(old.qualify("#a03f3f").is_err());
+    let resume=restore::Resume::from_data(Arc::new(data.clone()),&index()).unwrap().with_police(true);
+    resume.qualify("#a03f3f").unwrap();assert_eq!(resume.police_heat(),2.5);
+    let snapshot=Session::snapshot(2.,&game(),&progress(),"#a03f3f",7).unwrap().with_police_heat(1.25).unwrap();
+    let saved=WriteJob{root:PathBuf::new(),index:index(),base:Some(Arc::new(data.clone())),base_car_key:None,snapshot,slot:"hand:2".into()}.capture().unwrap();
+    assert_eq!(saved.field_value(&["heat"]).unwrap(),Some(json!(1.25)));
+    assert!(saved.field_raw(&["confiscated"]).unwrap().is_none());
+    assert_eq!(persistence::encode(&data).unwrap(),original);
+    for raw in ["4","25"]{let data=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();assert!(restore::Resume::from_data(Arc::new(data),&index()).unwrap().with_police(true).qualify("#a03f3f").is_err());}
+}
+#[test]
 fn fixed_weather_source_load_and_new_capture_preserve_opaque_siblings(){
     for kind in ["clear","cloudy","rain","snow"]{
         let data=capture(&game()).patched([

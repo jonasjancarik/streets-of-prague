@@ -51,6 +51,7 @@ pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
+pub use city_cars::near::police as police_cars;
 pub use city_cars::near::drivers as near_city_drivers;
 pub use native_wires::{ReadyNativeWires, WireStatus};
 pub mod device_loss;
@@ -121,6 +122,7 @@ pub struct Renderer {
     tunnel_materials: Option<tunnel_materials::TunnelMaterials>,
     canopy: Option<canopy::Canopy>,
     hatch: Option<hatch::ReadyHatch>,
+    original_hatch_visible: bool,
     hatch_owner: std::sync::Arc<()>,
     detailed_avatar: Option<avatar::ReadyAvatar>,
     detailed_avatar_visible: bool,
@@ -151,7 +153,9 @@ pub struct Renderer {
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
+    police_people: Option<city_avatars::ReadyCityAvatars>,
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
+    police_cars: Option<police_cars::ReadyPoliceCars>,
     formed_sedan: Option<native_formed_sedan::Installed>,
     formed_coupe: Option<native_formed_coupe::Installed>,
     near_city_drivers: Option<near_city_drivers::ReadyNearCityDrivers>,
@@ -344,13 +348,16 @@ impl Renderer {
             tunnel_materials: None,
             canopy: None,
             hatch: None,
+            original_hatch_visible: true,
             detailed_avatar: None,
             detailed_avatar_visible: false,
             original_hatch_cockpit: false,
             furniture_bins: None,
             signal_heads: None,
             city_avatars: None,
+            police_people: None,
             near_city_cars: None,
+            police_cars: None,
             formed_sedan: None,
             formed_coupe: None,
             near_city_drivers: None,
@@ -766,6 +773,9 @@ impl Renderer {
             }
         }
     }
+    pub fn original_hatch_visible(&mut self, visible: bool) {
+        self.original_hatch_visible=visible;
+    }
     pub fn avatar_visible(&mut self, visible: bool) {
         self.avatar_visible = visible;
     }
@@ -917,6 +927,7 @@ impl Renderer {
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()
             + self.retained_city_avatar_buffer_bytes()
+            + self.retained_police_person_buffer_bytes()
             + self.retained_lighting_buffer_bytes()
             + self.retained_atmosphere_buffer_bytes()
             + self.retained_native_asphalt_uniform_bytes()
@@ -930,6 +941,7 @@ impl Renderer {
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_BUFFER_BYTES)
             + self.retained_city_car_buffer_bytes()
             + self.retained_near_city_car_buffer_bytes()
+            + self.retained_police_car_buffer_bytes()
             + self.retained_formed_sedan_buffer_bytes()
             + self.retained_formed_coupe_buffer_bytes()
             + self.retained_near_city_driver_buffer_bytes()
@@ -955,6 +967,7 @@ impl Renderer {
         self.actors.iter().map(Actor::texture_bytes).sum::<u64>()
             + self.retained_detailed_avatar_texture_bytes()
             + self.retained_city_avatar_texture_bytes()
+            + self.retained_police_person_texture_bytes()
             + self.retained_simple_people_texture_bytes()
     }
     /// All retained scene textures; named family line items are included here.
@@ -977,6 +990,7 @@ impl Renderer {
             + self.retained_native_display_texture_bytes()
             + self.retained_native_window_texture_bytes()
             + self.retained_near_city_car_texture_bytes()
+            + self.retained_police_car_texture_bytes()
             + self.retained_formed_sedan_texture_bytes()
             + self.retained_formed_coupe_texture_bytes()
             + self.retained_stop_sign_texture_bytes()
@@ -1169,6 +1183,9 @@ impl Renderer {
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, false, false);
             }
+            if let Some(cars) = &self.police_cars {
+                cars.draw(&mut pass, &mut stats, false, false);
+            }
             if let Some(drivers) = &self.near_city_drivers {
                 drivers.draw(&mut pass, &mut stats, false);
             }
@@ -1184,6 +1201,9 @@ impl Renderer {
             if let Some(people) = &self.city_avatars {
                 people.draw(&mut pass, &mut stats, false);
             }
+            if let Some(people) = &self.police_people {
+                people.draw(&mut pass, &mut stats, false);
+            }
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
                 pass.set_bind_group(1, &canopy.bind, &[]);
                 for (i, vertices) in [&canopy.wing, &canopy.cords].into_iter().enumerate() {
@@ -1197,7 +1217,7 @@ impl Renderer {
             if let Some(pipeline) = &self.actor_pipeline {
                 pass.set_pipeline(pipeline);
                 for (index, actor) in self.actors.iter().enumerate() {
-                    if index == 0 && (!self.avatar_visible || self.detailed_avatar_visible) {
+                    if (index == 0 && (!self.avatar_visible || self.detailed_avatar_visible)) || (index == 1 && !self.original_hatch_visible) {
                         continue;
                     }
                     pass.set_bind_group(1, &actor.bind, &[]);
@@ -1215,7 +1235,7 @@ impl Renderer {
             {
                 avatar.draw(&mut pass, &mut stats);
             }
-            if let Some(hatch) = &self.hatch {
+            if let Some(hatch) = &self.hatch && self.original_hatch_visible {
                 // Glazing follows every opaque actor. One double-sided pass,
                 // source depth testing retained, no transparent depth writes.
                 hatch.draw(&mut pass, false, &mut stats);
@@ -1223,7 +1243,11 @@ impl Renderer {
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, false, true);
             }
+            if let Some(cars) = &self.police_cars {
+                cars.draw(&mut pass, &mut stats, false, true);
+            }
             if let Some(hatch) = &self.hatch
+                && self.original_hatch_visible
                 && !self.original_hatch_cockpit
             {
                 hatch.draw(&mut pass, true, &mut stats);

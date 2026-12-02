@@ -13,16 +13,39 @@ pub trait HostBodies {
     fn game(&self) -> &Game;
     fn game_mut(&mut self) -> &mut Game;
     fn controlled_key(&self) -> Key;
+    /// Actual Source arrest owns player pose/contact exclusion this step.
+    fn player_scripted(&self) -> bool {
+        false
+    }
     fn keys(&self) -> [Option<Key>; 2] {
         [Some(Key::Foreground), None]
     }
     fn active_keys(&self) -> [Option<Key>; 2];
+    /// Actual responder-owned City bodies, separate from player and Source
+    /// loose ownership. Default wrappers have no additional bodies. The same
+    /// body/car_mut/pair_mut methods must resolve every returned full key.
+    fn external_count(&self) -> usize {
+        0
+    }
+    fn external_key(&self, _index: usize) -> Option<Key> {
+        None
+    }
+    fn external_active(&self, _key: Key) -> bool {
+        false
+    }
+    /// Genuine Source chasing/responder siren role; ordinary/parked cars false.
+    fn external_emergency(&self, _key: Key) -> bool {
+        false
+    }
     /// Hosted entry remains in loose order; hosted exit rejoins at GetIn.left,
     /// before the remaining OutRise animation releases its actual target.
     fn borrowed_loose_index(&self, _key: Key) -> Option<usize> {
         None
     }
     fn body(&self, key: Key) -> Option<Body<'_>>;
+    /// Logical rental references may outlive genuine world-body retirement.
+    /// They are NEVER enumerated for movement, contacts, support or rendering.
+    fn logical_car(&self,key:Key)->Option<&Car>{self.body(key).map(|b|b.car)}
     fn car_mut(&mut self, key: Key) -> Option<&mut Car>;
     fn pair_mut(&mut self, a: Key, b: Key) -> Option<(&mut Car, &mut Car)>;
     fn refresh_transform(&mut self, key: Key, world: &impl Ground) -> Result<(), Error>;

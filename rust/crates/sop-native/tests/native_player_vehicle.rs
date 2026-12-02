@@ -32,6 +32,63 @@ impl Ground for Flat {
         false
     }
 }
+#[test]
+fn taken_keeps_only_actual_in_car_body_and_retains_city_lease_through_proxy_removal() {
+    use native_player_vehicle::Retired;
+    let mut graph=DriveGraph::default();
+    let _batch=graph.add_batch(serde_json::from_value(fixture()["raws"].clone()).unwrap()).unwrap();
+    let ids=CityIds::new(graph.budget(),1024).unwrap();
+    let mut game=Game::default();
+    let mut player=NativePlayerVehicle::default();
+    let mut motion=native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut none=player.keep_if_driving(4,&game).unwrap();
+    assert!(none.is_none());
+    assert!(matches!(player.retire_kept(4,&game,&mut motion,&mut none).unwrap(),Retired::None));
+    assert!(player.original_present());
+    player.prepare_original(&mut game,&Flat).unwrap();
+    game.driving=true;
+    let mut original=player.keep_if_driving(4,&game).unwrap();
+    assert_eq!(original.as_ref().unwrap().key(),Key::Foreground);
+    game.driving=false;
+    let before=serde_json::to_value(&game).unwrap();
+    let mut foreign=NativePlayerVehicle::default();
+    assert!(foreign.retire_kept(4,&game,&mut motion,&mut original).is_err());
+    assert!(player.retire_kept(5,&game,&mut motion,&mut original).is_err());
+    assert!(original.is_some() && player.original_present());
+    let proof=player.retire_kept(4,&game,&mut motion,&mut original).unwrap();
+    let Retired::Original(proof)=proof else {panic!("actual original proof")};
+    assert_eq!(proof.epoch(),4); assert_eq!(proof.key(),Key::Foreground);
+    assert!(proof.owns(&player)); assert!(!proof.owns(&foreign));
+    assert!(!player.current_present());
+    assert!(player.body(&game,Key::Foreground).is_none());
+    assert_eq!(serde_json::to_value(&game).unwrap(),before);
+    assert!(original.is_none());
+    let support=serde_json::to_value(&game.car_support).unwrap();let car=serde_json::to_value(&game.car).unwrap();
+    player.refresh_support(&mut game,&Flat);assert_eq!(player.advance_car_presentation(&mut game,0.2),0);
+    assert_eq!(serde_json::to_value(&game.car_support).unwrap(),support);assert_eq!(serde_json::to_value(&game.car).unwrap(),car);
+    // A genuinely fresh Source startup is a new present owner, never inferred
+    // absent from the source occupied-car field being null.
+    let mut player=NativePlayerVehicle::default();
+    let vehicle=source_vehicle(&graph,&ids); let id=vehicle.id();
+    let transfer=motion.reserve_control_return(vehicle).unwrap();
+    player.take_control(&mut game,transfer,&motion).unwrap();
+    let mut city=player.keep_if_driving(6,&game).unwrap();
+    let transfer=player.release_control(&mut game,&motion).unwrap();
+    motion.return_controlled(transfer).unwrap();
+    let hatch=serde_json::to_value(&game.car).unwrap();
+    let mut foreign_motion=native_motion::NativeMotion::new(Default::default()).unwrap();
+    assert!(player.retire_kept(6,&game,&mut foreign_motion,&mut city).is_err());
+    assert!(city.is_some() && motion.vehicle(id).is_some() && ids.is_live(id));
+    let retired=player.retire_kept(6,&game,&mut motion,&mut city).unwrap();
+    let Retired::City(retired)=retired else {panic!("actual city proof")};
+    assert_eq!(retired.key(),Key::City(id)); assert_eq!(retired.epoch(),6);
+    assert_eq!(retired.vehicle().id(),id);
+    assert!(motion.vehicle(id).is_none());
+    assert!(ids.is_live(id)); // actual lease still held for registry/proxy teardown
+    assert!(player.original_present());
+    assert_eq!(serde_json::to_value(&game.car).unwrap(),hatch);
+    drop(retired); assert!(!ids.is_live(id));
+}
 fn fixture() -> serde_json::Value {
     serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/cycle_admission.json"

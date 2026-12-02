@@ -1,0 +1,196 @@
+//! Shared actual Source teleportTo on-foot arrival. No reset/new body/clock.
+use crate::{
+    native_crowd::NativeCrowd, native_footfall, native_traffic::NativeTraffic,
+    navigation::Navigation,
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::{
+    network::{GraphMemory, WalkEdge},
+    play::{Game, Ground},
+};
+use sop_world::{
+    MapIndex,
+    streaming::{Coverage, NearbyTiles},
+};
+use std::{mem::size_of, sync::Arc};
+pub struct Arrival {
+    pub target: [f64; 2],
+    pub began: bool,
+    pub placed: bool,
+    pub crowd: Option<crate::native_crowd::arrival::Receipt>,
+    pub traffic_released: usize,
+}
+impl Arrival {
+    pub fn new(target: [f64; 2]) -> Self {
+        Self {
+            target,
+            began: false,
+            placed: false,
+            crowd: None,
+            traffic_released: 0,
+        }
+    }
+}
+#[allow(clippy::too_many_arguments)]
+#[allow(
+    dead_code,
+    reason = "Legacy no-responder wrapper retains exact default behavior"
+)]
+pub fn step(
+    at: &mut Arrival,
+    hold: &mut Option<&'static str>,
+    footfall: &native_footfall::Prepared,
+    index: &Arc<MapIndex>,
+    game: &mut Game,
+    nav: &Navigation,
+    coverage: &Coverage,
+    ground: &impl Ground,
+    crowd: &mut NativeCrowd,
+    traffic: &mut NativeTraffic,
+    random: &mut dyn FnMut() -> f64,
+) -> Result<bool> {
+    step_with_reset(
+        at,
+        hold,
+        footfall,
+        index,
+        game,
+        nav,
+        coverage,
+        ground,
+        crowd,
+        traffic,
+        random,
+        &mut || Ok(()),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+pub fn step_with_reset(
+    at: &mut Arrival,
+    hold: &mut Option<&'static str>,
+    footfall: &native_footfall::Prepared,
+    index: &Arc<MapIndex>,
+    game: &mut Game,
+    nav: &Navigation,
+    coverage: &Coverage,
+    ground: &impl Ground,
+    crowd: &mut NativeCrowd,
+    traffic: &mut NativeTraffic,
+    random: &mut dyn FnMut() -> f64,
+    before_scatter: &mut dyn FnMut() -> Result<()>,
+) -> Result<bool> {
+    ensure!(
+        footfall.owns(index, &nav.walk),
+        "foreign Source arrival map/graph"
+    );
+    ensure!(
+        !game.driving && !game.boarding.active(),
+        "Source arrival body role changed"
+    );
+    ensure!(
+        at.target.into_iter().all(f64::is_finite) && coverage.at(at.target).is_some(),
+        "Source arrival outside actual map"
+    );
+    if !at.began {
+        ensure!(
+            crowd.preflight_arrival(&nav.walk)? && traffic.preflight_arrival_release()?,
+            "Metro pending population changed during hold"
+        );
+        game.walker.end_flight();
+        game.walker_support.invalidate_teleport_position();
+        [game.walker.x, game.walker.y] = at.target;
+        game.walker.vx = 0.;
+        game.walker.vy = 0.;
+        at.began = true;
+    }
+    if !at.placed {
+        // All broad reads are real existing NativeKnown collision cells. Refuse on
+        // first unready query; no missing cell becomes empty or a guessed height.
+        let mut work = 0usize;
+        let point = sop_world::placement::nearest_walkable(
+            |x, y| {
+                work += 1;
+                ensure!(work <= 100_000, "Metro arrival placement work cap");
+                ensure!(ground.ready(x, y), "Metro arrival collision is preparing");
+                Ok(ground.base_cell(x, y))
+            },
+            game.walker.x,
+            game.walker.y,
+            150.,
+        );
+        let point = match point {
+            Ok(p) => p,
+            Err(e) if e.to_string() == "Metro arrival collision is preparing" => {
+                *hold = Some("The arrival pavement is preparing");
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        };
+        [game.walker.x, game.walker.y] = point;
+        game.walker_support.track(ground, point[0], point[1]);
+        ensure!(
+            game.walker_support.height.is_some_and(f64::is_finite),
+            "Metro arrival support invalid"
+        );
+        at.placed = true;
+    }
+    if at.crowd.is_none() {
+        // Fresh destination district in actual TileWorld.around receipt order. Never
+        // graph.edges(), a remembered origin list, or a reconstructed graph owner.
+        let mut nearby = NearbyTiles::new(49)?;
+        coverage.around([game.walker.x, game.walker.y], 180., &mut nearby)?;
+        let near = match nav.near(&nearby) {
+            Ok(n) => n,
+            Err(_) => {
+                *hold = Some("The destination walk graph is preparing");
+                return Ok(false);
+            }
+        };
+        let centre = coverage
+            .at([game.walker.x, game.walker.y])
+            .context("Metro arrival outside actual map coverage")?;
+        for dx in [-188., 0., 188.] {
+            for dy in [-188., 0., 188.] {
+                let point = [game.walker.x + dx, game.walker.y + dy];
+                if coverage
+                    .at(point)
+                    .is_none_or(|t| t.0.abs_diff(centre.0) > 1 || t.1.abs_diff(centre.1) > 1)
+                    || !ground.ready(point[0], point[1])
+                {
+                    *hold = Some("The actual destination district is preparing");
+                    return Ok(false);
+                }
+            }
+        }
+        let count = near.walk_shared().count();
+        ensure!(
+            count <= sop_core::footfall::MAX_EDGES,
+            "Metro destination sampler cap"
+        );
+        let _stage: GraphMemory = nav
+            .walk
+            .budget()
+            .reserve_memory(count * size_of::<Arc<WalkEdge>>() + 64)?;
+        let mut edges = Vec::new();
+        edges.try_reserve_exact(count)?;
+        edges.extend(near.walk_shared().cloned());
+        ensure!(
+            edges.capacity() == count,
+            "Metro destination sampler capacity"
+        );
+        crowd.sync_graph(&nav.walk, nav.revision())?;
+        let sampler = footfall.sampler(index, &nav.walk, &edges)?;
+        // Geometry/graph/budget preflight is complete before Source releases agents
+        // or consumes placement RNG. The actual kept person remains on its own route.
+        at.traffic_released = traffic.release_agents_for_arrival()?;
+        before_scatter()?;
+        at.crowd = Some(crowd.relocate_for_arrival(&sampler, ground, random)?);
+    }
+    if !crowd.arrival_support_ready(at.crowd.as_ref().unwrap(), ground)? {
+        *hold = Some("Relocated people's actual support is preparing");
+        return Ok(false);
+    }
+    *hold = None;
+    game.camera.fresh = true;
+    Ok(true)
+}

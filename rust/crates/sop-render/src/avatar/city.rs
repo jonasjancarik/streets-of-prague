@@ -668,6 +668,97 @@ impl Renderer {
             .as_ref()
             .map_or(0, ReadyCityAvatars::retained_cpu_bytes)
     }
+    /// Actual single-person Source uniform role; no civilian donor/outfit.
+    pub async fn prepare_police_people(&self,source:&PreparedAvatar)->Result<ReadyCityAvatars>{
+        ensure!(source.source.choice.index()==10 && source.source.images.iter().any(|im|im.name=="police-male-adult-10"),"actual Source police role required");
+        self.prepare_city_avatars(source,MAX_INSTANCES as u8).await
+    }
+    pub fn install_police_people(
+        &mut self,
+        ready: ReadyCityAvatars,
+        source: &AvatarSource,
+    ) -> Result<()> {
+        ready.check(self)?;
+        ensure!(
+            ready.owns(source),
+            "police person install model owner mismatch"
+        );
+        self.police_people = Some(ready);
+        Ok(())
+    }
+    pub fn update_police_people(
+        &mut self,
+        source: &AvatarSource,
+        instances: &[Instance<'_>],
+    ) -> Result<()> {
+        let ready = self
+            .police_people
+            .as_ref()
+            .context("police persons not prepared")?;
+        ready.check(self)?;
+        ensure!(
+            ready.owns(source),
+            "police person update model owner mismatch"
+        );
+        let ready = self.police_people.as_mut().unwrap();
+        ready.frame.prepare(source, instances)?;
+        if !ready.frame.packed.is_empty() {
+            let bytes = bytemuck::cast_slice(&ready.frame.packed);
+            self.queue.write_buffer(&ready.pose, 0, bytes);
+            if self.profiling {
+                let mut uploads = self.uploads.lock().unwrap();
+                uploads.0 += bytes.len() as u64;
+                uploads.1 += 1;
+            }
+        }
+        Ok(())
+    }
+    pub fn clear_police_people(&mut self) {
+        if let Some(ready) = &mut self.police_people {
+            ready.frame.clear();
+        }
+    }
+    pub(crate) fn check_police_people_source(&self) -> Result<()> {
+        if let Some(ready) = &self.police_people {
+            ready.check(self)?;
+            ensure!(
+                ready.source.is_some(),
+                "police person bank requires source-profile preparation"
+            );
+        }
+        Ok(())
+    }
+    pub fn police_people_ready_for(&self, source:&AvatarSource)->bool {
+        self.police_people.as_ref().is_some_and(|r|r.check(self).is_ok()&&r.owns(source))
+    }
+    pub fn police_people_ready(&self) -> bool {
+        self.police_people
+            .as_ref()
+            .is_some_and(|r| r.check(self).is_ok())
+    }
+    pub fn police_person_status(&self) -> Status {
+        self.police_people
+            .as_ref()
+            .map_or_else(Status::default, ReadyCityAvatars::status)
+    }
+    pub fn retained_police_person_buffer_bytes(&self) -> u64 {
+        self.police_people
+            .as_ref()
+            .map_or(0, ReadyCityAvatars::buffer_bytes)
+    }
+    pub fn retained_police_person_texture_bytes(&self) -> u64 {
+        self.police_people
+            .as_ref()
+            .map_or(0, ReadyCityAvatars::texture_bytes)
+    }
+    pub fn retained_police_person_bytes(&self) -> u64 {
+        self.retained_police_person_buffer_bytes() + self.retained_police_person_texture_bytes()
+    }
+    pub fn retained_police_person_cpu_bytes(&self) -> usize {
+        self.police_people
+            .as_ref()
+            .map_or(0, ReadyCityAvatars::retained_cpu_bytes)
+    }
 }
 
 #[cfg(test)]

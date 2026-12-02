@@ -5,10 +5,18 @@ use super::*;
 
 #[derive(Debug)]
 pub struct ReturnReservation {
-    owner: Arc<AtomicU64>,
+    pub(super) owner: Arc<AtomicU64>,
     id: CityActorId,
 }
+#[derive(Debug)]
+pub(crate) struct ReturnOwner(Arc<AtomicU64>);
+impl ReturnOwner {
+    pub(crate) fn same(&self, motion: &NativeMotion) -> bool {
+        Arc::ptr_eq(&self.0, &motion.return_slot)
+    }
+}
 impl ReturnReservation {
+    pub(crate) fn owner(&self) -> ReturnOwner { ReturnOwner(self.owner.clone()) }
     pub fn id(&self) -> CityActorId {
         self.id
     }
@@ -37,9 +45,9 @@ impl Drop for ReturnReservation {
 }
 #[derive(Debug)]
 pub struct ControlTransfer {
-    vehicle: CityVehicle,
-    reservation: ReturnReservation,
-    state: ReturnMotionState,
+    pub(super) vehicle: CityVehicle,
+    pub(super) reservation: ReturnReservation,
+    pub(super) state: ReturnMotionState,
 }
 /// Source Car.settled survives changing who controls the same object. Current
 /// genuine pose can be refreshed while controlled; no source wheel reset is
@@ -79,6 +87,7 @@ pub struct RejectedTransfer {
 }
 
 impl NativeMotion {
+    pub(crate) fn source_owner(&self)->ReturnOwner{ReturnOwner(self.return_slot.clone())}
     pub fn reserved_returns(&self) -> usize {
         usize::from(self.return_slot.load(Ordering::Acquire) != 0)
     }
@@ -246,6 +255,10 @@ impl NativeMotion {
         if let Err(error) = result {
             return Err(RejectedTransfer { error, transfer });
         }
+        self.publish_return(transfer,original);
+        Ok(())
+    }
+    pub(super) fn publish_return(&mut self,transfer:ControlTransfer,original:bool){
         let (vehicle, reservation, state) = transfer.into_parts();
         let i = if original {
             state.source_index.expect("preflight original insertion")
@@ -267,6 +280,5 @@ impl NativeMotion {
             self.indices[v.vehicle.id().slot() as usize] = Some(index)
         }
         drop(reservation);
-        Ok(())
     }
 }

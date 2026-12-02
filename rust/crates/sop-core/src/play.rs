@@ -110,6 +110,12 @@ pub enum View {
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlayOptions {
+    /// A genuine Source choreography owner (Arrest) steps this same Walker.
+    /// Car motion and world/health clocks retain their ordinary authority.
+    pub external_walker_motion: bool,
+    /// A genuine host retirement removed the current stored car from the world.
+    /// Its real data may remain inert; driving/boarding with absence is invalid.
+    pub car_absent: bool,
     /// Host proves the visible canopy's retained resources are prepared.
     pub canopy_ready: bool,
     /// Host runs the source person capsule pass after actual city/body updates.
@@ -241,10 +247,15 @@ impl Game {
     pub fn interact(&mut self, ground: &impl Ground) -> bool {
         self.interact_mode(ground, false)
     }
+    pub fn interact_with_options(&mut self, ground: &impl Ground, options: PlayOptions) -> bool {
+        !options.car_absent && self.interact_mode(ground, false)
+    }
     /// Source internal/test enterOrExit(quick=true), explicitly requested by caller.
     pub fn interact_quick(&mut self, ground: &impl Ground) -> bool {
         self.interact_mode(ground, true)
     }
+    /// Source GetIn.cancel shared by genuine scripted transitions.
+    pub fn cancel_boarding(&mut self){let previous=self.boarding.door_mask();self.boarding.cancel(&self.car,&mut self.walker);self.sync_boarding_doors(previous);}
     fn sync_boarding_doors(&mut self, previous: u8) {
         for n in 1..=4 {
             let on = self.boarding.open_doors.contains(&n);
@@ -428,6 +439,9 @@ impl Game {
     /// Shared with the host's streaming/demand policy: body identity is not a
     /// reason to demand a far parked hatch for local pedestrian movement.
     pub fn requires_car_support(&self, options: PlayOptions) -> bool {
+        if options.car_absent {
+            return false;
+        }
         self.driving || self.boarding.active() || !options.actor_local_parked_car
     }
     pub fn step_ready_with_options(
@@ -436,11 +450,21 @@ impl Game {
         dt: f64,
         options: PlayOptions,
     ) -> bool {
-        if self.paused || !dt.is_finite() || dt <= 0. {
+        if self.paused || !dt.is_finite() || dt <= 0.
+            || (options.car_absent && (self.driving || self.boarding.active()))
+        {
             return false;
         }
-        let car_ready = native_car::readiness(&self.car, ground, dt.min(0.05));
-        let actors_ready = if self.requires_car_support(options) {
+        let car_ready = if options.car_absent {
+            Ok(())
+        } else {
+            native_car::readiness(&self.car, ground, dt.min(0.05))
+        };
+        let actors_ready = if options.car_absent {
+            [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
+                .into_iter()
+                .all(|[x, y]| ground.ready(self.walker.x + x, self.walker.y + y))
+        } else if self.requires_car_support(options) {
             car_ready.is_ok()
         } else {
             matches!(car_ready, Ok(()) | Err(native_car::Error::Unready))
@@ -481,7 +505,11 @@ impl Game {
         self.elapsed += dt;
         self.orbit_age += dt;
         self.last_impact = 0.;
-        self.refresh_support(ground);
+        if options.car_absent {
+            self.walker_support.track(ground, self.walker.x, self.walker.y);
+        } else {
+            self.refresh_support(ground);
+        }
         let ctl = if scripted {
             let previous = self.boarding.door_mask();
             if self.walker.down > 0. {
@@ -517,22 +545,25 @@ impl Game {
         } else {
             ctl
         };
-        self.car_held = options.actor_local_parked_car
+        self.car_held = !options.car_absent
+            && options.actor_local_parked_car
             && !self.driving
             && !scripted
             && matches!(
                 native_car::readiness(&self.car, ground, dt),
                 Err(native_car::Error::Unready)
             );
-        let step=step_car(&mut self.car,&mut self.car_support,CarStepRequest {
+        let step = if options.car_absent { native_car::Step::default() } else {
+            step_car(&mut self.car,&mut self.car_support,CarStepRequest {
             controls:self.driving.then_some(ctl),held:self.car_held,
             externally_parked:options.external_parked_car_motion && !self.driving && !scripted,
-        },dt)?;
+        },dt)?
+        };
         self.native_impacts = step.impacts;
         self.last_impact = step.impact;
         self.collisions += step.collisions;
         self.distance_driven += step.distance;
-        if !self.driving && !scripted {
+        if !self.driving && !scripted && !options.external_walker_motion {
             let ctl = self.on_foot_controls(ctl);
             let collision_support = self.walker_support.clone();
             let walk_ground = collision_support.view(ground);
@@ -545,7 +576,7 @@ impl Game {
             let car_solid = |x: f64, y: f64| {
                 let shape = self.car.dimensions();
                 // main.ts apart(): traffic on another deck cannot touch a walker.
-                if car_apart || options.external_person_contacts {
+                if options.car_absent || car_apart || options.external_person_contacts {
                     return false;
                 }
                 let (c, s) = (self.car.h.cos(), self.car.h.sin());

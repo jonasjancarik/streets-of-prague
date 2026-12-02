@@ -23,7 +23,7 @@ use sop_core::{
     presentation::{self, Transform},
     traffic::{
         self, AdmissionGate, CarKey, CarMode, CityVehicle, ControllerInputs, ControllerLimits,
-        ExternalCar, Obstacle, ObstacleBuffer, ObstacleKind, SignalProvider, SpawnCandidate,
+        Emergency, ExternalCar, Obstacle, ObstacleBuffer, ObstacleKind, SignalProvider, SpawnCandidate,
         SpawnKind, SpawnOutcome, SpawnSampler, Traffic, TrafficEvent, TrafficLimits, VehicleNeed,
     },
     two_wheel::Kind as CycleKind,
@@ -232,8 +232,10 @@ pub struct ExternalBody {
     moving: bool,
     standing: bool,
     mounted_rider: bool,
+    emergency: bool,
 }
 impl ExternalBody {
+    pub(crate) fn with_emergency(mut self,on:bool)->Self{self.emergency=on;self}
     pub fn from_vehicle(v: &CityVehicle, moving: bool, held: bool) -> Result<Self, NetworkError> {
         body_contact::validate(&v.car).map_err(|_| NetworkError::Invalid("external loose body"))?;
         if v.support.height.is_some_and(|h| !h.is_finite()) {
@@ -244,6 +246,7 @@ impl ExternalBody {
         Ok(Self {
             key: BodyKey::City(v.id()),
             player: false,
+            emergency: false,
             x: c.x,
             y: c.y,
             h: c.h,
@@ -270,7 +273,7 @@ impl HostSnapshot {
             .flatten()
             .filter(|b| b.key == BodyKey::Foreground)
             .count()
-            != 1
+            > 1
             || values.iter().flatten().filter(|b| b.player).count() > 1
         {
             return Err(NetworkError::Invalid("owned host snapshot"));
@@ -296,6 +299,7 @@ impl ExternalBody {
         Ok(Self {
             key,
             player,
+            emergency: false,
             x: car.x,
             y: car.y,
             h: car.h,
@@ -556,6 +560,7 @@ pub struct NativeTraffic {
     external_bodies: Vec<ExternalBody>,
     people: Vec<PersonObstacle>,
     external: Vec<ExternalCar>,
+    emergencies: Vec<Emergency>,
     external_mask: Vec<Option<CityActorId>>,
     retired_mask: Vec<Option<CityActorId>>,
     query: RefCell<QueryMarks>,
@@ -610,7 +615,7 @@ impl NativeTraffic {
             ControllerLimits {
                 obstacles: limits.circles,
                 external_cars: 1025,
-                emergencies: 0,
+                emergencies: 1024,
                 events: limits.events,
                 ..Default::default()
             },
@@ -630,8 +635,11 @@ impl NativeTraffic {
             paint_cache: vec![None; 1024],
             next_poses: Vec::with_capacity(limits.agents),
             external_bodies: Vec::with_capacity(1025),
-            people: Vec::with_capacity(8),
+            // Crowd remains capped at eight. Additional actual officer/crew
+            // people share the SAME host-wide 1024 actor identity capacity.
+            people: Vec::with_capacity(1024),
             external: Vec::with_capacity(1025),
+            emergencies: Vec::with_capacity(1024),
             external_mask: vec![None; 1024],
             retired_mask: vec![None; 1024],
             query: RefCell::new(QueryMarks {
@@ -775,6 +783,36 @@ impl NativeTraffic {
     }
     pub fn vehicle_mut(&mut self, id: CityActorId) -> Option<&mut CityVehicle> {
         self.traffic.vehicle_mut(id)
+    }
+    /// Actual Police.update explicit patrol branch, before the traffic snapshot.
+    /// A failed body/capacity preflight retains the exact sealed candidate.
+    pub(crate) fn prepare_police_patrol(
+        &self,graph:&DriveGraph,sampler:&SpawnSampler,random:&mut dyn FnMut()->f64,
+        avoid:&mut impl FnMut([f64;2],&DriveEdge,f64)->bool,
+    )->Result<Option<SpawnCandidate>,NetworkError>{
+        if self.fault.is_some()||self.pending_population.is_some(){return Err(NetworkError::Invalid("police patrol traffic phase"))}
+        if !matches!(sampler.kind(),SpawnKind::Explicit(kind) if kind=="police"){return Err(NetworkError::Invalid("police patrol sampler"))}
+        self.traffic.prepare_candidate(graph,sampler,random,avoid)
+    }
+    pub(crate) fn admit_police_patrol(
+        &mut self,graph:&DriveGraph,candidate:SpawnCandidate,ready:&mut impl FnMut()->bool,
+        random:&mut dyn FnMut()->f64,
+    )->Result<SpawnOutcome,NetworkError>{
+        if self.fault.is_some()||self.pending_population.is_some(){return Err(NetworkError::Invalid("police patrol admission phase"))}
+        if self.events.len()==self.limits.events{return Err(NetworkError::Limit("police patrol event capacity"))}
+        let outcome=self.traffic.admit_police(graph,candidate,ready,random)?;
+        if let SpawnOutcome::Spawned(id)=outcome{self.event(Event::Spawned(id))?;}
+        Ok(outcome)
+    }
+    pub(crate) fn police_ids(&self)->&CityIds{&self.ids}
+    pub(crate) fn police_owner(&self)->&Arc<()>{&self.population_owner}
+    #[allow(clippy::result_large_err,reason="Retain the exact linear car/lease on failed handoff without allocating")]
+    pub(crate) fn rejoin_police(&mut self,graph:&DriveGraph,vehicle:CityVehicle,edge:Arc<DriveEdge>,station:f64,random:&mut dyn FnMut()->f64)->Result<(),traffic::PoliceReturnError>{self.traffic.adopt_police(graph,vehicle,edge,station,random)}
+    /// Source Traffic.release clears grounded/roadLevel and moves this SAME
+    /// lease into Police.enlist. It never certifies a vacant cabin.
+    pub(crate) fn enlist_police(&mut self,id:CityActorId)->Option<CityVehicle>{
+        self.vehicle(id)?.police_body_key()?;
+        self.traffic.detach(id)
     }
     pub fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle> {
         self.traffic.detach_after_body_contact(id)
@@ -1125,6 +1163,7 @@ impl NativeTraffic {
         self.honk_origins.clear();
         self.cycle_honk_origins.clear();
         self.external_bodies.clear();
+        self.emergencies.clear();
         self.people.clear();
         self.external_mask.fill(None);
         self.retired_mask.fill(None);
@@ -1159,7 +1198,7 @@ impl NativeTraffic {
                 ..Default::default()
             });
         }
-        if people.len() > 8 {
+        if people.len() > 1024 {
             return Err(NetworkError::Limit("native crowd snapshot"));
         }
         for (i, p) in people.iter().enumerate() {
@@ -1197,6 +1236,11 @@ impl NativeTraffic {
                 .any(|b| b.key == BodyKey::Foreground)
             {
                 return Err(NetworkError::Invalid("duplicate original host body"));
+            }
+            if body.emergency {
+                let BodyKey::City(id)=body.key else{return Err(NetworkError::Invalid("external emergency must be actual City body"))};
+                if self.emergencies.len()==1024{return Err(NetworkError::Limit("actual emergency sources"));}
+                self.emergencies.push(Emergency{key:Some(CarKey(id.encoded())),x:body.x,y:body.y,h:body.h,vx:body.vx,vy:body.vy,gz:body.height});
             }
             self.external_bodies.push(body);
         }
@@ -1411,7 +1455,7 @@ impl NativeTraffic {
         let mut inputs = ControllerInputs {
             near: &mut near,
             external_cars: &self.external,
-            emergencies: &[],
+            emergencies: &self.emergencies,
             signals: if self.signals.source.is_some() {
                 SignalProvider::Query(&mut signal_query)
             } else {
@@ -1773,6 +1817,7 @@ impl NativeTraffic {
                 * std::mem::size_of::<CyclePose>()
             + self.external_bodies.capacity() * std::mem::size_of::<ExternalBody>()
             + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
+            + self.emergencies.capacity()*std::mem::size_of::<Emergency>()
             + self.external.capacity() * std::mem::size_of::<ExternalCar>()
             + self.query.borrow().slots.capacity()
                 * std::mem::size_of::<(Option<CityActorId>, u64)>()
@@ -1797,7 +1842,7 @@ impl NativeTraffic {
             .collect();
         serde_json::json!({"profile":"native_known_actors","missing":["signals","scheduled_buses","city_parked_cars","full_crowd_population","trams","responders","furniture"],
             "profiles":profiles,"signals":self.signal_status(),
-            "people_snapshot":self.people.len(),"cycles":self.cycle_poses,"mounted_riders":self.mounted_riders(),
+            "people_snapshot":self.people.len(),"emergency_snapshot":self.emergencies.len(),"cycles":self.cycle_poses,"mounted_riders":self.mounted_riders(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
             "initial_complete":self.initialized && !self.initial_cancelled && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),
             "initial_cancelled":self.initial_cancelled,"arrival_population_cancelled":self.arrival_population_cancelled,

@@ -1,0 +1,1726 @@
+//! Actual Source police owners. The shared car mover/contact passes retain
+//! sole motion authority; this module owns policy, leases and ordinary inputs.
+use crate::{
+    native_crowd::NativeCrowd,
+    native_motion::{self, HostBodies},
+    native_police_assets::Assets,
+    native_police_routes,
+    native_traffic::NativeTraffic,
+    navigation::Navigation,
+};
+use sop_core::{
+    arrest::Officer as Actor,
+    city_identity::{ActorLease, CityActorId, CityIds},
+    driving::{Car, Controls},
+    network::{DriveGraphIdentity, GraphMemory, NetworkError, Point},
+    play::{Ground, native_car},
+    police::{self, Crime, CrimeResult, Follower, FootState, Target, Wanted, Way},
+    presentation::{self, Transform},
+    support::Support,
+    traffic::{CityVehicle, SpawnCandidate, SpawnKind, SpawnOutcome, SpawnSampler},
+    vehicle::RoadConditions,
+};
+use sop_world::{models::avatar::AvatarController, streaming::Coverage};
+use std::sync::Arc;
+
+#[path = "native_police_bodies.rs"]
+mod bodies;
+pub use bodies::Bodies;
+#[path = "native_police_people.rs"]
+mod people;
+#[allow(
+    unused_imports,
+    reason = "Actual external person owner also serves focused path-imported carriers"
+)]
+pub use people::ContactOwner;
+#[path = "native_police_contacts.rs"]
+mod contacts;
+#[allow(
+    unused_imports,
+    reason = "Actual inline contact owner also serves focused path-imported carriers"
+)]
+pub use contacts::PairInput;
+#[path = "native_police_arrest.rs"]
+pub mod arrest;
+pub const MAX_CARS: usize = 16;
+pub const MAX_OFFICERS: usize = 8;
+/// Real renderer/aggregate-capacity proof. No public bool can admit an officer.
+pub trait Pictures {
+    fn preflight(&self, assets: &Assets, additional_people: usize) -> Result<(), NetworkError>;
+}
+/// Actual map visibility and complete local collision coverage. A missing
+/// rectangle must refuse, never turn a missing collision cell into empty space.
+pub trait Environment {
+    type World: Ground;
+    fn world(&self) -> &Self::World;
+    fn offscreen(&self, point: Point) -> bool;
+    fn foot_scope(&self, from: Point, to: Point) -> Result<(), NetworkError>;
+    fn red_against(&self, point: Point, heading: f64, far: f64) -> Result<bool, NetworkError>;
+}
+pub struct Frame<'a, E: Environment, H: HostBodies> {
+    pub environment: &'a E,
+    pub bodies: &'a mut H,
+    pub navigation: &'a Navigation,
+    pub coverage: &'a Coverage,
+    pub crowd: &'a mut NativeCrowd,
+    pub target: Target,
+    pub dt: f64,
+    pub stamp: u64,
+    pub dim: f64,
+    pub conditions: RoadConditions,
+    /// Actual other owners' still-required ejection/person capacity.
+    pub protected_ids: usize,
+}
+pub struct Chase {
+    pub vehicle: CityVehicle,
+    pub follower: Follower,
+    path: Option<Way>,
+    look: Option<police::Look>,
+    pub crew: bool,
+    pub calm: bool,
+    pub wrecked: bool,
+    pub halt: bool,
+    pub held: bool,
+    pub transform: Transform,
+}
+pub struct Officer {
+    lease: ActorLease,
+    pub actor: Actor,
+    pub state: FootState,
+    pub support: Support,
+    pub car: CityActorId,
+    pub held: bool,
+    pub controller: AvatarController,
+}
+impl Officer {
+    pub fn id(&self) -> CityActorId {
+        self.lease.id()
+    }
+}
+struct Crew {
+    car: CityActorId,
+    lease: ActorLease,
+    controller: AvatarController,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Event {
+    Patrol {
+        car: CityActorId,
+    },
+    Enlisted {
+        car: CityActorId,
+    },
+    OfficerOut {
+        car: CityActorId,
+        person: CityActorId,
+    },
+    OfficerReturned {
+        car: CityActorId,
+        person: CityActorId,
+    },
+    Busted {
+        person: CityActorId,
+        tackled: bool,
+    },
+    Retired {
+        car: CityActorId,
+    },
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Notice {
+    pub sequence: u64,
+    pub stamp: Option<u64>,
+    pub crime: Option<Crime>,
+    pub result: Option<CrimeResult>,
+    pub point: Point,
+    pub heat: f64,
+}
+pub struct State {
+    notice: Option<Notice>,
+    notice_sequence: u64,
+    owner: DriveGraphIdentity,
+    traffic_owner: Arc<()>,
+    motion_owner: native_motion::ReturnOwner,
+    ids: CityIds,
+    assets: Arc<Assets>,
+    pub wanted: Wanted,
+    routes: native_police_routes::State,
+    cars: Vec<Chase>,
+    pub(crate) retired_logical: Vec<crate::native_player_vehicle::Retired>,
+    officers: Vec<Officer>,
+    crew: Vec<Crew>,
+    controllers: Vec<AvatarController>,
+    pending: Option<SpawnCandidate>,
+    pending_chaser: Option<(sop_core::traffic::PoliceConstructor, usize)>,
+    spawn_t: f64,
+    send_t: Option<f64>,
+    search: police::Search,
+    ordinal: u64,
+    last_stamp: Option<u64>,
+    arresting: bool,
+    events: Vec<Event>,
+    fault: Option<NetworkError>,
+    hold: Option<NetworkError>,
+    target: Option<Target>,
+    _memory: GraphMemory,
+}
+fn sample(random: &mut impl FnMut() -> f64) -> Result<f64, NetworkError> {
+    let n = random();
+    if n.is_finite() && (0. ..1.).contains(&n) {
+        Ok(n)
+    } else {
+        Err(NetworkError::Invalid("police shared random"))
+    }
+}
+fn unavailable(error: NetworkError) -> bool {
+    matches!(
+        error,
+        NetworkError::Invalid(
+            "police street receipts unavailable"
+                | "police path receipts unavailable"
+                | "police candidate receipts unavailable"
+                | "police sight support unavailable"
+                | "actual police signal gathering unavailable"
+        )
+    )
+}
+fn motion_error(e: native_car::Error) -> NetworkError {
+    match e {
+        native_car::Error::Unready => NetworkError::Invalid("police body support unavailable"),
+        _ => NetworkError::Invalid("police native car step"),
+    }
+}
+fn distance(a: Point, b: Point) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+fn blocked(world: &impl Ground, point: Point) -> Result<bool, NetworkError> {
+    for [dx, dy] in [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]] {
+        let [x, y] = [point[0] + dx, point[1] + dy];
+        if !world.ready(x, y) {
+            return Err(NetworkError::Invalid(
+                "officer collision support unavailable",
+            ));
+        }
+        if world.base_cell(x, y) != 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+fn clear(world: &impl Ground, a: Point, b: Point) -> Result<bool, NetworkError> {
+    let n = (distance(a, b) / 2.).ceil() as usize;
+    if n > 1000 {
+        return Err(NetworkError::Limit("police sight samples"));
+    }
+    for i in 1..n {
+        let t = i as f64 / n as f64;
+        let [x, y] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        if !world.ready(x, y) {
+            return Err(NetworkError::Invalid("police sight support unavailable"));
+        }
+        if world.base_cell(x, y) == 255 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+fn body_at(
+    traffic: &NativeTraffic,
+    point: Point,
+    r: f64,
+    skip: Option<CityActorId>,
+) -> Result<bool, NetworkError> {
+    let mut hit = false;
+    traffic.frozen_body_circles(point, r + 3., &mut |key, o| {
+        if !matches!(key,crate::native_traffic::BodyKey::City(id) if Some(id)==skip) {
+            hit |= distance([o.x, o.y], point) < o.r + r;
+        }
+        Ok(())
+    })?;
+    Ok(hit)
+}
+impl State {
+    pub fn new(
+        nav: &Navigation,
+        traffic: &NativeTraffic,
+        motion: &native_motion::NativeMotion,
+        assets: Arc<Assets>,
+        heat: f64,
+    ) -> Result<Self, NetworkError> {
+        // Reserve the entire bounded owner/presentation staging BEFORE making
+        // any controller or actor allocation. Individual actual avatar bytes
+        // are checked too; no per-step heap growth is permitted.
+        let ids = traffic.police_ids().clone();
+        let memory = nav.drive.budget().reserve_memory(16 * 1024 * 1024)?;
+        let mut controllers = Vec::with_capacity(MAX_OFFICERS);
+        for _ in 0..MAX_OFFICERS {
+            controllers.push(
+                assets
+                    .officer
+                    .civilian_controller(0, 0)
+                    .map_err(|_| NetworkError::Invalid("actual police uniform controller"))?,
+            )
+        }
+        let bytes = controllers
+            .iter()
+            .map(AvatarController::retained_bytes)
+            .sum::<usize>()
+            + MAX_CARS * std::mem::size_of::<Chase>()
+            + MAX_OFFICERS * (std::mem::size_of::<Officer>() + std::mem::size_of::<Crew>())
+            + 1024
+                * (std::mem::size_of::<Event>()
+                    + std::mem::size_of::<crate::native_player_vehicle::Retired>());
+        if bytes > 16 * 1024 * 1024 {
+            return Err(NetworkError::Limit("police retained owner bytes"));
+        }
+        Ok(Self {
+            notice: None,
+            notice_sequence: 0,
+            owner: nav.drive.identity(),
+            traffic_owner: traffic.police_owner().clone(),
+            motion_owner: motion.source_owner(),
+            ids,
+            assets,
+            wanted: Wanted::new(nav.drive.budget(), heat)?,
+            routes: native_police_routes::State::new(nav)?,
+            cars: Vec::with_capacity(MAX_CARS),
+            retired_logical: Vec::with_capacity(1024),
+            officers: Vec::with_capacity(MAX_OFFICERS),
+            crew: Vec::with_capacity(MAX_OFFICERS),
+            controllers,
+            pending: None,
+            pending_chaser: None,
+            spawn_t: 0.,
+            send_t: None,
+            search: police::Search::new(nav.drive.budget())?,
+            ordinal: 0,
+            last_stamp: None,
+            arresting: false,
+            events: Vec::with_capacity(1024),
+            fault: None,
+            hold: None,
+            target: None,
+            _memory: memory,
+        })
+    }
+    pub fn status(&self, traffic: &NativeTraffic) -> serde_json::Value {
+        serde_json::json!({"profile":"native_known_one_star_police","last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}})).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["higher_star_response","police_car_theft","armed_police","PIT","helicopters","roadblocks","no_ticket_inspector","R2_external_police"]})
+    }
+    pub fn cars(&self) -> &[Chase] {
+        &self.cars
+    }
+    pub fn traffic_people(
+        &self,
+        base: &[crate::native_traffic::PersonObstacle],
+        out: &mut Vec<crate::native_traffic::PersonObstacle>,
+    ) -> Result<(), NetworkError> {
+        if base.len() > 8 || out.capacity() < base.len() + self.officers.len() {
+            return Err(NetworkError::Limit("actual civilian/officer snapshot"));
+        }
+        for (i, o) in self.officers.iter().enumerate() {
+            if base.iter().any(|p| p.id == o.id())
+                || self.officers[..i].iter().any(|p| p.id() == o.id())
+            {
+                return Err(NetworkError::Invalid(
+                    "duplicate actual civilian/officer identity",
+                ));
+            }
+        }
+        out.clear();
+        out.extend_from_slice(base);
+        for o in &self.officers {
+            out.push(crate::native_traffic::PersonObstacle {
+                id: o.id(),
+                x: o.actor.point[0],
+                y: o.actor.point[1],
+                height: o.support.height,
+                vx: if o.held { 0. } else { o.actor.velocity[0] },
+                vy: if o.held { 0. } else { o.actor.velocity[1] },
+            });
+        }
+        Ok(())
+    }
+    pub fn cars_mut(&mut self) -> &mut [Chase] {
+        &mut self.cars
+    }
+    pub fn officers_mut(&mut self) -> &mut [Officer] {
+        &mut self.officers
+    }
+    pub fn fault(&self) -> Option<NetworkError> {
+        self.fault
+    }
+    pub fn hold(&self) -> Option<NetworkError> {
+        self.hold
+    }
+    pub fn assets(&self) -> &Arc<Assets> {
+        &self.assets
+    }
+    pub fn actor_obligations(&self) -> usize {
+        self.crew.len() + self.officers.len()
+    }
+    pub fn reset_for_arrival(&mut self) -> Result<(), NetworkError> {
+        for mut o in self.officers.drain(..) {
+            o.controller
+                .release(&self.assets.officer.source)
+                .map_err(|_| NetworkError::Invalid("police reset figure"))?;
+            self.controllers.push(o.controller);
+        }
+        for crew in self.crew.drain(..) {
+            self.controllers.push(crew.controller);
+        }
+        self.cars.clear();
+        self.pending = None;
+        self.pending_chaser = None;
+        self.send_t = None;
+        self.wanted.reset_scene();
+        self.search.update([0.; 2], None, 0., false)?;
+        Ok(())
+    }
+    pub fn vehicle(&self, id: CityActorId) -> Option<&CityVehicle> {
+        self.cars
+            .iter()
+            .find(|c| c.vehicle.id() == id)
+            .map(|c| &c.vehicle)
+    }
+    pub fn vehicle_mut(&mut self, id: CityActorId) -> Option<&mut CityVehicle> {
+        self.cars
+            .iter_mut()
+            .find(|c| c.vehicle.id() == id)
+            .map(|c| &mut c.vehicle)
+    }
+    fn capacity(
+        &self,
+        pictures: &impl Pictures,
+        protected: usize,
+        car_id: bool,
+    ) -> Result<(), NetworkError> {
+        if protected > 1024
+            || self.controllers.is_empty()
+            || self.crew.len() + self.officers.len() >= MAX_OFFICERS
+            || self.cars.len() >= MAX_CARS
+            || self.ids.available() < protected + 1 + usize::from(car_id)
+        {
+            return Err(NetworkError::Limit("police actual actor obligations"));
+        }
+        pictures.preflight(&self.assets, 1)
+    }
+    fn reserve_crew(&mut self, car: CityActorId) -> Result<(), NetworkError> {
+        if self.crew.iter().any(|c| c.car == car) || self.officers.iter().any(|o| o.car == car) {
+            return Err(NetworkError::Invalid("duplicate police crew owner"));
+        }
+        let controller = self
+            .controllers
+            .pop()
+            .ok_or(NetworkError::Limit("police future figure"))?;
+        let lease = self.ids.allocate()?;
+        self.crew.push(Crew {
+            car,
+            lease,
+            controller,
+        });
+        Ok(())
+    }
+    fn notice(
+        &mut self,
+        crime: Option<Crime>,
+        result: Option<CrimeResult>,
+        point: Point,
+    ) -> Result<(), NetworkError> {
+        self.notice_sequence = self
+            .notice_sequence
+            .checked_add(1)
+            .ok_or(NetworkError::Limit("police notice sequence"))?;
+        self.notice = Some(Notice {
+            sequence: self.notice_sequence,
+            stamp: self.last_stamp,
+            crime,
+            result,
+            point,
+            heat: self.wanted.heat(),
+        });
+        Ok(())
+    }
+    fn emit(&mut self, event: Event) -> Result<(), NetworkError> {
+        if self.events.len() == 1024 {
+            return Err(NetworkError::Limit("police events"));
+        }
+        self.events.push(event);
+        Ok(())
+    }
+    fn enlist(&mut self, vehicle: CityVehicle, world: &impl Ground) -> Result<(), NetworkError> {
+        if self.cars.len() == MAX_CARS
+            || vehicle.police_body_key().is_none()
+            || self.vehicle(vehicle.id()).is_some()
+        {
+            return Err(NetworkError::Invalid("police enlist actual owner"));
+        }
+        let transform = presentation::car_transform(&vehicle.car, &vehicle.support, world)
+            .map_err(|_| NetworkError::Invalid("police retained body transform"))?;
+        let car = vehicle.id();
+        self.cars.push(Chase {
+            vehicle,
+            follower: Follower::default(),
+            path: None,
+            look: None,
+            crew: true,
+            calm: false,
+            wrecked: false,
+            halt: false,
+            held: false,
+            transform,
+        });
+        self.emit(Event::Enlisted { car })
+    }
+    /// Exactly Police.getOut: the actual car/lease remains in its current
+    /// owner, while its pre-admitted future officer becomes a real actor.
+    pub fn get_out(
+        &mut self,
+        car: &mut CityVehicle,
+        traffic: &NativeTraffic,
+        environment: &impl Environment,
+        away: Option<Point>,
+    ) -> Result<(), NetworkError> {
+        if !car.has_city_owner(&self.ids) {
+            return Err(NetworkError::Invalid("foreign police car actor namespace"));
+        }
+        let Some(at) = self.crew.iter().position(|c| c.car == car.id()) else {
+            return Ok(());
+        };
+        if car.car.rollover().is_some() {
+            return Ok(());
+        }
+        if self.officers.len() == MAX_OFFICERS
+            || self.events.len() == 1024
+            || self.ordinal == u64::MAX
+        {
+            return Err(NetworkError::Limit("police officer publication"));
+        }
+        let c = &car.car;
+        let heading = c.h;
+        let left = [-c.h.sin(), c.h.cos()];
+        let side = if away.is_some_and(|p| (c.x - p[0]) * left[0] + (c.y - p[1]) * left[1] < 0.) {
+            -1.
+        } else {
+            1.
+        };
+        let arm = c.dimensions().width / 2. + 0.7;
+        let first = [c.x + side * left[0] * arm, c.y + side * left[1] * arm];
+        let other = [c.x - side * left[0] * arm, c.y - side * left[1] * arm];
+        // Both actual sides are certified before selecting/opening a door.
+        for p in [first, other] {
+            if !environment.world().ready(p[0], p[1]) {
+                return Err(NetworkError::Invalid("police doorway support unavailable"));
+            }
+        }
+        let flip = environment.world().base_cell(first[0], first[1]) != 0
+            || body_at(traffic, first, 0.4, Some(car.id()))?;
+        let point = if flip { other } else { first };
+        let door = if (side > 0.) != flip { 1 } else { 2 };
+        let mut support = car.support.clone();
+        let level = car
+            .support
+            .level
+            .ok_or(NetworkError::Invalid("police car actual level"))?;
+        let height = car
+            .support
+            .height
+            .ok_or(NetworkError::Invalid("police car actual height"))?;
+        support.restore_surface(point[0], point[1], level, height);
+        if support.height.is_none_or(|h| !h.is_finite()) {
+            return Err(NetworkError::Invalid("police officer actual support"));
+        }
+        let policy = FootState::new(self.ordinal, door)?;
+        let crew = self.crew.remove(at);
+        car.car.open_door(door, true);
+        self.ordinal += 1;
+        let person = crew.lease.id();
+        self.officers.push(Officer {
+            lease: crew.lease,
+            actor: Actor {
+                point,
+                heading,
+                velocity: [0.; 2],
+                led: false,
+                animation: Default::default(),
+            },
+            state: policy,
+            support,
+            car: car.id(),
+            held: false,
+            controller: crew.controller,
+        });
+        self.emit(Event::OfficerOut {
+            car: car.id(),
+            person,
+        })
+    }
+    fn get_out_owned(
+        &mut self,
+        index: usize,
+        traffic: &NativeTraffic,
+        environment: &impl Environment,
+    ) -> Result<(), NetworkError> {
+        // Drop the table's mutable body borrow before entering the actor owner.
+        // Reinsertion happens on BOTH success and partial-error fault paths.
+        let mut chase = self.cars.remove(index);
+        let result = self.get_out(&mut chase.vehicle, traffic, environment, None);
+        if result.is_ok() && !self.crew.iter().any(|c| c.car == chase.vehicle.id()) {
+            chase.crew = false;
+            chase.follower.reverse = 0.;
+        }
+        self.cars.insert(index, chase);
+        result
+    }
+    fn patrol<E: Environment, H: HostBodies>(
+        &mut self,
+        frame: &Frame<'_, E, H>,
+        traffic: &mut NativeTraffic,
+        pictures: &impl Pictures,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        let count = traffic
+            .agents()
+            .iter()
+            .filter(|a| a.vehicle().police_body_key().is_some())
+            .count();
+        self.spawn_t -= frame.dt;
+        if self.pending.is_none() && (count >= 1 || self.spawn_t >= 0.) {
+            return Ok(());
+        }
+        if let Err(error) = self.capacity(pictures, frame.protected_ids, true) {
+            self.hold = Some(error);
+            return Ok(());
+        }
+        if self.pending.is_none() {
+            // A complete actual receipt set is obtained before the Source
+            // timer/selection boundary. No missing graph becomes empty roads.
+            let edges =
+                match self
+                    .routes
+                    .edges(frame.navigation, frame.coverage, frame.target.point, 320.)
+                {
+                    Ok(edges) => edges,
+                    Err(error) if unavailable(error) => {
+                        self.hold = Some(error);
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+            let sampler = SpawnSampler::new(
+                &frame.navigation.drive,
+                edges,
+                SpawnKind::Explicit("police".into()),
+            )?;
+            self.spawn_t = 2.;
+            self.pending = traffic.prepare_police_patrol(
+                &frame.navigation.drive,
+                &sampler,
+                random,
+                &mut |p, _, _| {
+                    let d = distance(p, frame.target.point);
+                    d > 80. && d < 320. && frame.environment.offscreen(p)
+                },
+            )?;
+        }
+        let Some(candidate) = self.pending.take() else {
+            return Ok(());
+        };
+        let p = candidate.edge().path().at(candidate.station());
+        if !frame.environment.world().ready(p.x, p.y) {
+            self.pending = Some(candidate);
+            self.hold = Some(NetworkError::Invalid("police patrol support unavailable"));
+            return Ok(());
+        }
+        let outcome = traffic.admit_police_patrol(
+            &frame.navigation.drive,
+            candidate,
+            &mut || pictures.preflight(&self.assets, 1).is_ok(),
+            random,
+        )?;
+        match outcome {
+            SpawnOutcome::Spawned(car) => {
+                let vehicle = traffic
+                    .vehicle_mut(car)
+                    .ok_or(NetworkError::Invalid("police patrol lease missing"))?;
+                vehicle
+                    .support
+                    .track(frame.environment.world(), vehicle.car.x, vehicle.car.y);
+                if vehicle.support.height.is_none_or(|v| !v.is_finite()) {
+                    return Err(NetworkError::Invalid("police patrol support"));
+                }
+                if sample(random)? < 0.15 {
+                    vehicle
+                        .car
+                        .armour_police()
+                        .map_err(|_| NetworkError::Invalid("police patrol ram"))?;
+                }
+                self.reserve_crew(car)?;
+                self.emit(Event::Patrol { car })?;
+            }
+            SpawnOutcome::Blocked { candidate, .. } => self.pending = Some(candidate),
+            SpawnOutcome::Empty => {}
+        }
+        Ok(())
+    }
+    /// Once at the shared Source police phase: after loose movement, before
+    /// Traffic's new frozen snapshot. A fault is fused; partial effects never
+    /// retry. Missing prerequisites are reported by preflight before this call.
+    pub fn update<E: Environment, H: HostBodies>(
+        &mut self,
+        mut frame: Frame<'_, E, H>,
+        traffic: &mut NativeTraffic,
+        motion: &mut native_motion::NativeMotion,
+        pictures: &impl Pictures,
+        random: &mut impl FnMut() -> f64,
+        on_busted: &mut impl FnMut(
+            &mut Self,
+            &mut H,
+            &mut NativeCrowd,
+            &mut NativeTraffic,
+            &mut native_motion::NativeMotion,
+            CityActorId,
+            bool,
+            &mut dyn FnMut() -> f64,
+        ) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        if let Some(error) = self.fault {
+            return Err(error);
+        }
+        if !self.motion_owner.same(motion)
+            || motion.source_frame_stamp() != Some(frame.stamp)
+            || !Arc::ptr_eq(&self.traffic_owner, traffic.police_owner())
+            || !frame.navigation.drive.owns_identity(&self.owner)
+            || !frame.dt.is_finite()
+            || !(0. ..=0.05).contains(&frame.dt)
+            || !frame.dim.is_finite()
+            || self.last_stamp.is_some_and(|s| frame.stamp <= s)
+        {
+            return Err(NetworkError::Invalid("police actual frame owner/stamp"));
+        }
+        frame.target.validate()?;
+        self.target = Some(frame.target);
+        self.events.clear();
+        self.hold = None;
+        if frame.dt == 0. {
+            return Ok(());
+        }
+        // Preparation errors are a truthful no-mutation hold. This does not
+        // change the player's World/Clock or a mission deadline.
+        if let Err(error) = self.routes.ensure(frame.navigation, frame.coverage) {
+            self.hold = Some(error);
+            return Ok(());
+        }
+        if self.events.capacity() - self.events.len() < 2 * MAX_CARS + 2 * MAX_OFFICERS {
+            return Err(NetworkError::Limit("police frame event capacity"));
+        }
+        self.last_stamp = Some(frame.stamp);
+        let result = self.update_inner(&mut frame, traffic, motion, pictures, random, on_busted);
+        if let Err(error) = result {
+            self.fault = Some(error)
+        }
+        result
+    }
+    fn update_inner<E: Environment, H: HostBodies>(
+        &mut self,
+        frame: &mut Frame<'_, E, H>,
+        traffic: &mut NativeTraffic,
+        motion: &mut native_motion::NativeMotion,
+        pictures: &impl Pictures,
+        random: &mut impl FnMut() -> f64,
+        on_busted: &mut impl FnMut(
+            &mut Self,
+            &mut H,
+            &mut NativeCrowd,
+            &mut NativeTraffic,
+            &mut native_motion::NativeMotion,
+            CityActorId,
+            bool,
+            &mut dyn FnMut() -> f64,
+        ) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        self.target = Some(frame.target);
+        // A civilian recycle can remove a patrol. Its UNUSED future officer
+        // obligation is released, never promoted into a person or re-rolled.
+        let mut i = 0;
+        while i < self.crew.len() {
+            let id = self.crew[i].car;
+            if traffic.vehicle(id).is_none()
+                && self.vehicle(id).is_none()
+                && motion.vehicle(id).is_none()
+            {
+                let c = self.crew.remove(i);
+                self.controllers.push(c.controller);
+            } else {
+                i += 1
+            }
+        }
+        self.patrol(frame, traffic, pictures, random)?;
+        let previous_seen = self.wanted.seen();
+        let policy = {
+            let mut eyes = Eyes {
+                environment: frame.environment,
+                traffic,
+                crowd: frame.crowd,
+                cars: &self.cars,
+                officers: &self.officers,
+                routes: &mut self.routes,
+                nav: frame.navigation,
+                coverage: frame.coverage,
+                seen: previous_seen,
+                dim: frame.dim,
+            };
+            self.wanted
+                .update(frame.dt, frame.target, &mut eyes, random)?
+        };
+        if policy.speeding_noticed {
+            self.notice(None, None, frame.target.point)?;
+        }
+        self.search.update(
+            self.wanted.known().unwrap_or(frame.target.point),
+            self.wanted.headed(),
+            frame.dt,
+            !self.wanted.seen() && self.wanted.heat() > 0.,
+        )?;
+        if self.wanted.stars() > 1 {
+            return Err(NetworkError::Invalid(
+                "higher-star police consumer unavailable",
+            ));
+        }
+        let want = usize::from(self.wanted.stars() > 0);
+        let mut chasing = self.cars.iter().filter(|c| !c.calm && !c.wrecked).count();
+        if chasing < want {
+            // Source patrol insertion order, without sorting or allocating.
+            let selected = traffic
+                .agents()
+                .iter()
+                .map(|a| a.vehicle())
+                .find(|v| {
+                    v.police_body_key().is_some()
+                        && distance([v.car.x, v.car.y], policy.goal.point) <= 250.
+                })
+                .map(|v| v.id());
+            if let Some(id) = selected {
+                let v = traffic.vehicle(id).unwrap();
+                let pose =
+                    presentation::car_transform(&v.car, &v.support, frame.environment.world())
+                        .map_err(|_| NetworkError::Invalid("police enlist support"))?;
+                if self.cars.len() == MAX_CARS {
+                    return Err(NetworkError::Limit("police chase table"));
+                }
+                let vehicle = traffic
+                    .enlist_police(id)
+                    .ok_or(NetworkError::Invalid("police patrol transfer"))?;
+                self.cars.push(Chase {
+                    vehicle,
+                    follower: Default::default(),
+                    path: None,
+                    look: None,
+                    crew: true,
+                    calm: false,
+                    wrecked: false,
+                    halt: false,
+                    held: false,
+                    transform: pose,
+                });
+                self.emit(Event::Enlisted { car: id })?;
+                chasing += 1;
+            }
+        }
+        if chasing < want {
+            match self.send_t {
+                None => self.send_t = Some(10. * (1. + sample(random)?)),
+                Some(t) => {
+                    let t = t - frame.dt;
+                    if t < 0. {
+                        self.send_t = Some(1.5);
+                        if self.spawn_chaser(frame, pictures, policy.goal.point, random)? {
+                            self.send_t = None
+                        } else if self.hold.is_some() {
+                            self.send_t = Some(-1.);
+                        }
+                    } else {
+                        self.send_t = Some(t)
+                    }
+                }
+            }
+        } else {
+            self.send_t = None
+        }
+        if chasing > want {
+            for c in &mut self.cars {
+                if !c.wrecked && !c.calm {
+                    c.calm = true
+                }
+            }
+        }
+        for index in 0..self.cars.len() {
+            let mut goal = policy.goal;
+            if self.search.active() && !self.cars[index].wrecked && !self.cars[index].calm {
+                let mut others = [[0.; 2]; MAX_CARS];
+                let mut used = 0;
+                let mut first = true;
+                let own = [
+                    self.cars[index].vehicle.car.x,
+                    self.cars[index].vehicle.car.y,
+                ];
+                let known = self.wanted.known().unwrap_or(frame.target.point);
+                for (j, c) in self.cars.iter().enumerate() {
+                    if j == index || c.calm || c.wrecked {
+                        continue;
+                    }
+                    if let Some(l) = c.look.as_ref().filter(|l| self.search.same(l)) {
+                        others[used] = l.point;
+                        used += 1;
+                        if !l.corner() {
+                            first = false
+                        }
+                    } else if distance([c.vehicle.car.x, c.vehicle.car.y], known)
+                        < distance(own, known)
+                    {
+                        first = false
+                    }
+                }
+                let out = self.routes.lookout(
+                    frame.navigation,
+                    frame.coverage,
+                    &mut self.search,
+                    &mut self.cars[index].look,
+                    own,
+                    frame.dt,
+                    first,
+                    &others[..used],
+                    frame.target.level,
+                    random,
+                )?;
+                goal.point = out.point;
+                if out.replan {
+                    self.cars[index].follower.replan = 0.;
+                }
+            }
+            let c = &mut self.cars[index];
+            c.wrecked |= c.vehicle.car.damage > 90. || c.vehicle.car.rollover().is_some();
+            if !native_car::ready(&c.vehicle.car, frame.environment.world(), frame.dt) {
+                c.held = true;
+                continue;
+            }
+            c.held = false;
+            let controls = if c.wrecked {
+                None
+            } else if c.calm {
+                Some(Controls {
+                    throttle: if c.vehicle.car.forward() > 0.3 {
+                        -1.
+                    } else {
+                        0.
+                    },
+                    ..Default::default()
+                })
+            } else {
+                match chase_controls(
+                    c,
+                    &mut self.routes,
+                    frame,
+                    goal,
+                    self.wanted.seen(),
+                    self.wanted.heat(),
+                    random,
+                ) {
+                    Ok(controls) => Some(controls),
+                    Err(error) if unavailable(error) => {
+                        c.held = true;
+                        self.hold = Some(error);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
+            };
+            native_car::advance_on(
+                &mut c.vehicle.car,
+                &mut c.vehicle.support,
+                frame.environment.world(),
+                controls,
+                frame.dt,
+                frame.conditions,
+                Default::default(),
+            )
+            .map_err(motion_error)?;
+            c.transform = presentation::car_transform(
+                &c.vehicle.car,
+                &c.vehicle.support,
+                frame.environment.world(),
+            )
+            .map_err(|_| NetworkError::Invalid("police car actual transform"))?;
+            let own_level = c
+                .vehicle
+                .support
+                .height
+                .is_some_and(|h| (h - frame.target.z).abs() < 3.);
+            let dist = distance([c.vehicle.car.x, c.vehicle.car.y], frame.target.point);
+            let there = !frame.target.in_car
+                && dist < 60.
+                && c.path
+                    .as_ref()
+                    .is_some_and(|p| p.line().length() - c.follower.station < 8.);
+            let out = c.crew
+                && self.wanted.seen()
+                && !frame.target.air
+                && own_level
+                && c.vehicle.car.speed() < 1.
+                && (if frame.target.in_car {
+                    frame.target.speed < 2. && dist < 14.
+                } else {
+                    dist < 18. || there
+                });
+            let halted = c.halt && c.vehicle.car.speed() < 1.;
+            if halted {
+                c.halt = false;
+            }
+            if out || (halted && c.crew && c.vehicle.car.rollover().is_none()) {
+                self.get_out_owned(index, traffic, frame.environment)?;
+            }
+        }
+        self.step_officers(frame, traffic, motion, policy, random, on_busted)?;
+        self.finish_cars(frame, traffic, random)
+    }
+    fn spawn_chaser<E: Environment, H: HostBodies>(
+        &mut self,
+        frame: &Frame<'_, E, H>,
+        pictures: &impl Pictures,
+        at: Point,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<bool, NetworkError> {
+        if let Err(error) = self.capacity(pictures, frame.protected_ids, true) {
+            self.hold = Some(error);
+            return Ok(false);
+        }
+        let edges = match self
+            .routes
+            .edges(frame.navigation, frame.coverage, at, 300.)
+        {
+            Ok(edges) => edges,
+            Err(error) if unavailable(error) => {
+                self.hold = Some(error);
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut remaining = self.pending_chaser.as_ref().map_or(30, |(_, n)| *n);
+        while remaining > 0 || self.pending_chaser.is_some() {
+            let candidate = if let Some((candidate, _)) = self.pending_chaser.take() {
+                candidate
+            } else {
+                remaining -= 1;
+                if edges.is_empty() {
+                    break;
+                }
+                let e = &edges[(sample(random)? * edges.len() as f64) as usize];
+                if e.raw().bridge || e.raw().tunnel || e.path().length() < 12. {
+                    continue;
+                }
+                let station = sample(random)? * e.path().length();
+                let p = e.path().at(station);
+                let d = distance([p.x, p.y], at);
+                if !(140. ..=300.).contains(&d) || !frame.environment.offscreen([p.x, p.y]) {
+                    continue;
+                }
+                sop_core::traffic::PoliceConstructor::on_source_edge(
+                    &frame.navigation.drive,
+                    e,
+                    station,
+                    random,
+                )?
+            };
+            // Source .some short-circuits in the actual 12(+8) sample order.
+            // Unknown support retains this exact constructor and its one paint
+            // draw, rather than consuming another selection on the next step.
+            let mut blocked = false;
+            for [x, y] in candidate.car().world_samples() {
+                if !frame.environment.world().ready(x, y) {
+                    self.pending_chaser = Some((candidate, remaining));
+                    self.hold = Some(NetworkError::Invalid(
+                        "police spawn collision support unavailable",
+                    ));
+                    return Ok(false);
+                }
+                if frame.environment.world().base_cell(x, y) != 0 {
+                    blocked = true;
+                    break;
+                }
+            }
+            if blocked {
+                continue;
+            }
+            let p = [candidate.car().x, candidate.car().y];
+            let mut support = Support::default();
+            support.track(frame.environment.world(), p[0], p[1]);
+            let mut vehicle = candidate.adopt(&frame.navigation.drive, &self.ids, support)?;
+            if sample(random)? < 0.2 {
+                vehicle
+                    .car
+                    .armour_police()
+                    .map_err(|_| NetworkError::Invalid("police chase ram"))?;
+            }
+            self.reserve_crew(vehicle.id())?;
+            self.enlist(vehicle, frame.environment.world())?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn finish_cars<E: Environment, H: HostBodies>(
+        &mut self,
+        frame: &Frame<'_, E, H>,
+        traffic: &mut NativeTraffic,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        let mut i = 0;
+        while i < self.cars.len() {
+            let c = &self.cars[i];
+            let id = c.vehicle.id();
+            let waiting = self.officers.iter().any(|o| o.car == id);
+            let d = distance([c.vehicle.car.x, c.vehicle.car.y], frame.target.point);
+            let gone = !waiting
+                && frame
+                    .environment
+                    .offscreen([c.vehicle.car.x, c.vehicle.car.y])
+                && d > if c.calm || c.wrecked { 120. } else { 450. };
+            if gone {
+                let c = self.cars.remove(i);
+                self.emit(Event::Retired {
+                    car: c.vehicle.id(),
+                })?;
+                continue;
+            }
+            if c.calm && !c.wrecked && !waiting && c.crew && c.vehicle.car.forward().abs() < 0.5 {
+                let mut best = None;
+                for e in self.routes.edges(
+                    frame.navigation,
+                    frame.coverage,
+                    [c.vehicle.car.x, c.vehicle.car.y],
+                    15.,
+                )? {
+                    let q = sop_core::network::project(
+                        e.path(),
+                        c.vehicle.car.x,
+                        c.vehicle.car.y,
+                        0.,
+                        e.path().length(),
+                    );
+                    let score = q.d + 8. * (1. - (c.vehicle.car.h - e.path().at(q.s).ang).cos());
+                    if q.d <= 12. && best.as_ref().is_none_or(|(_, _, old)| score < *old) {
+                        best = Some((e, q.s, score));
+                    }
+                }
+                if let Some((edge, station, _)) = best {
+                    let c = self.cars.remove(i);
+                    match traffic.rejoin_police(
+                        &frame.navigation.drive,
+                        c.vehicle,
+                        edge,
+                        station,
+                        random,
+                    ) {
+                        Ok(()) => continue,
+                        Err(error) => {
+                            self.cars.insert(
+                                i,
+                                Chase {
+                                    vehicle: error.vehicle,
+                                    ..c
+                                },
+                            );
+                            return Err(error.error);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+    fn step_officers<E: Environment, H: HostBodies>(
+        &mut self,
+        frame: &mut Frame<'_, E, H>,
+        traffic: &mut NativeTraffic,
+        motion: &mut native_motion::NativeMotion,
+        policy: police::Step,
+        random: &mut impl FnMut() -> f64,
+        on_busted: &mut impl FnMut(
+            &mut Self,
+            &mut H,
+            &mut NativeCrowd,
+            &mut NativeTraffic,
+            &mut native_motion::NativeMotion,
+            CityActorId,
+            bool,
+            &mut dyn FnMut() -> f64,
+        ) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        let mut i = 0;
+        while i < self.officers.len() {
+            let mut snapshots = [None; MAX_OFFICERS];
+            for (to, o) in snapshots.iter_mut().zip(&self.officers) {
+                *to = Some(o.state.snapshot(&o.actor));
+            }
+            let o = &mut self.officers[i];
+            if o.actor.led {
+                if frame
+                    .environment
+                    .world()
+                    .ready(o.actor.point[0], o.actor.point[1])
+                {
+                    o.support.track(
+                        frame.environment.world(),
+                        o.actor.point[0],
+                        o.actor.point[1],
+                    );
+                }
+                i += 1;
+                continue;
+            }
+            let own_ride = self
+                .cars
+                .iter()
+                .any(|c| c.vehicle.id() == o.car && !c.wrecked);
+            let own = self
+                .cars
+                .iter()
+                .find(|c| c.vehicle.id() == o.car)
+                .map(|c| &c.vehicle)
+                .or_else(|| traffic.vehicle(o.car))
+                .or_else(|| motion.vehicle(o.car))
+                .ok_or(NetworkError::Invalid("officer actual retained car"))?;
+            // The complete Source foot-search rectangle is required before
+            // timers, random choices or axis movement can change this actor.
+            let goal = if o.state.back {
+                [own.car.x, own.car.y]
+            } else {
+                policy.goal.point
+            };
+            if let Err(error) = frame.environment.foot_scope(o.actor.point, goal) {
+                o.held = true;
+                self.hold = Some(error);
+                i += 1;
+                continue;
+            }
+            o.held = false;
+            let target_car = frame
+                .target
+                .in_car
+                .then(|| {
+                    frame
+                        .bodies
+                        .body(frame.bodies.controlled_key())
+                        .map(|b| b.car)
+                })
+                .flatten();
+            if frame.target.in_car && target_car.is_none() {
+                return Err(NetworkError::Invalid("officer actual controlled body"));
+            }
+            let height = o
+                .support
+                .height
+                .ok_or(NetworkError::Invalid("officer real support height"))?;
+            let mut scene = FootScene {
+                environment: frame.environment,
+                traffic,
+                snapshots: &snapshots,
+            };
+            let outcome = police::walk_officer(
+                &mut o.state,
+                &mut o.actor,
+                frame.navigation.drive.budget(),
+                police::FootFrame {
+                    me: frame.target,
+                    goal: policy.goal.point,
+                    live: self.wanted.seen(),
+                    target_car,
+                    own_car: &own.car,
+                    own_key: o.car,
+                    own_ride,
+                    height,
+                    heat: self.wanted.heat(),
+                    moved: policy.moved,
+                    arresting: self.arresting,
+                },
+                frame.dt,
+                &mut scene,
+                random,
+            )?;
+            o.support.track(
+                frame.environment.world(),
+                o.actor.point[0],
+                o.actor.point[1],
+            );
+            if o.support.height.is_none_or(|h| !h.is_finite()) {
+                return Err(NetworkError::Invalid("officer moved support"));
+            }
+            let id = o.id();
+            let car = o.car;
+            let door = o.state.door;
+            if let Some(tackled) = outcome.busted {
+                self.emit(Event::Busted {
+                    person: id,
+                    tackled,
+                })?;
+                // No live actor/car borrow crosses the synchronous Source
+                // callback. Missions, kept-body and arrest receipts happen
+                // BEFORE any later officer consumes the shared RNG.
+                on_busted(
+                    self,
+                    frame.bodies,
+                    frame.crowd,
+                    traffic,
+                    motion,
+                    id,
+                    tackled,
+                    random,
+                )?;
+            }
+            if outcome.returned {
+                let c = self
+                    .cars
+                    .iter_mut()
+                    .find(|c| c.vehicle.id() == car)
+                    .ok_or(NetworkError::Invalid("officer return chase owner"))?;
+                c.crew = true;
+                c.vehicle.car.open_door(door, false);
+                let officer = self.officers.remove(i);
+                self.crew.push(Crew {
+                    car,
+                    lease: officer.lease,
+                    controller: officer.controller,
+                });
+                self.emit(Event::OfficerReturned { car, person: id })?;
+                continue;
+            }
+            if outcome.gone {
+                let mut officer = self.officers.remove(i);
+                officer
+                    .controller
+                    .release(&self.assets.officer.source)
+                    .map_err(|_| NetworkError::Invalid("officer actual figure release"))?;
+                self.controllers.push(officer.controller);
+                continue;
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn report<E: Environment>(
+        &mut self,
+        kind: Crime,
+        at: Point,
+        environment: &E,
+        traffic: &NativeTraffic,
+        crowd: &NativeCrowd,
+        nav: &Navigation,
+        coverage: &Coverage,
+        dim: f64,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<CrimeResult, NetworkError> {
+        let target = self.target.ok_or(NetworkError::Invalid(
+            "police actual observer frame unavailable",
+        ))?;
+        let seen = self.wanted.seen();
+        let mut eyes = Eyes {
+            environment,
+            traffic,
+            crowd,
+            cars: &self.cars,
+            officers: &self.officers,
+            routes: &mut self.routes,
+            nav,
+            coverage,
+            seen,
+            dim,
+        };
+        if self.notice_sequence == u64::MAX {
+            return Err(NetworkError::Limit("police notice sequence"));
+        }
+        let result = self
+            .wanted
+            .crime(kind, at, target.z, target.level, &mut eyes, random)?;
+        self.notice(Some(kind), Some(result), at)?;
+        Ok(result)
+    }
+    /// Pure preflight before an actual pair mutates either body. It certifies
+    /// both real doorway points and the privately reserved future person.
+    pub fn preflight_hit_cop(
+        &self,
+        id: CityActorId,
+        car: &Car,
+        environment: &impl Environment,
+    ) -> Result<(), NetworkError> {
+        if !self.crew.iter().any(|c| c.car == id) || car.rollover().is_some() {
+            return Ok(());
+        }
+        if self.officers.len() == MAX_OFFICERS
+            || self.events.len() + 2 > self.events.capacity()
+            || self.ordinal == u64::MAX
+        {
+            return Err(NetworkError::Limit("police contact officer obligations"));
+        }
+        let offset = car.dimensions().width / 2. + 0.7;
+        let left = [-car.h.sin() * offset, car.h.cos() * offset];
+        for p in [
+            [car.x + left[0], car.y + left[1]],
+            [car.x - left[0], car.y - left[1]],
+        ] {
+            if !environment.world().ready(p[0], p[1]) {
+                return Err(NetworkError::Invalid("police doorway support unavailable"));
+            }
+        }
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn crime<E: Environment>(
+        &mut self,
+        kind: Crime,
+        at: Point,
+        cop: Option<CityActorId>,
+        environment: &E,
+        traffic: &mut NativeTraffic,
+        motion: &mut native_motion::NativeMotion,
+        crowd: &NativeCrowd,
+        nav: &Navigation,
+        coverage: &Coverage,
+        dim: f64,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<CrimeResult, NetworkError> {
+        if let Some(error) = self.fault {
+            return Err(error);
+        }
+        let result = (|| {
+            if kind == Crime::HitCop
+                && let Some(id) = cop
+                && self.crew.iter().any(|c| c.car == id)
+            {
+                if let Some(v) = traffic.vehicle(id) {
+                    self.preflight_hit_cop(id, &v.car, environment)?;
+                    if v.car.rollover().is_none() {
+                        if self.cars.len() == MAX_CARS {
+                            return Err(NetworkError::Limit("police crime chase capacity"));
+                        }
+                        presentation::car_transform(&v.car, &v.support, environment.world())
+                            .map_err(|_| NetworkError::Invalid("police crime body support"))?;
+                        let vehicle = traffic
+                            .enlist_police(id)
+                            .ok_or(NetworkError::Invalid("police crime traffic owner"))?;
+                        self.enlist(vehicle, environment.world())?;
+                    }
+                }
+                if let Some(index) = self.cars.iter().position(|c| c.vehicle.id() == id) {
+                    if self.cars[index].vehicle.car.rollover().is_none() {
+                        if self.cars[index].vehicle.car.speed() > 1. {
+                            self.cars[index].halt = true;
+                        } else {
+                            self.get_out_owned(index, traffic, environment)?;
+                        }
+                    }
+                } else if let Some(v) = motion.vehicle_mut(id) {
+                    // A high-closing Source release has ALREADY made this car
+                    // loose. It stays there; no invented Police.enlist occurs.
+                    self.preflight_hit_cop(id, &v.car, environment)?;
+                    self.get_out(v, traffic, environment, None)?;
+                }
+            }
+            self.report(
+                kind,
+                at,
+                environment,
+                traffic,
+                crowd,
+                nav,
+                coverage,
+                dim,
+                random,
+            )
+        })();
+        if let Err(error) = result {
+            self.fault = Some(error)
+        }
+        result
+    }
+}
+
+struct FootScene<'a, E: Environment> {
+    environment: &'a E,
+    traffic: &'a NativeTraffic,
+    snapshots: &'a [Option<police::OtherOfficer>; MAX_OFFICERS],
+}
+impl<E: Environment> police::FootScene for FootScene<'_, E> {
+    fn blocked(&mut self, at: Point) -> Result<bool, NetworkError> {
+        blocked(self.environment.world(), at)
+    }
+    fn clear(&mut self, a: Point, b: Point) -> Result<bool, NetworkError> {
+        clear(self.environment.world(), a, b)
+    }
+    fn body_at(
+        &mut self,
+        at: Point,
+        r: f64,
+        skip: Option<CityActorId>,
+    ) -> Result<bool, NetworkError> {
+        body_at(self.traffic, at, r, skip)
+    }
+    fn officers(&self, visit: &mut dyn FnMut(police::OtherOfficer)) {
+        for o in self.snapshots.iter().flatten() {
+            visit(*o)
+        }
+    }
+    fn offscreen(&self, at: Point) -> bool {
+        self.environment.offscreen(at)
+    }
+}
+
+fn chase_controls<E: Environment, H: HostBodies>(
+    chase: &mut Chase,
+    routes: &mut native_police_routes::State,
+    frame: &Frame<'_, E, H>,
+    goal: Target,
+    seen: bool,
+    heat: f64,
+    random: &mut impl FnMut() -> f64,
+) -> Result<Controls, NetworkError> {
+    let c = &chase.vehicle.car;
+    let point = [c.x, c.y];
+    let dist = distance(point, goal.point);
+    let level = chase
+        .vehicle
+        .support
+        .height
+        .is_some_and(|h| (h - goal.z).abs() < 3.);
+    let hunting = !seen && heat > 0.;
+    let drives = goal.in_car || hunting;
+    let driver = police::Driver {
+        point,
+        heading: c.h,
+        forward_speed: c.forward(),
+    };
+    let mut aim = if !hunting
+        && goal.in_car
+        && dist < 40.
+        && level
+        && clear(frame.environment.world(), point, goal.point)?
+    {
+        let t = 0.8f64.min(dist / 25.);
+        police::Aim {
+            point: [
+                goal.point[0] + goal.velocity[0] * t,
+                goal.point[1] + goal.velocity[1] * t,
+            ],
+            speed: 12f64.max(goal.speed + 6.),
+        }
+    } else {
+        chase.follower.replan -= frame.dt;
+        if chase
+            .path
+            .as_ref()
+            .is_some_and(|p| !p.valid(&frame.navigation.drive, &frame.navigation.walk))
+        {
+            chase.path = None;
+            chase.follower.replan = 0.;
+        }
+        if chase.crew
+            && (chase.follower.replan < 0.
+                || (drives
+                    && chase
+                        .path
+                        .as_ref()
+                        .is_some_and(|p| chase.follower.station > p.line().length() - 6.)))
+        {
+            let to = if goal.in_car {
+                None
+            } else {
+                routes.roadside(frame.navigation, frame.coverage, goal.point, goal.level)?
+            };
+            chase.path = routes.route(
+                frame.navigation,
+                frame.coverage,
+                point,
+                to.unwrap_or(goal.point),
+                [
+                    chase
+                        .vehicle
+                        .support
+                        .level
+                        .ok_or(NetworkError::Invalid("police actual car level"))?,
+                    goal.level,
+                ],
+            )?;
+            chase.follower.station = 0.;
+            chase.follower.replan = 1.2 + sample(random)? * 0.8;
+        }
+        let mut aim = if let Some(path) = &chase.path {
+            let mut aim = police::along(
+                driver,
+                &mut chase.follower,
+                path.line(),
+                path.foot(),
+                if hunting { 13. } else { 24. },
+                14.,
+            )?;
+            if !drives {
+                aim.speed = aim.speed.min(
+                    ((path.line().length() - chase.follower.station - 4.) * 0.9).clamp(0., 24.),
+                );
+            }
+            aim
+        } else {
+            police::Aim {
+                point: goal.point,
+                speed: 8.,
+            }
+        };
+        if !drives {
+            aim.speed = aim.speed.min(if dist < 12. {
+                0.
+            } else {
+                ((dist - 10.) * 0.8).clamp(3., 24.)
+            });
+        }
+        aim
+    };
+    if !chase.crew || chase.halt {
+        aim.speed = 0.;
+    }
+    if !chase.crew {
+        chase.follower.reverse = 0.;
+    }
+    if !chase.calm && frame.environment.red_against(point, c.h, 22.)? {
+        aim.speed = aim.speed.min(5.);
+    }
+    let mut controls = police::pedals(driver, &mut chase.follower, aim, frame.dt)?;
+    controls.handbrake = aim.speed == 0. && c.forward().abs() < 3.;
+    Ok(controls)
+}
+
+struct Eyes<'a, E: Environment> {
+    environment: &'a E,
+    traffic: &'a NativeTraffic,
+    crowd: &'a NativeCrowd,
+    cars: &'a [Chase],
+    officers: &'a [Officer],
+    routes: &'a mut native_police_routes::State,
+    nav: &'a Navigation,
+    coverage: &'a Coverage,
+    seen: bool,
+    dim: f64,
+}
+impl<E: Environment> Eyes<'_, E> {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Source eye pose/heading/support and target support remain explicit independent inputs"
+    )]
+    fn eye(
+        &self,
+        point: Point,
+        heading: Option<f64>,
+        height: f64,
+        level: i32,
+        at: Point,
+        z: f64,
+        to_level: i32,
+        reach: f64,
+    ) -> Result<bool, NetworkError> {
+        if level.signum() != to_level.signum() && (height - z).abs() >= 3. {
+            return Ok(false);
+        }
+        let d = distance(point, at);
+        if d < 8. {
+            return Ok(true);
+        }
+        let far = if heading.is_some_and(|h| {
+            !self.seen && (at[0] - point[0]) * h.cos() + (at[1] - point[1]) * h.sin() < -0.3 * d
+        }) {
+            reach.min(30.)
+        } else {
+            reach
+        };
+        Ok(d < far && clear(self.environment.world(), point, at)?)
+    }
+}
+impl<E: Environment> police::Observations for Eyes<'_, E> {
+    fn sees(&mut self, at: Point, far: f64, z: f64, level: i32) -> Result<bool, NetworkError> {
+        let reach = far * (1. - 0.55 * self.dim.clamp(0., 1.));
+        for v in self
+            .traffic
+            .agents()
+            .iter()
+            .map(|a| a.vehicle())
+            .filter(|v| v.police_body_key().is_some())
+            .chain(self.cars.iter().filter(|c| !c.wrecked).map(|c| &c.vehicle))
+        {
+            let h = v
+                .support
+                .height
+                .ok_or(NetworkError::Invalid("police eye support"))?;
+            if self.eye(
+                [v.car.x, v.car.y],
+                Some(v.car.h),
+                h,
+                v.support.level.unwrap_or(0),
+                at,
+                z,
+                level,
+                reach,
+            )? {
+                return Ok(true);
+            }
+        }
+        for o in self.officers.iter().filter(|o| o.state.down <= 0.) {
+            if self.eye(
+                o.actor.point,
+                None,
+                o.support
+                    .height
+                    .ok_or(NetworkError::Invalid("officer eye support"))?,
+                o.support.level.unwrap_or(0),
+                at,
+                z,
+                level,
+                reach,
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    fn witnesses(&mut self, crime: Crime, at: Point) -> Result<usize, NetworkError> {
+        let hear = crime.heard();
+        let radius = if hear { 120. } else { 35. };
+        let mut count = 0;
+        for (_, p, _) in self.crowd.contact_people() {
+            if p.state != sop_core::crowd::State::Down
+                && distance([p.x, p.y], at) < radius
+                && (hear || clear(self.environment.world(), [p.x, p.y], at)?)
+            {
+                count += 1;
+                if count == 9 {
+                    return Ok(count);
+                }
+            }
+        }
+        for v in self
+            .traffic
+            .agents()
+            .iter()
+            .map(|a| a.vehicle())
+            .filter(|v| v.police_body_key().is_none())
+        {
+            let p = [v.car.x, v.car.y];
+            if distance(p, at) < radius && (hear || clear(self.environment.world(), p, at)?) {
+                count += 1;
+                if count == 9 {
+                    return Ok(count);
+                }
+            }
+        }
+        Ok(count)
+    }
+    fn speed_limit(&mut self, at: Point) -> Result<f64, NetworkError> {
+        self.routes.speed_limit(self.nav, self.coverage, at)
+    }
+}

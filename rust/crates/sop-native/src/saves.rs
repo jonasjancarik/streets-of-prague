@@ -54,6 +54,7 @@ pub struct Snapshot {
     progress: Progress,
     car: Option<NativeCar>,
     mission: Option<mission::Capture>,
+    police_heat:Option<f64>,
 }
 struct NativeCar {
     key: u64,
@@ -67,6 +68,9 @@ struct NativeCar {
     preserved_radio: Option<Box<serde_json::value::RawValue>>,
 }
 impl Snapshot {
+    pub fn with_police_heat(mut self,heat:f64)->Result<Self>{
+        ensure!(heat.is_finite()&&(0. ..=40.).contains(&heat),"actual police heat");self.police_heat=Some(heat);Ok(self)
+    }
     /// Scalar receipt from the admitted mission owner, cumulative across worker
     /// saves. This cannot clear unrelated progress or decode raw state on frame.
     #[allow(dead_code, reason = "Live mission owner capture is host wiring")]
@@ -248,6 +252,7 @@ impl Session {
             progress: progress.clone(),
             car,
             mission: None,
+            police_heat:None,
         })
     }
     pub fn begin(
@@ -408,6 +413,7 @@ impl WriteJob {
                 persistence::SavePatch::from_raw(&["weather","kind"],&kind),
                 persistence::SavePatch::from_raw(&["weather","fixed"],fixed),
             ])?;
+            let data=if let Some(heat)=s.police_heat{data.patched([persistence::SavePatch::from_raw(&["heat"],&serde_json::to_string(&heat)?)])?}else{data};
             return match &s.car {
                 Some(c) => match &c.dents {
                     Some(dents) => damage::patch(data, dents),
@@ -435,7 +441,7 @@ impl WriteJob {
                 wallet: &p.wallet,
                 health: &p.health,
                 street: &street,
-                heat: 0.,
+                heat: s.police_heat.unwrap_or(0.),
                 season: Some(p.season_day),
                 weather: &weather,
                 jobs: &jobs,

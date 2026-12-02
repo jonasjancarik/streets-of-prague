@@ -260,6 +260,9 @@ mod contact_release;
 mod player_factory;
 #[path = "traffic/shared_bike_factory.rs"]
 mod shared_bike_factory;
+#[path = "traffic/police_factory.rs"]
+mod police_factory;
+pub use police_factory::{PoliceConstructor,PoliceReturnError};
 pub use shared_bike_factory::StockAdoptionError;
 
 /// One body and one lease. Host release/loose transfer moves this value intact.
@@ -306,6 +309,22 @@ impl CityVehicleOwner {
     }
 }
 impl CityVehicle {
+    pub fn has_city_owner(&self,ids:&CityIds)->bool{ids.owns(&self.identity)}
+    pub fn police_body_key(&self) -> Option<crate::police::BodyKey> {
+        let c = self.car.four_wheel()?;
+        if c.class != FourWheelClass::Police || c.variant.is_some() {
+            return None;
+        }
+        let livery = match (c.body_style, self.paint()) {
+            (crate::vehicle::BodyStyle::Default, "#c9ced2") => crate::police::Livery::Silver,
+            (crate::vehicle::BodyStyle::PoliceCity, "#e9ebe7") => crate::police::Livery::City,
+            _ => return None,
+        };
+        Some(crate::police::BodyKey {
+            livery,
+            ram: self.car.damage_state()?.ram(),
+        })
+    }
     /// Cold restore adoption, not traffic spawning or a readiness receipt.
     /// Decode/qualify the complete source descriptor and real resources first;
     /// only actual adoption creates a city lease. Source saves omit dynamics.
@@ -410,6 +429,8 @@ impl CityVehicle {
         self.car.collision_offsets()
     }
 }
+#[derive(Clone,Copy,Debug)]
+struct Kerb {off:f64,left:f64,merge:f64}
 #[derive(Debug)]
 pub struct Agent {
     vehicle: CityVehicle,
@@ -423,6 +444,7 @@ pub struct Agent {
     off_v: Option<f64>,
     notice: Option<f64>,
     controller: controller::AgentController,
+    kerb:Option<Kerb>,
 }
 impl Agent {
     pub fn vehicle(&self) -> &CityVehicle {
@@ -463,6 +485,7 @@ pub struct AgentState {
 }
 #[derive(Debug)]
 pub struct Traffic {
+    owner:DriveGraphIdentity,
     ids: CityIds,
     agents: Vec<Agent>,
     limits: TrafficLimits,
@@ -479,6 +502,7 @@ impl Traffic {
             .ok_or(NetworkError::Limit("traffic agent bytes"))?;
         let allocation = g.budget().reserve_owned(0, bytes)?;
         Ok(Self {
+            owner:g.identity(),
             ids,
             agents: Vec::with_capacity(limits.agents),
             limits,
@@ -486,6 +510,7 @@ impl Traffic {
             _allocation: allocation,
         })
     }
+    pub fn owns_graph(&self,g:&DriveGraph)->bool {g.owns_identity(&self.owner)}
     /// Borrow the same owned cars, without a temporary list, replacement lease
     /// or independent movement path (used by source render-clock refresh).
     pub fn vehicles_mut(&mut self) -> impl Iterator<Item = &mut CityVehicle> {
@@ -613,6 +638,7 @@ impl Traffic {
             },
             r,
             None,
+            false,
         )
     }
     /// Additive source two-wheel admission. Existing admit/spawn deliberately
@@ -631,8 +657,27 @@ impl Traffic {
         {
             return Err(NetworkError::Invalid("traffic wardrobe"));
         }
-        self.admit_inner(g, candidate, ready, r, Some(wardrobe))
+        self.admit_inner(g, candidate, ready, r, Some(wardrobe), false)
     }
+    /// Explicit source Police.spawn consumer. The callback certifies BOTH
+    /// liveries and RAM body variants before the constructor consumes paint RNG.
+    /// Ordinary admission remains closed to police.
+    pub fn admit_police(
+        &mut self,
+        g: &DriveGraph,
+        candidate: SpawnCandidate,
+        ready: &mut impl FnMut() -> bool,
+        r: &mut dyn FnMut() -> f64,
+    ) -> Result<SpawnOutcome, NetworkError> {
+        if candidate.kind != "police" {
+            return Err(NetworkError::Invalid("non-police explicit admission"));
+        }
+        self.admit_inner(g, candidate, &mut |_| ready(), r, None, true)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Private common admission preserves the existing constructor and RNG path"
+    )]
     fn admit_inner(
         &mut self,
         g: &DriveGraph,
@@ -640,6 +685,7 @@ impl Traffic {
         ready: &mut impl FnMut(VehicleNeed) -> bool,
         r: &mut dyn FnMut() -> f64,
         wardrobe: Option<crate::crowd::Wardrobe>,
+        police: bool,
     ) -> Result<SpawnOutcome, NetworkError> {
         if !g.owns_edge(&candidate.edge)
             || self
@@ -650,7 +696,7 @@ impl Traffic {
             return Err(NetworkError::Invalid("foreign traffic graph"));
         }
         let body = BODIES.iter().find(|b| b.kind == candidate.kind).unwrap();
-        if body.kind == "police" {
+        if body.kind == "police" && !police {
             return Ok(SpawnOutcome::Blocked {
                 candidate,
                 gate: AdmissionGate::BodySelectionUnavailable,
@@ -689,7 +735,24 @@ impl Traffic {
         let p = candidate.edge.path().at(candidate.station);
         let (car, paint) = match kind {
             VehicleKind::FourWheel(_) => {
-                let (profile, paint) = constructor_profile(body, r)?;
+                let (profile, paint) = if body.kind == "police" {
+                    let livery = if sample(r)? < 0.65 {
+                        crate::police::Livery::Silver
+                    } else {
+                        crate::police::Livery::City
+                    };
+                    (
+                        crate::vehicle::profile_with_style(
+                            FourWheelClass::Police,
+                            livery.style(),
+                            None,
+                        )
+                        .ok_or(NetworkError::Invalid("actual police profile"))?,
+                        livery.paint(),
+                    )
+                } else {
+                    constructor_profile(body, r)?
+                };
                 (Car::from_profile(profile, p.x, p.y, p.ang), paint)
             }
             VehicleKind::TwoWheel(k) => {
@@ -757,6 +820,7 @@ impl Traffic {
             off_v: None,
             notice: None,
             controller: Default::default(),
+            kerb:None,
         });
         Ok(SpawnOutcome::Spawned(id))
     }

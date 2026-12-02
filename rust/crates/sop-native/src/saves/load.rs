@@ -63,10 +63,14 @@ impl std::error::Error for Error {
 }
 /// Worker-only: one source slot read, migration, typed numeric preparation and
 /// actual native model/weather admission. No write or live-scene mutation.
+#[allow(dead_code,reason="Legacy read adapter remains default-strict outside the opt-in police host")]
 pub fn read(root: &Path, slot: &str, index: &MapIndex, paint: &str) -> Result<Resume, Error> {
+    read_with_police(root,slot,index,paint,false)
+}
+pub fn read_with_police(root:&Path,slot:&str,index:&MapIndex,paint:&str,police:bool)->Result<Resume,Error>{
     let resume = Resume::read_optional(root, slot, index)
         .map_err(Error::read)?
-        .ok_or(Error::NoSave)?;
+        .ok_or(Error::NoSave)?.with_police(police);
     resume.qualify(paint).map_err(Error::Unsupported)?;
     Ok(resume)
 }
@@ -75,6 +79,7 @@ pub struct Prepared {
     pub progress: Progress,
     pub data: Arc<SaveData>,
     pub had_car: bool,
+    pub police_heat:f64,
     #[allow(
         dead_code,
         reason = "Typed station seed awaits integration-owner host wiring"
@@ -98,6 +103,7 @@ pub fn prepare(
     }
     let had_car = resume.plan.car.is_some();
     let remembered_station = resume.remembered_station;
+    let police_heat=resume.police_heat();
     let data = resume
         .apply(&mut game, &mut progress, foot, ground)
         .map_err(Error::Unsupported)?;
@@ -107,6 +113,7 @@ pub fn prepare(
         data,
         had_car,
         remembered_station,
+        police_heat,
     })
 }
 /// Explicit opt-in output: the host must attach/adopt the cycle before using
@@ -136,6 +143,7 @@ pub fn prepare_cycle(
         )));
     }
     let remembered_station = resume.remembered_station;
+    let police_heat=resume.police_heat();
     let (data, cycle) = resume
         .apply_cycle(&mut game, &mut progress, foot, ground)
         .map_err(Error::Unsupported)?;
@@ -146,6 +154,7 @@ pub fn prepare_cycle(
             data,
             had_car: true,
             remembered_station,
+            police_heat,
         },
         cycle,
     })
@@ -173,6 +182,7 @@ pub fn prepare_owned_four_wheel(
         )));
     }
     let remembered_station = resume.remembered_station;
+    let police_heat=resume.police_heat();
     let (data, vehicle) = resume
         .apply_owned_four_wheel(&mut game, &mut progress, foot, ground)
         .map_err(Error::Unsupported)?;
@@ -183,6 +193,7 @@ pub fn prepare_owned_four_wheel(
             data,
             had_car: true,
             remembered_station,
+            police_heat,
         },
         vehicle,
     })

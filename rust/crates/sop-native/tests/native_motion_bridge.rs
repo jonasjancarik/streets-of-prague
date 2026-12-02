@@ -34,6 +34,91 @@ impl Ground for Flat {
 }
 
 #[test]
+fn actual_arrest_pre_snapshot_returns_bike_entering_and_out_rise_once_without_next_coast_skip(){
+    use native_player_vehicle::{NativePlayerVehicle,ScriptReturn,CabinAction,CabinProgress};
+    use sop_core::{crowd::Look,support::Support,traffic::CityVehicle,two_wheel::Kind,vehicle::{self,FourWheelClass}};
+    for mode in ["bike","entering","out_rise"]{
+        let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),32).unwrap();
+        let mut game=Game::default();let mut player=NativePlayerVehicle::default();
+        player.prepare_original(&mut game,&Flat).unwrap();
+        let hatch=serde_json::to_value(&game.car).unwrap();
+        let mut support=Support::default();support.track(&Flat,20.,0.);
+        let car=if mode=="bike"{Car::from_two_wheel(Kind::Bike,20.,0.,0.).unwrap()}else{Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),20.,0.,0.).unwrap()};
+        let vehicle=if mode=="bike"{CityVehicle::from_restored_cycle(graph.budget(),&ids,car,support,"#aabbcc").unwrap()}else{CityVehicle::from_restored_four_wheel(graph.budget(),&ids,car,support,"#aabbcc").unwrap()};
+        let id=vehicle.id();let mut motion=NativeMotion::new(Default::default()).unwrap();let bridge=NativeMotionBridge::new().unwrap();
+        let transfer=motion.reserve_control_return(vehicle).unwrap();
+        if mode=="bike"{player.adopt_restored(&mut game,transfer,&motion,&Flat,Look::SOURCE_SELF).unwrap();}else{player.adopt_restored_four_wheel(&mut game,transfer,&motion,&Flat,Look::SOURCE_SELF).unwrap();}
+        if mode=="entering"{
+            player.leave_for_script(&mut game,&mut motion,&Flat,None).unwrap();
+            let v=motion.vehicle(id).unwrap();let door=v.car.interaction_geometry.doors[0];[game.walker.x,game.walker.y]=v.car.interaction_vehicle().beside(door,0.55);game.walker_support.track(&Flat,game.walker.x,game.walker.y);
+            let traffic=NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();
+            assert!(matches!(player.try_interact_loose_with_cabins(&mut game,&mut motion,&traffic,&Flat,&[],Look::SOURCE_SELF,&mut |_|true).unwrap(),CabinAction::Progress(CabinProgress::Entering(x)) if x==id));
+        }else if mode=="out_rise"{player.interact_owned_cabin(&mut game,&mut motion,&Flat).unwrap();}
+        for _ in 0..180{
+            player.prepare_boarding_step(&game,&motion).unwrap();
+            game.tick_with_options(&Flat,Controls{handbrake:true,..Default::default()},1./60.,player.play_options(Default::default()));
+            player.advance_parked(&mut game,&Flat,1./60.).unwrap();player.reconcile_boarding(&mut game,&mut motion).unwrap();
+            motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+            if mode!="out_rise"||!game.driving&&game.boarding.active(){break}
+            motion.finish_frame_without_contacts().unwrap();
+        }
+        if mode=="out_rise"{assert!(!game.driving&&game.boarding.active());}
+        let before=serde_json::to_value(&game).unwrap();
+        if mode!="bike"{assert!(player.cancel_for_script(&mut game,&mut motion).is_err());assert_eq!(serde_json::to_value(&game).unwrap(),before);}
+        let wrong=bridge.pre_snapshot_return(&motion,7,41,id).unwrap();let mut wrong=ScriptReturn::new(wrong,8,41);
+        {let mut bodies=player.bodies(&mut game);let result=if mode=="bike"{bodies.arrest_leave(&mut motion,&Flat,None,Some(&mut wrong)).map(|_|())}else{bodies.arrest_cancel(&mut motion,Some(&mut wrong))};assert!(result.is_err());}
+        assert_eq!(serde_json::to_value(&game).unwrap(),before);assert!(motion.vehicle(id).is_none());assert!(ids.is_live(id));
+        let permit=bridge.pre_snapshot_return(&motion,7,41,id).unwrap();let mut step=ScriptReturn::new(permit,7,41);
+        {let mut bodies=player.bodies(&mut game);bodies.arrest_cancel(&mut motion,Some(&mut step)).unwrap();if mode=="bike"{bodies.arrest_leave(&mut motion,&Flat,None,Some(&mut step)).unwrap();}}
+        assert!(!game.driving&&!game.boarding.active());assert_eq!(player.city_id(),None);assert_eq!(serde_json::to_value(&game.car).unwrap(),hatch);
+        assert_eq!(motion.loose().iter().filter(|v|v.vehicle().id()==id).count(),1);assert!(motion.loose().iter().find(|v|v.vehicle().id()==id).unwrap().active_this_step());
+        assert!(bridge.pre_snapshot_return(&motion,7,41,id).is_err(),"same permit cannot authorize a second return");
+        let mut expected=motion.vehicle(id).unwrap().car.clone();let mut support=motion.vehicle(id).unwrap().support.clone();
+        motion.finish_frame_without_contacts().unwrap();
+        sop_core::play::native_car::advance(&mut expected,&mut support,&Flat,None,1./60.).unwrap();
+        motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+        assert_eq!(serde_json::to_value(&motion.vehicle(id).unwrap().car).unwrap(),serde_json::to_value(&expected).unwrap(),"the current-step receipt must not skip next step's genuine coast");
+    }
+}
+#[test]
+fn actual_police_owner_enters_shared_snapshot_and_pair_without_loose_or_lease_duplication() {
+    use native_motion::{Body,HostBodies,Key};
+    use sop_core::{network::NetworkError,presentation::{self,Transform},support::Support,traffic::{CityVehicle,SpawnKind,SpawnOutcome,SpawnSampler,Traffic}};
+    struct Owned<'a>{game:&'a mut Game,vehicle:CityVehicle,pose:Transform}
+    impl HostBodies for Owned<'_>{
+        fn game(&self)->&Game{self.game} fn game_mut(&mut self)->&mut Game{self.game}
+        fn controlled_key(&self)->Key{Key::Foreground}
+        fn active_keys(&self)->[Option<Key>;2]{[self.game.driving.then_some(Key::Foreground),None]}
+        fn external_count(&self)->usize{1}
+        fn external_key(&self,i:usize)->Option<Key>{(i==0).then_some(Key::City(self.vehicle.id()))}
+        fn external_active(&self,key:Key)->bool{key==Key::City(self.vehicle.id())}
+        fn external_emergency(&self,key:Key)->bool{key==Key::City(self.vehicle.id())}
+        fn body(&self,key:Key)->Option<Body<'_>>{let(car,support,transform)=match key{Key::Foreground=>(&self.game.car,&self.game.car_support,None),Key::City(id) if id==self.vehicle.id()=>(&self.vehicle.car,&self.vehicle.support,Some(self.pose)),_=>return None};Some(Body{car,support,held:false,transform})}
+        fn car_mut(&mut self,key:Key)->Option<&mut Car>{match key{Key::Foreground=>Some(&mut self.game.car),Key::City(id) if id==self.vehicle.id()=>Some(&mut self.vehicle.car),_=>None}}
+        fn pair_mut(&mut self,a:Key,b:Key)->Option<(&mut Car,&mut Car)>{match(a,b){(Key::Foreground,Key::City(id)) if id==self.vehicle.id()=>Some((&mut self.game.car,&mut self.vehicle.car)),(Key::City(id),Key::Foreground) if id==self.vehicle.id()=>Some((&mut self.vehicle.car,&mut self.game.car)),_=>None}}
+        fn refresh_transform(&mut self,key:Key,ground:&impl Ground)->Result<(),native_motion::Error>{let b=self.body(key).ok_or(native_motion::Error::Provider)?;let pose=presentation::car_transform(b.car,b.support,ground).map_err(|_|native_motion::Error::Unready)?;if key==Key::City(self.vehicle.id()){self.pose=pose;}Ok(())}
+        fn record_impact(&mut self,_:Key,_:Key,_:f64){}
+    }
+    let raw:serde_json::Value=serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+    let mut graph=DriveGraph::default();let _batch=graph.add_batch(serde_json::from_value(raw["raws"].clone()).unwrap()).unwrap();let ids=CityIds::new(graph.budget(),1024).unwrap();
+    let mut source=Traffic::new(&graph,ids.clone(),Default::default()).unwrap();let sampler=SpawnSampler::new(&graph,vec![graph.edges()[0].clone()],SpawnKind::Explicit("police".into())).unwrap();
+    let candidate=source.prepare_candidate(&graph,&sampler,&mut ||0.5,&mut |_,_,_|true).unwrap().unwrap();
+    let SpawnOutcome::Spawned(id)=source.admit_police(&graph,candidate,&mut ||true,&mut ||0.5).unwrap()else{panic!("actual source police")};
+    let mut vehicle=source.detach(id).unwrap();assert!(!vehicle.has_empty_cabin());
+    vehicle.support=Support::default();vehicle.support.track(&Flat,vehicle.car.x,vehicle.car.y);
+    let (x,y,h)=(vehicle.car.x,vehicle.car.y,vehicle.car.h);let mut game=Game::default();game.car=Car::new(x-2.*h.cos(),y-2.*h.sin(),h);game.car.vx=5.*h.cos();game.car.vy=5.*h.sin();game.driving=true;game.refresh_support(&Flat);
+    let pose=presentation::car_transform(&vehicle.car,&vehicle.support,&Flat).unwrap();let mut host=Owned{game:&mut game,vehicle,pose};
+    let mut traffic=NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();let mut offscreen=|_,_|false;let mut f=input(host.game(),&[],&mut offscreen,false);f.density.graphics=0.;traffic.initialize(&graph,&Flat,&mut f,&mut ||0.5,&mut |_|true).unwrap();
+    let mut bridge=NativeMotionBridge::new().unwrap();let mut motion=NativeMotion::new(Default::default()).unwrap();motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+    let mut f=input(host.game(),&[],&mut offscreen,false);f.density.graphics=0.;bridge.step_traffic_owned_with_people(&graph,&Flat,&mut traffic,&motion,&host,&mut f,&[],&mut ||0.5,&mut |_|true).unwrap();
+    assert_eq!(traffic.status()["emergency_snapshot"],1);
+    let mut found=vec![];traffic.frozen_cars_near([x,y],8.,&mut |key|{found.push(key);Ok::<_,NetworkError>(())}).unwrap();assert!(found.contains(&BodyKey::City(id)));
+    bridge.collide_owned_without_cycles(&mut motion,&mut traffic,&mut host,&Flat).unwrap();assert_eq!(motion.events().len(),1);assert!(motion.events()[0].detached.is_none());
+    assert!(motion.loose().is_empty()&&traffic.agents().is_empty());assert!(ids.is_live(id));assert_eq!(host.vehicle.id(),id);
+    bridge.refresh_poses_owned(&motion,&mut traffic,&mut host,&Flat).unwrap();assert!(host.pose.origin.into_iter().all(f64::is_finite));
+}
+
+#[test]
 fn owned_city_control_and_original_hatch_share_one_hash_and_contact_without_identity_alias() {
     owned_host_contact(true, false);
 }

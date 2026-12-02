@@ -20,6 +20,10 @@ use std::sync::{
     reason = "Player mounting host waits for movement, render and save integration"
 )]
 mod reservations;
+#[path = "native_motion_retirement.rs"]
+mod retirement;
+#[path="native_motion_scripted.rs"] mod scripted;
+pub use scripted::PreSnapshotReturn;
 #[path = "native_motion_shared_bikes.rs"]
 #[allow(
     dead_code,
@@ -30,7 +34,7 @@ mod shared_bikes;
     unused_imports,
     reason = "Private metadata also follows the actual controlled owner"
 )]
-pub(crate) use reservations::ReturnMotionState;
+pub(crate) use reservations::{ReturnMotionState, ReturnOwner};
 #[path = "native_motion_bodies.rs"]
 #[allow(
     dead_code,
@@ -62,6 +66,7 @@ pub enum Error {
     Sequence,
     MissingBody,
     MissingCycleEffects,
+    ContactCallback,
     Contact(body_contact::Error),
     Motion(native_car::Error),
 }
@@ -135,6 +140,11 @@ impl CycleEffects for NoCycleEffects {
             .map_err(Error::Contact)
     }
 }
+/// Actual Source pair boundaries, not an aggregated/replayed impact stream.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum PairPhase { Preflight, Released, Resolved }
+#[derive(Clone,Copy,Debug)]
+pub struct PairNotice {pub phase:PairPhase,pub a:Key,pub b:Key,pub traffic:bool,pub shunted:bool,pub closing:f64,pub hit:f64}
 pub trait TrafficAccess {
     fn retired_before_contacts(&self,_id:CityActorId)->bool{false}
     fn candidates(&self, center: [f64; 2], radius: f64, out: &mut Candidates) -> Result<(), Error>;
@@ -289,6 +299,8 @@ pub struct NativeMotion {
     limits: Limits,
     fatal: Option<Error>,
     advanced: bool,
+    phase_generation:u64,
+    scripted_return:Option<CityActorId>,
     guarded: bool,
     counters: Counters,
     standing: StandingCircles,
@@ -335,6 +347,8 @@ impl NativeMotion {
             limits,
             fatal: None,
             advanced: false,
+            phase_generation:0,
+            scripted_return:None,
             guarded: false,
             counters: Default::default(),
             standing: StandingCircles {
@@ -569,6 +583,8 @@ impl NativeMotion {
         if !guarded && !self.ready(ground, dt) {
             return Err(Error::Unready);
         }
+        self.phase_generation=self.phase_generation.checked_add(1).ok_or(Error::Limit)?;
+        self.consume_scripted_return()?;
         self.active.clear();
         self.standing_pending = false;
         self.events.clear();
@@ -653,6 +669,7 @@ impl NativeMotion {
         }
         self.advanced = false;
         self.standing_pending = false;
+        self.consume_scripted_return()?;
         self.events.clear();
         Ok(())
     }
@@ -714,6 +731,18 @@ impl NativeMotion {
         ground: &impl Ground,
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
+        self.collide_owned_with_contacts(game,traffic,ground,effects,&mut|_,_,_,_,_|Ok(()))
+    }
+    pub fn collide_owned_without_cycles_with_contacts<H:HostBodies,T:TrafficAccess>(
+        &mut self,host:&mut H,traffic:&mut T,world:&impl Ground,
+        contact:&mut impl FnMut(&mut Self,&mut H,&mut T,PairNotice)->Result<(),Error>,
+    )->Result<(),Error>{
+        self.collide_owned_with_contacts(host,traffic,world,&mut NoCycleEffects,&mut|m,h,t,_,notice|contact(m,h,t,notice))
+    }
+    pub fn collide_owned_with_contacts<H:HostBodies,T:TrafficAccess,E:CycleEffects>(
+        &mut self,game:&mut H,traffic:&mut T,ground:&impl Ground,effects:&mut E,
+        contact:&mut impl FnMut(&mut Self,&mut H,&mut T,&mut E,PairNotice)->Result<(),Error>,
+    )->Result<(),Error>{
         if let Some(e) = self.fatal {
             return Err(e);
         }
@@ -725,7 +754,7 @@ impl NativeMotion {
         }
         self.advanced = false;
         self.done.fill(None);
-        let result = self.collide_inner(game, traffic, ground, effects);
+        let result = self.collide_inner(game, traffic, ground, effects,contact);
         self.standing_pending = result.is_ok();
         if let Err(e) = result {
             self.fatal = Some(e);
@@ -776,6 +805,7 @@ impl NativeMotion {
             return Err(Error::Sequence);
         }
         self.standing_pending = false;
+        self.consume_scripted_return()?;
         let result = self.standing_inner(game, traffic, ground, effects);
         if let Err(e) = result {
             self.fatal = Some(e);
@@ -1013,12 +1043,13 @@ impl NativeMotion {
         self.counters.standing_resolved += 1;
         Ok(())
     }
-    fn collide_inner(
+    fn collide_inner<H:HostBodies,T:TrafficAccess,E:CycleEffects>(
         &mut self,
-        game: &mut impl HostBodies,
-        traffic: &mut impl TrafficAccess,
+        game: &mut H,
+        traffic: &mut T,
         ground: &impl Ground,
-        effects: &mut impl CycleEffects,
+        effects: &mut E,
+        contact:&mut impl FnMut(&mut Self,&mut H,&mut T,&mut E,PairNotice)->Result<(),Error>,
     ) -> Result<(), Error> {
         effects.begin_external_contacts(self.last_external)?;
         for i in 0..self.external_contacts.len(){
@@ -1030,7 +1061,7 @@ impl NativeMotion {
                     self.counters.external_retired_before_effects+=1;continue;
                 }
                 let ca=car.collision_circles().map_err(Error::Contact)?;
-                self.pair(game,traffic,ground,Key::Foreground,hit.other,&ca,effects,Some(hit))?;
+                self.pair(game,traffic,ground,Key::Foreground,hit.other,&ca,effects,Some(hit),contact)?;
             }
         }
         effects.end_external_contacts()?;
@@ -1056,9 +1087,17 @@ impl NativeMotion {
                 .take_while(|&&id| self.index(id).is_some_and(|i| i < position))
                 .count()
         });
-        let count = self.active.len() + host_count + usize::from(borrowed.is_some());
+        let ordinary_count = self.active.len() + host_count + usize::from(borrowed.is_some());
+        let extra = game.external_count();
+        if extra > 1024 || extra + self.loose.len() > self.indices.len() { return Err(Error::Limit); }
+        let count = ordinary_count + extra;
         for index in 0..count {
-            let a = if index < host_count {
+            let a = if index >= ordinary_count {
+                let key=game.external_key(index-ordinary_count).ok_or(Error::Provider)?;
+                if !matches!(key,Key::City(_)) || game.body(key).is_none() { return Err(Error::Provider); }
+                if !game.external_active(key) { continue; }
+                key
+            } else if index < host_count {
                 keys.iter()
                     .flatten()
                     .filter(|&&k| game.borrowed_loose_index(k).is_none())
@@ -1122,22 +1161,23 @@ impl NativeMotion {
                     return Err(Error::Limit);
                 }
                 self.counters.pairs += 1;
-                self.pair(game, traffic, ground, a, b, &ca, effects,None)?;
+                self.pair(game, traffic, ground, a, b, &ca, effects, None, contact)?;
             }
         }
         Ok(())
     }
     #[allow(clippy::too_many_arguments)] // Actual source bodies, frozen circles and effects remain separate owners.
-    fn pair(
+    fn pair<H:HostBodies,T:TrafficAccess,E:CycleEffects>(
         &mut self,
-        game: &mut impl HostBodies,
-        traffic: &mut impl TrafficAccess,
+        game: &mut H,
+        traffic: &mut T,
         ground: &impl Ground,
         a: Key,
         b: Key,
         ca: &body_contact::Circles,
-        effects: &mut impl CycleEffects,
+        effects: &mut E,
         external:Option<ExternalContact>,
+        contact:&mut impl FnMut(&mut Self,&mut H,&mut T,&mut E,PairNotice)->Result<(),Error>,
     ) -> Result<(), Error> {
         let ai = if game.body(a).is_some() {
             None
@@ -1214,6 +1254,8 @@ impl NativeMotion {
         if shunt && self.loose.len() + self.reserved_returns() >= self.limits.loose {
             return Err(Error::Limit);
         }
+        let notice=PairNotice{phase:PairPhase::Preflight,a,b,traffic:is_traffic,shunted:shunt,closing,hit:0.};
+        contact(self,game,traffic,effects,notice)?;
         let mut bi = bi;
         let detached = if shunt {
             let Key::City(id) = b else {
@@ -1255,10 +1297,12 @@ impl NativeMotion {
         } else {
             Role::Loose
         };
-        let (ac, bc) = self.mutable_pair(game, traffic, a, b)?;
         if shunt {
-            effects.throw_rider(b, bc, external.map_or([ac.vx, ac.vy],|e|e.incoming_velocity), u8::from(closing > 9.))?;
+            {let(ac,bc)=self.mutable_pair(game,traffic,a,b)?;effects.throw_rider(b,bc,external.map_or([ac.vx,ac.vy],|e|e.incoming_velocity),u8::from(closing>9.))?;}
+            // Live Car borrows end before actual crime/crew ownership effects.
+            contact(self,game,traffic,effects,PairNotice{phase:PairPhase::Released,..notice})?;
         }
+        let (ac, bc) = self.mutable_pair(game, traffic, a, b)?;
         let ia = if kinematic_a { 0. } else { 1. / ac.mass() };
         let ib = if br == Role::Traffic || kinematic_b {
             0.
@@ -1314,6 +1358,9 @@ impl NativeMotion {
                 }
             }
         }
+        // Source low-closing/non-traffic crimes observe corrected velocities
+        // and dents. The borrowed bodies have ended before this callback.
+        if !shunt{contact(self,game,traffic,effects,PairNotice{phase:PairPhase::Resolved,hit:c.hit,..notice})?;}
         if detached.is_some() {
             let v = &mut self.loose[bi.ok_or(Error::Provider)?];
             // Centre closing can release an actor even when the deepest pair

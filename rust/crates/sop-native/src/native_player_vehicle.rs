@@ -59,6 +59,8 @@ pub enum ControlPhase {
 
 #[derive(Debug, Default)]
 pub struct NativePlayerVehicle {
+    original_absent: bool,
+    retirement_scope: std::sync::Arc<()>,
     city: Option<CityVehicleOwner>,
     phase: Option<ControlPhase>,
     self_look: Option<sop_core::crowd::Look>,
@@ -71,6 +73,28 @@ pub struct NativePlayerVehicle {
     stranded: Option<ControlTransfer>,
 }
 impl NativePlayerVehicle {
+    pub fn original_present(&self) -> bool {
+        !self.original_absent
+    }
+    pub fn current_present(&self) -> bool {
+        self.city.is_some() || self.original_present()
+    }
+    /// Inert retired storage has no World/support or door-render clock.
+    pub fn refresh_support(&self, game: &mut Game, ground: &impl sop_core::play::Ground) {
+        if self.current_present() {
+            game.refresh_support(ground);
+        } else if ground.ready(game.walker.x, game.walker.y) {
+            game.walker_support
+                .track(ground, game.walker.x, game.walker.y);
+        }
+    }
+    pub fn advance_car_presentation(&self, game: &mut Game, dt: f64) -> u8 {
+        if self.current_present() {
+            game.advance_presentation(dt)
+        } else {
+            0
+        }
+    }
     #[allow(
         dead_code,
         reason = "Read-only owned cabin hook installed by the host separately"
@@ -129,15 +153,24 @@ impl NativePlayerVehicle {
     }
     /// Actual player role is separate from identity; parked key2 is not driven.
     pub fn controls(&self, game: &Game, key: Key) -> bool {
-        game.driving && key == self.controlled_key()
+        game.driving && self.current_present() && key == self.controlled_key()
     }
     pub fn parked(&self) -> Option<&ParkedHatch> {
-        self.parked.as_ref()
+        (!self.original_absent)
+            .then_some(())
+            .and(self.parked.as_ref())
     }
     pub fn parked_mut(&mut self) -> Option<&mut ParkedHatch> {
-        self.parked.as_mut()
+        if self.original_absent {
+            None
+        } else {
+            self.parked.as_mut()
+        }
     }
     pub fn body<'a>(&'a self, game: &'a Game, key: Key) -> Option<(&'a Car, &'a Support)> {
+        if key == Key::Foreground && self.original_absent {
+            return None;
+        }
         if key == self.controlled_key() {
             Some((&game.car, &game.car_support))
         } else if key == Key::Foreground {
@@ -325,11 +358,18 @@ impl NativePlayerVehicle {
 }
 #[path = "native_player_bodies.rs"]
 mod bodies;
+#[path = "native_player_retirement.rs"]
+mod retirement;
 #[allow(
     unused_imports,
     reason = "Shared owner view is also used by path-imported harnesses"
 )]
 pub use bodies::Bodies;
+#[allow(
+    unused_imports,
+    reason = "Consuming arrest retirement proof types also serve path-imported carriers"
+)]
+pub use retirement::{CityRetired, KeptVehicle, OriginalRetired, Retired};
 #[path = "native_player_rental.rs"]
 #[allow(
     dead_code,
@@ -361,3 +401,11 @@ mod cabin;
     reason = "Host installs cabin transition hooks separately"
 )]
 pub use cabin::{CabinAction, CabinProgress};
+
+#[path = "native_player_scripted.rs"]
+mod scripted;
+#[allow(
+    unused_imports,
+    reason = "Scripted transition receipts also serve legacy path-imported carriers"
+)]
+pub use scripted::{ScriptLeave, ScriptReturn};

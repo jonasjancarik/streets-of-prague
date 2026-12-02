@@ -26,7 +26,7 @@ impl NativePlayerVehicle {
         ready: &mut impl FnMut(&CityVehicle) -> bool,
         rent: &mut impl CycleRent,
     ) -> Result<CabinAction, Error> {
-        let best = super::seat::select_loose(game, motion, traffic, world, bags)?;
+        let best = super::seat::select_loose(game, motion, traffic, world, bags, self.original_present())?;
         let Some(Key::City(id)) = best else {
             return self.interact_selected_cabin(game, motion, world, best, look, ready);
         };

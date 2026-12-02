@@ -2,7 +2,7 @@
 //! passes. No car, lease or independent movement controller is created here.
 use crate::{
     native_crowd::NativeCrowd,
-    native_motion::{Key, NativeMotion},
+    native_motion::{HostBodies, Key, NativeMotion},
     native_traffic::{BodyKey, NativeTraffic},
 };
 use sop_core::{
@@ -31,6 +31,17 @@ pub enum Event {
 /// Diagnostic source mutations, not invented global gameplay/audio events.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub enum Mutation {
+    ExternalKnock {
+        person: ExternalKey,
+        car: Key,
+        velocity: [f64; 2],
+    },
+    ExternalPush {
+        person: ExternalKey,
+        car: Key,
+        from: [f64; 2],
+        to: [f64; 2],
+    },
     CivilianLeap {
         person: CityActorId,
         car: Key,
@@ -57,6 +68,135 @@ pub enum Mutation {
         from: [f64; 2],
         to: [f64; 2],
     },
+}
+/// Full actor generation and real owner; effect delivery must match both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum ExternalOwner {
+    #[allow(
+        dead_code,
+        reason = "Actual police owner is wired with the complete arrest feature"
+    )]
+    Officer,
+    #[allow(
+        dead_code,
+        reason = "Inspector admission awaits its actual arrest consumer"
+    )]
+    Inspector,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ExternalKey {
+    pub id: CityActorId,
+    pub owner: ExternalOwner,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct ExternalPerson {
+    pub point: [f64; 2],
+    pub height: f64,
+    pub down: f64,
+    pub held: bool,
+}
+/// Source police/inspector people remain in their actual owners. No lease or
+/// mutable Person escapes; foreign/stale effects must refuse without mutation.
+pub trait ExternalPeople {
+    fn visit(
+        &self,
+        visitor: &mut dyn FnMut(ExternalKey) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError>;
+    fn person(&self, key: ExternalKey) -> Option<ExternalPerson>;
+    fn knock(&mut self, key: ExternalKey, velocity: [f64; 2]) -> Result<(), NetworkError>;
+    fn push(&mut self, key: ExternalKey, to: [f64; 2]) -> Result<(), NetworkError>;
+    /// Source crime occurs synchronously after knock and crash notification,
+    /// only for the actual controlled player car (hitCop versus fare inspector).
+    fn hit_by_player(
+        &mut self,
+        key: ExternalKey,
+        at: [f64; 2],
+        crowd: &NativeCrowd,
+    ) -> Result<(), NetworkError>;
+}
+/// A single real owner may supply both bodies and independently owned people.
+/// Each borrow ends before the next synchronous effect; no alias is created.
+pub trait PeopleHost {
+    type Host: crate::native_motion::HostBodies;
+    fn host(&self) -> &Self::Host;
+    fn host_mut(&mut self) -> &mut Self::Host;
+    fn visit(
+        &self,
+        visitor: &mut dyn FnMut(ExternalKey) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError>;
+    fn person(&self, key: ExternalKey) -> Option<ExternalPerson>;
+    fn knock(&mut self, key: ExternalKey, velocity: [f64; 2]) -> Result<(), NetworkError>;
+    fn push(&mut self, key: ExternalKey, to: [f64; 2]) -> Result<(), NetworkError>;
+    fn hit_by_player(
+        &mut self,
+        key: ExternalKey,
+        at: [f64; 2],
+        crowd: &NativeCrowd,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<(), NetworkError>;
+}
+struct Separate<'a, H, E> {
+    host: &'a mut H,
+    people: &'a mut E,
+}
+impl<H: crate::native_motion::HostBodies, E: ExternalPeople> PeopleHost for Separate<'_, H, E> {
+    type Host = H;
+    fn host(&self) -> &H {
+        self.host
+    }
+    fn host_mut(&mut self) -> &mut H {
+        self.host
+    }
+    fn visit(
+        &self,
+        v: &mut dyn FnMut(ExternalKey) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        self.people.visit(v)
+    }
+    fn person(&self, k: ExternalKey) -> Option<ExternalPerson> {
+        self.people.person(k)
+    }
+    fn knock(&mut self, k: ExternalKey, v: [f64; 2]) -> Result<(), NetworkError> {
+        self.people.knock(k, v)
+    }
+    fn push(&mut self, k: ExternalKey, v: [f64; 2]) -> Result<(), NetworkError> {
+        self.people.push(k, v)
+    }
+    fn hit_by_player(
+        &mut self,
+        k: ExternalKey,
+        v: [f64; 2],
+        c: &NativeCrowd,
+        _: &mut dyn FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        self.people.hit_by_player(k, v, c)
+    }
+}
+struct NoExternalPeople;
+impl ExternalPeople for NoExternalPeople {
+    fn visit(
+        &self,
+        _: &mut dyn FnMut(ExternalKey) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        Ok(())
+    }
+    fn person(&self, _: ExternalKey) -> Option<ExternalPerson> {
+        None
+    }
+    fn knock(&mut self, _: ExternalKey, _: [f64; 2]) -> Result<(), NetworkError> {
+        Err(NetworkError::Invalid("absent external person"))
+    }
+    fn push(&mut self, _: ExternalKey, _: [f64; 2]) -> Result<(), NetworkError> {
+        Err(NetworkError::Invalid("absent external person"))
+    }
+    fn hit_by_player(
+        &mut self,
+        _: ExternalKey,
+        _: [f64; 2],
+        _: &NativeCrowd,
+    ) -> Result<(), NetworkError> {
+        Err(NetworkError::Invalid("absent external person"))
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -95,7 +235,8 @@ pub struct Receipt {
     pub work: usize,
 }
 pub struct NativePersonContacts {
-    external_bodies:[Option<Key>;2],
+    external_keys: Vec<ExternalKey>,
+    external_bodies: [Option<Key>; 2],
     bodies: Vec<Option<Body>>,
     marks: Vec<Option<(Key, u64)>>,
     candidates: Vec<Key>,
@@ -130,8 +271,9 @@ impl NativePersonContacts {
         let mut marks = reserve(1025)?;
         marks.resize(1025, None);
         Ok(Self {
-            external_bodies:[None;2],
+            external_bodies: [None; 2],
             bodies,
+            external_keys: reserve(1024)?,
             marks,
             candidates: reserve(limits.cars)?,
             events: reserve(limits.records)?,
@@ -145,8 +287,9 @@ impl NativePersonContacts {
         })
     }
     pub fn reset(&mut self) {
-        self.external_bodies=[None;2];
+        self.external_bodies = [None; 2];
         self.bodies.fill(None);
+        self.external_keys.clear();
         self.marks.fill(None);
         self.candidates.clear();
         self.events.clear();
@@ -167,7 +310,8 @@ impl NativePersonContacts {
         self.fault
     }
     pub fn retained_bytes(&self) -> usize {
-        self.bodies.capacity() * std::mem::size_of::<Option<Body>>()
+        self.external_keys.capacity() * std::mem::size_of::<ExternalKey>()
+            + self.bodies.capacity() * std::mem::size_of::<Option<Body>>()
             + self.marks.capacity() * std::mem::size_of::<Option<(Key, u64)>>()
             + self.candidates.capacity() * std::mem::size_of::<Key>()
             + self.events.capacity() * std::mem::size_of::<Event>()
@@ -238,7 +382,9 @@ impl NativePersonContacts {
                 BodyKey::Foreground => Key::Foreground,
                 BodyKey::City(id) => Key::City(id),
             };
-            if self.external_bodies.contains(&Some(key)){return Ok(());}
+            if self.external_bodies.contains(&Some(key)) {
+                return Ok(());
+            }
             let i = index(key)?;
             if self.marks[i] == Some((key, stamp)) {
                 return Ok(());
@@ -312,13 +458,64 @@ impl NativePersonContacts {
         updated: bool,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<Receipt, NetworkError> {
+        self.step_owned_with_people(
+            crowd,
+            host,
+            traffic,
+            motion,
+            ground,
+            dt,
+            updated,
+            random,
+            &mut NoExternalPeople,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_owned_with_people(
+        &mut self,
+        crowd: &mut NativeCrowd,
+        host: &mut impl crate::native_motion::HostBodies,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        ground: &impl Ground,
+        dt: f64,
+        updated: bool,
+        random: &mut dyn FnMut() -> f64,
+        external: &mut impl ExternalPeople,
+    ) -> Result<Receipt, NetworkError> {
+        self.step_owner(
+            crowd,
+            &mut Separate {
+                host,
+                people: external,
+            },
+            traffic,
+            motion,
+            ground,
+            dt,
+            updated,
+            random,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_owner(
+        &mut self,
+        crowd: &mut NativeCrowd,
+        owner: &mut impl PeopleHost,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        ground: &impl Ground,
+        dt: f64,
+        updated: bool,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<Receipt, NetworkError> {
         if let Some(e) = self.fault {
             return Err(e);
         }
         self.events.clear();
         self.mutations.clear();
         self.last = Receipt::default();
-        if !updated || host.game().paused || dt == 0. {
+        if !updated || owner.host().game().paused || dt == 0. {
             return Ok(self.last);
         }
         if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
@@ -329,30 +526,96 @@ impl NativePersonContacts {
             return Err(NetworkError::Invalid("native person contact replay/phase"));
         }
         let result = (|| {
+            self.external_keys.clear();
+            owner.visit(&mut |key| {
+                self.charge()?;
+                if key.id.slot() >= 1024 || self.external_keys.len() == 1024 {
+                    return Err(NetworkError::Limit("external person identities"));
+                }
+                for existing in &self.external_keys {
+                    if existing.id.slot() == key.id.slot() {
+                        return Err(NetworkError::Invalid("duplicate external person slot"));
+                    }
+                }
+                if crowd
+                    .contact_people()
+                    .any(|(id, _, _)| id.slot() == key.id.slot())
+                {
+                    return Err(NetworkError::Invalid("external person also owned by Crowd"));
+                }
+                let p = owner
+                    .person(key)
+                    .ok_or(NetworkError::Invalid("external person owner"))?;
+                if !p
+                    .point
+                    .into_iter()
+                    .chain([p.height, p.down])
+                    .all(f64::is_finite)
+                {
+                    return Err(NetworkError::Invalid("external person state"));
+                }
+                self.external_keys.push(key);
+                Ok(())
+            })?;
             self.bodies.fill(None);
-            let keys = host.keys();
-            self.external_bodies=keys.map(|key|key.filter(|&k|host.body(k).is_some_and(|b|b.car.external_motion.is_some())));
-            if self.carrier.is_some_and(|c|self.external_bodies.contains(&Some(c.key))){self.carrier=None;}
-            if traffic.agents().len() + motion.loose().len() + keys.iter().flatten().count()
+            let keys = owner.host().keys();
+            self.external_bodies = keys.map(|key| {
+                key.filter(|&k| {
+                    owner
+                        .host()
+                        .body(k)
+                        .is_some_and(|b| b.car.external_motion.is_some())
+                })
+            });
+            if self
+                .carrier
+                .is_some_and(|c| self.external_bodies.contains(&Some(c.key)))
+            {
+                self.carrier = None;
+            }
+            if owner.host().external_count() > 1024 {
+                return Err(NetworkError::Limit("external person-pass body count"));
+            }
+            if traffic.agents().len()
+                + motion.loose().len()
+                + keys.iter().flatten().count()
+                + owner.host().external_count()
                 > self.limits.cars
             {
                 return Err(NetworkError::Limit("native person car table"));
             }
             for key in keys.into_iter().flatten() {
-                if self.external_bodies.contains(&Some(key)){continue;}
-                let b = host
+                if self.external_bodies.contains(&Some(key)) {
+                    continue;
+                }
+                let b = owner
+                    .host()
                     .body(key)
                     .ok_or(NetworkError::Invalid("missing owned person-pass body"))?;
                 self.insert(
                     key,
                     b.car,
                     b.support.height,
-                    if host.controls(key) {
+                    if owner.host().controls(key) {
                         Role::Player
                     } else {
                         Role::Loose
                     },
                 )?;
+            }
+            for index in 0..owner.host().external_count() {
+                let key = owner
+                    .host()
+                    .external_key(index)
+                    .ok_or(NetworkError::Invalid("external person-pass key"))?;
+                if !matches!(key, Key::City(_)) {
+                    return Err(NetworkError::Invalid("external foreground alias"));
+                }
+                let b = owner
+                    .host()
+                    .body(key)
+                    .ok_or(NetworkError::Invalid("external person-pass body"))?;
+                self.insert(key, b.car, b.support.height, Role::Loose)?;
             }
             for a in traffic.agents() {
                 let v = a.vehicle();
@@ -362,11 +625,23 @@ impl NativePersonContacts {
                 let v = a.vehicle();
                 self.insert(Key::City(v.id()), &v.car, v.support.height, Role::Loose)?;
             }
-            let game = host.game_mut();
-            let origin = if game.driving {
-                [game.car.x, game.car.y]
-            } else {
-                [game.walker.x, game.walker.y]
+            for key in &self.external_keys {
+                if self
+                    .bodies
+                    .get(key.id.slot() as usize + 1)
+                    .is_some_and(Option::is_some)
+                {
+                    return Err(NetworkError::Invalid("external person also owns car slot"));
+                }
+            }
+            let player_scripted = owner.host().player_scripted();
+            let origin = {
+                let game = owner.host().game();
+                if game.driving {
+                    [game.car.x, game.car.y]
+                } else {
+                    [game.walker.x, game.walker.y]
+                }
             };
             let people: [Option<CityActorId>; 8] =
                 std::array::from_fn(|i| crowd.contact_people().nth(i).map(|p| p.0));
@@ -421,7 +696,68 @@ impl NativePersonContacts {
                     }
                 }
             }
+            // main.ts officers/inspector follow civilians and precede the player.
+            for i in 0..self.external_keys.len() {
+                let key = self.external_keys[i];
+                self.charge()?;
+                let p = owner
+                    .person(key)
+                    .ok_or(NetworkError::Invalid("external person changed owner"))?;
+                if p.held {
+                    self.last.held += 1;
+                    continue;
+                }
+                self.query(traffic, p.point)?;
+                for j in 0..self.candidates.len() {
+                    self.charge()?;
+                    let body = self.body(self.candidates[j])?;
+                    let p = owner
+                        .person(key)
+                        .ok_or(NetworkError::Invalid("external effect owner"))?;
+                    let Some(hit) = body.capsule.hit(p.point, Some(p.height), 0.3)? else {
+                        continue;
+                    };
+                    self.last.hits += 1;
+                    // Reserve the entire bounded hit receipt before the first effect.
+                    if self.events.len() + self.mutations.len() + 3 > self.limits.records {
+                        return Err(NetworkError::Limit("external person contact records"));
+                    }
+                    if body.capsule.speed > 3. && p.down <= 0. {
+                        let v = body.capsule.velocity;
+                        let velocity = [
+                            v[0] * 0.9 + hit.normal[0] * 2.,
+                            v[1] * 0.9 + hit.normal[1] * 2.,
+                        ];
+                        owner.knock(key, velocity)?;
+                        self.mutation(Mutation::ExternalKnock {
+                            person: key,
+                            car: body.key,
+                            velocity,
+                        })?;
+                        self.event(Event::PersonCrash {
+                            car: body.key,
+                            point: p.point,
+                            speed: body.capsule.speed,
+                            mass: body.capsule.mass,
+                        })?;
+                        if body.role == Role::Player {
+                            owner.hit_by_player(key, p.point, crowd, random)?;
+                        }
+                    }
+                    if self.free(ground, hit.target)? {
+                        owner.push(key, hit.target)?;
+                        self.mutation(Mutation::ExternalPush {
+                            person: key,
+                            car: body.key,
+                            from: p.point,
+                            to: hit.target,
+                        })?;
+                    }
+                }
+            }
+            let game = owner.host_mut().game_mut();
             if !game.driving
+                && !player_scripted
                 && !game.boarding.active()
                 && game.walker.flight.is_none()
                 && game.walker_support.level != Some(ROOFTOP)

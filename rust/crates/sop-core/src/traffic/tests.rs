@@ -1,6 +1,41 @@
 use super::*;
 use serde_json::{Value, json};
 use std::cell::Cell;
+#[test]
+fn explicit_source_police_preserves_blocked_candidate_paint_order_and_actual_armour() {
+    for (roll,livery) in [(0.64,crate::police::Livery::Silver),(0.65,crate::police::Livery::City)] {
+        let (g,_batch)=graph(&fixture());let ids=CityIds::new(g.budget(),1024).unwrap();
+        let mut traffic=Traffic::new(&g,ids.clone(),TrafficLimits::default()).unwrap();
+        let sampler=SpawnSampler::new(&g,vec![g.edges()[0].clone()],SpawnKind::Explicit("police".into())).unwrap();
+        let candidate=traffic.prepare_candidate(&g,&sampler,&mut ||0.5,&mut |_,_,_|true).unwrap().unwrap();
+        let SpawnOutcome::Blocked{candidate,gate}=traffic.admit(&g,candidate,&mut |_|true,&mut ||panic!("ordinary police gate precedes constructor" )).unwrap() else {panic!("ordinary gate")};
+        assert_eq!(gate,AdmissionGate::BodySelectionUnavailable);
+        let SpawnOutcome::Blocked{candidate,gate}=traffic.admit_police(&g,candidate,&mut ||false,&mut ||panic!("body readiness precedes constructor")).unwrap()else{panic!("resource gate")};
+        assert_eq!(gate,AdmissionGate::BodyNotReady);assert_eq!(ids.available(),1024);
+        let mut draws=0;let mut r=||{draws+=1;if draws==1{roll}else{0.5}};
+        let SpawnOutcome::Spawned(id)=traffic.admit_police(&g,candidate,&mut ||true,&mut r).unwrap()else{panic!("actual source police")};
+        assert!(draws>=2);let car=traffic.agents()[0].vehicle();
+        assert_eq!(car.id(),id);assert_eq!(car.paint(),livery.paint());assert_eq!(car.police_body_key(),Some(crate::police::BodyKey{livery,ram:false}));
+        assert!(!car.has_empty_cabin());let mut car=traffic.detach(id).unwrap();
+        let shape=car.car.dimensions();let physical=car.car.physical.is_some();
+        car.car.restore_dents(crate::damage::DentState::from_saved(Some(&[]),15,false).unwrap()).unwrap();
+        let version=car.car.damage_state().unwrap().version();
+        assert!(car.car.armour_police().unwrap());assert_eq!(car.car.damage_state().unwrap().broken(),12);
+        assert_eq!(car.car.damage_state().unwrap().version(),version);assert_eq!(car.car.dimensions(),shape);assert_eq!(car.car.physical.is_some(),physical);
+        assert!(!car.car.armour_police().unwrap());assert_eq!(car.police_body_key(),Some(crate::police::BodyKey{livery,ram:true}));
+        assert!(!car.has_empty_cabin());
+        let edge=g.edges()[0].clone();let station=project(edge.path(),car.car.x,car.car.y,0.,edge.path().length()).s;
+        let pose=[car.car.x,car.car.y,car.car.h];let before=ids.available();
+        traffic.adopt_police(&g,car,edge.clone(),station,&mut ||0.5).unwrap();
+        assert_eq!(ids.available(),before);let returned=&traffic.agents()[0];assert_eq!(returned.vehicle.id(),id);
+        assert_eq!([returned.vehicle.car.x,returned.vehicle.car.y,returned.vehicle.car.h],pose);assert_eq!(returned.speed,0.);
+        assert_eq!(returned.kerb.unwrap().merge,8.);assert_eq!(returned.vehicle.police_body_key(),Some(crate::police::BodyKey{livery,ram:true}));
+        let car=traffic.detach(id).unwrap();drop(car);assert!(!ids.is_live(id));
+        let mut draws=0;let staged=PoliceConstructor::on_source_edge(&g,&edge,station,&mut ||{draws+=1;roll}).unwrap();
+        assert_eq!(draws,1);assert_eq!(ids.available(),1024);assert_eq!(staged.car().world_samples().count(),12);
+        assert_eq!(staged.car().four_wheel().unwrap().body_style,livery.style());drop(staged);
+    }
+}
 fn fixture() -> Value {
     serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic.json")).unwrap()
 }

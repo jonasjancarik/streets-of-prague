@@ -8,8 +8,8 @@ use sop_core::{
 };
 
 pub struct Bodies<'a> {
-    player: &'a mut NativePlayerVehicle,
-    game: &'a mut Game,
+    pub(super) player: &'a mut NativePlayerVehicle,
+    pub(super) game: &'a mut Game,
 }
 impl ParkedHatch {
     pub fn held(&self) -> bool {
@@ -87,6 +87,7 @@ impl NativePlayerVehicle {
         self.fault
     }
     pub fn play_options(&self, mut options: PlayOptions) -> PlayOptions {
+        options.car_absent = !self.current_present();
         options.actor_local_parked_car = true;
         options.external_parked_car_motion = true;
         options
@@ -95,6 +96,9 @@ impl NativePlayerVehicle {
     /// On cold restore Main may use the retained initial seed world here while
     /// streaming prepares the saved rider's different tile. No ground is invented.
     pub fn prepare_original(&mut self, game: &mut Game, world: &impl Ground) -> Result<(), Error> {
+        if self.original_absent {
+            return Ok(());
+        }
         if let Some(p) = &mut self.parked {
             let (support, pose) = ready_pose(&p.car, &p.support, world)?;
             p.support = support;
@@ -118,7 +122,7 @@ impl NativePlayerVehicle {
         if let Some(error) = self.fault {
             return Err(error);
         }
-        if game.paused || dt == 0. {
+        if self.original_absent || game.paused || dt == 0. {
             return Ok(());
         }
         if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
@@ -160,6 +164,9 @@ impl NativePlayerVehicle {
         }
         if !dt.is_finite() || dt < 0. {
             return Err(Error::InvalidGame);
+        }
+        if self.original_absent {
+            return Ok(());
         }
         if let Some(p) = &mut self.parked {
             native_motion::door_step_ready(&p.car, dt).map_err(Error::Motion)?;
@@ -204,6 +211,9 @@ impl NativePlayerVehicle {
             .map_err(|_| Error::InvalidGame)
     }
     pub fn retained_transform(&self, key: Key) -> Option<Transform> {
+        if key == Key::Foreground && self.original_absent {
+            return None;
+        }
         if key == Key::Foreground {
             self.parked
                 .as_ref()
@@ -240,7 +250,10 @@ impl HostBodies for Bodies<'_> {
         self.player.controlled_key()
     }
     fn keys(&self) -> [Option<Key>; 2] {
-        [Some(Key::Foreground), self.player.city_id().map(Key::City)]
+        [
+            self.player.original_present().then_some(Key::Foreground),
+            self.player.city_id().map(Key::City),
+        ]
     }
     fn active_keys(&self) -> [Option<Key>; 2] {
         let controlled = (self.game.driving
@@ -249,7 +262,8 @@ impl HostBodies for Bodies<'_> {
                 Some(ControlPhase::Entering | ControlPhase::Exiting)
             ) && !self.game.driving
                 && self.player.return_motion.active))
-            .then_some(self.controlled_key());
+            .then_some(self.controlled_key())
+            .filter(|key| self.player.body(self.game, *key).is_some());
         let original = self
             .player
             .parked
@@ -259,7 +273,9 @@ impl HostBodies for Bodies<'_> {
             controlled,
             (!self.game.driving || self.player.city.is_some())
                 .then_some(Key::Foreground)
-                .filter(|_| original && !self.held(Key::Foreground)),
+                .filter(|_| {
+                    self.player.original_present() && original && !self.held(Key::Foreground)
+                }),
         ]
     }
     fn borrowed_loose_index(&self, key: Key) -> Option<usize> {
@@ -281,6 +297,9 @@ impl HostBodies for Bodies<'_> {
         })
     }
     fn car_mut(&mut self, key: Key) -> Option<&mut Car> {
+        if key == Key::Foreground && self.player.original_absent {
+            return None;
+        }
         if key == self.controlled_key() {
             Some(&mut self.game.car)
         } else if key == Key::Foreground {
@@ -290,6 +309,9 @@ impl HostBodies for Bodies<'_> {
         }
     }
     fn pair_mut(&mut self, a: Key, b: Key) -> Option<(&mut Car, &mut Car)> {
+        if self.player.original_absent && (a == Key::Foreground || b == Key::Foreground) {
+            return None;
+        }
         if a == b {
             return None;
         }

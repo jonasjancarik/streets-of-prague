@@ -10,7 +10,7 @@ use sop_render::Renderer;
 use sop_world::{
     MapIndex,
     bounded::World,
-    streaming::{Budget, Cache, Coverage, Readiness, Ticket},
+    streaming::{Budget, Cache, Coverage, Readiness, Ticket, TileId},
     tile_job::{PreparedTile, TileBytes},
 };
 use std::{
@@ -27,7 +27,7 @@ pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
 #[derive(Clone,Copy,serde::Serialize)]
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}
 // Added fixed typed retry metadata and the bounded two worker envelopes.
-const CPU_ADMISSION_BYTES:usize=49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=32*1024+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>();
@@ -44,6 +44,10 @@ pub struct Streaming {
     pub coverage: Arc<Coverage>,
     pub navigation: crate::navigation::Navigation,
     route_interest: crate::native_route_interest::Planner,
+    mission_interest:crate::native_route_interest::Planner,
+    navigation_union:[TileId;128],navigation_union_len:usize,
+    navigation_extra:[TileId;128],navigation_extra_len:usize,
+    navigation_attempt_epoch:Option<u64>,navigation_attempt_bytes:Option<usize>,
     route_epoch: Option<u64>,
     route_request: Option<crate::native_route_interest::Interest>,
     route_error: Option<String>,
@@ -91,7 +95,7 @@ impl Streaming {
             "preparing":self.route_request.is_some() && self.route_error.is_none()
                 && !self.navigation.metadata_ready() && self.navigation.pending_metadata_jobs()>0,
             "error":self.route_error,
-            "planner":self.route_interest.status(),
+            "planner":self.route_interest.status(),"mission_planner":self.mission_interest.status(),"union_tiles":self.navigation_union_len,"extra_tiles":self.navigation_extra_len,
             "metadata":self.navigation.metadata_status(),
             "from":self.route_request.as_ref().map(|r|r.from),
             "goal":self.route_request.as_ref().map(|r|r.goal),
@@ -99,6 +103,7 @@ impl Streaming {
     }
     pub fn cancel_navigation(&mut self) {
         let _ = self.route_interest.reconcile(&self.coverage, None);
+        let _ = self.mission_interest.reconcile(&self.coverage,None);self.navigation_union_len=0;self.navigation_extra_len=0;self.navigation_attempt_epoch=None;self.navigation_attempt_bytes=None;
         self.route_epoch = None;
         self.route_request = None;
         self.route_error = None;
@@ -129,6 +134,7 @@ impl Streaming {
             self.route_error = Some(format!("navigation worker completion: {error:#}"));
         }
     }
+    #[allow(dead_code,reason="Legacy single-interest wrapper preserves ordinary callers")]
     pub fn update_navigation(
         &mut self,
         epoch: u64,
@@ -137,47 +143,33 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) {
-        self.route_request =
-            goal.map(|goal| crate::native_route_interest::Interest { epoch, from, goal });
-        let changed = match self
-            .route_interest
-            .reconcile(&self.coverage, self.route_request)
-        {
-            Ok(changed) => changed,
-            Err(error) => {
-                if self.route_interest_error != Some(error) || self.route_epoch.is_some() {
-                    self.navigation.cancel_metadata();
-                    self.route_error = Some(format!("navigation interest: {error:?}"));
-                }
-                self.route_epoch = None;
-                self.route_interest_error = Some(error);
-                return;
+        self.update_navigation_with_interests(epoch,from,goal,None,&[],runtime,proxy)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_navigation_with_interests(&mut self,epoch:u64,from:[f64;2],goal:Option<[f64;2]>,mission:Option<[f64;2]>,extra:&[TileId],runtime:&tokio::runtime::Runtime,proxy:&EventLoopProxy<Event>){
+        self.route_request=goal.or(mission).map(|goal|crate::native_route_interest::Interest{epoch,from,goal});
+        let a=self.route_interest.reconcile(&self.coverage,goal.map(|goal|crate::native_route_interest::Interest{epoch,from,goal}));
+        let b=self.mission_interest.reconcile(&self.coverage,mission.map(|goal|crate::native_route_interest::Interest{epoch,from,goal}));
+        if self.route_epoch.is_some_and(|old|old!=epoch){self.navigation.cancel_metadata();self.route_epoch=None;}
+        let changed=match(a,b){(Ok(a),Ok(b))=>a||b,(Err(error),_)|(_,Err(error))=>{self.route_interest_error=Some(error);self.route_error=Some(format!("navigation interest: {error:?}"));return;}};
+        self.route_interest_error=None;
+        if extra.len()>128{self.route_error=Some("navigation extra tile limit".into());return;}
+        let input_changed=changed||self.navigation_attempt_epoch!=Some(epoch)||self.navigation_extra[..self.navigation_extra_len]!=*extra;
+        let usage=self.navigation.drive.budget().usage().bytes;
+        if !input_changed && self.route_error.is_some() && self.navigation_attempt_bytes==Some(usage){return;}
+        if input_changed || self.route_error.is_some(){
+            self.navigation_attempt_epoch=Some(epoch);self.navigation_attempt_bytes=Some(usage);self.navigation_extra[..extra.len()].copy_from_slice(extra);self.navigation_extra_len=extra.len();
+            let mut wanted=[TileId(0,0);128];let mut len=0;
+            for &tile in self.route_interest.tiles().iter().chain(self.mission_interest.tiles()).chain(extra){
+                if wanted[..len].contains(&tile){continue;}
+                if len==128{self.route_error=Some("combined navigation interest exceeds 128 actual tiles".into());return;}
+                wanted[len]=tile;len+=1;
             }
-        };
-        self.route_interest_error = None;
-        let Some(epoch) = self.route_interest.epoch() else {
-            if self.route_epoch.is_some() {
-                self.navigation.cancel_metadata();
-            }
-            self.route_epoch = None;
-            self.route_error = None;
-            return;
-        };
-        if changed || self.route_epoch != Some(epoch) {
-            if let Err(error) = self.navigation.reconcile_metadata(
-                self.index.clone(),
-                epoch,
-                self.route_interest.tiles(),
-            ) {
-                self.navigation.cancel_metadata();
-                self.route_epoch = None;
-                self.route_error = Some(format!("navigation interest admission: {error:#}"));
-                return;
-            }
-            self.route_epoch = Some(epoch);
+            if len==0{self.navigation.cancel_metadata();self.route_epoch=None;self.navigation_union_len=0;self.navigation_extra_len=0;self.route_error=None;return;}
+            if let Err(error)=self.navigation.reconcile_metadata(self.index.clone(),epoch,&wanted[..len]){self.route_error=Some(format!("navigation interest admission: {error:#}"));return;}
+            self.navigation_union=wanted;self.navigation_union_len=len;self.navigation_extra[..extra.len()].copy_from_slice(extra);self.navigation_extra_len=extra.len();self.route_epoch=Some(epoch);
         }
-        self.route_error = None;
-        self.start_navigation(runtime, proxy);
+        self.route_error=None;self.start_navigation(runtime,proxy);
     }
     pub fn index(&self) -> &Arc<MapIndex> {
         &self.index
@@ -385,6 +377,8 @@ impl Streaming {
             cache,
             coverage,
             navigation,
+            mission_interest:crate::native_route_interest::Planner::new().map_err(|e|anyhow::anyhow!("mission interest: {e:?}"))?,
+            navigation_union:[TileId(0,0);128],navigation_union_len:0,navigation_extra:[TileId(0,0);128],navigation_extra_len:0,navigation_attempt_epoch:None,navigation_attempt_bytes:None,
             route_interest: crate::native_route_interest::Planner::new()?,
             route_epoch: None,
             route_request: None,
@@ -976,7 +970,7 @@ fn actor_demands(
             0,
         )?);
     }
-    if !game.requires_car_support(options) {
+    if !options.car_absent && !game.requires_car_support(options) {
         optional_car_interest(
             coverage,
             &mut demand,

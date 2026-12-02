@@ -70,6 +70,12 @@ impl DentState {
     pub fn ram(&self) -> bool {
         self.ram
     }
+    /// Source Car.armour changes the body key and headlamp protection, not its
+    /// dent version, existing blows, dimensions, or retained solver.
+    pub(crate) fn armour(&mut self) {
+        self.ram = true;
+        self.broken &= !3;
+    }
     pub fn undamaged(&self) -> bool {
         self.len == 0 && self.broken == 0 && !self.ram
     }

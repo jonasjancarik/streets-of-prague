@@ -535,6 +535,8 @@ impl NativeSharedBikes {
     /// Genuine .5s CityLife receipt, after contacts/R1 publication and before
     /// refill. No caller-supplied clock/timer or second population scheduler.
     #[allow(clippy::too_many_arguments)]
+    pub fn rental_active(&self,key:CityActorId)->bool{self.book.rental(key).is_some()}
+    #[allow(clippy::too_many_arguments)]
     pub fn on_city_life(
         &mut self,
         life: &CityLife,
@@ -684,7 +686,7 @@ impl NativeSharedBikes {
             let car = motion
                 .vehicle(key)
                 .map(|v| &v.car)
-                .or_else(|| hosts.body(Key::City(key)).map(|b| b.car))
+                .or_else(|| hosts.logical_car(Key::City(key)))
                 .ok_or(Error::Identity)?;
             if car.burnt == Some(true) || (car.x - me[0]).hypot(car.y - me[1]) > 300. {
                 self.ends.push((key, rental.system, [car.x, car.y]));

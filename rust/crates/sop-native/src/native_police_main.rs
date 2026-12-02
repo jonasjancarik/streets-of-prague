@@ -1,0 +1,683 @@
+//! Installed bounded police profile. Main retains the shared clock, actor,
+//! Wallet, mission, input and scene transactions.
+use crate::*;
+use sop_app::progress::Progress;
+use sop_core::{network::NetworkError, play::Ground};
+use sop_world::streaming::{NearbyTiles, TemporaryCpu};
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct Fade {
+    from: f64,
+    to: f64,
+    at: f64,
+}
+impl Fade {
+    fn value(&self, now: f64) -> f32 {
+        let t = ((now - self.at) / 0.8).clamp(0., 1.);
+        // CSS ease-in-out cubic-bezier(.42,0,.58,1), Source index.html.
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..16 {
+            let u = (lo + hi) * 0.5;
+            let x = 3. * 0.42 * u * (1. - u) * (1. - u) + 3. * 0.58 * u * u * (1. - u) + u * u * u;
+            if x < t { lo = u } else { hi = u }
+        }
+        let u = (lo + hi) * 0.5;
+        let y = 3. * u * u - 2. * u * u * u;
+        (self.from + (self.to - self.from) * y) as f32
+    }
+    fn target(&mut self, on: bool, now: f64) {
+        let to = if on { 1. } else { 0. };
+        if to != self.to {
+            self.from = f64::from(self.value(now));
+            self.to = to;
+            self.at = now;
+        }
+    }
+}
+#[derive(Default)]
+pub struct State {
+    pub owner: Option<native_police::State>,
+    pub arrest: Option<native_police::arrest::Scene>,
+    pub view: Option<native_police_view::View>,
+    pub assets: Option<Arc<native_police_assets::Assets>>,
+    loading: bool,
+    error: Option<String>,
+    pub gpu_error: Option<String>,
+    gpu_attempt: Option<sop_render::RendererOwner>,
+    cpu: Option<TemporaryCpu>,
+    cpu_compact: bool,
+    pub heat: f64,
+    pub epoch: Option<u32>,
+    pub nearby: Option<RefCell<NearbyTiles>>,
+    pub metadata: Option<crate::native_police_metadata::Local>,
+    pub metadata_error: Option<String>,
+    pub rows: [String; 4],
+    ordinary_rows: [String; 14],
+    pub people_snapshot: Vec<native_traffic::PersonObstacle>,
+    pub wasted_seen: Option<u64>,
+    fade: Fade,
+}
+impl State {
+    pub fn complete(
+        &mut self,
+        result: Result<(Arc<native_police_assets::Assets>, TemporaryCpu), String>,
+    ) {
+        self.loading = false;
+        match result {
+            Ok((assets, permit)) => {
+                self.assets = Some(assets);
+                self.cpu = Some(permit);
+                self.cpu_compact = false;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+    pub fn active(&self) -> bool {
+        self.arrest.as_ref().is_some_and(|s| s.active())
+    }
+    pub fn scripted(&self) -> bool {
+        self.arrest.as_ref().is_some_and(|s| s.scripted())
+    }
+    pub fn demand(&self) -> Option<[f64; 2]> {
+        self.arrest.as_ref().and_then(|s| s.demand())
+    }
+    pub fn rows(&mut self, language: sop_app::persistence::preferences::Lang) -> Option<&[String]> {
+        use std::fmt::Write;
+        let active = self.active();
+        let stars = self.owner.as_ref().map_or(0, |p| p.wanted.stars());
+        if !active && stars == 0 {
+            return None;
+        }
+        let seen = self.owner.as_ref().is_some_and(|p| p.wanted.seen());
+        let cs = language == sop_app::persistence::preferences::Lang::Cs;
+        for row in &mut self.rows {
+            row.clear();
+        }
+        if active {
+            self.rows[0].push_str(if cs { "DOPADEN" } else { "BUSTED" });
+            self.rows[1].push_str(
+                if self.arrest.as_ref().is_some_and(|a| a.arrival.is_some()) {
+                    if cs {
+                        "Pripravujeme prijezd..."
+                    } else {
+                        "Preparing your arrival..."
+                    }
+                } else if cs {
+                    "Policie vas odvadi na stanici."
+                } else {
+                    "The police are taking you to the station."
+                },
+            );
+        } else {
+            let _ = write!(self.rows[0], "{} ", if cs { "HLEDAN" } else { "WANTED" });
+            for _ in 0..stars {
+                self.rows[0].push('*');
+            }
+            self.rows[1].push_str(if seen {
+                if cs {
+                    "Policie vas vidi."
+                } else {
+                    "The police can see you."
+                }
+            } else if cs {
+                "Policie vas hleda."
+            } else {
+                "The police are searching for you."
+            });
+        }
+        Some(&self.rows)
+    }
+    /// One actual contextual line; keep the caller's essential rows and API.
+    pub fn hud<'a>(
+        &'a mut self,
+        rows: &'a [String],
+        language: sop_app::persistence::preferences::Lang,
+    ) -> &'a [String] {
+        let stars = self.owner.as_ref().map_or(0, |p| p.wanted.stars());
+        if stars == 0 || rows.is_empty() || rows.len() > self.ordinary_rows.len() {
+            return rows;
+        }
+        for (out, row) in self.ordinary_rows.iter_mut().zip(rows) {
+            out.clear();
+            out.push_str(row);
+        }
+        let index = self.ordinary_rows[..rows.len()]
+            .iter()
+            .position(String::is_empty)
+            .unwrap_or(rows.len() - 1);
+        let line = &mut self.ordinary_rows[index];
+        line.clear();
+        line.push_str(if language == sop_app::persistence::preferences::Lang::Cs {
+            "HLEDAN "
+        } else {
+            "WANTED "
+        });
+        for _ in 0..stars {
+            line.push('*');
+        }
+        line.push_str(if self.owner.as_ref().is_some_and(|p| p.wanted.seen()) {
+            "  POLICE"
+        } else {
+            "  SEARCH"
+        });
+        &self.ordinary_rows[..rows.len()]
+    }
+    pub fn on_wasted(&mut self, count: u64) {
+        let previous = self.wasted_seen.replace(count);
+        if previous.is_some_and(|p| p != count)
+            && let Some(police) = &mut self.owner
+        {
+            police.wanted.forgive();
+        }
+    }
+    pub fn fade_at(&self, now: f64) -> f32 {
+        self.fade.value(now)
+    }
+    pub fn reset_scene(&mut self, heat: f64) {
+        self.fade = Default::default();
+        self.wasted_seen = None;
+        self.owner = None;
+        self.arrest = None;
+        self.view = None;
+        self.metadata = None;
+        self.metadata_error = None;
+        self.epoch = None;
+        self.heat = heat;
+    }
+}
+pub struct Environment<'a, 'b> {
+    pub world: &'a GroundView<'b>,
+    pub stream: &'a Streaming,
+    pub signals: Option<&'a native_signal_placement::State>,
+    pub clock: f64,
+    pub camera: Camera,
+    pub radius: f64,
+    pub nearby: Option<&'a RefCell<NearbyTiles>>,
+}
+pub struct Transitions<'a> {
+    pub recovery: &'a mut recovery::Recovery,
+    pub book: &'a mut Option<Box<native_shared_bikes::NativeSharedBikes>>,
+    pub book_ui: &'a mut native_shared_bikes_ui::State,
+    pub camera_shake: &'a mut f64,
+    pub renderer: Option<&'a mut Renderer>,
+    pub contacts: Option<&'a mut native_person_contacts::NativePersonContacts>,
+    pub epoch: u32,
+}
+impl native_police::arrest::Transitions for Transitions<'_> {
+    fn frozen(&self) -> f64 {
+        self.recovery.state.frozen
+    }
+    fn set_frozen(&mut self, value: f64) {
+        self.recovery.state.frozen = value;
+    }
+    fn left(
+        &mut self,
+        receipt: native_player_vehicle::ScriptLeave,
+        game: &mut Game,
+        motion: &mut native_motion::NativeMotion,
+        progress: &mut Progress,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        if let native_motion::Key::City(id) = receipt.key {
+            native_shared_bikes_host::left(
+                self.book,
+                self.book_ui,
+                id,
+                motion,
+                progress.clock.t,
+                game.elapsed,
+                &mut progress.wallet,
+            )
+            .map_err(|_| NetworkError::Invalid("arrest actual rental leave"))?;
+        }
+        if let Some(outcome) = receipt.outcome {
+            if outcome.hurt_points > 0. {
+                self.recovery
+                    .hurt_with_random(game, progress, random, outcome.hurt_points)
+                    .map_err(|_| NetworkError::Invalid("arrest actual leave health"))?;
+            }
+            *self.camera_shake = self.camera_shake.max(outcome.shake);
+            outcome.after_hurt(game);
+        }
+        Ok(())
+    }
+    fn retired(
+        &mut self,
+        proof: &mut Option<native_player_vehicle::Retired>,
+        police: &mut native_police::State,
+    ) -> Result<(), NetworkError> {
+        use native_player_vehicle::Retired;
+        let actual = proof
+            .as_ref()
+            .ok_or(NetworkError::Invalid("arrest actual retirement absent"))?;
+        match actual {
+            Retired::Original(p) => {
+                if p.epoch() != u64::from(self.epoch) {
+                    return Err(NetworkError::Invalid("foreign original retirement epoch"));
+                }
+                if let Some(renderer) = self.renderer.as_deref_mut() {
+                    renderer.original_hatch_visible(false);
+                }
+            }
+            Retired::City(p) => {
+                if p.epoch() != u64::from(self.epoch) || police.retired_logical.len() == 1024 {
+                    return Err(NetworkError::Limit("actual retired rental table/epoch"));
+                }
+            }
+            Retired::None => {}
+        }
+        if let Some(contacts) = self.contacts.as_deref_mut() {
+            contacts.reset();
+        }
+        if let Some(Retired::City(p)) = proof.as_ref()
+            && p.vehicle().car.share.is_some()
+        {
+            police.retired_logical.push(proof.take().unwrap());
+        } else {
+            drop(proof.take());
+        }
+        Ok(())
+    }
+}
+impl<'a, 'b> native_police::Environment for Environment<'a, 'b> {
+    type World = GroundView<'b>;
+    fn world(&self) -> &Self::World {
+        self.world
+    }
+    fn offscreen(&self, p: [f64; 2]) -> bool {
+        (p[0] - self.camera.eye[0]).hypot(p[1] + self.camera.eye[2]) > self.radius
+    }
+    fn foot_scope(&self, a: [f64; 2], b: [f64; 2]) -> Result<(), NetworkError> {
+        let centre = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        let radius = ((a[0] - b[0]).abs() * 0.5 + 30.).hypot((a[1] - b[1]).abs() * 0.5 + 30.);
+        let mut nearby = self
+            .nearby
+            .ok_or(NetworkError::Invalid(
+                "police local scope owner unavailable",
+            ))?
+            .borrow_mut();
+        self.stream
+            .coverage
+            .around(centre, radius, &mut nearby)
+            .map_err(|_| NetworkError::Limit("police local foot scope"))?;
+        if nearby
+            .entries()
+            .iter()
+            .any(|(_, id)| !self.stream.cache.playable(*id))
+        {
+            return Err(NetworkError::Invalid(
+                "police foot collision coverage unavailable",
+            ));
+        }
+        Ok(())
+    }
+    fn red_against(&self, p: [f64; 2], h: f64, far: f64) -> Result<bool, NetworkError> {
+        self.signals
+            .ok_or(NetworkError::Invalid(
+                "actual police signal gathering unavailable",
+            ))?
+            .against(p, h, far, self.clock)
+            .map_err(|_| NetworkError::Invalid("actual police signal gathering unavailable"))
+    }
+}
+impl App {
+    pub(super) fn police_arrest_ready(&self) -> bool {
+        let Some(target) = self.police.demand() else {
+            return true;
+        };
+        self.mvp.as_ref().is_some_and(|mvp| {
+            GroundView::new(&mvp.world, self.streaming.as_ref()).ready(target[0], target[1])
+        })
+    }
+    pub(super) fn step_police_arrest(&mut self, dt: f64) -> Result<()> {
+        if self.game.paused || !self.police.active() {
+            return Ok(());
+        }
+        let (
+            Some(mvp),
+            Some(stream),
+            Some((motion, _)),
+            Some(traffic),
+            Some(owner),
+            Some(scene),
+            Some(nearby),
+            Some(camera),
+        ) = (
+            &self.mvp,
+            &self.streaming,
+            &mut self.city_motion,
+            &mut self.city_traffic,
+            &mut self.police.owner,
+            &mut self.police.arrest,
+            &self.police.nearby,
+            self.camera,
+        )
+        else {
+            anyhow::bail!("actual arrest owner unavailable");
+        };
+        let world = GroundView::new(&mvp.world, Some(stream));
+        let aspect = self
+            .window
+            .as_ref()
+            .map(|w| {
+                let s = w.inner_size();
+                f64::from(s.width.max(1)) / f64::from(s.height.max(1))
+            })
+            .unwrap_or(1.);
+        let environment = Environment {
+            world: &world,
+            stream,
+            signals: self.signal_head_placement.as_ref(),
+            clock: self.progress.clock.t,
+            camera,
+            radius: self.overhead_zoom.offscreen_radius(camera.fov, aspect)?,
+            nearby: Some(nearby),
+        };
+        let mut transition = Transitions {
+            recovery: &mut self.recovery,
+            book: &mut self.shared_bikes,
+            book_ui: &mut self.shared_bikes_ui,
+            camera_shake: &mut self.camera_shake,
+            renderer: self.gpu.as_mut().map(|g| &mut g.renderer),
+            contacts: self.person_contacts.as_mut(),
+            epoch: self.scene_epoch,
+        };
+        let mut bodies = self.player_vehicle.bodies(&mut self.game);
+        scene.step(
+            owner,
+            &mut bodies,
+            traffic,
+            motion,
+            &environment,
+            &mut self.progress,
+            u64::from(self.scene_epoch),
+            dt,
+            &mut transition,
+            &mut || self.random.draw(),
+        )?;
+        self.police
+            .fade
+            .target(scene.fade, self.launched.elapsed().as_secs_f64());
+        if scene.arrival.is_some() {
+            let crowd = self
+                .city_crowd
+                .as_mut()
+                .context("actual arrest arrival Crowd absent")?;
+            scene.arrive(
+                owner,
+                bodies.game_mut(),
+                &stream.navigation,
+                &stream.coverage,
+                &world,
+                crowd,
+                traffic,
+                &mut || self.random.draw(),
+            )?;
+        }
+        self.input = Default::default();
+        self.controlled_appearance = None;
+        self.foreground_bodies = None;
+        Ok(())
+    }
+    pub(super) fn refresh_police_view(&mut self, dt: f64) -> Result<()> {
+        self.police.fade.target(
+            self.police.arrest.as_ref().is_some_and(|s| s.fade),
+            self.launched.elapsed().as_secs_f64(),
+        );
+        let life_size = self.render_life_size();
+        let (
+            Some(owner),
+            Some(view),
+            Some(traffic),
+            Some((motion, _)),
+            Some(mvp),
+            Some(gpu),
+            Some(camera),
+        ) = (
+            &mut self.police.owner,
+            &mut self.police.view,
+            &self.city_traffic,
+            &self.city_motion,
+            &self.mvp,
+            &mut self.gpu,
+            self.camera,
+        )
+        else {
+            return Ok(());
+        };
+        if !gpu.renderer.police_cars_ready(&owner.assets().bodies)
+            || !gpu
+                .renderer
+                .police_people_ready_for(&owner.assets().officer.source)
+        {
+            return Ok(());
+        }
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let night = self.progress.clock.night();
+        let door_dt = if self.game.paused { 0. } else { dt };
+        for c in owner.cars_mut() {
+            let n = c.vehicle.car.swing_doors_with_crew(door_dt, c.crew);
+            self.audio_events.doors_at(
+                n,
+                [c.vehicle.car.x, c.vehicle.car.y],
+                &self.game,
+                self.camera,
+                self.sound.as_mut(),
+            );
+        }
+        view.update(
+            owner,
+            traffic,
+            motion,
+            &world,
+            &mut gpu.renderer,
+            camera,
+            gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
+            dt,
+            life_size,
+            night,
+        )
+    }
+    pub(super) fn prepare_police(&mut self) {
+        if !self.options.police {
+            return;
+        }
+        let Some(stream) = &self.streaming else {
+            return;
+        };
+        if self.police.assets.is_none() && !self.police.loading && self.police.error.is_none() {
+            let Some(permit) = stream
+                .cache
+                .reserve_temporary_cpu(native_police_assets::Assets::staging_bound())
+            else {
+                return;
+            };
+            self.police.loading = true;
+            let source = self.options.assets.clone();
+            let proxy = self.proxy.clone();
+            let handle = self.runtime.handle().clone();
+            self.runtime.spawn_blocking(move || {
+                let result = handle
+                    .block_on(async {
+                        let source = assets::Assets::new(&source)?;
+                        native_police_assets::Assets::prepare(&source).await
+                    })
+                    .map(|assets| (assets, permit))
+                    .map_err(|e| format!("{e:#}"));
+                let _ = proxy.send_event(Event::PoliceAssetsReady(result));
+            });
+        }
+        let Some(assets) = self.police.assets.as_ref() else {
+            return;
+        };
+        if !self.police.cpu_compact
+            && let Some(permit) = stream.cache.reserve_temporary_cpu(assets.retained_bytes())
+        {
+            self.police.cpu = Some(permit);
+            self.police.cpu_compact = true;
+        }
+        if let Some(gpu) = &mut self.gpu {
+            let ready = gpu.renderer.police_cars_ready(&assets.bodies)
+                && gpu.renderer.police_people_ready_for(&assets.officer.source);
+            if !ready
+                && !self
+                    .police
+                    .gpu_attempt
+                    .as_ref()
+                    .is_some_and(|o| o.current(&gpu.renderer))
+            {
+                self.police.gpu_attempt = Some(gpu.renderer.owner_stamp());
+                let result = self.runtime.block_on(async {
+                    let cars = gpu.renderer.prepare_police_cars(&assets.bodies).await?;
+                    let people = gpu.renderer.prepare_police_people(&assets.officer).await?;
+                    gpu.renderer.install_police_cars(cars, &assets.bodies)?;
+                    gpu.renderer
+                        .install_police_people(people, &assets.officer.source)
+                });
+                self.police.gpu_error = result.err().map(|e| format!("{e:#}"));
+            }
+        }
+        if self.police.owner.is_none() {
+            let (Some(traffic), Some((motion, _)), Some(prepared)) = (
+                &self.city_traffic,
+                &self.city_motion,
+                &self.metro_trip.prepared,
+            ) else {
+                return;
+            };
+            let result = (|| -> Result<_> {
+                let owner = native_police::State::new(
+                    &stream.navigation,
+                    traffic,
+                    motion,
+                    assets.clone(),
+                    self.police.heat,
+                )?;
+                let arrest = native_police::arrest::Scene::new(
+                    stream.index().clone(),
+                    prepared.footfall.clone(),
+                    &stream.navigation,
+                )?;
+                let view = native_police_view::View::new(stream.navigation.drive.budget())?;
+                let metadata = crate::native_police_metadata::Local::new(
+                    stream.index().clone(),
+                    &stream.navigation,
+                )?;
+                Ok((owner, arrest, view, metadata))
+            })();
+            match result {
+                Ok((owner, arrest, view, metadata)) => {
+                    self.police.owner = Some(owner);
+                    self.police.wasted_seen = Some(self.recovery.wasted);
+                    self.police.arrest = Some(arrest);
+                    self.police.view = Some(view);
+                    self.police.people_snapshot = Vec::with_capacity(16);
+                    self.police.metadata = Some(metadata);
+                    self.police.nearby = Some(RefCell::new(
+                        NearbyTiles::new(49).expect("bounded police scope"),
+                    ));
+                    self.police.epoch = Some(self.scene_epoch);
+                    self.police.error = None;
+                }
+                Err(e) => self.police.error = Some(format!("{e:#}")),
+            }
+        }
+    }
+    pub(super) fn police_sirens(&mut self) {
+        if !self.options.police {
+            return;
+        }
+        let Some(sound) = self.sound.as_mut() else {
+            return;
+        };
+        let listener = traffic_listener(
+            &self.game,
+            self.camera,
+            match self.player_vehicle.controlled_key() {
+                native_motion::Key::City(id) => id.encoded(),
+                _ => (u64::from(self.scene_epoch) << 32) | 2,
+            },
+        );
+        let mut sources = [audio::SirenInput {
+            key: 0,
+            kind: audio::SirenKind::Police,
+            x: 0.,
+            y: 0.,
+            vx: 0.,
+            vy: 0.,
+        }; native_police::MAX_CARS];
+        let mut len = 0;
+        if let Some(owner) = &self.police.owner {
+            for c in owner.cars().iter().filter(|c| !c.calm && !c.wrecked) {
+                let car = &c.vehicle.car;
+                sources[len] = audio::SirenInput {
+                    key: c.vehicle.id().encoded(),
+                    kind: audio::SirenKind::Police,
+                    x: car.x,
+                    y: car.y,
+                    vx: car.vx,
+                    vy: car.vy,
+                };
+                len += 1;
+            }
+        }
+        sound.sirens(audio::SirenFrame {
+            sources: &sources[..len],
+            listener: audio::SirenListener {
+                x: listener.x,
+                y: listener.y,
+                car_velocity: listener.occupied.map(|c| [c.vx, c.vy]),
+                right: listener.right,
+                aloft: 0.,
+            },
+        });
+    }
+    pub(super) fn police_status(&self) -> serde_json::Value {
+        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&g.renderer.police_people_ready_for(&a.officer.source)&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
+    }
+}
+
+pub fn target(
+    host: &impl native_motion::HostBodies,
+    world: &impl Ground,
+) -> Result<sop_core::police::Target, NetworkError> {
+    let game = host.game();
+    let (point, support, velocity) = if game.driving {
+        let body = host
+            .body(host.controlled_key())
+            .ok_or(NetworkError::Invalid("police actual controlled target"))?;
+        (
+            [body.car.x, body.car.y],
+            body.support,
+            [body.car.vx, body.car.vy],
+        )
+    } else {
+        (
+            [game.walker.x, game.walker.y],
+            &game.walker_support,
+            [game.walker.vx, game.walker.vy],
+        )
+    };
+    if !world.ready(point[0], point[1]) {
+        return Err(NetworkError::Invalid("police actual target World"));
+    }
+    let level = support
+        .level
+        .ok_or(NetworkError::Invalid("police actual target level"))?;
+    let z = support.view(world).height(point[0], point[1]);
+    let result = sop_core::police::Target {
+        point,
+        z,
+        level,
+        velocity,
+        speed: velocity[0].hypot(velocity[1]),
+        in_car: game.driving,
+        air: game.walker.flight.is_some() || level == sop_core::support::ROOFTOP,
+        riding: false,
+        duty: false,
+    };
+    result.validate()?;
+    Ok(result)
+}

@@ -18,6 +18,7 @@ pub struct Resume {
     pub plan: RestorePlan,
     pub target: [f64; 2],
     pub placing: bool,
+    police_admitted:bool,
     pub remembered_station: super::radio::Remembered,
     cycle: Option<Box<super::cycle::Restored>>,
     four_wheel: Option<Box<super::four_wheel::Restored>>,
@@ -99,6 +100,7 @@ impl Resume {
             plan,
             target,
             placing: false,
+            police_admitted:false,
             remembered_station,
             cycle,
             four_wheel,
@@ -126,6 +128,8 @@ impl Resume {
             .four_wheel()
             .map(|car| car.class)
     }
+    pub fn with_police(mut self,enabled:bool)->Self{self.police_admitted=enabled;self}
+    pub fn police_heat(&self)->f64{self.plan.vitals.heat}
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
         ensure!(
@@ -133,8 +137,8 @@ impl Resume {
             "saved weather is not implemented by native presentation; original retained"
         );
         ensure!(
-            self.plan.vitals.heat == 0.,
-            "saved police heat requires the unported responders; original retained"
+            self.plan.vitals.heat == 0. || self.police_admitted&&(0. ..4.).contains(&self.plan.vitals.heat),
+            "saved heat requires the supported one-star police profile; original retained"
         );
         if self.cycle.is_none()
             && self.four_wheel.is_none()

@@ -66,6 +66,8 @@ pub struct Provenance {
 #[serde(deny_unknown_fields)]
 struct BodyInfo {
     class: FourWheelClass,
+    #[serde(default)]
+    key: Option<String>,
     vertex_offset: usize,
     vertex_count: usize,
     index_offset: usize,
@@ -146,16 +148,49 @@ impl PreparedNearTraffic {
             + p.bodies.capacity() * size_of::<BodyInfo>()
             + p.bodies
                 .iter()
-                .map(|b| b.groups.capacity() * size_of::<Group>() + b.cabin_layout.capacity() * 8)
+                .map(|b| {
+                    b.groups.capacity() * size_of::<Group>()
+                        + b.cabin_layout.capacity() * 8
+                        + b.key.as_ref().map_or(0, String::capacity)
+                })
                 .sum::<usize>()
     }
     /// Validate source asset identity/header/payload and all ranges before any
     /// expanded geometry allocation. Encoded input is borrowed, not retained.
     pub fn decode(cache: &[u8], cars_glb: &[u8]) -> Result<Self> {
+        Self::decode_catalogue(
+            cache,
+            cars_glb,
+            b"SOPNEAR1",
+            "sop-near-traffic-v1",
+            "source-street-wheels-pre-formed",
+            &CLASSES,
+            None,
+        )
+    }
+    pub(super) fn decode_police(cache: &[u8], cars_glb: &[u8]) -> Result<Self> {
+        Self::decode_catalogue(
+            cache,
+            cars_glb,
+            b"SOPCOP01",
+            "sop-police-v1",
+            "source-street-wheels-pre-formed-police",
+            &[FourWheelClass::Police; 4],
+            Some(["police", "police_ram", "police_city", "police_city_ram"]),
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn decode_catalogue(
+        cache: &[u8],
+        cars_glb: &[u8],
+        magic: &[u8; 8],
+        format: &str,
+        stage: &str,
+        classes: &[FourWheelClass],
+        keys: Option<[&str; 4]>,
+    ) -> Result<Self> {
         ensure!(
-            cache.len() >= HEADER
-                && cache.len() <= MAX_CACHE_BYTES
-                && cache.starts_with(b"SOPNEAR1"),
+            cache.len() >= HEADER && cache.len() <= MAX_CACHE_BYTES && cache.starts_with(magic),
             "near traffic cache header/byte budget"
         );
         ensure!(
@@ -163,7 +198,9 @@ impl PreparedNearTraffic {
             "near traffic original asset byte budget"
         );
         ensure!(
-            u32_at(cache, 8)? == 1 && u32_at(cache, 20)? == 8 && cache[24..32] == [0; 8],
+            u32_at(cache, 8)? == 1
+                && u32_at(cache, 20)? as usize == classes.len()
+                && cache[24..32] == [0; 8],
             "unsupported near traffic cache version"
         );
         let json = u32_at(cache, 12)? as usize;
@@ -183,10 +220,10 @@ impl PreparedNearTraffic {
         let provenance: Provenance = serde_json::from_slice(&cache[HEADER..HEADER + json])
             .context("near traffic metadata")?;
         ensure!(
-            provenance.format == "sop-near-traffic-v1"
-                && provenance.source_stage == "source-street-wheels-pre-formed"
+            provenance.format == format
+                && provenance.source_stage == stage
                 && provenance.three_revision == "187"
-                && provenance.bodies.len() == 8,
+                && provenance.bodies.len() == classes.len(),
             "unsupported near traffic source stage/catalogue"
         );
         ensure!(
@@ -220,7 +257,16 @@ impl PreparedNearTraffic {
         }
         let mut cursor = 0usize;
         let mut predicted = size_of::<Self>() + json * 4;
-        for (info, class) in provenance.bodies.iter().zip(CLASSES) {
+        for (i, (info, class)) in provenance
+            .bodies
+            .iter()
+            .zip(classes.iter().copied())
+            .enumerate()
+        {
+            ensure!(
+                info.key.as_deref() == keys.as_ref().map(|k| k[i]),
+                "source body catalogue key mismatch"
+            );
             ensure!(
                 info.class == class
                     && info.vertex_count > 0

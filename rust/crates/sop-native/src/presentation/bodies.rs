@@ -81,6 +81,7 @@ pub struct BodyContext<'a> {
     support: &'a Support,
     appearance: Option<ControlledAppearance>,
     held: Option<Transform>,
+    original_present: bool,
 }
 impl<'a> BodyContext<'a> {
     pub fn from_owner(
@@ -89,9 +90,8 @@ impl<'a> BodyContext<'a> {
         appearance: Option<ControlledAppearance>,
         held_parked: Option<(Key, Transform)>,
     ) -> Result<Self> {
-        let (hatch, support) = owner
-            .body(game, Key::Foreground)
-            .context("original hatch owner absent")?;
+        let (hatch, support) = owner.original_storage(game);
+        let original_present = owner.original_present();
         let held = held_parked
             .map(|(key, pose)| {
                 ensure!(
@@ -108,6 +108,15 @@ impl<'a> BodyContext<'a> {
                 Ok(pose)
             })
             .transpose()?;
+        let held = if original_present {
+            held
+        } else {
+            Some(
+                owner
+                    .retired_original_pose()
+                    .context("actual retired original pose absent")?,
+            )
+        };
         if let Some(id) = owner.city_id() {
             ensure!(
                 owner.city_kind() == Some(game.car.kind())
@@ -138,23 +147,36 @@ impl<'a> BodyContext<'a> {
             support,
             appearance,
             held,
+            original_present,
         })
     }
     pub fn extract(&self, world: &impl Ground, night: bool) -> Result<BodyFrame> {
         let Some(id) = self.owner.city_id() else {
-            let frame = match presentation::try_extract(self.game, world) {
-                Ok(frame) => frame,
-                Err(presentation::ExtractError::Unready) if self.held.is_some() => {
-                    presentation::try_extract_with_hatch_pose(
-                        self.game,
-                        self.hatch,
-                        self.support,
-                        self.held.unwrap(),
-                        world,
-                    )
-                    .map_err(|e| anyhow::anyhow!("held original hatch after dismount: {e:?}"))?
+            let frame = if !self.original_present {
+                presentation::try_extract_with_retired_hatch(
+                    self.game,
+                    self.hatch,
+                    self.support,
+                    self.held.context("actual retired pose absent")?,
+                    None,
+                    world,
+                )
+                .map_err(|e| anyhow::anyhow!("retired original foreground: {e:?}"))?
+            } else {
+                match presentation::try_extract(self.game, world) {
+                    Ok(frame) => frame,
+                    Err(presentation::ExtractError::Unready) if self.held.is_some() => {
+                        presentation::try_extract_with_hatch_pose(
+                            self.game,
+                            self.hatch,
+                            self.support,
+                            self.held.unwrap(),
+                            world,
+                        )
+                        .map_err(|e| anyhow::anyhow!("held original hatch after dismount: {e:?}"))?
+                    }
+                    Err(e) => anyhow::bail!("ordinary foreground pose: {e:?}"),
                 }
-                Err(e) => anyhow::bail!("ordinary foreground pose: {e:?}"),
             };
             return Ok(BodyFrame {
                 frame,
@@ -163,16 +185,25 @@ impl<'a> BodyContext<'a> {
                 city_four_wheel: None,
             });
         };
-        let pose = match presentation::car_transform(self.hatch, self.support, world) {
-            Ok(p) => p,
-            Err(presentation::ExtractError::Unready) => self
-                .held
-                .context("unresident parked hatch needs its genuine retained transform")?,
-            Err(e) => anyhow::bail!("invalid parked hatch pose: {e:?}"),
+        let pose = if !self.original_present {
+            self.held.context("actual retired pose absent")?
+        } else {
+            match presentation::car_transform(self.hatch, self.support, world) {
+                Ok(p) => p,
+                Err(presentation::ExtractError::Unready) => self
+                    .held
+                    .context("unresident parked hatch needs its genuine retained transform")?,
+                Err(e) => anyhow::bail!("invalid parked hatch pose: {e:?}"),
+            }
         };
         let active = presentation::car_transform(&self.game.car, &self.game.car_support, world)
             .map_err(|e| anyhow::anyhow!("actual controlled body pose: {e:?}"))?;
-        let mut frame = presentation::try_extract_with_body_poses(
+        let extract = if self.original_present {
+            presentation::try_extract_with_body_poses
+        } else {
+            presentation::try_extract_with_retired_hatch
+        };
+        let mut frame = extract(
             self.game,
             self.hatch,
             self.support,

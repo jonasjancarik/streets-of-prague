@@ -59,6 +59,12 @@ impl GradeUniform {
             ],
         })
     }
+    /// Native equivalent of the Source CSS black fade after canvas/HUD.
+    /// Existing grade and normal frames are unchanged; padding z carries alpha.
+    pub fn with_screen_fade(mut self,alpha:f32)->Result<Self>{
+        ensure!(alpha.is_finite()&&(0. ..=1.).contains(&alpha),"screen fade alpha");self.control[2]=alpha;Ok(self)
+    }
+    pub fn screen_fade(&self)->f32{self.control[2]}
     pub fn bytes(&self) -> &[u8] {
         bytemuck::bytes_of(self)
     }

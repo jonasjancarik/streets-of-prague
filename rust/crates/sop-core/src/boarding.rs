@@ -7,8 +7,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 const SCALE: f64 = 1.35;
-const SIT: f64 = 0.5;
-const RISE: f64 = 0.42;
+pub const SIT: f64 = 0.5;
+pub const RISE: f64 = 0.42;
 const LATCH: f64 = 0.15;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -274,12 +274,7 @@ impl Boarding {
                     }
                     InPhase::Sit => {
                         let u = (*t / SIT).min(1.);
-                        let e = ease(u);
-                        let [sx, sy] = vehicle.seat(*door);
-                        w.x = from[0] + (sx - from[0]) * e;
-                        w.y = from[1] + (sy - from[1]) * e;
-                        w.h = turn(*h0, car.h, e);
-                        w.base_scale = SCALE + (1. - SCALE) * ease(((u - 0.25) / 0.75).max(0.));
+                        ducking(w, car, *door, *from, *h0, u);
                         w.animation.step(dt, w.animation.name.duration() / SIT);
                         if u >= 1. {
                             w.base_scale = SCALE;
@@ -304,19 +299,7 @@ impl Boarding {
                     w.animation.play(Clip::Getin, true, 0.);
                 }
                 let u = (*t / RISE).min(1.);
-                let e = ease(u);
-                let vehicle = car.interaction_vehicle();
-                let [sx, sy] = vehicle.seat(*door);
-                let [bx, by] = vehicle.beside(*door, 0.55);
-                w.x = sx + (bx - sx) * e;
-                w.y = sy + (by - sy) * e;
-                w.h = car.h;
-                w.z = 0.;
-                w.speed = 0.;
-                w.vx = 0.;
-                w.vy = 0.;
-                w.base_scale = 1. + (SCALE - 1.) * ease((u / 0.75).min(1.));
-                w.animation.t = w.animation.name.duration() * (1. - u);
+                rising(w, car, *door, u);
                 if u >= 1. {
                     w.base_scale = SCALE;
                     w.animation.play(Clip::Idle, false, 0.2);
@@ -330,4 +313,31 @@ impl Boarding {
         self.play = Some(p);
         events
     }
+}
+
+/// Source getin.ts helper shared with the actual arrest choreography.
+pub fn ducking(w: &mut Walker, car: &Car, door: Door, from: Point, h0: f64, u: f64) {
+    let vehicle = car.interaction_vehicle();
+    let e = ease(u);
+    let [sx, sy] = vehicle.seat(door);
+    w.x = from[0] + (sx - from[0]) * e;
+    w.y = from[1] + (sy - from[1]) * e;
+    w.h = turn(h0, car.h, e);
+    w.base_scale = SCALE + (1. - SCALE) * ease(((u - 0.25) / 0.75).max(0.));
+}
+/// Source getin.ts reverse seat pose; no new boarding clock or controller.
+pub fn rising(w: &mut Walker, car: &Car, door: Door, u: f64) {
+    let e = ease(u);
+    let vehicle = car.interaction_vehicle();
+    let [sx, sy] = vehicle.seat(door);
+    let [bx, by] = vehicle.beside(door, 0.55);
+    w.x = sx + (bx - sx) * e;
+    w.y = sy + (by - sy) * e;
+    w.h = car.h;
+    w.z = 0.;
+    w.speed = 0.;
+    w.vx = 0.;
+    w.vy = 0.;
+    w.base_scale = 1. + (SCALE - 1.) * ease((u / 0.75).min(1.));
+    w.animation.t = w.animation.name.duration() * (1. - u);
 }

@@ -929,8 +929,8 @@ fn step(
     a.controller.sides.retain(|k, _| work.seen.contains(k));
     let mut want = clamp(0., lo, hi);
     let room = lo <= hi && want >= -left && want <= right;
-    if !room || (want < a.off - 0.05 && a.off > -0.3 && oncoming) {
-        want = a.off;
+    if !room || a.kerb.is_some() || (want < a.off - 0.05 && a.off > -0.3 && oncoming) {
+        want = if a.kerb.is_some(){0.}else{a.off};
     }
     let (mut behind, mut facing, mut in_lane, mut crossing, mut to_left, mut near_siren) = (
         f64::INFINITY,
@@ -1001,7 +1001,7 @@ fn step(
     }
     let hearing = a.controller.heard.unwrap_or(0.) >= a.notice.unwrap();
     if hearing && behind < f64::INFINITY {
-        if room {
+        if room && a.kerb.is_none() {
             want = clamp(if to_left { -left } else { right }, lo, hi);
         }
         let by = edge.map_or(f64::INFINITY, |e| {
@@ -1011,7 +1011,7 @@ fn step(
                 e.raw().width / 2. + e.lane_offset() + want - width / 2.
             }
         });
-        if room && by > 2.8 {
+        if room && a.kerb.is_none() && by > 2.8 {
             let over = (want - a.off).abs() < 0.35;
             target = target.min(if behind < 30. {
                 if over { 0. } else { 1.5 }
@@ -1023,7 +1023,7 @@ fn step(
         }
     }
     if hearing && facing < f64::INFINITY {
-        if room && edge.is_some_and(|e| !e.raw().oneway) {
+        if room && a.kerb.is_none() && edge.is_some_and(|e| !e.raw().oneway) {
             want = clamp(right, lo, hi);
         }
         target = target.min(if in_lane && facing < 35. {
@@ -1053,6 +1053,7 @@ fn step(
     if want.abs() > 0.3 || a.off.abs() > 0.3 {
         target = target.min(6.);
     }
+    if let Some(kerb)=a.kerb{target=target.min(if kerb.left>kerb.merge{2.2}else{4.});}
     let held = match &mut inputs.signals {
         SignalProvider::Absent => false,
         SignalProvider::Query(query) => {
@@ -1205,6 +1206,12 @@ fn step(
     c.x = p.x;
     c.y = p.y;
     let mut ang = p.ang;
+    if let Some(kerb)=&mut a.kerb {
+        kerb.left-=a.speed*dt;let t=clamp(kerb.left/kerb.merge,0.,1.);let f=t*t*(3.-2.*t);
+        c.x+=p.ang.sin()*kerb.off*f;c.y-=p.ang.cos()*kerb.off*f;
+        ang+=(kerb.off*6.*t*(1.-t)/kerb.merge).atan();
+        if kerb.left<=0.{a.kerb=None;}
+    }
     let top = clamp(a.speed * 0.5, 0.3, 1.6);
     let wish = clamp((want - a.off) * 1.5, -top, top);
     let v = a.off_v.unwrap_or(0.) + clamp(wish - a.off_v.unwrap_or(0.), -2.5 * dt, 2.5 * dt);
@@ -1232,12 +1239,12 @@ fn step(
             },
         )
     });
-    a.vehicle.support.road_level = if on.is_some() || named == a.vehicle.support.road_level {
+    a.vehicle.support.road_level = if a.kerb.is_none() && (on.is_some() || named == a.vehicle.support.road_level) {
         named
     } else {
         None
     };
-    a.vehicle.support.grounded = next
+    a.vehicle.support.grounded = a.kerb.is_some() || next
         .is_some_and(|e| named.map_or(!e.raw().bridge && !e.raw().tunnel, |n| n == 0))
         && (on.is_some() || a.vehicle.support.grounded);
     Ok(())

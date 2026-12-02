@@ -26,6 +26,47 @@ struct Grid {
     blocked: bool,
     upper: Option<f64>,
 }
+#[test]
+fn external_person_same_actor_receives_source_knock_crime_push_once() {
+    use native_person_contacts::{ExternalKey,ExternalOwner,ExternalPeople,ExternalPerson,Mutation};
+    use sop_core::{city_identity::ActorLease,network::NetworkError};
+    struct Officer { lease:ActorLease, person:ExternalPerson, order:Vec<&'static str> }
+    impl Officer {
+        fn key(&self)->ExternalKey{ExternalKey{id:self.lease.id(),owner:ExternalOwner::Officer}}
+        fn owns(&self,key:ExternalKey)->Result<(),NetworkError>{if key==self.key(){Ok(())}else{Err(NetworkError::Invalid("foreign officer"))}}
+    }
+    impl ExternalPeople for Officer {
+        fn visit(&self,f:&mut dyn FnMut(ExternalKey)->Result<(),NetworkError>)->Result<(),NetworkError>{f(self.key())}
+        fn person(&self,key:ExternalKey)->Option<ExternalPerson>{(key==self.key()).then_some(self.person)}
+        fn knock(&mut self,key:ExternalKey,v:[f64;2])->Result<(),NetworkError>{self.owns(key)?;assert_eq!(v,[4.5,2.]);self.person.down=3.;self.order.push("knock");Ok(())}
+        fn hit_by_player(&mut self,key:ExternalKey,_:[f64;2],_:&NativeCrowd)->Result<(),NetworkError>{self.owns(key)?;assert_eq!(self.person.down,3.);self.order.push("crime");Ok(())}
+        fn push(&mut self,key:ExternalKey,to:[f64;2])->Result<(),NetworkError>{self.owns(key)?;self.person.point=to;self.order.push("push");Ok(())}
+    }
+    let ground=Grid{blocked:false,upper:None};
+    let drive=DriveGraph::default();let ids=CityIds::new(drive.budget(),1024).unwrap();
+    let walk=WalkGraph::with_budget(drive.budget().clone());
+    let mut crowd=NativeCrowd::new(&walk,ids.clone(),8).unwrap();
+    let mut game=Game::default();game.car=Car::new(0.,0.,0.);game.car.vx=5.;game.driving=true;game.refresh_support(&ground);
+    let mut traffic=NativeTraffic::new(&drive,ids.clone(),Default::default()).unwrap();let mut off=|_,_|false;
+    traffic.initialize(&drive,&ground,&mut frame(&game,&[],&mut off,true),&mut ||0.5,&mut |_|true).unwrap();
+    let receipt=traffic.step(&drive,&ground,&mut frame(&game,&[],&mut off,true),&mut ||0.5,&mut |_|true).unwrap();assert!(receipt.updated);
+    let motion=NativeMotion::new(Default::default()).unwrap();
+    let mut officer=Officer{lease:ids.allocate().unwrap(),person:ExternalPerson{point:[0.,0.5],height:0.,down:0.,held:false},order:vec![]};
+    let key=officer.key();
+    let foreign=ExternalKey{owner:ExternalOwner::Inspector,..key};
+    assert!(officer.push(foreign,[99.,99.]).is_err());assert!(officer.order.is_empty());
+    let mut small=NativePersonContacts::new(native_person_contacts::Limits{records:2,..Default::default()}).unwrap();
+    assert!(small.step_owned_with_people(&mut crowd,&mut game,&traffic,&motion,&ground,1./60.,true,&mut ||panic!("contact is not random"),&mut officer).is_err());
+    assert!(officer.order.is_empty());assert_eq!(officer.person.point,[0.,0.5]);
+    let mut contacts=NativePersonContacts::new(Default::default()).unwrap();
+    contacts.step_owned_with_people(&mut crowd,&mut game,&traffic,&motion,&ground,1./60.,true,&mut ||panic!("contact is not random"),&mut officer).unwrap();
+    assert_eq!(officer.order,["knock","crime","push"]);
+    assert!(matches!(contacts.events(),[Event::PersonCrash{car:native_motion::Key::Foreground,point:[0.,0.5],speed:5.,..}]));
+    assert!(matches!(contacts.mutations(),[Mutation::ExternalKnock{person,..},Mutation::ExternalPush{..}] if *person==key));
+    assert!(ids.is_live(key.id));
+    assert!(contacts.step_owned_with_people(&mut crowd,&mut game,&traffic,&motion,&ground,1./60.,true,&mut ||0.5,&mut officer).is_err());
+    assert_eq!(officer.order,["knock","crime","push"]);
+}
 impl Ground for Grid {
     fn height(&self, _: f64, y: f64) -> f64 {
         if y < -0.5 {

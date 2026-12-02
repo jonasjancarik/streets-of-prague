@@ -30,7 +30,7 @@ impl App {
         }
     }
     pub(super) fn photo_available(&self) -> bool {
-        self.game.view == View::Overhead
+        !self.police.active() && self.game.view == View::Overhead
             && !self.metro_trip.active() && !self.navigation_map.active()
             && self.overhead_input_available()
             && self

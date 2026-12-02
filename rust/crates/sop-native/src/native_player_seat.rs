@@ -90,6 +90,9 @@ pub(super) struct ExitPlacement {
     pub(super) car_support: Support,
 }
 pub(super) fn prepare_exit(game: &Game, world: &impl Ground) -> Result<ExitPlacement, Error> {
+    prepare_exit_at(game,world,None)
+}
+pub(super) fn prepare_exit_at(game:&Game,world:&impl Ground,at:Option<[f64;2]>)->Result<ExitPlacement,Error>{
     let c = &game.car;
     let car_support = tracked(c, &game.car_support, world)?;
     let mut support = game.walker_support.clone();
@@ -101,8 +104,9 @@ pub(super) fn prepare_exit(game: &Game, world: &impl Ground) -> Result<ExitPlace
     ) {
         return Err(Error::InvalidGame);
     }
-    let mut point = None;
-    for side in [1., -1.] {
+    if at.is_some_and(|p|p.into_iter().any(|v|!v.is_finite())){return Err(Error::InvalidGame)}
+    let mut point = at;
+    for side in if at.is_some(){&[][..]}else{&[1.,-1.][..]} {
         let offset = side * (c.dimensions().width / 2. + 0.8);
         let p = [c.x - c.h.sin() * offset, c.y + c.h.cos() * offset];
         if !exit_blocked(world, &support, p)? {
@@ -146,6 +150,7 @@ pub(super) fn select_loose(
     traffic: &NativeTraffic,
     world: &impl Ground,
     bags: &[bags::Bag],
+    original_present: bool,
 ) -> Result<Option<Key>, Error> {
     if game.paused || game.driving || game.boarding.active() || game.walker.flight.is_some() {
         return Ok(None);
@@ -187,7 +192,7 @@ pub(super) fn select_loose(
     };
     // Exact gap first proves that an out-of-reach body cannot win or take
     // priority over a reachable lying bag. Its unloaded support is irrelevant.
-    inspect(Key::Foreground, &game.car, &game.car_support)?;
+    if original_present { inspect(Key::Foreground, &game.car, &game.car_support)?; }
     for v in motion.loose() {
         let v = v.vehicle();
         inspect(Key::City(v.id()), &v.car, &v.support)?;
@@ -237,7 +242,7 @@ impl NativePlayerVehicle {
         } else {
             bags
         };
-        match select_loose(game, motion, traffic, world, available) {
+        match select_loose(game, motion, traffic, world, available, self.original_present()) {
             Err(Error::BagInteractionRequired) => {
                 let mut nearest = None;
                 let mut reach = 2.;
@@ -288,7 +293,7 @@ impl NativePlayerVehicle {
         bags: &[bags::Bag],
         look: Look,
     ) -> Result<MountAction, Error> {
-        let best = select_loose(game, motion, traffic, world, bags)?;
+        let best = select_loose(game, motion, traffic, world, bags, self.original_present())?;
         self.mount_selected_cycle(game, motion, world, best, look)
     }
     pub(super) fn mount_selected_cycle(
@@ -300,7 +305,8 @@ impl NativePlayerVehicle {
         look: Look,
     ) -> Result<MountAction, Error> {
         match best {
-            Some(Key::Foreground) => Ok(MountAction::Hatch),
+            Some(Key::Foreground) if self.original_present() => Ok(MountAction::Hatch),
+            Some(Key::Foreground) => Err(Error::InvalidGame),
             Some(Key::City(id)) => {
                 let v = motion
                     .loose()
@@ -406,6 +412,9 @@ impl NativePlayerVehicle {
         world: &impl Ground,
         cause: ExitCause,
     ) -> Result<PlayerOutcome, Error> {
+        self.quick_exit_scripted(game,motion,world,cause,None)
+    }
+    pub(super) fn quick_exit_scripted(&mut self,game:&mut Game,motion:&mut NativeMotion,world:&impl Ground,cause:ExitCause,step:Option<&mut super::scripted::ScriptReturn>)->Result<PlayerOutcome,Error>{
         if self.fault.is_some()
             || self.parked.is_none()
             || self.city_kind() != Some(game.car.kind())
@@ -417,7 +426,7 @@ impl NativePlayerVehicle {
         }
         let id = self.city_id().ok_or(Error::NotControlled)?;
         let reservation = self.return_slot.as_ref().ok_or(Error::Reservation)?;
-        motion.return_ready(reservation).map_err(Error::Motion)?;
+        self.script_return_ready(motion,reservation,step.as_deref())?;
         if game.car.two_wheel().is_none() {
             return Err(Error::InvalidGame);
         }
@@ -499,13 +508,7 @@ impl NativePlayerVehicle {
                 game.car.vy *= 0.4;
             }
         }
-        let transfer = self.release_control(game, motion)?;
-        if let Err(rejected) = motion.return_controlled(transfer) {
-            let error = Error::Motion(rejected.error);
-            self.stranded = Some(rejected.transfer);
-            self.fault = Some(error);
-            return Err(error);
-        }
+        self.publish_script_return(game,motion,world,step,false,false)?;
         [game.walker.x, game.walker.y] = placement.point;
         game.walker.h = placement.heading;
         game.walker_support = placement.support;

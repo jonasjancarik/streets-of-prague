@@ -23,7 +23,7 @@ impl NativePlayerVehicle {
         if !CityVehicle::supported_player_four_wheel(&vehicle.car) {
             return Err(Error::InvalidGame);
         }
-        if self.retained_transform(Key::Foreground).is_none() {
+        if self.original_present() && self.retained_transform(Key::Foreground).is_none() {
             return Err(Error::Unready);
         }
         native_car::readiness(&vehicle.car, world, 0.05).map_err(|e| match e {
@@ -228,7 +228,7 @@ impl NativePlayerVehicle {
         look: Look,
         ready: &mut impl FnMut(&CityVehicle) -> bool,
     ) -> Result<CabinAction, Error> {
-        let best = super::seat::select_loose(game, motion, traffic, world, bags)?;
+        let best = super::seat::select_loose(game, motion, traffic, world, bags, self.original_present())?;
         self.interact_selected_cabin(game, motion, world, best, look, ready)
     }
     pub(super) fn interact_selected_cabin(

@@ -128,6 +128,36 @@ fn player(speed: f64) -> Game {
     game.car_support.height = Some(0.);
     game
 }
+
+#[test]
+fn actual_pair_callbacks_release_before_resolution_and_low_contact_after_resolution() {
+    for speed in [10.,2.] {
+        let (_graph,_batch,ids,mut traffic,id)=setup();
+        let mut game=player(speed);
+        let mut motion=NativeMotion::new(Default::default()).unwrap();
+        motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+        let before=game.car.vx;
+        let mut phases=Vec::new();
+        motion.collide_owned_without_cycles_with_contacts(&mut game,&mut traffic,&Flat,&mut|motion,host,traffic,notice|{
+            assert_eq!(notice.a,Key::Foreground);assert_eq!(notice.b,Key::City(id));
+            assert!(ids.is_live(id));
+            match notice.phase {
+                PairPhase::Preflight=>{assert!(traffic.vehicle(id).is_some());assert!(motion.vehicle(id).is_none());assert_eq!(host.car.vx,before);},
+                PairPhase::Released=>{assert!(notice.shunted);assert!(traffic.vehicle(id).is_none());let body=motion.vehicle(id).unwrap();assert_eq!(body.id(),id);assert_eq!(body.car.damage,0.);assert_eq!(host.car.vx,before);},
+                PairPhase::Resolved=>{assert!(!notice.shunted);assert!(traffic.vehicle(id).is_some());assert!(motion.vehicle(id).is_none());assert!(host.car.vx<before);},
+            }
+            phases.push(notice.phase);Ok(())
+        }).unwrap();
+        assert_eq!(phases,vec![PairPhase::Preflight,if speed>3.5{PairPhase::Released}else{PairPhase::Resolved}]);
+        assert!(game.car.vx<before);
+    }
+    let (_graph,_batch,ids,mut traffic,id)=setup();let mut game=player(10.);let mut motion=NativeMotion::new(Default::default()).unwrap();
+    motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+    let before=serde_json::to_value(&traffic.vehicle(id).unwrap().car).unwrap();
+    assert_eq!(motion.collide_owned_without_cycles_with_contacts(&mut game,&mut traffic,&Flat,&mut|_,_,_,notice|{assert_eq!(notice.phase,PairPhase::Preflight);Err(Error::ContactCallback)}),Err(Error::ContactCallback));
+    assert_eq!(serde_json::to_value(&traffic.vehicle(id).unwrap().car).unwrap(),before);
+    assert!(motion.vehicle(id).is_none());assert!(ids.is_live(id));assert_eq!(motion.fatal(),Some(Error::ContactCallback));
+}
 #[test]
 fn shunt_moves_one_real_lease_to_source_coast_on_next_step() {
     let (_g, _batch, ids, mut host, id) = setup();

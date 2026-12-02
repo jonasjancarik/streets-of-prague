@@ -50,14 +50,14 @@ pub struct Turn {
     pub onto: Option<String>,
 }
 #[derive(Debug)]
-struct Scratch {
+pub(crate) struct Scratch {
     limits: SearchLimits,
     used: usize,
     heap_peak: usize,
     allocation: crate::network::OwnedAllocation,
 }
 impl Scratch {
-    fn new(budget: &GraphBudget, limits: SearchLimits) -> Result<Self, NetworkError> {
+    pub(crate) fn new(budget: &GraphBudget, limits: SearchLimits) -> Result<Self, NetworkError> {
         if limits.line_points > 65_536 {
             return Err(NetworkError::Limit("routing line points"));
         }
@@ -79,7 +79,7 @@ impl Scratch {
             allocation: budget.reserve_owned(limits.line_points, bytes)?,
         })
     }
-    fn add(&mut self, bytes: usize) -> Result<(), NetworkError> {
+    pub(crate) fn add(&mut self, bytes: usize) -> Result<(), NetworkError> {
         self.used = self
             .used
             .checked_add(bytes)
@@ -87,7 +87,7 @@ impl Scratch {
             .ok_or(NetworkError::Limit("routing scratch bytes"))?;
         Ok(())
     }
-    fn node(&mut self, count: usize, key: &str) -> Result<Arc<str>, NetworkError> {
+    pub(crate) fn node(&mut self, count: usize, key: &str) -> Result<Arc<str>, NetworkError> {
         if count >= self.limits.nodes {
             return Err(NetworkError::Limit("routing nodes"));
         }
@@ -98,7 +98,7 @@ impl Scratch {
         )?;
         Ok(Arc::from(key))
     }
-    fn heap(&mut self, len: usize) -> Result<(), NetworkError> {
+    pub(crate) fn heap(&mut self, len: usize) -> Result<(), NetworkError> {
         if len > self.limits.heap_entries {
             return Err(NetworkError::Limit("routing heap"));
         }
@@ -108,7 +108,7 @@ impl Scratch {
         }
         Ok(())
     }
-    fn finish(
+    pub(crate) fn finish(
         mut self,
         line: &Polyline,
         turns: &[Turn],
@@ -149,11 +149,11 @@ fn push_point(pts: &mut Vec<Point>, point: Point, max: usize) -> Result<(), Netw
 }
 /// Cost-only comparisons and source array swaps preserve Heap's equal-cost ties.
 #[derive(Debug, Default)]
-struct Heap {
+pub(crate) struct Heap {
     a: Vec<(f64, Arc<str>)>,
 }
 impl Heap {
-    fn push(
+    pub(crate) fn push(
         &mut self,
         cost: f64,
         node: Arc<str>,
@@ -175,7 +175,7 @@ impl Heap {
         }
         Ok(())
     }
-    fn pop(&mut self) -> Option<(f64, Arc<str>)> {
+    pub(crate) fn pop(&mut self) -> Option<(f64, Arc<str>)> {
         if self.a.is_empty() {
             return None;
         }

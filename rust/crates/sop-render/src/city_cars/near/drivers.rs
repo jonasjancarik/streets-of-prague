@@ -38,6 +38,8 @@ struct DriverFrame {
     ranges: [Range<u32>; 3],
     status: DriverStatus,
     sequence: u64,
+    pending: bool,
+    police:Option<(Arc<()>,u64)>,
 }
 impl DriverFrame {
     fn new() -> Self {
@@ -48,12 +50,17 @@ impl DriverFrame {
             ranges: std::array::from_fn(|_| 0..0),
             status: DriverStatus::default(),
             sequence: 0,
+            pending: false,
+            police:None,
         }
     }
     fn clear(&mut self) {
+        self.pending=false;
+        self.police=None;
         self.status = DriverStatus::default();
         self.ranges = std::array::from_fn(|_| 0..0);
     }
+    #[cfg(test)]
     fn prepare(
         &mut self,
         frame: &super::Frame,
@@ -61,6 +68,11 @@ impl DriverFrame {
         seats: &AvatarDriverSeats,
         roles: &[DriverInstance],
     ) -> Result<(DriverStatus, [Range<u32>; 3])> {
+        self.prepare_with_police(frame,cabins,seats,roles,None)
+    }
+    fn prepare_with_police(&mut self,frame:&super::Frame,cabins:&[Vec<f64>;8],seats:&AvatarDriverSeats,roles:&[DriverInstance],police:Option<&super::police::ReadyPoliceCars>)->Result<(DriverStatus,[Range<u32>;3])>{
+        self.pending=true;
+        self.police=None;
         ensure!(
             !frame.pending,
             "drivers require a successfully published near-car frame"
@@ -122,6 +134,15 @@ impl DriverFrame {
             });
             status.donor_counts[donor] += 1;
             status.visible += 1;
+        }
+        if let Some(police)=police {
+            for (id,pose,l) in police.driver_inputs(){
+                ensure!(self.tagged.len()<MAX_INSTANCES && frame.ids.binary_search(&id.encoded()).is_err(),"police/ordinary driver ownership or aggregate capacity");
+                let model=glam::DMat4::from_cols_array_2d(&pose.model.map(|c|c.map(f64::from)));
+                let seat=seats.put_at([l[9]-0.14,l[3]+0.205,-l[10],l[5]],pose.roll[3].abs() as u32,true,model,None)?;
+                self.tagged.push(TaggedDriver{donor:2,model:seat.as_mat4().to_cols_array_2d()});status.visible+=1;status.candidates+=1;status.donor_counts[2]+=1;
+            }
+            self.police=Some(police.driver_proof());
         }
         self.tagged.sort_unstable_by_key(|r| r.donor);
         self.packed.clear();
@@ -491,14 +512,14 @@ impl Renderer {
             .check(self)?;
         let near = self.near_city_cars.as_ref().unwrap();
         let drivers = self.near_city_drivers.as_mut().unwrap();
-        if near.frame.status.near == 0 {
+        if near.frame.status.near == 0 && self.police_cars.as_ref().is_none_or(|p|p.driver_inputs().next().is_none()) {
             drivers.clear_draws();
             return Ok(());
         }
         let (status, ranges) =
             drivers
                 .frame
-                .prepare(&near.frame, &near.cabins, &drivers.seats, roles)?;
+                .prepare_with_police(&near.frame, &near.cabins, &drivers.seats, roles,self.police_cars.as_ref())?;
         if !drivers.frame.packed.is_empty() {
             self.queue.write_buffer(
                 &drivers.instances,
@@ -514,6 +535,7 @@ impl Renderer {
         drivers.frame.status = status;
         drivers.frame.ranges = ranges;
         drivers.frame.sequence = near.frame.sequence;
+        drivers.frame.pending = false;
         Ok(())
     }
     pub fn near_city_drivers_ready(&self) -> bool {
@@ -536,11 +558,13 @@ impl Renderer {
     }
     pub(crate) fn check_near_city_drivers_source(&self) -> Result<()> {
         if let Some(d) = &self.near_city_drivers {
+            ensure!(!d.frame.pending, "driver preparation not published");
             if d.frame.status.visible == 0 {
                 return Ok(());
             }
             d.check(self)?;
             let near = self.near_city_cars.as_ref().unwrap();
+            if let Some((token,sequence))=&d.frame.police{let p=self.police_cars.as_ref().context("police driver body removed")?;p.check(self)?;ensure!(p.owns_driver_proof(token,*sequence),"police driver/body frame mismatch");}
             ensure!(
                 !near.frame.pending
                     && d.frame.sequence == near.frame.sequence

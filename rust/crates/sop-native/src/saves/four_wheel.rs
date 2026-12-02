@@ -233,6 +233,7 @@ impl Session {
             },
             progress: progress.clone(),
             mission: None,
+            police_heat:None,
             car: Some(NativeCar {
                 key: owner.key,
                 type_key: game.car.logical_key(),

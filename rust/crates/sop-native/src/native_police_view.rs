@@ -1,0 +1,283 @@
+//! Retained actual police pictures; no gameplay/RNG/ownership clock is changed.
+use crate::{
+    native_motion::NativeMotion,
+    native_police::{self, State},
+    native_police_assets::Assets,
+    native_traffic::NativeTraffic,
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::{
+    Camera,
+    city_identity::CityActorId,
+    network::{GraphBudget, GraphMemory, NetworkError},
+    play::Ground,
+    presentation::Transform,
+    random::SessionRandom,
+    traffic::CityVehicle,
+};
+use sop_render::{
+    Renderer,
+    hatch::{HatchAppearance, HatchMotion, HatchPose},
+    police_cars,
+};
+use sop_world::models::avatar::{
+    AvatarAction, AvatarDrawPacket, AvatarIdleDraw, AvatarVisualInput,
+};
+
+pub struct Ready<'a> {
+    pub renderer: Option<&'a Renderer>,
+    pub bodies: usize,
+}
+impl native_police::Pictures for Ready<'_> {
+    fn preflight(&self, assets: &Assets, additional_people: usize) -> Result<(), NetworkError> {
+        if self.bodies >= native_police::MAX_CARS
+            || additional_people > native_police::MAX_OFFICERS
+            || self.renderer.is_none_or(|r| {
+                !r.police_cars_ready(&assets.bodies)
+                    || !r.police_people_ready_for(&assets.officer.source)
+                    || !r.near_city_drivers_ready()
+            })
+        {
+            return Err(NetworkError::Invalid(
+                "actual police body/uniform renderer unavailable",
+            ));
+        }
+        Ok(())
+    }
+}
+struct Wheel {
+    id: CityActorId,
+    motion: HatchMotion,
+}
+pub struct View {
+    wheels: Vec<Wheel>,
+    input: Vec<police_cars::Instance>,
+    people: Vec<(CityActorId, AvatarDrawPacket)>,
+    idle: SessionRandom,
+    _memory: GraphMemory,
+}
+impl View {
+    pub fn new(budget: &GraphBudget) -> Result<Self> {
+        let memory = budget.reserve_memory(256 * 1024)?;
+        Ok(Self {
+            wheels: Vec::with_capacity(native_police::MAX_CARS),
+            input: Vec::with_capacity(native_police::MAX_CARS),
+            people: Vec::with_capacity(native_police::MAX_OFFICERS),
+            idle: Default::default(),
+            _memory: memory,
+        })
+    }
+    fn car(
+        &mut self,
+        assets: &Assets,
+        v: &CityVehicle,
+        transform: Transform,
+        occupied: bool,
+        night: bool,
+    ) -> Result<()> {
+        let Some(key) = v.police_body_key() else {
+            return Ok(());
+        };
+        ensure!(
+            self.input.len() < native_police::MAX_CARS
+                && !self.input.iter().any(|i| i.id == v.id()),
+            "actual police picture capacity/identity"
+        );
+        let index = if let Some(i) = self.wheels.iter().position(|w| w.id == v.id()) {
+            i
+        } else {
+            ensure!(
+                self.wheels.len() < native_police::MAX_CARS,
+                "police retained wheel capacity"
+            );
+            self.wheels.push(Wheel {
+                id: v.id(),
+                motion: HatchMotion::from_mounts(
+                    &assets.bodies.get(key).wheel_mounts,
+                    [v.car.x, v.car.y],
+                )?,
+            });
+            self.wheels.len() - 1
+        };
+        let car = &v.car;
+        let physical = car.physical.is_some();
+        let steer = if physical {
+            car.steer
+        } else {
+            if car.forward().abs() > 0.25 {
+                (car.w
+                    * (assets.bodies.get(key).wheel_mounts[0]
+                        - assets.bodies.get(key).wheel_mounts[8])
+                        .abs()
+                    / car.forward())
+                .atan()
+                .clamp(-0.55, 0.55)
+            } else {
+                0.
+            }
+        };
+        let mut wheels = self.wheels[index].motion.update(
+            [car.x, car.y],
+            car.h,
+            if steer.is_finite() { steer } else { 0. },
+            if physical { car.travel } else { [0.; 4] },
+        )?;
+        if !physical {
+            wheels.roll[3] = wheels.roll[3].abs();
+        }
+        let on = night && (occupied || car.speed() >= 0.5);
+        let lamps = if on { 16 } else { 0 }
+            + if car.braking && occupied {
+                64
+            } else if on {
+                32
+            } else {
+                0
+            };
+        self.input.push(police_cars::Instance {
+            id: v.id(),
+            key,
+            pose: HatchPose::new(
+                transform.render_matrix(),
+                HatchAppearance::from_hex(key.livery.paint(), lamps)?,
+                car.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
+                wheels,
+            )?,
+            occupied,
+        });
+        Ok(())
+    }
+    pub fn body_count(police: &State, traffic: &NativeTraffic, motion: &NativeMotion) -> usize {
+        traffic
+            .agents()
+            .iter()
+            .filter(|a| a.vehicle().police_body_key().is_some())
+            .count()
+            + police.cars().len()
+            + motion
+                .loose()
+                .iter()
+                .filter(|l| l.vehicle().police_body_key().is_some())
+                .count()
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        police: &mut State,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        ground: &impl Ground,
+        renderer: &mut Renderer,
+        camera: Camera,
+        aspect: f32,
+        dt: f64,
+        life_size: bool,
+        night: bool,
+    ) -> Result<()> {
+        ensure!(dt.is_finite() && dt >= 0., "police picture dt");
+        let assets = police.assets().clone();
+        self.input.clear();
+        // Prune genuinely retired wheel owners, keeping history across each
+        // Traffic -> chase -> loose handoff of the SAME full City key.
+        self.wheels.retain(|w| {
+            traffic.vehicle(w.id).is_some()
+                || police.vehicle(w.id).is_some()
+                || motion.vehicle(w.id).is_some()
+        });
+        for a in traffic.agents() {
+            let v = a.vehicle();
+            if v.police_body_key().is_some() {
+                let transform = traffic
+                    .poses()
+                    .iter()
+                    .find(|p| p.id == v.id())
+                    .context("actual police Traffic pose")?
+                    .transform;
+                self.car(&assets, v, transform, true, night)?;
+            }
+        }
+        for c in police.cars() {
+            self.car(&assets, &c.vehicle, c.transform, c.crew, night)?;
+        }
+        for l in motion.loose() {
+            if l.vehicle().police_body_key().is_some() {
+                self.car(
+                    &assets,
+                    l.vehicle(),
+                    l.retained_transform()
+                        .context("actual loose police transform")?,
+                    false,
+                    night,
+                )?;
+            }
+        }
+        renderer.update_police_cars(&assets.bodies, camera, aspect, &self.input)?;
+        self.people.clear();
+        let forward = (glam::DVec3::from_array(camera.target)
+            - glam::DVec3::from_array(camera.eye))
+        .normalize()
+        .to_array();
+        for o in police.officers_mut() {
+            if o.state.out > 0.4 {
+                continue;
+            }
+            let a = o.actor.animation;
+            let h = o.actor.heading;
+            let (c, s) = (h.cos(), h.sin());
+            let z = o.support.height.context("actual officer picture support")?;
+            let transform = Transform {
+                origin: [o.actor.point[0], o.actor.point[1], z],
+                axes: [[c, s, 0.], [-s, c, 0.], [0., 0., 1.]],
+            };
+            let view = o.support.view(ground);
+            let mut floor = |x: f64, z: f64| {
+                if ground.ready(x, -z) {
+                    view.height(x, -z)
+                } else {
+                    f64::NAN
+                }
+            };
+            o.controller.update_with_idle_choice(
+                &assets.officer.source,
+                &assets.officer.clips,
+                AvatarVisualInput {
+                    target: transform.render_matrix_f64(),
+                    action: AvatarAction {
+                        name: a.name.as_str(),
+                        time: a.t,
+                        from: a.from.map(|c| c.as_str()),
+                        from_time: a.ft,
+                        from_weight: a.w,
+                        looped: a.name.looping(),
+                        from_looped: a.from.is_some_and(|c| c.looping()),
+                        blend: a.blend,
+                        gait: a.gait,
+                        phase: a.phase,
+                        foot_down: 0.,
+                    },
+                    seat: None,
+                    dt,
+                    camera_forward: forward,
+                    idle_choice: 0.,
+                },
+                Some(&mut floor),
+                &mut || AvatarIdleDraw::new(self.idle.draw()).expect("independent visual random"),
+            )?;
+            self.people.push((
+                o.id(),
+                assets
+                    .officer
+                    .pose_with_figure_size(&o.controller, if life_size { 1. } else { 1.35 })?,
+            ));
+        }
+        if self.people.is_empty() {
+            return renderer.update_police_people(&assets.officer.source, &[]);
+        }
+        let inputs: [sop_render::city_avatars::Instance<'_>; native_police::MAX_OFFICERS] =
+            std::array::from_fn(|i| {
+                let (id, packet) = &self.people[i.min(self.people.len() - 1)];
+                sop_render::city_avatars::Instance { id: *id, packet }
+            });
+        renderer.update_police_people(&assets.officer.source, &inputs[..self.people.len()])
+    }
+}

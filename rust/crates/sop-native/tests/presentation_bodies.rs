@@ -39,6 +39,26 @@ unsafe impl GlobalAlloc for Alloc {
 }
 #[global_allocator]
 static ALLOC: Alloc = Alloc;
+#[test]
+fn actual_retired_original_has_only_a_hidden_genuine_frame_without_remote_ground_query() {
+    struct FootWorld;
+    impl Ground for FootWorld {
+        fn ready(&self,x:f64,_:f64)->bool{(x-100.).abs()<3.}
+        fn height(&self,x:f64,_:f64)->f64{assert!((x-100.).abs()<3.,"retired original queried remote ground");0.}
+        fn solid(&self,x:f64,_:f64)->bool{assert!((x-100.).abs()<3.);false}
+    }
+    let mut game=Game::default();game.car=Car::new(0.,0.,0.);game.refresh_support(&Flat);
+    let mut owner=NativePlayerVehicle::default();owner.prepare_original(&mut game,&Flat).unwrap();
+    game.driving=true;let mut kept=owner.keep_if_driving(5,&game).unwrap();game.driving=false;
+    let mut motion=native_motion::NativeMotion::new(Default::default()).unwrap();
+    let proof=owner.retire_kept(5,&game,&mut motion,&mut kept).unwrap();assert!(matches!(proof,native_player_vehicle::Retired::Original(_)));
+    game.walker.x=100.;game.walker.y=0.;game.walker_support.track(&FootWorld,100.,0.);
+    let context=BodyContext::from_owner(&game,&owner,None,None).unwrap();
+    ALLOCS.with(|v|v.set(Some(0)));let frame=context.extract(&FootWorld,false).unwrap();let allocated=ALLOCS.with(|v|v.replace(None).unwrap());
+    assert_eq!(allocated,0);assert!(!frame.frame.actors[1].visible);assert!(frame.frame.actors[0].visible);
+    assert_eq!(frame.frame.actors[1].transform.origin,[0.,0.,0.]);
+    assert_eq!(frame.frame.actors[0].transform.origin[0],100.);
+}
 
 #[test]
 fn ordinary_body_context_preserves_existing_frame_and_hatch_inputs_exactly() {

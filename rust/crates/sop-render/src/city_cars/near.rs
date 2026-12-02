@@ -20,6 +20,7 @@ pub const INSTANCE_BYTES: usize = size_of::<HatchPose>();
 pub const MAX_GPU_BYTES: u64 = 32 * 1024 * 1024;
 pub mod drivers;
 pub mod player;
+pub mod police;
 #[derive(Clone, Copy, Debug)]
 pub struct NearView {
     pub street: bool,

@@ -37,13 +37,7 @@ struct Pending {
     key: JobKey,
     cancel: Arc<AtomicBool>,
 }
-pub struct Arrival {
-    pub target: [f64; 2],
-    pub began: bool,
-    pub placed: bool,
-    pub crowd: Option<crate::native_crowd::arrival::Receipt>,
-    pub traffic_released: usize,
-}
+pub use crate::native_onfoot_arrival::Arrival;
 #[derive(Clone, Copy)]
 struct Watch {
     xy: [f64; 2],

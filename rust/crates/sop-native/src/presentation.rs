@@ -438,7 +438,9 @@ impl ForegroundPoses {
         frame: ForegroundFrame,
         input: HatchInput,
     ) -> Result<()> {
+        renderer.original_hatch_visible(frame.actors[1].visible);
         for actor in frame.actors {
+            if actor.model==ModelId::Hatchback && !actor.visible {continue;}
             if actor.model == ModelId::Avatar
                 && frame.view != View::Overhead
                 && mvp.detailed_avatar.is_some()

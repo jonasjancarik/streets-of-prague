@@ -13,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
-  sourcePathAudit, verify, walk, launchStart, archive,
+  sourcePathAudit, verify, walk, launchStart, archive, validateSpec,
 } from './rust-package-windows.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
@@ -646,4 +646,17 @@ test('malformed PE/header and runtime paths refuse before package creation', {sk
   put(path,JSON.stringify(dll));
   assert.throws(()=>build({...f.opts,out,spec:path}),/never redistributes DLLs/);assert.ok(!existsSync(out));
   assert.throws(()=>dataClosure({format:2,tiles:[[0,0],[0,0]]},()=>({})),/duplicate map tile/);
+});
+
+// Admission only: existing packaged launchers stay unchanged until live review.
+test('police launcher requires its real assets, cycle owners and prepared near body',()=>{
+  const valid=structuredClone(spec),l=valid.launchers.find(l=>l.args.includes('--cycles'));
+  assert(l);l.args.push('--police');l.groups.push('police');
+  assert.equal(validateSpec(valid),valid);
+  for(const [mutate,pattern]of[
+    [l=>l.groups=l.groups.filter(g=>g!=='police'),/lacks required asset group/],
+    [l=>l.args=l.args.filter(a=>a!=='--cycles'),/police requires cycles/],
+    [l=>l.prepared=[],/police requires cycles and prepared near traffic/],
+  ]){const bad=structuredClone(valid);mutate(bad.launchers.find(l=>l.args.includes('--police')));assert.throws(()=>validateSpec(bad),pattern);}
+  assert(!spec.launchers.some(l=>l.args.includes('--police')));
 });

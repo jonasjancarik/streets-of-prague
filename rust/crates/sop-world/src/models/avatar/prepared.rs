@@ -34,13 +34,49 @@ impl PreparedAvatar {
         actions: &[u8],
         appearance: AvatarAppearance,
     ) -> Result<Self> {
+        Self::prepare_inner(choice, glb, motion, actions, appearance, None)
+    }
+    /// Source Figures(capacity=1).lifeSize='police' claims person zero: the
+    /// actual male-adult-10 role with its supplied original police KTX2 map.
+    pub fn prepare_police(
+        glb: &[u8],
+        uniform: &[u8],
+        motion: &[u8],
+        actions: &[u8],
+    ) -> Result<Self> {
+        Self::prepare_inner(
+            AvatarChoice::new(10)?,
+            glb,
+            motion,
+            actions,
+            AvatarAppearance {
+                look: None,
+                outfit: -1,
+            },
+            Some(uniform),
+        )
+    }
+    fn prepare_inner(
+        choice: AvatarChoice,
+        glb: &[u8],
+        motion: &[u8],
+        actions: &[u8],
+        appearance: AvatarAppearance,
+        police: Option<&[u8]>,
+    ) -> Result<Self> {
         if let Some(look) = appearance.look {
             look.validate()?;
         }
         let wardrobe = AvatarWardrobe::prepare(choice)?;
         let dye = wardrobe.wear(appearance.outfit)?;
-        let source = AvatarSource::decode(choice, glb)?;
-        let clips = AvatarClips::prepare(&source, motion, actions)?;
+        let mut source = AvatarSource::decode(choice, glb)?;
+        if let Some(uniform) = police {
+            source.install_police_uniform(uniform)?;
+        }
+        let mut clips = AvatarClips::prepare(&source, motion, actions)?;
+        if police.is_some() {
+            clips.standing.truncate(2);
+        }
         let phone = AvatarPhone::prepare(&source)?;
         let mut result = Self {
             source,
@@ -98,11 +134,16 @@ impl PreparedAvatar {
         Ok(controller)
     }
     pub fn pose(&self, controller: &AvatarController) -> Result<AvatarDrawPacket> {
+        self.pose_with_figure_size(controller, 1.)
+    }
+    /// Source overview Figures enlargement, applied only to the actual mesh.
+    pub fn pose_with_figure_size(&self, controller:&AvatarController, size:f64)->Result<AvatarDrawPacket> {
+        ensure!(size==1. || size==1.35,"source avatar figure size");
         let state = controller.state();
         AvatarDrawPacket::new(
             &self.source,
             controller.evaluator(),
-            state.root,
+            state.root * glam::DMat4::from_scale(glam::DVec3::splat(size)),
             self.dye,
             &self.phone,
             state.phone_visible,

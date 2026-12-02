@@ -215,6 +215,17 @@ impl Car {
     pub fn damage_state(&self) -> Option<&crate::damage::DentState> {
         self.four_wheel().map(|c| &c.dents)
     }
+    pub fn armour_police(&mut self) -> Result<bool, crate::damage::DamageError> {
+        let Chassis::FourWheel(c) = &mut self.chassis else {
+            return Err(crate::damage::DamageError::Invalid);
+        };
+        if c.class != crate::vehicle::FourWheelClass::Police {
+            return Err(crate::damage::DamageError::Invalid);
+        }
+        if c.dents.ram() || self.burnt == Some(true) { return Ok(false); }
+        c.dents.armour();
+        Ok(true)
+    }
     pub fn restore_dents(
         &mut self,
         state: crate::damage::DentState,
@@ -428,6 +439,10 @@ impl Car {
     /// Source Car.swing, called once per rendered frame rather than physics step.
     /// Returns the real number of ordinary hatch door-shut events this frame.
     pub fn swing_doors(&mut self, dt: f64) -> u8 {
+        self.swing_doors_with_crew(dt,true)
+    }
+    /// Source police-mode car without its crew keeps its door open.
+    pub fn swing_doors_with_crew(&mut self,dt:f64,crew:bool)->u8 {
         let speed = self.interaction_vehicle().speed;
         let Some(d) = &mut self.door else {
             return 0;
@@ -435,7 +450,7 @@ impl Car {
         let mut open = 0.;
         let mut shut = 0;
         for i in 0..4 {
-            if speed > 1.5 {
+            if speed > 1.5 && crew {
                 d[4 + i] = 0.;
             }
             let was = d[i];
@@ -569,6 +584,13 @@ impl Car {
             self.spin = 0.;
         }
         landing.map_err(VelocityError::Rim)
+    }
+    /// Source Car.worldSamples, in the original sample order (no allocation).
+    pub fn world_samples(&self)->impl Iterator<Item=[f64;2]>+use<> {
+        let shape=self.dimensions();let (x,y,h)=(self.x,self.y,self.h);let (c,s)=(h.cos(),h.sin());
+        let base=[[1.,1.],[1.,-1.],[-1.,1.],[-1.,-1.],[1.,0.],[-1.,0.],[0.,1.],[0.,-1.],[0.5,1.],[0.5,-1.],[-0.5,1.],[-0.5,-1.]];
+        let extra=[-0.75,-0.25,0.25,0.75].into_iter().flat_map(|a|[[a,1.],[a,-1.]]).take(if shape.length>6.{8}else{0});
+        base.into_iter().chain(extra).map(move |[a,b]|{let a=a*shape.length/2.;let b=b*shape.width/2.;[x+c*a-s*b,y+s*a+c*b]})
     }
     pub fn outline(&self) -> impl Iterator<Item = [f64; 2]> + use<> {
         let (c, s) = (self.h.cos(), self.h.sin());

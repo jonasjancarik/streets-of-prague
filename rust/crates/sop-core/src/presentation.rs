@@ -228,6 +228,17 @@ pub fn try_extract_with_body_poses(
     let mounted = if game.driving { active } else { None };
     extract_with_car_pose(game, hatch, support, pose, mounted, world)
 }
+/// A retired original remains genuine inert storage, never a world model or
+/// ground query. Its supplied last actual pose only fills the hidden fixed slot;
+/// current SELF/City placement continues to use the real active body.
+pub fn try_extract_with_retired_hatch(
+    game:&Game,hatch:&crate::driving::Car,support:&crate::support::Support,
+    pose:Transform,active:Option<Transform>,world:&impl Ground,
+)->Result<ForegroundFrame,ExtractError>{
+    let mut frame=try_extract_with_body_poses(game,hatch,support,pose,active,world)?;
+    frame.actors[1].visible=false;
+    Ok(frame)
+}
 fn extract_with_car_pose(
     game: &Game,
     c: &crate::driving::Car,

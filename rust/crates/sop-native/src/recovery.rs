@@ -19,9 +19,21 @@ pub struct Recovery {
     pub killed_events: u64,
 }
 
+enum Random<'a> {
+    Session(&'a mut SessionRandom),
+    Callback(&'a mut dyn FnMut() -> f64),
+}
+impl Random<'_> {
+    fn draw(&mut self) -> f64 {
+        match self {
+            Self::Session(r) => r.draw(),
+            Self::Callback(r) => r(),
+        }
+    }
+}
 struct Effects<'a> {
     game: &'a mut Game,
-    random: &'a mut SessionRandom,
+    random: Random<'a>,
     pending: &'a mut Option<HospitalTarget>,
     wasted: &'a mut u64,
     killed_events: &'a mut u64,
@@ -73,12 +85,16 @@ impl Recovery {
     fn effects<'a>(&'a mut self, game: &'a mut Game, random: &'a mut SessionRandom) -> Effects<'a> {
         Effects {
             game,
-            random,
+            random: Random::Session(random),
             pending: &mut self.pending,
             wasted: &mut self.wasted,
             killed_events: &mut self.killed_events,
         }
     }
+    #[allow(
+        dead_code,
+        reason = "Legacy atomic prefix wrapper; live arrest inserts its shared owner between phases"
+    )]
     pub fn prefix(
         &mut self,
         game: &mut Game,
@@ -88,6 +104,15 @@ impl Recovery {
         mut ctl: Controls,
         dt: f64,
     ) -> Result<Controls> {
+        ctl = self.before_arrest(progress, ctl, dt);
+        self.after_arrest(game, progress, random, index, ctl, dt)
+    }
+    pub fn before_arrest(
+        &mut self,
+        progress: &mut Progress,
+        mut ctl: Controls,
+        dt: f64,
+    ) -> Controls {
         if self.state.before_arrest(&mut progress.clock, dt) {
             ctl.throttle = 0.;
             ctl.steer = 0.;
@@ -95,7 +120,17 @@ impl Recovery {
             ctl.run = false;
             ctl.handbrake = true;
         }
-        // No live arrest owner is admitted in this host yet.
+        ctl
+    }
+    pub fn after_arrest(
+        &mut self,
+        game: &mut Game,
+        progress: &mut Progress,
+        random: &mut SessionRandom,
+        index: &MapIndex,
+        ctl: Controls,
+        dt: f64,
+    ) -> Result<Controls> {
         let position = if game.driving {
             [game.car.x, game.car.y]
         } else {
@@ -136,6 +171,24 @@ impl Recovery {
         random: &mut SessionRandom,
         points: f64,
     ) -> Result<()> {
+        self.hurt_inner(game, progress, Random::Session(random), points)
+    }
+    pub fn hurt_with_random(
+        &mut self,
+        game: &mut Game,
+        progress: &mut Progress,
+        random: &mut dyn FnMut() -> f64,
+        points: f64,
+    ) -> Result<()> {
+        self.hurt_inner(game, progress, Random::Callback(random), points)
+    }
+    fn hurt_inner<'a>(
+        &'a mut self,
+        game: &'a mut Game,
+        progress: &mut Progress,
+        random: Random<'a>,
+        points: f64,
+    ) -> Result<()> {
         anyhow::ensure!(points.is_finite() && points >= 0., "invalid native injury");
         let context = Context {
             mission: false,
@@ -156,7 +209,13 @@ impl Recovery {
             false,
             context,
             Capabilities::default(),
-            &mut self.effects(game, random),
+            &mut Effects {
+                game,
+                random,
+                pending: &mut self.pending,
+                wasted: &mut self.wasted,
+                killed_events: &mut self.killed_events,
+            },
         );
         self.state = state;
         outcome.map_err(|e| anyhow::anyhow!("{e}"))?;

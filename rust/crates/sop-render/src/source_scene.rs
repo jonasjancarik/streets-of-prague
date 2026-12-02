@@ -174,6 +174,7 @@ impl SourceFramePacket {
         self.overlays = overlays;
         self
     }
+    pub fn with_screen_fade(mut self,alpha:f32)->Result<Self>{self.grade=self.grade.with_screen_fade(alpha)?;Ok(self)}
     pub fn with_navigation_map(mut self,active:bool)->Self{self.navigation_map=active;self}
     pub fn overlays(&self) -> SourceOverlays {
         self.overlays
@@ -439,6 +440,7 @@ pub struct ReadySourceScene {
     hatch: [wgpu::RenderPipeline; 2],
     avatar: [wgpu::RenderPipeline; 2],
     output: [wgpu::RenderPipeline; 2],
+    fade: [wgpu::RenderPipeline; 2],
     hud: [wgpu::RenderPipeline; 2],
     output_layout: wgpu::BindGroupLayout,
     grade: wgpu::Buffer,
@@ -949,6 +951,26 @@ impl Renderer {
                 },
             )
         });
+        let fade = [OutputFormat::Bgra8Unorm, OutputFormat::Rgba8Unorm].map(|f| {
+            pipeline(
+                &self.device,
+                &modules[6],
+                &[Some(&output_layout)],
+                Pipeline {
+                    samples: 1,
+                    atmosphere: atmosphere.is_some(),
+                    vs: "vs_main",
+                    fs: "fs_fade",
+                    buffers: &[],
+                    format: f.format(),
+                    topology: triangles,
+                    cull: None,
+                    depth: None,
+                    bias:Default::default(),
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                },
+            )
+        });
         let hud = [OutputFormat::Bgra8Unorm, OutputFormat::Rgba8Unorm].map(|f| {
             pipeline(
                 &self.device,
@@ -994,6 +1016,7 @@ impl Renderer {
             hatch: hatch_p,
             avatar: avatar_p,
             output,
+            fade,
             hud,
             output_layout,
             grade,
@@ -1143,6 +1166,7 @@ impl Renderer {
             .context("source scene not installed")?;
         self.check_source_owner(source)?;
         self.check_city_avatars_source()?;
+        self.check_police_people_source()?;
         if packet.metro_ride {
             let ride=self.metro_ride.as_ref().context("Metro picture bank unavailable")?;
             ride.check(self)?;
@@ -1183,6 +1207,7 @@ impl Renderer {
             target.extent.width as f32 / target.extent.height as f32,
         );
         self.check_near_city_cars_source(&camera)?;
+        self.check_police_cars_source(&camera)?;
         self.check_furniture_bins_source(&camera)?;
         self.check_signal_heads_source(&camera)?;
         self.check_cockpit_visibility(true)?;
@@ -1686,6 +1711,10 @@ impl Renderer {
                 cars.draw(&mut pass, &mut stats, true, false);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if let Some(cars) = &self.police_cars {
+                cars.draw(&mut pass, &mut stats, true, false);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
             if self.draw_formed_sedan(&mut pass, &mut stats, false) {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
@@ -1720,6 +1749,12 @@ impl Renderer {
                 // empty material slot, unlike the civilian texture material.
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if let Some(people) = &self.police_people {
+                people.draw(&mut pass, &mut stats, true);
+                // The next canopy/simple actor family keeps an explicitly
+                // empty material slot, unlike the civilian texture material.
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
                 pass.set_bind_group(1, &canopy.bind, &[]);
                 for (i, b) in [&canopy.wing, &canopy.cords].into_iter().enumerate() {
@@ -1749,8 +1784,12 @@ impl Renderer {
             }
             pass.set_bind_group(2, &source.empty, &[]);
             let hatch = self.hatch.as_ref().unwrap();
-            hatch.draw_with(&mut pass, false, &mut stats, &source.hatch[0]);
+            if self.original_hatch_visible { hatch.draw_with(&mut pass, false, &mut stats, &source.hatch[0]); }
             if let Some(cars) = &self.near_city_cars {
+                cars.draw(&mut pass, &mut stats, true, true);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
+            if let Some(cars) = &self.police_cars {
                 cars.draw(&mut pass, &mut stats, true, true);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
@@ -1762,7 +1801,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
-            if !self.original_hatch_cockpit {
+            if self.original_hatch_visible && !self.original_hatch_cockpit {
                 hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);
             }
             if let Some(markers) = &self.metro_markers {
@@ -1826,6 +1865,9 @@ impl Renderer {
                 pass.set_vertex_buffer(0, hud.vertices.slice(..));
                 pass.draw(0..hud.count, 0..1);
                 stats.hud_draws += 1;
+            }
+            if packet.grade.screen_fade()>0. {
+                pass.set_pipeline(&source.fade[index]);pass.set_bind_group(0,&target.output,&[]);pass.draw(0..3,0..1);stats.hud_draws+=1;
             }
         }
         stats.hud_encode_ms = elapsed(display_start);

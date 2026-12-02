@@ -92,6 +92,23 @@ impl Navigation {
         }
         Ok(result)
     }
+    /// Sync-only actual learned receipts, in Coverage/Source tile and edge order.
+    /// No missing tile becomes empty and no Arc or graph owner is fabricated.
+    pub fn learned_drive_shared(
+        &self, coverage: &Coverage, centre: [f64; 2], radius: f64,
+        nearby: &mut NearbyTiles, visit: &mut dyn FnMut(&Arc<sop_core::network::DriveEdge>),
+    ) -> Result<KnownRoads, sop_core::network::NetworkError> {
+        coverage.around(centre, radius, nearby)
+            .map_err(|_| sop_core::network::NetworkError::Limit("police learned coverage"))?;
+        let mut result = KnownRoads::default();
+        for &(_, tile) in nearby.entries() {
+            if let Some((drive, _)) = self.receipt(tile) {
+                result.known_tiles += 1;
+                for edge in drive.edges() { visit(edge); }
+            } else { result.missing_tiles += 1; }
+        }
+        Ok(result)
+    }
     /// Source tile order and duplicates, queried only when population needs a
     /// fresh sampler. Validate every receipt before cloning any edge references.
     pub fn traffic_edges(

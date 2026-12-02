@@ -6,6 +6,12 @@ use crate::network::{
 };
 use std::{mem::size_of, sync::Arc};
 pub type Error = NetworkError;
+/// Source assist.ts tagged/default limit, also used by actual police eyes.
+pub fn speed_limit(edge:Option<&crate::network::RawStreetEdge>)->f64 {
+    edge.and_then(|e|e.maxspeed).filter(|n|*n!=0.).unwrap_or_else(||{
+        if edge.is_some_and(|e|e.hw.starts_with("motorway")){80.}else if edge.is_some_and(|e|e.hw.starts_with("trunk")){70.}else{50.}
+    })
+}
 pub const ACQUIRE_RADIUS: f64 = 40.;
 const MAX_WORK: usize = 100_000;
 const MAX_CANDIDATES: usize = 4096;
@@ -318,15 +324,7 @@ fn steer(
         }
         cursor.station = p.s;
         let e = cursor.edge.as_ref().unwrap();
-        let limit = e.raw().maxspeed.filter(|n| *n != 0.).unwrap_or_else(|| {
-            if e.raw().hw.starts_with("motorway") {
-                80.
-            } else if e.raw().hw.starts_with("trunk") {
-                70.
-            } else {
-                50.
-            }
-        });
+        let limit = speed_limit(Some(e.raw()));
         cursor.limit = Some(limit);
         let speed = car.forward_speed.abs();
         let look = 6. + speed * 0.8;

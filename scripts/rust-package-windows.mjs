@@ -257,7 +257,7 @@ const PREPARATION_KINDS = {
   'formed-sedan': { flag: null, needs: ['--traffic'] },
   'formed-coupe': { flag: null, needs: ['--traffic'] },
 };
-function validateSpec(spec) {
+export function validateSpec(spec) {
   if (spec?.schema !== 'sop-native-runtime-assets/1') fail('unknown runtime asset manifest schema');
   const paths=(values) => {
     if (!Array.isArray(values)||values.length>1024) fail('runtime asset list budget');
@@ -295,7 +295,7 @@ function validateSpec(spec) {
     if (typeof launcher.title!=='string'||!/^[A-Za-z0-9 ,().+-]{1,120}$/.test(launcher.title)) fail('invalid launcher title');
     if (!Array.isArray(launcher.args)||launcher.args.length>16||launcher.args.some(a=>!/^--[a-z-]+$/.test(a))) fail('invalid launcher arguments');
     if (!Array.isArray(launcher.groups)||launcher.groups.length<1||launcher.groups.length>32||launcher.groups.some(g=>!Object.hasOwn(spec.groups,g))) fail('unknown launcher asset group');
-    const required={ '--stream':['world','audio','ambience','tram'], '--source-atmosphere':['sky'], '--traffic':['world'], '--crowd':['crowd'], '--cycles':['crowd'], '--mute':[] };
+    const required={ '--stream':['world','audio','ambience','tram'], '--source-atmosphere':['sky'], '--traffic':['world'], '--crowd':['crowd'], '--cycles':['crowd'], '--police':['police'], '--mute':[] };
     if (!launcher.args.includes('--stream')) fail('only streamed preview launchers are admitted');
     for (const flag of launcher.args) {
       if (!Object.hasOwn(required,flag)) fail(`unsupported preview launcher flag ${flag}`);
@@ -303,6 +303,7 @@ function validateSpec(spec) {
     }
     if (launcher.args.includes('--crowd')&&!launcher.args.includes('--traffic')) fail('crowd requires traffic');
     if (launcher.args.includes('--cycles')&&(!launcher.args.includes('--crowd')||!launcher.args.includes('--source-atmosphere'))) fail('cycles require crowd and source atmosphere');
+    if (launcher.args.includes('--police')&&(!launcher.args.includes('--cycles')||!launcher.prepared?.some(n=>preparations[n]?.kind==='near-traffic'))) fail('police requires cycles and prepared near traffic');
     if (launcher.prepared!=null) {
       if (!Array.isArray(launcher.prepared)||launcher.prepared.length>8||new Set(launcher.prepared).size!==launcher.prepared.length) fail('invalid launcher preparation list');
       for (const name of launcher.prepared) {

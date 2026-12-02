@@ -1,0 +1,803 @@
+//! police.ts's bidirectional emergency network. The host supplies ordered,
+//! complete real nearby graph receipts for queries. Only sync may inspect the
+//! owned learned subset; its provisional pavement costs never guide a route.
+use crate::{
+    network::*,
+    routing::{Heap, Scratch, SearchLimits},
+};
+#[path = "search.rs"]
+mod search;
+pub use search::{Look, Lookout, Search};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    sync::Arc,
+};
+
+/// Candidate order is the Source tile/edge order, including repeated receipts.
+/// Callbacks borrow graph-owned edges and cannot fabricate an admitted edge.
+pub trait Nearby {
+    /// Synchronization alone may see a genuine learned subset. Return false
+    /// when receipts are missing; query/endpoint methods remain strict.
+    fn learned_drive(
+        &mut self, at: Point, radius: f64, visit: &mut dyn FnMut(&Arc<DriveEdge>),
+    ) -> Result<bool, NetworkError> {
+        self.drive(at, radius, visit)?;
+        Ok(true)
+    }
+    fn drive(
+        &mut self,
+        at: Point,
+        radius: f64,
+        visit: &mut dyn FnMut(&Arc<DriveEdge>),
+    ) -> Result<(), NetworkError>;
+    fn walk(
+        &mut self,
+        at: Point,
+        radius: f64,
+        visit: &mut dyn FnMut(&Arc<WalkEdge>),
+    ) -> Result<(), NetworkError>;
+}
+// This adapter is private to Network::refresh; route queries cannot opt in.
+struct Learned<'a, N> { near: &'a mut N, complete: bool }
+impl<N: Nearby> Nearby for Learned<'_, N> {
+    fn drive(&mut self, at: Point, radius: f64, visit: &mut dyn FnMut(&Arc<DriveEdge>)) -> Result<(), NetworkError> {
+        self.complete &= self.near.learned_drive(at, radius, visit)?;
+        Ok(())
+    }
+    fn walk(&mut self, at: Point, radius: f64, visit: &mut dyn FnMut(&Arc<WalkEdge>)) -> Result<(), NetworkError> {
+        self.near.walk(at, radius, visit)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    Drive(EdgeSerial),
+    Walk(EdgeSerial),
+}
+#[derive(Clone, Debug)]
+enum Owner {
+    Drive(Arc<DriveEdge>),
+    Walk(Arc<WalkEdge>),
+}
+impl Owner {
+    fn raw(&self) -> &RawStreetEdge {
+        match self {
+            Self::Drive(e) => e.raw(),
+            Self::Walk(e) => e.raw(),
+        }
+    }
+    fn live(&self) -> bool {
+        match self {
+            Self::Drive(e) => e.refs() > 0,
+            Self::Walk(e) => e.refs() > 0,
+        }
+    }
+    fn key(&self) -> Key {
+        match self {
+            Self::Drive(e) => Key::Drive(e.serial()),
+            Self::Walk(e) => Key::Walk(e.serial()),
+        }
+    }
+}
+#[derive(Debug)]
+struct Edge {
+    owner: Owner,
+    mid: Option<Polyline>,
+    pavement: bool,
+    pavement_complete: bool,
+    order: u64,
+}
+impl Edge {
+    fn line(&self) -> &Polyline {
+        match &self.owner {
+            Owner::Drive(_) => self.mid.as_ref().unwrap(),
+            Owner::Walk(e) => e.path(),
+        }
+    }
+    fn foot(&self) -> bool {
+        matches!(self.owner, Owner::Walk(_))
+    }
+    fn cost(&self) -> f64 {
+        if !self.foot() {
+            1.
+        } else if self.pavement {
+            10.
+        } else {
+            3.
+        }
+    }
+}
+#[derive(Clone, Debug)]
+struct Link {
+    edge: usize,
+    back: bool,
+    to: Arc<str>,
+}
+#[derive(Debug)]
+struct Node {
+    at: Point,
+    links: Vec<Link>,
+}
+#[derive(Clone, Copy, Debug)]
+struct Hit {
+    edge: usize,
+    s: f64,
+    d: f64,
+}
+
+/// One immutable actual-graph snapshot. Rebuild only on the host's graph revision,
+/// never every frame. Old edges stay genuinely pinned and charged by GraphBudget;
+/// live refs/identities are checked before producing a new route.
+#[derive(Debug)]
+pub struct Network {
+    drive: DriveGraphIdentity,
+    walk: WalkGraphIdentity,
+    drive_count: u64,
+    walk_count: u64,
+    drive_len: usize,
+    walk_len: usize,
+    edges: Vec<Edge>,
+    index: HashMap<Key, usize>,
+    nodes: HashMap<Arc<str>, Node>,
+    bytes: usize,
+    next_order: u64,
+    work: Cell<usize>,
+    candidates: RefCell<Vec<Arc<WalkEdge>>>,
+    _memory: GraphMemory,
+}
+#[derive(Debug)]
+pub struct Way {
+    line: Polyline,
+    foot: Vec<(f64, f64)>,
+    owners: Vec<Owner>,
+    drive: DriveGraphIdentity,
+    walk: WalkGraphIdentity,
+    _allocation: crate::network::OwnedAllocation,
+}
+impl Way {
+    pub fn line(&self) -> &Polyline {
+        &self.line
+    }
+    pub fn foot(&self) -> &[(f64, f64)] {
+        &self.foot
+    }
+    pub fn valid(&self, drive: &DriveGraph, walk: &WalkGraph) -> bool {
+        drive.owns_identity(&self.drive)
+            && walk.owns_identity(&self.walk)
+            && self.owners.iter().all(Owner::live)
+    }
+}
+fn drivable(e: &RawStreetEdge) -> bool {
+    matches!(e.hw.as_str(), "pedestrian" | "footway" | "path" | "track")
+        && !e.bridge
+        && !e.tunnel
+        && (e.hw == "pedestrian" || e.width >= 4.)
+}
+fn on_level(e: &RawStreetEdge, level: i32) -> bool {
+    if level < 0 {
+        e.tunnel
+    } else if level > 0 {
+        e.bridge
+    } else {
+        !e.bridge && !e.tunnel
+    }
+}
+fn point(p: Point) -> Result<(), NetworkError> {
+    if p.iter().all(|n| n.is_finite()) {
+        Ok(())
+    } else {
+        Err(NetworkError::Invalid("police route point"))
+    }
+}
+impl Network {
+    pub fn prepare(
+        drive: &DriveGraph,
+        walk: &WalkGraph,
+        near: &mut impl Nearby,
+    ) -> Result<Self, NetworkError> {
+        Self::refresh(None, drive, walk, near)
+    }
+    pub fn incomplete_edges(&self) -> usize {
+        self.edges.iter().filter(|e| !e.pavement_complete).count()
+    }
+    pub fn refresh(
+        previous: Option<&Self>,
+        drive: &DriveGraph,
+        walk: &WalkGraph,
+        near: &mut impl Nearby,
+    ) -> Result<Self, NetworkError> {
+        if previous.is_some_and(|p| !drive.owns_identity(&p.drive) || !walk.owns_identity(&p.walk))
+        {
+            return Err(NetworkError::Invalid("foreign previous police network"));
+        }
+        if !drive.budget().same_owner(walk.budget()) {
+            return Err(NetworkError::Invalid("police graph budget owner"));
+        }
+        let count = drive
+            .edges()
+            .len()
+            .checked_add(walk.edges().iter().filter(|e| drivable(e.raw())).count())
+            .filter(|n| *n <= 65_536)
+            .ok_or(NetworkError::Limit("police network edges"))?;
+        // Two node keys, two ordered links and hash-table slack per edge, raw-mid
+        // points/cumulative distances, all retained Vec capacities and build peak.
+        let bytes = drive
+            .edges()
+            .iter()
+            .map(|e| e.raw())
+            .chain(
+                walk.edges()
+                    .iter()
+                    .filter(|e| drivable(e.raw()))
+                    .map(|e| e.raw()),
+            )
+            .try_fold(4_004_096usize, |n, e| {
+                n.checked_add(2048)?
+                    .checked_add(e.u.len().checked_add(e.v.len())?.checked_mul(4)?)?
+                    .checked_add(e.pts.len().checked_mul(64)?)
+            })
+            .ok_or(NetworkError::Limit("police network bytes"))?;
+        let memory = drive.budget().reserve_memory(bytes)?;
+        let mut result = Self {
+            drive: drive.identity(),
+            walk: walk.identity(),
+            drive_count: drive.count(),
+            walk_count: walk.count(),
+            drive_len: drive.edges().len(),
+            walk_len: walk.edges().len(),
+            edges: Vec::with_capacity(count),
+            index: HashMap::with_capacity(count),
+            nodes: HashMap::with_capacity(count.saturating_mul(2)),
+            bytes,
+            next_order: previous.map_or(0, |p| p.next_order),
+            work: Cell::new(0),
+            candidates: RefCell::new(Vec::with_capacity(250_000)),
+            _memory: memory,
+        };
+        for e in drive.edges() {
+            if e.refs() == 0 {
+                return Err(NetworkError::Invalid("retired police street"));
+            }
+            let old =
+                previous.and_then(|p| p.index.get(&Key::Drive(e.serial())).map(|i| &p.edges[*i]));
+            let order = result.order(old)?;
+            result.add(
+                Edge {
+                    owner: Owner::Drive(e.clone()),
+                    mid: Some(Polyline::new(e.raw().pts.clone())?),
+                    pavement: false,
+                    pavement_complete: true,
+                    order,
+                },
+                previous,
+            );
+        }
+        for e in walk.edges().iter().filter(|e| drivable(e.raw())) {
+            let old =
+                previous.and_then(|p| p.index.get(&Key::Walk(e.serial())).map(|i| &p.edges[*i]));
+            let (pavement, pavement_complete) = if let Some(old) = old.filter(|e| e.pavement_complete) {
+                (old.pavement, true)
+            } else {
+                let mut learned = Learned { near, complete: true };
+                let value = result.pavement(e, &mut learned)?;
+                (value, learned.complete)
+            };
+            if e.refs() == 0 {
+                return Err(NetworkError::Invalid("retired police path"));
+            }
+            let order = result.order(old)?;
+            result.add(
+                Edge {
+                    owner: Owner::Walk(e.clone()),
+                    mid: None,
+                    pavement,
+                    pavement_complete,
+                    order,
+                },
+                previous,
+            );
+        }
+        // Source links are ordered by learning time across BOTH graphs.
+        let mut edges = std::mem::take(&mut result.edges);
+        edges.sort_by_key(|e| e.order);
+        result.edges = Vec::with_capacity(count);
+        result.nodes.clear();
+        result.index.clear();
+        for edge in edges {
+            result.add(edge, previous)
+        }
+        Ok(result)
+    }
+    fn order(&mut self, old: Option<&Edge>) -> Result<u64, NetworkError> {
+        if let Some(old) = old {
+            return Ok(old.order);
+        }
+        self.next_order = self
+            .next_order
+            .checked_add(1)
+            .ok_or(NetworkError::Limit("police edge order"))?;
+        Ok(self.next_order)
+    }
+    fn charge(&self, n: usize) -> Result<(), NetworkError> {
+        let work = self
+            .work
+            .get()
+            .checked_add(n)
+            .filter(|n| *n <= 20_000_000)
+            .ok_or(NetworkError::Limit("police route work"))?;
+        self.work.set(work);
+        Ok(())
+    }
+    fn pavement(&self, e: &WalkEdge, near: &mut impl Nearby) -> Result<bool, NetworkError> {
+        if e.raw().hw == "pedestrian" {
+            return Ok(false);
+        }
+        let mut beside = 0;
+        for k in [0.25, 0.5, 0.75] {
+            let p = e.path().at(e.path().length() * k);
+            if let Some(hit) = self.nearest([p.x, p.y], 9., false, None, near)?
+                && (self.edges[hit.edge].line().at(hit.s).ang - p.ang)
+                    .cos()
+                    .abs()
+                    > 0.8
+            {
+                beside += 1;
+            }
+        }
+        Ok(beside >= 2)
+    }
+    fn add(&mut self, edge: Edge, previous: Option<&Self>) {
+        let i = self.edges.len();
+        for (from, to, back, p) in [
+            (
+                &edge.owner.raw().u,
+                &edge.owner.raw().v,
+                false,
+                edge.owner.raw().pts[0],
+            ),
+            (
+                &edge.owner.raw().v,
+                &edge.owner.raw().u,
+                true,
+                *edge.owner.raw().pts.last().unwrap(),
+            ),
+        ] {
+            let node = self
+                .nodes
+                .entry(Arc::from(from.as_str()))
+                .or_insert_with(|| Node {
+                    at: previous
+                        .and_then(|old| old.nodes.get(from.as_str()))
+                        .map_or(p, |n| n.at),
+                    links: Vec::new(),
+                });
+            if previous.is_none_or(|old| !old.index.contains_key(&edge.owner.key())) {
+                node.at = p;
+            }
+            node.links.push(Link {
+                edge: i,
+                back,
+                to: Arc::from(to.as_str()),
+            });
+        }
+        self.index.insert(edge.owner.key(), i);
+        self.edges.push(edge);
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.bytes
+    }
+    pub fn valid(&self, drive: &DriveGraph, walk: &WalkGraph) -> bool {
+        drive.owns_identity(&self.drive)
+            && walk.owns_identity(&self.walk)
+            && drive.count() == self.drive_count
+            && walk.count() == self.walk_count
+            && drive.edges().len() == self.drive_len
+            && walk.edges().len() == self.walk_len
+    }
+    fn nearest(
+        &self,
+        at: Point,
+        radius: f64,
+        foot: bool,
+        level: Option<i32>,
+        near: &mut impl Nearby,
+    ) -> Result<Option<Hit>, NetworkError> {
+        let mut best: Option<Hit> = None;
+        let mut error = None;
+        let mut count = 0;
+        near.drive(at, radius, &mut |e| {
+            count += 1;
+            if count > 250_000 {
+                error = Some(NetworkError::Limit("police nearby edges"));
+                return;
+            }
+            let Some(&i) = self.index.get(&Key::Drive(e.serial())) else {
+                error = Some(NetworkError::Invalid("foreign police nearby street"));
+                return;
+            };
+            let Owner::Drive(own) = &self.edges[i].owner else {
+                unreachable!()
+            };
+            if !Arc::ptr_eq(own, e) || e.refs() == 0 {
+                error = Some(NetworkError::Invalid("foreign police nearby street"));
+                return;
+            }
+            let line = self.edges[i].line();
+            if let Err(e) = self.charge(line.pts().len()) {
+                error = Some(e);
+                return;
+            }
+            let p = project(line, at[0], at[1], 0., line.length());
+            let d = p.d
+                + if level.is_some_and(|l| !on_level(e.raw(), l)) {
+                    15.
+                } else {
+                    0.
+                };
+            if p.d < radius && best.is_none_or(|b| d < b.d) {
+                best = Some(Hit { edge: i, s: p.s, d })
+            }
+        })?;
+        if let Some(e) = error.take() {
+            return Err(e);
+        }
+        if foot {
+            let mut candidates = self
+                .candidates
+                .try_borrow_mut()
+                .map_err(|_| NetworkError::Invalid("reentrant police nearby query"))?;
+            candidates.clear();
+            near.walk(at, radius, &mut |e| {
+                count += 1;
+                if count > 250_000 {
+                    error = Some(NetworkError::Limit("police nearby edges"));
+                    return;
+                }
+                if !drivable(e.raw()) {
+                    return;
+                }
+                let Some(&i) = self.index.get(&Key::Walk(e.serial())) else {
+                    error = Some(NetworkError::Invalid("foreign police nearby path"));
+                    return;
+                };
+                let Owner::Walk(own) = &self.edges[i].owner else {
+                    unreachable!()
+                };
+                if !Arc::ptr_eq(own, e) || e.refs() == 0 {
+                    error = Some(NetworkError::Invalid("foreign police nearby path"));
+                    return;
+                }
+                candidates.push(e.clone());
+            })?;
+            if let Some(e) = error.take() {
+                candidates.clear();
+                return Err(e);
+            }
+            for e in candidates.iter() {
+                if self.pavement(e, near)? {
+                    continue;
+                }
+                self.charge(e.path().pts().len())?;
+                let p = project(e.path(), at[0], at[1], 0., e.path().length());
+                let d = p.d + 15.;
+                if p.d < radius && best.is_none_or(|b| d < b.d) {
+                    best = Some(Hit {
+                        edge: self.index[&Key::Walk(e.serial())],
+                        s: p.s,
+                        d,
+                    })
+                }
+            }
+            candidates.clear();
+        }
+        if let Some(e) = error {
+            return Err(e);
+        }
+        Ok(best)
+    }
+    pub fn speed_limit(
+        &self,
+        drive: &DriveGraph,
+        walk: &WalkGraph,
+        at: Point,
+        near: &mut impl Nearby,
+    ) -> Result<f64, NetworkError> {
+        self.work.set(0);
+        point(at)?;
+        if !self.valid(drive, walk) {
+            return Err(NetworkError::Invalid("stale police network"));
+        }
+        let hit = self.nearest(at, 40., false, None, near)?;
+        Ok(crate::lane_assist::speed_limit(
+            hit.map(|h| self.edges[h.edge].owner.raw()),
+        ))
+    }
+    pub fn roadside(
+        &self,
+        drive: &DriveGraph,
+        walk: &WalkGraph,
+        at: Point,
+        foot: bool,
+        level: i32,
+        near: &mut impl Nearby,
+    ) -> Result<Option<Point>, NetworkError> {
+        self.work.set(0);
+        point(at)?;
+        if !self.valid(drive, walk) {
+            return Err(NetworkError::Invalid("stale police network"));
+        }
+        let mut best = None;
+        let mut best_d = 80.;
+        let mut error = None;
+        let mut count = 0;
+        near.drive(at, 80., &mut |e| {
+            count += 1;
+            if count > 250_000 {
+                error = Some(NetworkError::Limit("police roadside edges"));
+                return;
+            }
+            if !drive.owns_edge(e) || e.refs() == 0 {
+                error = Some(NetworkError::Invalid("foreign police roadside street"));
+                return;
+            }
+            if let Err(e) = self.charge(e.path().pts().len()) {
+                error = Some(e);
+                return;
+            }
+            let p = project(e.path(), at[0], at[1], 0., e.path().length());
+            let d = p.d + if on_level(e.raw(), level) { 0. } else { 15. };
+            if d < best_d {
+                let q = e.path().at(p.s);
+                best = Some([q.x, q.y]);
+                best_d = d;
+            }
+        })?;
+        if foot && level == 0 {
+            let mut candidates = self
+                .candidates
+                .try_borrow_mut()
+                .map_err(|_| NetworkError::Invalid("reentrant police roadside query"))?;
+            candidates.clear();
+            near.walk(at, 80., &mut |e| {
+                count += 1;
+                if count > 250_000 {
+                    error = Some(NetworkError::Limit("police roadside edges"));
+                    return;
+                }
+                if !walk.owns_edge(e) || e.refs() == 0 {
+                    error = Some(NetworkError::Invalid("foreign police roadside path"));
+                    return;
+                }
+                if drivable(e.raw()) {
+                    candidates.push(e.clone());
+                }
+            })?;
+            if let Some(e) = error.take() {
+                candidates.clear();
+                return Err(e);
+            }
+            for e in candidates.iter() {
+                self.charge(e.path().pts().len())?;
+                let p = project(e.path(), at[0], at[1], 0., e.path().length());
+                if p.d + 15. < best_d && !self.pavement(e, near)? {
+                    let q = e.path().at(p.s);
+                    best = Some([q.x, q.y]);
+                    best_d = p.d + 15.;
+                }
+            }
+            candidates.clear();
+        }
+        if let Some(e) = error {
+            return Err(e);
+        }
+        Ok(best)
+    }
+    pub fn route(
+        &self,
+        drive: &DriveGraph,
+        walk: &WalkGraph,
+        from: Point,
+        to: Point,
+        levels: Option<[i32; 2]>,
+        near: &mut impl Nearby,
+    ) -> Result<Option<Way>, NetworkError> {
+        self.work.set(0);
+        point(from)?;
+        point(to)?;
+        if !self.valid(drive, walk) {
+            return Err(NetworkError::Invalid("stale police network"));
+        }
+        if let Some(way) = self.way(drive.budget(), from, to, true, levels, near)? {
+            return Ok(Some(way));
+        }
+        self.way(drive.budget(), from, to, false, levels, near)
+    }
+    fn way(
+        &self,
+        budget: &GraphBudget,
+        from: Point,
+        to: Point,
+        foot: bool,
+        levels: Option<[i32; 2]>,
+        near: &mut impl Nearby,
+    ) -> Result<Option<Way>, NetworkError> {
+        let a = self.nearest(from, 40., foot, levels.map(|v| v[0]), near)?;
+        let b = self.nearest(to, 40., foot, levels.map(|v| v[1]), near)?;
+        let (Some(a), Some(b)) = (a, b) else {
+            return Ok(None);
+        };
+        let limits = SearchLimits {
+            nodes: 40_002,
+            heap_entries: 80_004,
+            bytes: 12 * 1024 * 1024,
+            line_points: 8192,
+            route_plan: 20_002,
+            route_transitions: 0,
+        };
+        let mut scratch = Scratch::new(budget, limits)?;
+        let ea = &self.edges[a.edge];
+        let eb = &self.edges[b.edge];
+        let same = a.edge == b.edge;
+        let twin = match (&ea.owner, &eb.owner) {
+            (Owner::Drive(a), Owner::Drive(b)) => a.twin() == Some(b.serial()),
+            _ => false,
+        };
+        let mut pieces: Vec<(usize, f64, f64)> = Vec::new();
+        if same || twin {
+            pieces.push((
+                a.edge,
+                a.s,
+                if same { b.s } else { ea.line().length() - b.s },
+            ));
+        } else {
+            struct State {
+                cost: f64,
+                prev: Option<Link>,
+            }
+            let mut states: HashMap<Arc<str>, State> = HashMap::new();
+            let mut heap = Heap::default();
+            for (key, cost) in [
+                (&ea.owner.raw().u, a.s),
+                (&ea.owner.raw().v, ea.line().length() - a.s),
+            ] {
+                let key = if let Some((k, _)) = states.get_key_value(key.as_str()) {
+                    k.clone()
+                } else {
+                    scratch.node(states.len(), key)?
+                };
+                states.insert(key.clone(), State { cost, prev: None });
+                heap.push(cost, key, &mut scratch)?;
+            }
+            let mut end = None;
+            for _ in 0..if foot { 20_000 } else { 6000 } {
+                let Some((f, n)) = heap.pop() else { break };
+                let Some(state) = states.get(n.as_ref()) else {
+                    continue;
+                };
+                let gn = state.cost;
+                let Some(node) = self.nodes.get(n.as_ref()) else {
+                    continue;
+                };
+                if f > gn + (to[0] - node.at[0]).hypot(to[1] - node.at[1]) + 1e-6 {
+                    continue;
+                }
+                if n.as_ref() == eb.owner.raw().u || n.as_ref() == eb.owner.raw().v {
+                    end = Some(n);
+                    break;
+                }
+                for link in &node.links {
+                    self.charge(1)?;
+                    let edge = &self.edges[link.edge];
+                    if edge.foot() && !foot {
+                        continue;
+                    }
+                    let weight = if edge.pavement_complete {
+                        edge.cost()
+                    } else if let Owner::Walk(e) = &edge.owner {
+                        // A sync-only missing neighbor cannot turn into a cheap
+                        // path. Resolve this actual expanded edge strictly.
+                        if self.pavement(e, near)? { 10. } else { 3. }
+                    } else { unreachable!() };
+                    let cost = gn + edge.line().length() * weight;
+                    if states.get(link.to.as_ref()).is_some_and(|s| cost >= s.cost) {
+                        continue;
+                    }
+                    let key = if let Some((k, _)) = states.get_key_value(link.to.as_ref()) {
+                        k.clone()
+                    } else {
+                        scratch.node(states.len(), &link.to)?
+                    };
+                    states.insert(
+                        key.clone(),
+                        State {
+                            cost,
+                            prev: Some(link.clone()),
+                        },
+                    );
+                    if let Some(next) = self.nodes.get(key.as_ref()) {
+                        heap.push(
+                            cost + (to[0] - next.at[0]).hypot(to[1] - next.at[1]),
+                            key,
+                            &mut scratch,
+                        )?;
+                    }
+                }
+            }
+            let Some(end) = end else { return Ok(None) };
+            let mut first = end.clone();
+            let mut chain = Vec::new();
+            while let Some(link) = states.get(first.as_ref()).and_then(|s| s.prev.as_ref()) {
+                if chain.len() >= limits.route_plan {
+                    return Err(NetworkError::Limit("police route backtrace"));
+                }
+                let raw = self.edges[link.edge].owner.raw();
+                first = Arc::from(if link.back {
+                    raw.v.as_str()
+                } else {
+                    raw.u.as_str()
+                });
+                chain.push(link.clone());
+            }
+            pieces.push((
+                a.edge,
+                a.s,
+                if first.as_ref() == ea.owner.raw().u {
+                    0.
+                } else {
+                    ea.line().length()
+                },
+            ));
+            for link in chain.iter().rev() {
+                let line = self.edges[link.edge].line();
+                pieces.push((
+                    link.edge,
+                    if link.back { line.length() } else { 0. },
+                    if link.back { 0. } else { line.length() },
+                ));
+            }
+            pieces.push((
+                b.edge,
+                if end.as_ref() == eb.owner.raw().u {
+                    0.
+                } else {
+                    eb.line().length()
+                },
+                b.s,
+            ));
+        }
+        let mut pts = vec![from];
+        let mut spans = Vec::new();
+        let mut owners = Vec::new();
+        for (i, s0, s1) in pieces {
+            let edge = &self.edges[i];
+            let more = slice_path(edge.line(), s0, s1);
+            if pts
+                .len()
+                .checked_add(more.len())
+                .is_none_or(|n| n >= limits.line_points)
+            {
+                return Err(NetworkError::Limit("police route points"));
+            }
+            if edge.foot() && !more.is_empty() {
+                spans.push((pts.len(), pts.len() + more.len() - 1));
+            }
+            pts.extend(more);
+            owners.push(edge.owner.clone());
+        }
+        pts.push(to);
+        let line = Polyline::new(pts)?;
+        let foot = spans
+            .into_iter()
+            .map(|(i, j)| (line.cum()[i], line.cum()[j]))
+            .collect();
+        let allocation = scratch.finish(&line, &[], owners.len())?;
+        Ok(Some(Way {
+            line,
+            foot,
+            owners,
+            drive: self.drive.clone(),
+            walk: self.walk.clone(),
+            _allocation: allocation,
+        }))
+    }
+}

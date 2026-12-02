@@ -119,7 +119,7 @@ impl App {
             Ok(false) => return Err("traffic_population_pending"),
             Err(_) => return Err("traffic_fault"),
         }
-        if bridge
+        if self.player_vehicle.original_present() && bridge
             .retained_transform(native_motion::Key::Foreground)
             .is_none()
         {
@@ -281,7 +281,7 @@ impl App {
             if self.metro_trip.phase() != Some(Phase::Arriving) {
                 return Ok(false);
             }
-            native_metro_arrival::step(
+            native_metro_arrival::step_with_reset(
                 &mut self.metro_trip,
                 &mut self.game,
                 &stream.navigation,
@@ -294,11 +294,13 @@ impl App {
                     .as_mut()
                     .context("Metro traffic owner absent")?,
                 &mut || self.random.draw(),
+                &mut ||{if let Some(police)=&mut self.police.owner{police.reset_for_arrival()?;}Ok(())},
             )
         })();
         match result {
             Ok(arrived) => {
                 if arrived {
+                    if let Some(police)=&mut self.police.owner{police.wanted.forgive();}
                     self.native_follow
                         .reset()
                         .map_err(|e| anyhow::anyhow!("Metro follow reset: {e:?}"))?;

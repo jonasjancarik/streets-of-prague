@@ -307,6 +307,18 @@ impl State {
             + self.edge_cap*128 + self.near.capacity()*size_of::<Near>()
             + self.outputs.capacity()*size_of::<Placed>()
     }
+    /// Source Signals.against over the SAME retained gathered car heads.
+    pub fn against(&self,point:[f64;2],heading:f64,far:f64,time:f64)->Result<bool>{
+        ensure!(point.into_iter().chain([heading,far,time]).all(f64::is_finite)&&far>=0.,"signal against input");
+        ensure!(self.at.is_some()&&!self.dirty&&self.status.pending_road==0,"signal head gathering unavailable");
+        let(fx,fy)=(heading.cos(),heading.sin());
+        for n in &self.near {let q=self.heads[n.head];if q.key.walk{continue;}
+            let(dx,dy)=(q.point[0]-point[0],q.point[1]-point[1]);let ahead=dx*fx+dy*fy;
+            if ahead > -2. && ahead<far && (dx*fy-dy*fx).abs()<8. && (q.heading-heading).cos()>0.7
+                && self.source.catalogue().light(q.junction,q.phase,time)?!=Light::Green {return Ok(true);}
+        }
+        Ok(false)
+    }
     pub fn status(&self) -> Status {
         Status {
             edges: self.edges.len(),

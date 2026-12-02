@@ -172,6 +172,7 @@ fn seed_agent(t: &mut Traffic, g: &DriveGraph, d: &Value, r: &mut dyn FnMut() ->
         off_v: None,
         notice: None,
         controller: Default::default(),
+        kerb:None,
     });
 }
 #[test]
