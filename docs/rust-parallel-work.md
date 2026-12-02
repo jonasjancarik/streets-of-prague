@@ -2,6 +2,15 @@
 
 ## Recovered assignments, 2 December after reboot
 
+Current follow-ons: `rust-bus-stop-residency` owns all3102 real signs and bounded
+print residency after route176 passenger acceptance. `rust-building-facades`
+owns the real no-cache coarse facade producer, existing material-kit admission,
+seed/stream wiring and ordinary route. `rust-r2-transit-police` returned the
+measured stack repair and now owns local police/inspector R2 interoperability,
+then actual bus contacts/passengers. Full global1024-city-lease capacity is a
+separate required density gate; do not mislabel a local envelope as global parity.
+Root retains release/device serialization and combined integration ownership.
+
 Integration recovered `codex/rust-engine-completion` at `79f26e9c`. Completed
 Moto/tram-night build `14ed8eb1` (native `1da7e39a`) is preserved; only unfinished
 ordinary checks resume. Old terminal sessions and worker PIDs are invalidated

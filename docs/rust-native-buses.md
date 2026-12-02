@@ -1,9 +1,12 @@
 # Native bus passengers
 
 This slice connects the genuine complete Praha bus feed to the native Traffic
-owner. It is an opt-in NativeKnown profile, pending Root's combined real-device
-acceptance. CPU compilation and focused policy/asset checks do not certify a
-completed ride or the appearance of the native game.
+owner. It is an opt-in NativeKnown profile. Frozen `5f35a9d3` (native `6dea1e18`)
+passes real route176 receipt `1796229061807-16252`: ordinary approach/boarding,
+46Kč ticket, next-stop ride and supported alighting, pause/GPU, Source save/menu/
+fresh, two clean children. Five selected TPV/cabin-Eye/top/arrival/fresh pictures
+are reviewed. This bounded acceptance does not qualify every602-direction route,
+complete stop signs/crowds, bus driving, R2 coexistence, audio or performance.
 
 The ordinary demo is route 176 towards Stadion Strahov, boarding at Švandovo
 divadlo and selecting the next stop. Walk to the actual placed pavement sign,

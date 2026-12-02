@@ -2,12 +2,47 @@
 
 ## Playable integration checkpoint, 2 December
 
+Route176 is now playable through its full ordinary passenger lifecycle on
+`5f35a9d3` (native `6dea1e18`): receipt `1796229061807-16252` walks to the real
+stop, boards actual Traffic7:g2, buys the46Kč ticket, selects the next stop,
+rides with whole-world acceleration and alights with genuine support. Pause/GPU,
+Source F5/menu/fresh pass with two clean children. Five selected boarded TPV,
+cabin Eye, normal overhead, arrival Eye and fresh top pictures are reviewed.
+All602 direction records remain available; this qualifies route176, not every
+service, F driving, stop crowds or bus/R2 interoperability. The two earlier
+route-obstruction/historical-landing observer failures remain failed.
+
+Generated path-light receipt `1796228229300-25480` also passes on `5f35a9d3`;
+all three short Eye/TPV/top pictures are reviewed, including actual globe models
+and path pools. Existing save/GPU lighting evidence is reused. R13 passed
+startup3, vehicle7 and shared physics57; after declaration-order corrections,
+R13b passes all-target strict, default strict, release and shared Wasm. Original
+strict failure remains preserved. This is correctness evidence, not performance.
+
+R2 retry `1796228384335-12092` reaches genuine ejection and remount but captures
+the normal readiness invalidation after optional tile retirement. The observer
+now waits for actual source synchronization and keeps final checks strict.
+Subsequent cold receipt `1796228988252-18984` exposes a **real native stack
+overflow** (0xC00000FD), before gameplay. The frozen Windows main stack is1MiB;
+PE unwind records show415,864B retained setup and384,984B R2 preparation frames.
+Repair `79da96da` unwinds setup before callbacks and keeps the SAME903-contact
+bank directly on the heap, with explicit record accounting. Native validation
+and fresh-resume acceptance remain pending the next combined candidate. No
+stack-limit increase or retry-until-pass qualification is used.
+
+The next source batch also includes authentic lamp cables (`50b9fe4f`) and
+genuine nearby base-Van authority (`401273ec`). Their bounded lane checks are
+reused; the new Van case and combined release remain pending. Stop-sign residency
+and a no-cache facade producer proceed independently. Police/inspector/bus R2
+interoperability is a required next living-city slice, with local/global capacity
+scope explicitly distinguished.
+
 The shared candidate now integrates complete bus passenger wiring (`87882254`),
 nearby Sedan Rapier authority and solved NPC world effects (`f6d42f6e`), and
 Source generated street/path lighting (`83644947`). The borrowed identity check
 also authenticates actual Bus/Minibus records (`48f89351`), without enabling
-player bus driving. These are integrated source, pending one combined build and
-affected practical checks. Each lane's unchanged focused evidence is reused.
+player bus driving. Its completed build/practical outcomes are recorded above;
+each lane's unchanged focused evidence is reused.
 
 Owned-Moto receipt `1796225161078-18856` passes the corrected ordinary lifecycle
 on immutable `14ed8eb1`: actual two-ray260kg owner, drive/steer/brake/coast,
