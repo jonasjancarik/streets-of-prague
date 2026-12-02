@@ -239,8 +239,8 @@ the same-side river rather than across its carriageway. Optional short scenario:
 
     node scripts/rust-water-smoke.mjs --binary=ABSOLUTE_FROZEN_EXE --weir-check
 
-This starts at real dry4_0 [515,-452], retains actual native cold Hatch geography,
-creates/validates the same genuine clock-only noon save, then walks about14m along
+This starts at real authored4_0 footway endpoint [513.42,-443.85], retains actual native cold Hatch geography,
+creates/validates the same genuine clock-only noon save, then walks about6.15m along
 authored footway1467701353>1467701357>0 toward [504,-438.26] on the actual weir.
 Seventeen genuine World support/cell/water samples qualify the cold Foot/Hatch
 union offline; the scenario resamples actual runtime clearance/body corners.
@@ -257,3 +257,23 @@ Native water carrier with rapier-physics (15.44s). Observer syntax, Source-data/
 launch-group self-check and diff whitespace check pass. Canonical atlas and
 packaging closure are unchanged; their earlier focused checks are reused.
 Root owns the one final merged all-target strict/release/Wasm and GPU review.
+
+
+## Weir observer parked-car correction
+
+Frozen0a1573d5 ordinary water receipt1796207825563-21980 passes runtime and
+Root visual review: pool Eye and river Eye/top have continuous water, without
+the former Base facets. This does not qualify the weir view. Its separate
+receipt1796207935599-18060 fails an actual walking obstruction before pictures;
+both owned children exit0 and that failed receipt remains preserved.
+
+The old [515,-452] start was south of the authored footway endpoint and put the
+real original Hatch at [513,-447] directly across the route. The observer now
+starts at that actual endpoint [513.42,-443.85]; the native Hatch origin remains
+[start.x-2,start.y+5], beside the6.15m authored approach instead of across it.
+One focused actual4_0 World check proves17 dry/clear/finite Foot and conservative
+Hatch-envelope samples (0.12s); runtime additionally checks actual current Hatch
+collision-circle clearance against the complete approach and resamples its real
+support every metre. Ordinary path, body, save geography and collision guards
+are unchanged. Node syntax and actual-data/launch-group self-check pass. No
+Native rebuild or lane GPU run is needed; Root owns the same-binary replay.
