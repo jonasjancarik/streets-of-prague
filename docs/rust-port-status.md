@@ -14,6 +14,14 @@ Metro fare inspection, B payment, independent inspector identity/presentation,
 street chase, Wallet and law/lifecycle consumers. These complete compatible
 slices share one strict/release/Wasm build and serialized practical checks;
 their new live acceptance is still pending.
+Root`f813edc7`/`e41343c4` also integrate the complete
+[owned Van R2](rust-native-rapier-r2-van.md): two real controllers share one Scene
+step, full-ID contacts and retained wheels/lifecycle, including genuine cold
+first-frame pair effects before normal Traffic contact initialization.
+The earlier compatible strict check passed55.69s; its release was deliberately
+stopped before freeze to include this newly returned feature. The initial
+test-carrier dependency failure remains preserved. The complete candidate now
+reuses affected lane checks and receives one combined build/device pass.
 
 Previously accepted [mapped fences/close hedges](rust-native-mapped-fences.md#connected-native-acceptance-2-december),
 [F1 controls](rust-native-controls-help.md#connected-native-acceptance-2-december)
@@ -41,8 +49,9 @@ picture, then a real detached bin blocks the chosen tree approach and quiet cont
 diagnostics exhaust the observer's record cap. Its owner is correcting bounded
 aggregation and the ordinary separated approach. All three native children exited0;
 their acceptance results remain failed. Earlier failed receipts stay unchanged.
-These repairs join complete compatible returned features in one shared build;
-owned Van R2 continues independently and joins when ready.
+These repairs and complete compatible returned features share the next build.
+Full-Praha owned startup geography, two-wheel R2, moving tram service and faithful
+water presentation continue in their owned lanes; no live pass is implied.
 
 The active goal covers every remaining stage of [plan 042](../plans/042-rust-engine-port.md),
 including B1 and browser parity. **Physical is the only handling mode**, per the
