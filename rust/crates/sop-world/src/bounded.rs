@@ -56,6 +56,9 @@ pub struct TileSurfaces {
 }
 pub struct World {
     pub index: Arc<MapIndex>,
+    pub standing_request:crate::standing_trees::Request,
+    pub standing:Option<crate::standing_trees::Prepared>,
+    pub standing_error:Option<String>,
     pub tiles: Vec<Tile>,
     pub mesh: Mesh,
     pub terrain_triangles: usize,
@@ -344,6 +347,7 @@ impl World {
             step_triangles: 0,
             structure_triangles: 0,
             bounds,
+            standing_request:Default::default(),standing:None,standing_error:None,
             cells: vec![0; width * height],
             width,
             height,
@@ -1141,7 +1145,9 @@ impl World {
         }
         Ok(())
     }
-    pub fn blocked(&self, x: f64, y: f64) -> bool {
+    pub fn standing_tree_blocked(&self,x:f64,y:f64,level:i32)->bool{level==0&&self.standing.as_ref().is_some_and(|s|s.occupancy.blocked(x,y))}
+    pub fn blocked(&self,x:f64,y:f64)->bool{self.base_blocked(x,y)||self.standing_tree_blocked(x,y,0)}
+    fn base_blocked(&self, x: f64, y: f64) -> bool {
         let margin = if self.perimeter { 0.5 } else { 0. };
         if !x.is_finite()
             || !y.is_finite()
@@ -1177,6 +1183,15 @@ impl World {
         } else {
             f64::NAN
         }
+    }
+    /// Source land worker samples EVERY declared bridge groundAt (unmasked),
+    /// then takes only its positive height above actual terrain. No guessed room.
+    pub fn standing_tree_room(&self,x:f64,y:f64)->Result<crate::tree_instances::Room,crate::tree_instances::Error>{
+        use crate::tree_instances::{Room,Error};
+        let ground=self.ground(x,y);if !ground.is_finite()||self.levels.len()!=self.tiles[0].metadata.structures.len(){return Err(Error::Room);}
+        let mut room=f64::INFINITY;
+        for (l,s) in self.levels.iter().zip(&self.tiles[0].metadata.structures){if s.kind!=crate::levels::Kind::Bridge{continue;}let h=self.unmasked_level_height(l,s,x,y);if !h.is_finite(){if !l.mask.at(x,y){continue;}return Err(Error::Room);}let d=h-ground;if d>0.{room=room.min(d);}}
+        Ok(if room.is_finite(){Room::Clearance(room)}else{Room::NoDeck})
     }
     pub fn raw_level_height(&self, x: f64, y: f64, number: i32) -> f64 {
         if number == 0 {
@@ -1365,7 +1380,8 @@ impl World {
                 255
             };
         }
-        let cell = if self.blocked(x, y) { 255 } else { 0 };
+        if self.standing_tree_blocked(x,y,level){return 255;}
+        let cell = if self.base_blocked(x, y) { 255 } else { 0 };
         if level == 0 && cell == 0 {
             return 0;
         }
@@ -1396,6 +1412,8 @@ impl World {
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>(),
             self.cells.capacity(),
+            self.standing.as_ref().map_or(0,crate::standing_trees::Prepared::heap_bytes),
+            self.standing_error.as_ref().map_or(0,String::capacity),
             self.kerbs.as_ref().map_or(0, |k| k.retained_bytes()),
             self.carriageway_bytes(),
             self.tin.as_ref().map_or(0, crate::tin::Tin::retained_bytes),

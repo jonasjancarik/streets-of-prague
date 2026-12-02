@@ -14,6 +14,7 @@ mod r1_facades;
 
 pub struct TileBytes {
     pub id: TileId,
+    standing_request:crate::standing_trees::Request,
     metadata: Vec<u8>,
     heights: Vec<u8>,
     ipr: Option<Vec<u8>>,
@@ -96,6 +97,10 @@ impl PreparedTile {
     }
 }
 impl TileBytes {
+    /// A request is NOT a readiness proof. Native must require its picture bank
+    /// before admitting the matching scene. Off-profile callers remain unchanged.
+    pub fn with_standing_request(mut self,request:crate::standing_trees::Request)->Self{self.standing_request=request;self}
+
     pub async fn fetch(source: &impl AssetSource, index: &MapIndex, id: TileId) -> Result<Self> {
         ensure!(
             index.tiles.iter().any(|t| t[0] == id.0 && t[1] == id.1),
@@ -155,6 +160,7 @@ impl TileBytes {
             levels.as_ref().map_or(0, Vec::len),
         ])?;
         Ok(Self {
+            standing_request:Default::default(),
             id,
             metadata,
             heights,
@@ -702,6 +708,22 @@ impl TileBytes {
             crate::chunks::partition(&world.mesh, 64.)?
         };
         world.mesh = Mesh::default();
+        // Standing picture + NativeKnown occupancy publish together, before Arc.
+        // This is a separate cold phase after actual geometry/IR preparation.
+        world.standing_request=self.standing_request;
+        if self.standing_request==crate::standing_trees::Request::Requested {
+        let tree_live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,
+            chunks.iter().map(crate::chunks::Chunk::retained_bytes).sum(),chunks.capacity()*std::mem::size_of::<crate::chunks::Chunk>(),
+            capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
+            self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),
+            self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facade_staging_bytes,
+            facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
+        let tree_budget=physics_budget::WORKER_BYTES.checked_sub(tree_live).map(|n|n.min(crate::standing_trees::PREPARATION_BYTES));
+        match tree_budget.map_or_else(||Err(anyhow::anyhow!("standing actual worker phase unavailable")),|budget|crate::standing_trees::prepare(&world,&decoded_metadata,budget)){
+            Ok(prepared)=>world.standing=Some(prepared),Err(error)=>world.standing_error=Some(format!("{error:#}")),
+        }
+        }
+        ensure!(!cancelled(),"tile preparation cancelled");
         let cpu_budget_bytes = checked_bytes([
             world.retained_bytes()?,
             chunks

@@ -4,6 +4,7 @@
 // --bins-check adds an ordinary pedestrian inspection to the noon route.
 // --fast --fast-control-batch=6 holds only cruise pursuit inputs for <=6 real1/60 steps.
 // --self-test-bins checks only source inputs/observer logic, without launching.
+import{auditStandingTrees,checkStandingTrees,waitStanding,standingCapture}from'./rust-standing-trees-check.mjs';
 import {spawn} from 'node:child_process';
 import {mkdirSync, writeFileSync, readFileSync, existsSync, statSync} from 'node:fs';
 import {createServer} from 'node:net';
@@ -81,6 +82,7 @@ const finishSource=finishCheck?auditFinish(resolve(root,facadeCache)):null;
 const finishObserverSha=finishCheck?createHash('sha256').update(readFileSync(new URL('./rust-finish-check.mjs',import.meta.url))).digest('hex'):null;
 let finishReceipt=null;
 const finishEvidence=()=>finishCheck?{source:finishSource,observer_sha256:finishObserverSha,receipt:finishReceipt}:undefined;
+const standingCheck=process.argv.includes('--standing-trees-check');const standingSource=standingCheck?auditStandingTrees(root):null;let standingReceipt=null;const standingObserverSha=standingCheck?createHash('sha256').update(readFileSync(new URL('./rust-standing-trees-check.mjs',import.meta.url))).digest('hex'):null;const standingEvidence=()=>standingCheck?{source:standingSource,observer_sha256:standingObserverSha,receipt:standingReceipt}:undefined;
 const pavedGroundCheck=process.argv.includes('--paved-ground-check');
 assert(!pavedGroundCheck||option('seed-profile'),'--paved-ground-check requires genuine noon --seed-profile');
 const pavedGroundSource=pavedGroundCheck?auditPavedGround(root):null;let pavedGroundReceipt=null;
@@ -127,7 +129,7 @@ assert(!firstPersonCheck||(!radioCheck&&!occupiedRestoreCheck),
   '--first-person-check uses the complete walking/driving route');
 assert(!binsCheck || (seedProfile && !radioCheck && !occupiedRestoreCheck),
   '--bins-check requires a genuine noon --seed-profile and the complete route branch');
-assert(!rapierCheck||(seedProfile&&!binsCheck&&!radioCheck&&!occupiedRestoreCheck&&!gamepadCheck&&!masonryCheck&&!asphaltCheck&&!pavementCheck&&!pavedGroundCheck&&!footShadeCheck&&!firstPersonCheck&&!wireCheck&&!paintCheck&&!finishCheck&&!metalworkCheck&&!shopSignsCheck),
+assert(!rapierCheck||(seedProfile&&!binsCheck&&!radioCheck&&!occupiedRestoreCheck&&!gamepadCheck&&!masonryCheck&&!asphaltCheck&&!pavementCheck&&!pavedGroundCheck&&!standingCheck&&!footShadeCheck&&!firstPersonCheck&&!wireCheck&&!paintCheck&&!finishCheck&&!metalworkCheck&&!shopSignsCheck),
   "--rapier-r1-check requires a genuine noon seed and its bounded physics branch; authenticated fine facades are optional");
 const binReference = binsCheck||rapierCheck ? readBinReference() : null;
 const r1Inputs=rapierCheck?auditR1(root,facadeCache?resolve(root,facadeCache):null):null;
@@ -728,6 +730,7 @@ try {
   if(gamepadCheck){gamepadReceipt=await observePadFoot({call,pad:padFixed.step,capture,record});s=await call({op:'status'});}
   if(asphaltCheck){asphaltReceipt=await checkAsphalt({call,step:steps,shot:capture,mark:record,source:asphaltSource});s=await call({op:'status'});}
   if(pavementCheck){pavementReceipt=await checkPavement({call,step:steps,shot:capture,mark:record,source:pavementSource});s=await call({op:'status'});}
+  if(standingCheck){standingReceipt=await checkStandingTrees({call,step:steps,shot:capture,mark:record,out,source:standingSource});s=await call({op:'status'});}
   if(pavedGroundCheck){pavedGroundReceipt=await checkPavedGround({call,step:steps,shot:capture,mark:record,out,source:pavedGroundSource});s=await call({op:'status'});}
   if(footShadeCheck){footShadeReceipt=await checkFootShade({call,step:steps,shot:capture,mark:record,source:footShadeSource});s=await call({op:'status'});}
   if(masonryCheck){masonryReceipt=await checkMasonry({call,step:steps,shot:capture,mark:record,source:masonrySource});s=await call({op:'status'}); }
@@ -746,6 +749,7 @@ try {
     assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
     s=await awaitRetainedRecovery(before,s);
     if(pavementCheck)s=await waitForPavement({call,step:steps});
+    if(standingCheck)s=await waitStanding({call,step:steps});
     if(pavedGroundCheck)s=await waitForPavedGround({call,step:steps});
     if(footShadeCheck)s=await waitForFootShade({call,step:steps});
     if(masonryCheck)checkMasonryStatus(s);
@@ -759,7 +763,7 @@ try {
     if(footShadeCheck)checkFootShadeCapture(recovered,'third');
     if(asphaltCheck)checkAsphaltCapture(recovered);
     if(pavementCheck)checkPavementCapture(recovered);
-    if(pavedGroundCheck)checkPavedGroundCapture(recovered);
+    if(pavedGroundCheck)checkPavedGroundCapture(recovered);if(standingCheck)standingCapture(recovered,'third');
     if(masonryCheck)checkMasonryCapture(recovered,'third');
     if(metalworkCheck)checkMetalworkCapture(recovered,'third');
     if(finishCheck)checkFinishCapture(recovered,'third');
@@ -819,7 +823,7 @@ try {
     await capture('quick-restored-pedestrian-eye','eye');
     await stop();
     writeFileSync(join(out,'result.json'),JSON.stringify({passed:true,correctness_only:true,
-      performance_qualified:false,paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),audio_output_checked:!fast,fast_correctness:fast,
+      performance_qualified:false,standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),audio_output_checked:!fast,fast_correctness:fast,
       scope:'ordinary timed Hatch entry, exact-clock immediate menu/fresh restore, ordinary timed exit and pedestrian Eye',
       binary,binary_sha256:binaryHash,fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed native immediate occupied restore and ordinary timed exit: ${out}`);
@@ -868,7 +872,7 @@ try {
     assert.equal(s.audio_preferences.radio_station_index,station);
     await capture('radio-process-resumed','eye');record('radio-process-resumed-real-pcm',s);
     await stop();
-    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
+    writeFileSync(join(out,'result.json'),JSON.stringify({correctness_only:true,performance_qualified:false,standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
       scope:'native real source radio PCM, R/F10, hold/mute, exit/reentry, exact save, menu audio-context recreation and fresh occupied resume',
       binary,binary_sha256:binaryHash,radio:result.receipt,station,trace},null,2));
     console.log(`Passed native real radio controls and saved-station reload: ${out}`);
@@ -1015,11 +1019,12 @@ try {
     s=await call({op:'audio_settings',action:'close'});
   }
   if(pavementCheck)s=await waitForPavement({call,step:steps});
-  if(pavedGroundCheck)s=await waitForPavedGround({call,step:steps});
+  if(standingCheck)s=await waitStanding({call,step:steps});
+    if(pavedGroundCheck)s=await waitForPavedGround({call,step:steps});
   if(footShadeCheck)s=await waitForFootShade({call,step:steps});
-  const resumedThird=await capture('resumed-third', 'third');if(footShadeCheck)checkFootShadeCapture(resumedThird,'third');if(asphaltCheck)checkAsphaltCapture(resumedThird);if(pavementCheck)checkPavementCapture(resumedThird);if(pavedGroundCheck)checkPavedGroundCapture(resumedThird);record('resumed-foot-and-settings',s);
+  const resumedThird=await capture('resumed-third', 'third');if(footShadeCheck)checkFootShadeCapture(resumedThird,'third');if(asphaltCheck)checkAsphaltCapture(resumedThird);if(pavementCheck)checkPavementCapture(resumedThird);if(pavedGroundCheck)checkPavedGroundCapture(resumedThird);if(standingCheck)standingCapture(resumedThird,'third');record('resumed-foot-and-settings',s);
   await stop();
-  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
+  writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
@@ -1046,7 +1051,7 @@ try {
     }
   }
   for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
-  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
+  writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,standing_trees_check:standingEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
   if(rapierCheck&&existsSync(join(out,'result.json'))) {
     const result=JSON.parse(readFileSync(join(out,'result.json')));
     result.cleanup=children.map(a=>({run:a.number,exited:a.exited}));

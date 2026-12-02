@@ -131,6 +131,12 @@ pub async fn load_streamed_with_facades_and_bins_and_physics<
     prepare_bins: bool,
     capture_physics: bool,
 ) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
+    load_streamed_with_facades_bins_physics_and_standing(data,assets,at,facades,prepare_bins,capture_physics,Default::default()).await
+}
+/// Native standing request. GPU scene admission must require its actual bank;
+/// ordinary/default/browser callers do not request or block on this family.
+#[allow(clippy::too_many_arguments)]
+pub async fn load_streamed_with_facades_bins_physics_and_standing<D:AssetSource,A:AssetSource,C:AssetSource>(data:&D,assets:&A,at:[f64;2],facades:Option<&C>,prepare_bins:bool,capture_physics:bool,standing:sop_world::standing_trees::Request)->Result<(Mvp,sop_world::tile_job::PreparedTile)> {
     let index = Arc::new(MapIndex::decode(&data.read("index.json").await?)?);
     let coverage = sop_world::streaming::Coverage::new(&index);
     let id = coverage
@@ -143,7 +149,7 @@ pub async fn load_streamed_with_facades_and_bins_and_physics<
             Default::default()
         }
     };
-    let mut bytes = sop_world::tile_job::TileBytes::fetch(data, &index, id).await?;
+    let mut bytes = sop_world::tile_job::TileBytes::fetch(data, &index, id).await?.with_standing_request(standing);
     if let Some(cache) = facades {
         bytes.fetch_facades(cache, data).await;
     }

@@ -23,6 +23,7 @@ pub mod near_traffic;
 pub mod metro_markers;
 pub mod metro_ride;
 pub mod signal_heads;
+pub mod standing_trees;
 pub mod stop_signs;
 pub mod traffic;
 pub mod traffic_drivers;

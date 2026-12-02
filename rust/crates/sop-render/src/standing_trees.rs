@@ -1,0 +1,425 @@
+//! Retained actual Source standing tree pages; placement and NativeKnown cells
+//! are immutable World outputs. This does not install tree rigid bodies/shadows.
+pub mod assets;
+mod frame;
+use anyhow::{Context, Result, ensure};
+pub use frame::{Input, Status};
+use sop_world::models::standing_trees::PreparedTrees;
+use std::{mem::size_of, sync::Arc, time::Duration};
+use wgpu::util::DeviceExt;
+pub fn shader() -> Result<String> {
+    let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
+    let at = s
+        .find("struct Camera")
+        .context("standing shared light prefix")?;
+    Ok(format!(
+        "{}\n{}",
+        &s[..at],
+        include_str!("../../../shaders/standing_trees.wgsl")
+    ))
+}
+pub(crate) struct Ready {
+    owner: Arc<()>,
+    shared: Arc<()>,
+    samples: u32,
+    source: Arc<PreparedTrees>,
+    pipeline: wgpu::RenderPipeline,
+    bind: wgpu::BindGroup,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    poses: wgpu::Buffer,
+    uniform: wgpu::Buffer,
+    _textures: [wgpu::Texture; 2],
+    frame: frame::Frame,
+}
+impl Ready {
+    fn check(&self, r: &crate::Renderer) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(&self.owner, &r.lighting_owner)
+                && r.shared_atmosphere
+                    .as_ref()
+                    .is_some_and(|s| Arc::ptr_eq(&self.shared, &s.token)),
+            "standing Renderer/shared owner"
+        );
+        if let Some(source) = &r.source_scene {
+            ensure!(
+                source.sample_count() == self.samples,
+                "standing actual sample count"
+            );
+        }
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        Ok(())
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stats: &mut crate::diagnostics::DrawStats,
+    ) {
+        if self.frame.status.packed == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(1, &self.bind, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for (part, instances) in self.source.parts().iter().zip(&self.frame.ranges) {
+            if instances.is_empty() {
+                continue;
+            }
+            let (first, count) = if self.frame.status.detail && part.kind < 2 {
+                part.simple
+                    .map_or((part.first, part.count), |p| (p[0], p[1]))
+            } else {
+                (part.first, part.count)
+            };
+            pass.draw_indexed(first..first + count, 0, instances.clone());
+            stats.standing_tree_draws += 1;
+            stats.triangles += u64::from(count) * u64::from(instances.end - instances.start) / 3;
+        }
+        stats.standing_tree_instances += self.frame.status.trees as u64;
+        stats.standing_tree_pictures += self.frame.status.packed as u64;
+    }
+}
+impl crate::Renderer {
+    pub async fn prepare_standing_trees(
+        &mut self,
+        source: Arc<PreparedTrees>,
+        pixels: &assets::Prepared,
+        samples: u32,
+    ) -> Result<()> {
+        ensure!(
+            self.standing_trees.is_none(),
+            "standing trees already prepared"
+        );
+        let shared = self
+            .shared_atmosphere
+            .as_ref()
+            .context("standing requires actual source atmosphere")?;
+        let light = self
+            .shared_lighting
+            .as_ref()
+            .context("standing source lighting")?;
+        shared.check(&self.lighting_owner, light.atmosphere_resources().3)?;
+        let l = self.device.limits();
+        ensure!(
+            [1, 2, 4, 8].contains(&samples)
+                && l.max_vertex_attributes >= 9
+                && l.max_vertex_buffer_array_stride >= 108
+                && l.max_inter_stage_shader_variables >= 10
+                && l.max_texture_dimension_2d >= 1536
+                && l.max_storage_buffers_per_shader_stage >= 1
+                && l.max_storage_buffer_binding_size
+                    >= (frame::MAX_PACKED * size_of::<frame::Packed>()) as u64
+                && l.max_bind_groups >= 4
+                && l.max_bindings_per_bind_group >= 6
+                && l.max_sampled_textures_per_shader_stage >= 8
+                && l.max_samplers_per_shader_stage >= 5
+                && l.max_uniform_buffers_per_shader_stage >= 4,
+            "standing hardware capability"
+        );
+        crate::building_plaster_mips::validate_format(
+            self.adapter
+                .get_texture_format_features(wgpu::TextureFormat::Rgba8UnormSrgb),
+            self.adapter.get_downlevel_capabilities().flags,
+        )?;
+        let bytes = assets::GPU_BYTES
+            + (source.vertices().len() * 108
+                + source.indices().len() * 4
+                + frame::MAX_PACKED * size_of::<frame::Packed>()
+                + 64) as u64;
+        ensure!(bytes <= 16 * 1024 * 1024, "standing retained GPU cap");
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let leaves = crate::native_asphalt::image::prepare_image(
+            &self.device,
+            &self.queue,
+            &pixels.leaves,
+            1536,
+            512,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            4,
+        );
+        let bark = crate::native_asphalt::image::prepare_image(
+            &self.device,
+            &self.queue,
+            &pixels.bark,
+            512,
+            512,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            4,
+        );
+        let entries = [
+            (
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(64),
+                },
+            ),
+            (
+                1,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(128),
+                },
+            ),
+            (
+                2,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            (
+                3,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            (
+                4,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+            (
+                5,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+        ]
+        .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+            binding,
+            ty,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            count: None,
+        });
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source standing trees"),
+                entries: &entries,
+            });
+        let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("standing actual season/weather/sway/cut"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("standing complete bounded pages"),
+            size: (frame::MAX_PACKED * 128) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let view = leaves.create_view(&Default::default());
+        let bv = bark.create_view(&Default::default());
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let bark_sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::MirrorRepeat,
+            address_mode_v: wgpu::AddressMode::MirrorRepeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("standing retained material/pages"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: poses.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&bv),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&bark_sampler),
+                },
+            ],
+        });
+        let empty = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("standing empty group2"),
+                entries: &[],
+            });
+        let pipeline_layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("standing Source shared light"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&layout),
+                    Some(&empty),
+                    Some(&shared.layout),
+                ],
+                immediate_size: 0,
+            });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source trees/season/bark/cards"),
+                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+            });
+        let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x2,7=>Float32x4,8=>Float32x3];
+        let pipeline = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("standing Source DoubleSide opaque alpha-cut"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_tree"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: 108,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attrs,
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_tree"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: crate::source_scene::SCENE_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                multiview_mask: None,
+                cache: None,
+            });
+        let vertices = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("canonical standing vertices"),
+                contents: bytemuck::cast_slice(source.vertices()),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let indices = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("canonical standing indices"),
+                contents: bytemuck::cast_slice(source.indices()),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        let submission = self.queue.submit([]);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(30)),
+        })?;
+        let validation = validation.await;
+        let oom = oom.await;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "standing preparation {validation:?} {oom:?}"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        self.standing_trees = Some(Ready {
+            owner: self.lighting_owner.clone(),
+            shared: shared.token.clone(),
+            samples,
+            source,
+            pipeline,
+            bind,
+            vertices,
+            indices,
+            poses,
+            uniform,
+            _textures: [leaves, bark],
+            frame: frame::Frame::new()?,
+        });
+        Ok(())
+    }
+    pub fn update_standing_trees(
+        &mut self,
+        input: Input,
+        mut worlds: impl FnMut(&mut dyn FnMut(&Arc<sop_world::bounded::World>)),
+    ) -> Result<Status> {
+        if let Some(ready) = &self.standing_trees {
+            ready.check(self)?;
+        }
+        let ready = self
+            .standing_trees
+            .as_mut()
+            .context("standing model/material bank unavailable")?;
+        let changed = match ready.frame.prepare(input, &mut worlds) {
+            Ok(v) => v,
+            Err(e) => {
+                ready.frame.status = Status::default();
+                return Err(e);
+            }
+        };
+        self.queue.write_buffer(
+            &ready.uniform,
+            0,
+            bytemuck::cast_slice(&ready.frame.uniform),
+        );
+        if changed && !ready.frame.packed.is_empty() {
+            self.queue
+                .write_buffer(&ready.poses, 0, bytemuck::cast_slice(&ready.frame.packed));
+        }
+        Ok(ready.frame.status)
+    }
+    pub fn standing_tree_status(&self) -> Option<Status> {
+        self.standing_trees.as_ref().map(|r| r.frame.status)
+    }
+    pub fn standing_tree_bytes(&self) -> (usize, u64) {
+        self.standing_trees.as_ref().map_or((0, 0), |r| {
+            (
+                r.frame.cpu_bytes(),
+                assets::GPU_BYTES
+                    + (r.source.vertices().len() * 108
+                        + r.source.indices().len() * 4
+                        + frame::MAX_PACKED * 128
+                        + 64) as u64,
+            )
+        })
+    }
+}

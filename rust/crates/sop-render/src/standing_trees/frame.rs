@@ -1,0 +1,472 @@
+use super::*;
+use std::sync::Weak;
+pub const MAX_PACKED: usize = 65536;
+const MAX_TILES: usize = 128;
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct Packed {
+    matrix: [f32; 16],
+    color_year: [f32; 4],
+    outline: [[f32; 4]; 2],
+    kind: [u32; 4],
+}
+const _: () = assert!(size_of::<Packed>() == 128);
+#[derive(Clone, Copy)]
+pub struct Input {
+    pub camera: sop_core::Camera,
+    pub aspect: f32,
+    pub detail: bool,
+    pub directional: bool,
+    pub season: [f32; 4],
+    pub bare: f32,
+    pub wet: f32,
+    pub snow: f32,
+    pub storm: f32,
+    pub time: f32,
+    /// Actual Source DIG(center.x,floor,center.z,radius), None certifies no active cut.
+    pub cut: Option<[f32; 4]>,
+}
+#[derive(Clone, Copy, Default, serde::Serialize)]
+pub struct Status {
+    pub trees: usize,
+    pub packed: usize,
+    pub near: usize,
+    pub far: usize,
+    pub kinds: [usize; 4],
+    pub parts: [usize; 10],
+    pub tiles: usize,
+    pub unavailable: usize,
+    pub detail: bool,
+    pub rebuilds: u64,
+    pub upload_bytes: usize,
+}
+struct Tile {
+    world: Weak<sop_world::bounded::World>,
+    mask: Vec<u8>,
+    seen: bool,
+}
+pub(super) struct Frame {
+    tiles: Vec<Tile>,
+    pub packed: Vec<Packed>,
+    pub ranges: [std::ops::Range<u32>; 10],
+    pub status: Status,
+    last_eye: [f64; 3],
+    last_direction: [f64; 3],
+    last_detail: bool,
+    last_half: f64,
+    last_active: bool,
+    pub uniform: [f32; 16],
+}
+impl Frame {
+    pub fn new() -> Result<Self> {
+        let mut packed = Vec::new();
+        packed.try_reserve_exact(MAX_PACKED)?;
+        let mut tiles = Vec::new();
+        tiles.try_reserve_exact(MAX_TILES)?;
+        Ok(Self {
+            tiles,
+            packed,
+            ranges: std::array::from_fn(|_| 0..0),
+            status: Status::default(),
+            last_eye: [f64::INFINITY; 3],
+            last_direction: [0.; 3],
+            last_detail: false,
+            last_half: 0.,
+            last_active: false,
+            uniform: [0.; 16],
+        })
+    }
+    pub fn cpu_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.tiles.capacity() * size_of::<Tile>()
+            + self.tiles.len() * (size_of::<sop_world::bounded::World>() + 2 * size_of::<usize>())
+            + self.tiles.iter().map(|t| t.mask.capacity()).sum::<usize>()
+            + self.packed.capacity() * size_of::<Packed>()
+    }
+    pub fn prepare(
+        &mut self,
+        input: Input,
+        visit: &mut impl FnMut(&mut dyn FnMut(&Arc<sop_world::bounded::World>)),
+    ) -> Result<bool> {
+        ensure!(
+            input.aspect.is_finite()
+                && input.aspect > 0.
+                && input.camera.fov.is_finite()
+                && input.camera.fov > 0.
+                && input.camera.fov < 180.
+                && input
+                    .camera
+                    .eye
+                    .into_iter()
+                    .chain(input.camera.target)
+                    .all(f64::is_finite)
+                && input
+                    .season
+                    .into_iter()
+                    .chain([input.bare, input.wet, input.snow, input.storm, input.time])
+                    .all(f32::is_finite),
+            "standing actual frame inputs"
+        );
+        for v in [input.bare, input.wet, input.snow, input.storm] {
+            ensure!((0. ..=1.).contains(&v), "standing weather range");
+        }
+        if let Some(cut) = input.cut {
+            ensure!(
+                cut.iter().all(|v| v.is_finite()) && cut[3] > 0.,
+                "standing actual cut"
+            );
+        }
+        let dx = input.camera.target[0] - input.camera.eye[0];
+        let dz = input.camera.target[2] - input.camera.eye[2];
+        let dy = input.camera.target[1] - input.camera.eye[1];
+        let len = (dx * dx + dy * dy + dz * dz).sqrt();
+        ensure!(len > 0., "standing actual camera direction");
+        let direction = [dx / len, dy / len, dz / len];
+        let horizontal = (dx * dx + dz * dz).sqrt();
+        let active = input.directional && direction[1].abs() < 0.42 && horizontal > 0.;
+        let half = (input.camera.fov.to_radians() * 0.5)
+            .tan()
+            .mul_add(f64::from(input.aspect), 0.)
+            .atan()
+            + 0.23;
+        let half = half.min(std::f64::consts::FRAC_PI_2);
+        let moved = (input.camera.eye[0] - self.last_eye[0]).powi(2)
+            + (input.camera.eye[2] - self.last_eye[2]).powi(2)
+            >= 36.;
+        let aimed = direction
+            .iter()
+            .zip(self.last_direction)
+            .map(|(a, b)| a * b)
+            .sum::<f64>()
+            <= 0.986;
+        let mut changed = moved
+            || aimed
+            || input.detail != self.last_detail
+            || (half - self.last_half).abs() >= 0.025
+            || active != self.last_active;
+        let mut count = 0;
+        let mut map: Option<std::sync::Weak<sop_world::MapIndex>> = None;
+        let mut failure = None;
+        for t in &mut self.tiles {
+            t.seen = false;
+        }
+        visit(&mut |world| {
+            if failure.is_some() {
+                return;
+            }
+            let brand = Arc::downgrade(&world.index);
+            if let Some(current) = &map {
+                if !std::sync::Weak::ptr_eq(current, &brand) {
+                    failure = Some(anyhow::anyhow!("standing mixed map owners"));
+                    return;
+                }
+            } else {
+                map = Some(brand);
+            }
+            let Some(data) = &world.standing else {
+                return;
+            };
+            count += 1;
+            let weak = Arc::downgrade(world);
+            let pos = match self
+                .tiles
+                .iter()
+                .position(|t| Weak::ptr_eq(&t.world, &weak))
+            {
+                Some(i) => i,
+                None => {
+                    if self.tiles.len() >= MAX_TILES {
+                        failure = Some(anyhow::anyhow!("standing tile capacity"));
+                        return;
+                    }
+                    let mut mask = Vec::new();
+                    if let Err(e) = mask.try_reserve_exact(data.instances.count()) {
+                        failure = Some(e.into());
+                        return;
+                    }
+                    mask.resize(data.instances.count(), 0);
+                    self.tiles.push(Tile {
+                        world: weak,
+                        mask,
+                        seen: false,
+                    });
+                    changed = true;
+                    self.tiles.len() - 1
+                }
+            };
+            let tile = &mut self.tiles[pos];
+            tile.seen = true;
+            if changed {
+                for (i, m) in data.instances.matrices.iter().enumerate() {
+                    let x = f64::from(m[12]) - input.camera.eye[0];
+                    let z = f64::from(m[14]) - input.camera.eye[2];
+                    let radius = f64::from(
+                        (m[0] * m[0] + m[2] * m[2])
+                            .max(m[8] * m[8] + m[10] * m[10])
+                            .sqrt(),
+                    );
+                    let d2 = x * x + z * z;
+                    let keep = if tile.mask[i] > 0 { 6. } else { 0. };
+                    let limit = 150. + radius + keep;
+                    let forward = if horizontal > 0. {
+                        (x * dx + z * dz) / horizontal
+                    } else {
+                        0.
+                    };
+                    let side = if horizontal > 0. {
+                        (x * dz - z * dx).abs() / horizontal
+                    } else {
+                        0.
+                    };
+                    let detailed = !active
+                        || d2 <= (58. + radius).powi(2)
+                        || (forward > -(22. + radius + keep)
+                            && side <= forward.max(0.) * half.tan() + 22. + radius + keep);
+                    tile.mask[i] = u8::from(input.detail && d2 <= limit * limit && detailed);
+                }
+            }
+        });
+        if let Some(e) = failure {
+            self.status = Status::default();
+            return Err(e);
+        }
+        if self.tiles.iter().any(|t| !t.seen) {
+            changed = true;
+            self.tiles.retain(|t| t.seen);
+        }
+        let wind = [1.5 + 5. * input.storm, 0.6 + 2. * input.storm];
+        let blow = (wind[0] * wind[0] + wind[1] * wind[1]).sqrt();
+        self.uniform = [
+            input.season[0],
+            input.season[1],
+            input.season[2],
+            input.season[3],
+            input.bare,
+            input.wet,
+            input.snow,
+            f32::from(input.detail),
+            input.time,
+            0.3 + 0.7 * input.storm,
+            wind[0] / blow,
+            wind[1] / blow,
+            0.,
+            0.,
+            0.,
+            0.,
+        ];
+        if let Some(cut) = input.cut {
+            self.uniform[12..].copy_from_slice(&cut);
+        }
+        if !changed {
+            self.status.upload_bytes = 64;
+            return Ok(false);
+        }
+        self.packed.clear();
+        let mut status = Status {
+            detail: input.detail,
+            tiles: count,
+            rebuilds: self
+                .status
+                .rebuilds
+                .checked_add(1)
+                .context("standing rebuild counter")?,
+            ..Default::default()
+        };
+        visit(&mut |world| {
+            if let Some(s) = &world.standing {
+                status.trees += s.instances.count();
+                status.kinds[0] += s.stats.broadleaf;
+                status.kinds[1] += s.stats.big;
+                status.kinds[2] += s.stats.shrubs;
+                status.kinds[3] += s.stats.conifers;
+            } else {
+                status.unavailable += 1;
+            }
+        });
+        for part in 0..10 {
+            let start = self.packed.len();
+            visit(&mut |world| {
+                if failure.is_some() {
+                    return;
+                }
+                let Some(data) = &world.standing else {
+                    return;
+                };
+                let weak = Arc::downgrade(world);
+                let tile = self
+                    .tiles
+                    .iter()
+                    .find(|t| Weak::ptr_eq(&t.world, &weak))
+                    .unwrap();
+                let s = &data.instances;
+                let broad = s.count() - s.big - s.shrubs - s.conifers;
+                for (i, m) in s.matrices.iter().enumerate() {
+                    let group = if i < broad {
+                        0
+                    } else if i < broad + s.big {
+                        1
+                    } else if i < s.count() - s.conifers {
+                        2
+                    } else {
+                        3
+                    };
+                    let near = input.detail && tile.mask[i] > 0;
+                    let selected = match part {
+                        0 | 1 => group == part && !near,
+                        2 => group == 2 && !input.detail,
+                        3 => group == 3,
+                        4 | 5 => group == part - 4 && near,
+                        6 | 7 => group == part - 6 && !input.detail,
+                        8 => group == 2,
+                        9 => group == 3,
+                        _ => false,
+                    };
+                    if !selected {
+                        continue;
+                    }
+                    if self.packed.len() >= MAX_PACKED {
+                        failure = Some(anyhow::anyhow!(
+                            "standing complete visible instance capacity"
+                        ));
+                        return;
+                    }
+                    self.packed.push(Packed {
+                        matrix: *m,
+                        color_year: [
+                            s.colours[i][0],
+                            s.colours[i][1],
+                            s.colours[i][2],
+                            s.yearly[i],
+                        ],
+                        outline: [
+                            s.outlines[i][..4].try_into().unwrap(),
+                            s.outlines[i][4..].try_into().unwrap(),
+                        ],
+                        kind: [part as u32, 0, 0, 0],
+                    });
+                    if part < 4 {
+                        status.far += 1;
+                    } else {
+                        status.near += 1;
+                    }
+                }
+            });
+            self.ranges[part] = start as u32..self.packed.len() as u32;
+            status.parts[part] = self.packed.len() - start;
+        }
+        if let Some(e) = failure {
+            self.status = Status::default();
+            return Err(e);
+        }
+        status.packed = self.packed.len();
+        status.upload_bytes = 64 + self.packed.len() * size_of::<Packed>();
+        self.status = status;
+        self.last_eye = input.camera.eye;
+        self.last_direction = direction;
+        self.last_detail = input.detail;
+        self.last_half = half;
+        self.last_active = active;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::{AssetSource, MapIndex, streaming::TileId, tile_job::TileBytes};
+    struct Files(std::path::PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+        async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+            match std::fs::read(self.0.join(p)) {
+                Ok(v) => Ok(Some(v)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
+    }
+    fn ready<F: std::future::Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        {
+            std::task::Poll::Ready(v) => v,
+            _ => panic!("local file unexpectedly pending"),
+        }
+    }
+    #[test]
+    fn actual_standing_lod_reuse_and_weak_retirement() -> Result<()> {
+        let files = Files(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../public/data/ujezd_now"),
+        );
+        let index = Arc::new(MapIndex::decode(&std::fs::read(
+            files.0.join("index.json"),
+        )?)?);
+        let bytes = ready(TileBytes::fetch(&files, &index, TileId(2, 1)))?
+            .with_standing_request(sop_world::standing_trees::Request::Requested);
+        let p = bytes.build_with_sources_and_coverage_and_bins_and_physics(
+            index,
+            None,
+            &[],
+            None,
+            false,
+            || false,
+        )?;
+        let world = p.world.clone();
+        drop(p);
+        let weak = Arc::downgrade(&world);
+        let owners = Arc::strong_count(&world);
+        let h = world.ground(2.7, -184.);
+        let mut input = Input {
+            camera: sop_core::Camera {
+                eye: [2.7, h + 1.75, 184.],
+                target: [2.7, h + 1.75, 174.],
+                up: [0., 1., 0.],
+                fov: 55.,
+                near: 0.1,
+            },
+            aspect: 1.5,
+            detail: true,
+            directional: true,
+            season: [0., 0., 0., 0.],
+            bare: 0.,
+            wet: 0.,
+            snow: 0.,
+            storm: 0.,
+            time: 0.,
+            cut: None,
+        };
+        let mut frame = Frame::new()?;
+        assert!(frame.prepare(input, &mut |v| v(&world))?);
+        assert_eq!(frame.status.trees, 168);
+        assert!(frame.status.near > 0);
+        let rebuilds = frame.status.rebuilds;
+        assert!(!frame.prepare(input, &mut |v| v(&world))?);
+        assert_eq!(frame.status.rebuilds, rebuilds);
+        assert_eq!(frame.status.upload_bytes, 64);
+        assert_eq!(
+            Arc::strong_count(&world),
+            owners,
+            "selection is not a World pin"
+        );
+        input.detail = false;
+        input.directional = false;
+        assert!(frame.prepare(input, &mut |v| v(&world))?);
+        assert!(
+            frame.status.parts[0] > 0
+                && frame.status.parts[1] > 0
+                && frame.status.parts[6] > 0
+                && frame.status.parts[7] > 0
+        );
+        drop(world);
+        assert!(weak.upgrade().is_none());
+        assert!(frame.prepare(input, &mut |_| {})?);
+        assert_eq!(frame.status.packed, 0);
+        assert!(frame.tiles.is_empty());
+        Ok(())
+    }
+}

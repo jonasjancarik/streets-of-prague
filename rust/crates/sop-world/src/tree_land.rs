@@ -176,6 +176,11 @@ fn poly_bytes(polys: &Vec<canvas_lines::Polygon>) -> usize {
 /// Fresh transactional outputs. No polygon, wall, young cell or AA red label is
 /// dropped/thresholded to meet a cap. Source OPEN=2 covers the whole Canvas.
 pub fn prepare(input: &Input) -> Result<Prepared> {
+    prepare_limited(input, MAX_BYTES, MAX_WORK)
+}
+/// Same source paint recipe within the caller's actual admitted worker envelope.
+pub fn prepare_limited(input: &Input, max_bytes:usize, max_work:u64) -> Result<Prepared> {
+    ensure!(max_bytes<=MAX_BYTES && max_work<=MAX_WORK, "tree land caller limit");
     let geo = Geo {
         size: input.size,
         origin: input.origin,
@@ -213,8 +218,8 @@ pub fn prepare(input: &Input) -> Result<Prepared> {
     }
     // Bound allocation before copying; actual capacities are charged below too.
     ensure!(
-        count.work <= MAX_WORK
-            && count.points * 32 + count.rings * 96 + count.polygons * 48 < MAX_BYTES,
+        count.work <= max_work
+            && count.points * 32 + count.rings * 96 + count.polygons * 48 < max_bytes,
         "tree land staging budget"
     );
     let background = vec![vec![vec![
@@ -281,7 +286,7 @@ pub fn prepare(input: &Input) -> Result<Prepared> {
         scratch_bytes: MAX_BYTES
             .checked_sub(staging)
             .ok_or_else(|| anyhow::anyhow!("tree land scratch budget"))?,
-        work: MAX_WORK - count.work,
+        work: max_work - count.work,
         ..Limits::default()
     };
     let land = canvas_lines::render_opaque(width, height, &draws, limits)?;
@@ -298,7 +303,7 @@ pub fn prepare(input: &Input) -> Result<Prepared> {
         limits.scratch_bytes = MAX_BYTES
             .checked_sub(poly_bytes(&p) + land.red.capacity() + size_of::<Prepared>())
             .ok_or_else(|| anyhow::anyhow!("tree young scratch budget"))?;
-        limits.work = MAX_WORK - work;
+        limits.work = max_work - work;
         let image = canvas_lines::render_opaque(
             width,
             height,
@@ -320,7 +325,7 @@ pub fn prepare(input: &Input) -> Result<Prepared> {
         work,
     };
     ensure!(
-        prepared.retained_bytes() <= MAX_BYTES,
+        prepared.retained_bytes() <= max_bytes,
         "tree land retained budget"
     );
     Ok(prepared)

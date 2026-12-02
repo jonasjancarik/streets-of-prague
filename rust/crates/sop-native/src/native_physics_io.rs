@@ -16,19 +16,21 @@ pub async fn load_seed(
     at: [f64; 2],
     facades: Option<&crate::assets::Assets>,
     requested: bool,
+    standing:sop_world::standing_trees::Request,
 ) -> Result<(sop_app::mvp::Mvp, PreparedTile)> {
     if requested {
-        sop_app::mvp::load_streamed_with_facades_and_bins_and_physics(
+        sop_app::mvp::load_streamed_with_facades_bins_physics_and_standing(
             &Capped(data),
             assets,
             at,
             facades,
             true,
             true,
+            standing,
         )
         .await
     } else {
-        sop_app::mvp::load_streamed_with_facades_and_bins(data, assets, at, facades, true).await
+        sop_app::mvp::load_streamed_with_facades_bins_physics_and_standing(data, assets, at, facades, true,false,standing).await
     }
 }
 impl AssetSource for Capped<'_> {

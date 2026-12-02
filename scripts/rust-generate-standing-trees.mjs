@@ -1,0 +1,21 @@
+// Canonical Source constructors, CPU only. No browser, renderer, game or fetch.
+import assert from'node:assert/strict';
+import{readFileSync,writeFileSync,existsSync}from'node:fs';
+import{resolve}from'node:path';
+import{createHash}from'node:crypto';
+import{gzipSync}from'node:zlib';
+import ts from'typescript';
+import*as THREE from'three';
+const root=resolve(import.meta.dirname,'..'),hash=b=>createHash('sha256').update(b).digest('hex'),sources={};
+function selected(path,functions,variables=[]){const text=readFileSync(resolve(root,path),'utf8').replaceAll('\r\n','\n');sources[path]=hash(text);const a=ts.createSourceFile(path,text,ts.ScriptTarget.Latest,true);return a.statements.filter(n=>ts.isFunctionDeclaration(n)&&functions.includes(n.name?.text)||ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>variables.includes(d.name.getText(a)))).map(n=>n.getText(a)).join('\n').replaceAll('export ','');}
+const rng=selected('src/map/geo.ts',['rng']);
+const crown=selected('src/map/vegetation.ts',['crownShape','crownBuffers','pineGeometry'],['CROWN_TIERS','SHRUB_TIERS','BIG_TIERS','crownGeometry','bigCrownGeometry','shrubGeometry','CORE','BARK','FOOT','LITTER','STEM','CROWN_BASE']);
+const street=selected('src/map/streetTree.ts',['streetTreeGeometry','canopyGeometry','coniferGeometry'],['CROWN_FOOT','TREE_FROM','CANOPY','BOUGH']);
+export function generate(){assert.equal(THREE.REVISION,'187');const code=ts.transpileModule(rng+'\n'+crown+'\n'+street,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ const make=new Function('THREE',code+';return [crownGeometry(),bigCrownGeometry(),shrubGeometry(),pineGeometry(),streetTreeGeometry(5,9,3,1),streetTreeGeometry(9,13,3,1),canopyGeometry(21,[1,6,11,15]),canopyGeometry(23,[2,8,14,20,24]),canopyGeometry(27,[2,6,11],[15,18,18,18,15]),coniferGeometry(31)];');
+ const shapes=make(THREE),parts=[],vb=[],ib=[];let vertices=0,indices=0;
+ const attrs=[['position',3],['normal',3],['color',3],['tuft',3],['across',3],['along',3],['uv',2],['part',4],['branchAnchor',3]];
+ for(const [kind,g]of shapes.entries()){const n=g.getAttribute('position').count;assert(n<=32768&&g.index);const v=Buffer.alloc(n*108),index=Buffer.alloc(g.index.count*4);for(let i=0;i<n;i++){let off=i*108;for(const [name,size]of attrs){const a=g.getAttribute(name);if(a)assert.equal(a.count,n);for(let k=0;k<size;k++){let value=a?a[['getX','getY','getZ','getW'][k]](i):name==='color'?1:0;assert(Number.isFinite(value));v.writeFloatLE(value,off);off+=4;}}}for(let i=0;i<g.index.count;i++){const value=g.index.getX(i);assert(value<n);index.writeUInt32LE(vertices+value,i*4);}const draw=Math.min(g.drawRange.count,g.index.count);g.computeBoundingBox();parts.push({kind,first:indices,count:draw,vertices:n,simple:g.userData.simpleShadowRange?[indices+g.userData.simpleShadowRange.start,g.userData.simpleShadowRange.count]:null,bounds:[g.boundingBox.min.toArray(),g.boundingBox.max.toArray()]});vb.push(v);ib.push(index);vertices+=n;indices+=g.index.count;g.dispose();}
+ const metadata={format:'SourceStandingTrees1',three:THREE.REVISION,sources,generator_sha256:hash(readFileSync(new URL(import.meta.url),'utf8').replaceAll('\r\n','\n')),parts,vertex_stride:108,vertices,indices,scope:'Unmodified Source tree constructors; no placement, phase, height or renderer'};
+ const json=Buffer.from(JSON.stringify(metadata)),payload=Buffer.concat([...vb,...ib]),head=Buffer.alloc(64);head.write('SOPTREE1');head.writeUInt32LE(1,8);head.writeUInt32LE(json.length,12);head.writeUInt32LE(vertices,16);head.writeUInt32LE(indices,20);createHash('sha256').update(json).update(payload).digest().copy(head,32);const raw=Buffer.concat([head,json,payload]);assert(raw.length<=8*1024*1024);return{raw,metadata};}
+if(process.argv[2]==='--out'){assert.equal(process.argv.length,4);const out=resolve(process.argv[3]);assert(!existsSync(out),'refuse existing bank');const {raw,metadata}=generate(),encoded=gzipSync(raw,{level:9,mtime:0});writeFileSync(out,encoded,{flag:'wx'});const descriptor={...metadata,raw_bytes:raw.length,raw_sha256:hash(raw),encoded_bytes:encoded.length,encoded_sha256:hash(encoded)};writeFileSync(out.replace(/\.bin\.gz$/,'.json'),JSON.stringify(descriptor,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify(descriptor));}

@@ -63,8 +63,10 @@ fn actual_authentic_cache_has_bounded_sequenced_capture_and_same_support() {
         )
         .unwrap(),
     );
+    let standing=if std::env::var_os("SOP_STANDING_TREES").is_some(){crate::standing_trees::Request::Requested}else{crate::standing_trees::Request::Unrequested};
     let baseline = ready(TileBytes::fetch(&data, &index, id))
         .unwrap()
+        .with_standing_request(standing)
         .build_r1(
             index.clone(),
             Some(sources.clone()),
@@ -72,7 +74,7 @@ fn actual_authentic_cache_has_bounded_sequenced_capture_and_same_support() {
             || false,
         )
         .unwrap();
-    let mut input = ready(TileBytes::fetch(&data, &index, id)).unwrap();
+    let mut input = ready(TileBytes::fetch(&data, &index, id)).unwrap().with_standing_request(standing);
     ready(input.fetch_facades(&cache, &data));
     let encoded = input.facade_staging_bytes;
     let tile = TileMetadata::decode(&input.metadata, &index, id.0, id.1).unwrap();

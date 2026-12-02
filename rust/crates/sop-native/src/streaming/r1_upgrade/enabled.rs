@@ -139,9 +139,12 @@ impl Work {
                 self.key.index.as_ptr() == Arc::as_ptr(&index),
                 "R1 upgrade map owner changed"
             );
-            let tile = bytes.build_r1(index, sources, catalogue, || {
+            let (standing,standing_admitted)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some())};
+            let tile = bytes.with_standing_request(standing).build_r1(index, sources, catalogue, || {
                 self.cancel.load(Ordering::Acquire)
             })?;
+            ensure!(tile.world.standing_request==standing,"R1 standing request lost");
+            ensure!(!standing_admitted||tile.world.standing.is_some(),"R1 standing candidate refused; retaining old family");
             ensure!(
                 tile.source_digest == self.key.digest,
                 "R1 upgrade actual source inputs changed"

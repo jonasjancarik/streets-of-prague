@@ -1705,6 +1705,7 @@ impl Renderer {
                 signs.draw(&mut pass, &mut stats, true, true);
             }
             stats.actors_encode_ms = elapsed(actor_start);
+            if let Some(trees)=&self.standing_trees{trees.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             let foot_shade_start = self.profiling.then(Instant::now);
             if self.world_view.0 && !self.world_view.1
                 && let Some((kit, stone, windows)) = foot_shade

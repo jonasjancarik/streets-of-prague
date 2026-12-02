@@ -28,3 +28,5 @@ rust/third_party/symphonia/** -text
 rust/third_party/symphonia/*.json text eol=lf
 rust/third_party/rstar/** -text
 rust/third_party/rstar/*.json text eol=lf
+# Canonical unmodified Source standing-tree constructor bank.
+rust/assets/standing-trees-v1.bin.gz binary

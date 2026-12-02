@@ -43,6 +43,7 @@ mod native_finish_main;
 mod native_asphalt_main;
 mod native_pavement_main;
 mod native_setts_main;
+mod native_standing_trees;
 mod native_foot_shade;
 mod native_foot_shade_main;
 mod native_paint_main;
@@ -388,6 +389,8 @@ struct Gpu {
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
+    standing_source:Option<Arc<sop_world::models::standing_trees::PreparedTrees>>,
+    standing_pixels:Option<Arc<sop_render::standing_trees::assets::Prepared>>,
     shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     near_traffic_error: Option<String>,
     masonry_error: Option<String>,
@@ -396,6 +399,7 @@ struct Gpu {
     asphalt_error:Option<String>,
     pavement_error:Option<String>,
     setts_error:Option<String>,
+    standing_error:Option<String>,
     foot_shade_error:Option<String>,
     paint_error: Option<String>,
     shop_signs_error: Option<String>,
@@ -637,8 +641,11 @@ struct App {
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
+    standing_source:Option<Arc<sop_world::models::standing_trees::PreparedTrees>>,
+    standing_pixels:Option<Arc<sop_render::standing_trees::assets::Prepared>>,
     shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     frames: u64,
+    standing_view_error:Option<String>,
     counter: Instant,
     counter_frames: u64,
     started: Option<Instant>,
@@ -2366,6 +2373,9 @@ impl App {
             self.physics.discard_wall_debt();
             return Ok(true); // Consume the ordinary paused command, not simulation debt.
         }
+        if let Some(error) = &self.standing_view_error {
+            anyhow::bail!("native standing tree view: {error}");
+        }
         if !self.begin_r1_fixed(dt)? {return Ok(false);}
         if let Some(error) = &self.cycle_error {
             anyhow::bail!("native cycle view: {error}");
@@ -3525,6 +3535,7 @@ impl App {
         let cached_asphalt=self.asphalt_source.clone();
         let cached_pavement=self.pavement_source.clone();
         let cached_setts=self.setts_source.clone();
+        let cached_standing=self.standing_source.clone();let cached_tree_pixels=self.standing_pixels.clone();
         let prepare_asphalt=self.options.stream&&source_atmosphere;
         let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
@@ -3647,6 +3658,7 @@ impl App {
                 let mut pavement_source=cached_pavement;
                 let mut setts_source=cached_setts;
                 let mut setts_error=None;
+                let mut standing_source=cached_standing;let mut standing_pixels=cached_tree_pixels;let standing_error=None;
                 let mut pavement_error=None;
                 let mut asphalt_error=None;
                 let mut masonry_error = None;
@@ -3798,6 +3810,7 @@ impl App {
                         if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,4).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,4).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,4).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
+                        if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,4).await.context("required standing tree picture bank")?;}
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
                         SourceProfile::BaseLightingNoPost
@@ -3971,6 +3984,7 @@ impl App {
                     pavement_source,
                     setts_source,
                     setts_error,
+                    standing_source,standing_pixels,standing_error,
                     pavement_error,
                     asphalt_error,
                     masonry_error,
@@ -4182,6 +4196,7 @@ impl App {
         self.update_bins()?;
         self.update_signal_heads()?;
         self.update_metro_markers()?;
+        self.update_standing_trees(None)?;
         let dimensions = self
             .gpu
             .as_ref()
@@ -4418,6 +4433,7 @@ impl App {
         record["asphalt_material"] = self.asphalt_status();
         record["pavement_material"] = self.pavement_status();
         record["paved_material"] = self.setts_status();
+        record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
         record["paint_material"] = self.paint_status();
         record["shop_sign_material"] = self.shop_signs_status();
@@ -5950,6 +5966,7 @@ impl App {
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
         }
+        self.standing_view_error=self.update_standing_trees(None).err().map(|e|format!("{e:#}"));
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         self.signal_head_view_error = self
             .update_signal_heads()
@@ -6202,6 +6219,7 @@ impl App {
             value["asphalt_material"] = self.asphalt_status();
             value["pavement_material"] = self.pavement_status();
             value["paved_material"] = self.setts_status();
+            value["standing_trees"]=self.standing_tree_status();
             value["foot_shade"] = self.foot_shade_status();
             value["paint_material"] = self.paint_status();
             value["shop_sign_material"] = self.shop_signs_status();
@@ -7316,6 +7334,8 @@ impl ApplicationHandler<Event> for App {
                 }
                 if self.pavement_source.is_none(){self.pavement_source=gpu.pavement_source.clone();}
                 if self.setts_source.is_none(){self.setts_source=gpu.setts_source.clone();}
+                if self.standing_source.is_none(){self.standing_source=gpu.standing_source.clone();}
+                if self.standing_pixels.is_none(){self.standing_pixels=gpu.standing_pixels.clone();}
                 if self.asphalt_source.is_none(){self.asphalt_source=gpu.asphalt_source.clone();}
                 if self.masonry_source.is_none() {
                     self.masonry_source = gpu.masonry_source.clone();
@@ -8245,6 +8265,7 @@ fn main() -> Result<()> {
         });
     }
     let resume_input = options.resume.clone().zip(options.save_dir.clone());
+    let standing_request=if streamed&&options.source_atmosphere{sop_world::standing_trees::Request::Requested}else{sop_world::standing_trees::Request::Unrequested};
     let start = startup_position(&options.at, None).unwrap_or([2.7, -184.]);
     runtime.spawn(async move {
         let result: Result<Event> = async {
@@ -8273,6 +8294,7 @@ fn main() -> Result<()> {
                         start,
                         facade_cache.as_ref(),
                         capture_physics,
+                        standing_request,
                     )
                     .await?;
                     (mvp, Some(Box::new(seed)))
@@ -8597,6 +8619,7 @@ fn main() -> Result<()> {
         asphalt_source:None,
         pavement_source:None,
         setts_source:None,
+        standing_source:None,standing_pixels:None,standing_view_error:None,
         shop_signs_source: None,
         frames: 0,
         counter: Instant::now(),

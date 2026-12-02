@@ -1,0 +1,144 @@
+//! Immutable canonical Source constructors. No placements or GPU state.
+use anyhow::{Result, ensure};
+use serde::Deserialize;
+use std::{io::Read, mem::size_of, sync::Arc};
+const ENCODED: &[u8] = include_bytes!("../../../../assets/standing-trees-v1.bin.gz");
+pub const RAW_BYTES: usize = 702270;
+const HASH: &str = "88a2bd2d46a0ba0c2d6512f34a8a64f4d072cc8405e1cddfea12ddf394384348";
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub color: [f32; 3],
+    pub tuft: [f32; 3],
+    pub across: [f32; 3],
+    pub along: [f32; 3],
+    pub uv: [f32; 2],
+    pub part: [f32; 4],
+    pub anchor: [f32; 3],
+}
+const _: () = assert!(size_of::<Vertex>() == 108);
+#[derive(Clone, Copy, Deserialize)]
+pub struct Part {
+    pub kind: usize,
+    pub first: u32,
+    pub count: u32,
+    pub vertices: usize,
+    pub simple: Option<[u32; 2]>,
+    pub bounds: [[f32; 3]; 2],
+}
+#[derive(Deserialize)]
+struct Metadata {
+    format: String,
+    three: String,
+    vertex_stride: usize,
+    vertices: usize,
+    indices: usize,
+    parts: Vec<Part>,
+}
+pub struct PreparedTrees {
+    identity: super::ModelIdentity,
+    vertices: Vec<Vertex>,
+    indices: Vec<u32>,
+    parts: [Part; 10],
+}
+impl PreparedTrees {
+    pub fn prepare() -> Result<Self> {
+        let mut raw = Vec::new();
+        raw.try_reserve_exact(RAW_BYTES + 1)?;
+        flate2::read::GzDecoder::new(ENCODED)
+            .take((RAW_BYTES + 1) as u64)
+            .read_to_end(&mut raw)?;
+        ensure!(
+            raw.len() == RAW_BYTES
+                && crate::asset_hash::sha256(&raw)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+                    == HASH,
+            "standing Source geometry SHA/size"
+        );
+        ensure!(&raw[..8] == b"SOPTREE1", "standing cache format");
+        let n = |at| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
+        ensure!(
+            n(8) == 1 && n(12) <= 65536 && n(16) == 5869 && n(20) == 16464,
+            "standing cache counts"
+        );
+        let head = 64 + n(12);
+        let meta: Metadata = serde_json::from_slice(&raw[64..head])?;
+        ensure!(
+            meta.format == "SourceStandingTrees1"
+                && meta.three == "187"
+                && meta.vertex_stride == 108
+                && meta.vertices == n(16)
+                && meta.indices == n(20)
+                && meta.parts.len() == 10,
+            "standing descriptor"
+        );
+        ensure!(
+            head + meta.vertices * 108 + meta.indices * 4 == raw.len(),
+            "standing complete payload"
+        );
+        let mut vertices = Vec::new();
+        vertices.try_reserve_exact(meta.vertices)?;
+        for b in raw[head..head + meta.vertices * 108].as_chunks::<108>().0 {
+            let v = bytemuck::pod_read_unaligned::<Vertex>(b);
+            ensure!(
+                bytemuck::cast_slice::<Vertex, f32>(std::slice::from_ref(&v))
+                    .iter()
+                    .all(|v| v.is_finite()),
+                "standing finite vertex"
+            );
+            vertices.push(v);
+        }
+        let mut indices = Vec::new();
+        indices.try_reserve_exact(meta.indices)?;
+        for b in raw[head + meta.vertices * 108..].as_chunks::<4>().0 {
+            let i = u32::from_le_bytes(*b);
+            ensure!((i as usize) < vertices.len(), "standing index range");
+            indices.push(i);
+        }
+        for (i, p) in meta.parts.iter().enumerate() {
+            ensure!(
+                p.simple
+                    .is_none_or(|r| r[0] as usize + r[1] as usize <= indices.len() && r[1] % 3 == 0)
+                    && p.kind == i
+                    && p.first as usize + p.count as usize <= indices.len()
+                    && p.count % 3 == 0
+                    && p.bounds.iter().flatten().all(|v| v.is_finite()),
+                "standing source part range"
+            );
+        }
+        Ok(Self {
+            identity: super::ModelIdentity(Arc::new(())),
+            vertices,
+            indices,
+            parts: meta
+                .parts
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("standing parts"))?,
+        })
+    }
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.vertices
+    }
+    pub fn indices(&self) -> &[u32] {
+        &self.indices
+    }
+    pub fn parts(&self) -> &[Part; 10] {
+        &self.parts
+    }
+    pub fn identity(&self) -> super::ModelIdentity {
+        self.identity.clone()
+    }
+    pub fn owns(&self, id: &super::ModelIdentity) -> bool {
+        self.identity.same_asset(id)
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.vertices.capacity() * 108
+            + self.indices.capacity() * 4
+            + 2 * size_of::<usize>()
+    }
+}

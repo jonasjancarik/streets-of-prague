@@ -1,0 +1,41 @@
+diff --git a/rust/crates/sop-native/src/native_standing_trees.rs b/rust/crates/sop-native/src/native_standing_trees.rs
+index daf0d8f3..41673313 100644
+--- a/rust/crates/sop-native/src/native_standing_trees.rs
++++ b/rust/crates/sop-native/src/native_standing_trees.rs
+@@ -33,6 +33,14 @@ pub async fn prepare(
+         .await
+ }
+ impl App {
++    pub(super) fn standing_tree_cut(&self) -> anyhow::Result<Option<[f32; 4]>> {
++        Ok(self.metro_trip.frame()?.map(|f| [
++            f.picture.x as f32,
++            (f.ground - sop_core::metro_trip::DEPTH) as f32,
++            -f.picture.y as f32,
++            sop_core::metro_trip::HOLE as f32,
++        ]))
++    }
+     /// Cut must be the same actual Source DIG receipt used by an installed Metro
+     /// ride. None certifies no active ride on the marker-only base integration.
+     pub(super) fn update_standing_trees(&mut self, cut: Option<[f32; 4]>) -> Result<()> {
+diff --git a/rust/crates/sop-native/src/main.rs b/rust/crates/sop-native/src/main.rs
+index 7b4973b5..4abc3b73 100644
+--- a/rust/crates/sop-native/src/main.rs
++++ b/rust/crates/sop-native/src/main.rs
+@@ -4166,7 +4166,7 @@ impl App {
+         self.update_bins()?;
+         self.update_signal_heads()?;
+         self.update_metro_markers()?;
+-        self.update_standing_trees(None)?;
++        self.update_standing_trees(self.standing_tree_cut()?)?;
+         let dimensions = self
+             .gpu
+             .as_ref()
+@@ -5910,7 +5910,7 @@ impl App {
+         if let Err(error) = self.refresh_cycle_view(camera_dt) {
+             self.cycle_error = Some(format!("{error:#}"));
+         }
+-        self.standing_view_error=self.update_standing_trees(None).err().map(|e|format!("{e:#}"));
++        self.standing_view_error=self.update_standing_trees(self.standing_tree_cut()?).err().map(|e|format!("{e:#}"));
+         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
+         self.signal_head_view_error = self
+             .update_signal_heads()

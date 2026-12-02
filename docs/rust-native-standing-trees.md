@@ -1,0 +1,179 @@
+# Native standing trees
+
+This slice connects the existing Source land/placement kernels to immutable native
+Worlds, authentic standing geometry, retained view selection and a practical
+ordinary walking observer. It is not grass, hedges, falling trees, the complete
+Source collision registry, tree rigid bodies or complete shadow/mirror parity.
+
+## Data and preparation
+
+The actual decoded tile JSON supplies ordered roads, areas, mapped trees,
+explicit shrubs and optional canopy runs. Tile size/origin come from the already
+validated box. Source patches for paving/beds/pools are applied before land paint;
+nonempty family plots refuse the whole optional family because their patio
+producer is not installed. Source grounded-building/known IPR-solid outlines are
+used. External landmark-solid additions are not a claim of this NativeKnown
+world profile. Source local seed42 is reused, never gameplay RNG or per-frame
+placement. Mapped counts and resulting procedural instance counts are distinct.
+
+Preparation calls actual World terrain and every declared bridge's unmasked
+sampler, preserving Source minimum-positive-clearance rules. Missing/nonfinite
+terrain or declared bridge data refuses preparation. An evaluated nonfinite bridge
+sample outside its actual prepared deck mask is certified absent at that point;
+an inside-mask nonfinite sample still refuses. Only actual absence of a
+positive deck permits NoDeck. No flat ground or infinite-room guess is made.
+The existing land/instance fixtures remain the kernel evidence; no new numerical
+reference corpus is generated.
+
+Standing preparation is explicitly requested by the Native source-atmosphere
+profile. Default/off-profile builders remain unrequested and install neither
+pictures nor occupancy. The typed request is carried through streamed startup,
+neighbor jobs, restore/hospital reuse and sealed R1 replacement. R1 workers copy
+the actual old World request and refuse to replace an admitted standing family
+with a failed candidate. Requests are not readiness proofs.
+
+For the requested profile, the actual model/image/GPU bank is required before
+GPUReady/new-scene publication. Preparation errors propagate through the existing
+scene failure/hold path; they are not logged and then ignored while invisible
+trunks block play. GPU recreation retains game/World state and cannot publish a
+new blank tree bank. A runtime packet failure holds simulation before fixed-clock
+admission until an actual successful picture refresh; it cannot leave invisible
+blocking trunks while actors continue moving. The optional CPU data refusal
+publishes neither arrays nor occupancy.
+
+One cold phase runs after actual ground/IR/fine preparation and before World Arc
+publication. Its16MiB ceiling is additionally limited by the actual remaining
+384MiB worker allowance. Complete decoded Source ownership is conservatively
+reserved before parsing. It caps final instances at16,384, final owned tree data
+at2MiB, and total land/placement work at100M. Source image/placement failures are
+explicit whole-family errors, not a partially planted tile. Cancellation is
+checked around this finite cold phase; it is not claimed to preempt Canvas work.
+
+Actual requested-allocation probes:
+
+| Actual tile | Mapped trees | Final instances (ordinary / big / shrub / conifer) | Owned tree data | Requested preparation peak |
+| --- | ---: | --- | ---: | ---: |
+| Home2_1 | 72 | 168 (70 /14 /18 /66) | 23,200B | 757,901B |
+| Dense1_1 | 707 | 1,232 (670 /163 /372 /27) | 171,040B | 902,556B |
+| Bridge neighbor2_2 | 25 | 94 (68 /7 /12 /7) | 12,864B | 875,632B |
+
+These are CPU allocation requests, not process RSS or performance measurements.
+Final World heap accounting charges actual instance/index capacities; inline
+headers are charged once with World. Existing96MiB packet and768MiB cache limits
+are unchanged. World owns prepared arrays and occupancy without a back-reference;
+there is no World/Prepared cycle. Replacement uses genuine World/MapIndex owners.
+
+## NativeKnown static occupancy
+
+The separate immutable sparse index is derived only from admitted Float32 tree
+matrices and genuine tile Geo. It uses Source stampTrunks' radius
+`0.35 + 0.06 * hypot(matrix column0)` and the actual two-cells-per-metre disk
+enumeration. Sorted unique cells provide allocation-free queries. Work is capped
+at2M candidate visits and262,144 temporary cell entries. No empty base raster,
+loose/furniture owners or unique Source Trunk identities are fabricated.
+
+Index and visual arrays publish together. Existing native blocking/base queries
+union the index at supported ground level0; underground, bridge and rooftop
+cell queries retain their existing policy and do not inherit ground trunks.
+Height/support geometry and sealed physical IR are unchanged. Static occupancy
+uses the existing movement consumers; it is not a new solver. Snapping, flattening,
+tree falling, TreeEscape exemptions and Rapier trunk colliders remain open.
+
+## Authentic geometry, materials and lifetimes
+
+`rust-generate-standing-trees.mjs` executes the unmodified Source crownShape,
+pineGeometry, streetTreeGeometry, canopyGeometry and coniferGeometry constructors
+with the original seeds/arguments and Three187. It runs in Node without a browser,
+renderer, network or game. The ten shapes retain all original attributes and
+index order: four far groups, two street broadleaf shapes and four canopy/bough
+templates. Source geometry totals5,869 vertices /16,464 indices; the canonical
+embedded bank is702,270B raw /181,380B gzip. Its adjacent descriptor records exact
+normalized Source/generator hashes and bounds. The bounded decoder authenticates
+the complete raw bank and refuses inconsistent counts/ranges/nonfinite data.
+Existing game/Three notices apply; no new third-party code is downloaded.
+
+Original `street-trees.webp` (1536x512,370,190B) and `bark.webp` (512x512,113,642B)
+are authenticated before decode. Their Source sRGB interpretation, TextureLoader
+flipY, bark mirrored repeat, linear mip filtering and anisotropy4 are preserved.
+Unique RGBA pixels total4,194,304B; GPU mips5,592,404B. App caches the immutable
+models/pixels across GPU recreation. The normal runtime asset whitelist includes
+both images; no new flag is required and old frozen packages stay unchanged.
+
+The bounded bank reserves65,536 packed picture slots,128 World selection receipts
+and at most16MiB GPU storage including models/images/poses. It refuses whole
+visible packets on overflow. Selection receipts retain only WeakWorld identity;
+retired geometry is not pinned, and weak allocation/header/mask storage is
+reported. Mixed MapIndex owners are refused. No per-frame I/O, geometry rebuild,
+sort or instance allocation occurs on unchanged owners/view. Source6m reuse,
+150m range,6m hysteresis and directional-view thresholds govern repacking. Normal
+overhead restores actual far groups/canopy pictures; street detail uses actual
+render_detail, independently of Photo life-size scaling.
+
+Actual current season/weather supply BARE, colour, leaf/twig/needle selection,
+wet/snow and wind strength/direction. Sway uses the existing elapsed simulation
+clock, which holds while paused. The shader preserves original sampled bark and
+cards, crown outlines/height fitting, DoubleSide alpha-cut geometry, Source
+Lambert/fog and after-solid/before-contact-shade ordering. Native directional
+tree shadow casting, lamp lighting, crown-stencil car outlines and the full
+fine-leaf normal/shadow treatment remain explicit material limits. No pixel
+identity or full forest-render parity is claimed.
+
+The Root-union Metro hook must use the SAME actual `metro_trip.frame()?` receipt
+as the ride renderer. Pass DIG as `[picture.x, ground-DEPTH, -picture.y, HOLE]`;
+never infer it from View/actor height. The marker-only base has no active ride and
+passes None. The checked patch `scripts/patches/rust-standing-trees-metro.patch`
+applies the concrete integration below on the actual Metro branch.
+
+## Ordinary qualification and integration
+
+The returned Main patch includes cold preparation/cache retention, live/capture
+updates and `standing_trees` status/capture records with mapped/final counts,
+source digests, NativeKnown readiness, bounded nearest actual poses, resource
+bytes, render cohorts and explicit remaining gaps.
+
+On the current Metro integration, add this private helper to
+`native_standing_trees.rs` and replace BOTH `update_standing_trees(None)` call
+sites with `update_standing_trees(self.standing_tree_cut()?)`:
+
+```rust
+fn standing_tree_cut(&self) -> anyhow::Result<Option<[f32; 4]>> {
+    Ok(self.metro_trip.frame()?.map(|f| [
+        f.picture.x as f32,
+        (f.ground - sop_core::metro_trip::DEPTH) as f32,
+        -f.picture.y as f32,
+        sop_core::metro_trip::HOLE as f32,
+    ]))
+}
+```
+
+Root runs one ordinary route on a compatible frozen candidate:
+
+```powershell
+node scripts/rust-route-smoke.mjs --fast --fast-control-batch=6 --standing-trees-check --device-loss --seed-profile=<genuine-noon-profile> --facade-cache=<directed-cache> --binary=<candidate>
+```
+
+The observer uses real WalkingWay and ordinary controls from the default spawn
+to foot edge3735951446>13095006298>0 at(-5.890667,-148.140917), about38m north.
+It finds the actual prepared mapped tree at(-6.1,-143.6), then captures pedestrian
+Eye, TPV and normal100m overhead. It restores real position/heading before the
+established Physical drive/GPU/settings/save/fresh lifecycle. Actual support,
+no blocked/collision state, complete preparation and draw receipts remain gates.
+The captured cohort counts include GPU-clipped trees; they are not per-ID raster
+proof. Readability/realism requires Root image review. No lane game/GPU/audio/FPS
+run or new package qualification is claimed.
+
+Final requested-profile directed-fine R1 Home retains94,901,954B (24groups) and
+neighbor2_2 retains98,589,299B (43groups), within the existing100,663,296B limit.
+Their sealed IR remains3,827,920B and4,184,272B respectively; the full existing
+support/geometry comparison passes. Tree pictures
+are offered only for actual Coarse/Fine GPU page receipts, so a newly decoded
+World is not drawn above missing ground. Static Source-array counts stay distinct
+from submitted picture/draw cohorts.
+
+Focused offline validation passed: feature-enabled Native/Render/World all-target
+strict Clippy, canonical geometry/image/hash/Naga checks, actual Home/dense/bridge
+preparation plus off-profile/refusal/static-level checks, retained LOD/Weak owner
+lifecycle, both requested full-fine R1 packets, and shared App/Render Wasm.
+The ordinary observer source audit, Node syntax and affected packaging closure/
+tamper checks passed. These checks do not substitute for the pending actual
+TPV/Eye/overhead/GPU pictures or qualify performance.

@@ -43,6 +43,7 @@ pub struct Streaming {
     route_interest_error: Option<crate::native_route_interest::Error>,
     index: Arc<MapIndex>,
     source: Arc<TrackedAssets>,
+    standing_request:sop_world::standing_trees::Request,
     facades: Option<Arc<TrackedAssets>>,
     uploads: BTreeMap<Ticket, usize>,
     last_demand: Option<Instant>,
@@ -325,6 +326,7 @@ impl Streaming {
     pub fn new_with_physics(
         seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,
     )->Result<Self> {
+        let standing_request=seed.world.standing_request;
         let index = seed.world.index.clone();
         let sources = seed.source_context.clone();
         let bin_catalogue = seed.bin_catalogue().cloned();
@@ -366,6 +368,7 @@ impl Streaming {
         let mut wires = crate::native_stream_wires::State::new()?;
         wires.reconcile(&cache)?;
         Ok(Self {
+            standing_request,
             cache,
             coverage,
             navigation,
@@ -561,6 +564,7 @@ impl Streaming {
         });
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
+            let standing_request=self.standing_request;
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
             let map_scope=self.map_scope.clone();
@@ -571,6 +575,7 @@ impl Streaming {
             runtime.spawn(async move {
                 let result=async {
                     let mut bytes=if capture {TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
+                    bytes=bytes.with_standing_request(standing_request);
                     if let Some(cache)=facades {bytes.fetch_facades(&*cache,&*source).await;}
                     let trace=source.trace.clone();
                     let build_scope=map_scope.clone();
