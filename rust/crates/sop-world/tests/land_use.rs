@@ -1,0 +1,123 @@
+use anyhow::Result;
+use sop_world::{
+    AssetSource, MapIndex,
+    land_use::{self, Request},
+    streaming::TileId,
+    tile_job::TileBytes,
+};
+use std::{path::PathBuf, sync::Arc};
+struct Files(PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, p: &str) -> Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+fn ready<F: std::future::Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    match f
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    {
+        std::task::Poll::Ready(v) => v,
+        _ => panic!("fixture unexpectedly pending"),
+    }
+}
+#[test]
+#[ignore = "actual local Ujezd directed cache; explicit path"]
+fn actual_land_packets_and_refusal() -> Result<()> {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let cache = Files(
+        std::env::var_os("SOP_R1_FACADE_CACHE")
+            .expect("actual directed cache")
+            .into(),
+    );
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
+    let catalogue = Arc::new(sop_world::native_bins::Catalogue::decode(
+        index.clone(),
+        &ready(files.read("street-furniture.json"))?,
+        &ready(files.read("lamps.bin.gz"))?,
+    )?);
+    for tile in [TileId(2, 1), TileId(2, 2), TileId(1, 1)] {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, tile))?
+            .with_standing_request(sop_world::standing_trees::Request::Requested)
+            .with_land_use_request(Request::Requested);
+        let fine = tile != TileId(1, 1);
+        if fine {
+            ready(bytes.fetch_facades(&cache, &files));
+        }
+        let p = if fine {
+            bytes.build_r1(
+                index.clone(),
+                Some(sources.clone()),
+                Some(catalogue.clone()),
+                || false,
+            )?
+        } else {
+            bytes.build(index.clone())?
+        };
+        let bank = p
+            .land_use
+            .as_ref()
+            .map_err(|e| anyhow::anyhow!("tile{tile:?}: {e}"))?
+            .as_ref()
+            .expect("actual requested land bank");
+        assert!(std::sync::Weak::ptr_eq(
+            &bank.world,
+            &Arc::downgrade(&p.world)
+        ));
+        assert_eq!(bank.source_digest, p.source_digest);
+        assert_eq!(bank.tile, tile);
+        assert!(p.cpu_budget_bytes <= 96 * 1024 * 1024);
+        assert!(!bank.parts.is_empty());
+        assert!(bank.stats.work + bank.stats.prior_work <= 100_000_000);
+        assert!(bank.parts.iter().all(|c| {
+            c.vertices
+                .iter()
+                .all(|v| v.position.into_iter().chain([v.lay]).all(f32::is_finite))
+        }));
+        if !fine {
+            assert!(
+                bank.parts
+                    .iter()
+                    .any(|c| c.visibility != Default::default()),
+                "real dense bore flags retained"
+            );
+        }
+        println!(
+            "LAND actual tile={tile:?} fine={fine} packet={} bank={} gpu={} stats={:?}",
+            p.cpu_budget_bytes,
+            bank.heap_bytes(),
+            bank.gpu_bytes(),
+            bank.stats
+        );
+        let before = p.world.ground(2.7, -184.);
+        assert!(
+            land_use::prepare(
+                &p.world,
+                &p.chunks,
+                p.source_digest,
+                land_use::Budget {
+                    preparation_bytes: land_use::PREPARATION_BYTES,
+                    retained_bytes: 0,
+                    prior_work: 0
+                },
+                &|| false
+            )
+            .is_err()
+        );
+        assert_eq!(before.to_bits(), p.world.ground(2.7, -184.).to_bits());
+    }
+    let ordinary = ready(TileBytes::fetch(&files, &index, TileId(2, 1)))?.build(index)?;
+    assert_eq!(ordinary.world.land_use_request, Request::Unrequested);
+    assert!(ordinary.land_use.unwrap().is_none());
+    Ok(())
+}

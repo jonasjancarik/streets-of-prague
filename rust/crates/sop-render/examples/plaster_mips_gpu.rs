@@ -6,6 +6,7 @@ mod building_plaster_base;
 mod building_plaster_mips;
 #[path = "../src/canonical_hash.rs"]
 mod canonical_hash;
+#[allow(dead_code)] // example includes only the device-loss subset it exercises
 #[path = "../src/device_loss.rs"]
 mod device_loss;
 use anyhow::{Context, Result, ensure};

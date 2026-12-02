@@ -74,6 +74,7 @@ impl Ready {
     pub(crate) fn frame_buffer(&self) -> &wgpu::Buffer {
         &self.uniform
     }
+    pub(crate) fn scan_view(&self) -> wgpu::TextureView {self._textures[0].create_view(&Default::default())}
     pub(crate) fn grit_view(&self) -> wgpu::TextureView {
         self._textures[1].create_view(&Default::default())
     }

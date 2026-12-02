@@ -6,7 +6,7 @@ use std::sync::Arc;
 fn point(p: [f64; 2], h: f64) -> [f32; 3] {
     sop_core::render_position(p[0], p[1], h)
 }
-mod physics;
+pub(crate) mod physics;
 mod tunnels;
 pub mod paved;
 #[cfg(test)]
@@ -57,6 +57,7 @@ pub struct TileSurfaces {
 pub struct World {
     pub index: Arc<MapIndex>,
     pub standing_request:crate::standing_trees::Request,
+    pub land_use_request:crate::land_use::Request,
     pub standing:Option<crate::standing_trees::Prepared>,
     pub standing_error:Option<String>,
     pub tiles: Vec<Tile>,
@@ -347,7 +348,7 @@ impl World {
             step_triangles: 0,
             structure_triangles: 0,
             bounds,
-            standing_request:Default::default(),standing:None,standing_error:None,
+            standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),
             cells: vec![0; width * height],
             width,
             height,

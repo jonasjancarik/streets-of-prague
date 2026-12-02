@@ -7,6 +7,9 @@ pub(super) struct Page {
     pub chunks: Vec<GpuChunk>,
     pub stone: Vec<crate::native_stone::GpuStoneChunk>,
     pub ready: bool,
+    pub land:Vec<crate::land_use::GpuPart>,
+    pub land_expected:Option<usize>,
+    pub land_source:bool,
 }
 pub(super) struct GpuChunk {
     pub vertices: wgpu::Buffer,
@@ -15,6 +18,7 @@ pub(super) struct GpuChunk {
     pub double_sided: bool,
     pub visibility: sop_world::Visibility,
     pub material: sop_world::MaterialFamily,
+    pub role:sop_world::render_roles::Role,
     bounds: [[f32; 3]; 2],
 }
 impl GpuChunk {
@@ -38,6 +42,7 @@ impl Page {
             .map(|c| c.vertices.size() + c.indices.size())
             .sum::<u64>()
             + self.stone.iter().map(|c| c.bytes()).sum::<u64>()
+            + self.land.iter().map(crate::land_use::GpuPart::bytes).sum::<u64>()
     }
     fn commit(&mut self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
         self.check_commit(normal_chunks, stone_chunks)?;
@@ -45,6 +50,7 @@ impl Page {
         Ok(())
     }
     fn check_commit(&self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
+        anyhow::ensure!(self.land_expected.is_none_or(|n|self.land.len()==n),"incomplete Source land page");
         anyhow::ensure!(
             !self.ready && self.chunks.len() == normal_chunks && self.stone.len() == stone_chunks,
             "incomplete/already-committed normal+stone tile"
@@ -205,7 +211,7 @@ impl Renderer {
         self.poll_device_loss()?;
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
-            stone: Vec::new(),
+            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,
             ready: false,
         });
         page.chunks.push(GpuChunk {
@@ -215,7 +221,7 @@ impl Renderer {
             bounds: chunk.bounds,
             double_sided: chunk.double_sided,
             visibility: chunk.visibility,
-            material: chunk.material,
+            material: chunk.material,role:chunk.role,
         });
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
@@ -330,7 +336,7 @@ impl Renderer {
             .entry(ticket)
             .or_insert(Page {
                 chunks: Vec::new(),
-                stone: Vec::new(),
+                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,
                 ready: false,
             })
             .stone
@@ -353,7 +359,7 @@ impl Renderer {
         if normal_chunks == 0 && stone_chunks == 0 {
             self.pages.entry(ticket).or_insert(Page {
                 chunks: Vec::new(),
-                stone: Vec::new(),
+                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,
                 ready: false,
             });
         }
@@ -379,13 +385,17 @@ mod tests {
     fn missing_either_primary_stream_cannot_commit_page() {
         let mut p = Page {
             chunks: Vec::new(),
-            stone: Vec::new(),
+            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,
             ready: false,
         };
         assert!(p.commit(1, 0).is_err());
         assert!(!p.ready);
         assert!(p.commit(0, 1).is_err());
         assert!(!p.ready);
+        p.land_expected=Some(1);
+        assert!(p.commit(0,0).is_err());
+        assert!(!p.ready);
+        p.land_expected=Some(0);
         p.commit(0, 0).unwrap();
         assert!(p.ready);
         assert!(p.commit(0, 0).is_err());

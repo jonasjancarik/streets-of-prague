@@ -1,0 +1,569 @@
+//! Genuine ordered Source dry ground layers over the actual completed ground.
+//! Immutable render data only: support/collision/IR are never rewritten.
+use crate::{
+    Mesh, Vertex as GeneralVertex, bounded::World, chunks::Chunk, pavement_laying,
+    streaming::TileId,
+};
+use anyhow::{Context, Result, ensure};
+use std::{
+    collections::{BTreeMap, HashMap},
+    mem::size_of,
+};
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+    #[default]
+    Unrequested,
+    Requested,
+}
+#[derive(Clone, Copy)]
+pub struct Spec {
+    pub name: &'static str,
+    pub pattern: u32,
+    pub rgb: [u8; 3],
+    pub alpha: f32,
+    pub season: u32,
+}
+impl Spec {
+    pub fn colour(self) -> [f32; 3] {
+        self.rgb.map(crate::linear)
+    }
+    pub fn laid(self) -> bool {
+        matches!(self.pattern, 4 | 9)
+    }
+}
+macro_rules! spec {
+    ($n:literal,$p:literal,$c:expr,$s:literal) => {
+        Spec {
+            name: $n,
+            pattern: $p,
+            rgb: $c,
+            alpha: 1.,
+            season: $s,
+        }
+    };
+}
+pub const BASE: Spec = spec!("base", 1, [146, 144, 140], 0);
+// Exact ground.ts LAND_USE/DTM/COVER and authored layer order. Already-qualified
+// cover_asphalt/paved layers remain in their own genuine producers.
+pub const SPECS: &[Spec] = &[
+    spec!("field", 12, [185, 178, 122], 0),
+    spec!("yard", 9, [169, 166, 158], 0),
+    spec!("ballast", 11, [153, 148, 138], 0),
+    spec!("bare", 8, [187, 168, 136], 0),
+    spec!("dtm_yard", 9, [133, 131, 126], 0),
+    spec!("dtm_green", 14, [110, 138, 78], 1),
+    spec!("dtm_garden", 15, [108, 140, 76], 3),
+    spec!("dtm_wood", 6, [57, 74, 43], 0),
+    spec!("dtm_pitch", 7, [98, 138, 80], 4),
+    spec!("verge", 13, [110, 138, 78], 2),
+    spec!("cover_grass", 5, [132, 160, 90], 0),
+    spec!("cover_dirt", 8, [179, 157, 120], 0),
+    spec!("cover_gravel", 11, [163, 157, 146], 0),
+    spec!("cover_concrete", 9, [174, 170, 160], 0),
+    spec!("cover_paving", 4, [183, 176, 163], 0),
+    spec!("garden", 15, [108, 140, 76], 3),
+    spec!("lawn", 14, [108, 140, 76], 1),
+    spec!("park", 5, [110, 138, 78], 0),
+    spec!("meadow", 13, [110, 138, 78], 2),
+    spec!("ipr_lawn", 14, [110, 138, 78], 1),
+    spec!("ipr_grove", 14, [110, 138, 78], 1),
+    spec!("ipr_meadow", 13, [110, 138, 78], 2),
+    spec!("ipr_shrubs", 15, [93, 107, 60], 3),
+    spec!("ipr_bed", 25, [111, 91, 67], 0),
+    Spec {
+        name: "worn_edge",
+        pattern: 8,
+        rgb: [180, 159, 114],
+        alpha: 0.35,
+        season: 0,
+    },
+    Spec {
+        name: "worn",
+        pattern: 8,
+        rgb: [180, 159, 114],
+        alpha: 0.9,
+        season: 0,
+    },
+    spec!("orchard", 5, [122, 143, 80], 0),
+    spec!("wood", 6, [57, 74, 43], 0),
+    spec!("wood_clearing", 13, [110, 138, 78], 2),
+    spec!("pitch", 7, [98, 138, 80], 4),
+];
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub lay: f32,
+}
+const _: () = assert!(size_of::<Vertex>() == 16);
+pub struct Part {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    pub bounds: [[f32; 3]; 2],
+    pub visibility: crate::Visibility,
+    pub layer: u16,
+}
+impl Part {
+    pub fn gpu_bytes(&self) -> usize {
+        self.vertices.len() * 16 + self.indices.len() * 4
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.vertices.capacity() * 16 + self.indices.capacity() * 4
+    }
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Stats {
+    pub authored_polygons: usize,
+    pub triangles: usize,
+    pub parts: usize,
+    pub bytes: usize,
+    pub work: u64,
+    pub prior_work: u64,
+    pub laying_work: u64,
+    pub laying_peak: usize,
+    pub preparation_peak: usize,
+    pub preparation_limit: usize,
+}
+pub struct Prepared {
+    pub world: std::sync::Weak<World>,
+    pub tile: TileId,
+    pub source_digest: [u8; 32],
+    pub parts: Vec<Part>,
+    pub stats: Stats,
+}
+impl Prepared {
+    pub fn heap_bytes(&self) -> usize {
+        size_of::<World>()
+            + 2 * size_of::<usize>()
+            + self.parts.capacity() * size_of::<Part>()
+            + self.parts.iter().map(Part::retained_bytes).sum::<usize>()
+    }
+    pub fn gpu_bytes(&self) -> usize {
+        self.parts.iter().map(Part::gpu_bytes).sum()
+    }
+}
+#[derive(serde::Deserialize, Default)]
+struct Extra {
+    #[serde(default)]
+    plots: Option<Vec<serde::de::IgnoredAny>>,
+    #[serde(default)]
+    patches: Option<std::collections::BTreeMap<String, Option<Vec<serde::de::IgnoredAny>>>>,
+}
+pub fn validate_extra(raw: &[u8], budget: usize) -> Result<usize> {
+    let peak = raw
+        .len()
+        .checked_mul(12)
+        .and_then(|n| n.checked_add(64 * 1024))
+        .context("land extra ownership bound")?;
+    ensure!(peak <= budget, "land extra preparation budget");
+    ensure!(raw.len() <= 16 * 1024 * 1024, "land raw input cap");
+    let e: Extra = serde_json::from_slice(raw)?;
+    ensure!(
+        e.plots.as_ref().is_none_or(Vec::is_empty)
+            && e.patches
+                .as_ref()
+                .is_none_or(|p| p.values().all(|v| v.as_ref().is_none_or(Vec::is_empty))),
+        "land Source plot/patio/patch producer unavailable"
+    );
+    Ok(peak)
+}
+pub const PREPARATION_BYTES: usize = 32 * 1024 * 1024;
+const WORK: u64 = 100_000_000;
+const MAX_PARTS: usize = 2048;
+#[derive(Clone, Copy)]
+pub struct Budget {
+    pub preparation_bytes: usize,
+    pub retained_bytes: usize,
+    pub prior_work: u64,
+}
+struct Meter<'a> {
+    limit: usize,
+    retained: usize,
+    stats: Stats,
+    cancel: &'a dyn Fn() -> bool,
+}
+impl Meter<'_> {
+    fn phase(&mut self, n: usize) -> Result<()> {
+        ensure!(!(self.cancel)(), "land preparation cancelled");
+        self.stats.preparation_peak = self.stats.preparation_peak.max(n);
+        ensure!(n <= self.limit, "land preparation bytes");
+        Ok(())
+    }
+    fn work(&mut self, n: u64) -> Result<()> {
+        self.stats.work = self
+            .stats
+            .work
+            .checked_add(n)
+            .context("land work overflow")?;
+        ensure!(
+            self.stats.work + self.stats.prior_work <= WORK,
+            "land shared work limit"
+        );
+        Ok(())
+    }
+    fn left(&self) -> u64 {
+        WORK - self.stats.prior_work - self.stats.work
+    }
+}
+fn bounds(p: impl Iterator<Item = [f64; 2]>) -> [f64; 4] {
+    let mut b = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for q in p {
+        b = [
+            b[0].min(q[0]),
+            b[1].min(q[1]),
+            b[2].max(q[0]),
+            b[3].max(q[1]),
+        ];
+    }
+    b
+}
+fn mesh_bytes(m: &Mesh) -> usize {
+    pavement_laying::mesh_bytes(m)
+}
+fn append(out: &mut Mesh, t: [[f64; 3]; 3]) -> Result<()> {
+    ensure!(
+        out.vertices.len() + 3 <= 262144,
+        "land complete layer corners"
+    );
+    if out.vertices.capacity() < out.vertices.len() + 3 {
+        let n = (out.vertices.capacity().max(64) * 2).min(262144);
+        out.vertices.try_reserve_exact(n - out.vertices.len())?;
+    }
+    out.triangle(
+        t.map(|p| sop_core::render_position(p[0], p[1], p[2])),
+        [1.; 3],
+    );
+    for v in out.vertices.iter_mut().rev().take(3) {
+        v.normal = [0., 1., 0.];
+    }
+    Ok(())
+}
+// All changes are to unpublished owned output. Any error drops the whole family.
+pub fn prepare(
+    world: &std::sync::Arc<World>,
+    chunks: &[Chunk],
+    digest: [u8; 32],
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Prepared> {
+    ensure!(
+        world.tiles.len() == 1
+            && budget.preparation_bytes <= PREPARATION_BYTES
+            && budget.prior_work < WORK,
+        "land actual tile/budget"
+    );
+    let mut meter = Meter {
+        limit: budget.preparation_bytes,
+        retained: budget.retained_bytes,
+        stats: Stats {
+            prior_work: budget.prior_work,
+            preparation_limit: budget.preparation_bytes,
+            ..Default::default()
+        },
+        cancel,
+    };
+    let mut meshes = Vec::<Mesh>::new();
+    let mut policies = Vec::new();
+    let mut copies = 0;
+    let n = chunks
+        .iter()
+        .filter(|c| c.role == crate::render_roles::Role::GroundBase)
+        .count();
+    ensure!(n > 0 && n <= 256, "land actual ground cohort");
+    meshes.try_reserve_exact(n)?;
+    policies.try_reserve_exact(n)?;
+    for c in chunks
+        .iter()
+        .filter(|c| c.role == crate::render_roles::Role::GroundBase)
+    {
+        ensure!(
+            c.indices.len() / 3 <= crate::chunks::MAX_CHUNK_TRIANGLES,
+            "land ground chunk bound"
+        );
+        meter.phase(copies + c.indices.len() * size_of::<GeneralVertex>() + 1024 * 1024)?;
+        let mut mesh = Mesh::default();
+        mesh.vertices.try_reserve_exact(c.indices.len())?;
+        for &i in &c.indices {
+            let v = *c
+                .vertices
+                .get(i as usize)
+                .context("land actual ground index")?;
+            ensure!(
+                v.position.iter().all(|p| p.is_finite()) && v.normal == [0., 1., 0.],
+                "land actual ground coordinates/normal"
+            );
+            mesh.vertices.push(v);
+        }
+        copies += mesh_bytes(&mesh);
+        meshes.push(mesh);
+        policies.push(c.visibility);
+    }
+    let mut indices = Vec::new();
+    indices.try_reserve_exact(n)?;
+    let mut index_bytes = 0;
+    for mesh in &meshes {
+        let mut work = 0;
+        meter.phase(copies + index_bytes + 2 * 1024 * 1024)?;
+        let idx =
+            crate::bounded::paved::index::Index::prepare(mesh, &mut work, meter.left(), cancel)?;
+        meter.work(work)?;
+        index_bytes += idx.bytes();
+        indices.push(idx);
+    }
+    let fixed = copies
+        + index_bytes
+        + meshes.capacity() * size_of::<Mesh>()
+        + policies.capacity() * size_of::<crate::Visibility>()
+        + indices.capacity() * size_of::<crate::bounded::paved::index::Index<'_>>();
+    let tile = &world.tiles[0].metadata;
+    ensure!(
+        !(tile
+            .areas
+            .get("cover_asphalt")
+            .is_some_and(|p| !p.is_empty())
+            && ["worn_edge", "worn"]
+                .iter()
+                .any(|k| tile.areas.get(*k).is_some_and(|p| !p.is_empty()))),
+        "land shared cover-asphalt/blend order unavailable"
+    );
+    let mut prepared = Prepared {
+        world: std::sync::Arc::downgrade(world),
+        tile: TileId(tile.i, tile.j),
+        source_digest: digest,
+        parts: Vec::new(),
+        stats: Stats::default(),
+    };
+    for (layer, spec) in SPECS.iter().enumerate() {
+        let polys = tile.areas.get(spec.name).map_or(&[][..], Vec::as_slice);
+        if polys.is_empty() {
+            continue;
+        }
+        ensure!(polys.len() <= 4096, "land authored polygons");
+        meter.stats.authored_polygons += polys.len();
+        let mut output = Mesh::default();
+        for ((ground, index), &policy) in meshes.iter().zip(&indices).zip(&policies) {
+            let mut nearby = Vec::new();
+            for p in polys {
+                ensure!(
+                    p.iter().map(Vec::len).sum::<usize>() <= 8192,
+                    "land authored corners"
+                );
+                meter.phase(
+                    fixed + prepared.heap_bytes() + mesh_bytes(&output) + 12 * 1024 * 1024,
+                )?;
+                let b = bounds(p.iter().flatten().copied());
+                let (mut authored, scans) = crate::bounded::physics::coverage(
+                    std::iter::once(p),
+                    &[],
+                    Some(cancel),
+                    meter.left(),
+                    Some(b),
+                )?;
+                meter.work(scans)?;
+                let mut work = 0;
+                index.query(b, &mut nearby, &mut work, cancel)?;
+                meter.work(work)?;
+                let mut candidates = Vec::new();
+                candidates.try_reserve_exact(nearby.len())?;
+                for &id in &nearby {
+                    let t: &[GeneralVertex; 3] = ground.vertices
+                        [id as usize * 3..id as usize * 3 + 3]
+                        .try_into()
+                        .unwrap();
+                    candidates.push(t.map(|v| {
+                        [
+                            f64::from(v.position[0]),
+                            -f64::from(v.position[2]),
+                            f64::from(v.position[1]),
+                        ]
+                    }));
+                }
+                let first = output.vertices.len();
+                authored.intersect_source_cancellable(&candidates, Some(cancel), |t| {
+                    let next = if output.vertices.capacity() < output.vertices.len() + 3 {
+                        (output.vertices.capacity().max(64) * 2).min(262144)
+                            * size_of::<GeneralVertex>()
+                    } else {
+                        0
+                    };
+                    meter.phase(
+                        fixed
+                            + prepared.heap_bytes()
+                            + mesh_bytes(&output)
+                            + next
+                            + candidates.capacity() * 72
+                            + 9 * 1024 * 1024,
+                    )?;
+                    append(&mut output, t)
+                })?;
+                meter.work(authored.work())?;
+                meter.work(((output.vertices.len() - first) / 3 * 9) as u64)?;
+                if output.vertices.len() > first {
+                    if let Some(r) = output
+                        .visibility
+                        .last_mut()
+                        .filter(|r| r.policy == policy && r.vertices.end == first)
+                    {
+                        r.vertices.end = output.vertices.len();
+                    } else {
+                        output.visibility.try_reserve(1)?;
+                        output.visibility.push(crate::VisibilityRange {
+                            vertices: first..output.vertices.len(),
+                            policy,
+                        });
+                    }
+                }
+            }
+        }
+        if output.vertices.is_empty() {
+            continue;
+        }
+        if spec.laid() {
+            output.materials.push(crate::MaterialRange {
+                vertices: 0..output.vertices.len(),
+                family: crate::MaterialFamily::Pavement,
+            });
+            let live = fixed + prepared.heap_bytes() + mesh_bytes(&output);
+            let left = meter
+                .limit
+                .checked_sub(live)
+                .context("land laying phase")?
+                .min(pavement_laying::Limits::default().bytes);
+            let laid = pavement_laying::apply(
+                &mut output,
+                tile.r#box,
+                pavement_laying::Limits {
+                    bytes: left,
+                    work: meter.left().min(10_000_000),
+                    ..Default::default()
+                },
+                cancel,
+            )
+            .map_err(|e| anyhow::anyhow!("land Source laying: {e:?}"))?;
+            meter.phase(live + laid.scratch_peak)?;
+            meter.work(laid.work)?;
+            meter.stats.laying_work += laid.work;
+            meter.stats.laying_peak = meter.stats.laying_peak.max(laid.scratch_peak);
+        }
+        compact(&output, layer as u16, &mut prepared, &mut meter, fixed)?;
+    }
+    meter.stats.parts = prepared.parts.len();
+    meter.stats.bytes = prepared.heap_bytes();
+    ensure!(
+        meter.stats.bytes <= meter.retained,
+        "land remaining packet budget"
+    );
+    prepared.stats = meter.stats;
+    Ok(prepared)
+}
+fn compact(
+    input: &Mesh,
+    layer: u16,
+    out: &mut Prepared,
+    meter: &mut Meter<'_>,
+    fixed: usize,
+) -> Result<()> {
+    let groups_bound = 2048 * 256 + input.vertices.len() / 3 * size_of::<usize>() * 4;
+    meter.phase(fixed + out.heap_bytes() + mesh_bytes(input) + groups_bound)?;
+    let mut groups = BTreeMap::<(u8, i32, i32), Vec<usize>>::new();
+    let mut range = 0;
+    for (i, t) in input.vertices.as_chunks::<3>().0.iter().enumerate() {
+        while range < input.visibility.len() && input.visibility[range].vertices.end <= i * 3 {
+            range += 1;
+        }
+        let p = input
+            .visibility
+            .get(range)
+            .map_or(Default::default(), |r| r.policy);
+        let v =
+            u8::from(p.earth_bore) | (u8::from(p.above_only) * 2) | (u8::from(p.street_only) * 4);
+        let x = ((t[0].position[0] + t[1].position[0] + t[2].position[0]) / 192.).floor() as i32;
+        let y = ((t[0].position[2] + t[1].position[2] + t[2].position[2]) / 192.).floor() as i32;
+        ensure!(
+            groups.contains_key(&(v, x, y)) || groups.len() < 2048,
+            "land spatial groups"
+        );
+        groups.entry((v, x, y)).or_default().push(i * 3);
+    }
+
+    for ((v, _, _), triangles) in groups {
+        for batch in triangles.chunks(crate::chunks::MAX_CHUNK_TRIANGLES) {
+            let corners = batch.len() * 3;
+            meter.phase(
+                fixed
+                    + out.heap_bytes()
+                    + mesh_bytes(input)
+                    + groups_bound
+                    + corners * (32 + 16 * 2 + 4)
+                    + 256,
+            )?;
+            let mut lookup = HashMap::<[u32; 4], u32>::new();
+            lookup.try_reserve(corners)?;
+            let mut vertices = Vec::new();
+            vertices.try_reserve_exact(corners)?;
+            let mut indices = Vec::new();
+            indices.try_reserve_exact(corners)?;
+            let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+            for &first in batch {
+                for p in &input.vertices[first..first + 3] {
+                    let key = [
+                        p.position[0].to_bits(),
+                        p.position[1].to_bits(),
+                        p.position[2].to_bits(),
+                        p.uv[0].to_bits(),
+                    ];
+                    let id = if let Some(&id) = lookup.get(&key) {
+                        id
+                    } else {
+                        let id = vertices.len() as u32;
+                        lookup.insert(key, id);
+                        vertices.push(Vertex {
+                            position: p.position,
+                            lay: p.uv[0],
+                        });
+                        for a in 0..3 {
+                            bounds[0][a] = bounds[0][a].min(p.position[a]);
+                            bounds[1][a] = bounds[1][a].max(p.position[a]);
+                        }
+                        id
+                    };
+                    indices.push(id);
+                }
+            }
+            let mut exact = Vec::new();
+            exact.try_reserve_exact(vertices.len())?;
+            exact.extend_from_slice(&vertices);
+            drop(vertices);
+            drop(lookup);
+            ensure!(out.parts.len() < MAX_PARTS, "land retained part cap");
+            if out.parts.len() == out.parts.capacity() {
+                let next = (out.parts.capacity().max(4) * 2).min(MAX_PARTS);
+                out.parts.try_reserve_exact(next - out.parts.len())?;
+            }
+            meter.stats.triangles += indices.len() / 3;
+            out.parts.push(Part {
+                vertices: exact,
+                indices,
+                bounds,
+                visibility: crate::Visibility {
+                    earth_bore: v & 1 != 0,
+                    above_only: v & 2 != 0,
+                    street_only: v & 4 != 0,
+                },
+                layer,
+            });
+            ensure!(
+                out.heap_bytes() <= meter.retained,
+                "land retained packet bytes"
+            );
+            meter.work(corners as u64)?;
+        }
+    }
+    Ok(())
+}

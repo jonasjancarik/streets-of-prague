@@ -9,7 +9,7 @@ struct Node {
     left: u32,
     right: u32,
 }
-pub(super) struct Index<'a> {
+pub(crate) struct Index<'a> {
     ground: &'a Mesh,
     work_limit: u64,
     ids: Vec<u32>,
@@ -17,7 +17,7 @@ pub(super) struct Index<'a> {
     nodes: Vec<Node>,
 }
 impl<'a> Index<'a> {
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         ground: &'a Mesh,
         work: &mut u64,
         work_limit: u64,
@@ -128,7 +128,7 @@ impl<'a> Index<'a> {
         }
         Ok(id as u32)
     }
-    pub(super) fn query(
+    pub(crate) fn query(
         &self,
         b: [f64; 4],
         result: &mut Vec<u32>,
@@ -175,7 +175,7 @@ impl<'a> Index<'a> {
         result.sort_unstable();
         Ok(())
     }
-    pub(super) fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.ids.capacity() * size_of::<u32>()
             + self.centres.capacity() * size_of::<[f32; 2]>()
             + self.nodes.capacity() * size_of::<Node>()

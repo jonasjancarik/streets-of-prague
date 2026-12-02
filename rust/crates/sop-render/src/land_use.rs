@@ -1,0 +1,548 @@
+//! Retained Source ordered land surfaces; immutable tile buffers live in Page.
+use anyhow::{Context, Result, ensure};
+use std::{sync::Arc, time::Duration};
+#[derive(Clone, Copy, Debug)]
+pub struct Input {
+    values: [[f32; 4]; 9],
+}
+fn ramp(day: f64, from: f64, to: f64) -> f64 {
+    let t = ((day - from) / (to - from)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+fn colour(c: [u8; 3]) -> [f64; 3] {
+    sop_world::land_use::Spec {
+        name: "palette",
+        pattern: 0,
+        rgb: c,
+        alpha: 1.,
+        season: 0,
+    }
+    .colour()
+    .map(f64::from)
+}
+impl Input {
+    pub fn from_source(day: f64, cut: Option<[f32; 4]>) -> Result<Self> {
+        let season = sop_core::season::Season::at(day).context("land actual season")?;
+        ensure!(
+            cut.is_none_or(|c| c.iter().all(|v| v.is_finite()) && c[3] > 0.),
+            "land actual Metro cut"
+        );
+        let summer_dry = ramp(196., 182., 235.);
+        let drying = ((season.dry - summer_dry) / (1. - summer_dry)).max(0.);
+        let early = ramp(day, 160., 196.) * (1. - ramp(day, 245., 275.));
+        let total = early + (1. - early) * drying;
+        let mut values = [[0.; 4]; 9];
+        for (i, weight) in [0.5, 0.8, 1., 0.25, 0.].into_iter().enumerate() {
+            let dry = total * weight;
+            values[i] = [
+                ((1. + 0.15 * season.fresh) * (1. + 0.08 * dry) * (1. + 0.13 * season.cold)) as f32,
+                ((1. + 0.12 * season.fresh) * (1. - 0.04 * dry) * (1. - 0.12 * season.cold)) as f32,
+                ((1. - 0.1 * season.fresh) * (1. - 0.2 * dry) * (1. - 0.33 * season.cold)) as f32,
+                (1. - 0.65 * season.fresh + 0.5 * dry - 0.2 * season.cold) as f32,
+            ];
+        }
+        let base = colour([57, 74, 43]);
+        let litter = colour([128, 99, 63]);
+        let k = (1. - ramp(day, 90., 120.)).max(ramp(day, 285., 309.));
+        for a in 0..3 {
+            values[5][a] = ((base[a] + (litter[a] - base[a]) * k) / base[a]) as f32;
+        }
+        let base = colour([185, 178, 122]);
+        let green = colour([121, 164, 82]);
+        let earth = colour([148, 118, 88]);
+        let g = ramp(day, 80., 110.) * (1. - ramp(day, 166., 196.));
+        let e = (1. - ramp(day, 75., 105.)).max(ramp(day, 258., 285.));
+        for a in 0..3 {
+            values[6][a] = ((base[a] + (green[a] - base[a]) * g) * (1. - e) / base[a]
+                + earth[a] * e / base[a]) as f32;
+        }
+        let planted = ramp(day, 95., 112.) * (1. - ramp(day, 290., 305.));
+        let tulips = ramp(day, 100., 112.) * (1. - ramp(day, 135., 150.));
+        let summer = ramp(day, 150., 170.) * (1. - ramp(day, 270., 292.));
+        values[7] = [
+            planted as f32,
+            tulips.max(summer) as f32,
+            if day < 145. { 0. } else { 1. },
+            0.,
+        ];
+        values[8] = cut.unwrap_or([0.; 4]);
+        ensure!(
+            values.iter().flatten().all(|v| v.is_finite()),
+            "land finite seasonal frame"
+        );
+        Ok(Self { values })
+    }
+}
+pub fn shader() -> Result<String> {
+    let all = crate::native_asphalt::shader()?;
+    let at = all
+        .find("@fragment fn fs_asphalt")
+        .context("land shared ground shader seam")?;
+    let mut s = all[..at].to_owned();
+    let start = s.find("struct Output").context("land World output")?;
+    let end = start + s[start..].find("};").context("land output end")?;
+    s.insert_str(end, "@location(4) lay:f32,");
+    s.push_str(include_str!("../../../shaders/native_land_use.wgsl"));
+    Ok(s)
+}
+pub(crate) struct Ready {
+    owner: Arc<()>,
+    shared: Arc<()>,
+    samples: u32,
+    base: [wgpu::RenderPipeline; 2],
+    pipeline: wgpu::RenderPipeline,
+    binds: Vec<wgpu::BindGroup>,
+    season: wgpu::Buffer,
+    _layers: Vec<wgpu::Buffer>,
+}
+pub const GPU_BYTES: u64 = 144 + (sop_world::land_use::SPECS.len() as u64 + 1) * 32;
+impl Ready {
+    pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(&self.owner, &r.lighting_owner)
+                && r.shared_atmosphere
+                    .as_ref()
+                    .is_some_and(|s| Arc::ptr_eq(&self.shared, &s.token)),
+            "land actual Renderer/shared owner"
+        );
+        if let Some(s) = &r.source_scene {
+            ensure!(s.sample_count() == self.samples, "land actual samples");
+        }
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        Ok(())
+    }
+    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
+        q.write_buffer(&self.season, 0, bytemuck::cast_slice(&input.values));
+    }
+    pub(crate) fn bind_base<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, double: bool) {
+        p.set_pipeline(&self.base[usize::from(double)]);
+        p.set_bind_group(1, &self.binds[0], &[]);
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        pages: &'a std::collections::BTreeMap<sop_world::streaming::Ticket, crate::pages::Page>,
+        camera: [[f32; 4]; 4],
+        view: (bool, bool),
+        stats: &mut crate::diagnostics::DrawStats,
+    ) {
+        p.set_pipeline(&self.pipeline);
+        for layer in 0..sop_world::land_use::SPECS.len() {
+            p.set_bind_group(1, &self.binds[layer + 1], &[]);
+            for page in pages.values().filter(|p| p.ready) {
+                let start = page.land.partition_point(|c| (c.layer as usize) < layer);
+                for c in page.land[start..]
+                    .iter()
+                    .take_while(|c| c.layer as usize == layer)
+                {
+                    if !c.visibility.visible(view.0, view.1) || !c.visible(camera) {
+                        continue;
+                    }
+                    p.set_vertex_buffer(0, c.vertices.slice(..));
+                    p.set_index_buffer(c.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    p.draw_indexed(0..c.count, 0, 0..1);
+                    stats.land_use_draws += 1;
+                    stats.triangles += u64::from(c.count) / 3;
+                }
+            }
+        }
+    }
+}
+pub(crate) struct GpuPart {
+    pub vertices: wgpu::Buffer,
+    pub indices: wgpu::Buffer,
+    pub count: u32,
+    pub layer: u16,
+    pub bounds: [[f32; 3]; 2],
+    pub visibility: sop_world::Visibility,
+}
+impl GpuPart {
+    pub fn bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size()
+    }
+    fn visible(&self, m: [[f32; 4]; 4]) -> bool {
+        sop_world::chunks::Chunk {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            bounds: self.bounds,
+            double_sided: true,
+            visibility: self.visibility,
+            material: Default::default(),
+            role: Default::default(),
+        }
+        .visible(m)
+    }
+}
+impl crate::Renderer {
+    pub fn land_use_ready(&self) -> bool {
+        self.land_use.is_some()
+    }
+    pub fn land_use_bytes(&self) -> u64 {
+        self.land_use.as_ref().map_or(0, |_| GPU_BYTES)
+    }
+    pub fn land_use_parts(&self) -> usize {
+        self.pages
+            .values()
+            .filter(|p| p.ready)
+            .map(|p| p.land.len())
+            .sum()
+    }
+    pub async fn prepare_land_use(&mut self, samples: u32) -> Result<()> {
+        ensure!(self.land_use.is_none(), "land bank already prepared");
+        let shared = self
+            .shared_atmosphere
+            .as_ref()
+            .context("land actual atmosphere")?;
+        let ground = self
+            .native_asphalt
+            .as_ref()
+            .context("land actual GRIT/weather bank")?;
+        ground.check(&self.lighting_owner, &shared.token, samples)?;
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let entries = [
+            (
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(48),
+                },
+            ),
+            (
+                1,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            (
+                2,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            (
+                3,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+            (
+                4,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+            (
+                5,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(144),
+                },
+            ),
+            (
+                6,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(32),
+                },
+            ),
+        ]
+        .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+            binding,
+            ty,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            count: None,
+        });
+        ensure!(
+            self.device.limits().max_bindings_per_bind_group >= 7,
+            "land material bindings"
+        );
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source ordered land"),
+                entries: &entries,
+            });
+        let empty = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("land empty group2"),
+                entries: &[],
+            });
+        let pipeline_layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Source land layout"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&layout),
+                    Some(&empty),
+                    Some(&shared.layout),
+                ],
+                immediate_size: 0,
+            });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source land patterns/season/weather"),
+                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+            });
+        let season = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("land actual season/cut"),
+            size: 144,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let scan = ground.scan_view();
+        let grit = ground.grit_view();
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let noise = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let mut layers = Vec::new();
+        let mut binds = Vec::new();
+        for spec in std::iter::once(sop_world::land_use::BASE)
+            .chain(sop_world::land_use::SPECS.iter().copied())
+        {
+            let c = spec.colour();
+            let data = [
+                c[0],
+                c[1],
+                c[2],
+                spec.alpha,
+                spec.pattern as f32,
+                spec.season as f32,
+                f32::from(spec.laid()),
+                0.,
+            ];
+            let b = crate::buffer_upload::create(
+                &self.device,
+                "Source land layer",
+                bytemuck::cast_slice(&data),
+                wgpu::BufferUsages::UNIFORM,
+            )?;
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("retained Source land layer"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: ground.frame_buffer().as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&scan),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&grit),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&noise),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: season.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: b.as_entire_binding(),
+                    },
+                ],
+            });
+            layers.push(b);
+            binds.push(bind);
+        }
+        let compact = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
+        let general = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+        let build = |base: bool, double: bool| {
+            self.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Source land base/ordered overlay"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some(if base { "vs_land_base" } else { "vs_land" }),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: if base { 44 } else { 16 },
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: if base { &general } else { &compact },
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_land"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: crate::source_scene::SCENE_FORMAT,
+                            blend: if base {
+                                None
+                            } else {
+                                Some(wgpu::BlendState::ALPHA_BLENDING)
+                            },
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: if double { None } else { Some(wgpu::Face::Back) },
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(base),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: if base {
+                            Default::default()
+                        } else {
+                            wgpu::DepthBiasState {
+                                constant: -8,
+                                slope_scale: -2.,
+                                clamp: 0.,
+                            }
+                        },
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+        };
+        let base = [build(true, false), build(true, true)];
+        let pipeline = build(false, true);
+        let submission = self.queue.submit([]);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(30)),
+        })?;
+        let validation = validation.await;
+        let oom = oom.await;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "land GPU preparation: {validation:?} {oom:?}"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        self.land_use = Some(Ready {
+            owner: self.lighting_owner.clone(),
+            shared: shared.token.clone(),
+            samples,
+            base,
+            pipeline,
+            binds,
+            season,
+            _layers: layers,
+        });
+        Ok(())
+    }
+}
+impl crate::Renderer {
+    pub fn expect_tile_land_use(
+        &mut self,
+        ticket: sop_world::streaming::Ticket,
+        bank: Option<&sop_world::land_use::Prepared>,
+    ) -> Result<()> {
+        let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
+            chunks: Vec::new(),
+            stone: Vec::new(),
+            land: Vec::new(),
+            land_expected: None,
+            land_source: false,
+            ready: false,
+        });
+        ensure!(!page.ready, "land expectation on committed page");
+        let n = bank.map_or(0, |p| p.parts.len());
+        ensure!(
+            page.land_expected.is_none_or(|old| old == n),
+            "land page source changed"
+        );
+        page.land_expected = Some(n);
+        page.land_source = bank.is_some();
+        Ok(())
+    }
+    pub fn upload_land_use_part(
+        &mut self,
+        ticket: sop_world::streaming::Ticket,
+        bank: &sop_world::land_use::Prepared,
+        at: usize,
+    ) -> Result<()> {
+        let page = self
+            .pages
+            .get(&ticket)
+            .context("land upload page expectation absent")?;
+        ensure!(
+            !page.ready
+                && page.land_source
+                && page.land.len() == at
+                && page.land_expected == Some(bank.parts.len()),
+            "land page ownership/order"
+        );
+        ensure!(
+            bank.tile == ticket.tile && bank.world.upgrade().is_some(),
+            "land actual World retired/foreign"
+        );
+        let c = bank.parts.get(at).context("land part")?;
+        ensure!(
+            (c.layer as usize) < sop_world::land_use::SPECS.len()
+                && c.vertices.iter().all(|v| v
+                    .position
+                    .into_iter()
+                    .chain([v.lay])
+                    .all(f32::is_finite))
+                && c.indices.iter().all(|&i| (i as usize) < c.vertices.len()),
+            "land immutable geometry"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let vertices = crate::buffer_upload::create(
+            &self.device,
+            "land vertices",
+            bytemuck::cast_slice(&c.vertices),
+            wgpu::BufferUsages::VERTEX,
+        )?;
+        let indices = crate::buffer_upload::create(
+            &self.device,
+            "land indices",
+            bytemuck::cast_slice(&c.indices),
+            wgpu::BufferUsages::INDEX,
+        )?;
+        self.poll_device_loss()?;
+        self.pages.get_mut(&ticket).unwrap().land.push(GpuPart {
+            vertices,
+            indices,
+            count: c.indices.len() as u32,
+            layer: c.layer,
+            bounds: c.bounds,
+            visibility: c.visibility,
+        });
+        Ok(())
+    }
+}

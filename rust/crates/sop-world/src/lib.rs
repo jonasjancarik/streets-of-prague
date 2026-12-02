@@ -64,6 +64,7 @@ pub mod tin;
 pub mod tram_wires;
 pub mod tree_instances;
 pub mod standing_trees;
+pub mod land_use;
 pub mod tree_land;
 pub mod tree_trunks;
 pub mod tunnel_earth;

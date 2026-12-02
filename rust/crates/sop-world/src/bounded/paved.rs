@@ -1,6 +1,6 @@
 //! Optional Source paved area layers. Existing ground/support/IR are never rewritten.
 use super::*;
-mod index;
+pub(crate) mod index;
 use crate::pavement_laying::{PreparationBudget, sum_bytes};
 const OUTPUT: usize = 4 * 1024 * 1024;
 const SCRATCH: usize = 12 * 1024 * 1024;

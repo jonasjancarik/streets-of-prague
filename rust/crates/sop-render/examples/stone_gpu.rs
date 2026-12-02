@@ -18,6 +18,7 @@ mod building_stone_world;
 mod canonical_hash;
 #[path = "support/stone_compare.rs"]
 mod compare;
+#[allow(dead_code)] // include-only example exercises a subset of device-loss helpers
 #[path = "../src/device_loss.rs"]
 mod device_loss;
 #[path = "support/stone_frame.rs"]

@@ -104,7 +104,7 @@ mod tests {
         );
         let page = Page {
             chunks: Vec::new(),
-            stone: Vec::new(),
+            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,
             ready: false,
         };
         assert!(page.check_commit(0, 0).is_ok());

@@ -320,7 +320,7 @@ pub(super) fn polygon(p: &Polygon, emit: &mut dyn FnMut([[f64; 2]; 3]) -> Result
     }
     Ok(())
 }
-pub(super) fn coverage<'a>(
+pub(crate) fn coverage<'a>(
     polys: impl Iterator<Item = &'a Polygon>,
     extra: &[[[f64; 3]; 3]],
     cancel: Option<&dyn Fn() -> bool>,

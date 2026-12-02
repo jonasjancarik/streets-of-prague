@@ -1,0 +1,129 @@
+# Native ordered land-use presentation
+
+This feature replaces the uniform green appearance on its supported Source
+profile with the actual ordered dry-ground polygons, seasonal palettes and
+patterns. Ground/support geometry and physical IR are unchanged. GPU/image and
+performance qualification remain Root-owned.
+
+## Data, owner and admission
+
+`land_use::Prepared` is immutable render data beside the exact `Arc<World>` in
+`PreparedTile.land_use`. It contains the actual tile/source digest, a Weak World
+identity and ordered compact chunks. It never keeps a hidden strong World owner
+or creates a World cycle. Weak allocation/header retention is conservatively
+charged, as are all vector capacities and the bank's real final packet bytes.
+
+The native streamed Source-atmosphere profile explicitly requests preparation;
+old/default library callers remain unrequested. Startup, neighbor workers and R1
+replacement carry the actual request. A replacement cannot lose an already
+admitted bank: the old page remains until the complete new CPU/GPU/collider/cache
+transaction is ready. Ordinary restore/hospital/GPU recreation uses the same
+profile/immutable receipts.
+
+The cold phase occurs after actual IR, wire and bin accounting, so remaining
+packet bytes are real, not an early estimate. It borrows the actual finished
+GroundBase chunks and original visibility. It does not rebuild terrain, add a
+height offset, flatten anything, change support/cells or cook a collider. Exact
+height comes only from those completed triangles. Original bore/above-only flags
+survive layer grouping; the dense1_1 fixture exercises them.
+
+A32MiB bounded preparation allowance is additionally capped by the real remaining
+384MiB worker budget. Retained output must fit the actual remaining96MiB packet
+budget. The existing100M shared clip/work ceiling is not widened: actual prior
+terrain/paved/laying work is reserved before new work. Candidate/index/mask/
+subdivision caps and cancellation remain enforced. Any failure drops the whole
+optional family and reports unavailable, preserving the existing ground picture.
+There is no partial-tile or guessed material Ready result.
+
+## Source surfaces and resources
+
+The supported finite list is in `land_use::SPECS`: LAND_USE field/yard/ballast/bare;
+surveyed DTM yard/green/garden/wood/pitch; verge and actual cover grass/dirt/gravel/
+concrete/paving; garden/lawn/park/meadow/IPR greenery/bed; worn earth, orchard,
+wood/clearings and common pitch. Existing asphalt/paved producers retain their
+actual later priority. The genuine base uses Source's #92908c asphalt, on the
+same existing triangles; the placeholder vertex colours are not relabelled as
+mapped lawn.
+
+Each chunk retains exact Float32 position and Source laying angle in16B, plus
+unchanged indices and actual visibility. Source ground normals are up and
+colour/pattern/blend are constants of the authored layer, stored in the retained
+material descriptor. Exact full-bit indexing preserves seams and signed-zero
+positions; this is not quantization or a dropped-attribute approximation.
+Whole after-cut concrete/slab layers use the existing qualified `layingAngles`
+kernel before spatial chunking. Real indexed buffer sizes enter the existing
+Page upload reservation, readiness, bytes, atomic replacement and retirement.
+There is no separate uncharged geometry cache.
+
+The renderer shares the already-qualified asphalt scan/GRIT/noise/weather and
+atmosphere/light owners. It adds no texture, decoded image or runtime asset path.
+Only fixed seasonal/layer uniform buffers and pipelines are new. Their bytes are
+reported as buffers; per-tile compact buffers are included in Page totals. Source
+layer order and blend are retained with depthWrite=false and the established
+native area depth/offset policy, after the actual base and before later opaque
+roads/structures. The draw loop performs no per-frame grouping, allocation, sort
+or I/O. It uses cached ranges and actual frustum/visibility checks.
+
+Season inputs come from the same validated Progress.season_day and actual Source
+season properties; wet/snow/rain/time come from the existing coherent ground
+frame. There is no new clock, RNG or fallback season. Native Photo preserves its
+separate detail/life-size policy. The SAME actual Metro frame supplies
+[x,ground-DEPTH,-y,HOLE] in both live and capture packets; no view/height inference
+is made. Missing/invalid frame data is an explicit error.
+
+Open limits are per-tile relief/sky-view, planar scene/lamp mirrors, wood-edge
+shade, plot/patio synthesis, sport-specific finishes and blades/hedges. Nonempty
+unprepared plot/patch inputs refuse the family. A conservative cover-asphalt plus
+blended-worn cross-producer case also refuses until its combined order is owned;
+it is not silently painted in the wrong order. The selected Home, neighbor and
+dense fixtures have no such unsupported patch/profile inputs.
+
+## Checks and ordinary observer
+
+The real Home2_1 and neighbor2_2 use the SAME requested standing/full directed
+fine cache profile. Dense1_1 is explicitly ordinary/no fine. Final measured packets (including real headers and conservative Weak allocation
+allowance):
+
+| Actual input | Full packet | Land CPU bank | Land GPU buffers | New/prior work | Logical preparation peak |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Home2_1 requested/full-fine | 96241702B | 1339596B | 1327804B | 18380247 /56103103 | 19917815B |
+| Neighbor2_2 requested/full-fine | 99954759B | 1365308B | 1353516B | 19384355 /70671642 | 20680731B |
+| Dense1_1 ordinary | 8764679B | 1895016B | 1872984B | 27331542 /8287886 | 20330357B |
+
+All remain within the actual packet/work/preparation gates. The neighbor has
+708537B remaining below96MiB. Preparation peaks are conservative logical overlap
+reservations, not RSS. New fixed material buffers total1136B; new textures0.
+Prior quadratic/full44B/no-bore refusals stay in local preflight evidence.
+Feature-enabled Native/World/Render all-target strict Clippy, both actual fine
+packets+dense/refusal, shader Naga/Source-season input, missing-land-page commit
+and shared App/Render Wasm checks pass. No device/game/performance run occurred.
+The focused fixture checks actual World identity/digest, finite vertices, dense
+bore flags, remaining packet/work limits, off-profile behavior and refusal without
+support mutation. Naga validates the actual combined shader; the page carrier
+refuses commit with a missing land stream. The inherited include-only device-loss
+examples/carriers receive localized dead_code allowances, and the native-stone
+carrier includes its already-existing fallible buffer helper; production lifecycle
+APIs remain intact.
+
+Root runs one compatible frozen candidate:
+
+```powershell
+node scripts/rust-route-smoke.mjs --fast --fast-control-batch=6 --land-use-check --device-loss --seed-profile=<genuine-noon-profile> --facade-cache=<directed-cache> --binary=<candidate>
+```
+
+This also enables the established ordinary standing-tree walking observer. It
+walks to edge3735951446>13095006298>0 at(-5.890667,-148.140917), where the actual
+dtm_green boundary is3.64m away at(-5.09,-144.59), beneath the viewed mapped tree.
+The same Eye/TPV/normal100m top pictures cover trees plus the actual surveyed
+lawn/yard/wood appearance. One additional ordinary Eye look down (-0.45rad) frames
+the real surveyed ground edge; actual heading and previous Eye pitch are restored
+before continuing. Root reviews the images. Actual base/land draw counters, source/observer hashes
+and complete Home-bank receipts are required; draw counts are submitted cohorts,
+not per-ID raster proof. Ordinary movement and exact heading are restored before
+the common Physical/GPU/settings/save/fresh route. No movement warp or material/
+clock injection is used. OS mouse, full forest/detail parity and FPS are not
+qualified by this script or these CPU checks.
+
+Main's additive module/prepare/packet/status hooks are included in the feature
+commit. `scripts/patches/rust-land-use-main.patch` is a review copy of those hooks,
+not a second patch to apply after cherry-picking the same commit.

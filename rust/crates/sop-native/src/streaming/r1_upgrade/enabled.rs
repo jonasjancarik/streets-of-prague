@@ -16,6 +16,7 @@ struct Key {
     epoch: u64,
     replacement: Replacement,
     digest: [u8; 32],
+    land_admitted:bool,
     world: Weak<World>,
     chunks: Weak<Vec<Chunk>>,
     index: Weak<MapIndex>,
@@ -139,10 +140,12 @@ impl Work {
                 self.key.index.as_ptr() == Arc::as_ptr(&index),
                 "R1 upgrade map owner changed"
             );
-            let (standing,standing_admitted)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some())};
-            let tile = bytes.with_standing_request(standing).build_r1(index, sources, catalogue, || {
+            let (standing,standing_admitted,land)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some(),old.land_use_request)};
+            let tile = bytes.with_standing_request(standing).with_land_use_request(land).build_r1(index, sources, catalogue, || {
                 self.cancel.load(Ordering::Acquire)
             })?;
+            ensure!(!self.key.land_admitted||tile.land_use.as_ref().is_ok_and(|p|p.is_some()),"R1 land candidate refused; retaining old family");
+            ensure!(tile.world.land_use_request==land,"R1 land-use request lost");
             ensure!(tile.world.standing_request==standing,"R1 standing request lost");
             ensure!(!standing_admitted||tile.world.standing.is_some(),"R1 standing candidate refused; retaining old family");
             ensure!(
@@ -269,13 +272,15 @@ impl Streaming {
             }
             let normal = candidate.tile.chunks.len();
             let typed = candidate.tile.facade_chunks.len();
-            while pending.uploaded < normal + typed {
+            let land=candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref);
+            renderer.expect_tile_land_use(next,land)?;
+            while pending.uploaded < normal + typed+land.map_or(0,|p|p.parts.len()) {
                 let at = pending.uploaded;
                 let bytes = if at < normal {
                     candidate.tile.chunks[at].bytes()
-                } else {
-                    candidate.tile.facade_chunks[at - normal].bytes()
-                };
+                } else if at<normal+typed {
+                    candidate.tile.facade_chunks[at-normal].bytes()
+                }else{land.unwrap().parts[at-normal-typed].gpu_bytes()};
                 ensure!(
                     bytes <= 4 * 1024 * 1024,
                     "R1 primary upload exceeds frame bound"
@@ -285,10 +290,9 @@ impl Streaming {
                 }
                 if at < normal {
                     renderer.upload_chunk(next, &candidate.tile.chunks[at])?;
-                } else {
-                    renderer
-                        .upload_facade_chunk(next, &candidate.tile.facade_chunks[at - normal])?;
-                }
+                } else if at<normal+typed {
+                    renderer.upload_facade_chunk(next,&candidate.tile.facade_chunks[at-normal])?;
+                }else{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}
                 pending.uploaded += 1;
                 *bytes_left -= bytes;
             }
@@ -492,6 +496,7 @@ impl Streaming {
             epoch: physics.epoch(),
             replacement,
             digest,
+            land_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.land_use.as_ref().is_ok_and(|p|p.is_some())),
             world,
             chunks,
             index: Arc::downgrade(&self.index),
@@ -581,7 +586,7 @@ impl Streaming {
                     .permit
                     .context("R1 successful upgrade lost its reservation")?;
                 let gpu_bytes = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
-                    + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>();
+                    + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes());
                 self.upgrades.pending.as_mut().unwrap().candidate = Some(Candidate {
                     tile,
                     cooked: Some(cooked),

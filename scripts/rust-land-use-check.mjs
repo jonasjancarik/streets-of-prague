@@ -1,0 +1,16 @@
+// Actual land-use picture at the same ordinary standing-tree walking target.
+import assert from'node:assert/strict';
+import{readFileSync}from'node:fs';import{join}from'node:path';import{createHash}from'node:crypto';
+export function auditLandUse(root){const path='public/data/ujezd_now/tiles/2_1.json',raw=readFileSync(join(root,path)),d=JSON.parse(raw);assert.equal(d.areas.dtm_green.length,33);assert(d.areas.dtm_green[11][0].some(p=>p[0]===-5.09&&p[1]===-144.59));return{path,sha256:createHash('sha256').update(raw).digest('hex'),layer:'dtm_green',source_pattern:'lawn',source_colour:'#6e8a4e',boundary:[-5.09,-144.59],ordinary_eye:[-5.890666934360615,-148.14091727002372],source_order:true,geometry_support_ir_changed:false};}
+export function landUseStatus(s){const t=s.land_use_material;assert(t?.requested&&t.ready&&!t.error,'actual land material unavailable');const home=t.layers?.find(p=>p.ticket.tile[0]===2&&p.ticket.tile[1]===1);assert(home?.requested&&home.ready&&!home.error&&home.stats?.triangles>0,'complete Home land bank unavailable');assert(home.stats.work+home.stats.prior_work<=100000000);assert(home.stats.preparation_peak<=home.stats.preparation_limit);assert(t.parts>0);return t;}
+export function landUseCapture(s){const t=landUseStatus(s);assert(s.capture_draw.land_use_draws>0&&s.capture_draw.land_use_base_draws>0,'actual ordered land/base draw missing');assert(Number.isFinite(s.game.walker_support.gz));return t;}
+export async function waitLandUse({call,step}){for(let n=0;n<600;n++){const s=await call({op:'status'});assert(!s.land_use_material?.error);const h=s.land_use_material?.layers?.find(p=>p.ticket.tile[0]===2&&p.ticket.tile[1]===1);if(h?.error)assert.fail('complete Home land preparation refused: '+h.error);if(s.land_use_material?.ready&&h?.ready&&s.land_use_material.parts>0){landUseStatus(s);return s;}await step({},1);await new Promise(r=>setTimeout(r,20));}assert.fail('bounded land readiness wait');}
+import{checkAsphaltEye}from'./rust-asphalt-check.mjs';
+const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+// One additional useful picture: an ordinary standing Eye look down to the real
+// surveyed edge, then restore the actual body heading and previous Eye pitch.
+export async function groundLandEye({call,step,shot,source}){
+ const before=await call({op:'status'});assert(!before.game.driving&&before.game.view==='eye');const heading=before.game.walker.h;const eye=before.camera.eye,target=before.camera.target;const priorPitch=Math.atan2(target[1]-eye[1],Math.hypot(target[0]-eye[0],target[2]-eye[2]));const yaw=wrap(Math.atan2(source.boundary[1]-before.game.walker.y,source.boundary[0]-before.game.walker.x)-heading);
+ await call({op:'orbit',yaw,pitch:-.45});await step({},12);const picture=await shot('land-use-ground-eye','eye');landUseCapture(picture);checkAsphaltEye(picture);
+ const current=await call({op:'status'});await call({op:'orbit',yaw:wrap(heading-current.game.walker.h),pitch:priorPitch});const after=await step({},12);assert(Math.abs(wrap(after.game.walker.h-heading))<1e-8,'land Eye look must restore real heading');return{source,picture:picture.land_use_material,heading_before:heading,heading_after:after.game.walker.h,actual_ground_height:picture.game.walker_support.gz,visual_review_required:true};
+}

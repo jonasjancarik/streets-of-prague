@@ -12,6 +12,8 @@ pub struct DrawStats {
     pub metro_ride_draws:u64,
     pub metro_train_instances:u64,
     pub metro_ride_triangles:u64,
+    pub land_use_draws:u64,
+    pub land_use_base_draws:u64,
     pub standing_tree_draws:u64,
     pub standing_tree_instances:u64,
     pub standing_tree_pictures:u64,

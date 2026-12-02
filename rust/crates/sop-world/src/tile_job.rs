@@ -15,6 +15,7 @@ mod r1_facades;
 pub struct TileBytes {
     pub id: TileId,
     standing_request:crate::standing_trees::Request,
+    land_use_request:crate::land_use::Request,
     metadata: Vec<u8>,
     heights: Vec<u8>,
     ipr: Option<Vec<u8>>,
@@ -46,6 +47,7 @@ impl WorldPin {
 }
 pub struct PreparedTile {
     pub world: Arc<World>,
+    pub land_use:Result<Option<crate::land_use::Prepared>,String>,
     pub source_digest: [u8; 32],
     pub chunks: Arc<Vec<crate::chunks::Chunk>>,
     pub world_pin: WorldPin,
@@ -100,6 +102,8 @@ impl TileBytes {
     /// A request is NOT a readiness proof. Native must require its picture bank
     /// before admitting the matching scene. Off-profile callers remain unchanged.
     pub fn with_standing_request(mut self,request:crate::standing_trees::Request)->Self{self.standing_request=request;self}
+
+    pub fn with_land_use_request(mut self,request:crate::land_use::Request)->Self{self.land_use_request=request;self}
 
     pub async fn fetch(source: &impl AssetSource, index: &MapIndex, id: TileId) -> Result<Self> {
         ensure!(
@@ -160,7 +164,7 @@ impl TileBytes {
             levels.as_ref().map_or(0, Vec::len),
         ])?;
         Ok(Self {
-            standing_request:Default::default(),
+            standing_request:Default::default(),land_use_request:Default::default(),
             id,
             metadata,
             heights,
@@ -710,6 +714,7 @@ impl TileBytes {
         world.mesh = Mesh::default();
         // Standing picture + NativeKnown occupancy publish together, before Arc.
         // This is a separate cold phase after actual geometry/IR preparation.
+        world.land_use_request=self.land_use_request;
         world.standing_request=self.standing_request;
         if self.standing_request==crate::standing_trees::Request::Requested {
         let tree_live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,
@@ -818,13 +823,20 @@ impl TileBytes {
                 },
             ),
         ])?;
+        let land_use = if self.land_use_request==crate::land_use::Request::Requested {
+            let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
+            let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);
+            (||->Result<Option<crate::land_use::Prepared>>{let preparation_bytes=physics_budget::WORKER_BYTES.checked_sub(live).context("land final phase budget")?.min(crate::land_use::PREPARATION_BYTES);let extra_peak=crate::land_use::validate_extra(&self.metadata,preparation_bytes)?;let retained_bytes=physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("land remaining packet")?;let mut prepared=crate::land_use::prepare(&world,&chunks,source_digest,crate::land_use::Budget{preparation_bytes,retained_bytes,prior_work:prior},&cancelled)?;prepared.stats.preparation_peak=prepared.stats.preparation_peak.max(extra_peak);Ok(Some(prepared))})().map_err(|e|format!("{e:#}"))
+        }else{Ok(None)};
+        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,land_use.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,crate::land_use::Prepared::heap_bytes))])?;
+        ensure!(!cancelled(),"tile preparation cancelled");
         #[cfg(test)]
         if capture_physics {eprintln!("R1 retained tile={:?} total={} World={} normal={} facadeOwner={} typed={} IR={} metadata={} meshCapacity={}",
             self.id,cpu_budget_bytes,world.retained_bytes()?,chunks.iter().map(crate::chunks::Chunk::retained_bytes).sum::<usize>(),
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),
             physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget,world.mesh.vertices.capacity());}
         Ok(PreparedTile {
-            world,
+            world,land_use,
             source_digest,
             chunks: Arc::new(chunks),
             world_pin,

@@ -72,6 +72,7 @@ pub mod pavement_assets;
 pub mod native_pavement;
 pub mod native_setts;
 pub mod standing_trees;
+pub mod land_use;
 mod renderer_owner;
 pub use renderer_owner::RendererOwner;
 pub mod native_paint;
@@ -140,6 +141,7 @@ pub struct Renderer {
     native_pavement:Option<native_pavement::Ready>,
     native_setts:Option<native_setts::Ready>,
     standing_trees:Option<standing_trees::Ready>,
+    land_use:Option<land_use::Ready>,
     native_paint: Option<native_paint::ReadyNativePaint>,
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
@@ -369,7 +371,7 @@ impl Renderer {
             native_asphalt: None,
             native_pavement:None,
             native_setts:None,
-            standing_trees:None,
+            standing_trees:None,land_use:None,
             native_paint: None,
             native_shop_signs: None,
             city_cars: None,
@@ -917,6 +919,7 @@ impl Renderer {
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
+            + self.land_use_bytes()
             + self.retained_city_car_buffer_bytes()
             + self.retained_near_city_car_buffer_bytes()
             + self.retained_formed_sedan_buffer_bytes()

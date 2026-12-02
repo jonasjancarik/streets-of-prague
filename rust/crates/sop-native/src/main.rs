@@ -44,6 +44,7 @@ mod native_finish_main;
 mod native_asphalt_main;
 mod native_pavement_main;
 mod native_setts_main;
+mod native_land_use_main;
 mod native_standing_trees;
 mod native_foot_shade;
 mod native_foot_shade_main;
@@ -404,6 +405,7 @@ struct Gpu {
     asphalt_error:Option<String>,
     pavement_error:Option<String>,
     setts_error:Option<String>,
+    land_use_error:Option<String>,
     standing_error:Option<String>,
     foot_shade_error:Option<String>,
     paint_error: Option<String>,
@@ -3683,7 +3685,7 @@ impl App {
                 let mut asphalt_source=cached_asphalt;
                 let mut pavement_source=cached_pavement;
                 let mut setts_source=cached_setts;
-                let mut setts_error=None;
+                let mut setts_error=None;let mut land_use_error=None;
                 let mut standing_source=cached_standing;let mut standing_pixels=cached_tree_pixels;let standing_error=None;
                 let mut pavement_error=None;
                 let mut asphalt_error=None;
@@ -3836,6 +3838,7 @@ impl App {
                         if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,4).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,4).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,4).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
+                        if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(4).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
                         if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,4).await.context("required standing tree picture bank")?;}
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
@@ -4009,7 +4012,7 @@ impl App {
                     asphalt_source,
                     pavement_source,
                     setts_source,
-                    setts_error,
+                    setts_error,land_use_error,
                     standing_source,standing_pixels,standing_error,
                     pavement_error,
                     asphalt_error,
@@ -4301,6 +4304,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
+            let packet=self.land_use_packet(packet)?;
             let packet=packet.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 &target,
@@ -4459,6 +4463,7 @@ impl App {
         record["asphalt_material"] = self.asphalt_status();
         record["pavement_material"] = self.pavement_status();
         record["paved_material"] = self.setts_status();
+        record["land_use_material"]=self.land_use_status();
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
         record["paint_material"] = self.paint_status();
@@ -6256,6 +6261,7 @@ impl App {
             value["asphalt_material"] = self.asphalt_status();
             value["pavement_material"] = self.pavement_status();
             value["paved_material"] = self.setts_status();
+            value["land_use_material"]=self.land_use_status();
             value["standing_trees"]=self.standing_tree_status();
             value["foot_shade"] = self.foot_shade_status();
             value["paint_material"] = self.paint_status();
@@ -7906,7 +7912,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet {
+                    match packet.and_then(|packet|self.land_use_packet(packet)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));

@@ -4,6 +4,7 @@ mod building_plaster_base;
 mod building_plaster_mips;
 #[path = "../src/canonical_hash.rs"]
 mod canonical_hash;
+#[allow(dead_code)] // include-only carrier exercises a subset of device-loss helpers
 #[path = "../src/device_loss.rs"]
 mod device_loss;
 use building_plaster_base::*;
