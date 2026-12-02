@@ -77,7 +77,12 @@ and have zero Building/lining SourceIR intersections in the Walker volume.
 The original down-bank fallback and failed appearance receipts remain preserved.
 No teleport, camera turn, arbitrary lift or footprint erasure fixes this route.
 
-Root's existing ordinary funicular scenario adds `--rapier-r1 --station-passages`:
+Root's existing ordinary funicular scenario adds `--station-passages` and
+requires the live tile's authenticated `source_ground` producer. The regular
+Physical profile retains the real Inspector/fare contract; it does not need IR
+emission to use the same ground/raster/lining. R1-only plus police remains refused
+by the existing Native interop guard; R2 rail proxies stay required and unfinished.
+The original rejected R1 launch is preserved. The ordinary route is:
 walk to Újezd, board the real cable car, ride, alight using the original E policy,
 then walk through the actual south passage to the public footway. Material and
 tile ownership are asserted before the walk-out views. Existing save/pause/reload
