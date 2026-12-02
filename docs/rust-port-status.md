@@ -2,6 +2,19 @@
 
 ## Playable integration checkpoint, 2 December
 
+Browser audio `7be25adf` and real WebGL context recovery `7b132dce` are integrated.
+Trusted input activates the actual door recording and shared Rust event/recipe;
+pause/mute retire voices. WebGPU `1796246006184-12876` and WebGL2
+`1796245938346-21616` pass the combined ordinary drive, Source saves and explicit
+device recovery. The latter also loses/restores the real canvas context, holds
+movement, rebuilds once and preserves Game/progression/Source bytes; its recovered
+view is reviewed. Earlier audio receipts remain accepted. Frozen audio bundle
+`bd9c6cfa6618` predates the additional context handler and remains immutable.
+Engine/gait/world audio, wider browser content, native comparison, mobile/XR and
+hardware/initialization loss qualification stay required. Public-only Claude Opus
+high assessed GL restoration APIs; pinned source and actual browser checks informed
+the implementation. The full audio and B1 stages remain open.
+
 Combined native candidate `2ff0f530` (source `bf44d09d`) now includes scheduled
 bus takeover/driver release/Physical driving/doors/loose-car Source saves, complete
 close OBUV frontages and supported doorsteps, authentic Czech street plates,
@@ -13,7 +26,21 @@ corrected genuine mature-tree case passes against the same linked dependencies.
 R17e passes actual Bus/Minibus Source capture/restore, funicular Source base-anchor
 capture, release and shared/browser Wasm checks. One immutable candidate is used
 for the affected police, combined bus/waiting/driving, OBUV and street-plate routes;
-live acceptance is pending. Reuse unchanged earlier lifecycles and retain failures.
+live acceptance failed and is not claimed. Police and bus cold restore both stall
+with required tiles missing: idle384MiB worker credit and optional resources block
+the placement/Scene dependency. Home OBUV does not publish; the close64MiB job
+also lacks cache headroom. The real street-plate route exhausts its ordinary-car
+bypass wall time while still moving. All four failed receipts are preserved under
+the R17 practical batch. Owners coordinate one phased worker-credit fix and a
+small existing-observer correction without raising limits or relaxing support.
+Reuse unchanged earlier lifecycles.
+
+Native/browser input-comparison preflight also found the resident native MVP
+still passing typed material ranges to the old flat-mesh upload path. The shared
+renderer now offers bounded retained spatial-page installation for resident
+worlds; native and browser consume it with the same256MiB limit and actual tile
+ticket. Focused native strict compilation passes. The failed original launch is
+preserved; live comparison awaits the next compatible native build.
 
 Independent owners continue full authored station passages for supported Petřín
 alighting/walking, house style4 then functionalist frontages, and finite police

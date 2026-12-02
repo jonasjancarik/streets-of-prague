@@ -12,8 +12,12 @@ ordered list below governs current work; older assignment notes are historical.
    checks. Its sole failed crown fixture selected adjacent unsupported young
    wood; the physics owner corrected the positive setup to actual mature wood
    without changing the guard or assertions. Reuse those passes and the focused
-   correction; finish bus/funicular save checks and one release/Wasm build, then
-   batch the affected ordinary routes on that binary. Preserve failed receipts.
+   correction. Bus/funicular save checks and release/Wasm pass. Actual police/bus
+   cold restore and close OBUV routes expose shared cache-credit starvation;
+   physics owns one phased worker-credit/bootstrap fix, coordinated with the
+   presentation owner. The street route needs only the bounded existing bypass
+   observer correction. Preserve failed receipts; rerun the affected batch after
+   integrating these fixes and the complete station passage slice.
 2. Transit owns complete authored station passages: real raster, wall cuts,
    lining, support and rendering together. Next finished behavior is alighting
    at Petřín and walking out on supported ground under unchanged Source exits.
@@ -22,9 +26,11 @@ ordered list below governs current work; older assignment notes are historical.
    through the existing complete-frontage consumer and ordinary route. Physics
    independently owns finite police motion handoff, preserving AI/contact/event
    and arrest behavior with one authority per body. Both return runnable slices.
-4. Integration independently connects browser audio using shared Rust event and
-   sound recipes, then native state comparison and required wider browser gates.
-   Existing browser walk/drive, Source saves and device recovery evidence is reused.
+4. Integration has connected browser audio through shared Rust events/recipes and
+   real WebGL context restoration; combined ordinary checks pass on both backends.
+   Native state comparison found an old resident-world typed-material upload
+   regression. Its shared retained-page fix compiles; include it in the next native
+   batch, then continue comparison and all required wider browser/platform gates.
 
 Feature owners deliver their application wiring and practical scenario, rather
 than leaving final adapters to Main. Use focused development checks and batch

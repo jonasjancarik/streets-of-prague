@@ -23,11 +23,6 @@ impl BrowserGpu {
         descriptor.backends = backends;
         let instance = wgpu::Instance::new(descriptor);
         let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
-        let chunks = sop_world::chunks::partition(&mvp.world.mesh, 64.)?;
-        ensure!(
-            chunks.iter().map(|c| c.bytes()).sum::<usize>() <= 256 * 1024 * 1024,
-            "bounded browser world exceeds retained GPU budget"
-        );
         let mut renderer = Renderer::new(
             &instance,
             Some(&surface),
@@ -35,8 +30,6 @@ impl BrowserGpu {
             Profile::Portable,
         )
         .await?;
-        renderer.prepare_streaming().await?;
-        renderer.begin_streaming();
         // The Stage2 host retains one complete bounded scene, not a streaming
         // tile cache. Its page lease lasts exactly as long as this WebGame.
         let first = &mvp.world.index.tiles[0];
@@ -44,10 +37,9 @@ impl BrowserGpu {
             tile: sop_world::streaming::TileId(first[0], first[1]),
             generation: 1,
         };
-        for chunk in &chunks {
-            renderer.upload_chunk(ticket, chunk)?;
-        }
-        renderer.commit_tile(ticket);
+        renderer
+            .prepare_resident_world(&mvp.world.mesh, ticket, 256 * 1024 * 1024)
+            .await?;
         renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
         let width = canvas.width().clamp(1, 4096);
         let height = canvas.height().clamp(1, 4096);

@@ -566,6 +566,33 @@ impl Renderer {
         ));
         Ok(())
     }
+    /// Retain a complete bounded world through the same typed spatial pages as
+    /// streamed tiles. The host owns this ticket for the resident world's life.
+    pub async fn prepare_resident_world(
+        &mut self,
+        mesh: &Mesh,
+        ticket: sop_world::streaming::Ticket,
+        max_bytes: usize,
+    ) -> Result<()> {
+        let chunks = sop_world::chunks::partition(mesh, 64.)?;
+        let mut bytes = 0usize;
+        for chunk in &chunks {
+            bytes = bytes
+                .checked_add(chunk.bytes())
+                .context("resident world byte overflow")?;
+            anyhow::ensure!(
+                bytes <= max_bytes,
+                "resident world exceeds retained GPU budget"
+            );
+        }
+        self.prepare_streaming().await?;
+        self.begin_streaming();
+        for chunk in &chunks {
+            self.upload_chunk(ticket, chunk)?;
+        }
+        self.commit_tile(ticket);
+        Ok(())
+    }
     /// Readiness-only preparation. Assets remain host-owned; decoded CPU mip
     /// chains are dropped once their shared textures/bindings are installed.
     pub async fn prepare_tunnel_finishes(

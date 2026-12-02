@@ -4072,7 +4072,30 @@ impl App {
                 } else {
                     &scene.as_ref().context("no scene")?.mesh
                 };
-                let mut renderer = Renderer::new(&instance, Some(&surface), mesh, profile).await?;
+                let resident_pages = !streamed
+                    && (!mesh.materials.is_empty()
+                        || !mesh.double_sided.is_empty()
+                        || !mesh.visibility.is_empty());
+                let empty_mesh = sop_world::Mesh::default();
+                let mut renderer = Renderer::new(
+                    &instance, Some(&surface),
+                    if resident_pages { &empty_mesh } else { mesh }, profile,
+                ).await?;
+                if resident_pages {
+                    let tile = if let Some(mvp) = &mvp {
+                        let first = mvp.world.index.tiles.first()
+                            .context("resident world has no tile")?;
+                        sop_world::streaming::TileId(first[0], first[1])
+                    } else {
+                        let tile = &scene.as_ref().context("resident scene absent")?.tile;
+                        sop_world::streaming::TileId(tile.i, tile.j)
+                    };
+                    renderer.prepare_resident_world(
+                        mesh,
+                        sop_world::streaming::Ticket { tile, generation: 1 },
+                        256 * 1024 * 1024,
+                    ).await?;
+                }
                 if streamed {
                     renderer.prepare_streaming().await?;
                     let uniform = initial_lighting
