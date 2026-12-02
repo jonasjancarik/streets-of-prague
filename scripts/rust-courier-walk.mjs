@@ -24,13 +24,13 @@ export function usableWalk(s,goal,endpointGap=10,goalLevel=null){
   assert(Math.abs(actualGap-w.gap)<1e-6,'walking endpoint summary names another gap');
   return w;
 }
-export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,onObstruction=null}){
+export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,onObstruction=null,stepAllowance=null}){
   let s=await call({op:'status'}),way,index=0,steps=0,queries=0,readyPaths=0,stalled=0,best=Infinity,obstructionTried=false;
-  let lastControl=null;const detours=[];
+  let lastControl=null,allowance={profile:'default_courier',max_steps:7200},allowanceSet=false;const detours=[];
   const start=Date.now(),records=[],controls=[],wait={polls:0,steps:0,wall_ms:0};
-  const check=()=>{assert(Date.now()-start<120000&&steps<7200,'bounded ordinary walking approach exhausted');
+  const check=()=>{assert(Date.now()-start<120000&&steps<allowance.max_steps,'bounded ordinary walking approach exhausted');
     assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused&&s.game.walker.flight==null,'walking lost actual foot control');guard(s);};
-  async function advance(input,count){const before=s;s=await step(input,count);steps+=count;onStep(before,s,count);
+  async function advance(input,count){if(stepAllowance){count=Math.min(count,allowance.max_steps-steps);assert(count>0,'bounded ordinary walking approach exhausted');}const before=s;s=await step(input,count);steps+=count;onStep(before,s,count);
     const contact=s.crowd?.person_contacts;
     lastControl={steps,count,index,input,target:way?.points[index],before:[before.game.walker.x,before.game.walker.y],after:[s.game.walker.x,s.game.walker.y],heading:s.game.walker.h,velocity:[s.game.walker.vx,s.game.walker.vy],clock:s.progress.clock,mutations:contact?.mutation_records?.slice(0,2)};
     if(controls.length<64&&(steps%30<count||contact?.mutations>0))controls.push(lastControl);
@@ -49,7 +49,13 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
           const began=Date.now();assert(wait.polls<1200&&wait.steps<1200&&wait.wall_ms<60000,'walking access/metadata remained unready');
           wait.polls++;wait.steps++;await advance({},1);await sleep(10);wait.wall_ms+=Date.now()-began;way=undefined;continue;
         }
-        way=usableWalk(s,goal,endpointGap,goalLevel);qualifyWay(s,way);readyPaths++;index=0;best=Infinity;stalled=0;obstructionTried=false;
+        way=usableWalk(s,goal,endpointGap,goalLevel);qualifyWay(s,way);
+        if(stepAllowance&&!allowanceSet){
+          const admitted=stepAllowance(way,steps);
+          assert(admitted&&Number.isInteger(admitted.max_steps)&&admitted.max_steps>=7200&&admitted.max_steps<=36000&&admitted.max_steps>steps,'invalid bounded walking allowance');
+          allowance=admitted;allowanceSet=true;
+        }
+        readyPaths++;index=0;best=Infinity;stalled=0;obstructionTried=false;
         if(readyPaths===1)mark(`courier-${label}-actual-walking-way`,s);
       }
       assert(index<way.points.length,'actual walking way ended before Source arrival; no invented goal connector');
@@ -70,8 +76,8 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
       assert(stalled<240,'actual walking route is obstructed');
     }
     mark(`courier-${label}-ordinary-foot-arrival`,s);
-  }finally{mark(`courier-${label}-walk-summary`,{...s,courier_walk:{label,goal,steps,queries,ready_paths:readyPaths,wait,records,controls,last_control:lastControl,detours,waypoint_index:index,target:way?.points[index],way_revision:way?.revision}});}
-  return {label,goal,steps,queries,ready_paths:readyPaths,wait,records,detours,point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock};
+  }finally{mark(`courier-${label}-walk-summary`,{...s,courier_walk:{label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,controls,last_control:lastControl,detours,waypoint_index:index,target:way?.points[index],way_revision:way?.revision}});}
+  return {label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,detours,point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock};
 }
 export async function selfTest(){
   const s={game:{walker:{x:0,y:0,h:0},walker_support:{level:0}},navigation:{revision:1},walk_route:{state:'ready',profile:'native_known_foot',revision:1,from:{x:0,y:0,level:0},goal:{x:50,y:0,level:null},start_access:true,start_gap:2,reached:true,nearest_path:false,gap:0,length:48,points:[[2,0],[50,0]],stations:[0,48]}};

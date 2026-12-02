@@ -164,3 +164,26 @@ default controls are unchanged. The Praha wrapper now retains the supplied
 first64 sampled rows are full; local preflight failures are retained too.
 Focused Node syntax/source-plan/local-refusal checks pass without a game, GPU
 or Rust rebuild. Root must replay/review before any new traversal qualification.
+
+The next unchanged-binary receipt `1796173693006-19508` verifies the actual
+left0.9 m local maneuver: 150 genuine Surface queries and291 ordinary ticks,
+reaching `[-4505.7803,2274.9878]` and then requesting a new route. It remains
+**failed overall**: the shared7200-tick walking limit fires at7202 while the
+walker is still progressing near `[-4497.9531,2317.6632]`. No collision or
+underpass completion is inferred from that limit failure.
+
+Only the Western caller now derives a finite allowance ONCE from the first
+matched usable Core Way. For this actual521.8677698 m /67-point Way and its
+10.1593596 m certified start gap, the allowance is33,712 ticks: actual length
+plus start gap at a conservative1.2 m/s planning pace (below ordinary .4-throttle
+1.44 m/s), .5 s per real point for turns/settling,5 s final settling, and the
+existing four×1200-tick local-maneuver ceiling. Any already-consumed readiness
+ticks are included. The admitted components and limit are retained in
+`courier_walk.step_allowance` and the successful walking receipt; replanning
+does not reset or expand it. An actual derived result above36,000 ticks refuses
+before following that Way. Western final batches are clipped to the remaining
+admitted steps. The default Courier7200 limit,120 s real walking wall bound,
+240 stalled ticks, four local detours and600 s owned-scenario wall bound stay
+unchanged. No Source deadline, speed, route, arrival or support rule changes.
+Focused syntax/actual-length allowance/refusal and existing walking checks pass;
+Root owns the unchanged-binary replay. No Rust build/game/GPU was run in lane.

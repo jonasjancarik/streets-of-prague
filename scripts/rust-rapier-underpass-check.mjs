@@ -8,6 +8,20 @@ import {neighborStatus} from './rust-rapier-r1-check.mjs';
 import {treeDetours} from './rust-rapier-underpass-tree-walk.mjs';
 const same=(a,b)=>a[0]===b[0]&&a[1]===b[1],speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+export function westernWalkingAllowance(way,consumed=0){
+  assert(Number.isFinite(way.length)&&way.length>=0&&Number.isFinite(way.start_gap)&&way.start_gap>=0
+    &&Array.isArray(way.points)&&way.points.length>=2&&way.points.length<=8192&&Number.isInteger(consumed)&&consumed>=0,'actual first Way required for walking allowance');
+  // Ordinary .4 forward throttle targets1.44m/s. Reserve a slower1.2m/s
+  // planning pace, .5s per real point for turning/settling, and the SAME four
+  // <=1200-tick local maneuvers. This is a finite external-driver allowance,
+  // never a Source clock/deadline, collision or arrival predicate change.
+  const metres=way.length+way.start_gap,minimum_speed=1.2,point_settle_seconds=.5*way.points.length,
+    detour_steps=4*1200,settle_seconds=5;
+  const max_steps=Math.max(7200,consumed+Math.ceil(60*(metres/minimum_speed+point_settle_seconds+settle_seconds))+detour_steps);
+  assert(max_steps<=36000,'actual first Western walking Way exceeds finite600sim-second allowance');
+  return{profile:'western_actual_first_way',max_steps,first_way_length:way.length,start_gap:way.start_gap,points:way.points.length,
+    admitted_after_steps:consumed,minimum_speed,point_settle_seconds,settle_seconds,detour_steps,hard_max_steps:36000};
+}
 export function westernPlan(tile,contact){
   assert.equal(tile.i,51);assert.equal(tile.j,61);
   const street=tile.drive.find(e=>e.id==='1838549219>25674684>0');
@@ -72,7 +86,7 @@ export async function observeWestern({call,step,shot,mark,source,recordWalkRoute
     const result=await walkSourceRoute({call,step:async(input,count=1)=>{await advance(input,count);const w=s.game.walker;
       if(s.game.walker_support.level===-1)for(let i=0;i<plan.tunnel.length;i++)if(!traversal[i]&&Math.hypot(w.x-plan.tunnel[i][0],w.y-plan.tunnel[i][1])<1)
         traversal[i]={point:[w.x,w.y],level:s.game.walker_support.level,height:s.game.walker_support.height,elapsed:s.game.elapsed};
-      return s;},mark,recordWalkRoute},{goal,label,arrived,endpointGap:.5,goalLevel,onObstruction:localTrees.onObstruction,guard:v=>{
+      return s;},mark,recordWalkRoute},{goal,label,arrived,endpointGap:.5,goalLevel,onObstruction:localTrees.onObstruction,stepAllowance:westernWalkingAllowance,guard:v=>{
         guard(v);assert(!v.game.driving);originalHatch(v,{occupied:false});
         assert(Math.hypot(v.game.car.x-parked.x,v.game.car.y-parked.y)<5,'actual null-control Hatch rolled outside this bounded review');
       }});s=await call({op:'status'});return result;
