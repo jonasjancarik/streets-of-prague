@@ -268,6 +268,13 @@ impl Streaming {
                 return Ok(true);
             }
             let candidate = pending.candidate.as_mut().unwrap();
+            if !self.cache.replacement_leaves_temporary_room(
+                &pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,
+                sop_world::tile_job::physics_budget::WORKER_BYTES,
+            ) {
+                self.upgrades.wait=Some("replacement_retained_cook_headroom");
+                return Ok(true);
+            }
             if !pending.charged {
                 candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes());
                 if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
@@ -410,6 +417,9 @@ impl Streaming {
             self.upgrades.wait = Some("shared_job_slots");
             return Ok(());
         }
+        // A direct capture owns the same single cook lane until its actual
+        // completion is published, including cancellation.
+        if !self.physics_jobs.is_empty(){return Ok(());}
         self.upgrades
             .failed
             .retain(|(epoch, _)| *epoch == physics.epoch());
@@ -438,11 +448,8 @@ impl Streaming {
         let Some((old, digest, world, chunks)) = selected else {
             return Ok(());
         };
-        if self
-            .cache
-            .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
-            .is_none()
-        {
+        let mut permit=self.r1_idle_worker.take().or_else(||self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES));
+        if permit.is_none() {
             self.upgrades.budget_refusals = self.upgrades.budget_refusals.saturating_add(1);
             self.upgrades.budget_before = self.cache.counts().cpu_bytes;
             let camera = self.coverage.at(eye);
@@ -489,15 +496,14 @@ impl Streaming {
                 self.upgrades.retired.push(ticket);
             }
             self.upgrades.budget_after = self.cache.counts().cpu_bytes;
+            permit=self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES);
         }
-        let Some(permit) = self
-            .cache
-            .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
-        else {
+        let Some(permit) = permit else {
             self.upgrades.wait = Some("other_retained_worker_cpu");
             return Ok(());
         };
         let Some(replacement) = self.cache.begin_replacement(old, external) else {
+            self.r1_idle_worker=Some(permit);
             return Ok(());
         };
         if let Err(e) = physics.expect_upgrade(physics.epoch(), replacement.next()) {

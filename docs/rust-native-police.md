@@ -5,6 +5,12 @@ arrest, supported arrival, HUD, siren and Source heat-save consumers. It require
 `--cycles --near-traffic-cache FILE --source-atmosphere` and refuses the R1/R2
 profiles until their real responder/retirement consumers are installed. This is
 a runnable development profile awaiting ordinary live qualification.
+Same-binary repeat `1796193834722-14380` passes the corrected witness-approach
+criterion but stops before crime at the actual retained graph budget:
+131,345,357/134,217,728B with22 ready metadata tiles and20 live World tiles.
+The pending genuine53_58 metadata tile is retained in the failed receipt;
+native exits0. Graph admission/ownership is being repaired with the Metro
+inspector slice, without increasing the cap or claiming a live arrest.
 Physical is the only supported handling mode. The shared Rapier migration
 remains separate; the policy emits ordinary controls and adds no rigid solver.
 

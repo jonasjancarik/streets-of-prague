@@ -34,6 +34,21 @@ the same binary and retain actual exposure/crime requirements. No world actors
 are removed and failed receipts remain failed. Ready precipitation after
 recovery/fresh and complete live police/rider/trunk acceptance remain open.
 
+The next same-binary repeats expose actual integration blockers, rather than
+new accepted contacts. `1796193153823-45776` proves the paused exposure retry
+produces a ready final weather picture, then the detached bin blocks the chosen
+tree approach and quiet contact diagnostics exhaust the observer's record cap.
+`1796193456567-33152` follows genuine level-zero roads to the52_62 boundary,
+where collider cooking cannot obtain its384MiB envelope from the existing768MiB
+cache while city/camera support is pinned. Root is reserving that same cooking
+credit before ordinary scene residency and lending it to actual source jobs.
+No memory cap, actor identity or source geometry is changed.
+Police repeat `1796193834722-14380` reaches the genuine128MiB retained graph
+limit before an observed crime; the player owner is fixing admission alongside
+the complete Metro inspector feature. All three native children exited0; their
+acceptance results remain failed. These repairs join general deck finishes and
+the owned Van migration in the next compatible build batch.
+
 The ordinary [HUD](rust-native-hud.md#compact-ordinary-picture) is now compacted
 around three essential rows, with contextual notices retained and detailed
 controls on F1. Its six existing release HUD checks pass, including the actual

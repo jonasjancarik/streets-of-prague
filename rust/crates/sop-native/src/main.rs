@@ -7507,9 +7507,14 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             Event::PhysicsUpgrade(done) => {
-                if let Some(stream)=&mut self.streaming
-                    && let Err(error)=stream.complete_r1_upgrade(&mut self.physics,*done) {
+                if let Some(stream)=&mut self.streaming {
+                    let result=stream.complete_r1_upgrade(&mut self.physics,*done);
+                    // A failed/stale completion may release its borrowed
+                    // envelope. Restore it before another tile event runs.
+                    stream.restore_r1_worker();
+                    if let Err(error)=result {
                         self.fail(event_loop,format!("R1 upgrade completion: {error:#}"));
+                    }
                 }
             }
             Event::StreamTile(ticket, result, _map_scope) => {

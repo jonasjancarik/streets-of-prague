@@ -207,6 +207,21 @@ impl<T> Cache<T> {
         );
         Ok(())
     }
+    /// Check the final resident set can restore a borrowed worker envelope.
+    /// The current envelope already covers the old/candidate overlap; only
+    /// the atomic publication's final resident delta is relevant here.
+    pub fn replacement_leaves_temporary_room(
+        &self, key:&Replacement, cpu_bytes:usize, permit:&TemporaryCpu, room:usize,
+    )->bool {
+        if !self.replacement_current(key) || !self.owns_temporary_cpu(permit) {return false;}
+        let resident=self.entries.values().map(|e|e.cpu_bytes).sum::<usize>();
+        let temporary=self.temporary_cpu.load(Ordering::Acquire);
+        resident.checked_sub(self.entries[&key.old.tile].cpu_bytes)
+            .and_then(|n|n.checked_add(cpu_bytes))
+            .and_then(|n|n.checked_add(temporary.checked_sub(permit.bytes)?))
+            .and_then(|n|n.checked_add(room))
+            .is_some_and(|n|n<=self.budget.cpu_bytes)
+    }
     pub fn prepare_reserved_replacement<'a>(
         &'a mut self,
         key: &Replacement,
@@ -387,6 +402,9 @@ mod tests {
         assert!(cache.check_replacement(&key, 40, 16).is_err());
         let (foreign, _) = self::old();
         let other = foreign.reserve_temporary_cpu(80).unwrap();
+        assert!(cache.replacement_leaves_temporary_room(&key,40,&permit,88));
+        assert!(!cache.replacement_leaves_temporary_room(&key,40,&permit,89));
+        assert!(!cache.replacement_leaves_temporary_room(&key,40,&other,0));
         assert!(
             cache
                 .check_reserved_replacement(&key, 40, 16, &other)

@@ -4,6 +4,15 @@ This connects the existing native Source rider ejection to the opt-in original
 Hatch R2 mover. It is not default driving migration, ragdoll physics, police
 interoperability or live acceptance. Root owns the serialized device run.
 
+Current frozen8bff run `1796193456567-33152` successfully follows a fixed real
+level-zero corridor, including ordinary alignment, then stops at actual52_62
+collider readiness. The cache retains558,886,094B and has246,420,274B headroom,
+below the existing384MiB cooking envelope; required city/camera owners cannot
+be retired. There is no Scene fault or accepted ejection. The failed result
+retains5,397 readiness yields and a clean native exit. Cooking admission is being
+fixed in the shared streaming path; the observer does not skip the boundary,
+move a rider or treat a readiness hold as a completed physics step.
+
 Initial shared run `1796186113164-14092` on frozen `ccb189db` remains failed
 before the rider helper: the old road-clear Western reverse backed into genuine
 car32:1 stopped at`[-4199.978,2214.067]`. Scene reports no fault or consumer hold;

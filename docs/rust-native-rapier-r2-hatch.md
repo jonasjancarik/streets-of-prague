@@ -149,6 +149,16 @@ Eye/normal overhead, pause, real Destroyed callback/recovery, Source F5/menu loa
 and fresh-process reconstruction. Tree/consumer/support/budget refusals remain
 explicit failures. Existing R1 scenario controls/defaults are preserved.
 
+The next streaming candidate keeps the existing384MiB cooking reservation idle
+inside the unchanged768MiB cache before ordinary/fine data fills residency.
+Source capture or normal-to-R1 replacement borrows that same token; cooking
+uses one shared worker lane and the other job slot remains available. A finished
+replacement must prove its final residents leave room to restore the token
+before publishing new owners. Cancellation keeps its real worker charge until
+completion. Diagnostics report idle credit separately from captured work.
+This changes admission order, not source geometry, actor counts or memory caps;
+its actual city-boundary qualification remains pending in the next shared build.
+
 Focused CPU evidence:17 physics cases pass, including actual Home/neighbor/Praha
 cooks, first-query visibility, real-profile drive/steer/brake/readback and glancing
 normal-only receipt. A native Motion case proves the real same lease receives
