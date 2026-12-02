@@ -79,8 +79,26 @@ Paused capture uses a read-only collision-readiness query; paused restore valida
 support before retaining the caller's pause state. No simulation tick is advanced
 to save or recreate graphics.
 
+Browser sound now activates from a trusted key or pointer gesture and plays the
+actual `bump-door.m4a` recording for shared `Game.advance_presentation` door-shut
+events. This also connects the previously missing Source door presentation clock.
+Shared Rust `sound::door_recipe` supplies spatial gain, stereo, filter and rate;
+its independent audio random stream does not advance gameplay randomness. The
+Web Audio adapter retains the Source0.8 master and -14dB/4:1 compressor, bounds
+voices to8, disconnects retired nodes and stops voices on pause/mute/recovery.
+Decode is generation guarded and bounded; the actual clip is0.520s/99,832B decoded.
+The M key and Sound button work. No recording is queued before readiness.
+
+`--audio --source-saves --recovery` reuses the ordinary walk/entry/drive/exit
+scenario. Actual WebGPU receipt `1796245506601-15544` and WebGL2 receipt
+`1796245522025-26308` pass trusted activation, actual shut event/recipe playback,
+pause/mute cleanup, Source saves and graphics recovery with no console errors.
+Eye and TPV pictures were reviewed. This qualifies bounded door playback and
+activation; engine, footsteps and remaining world sounds are still required.
+It is not full audio, mobile, performance or exact PCM qualification.
+
 Still required for B1: native input/state
-comparison, audio activation,
+comparison, remaining audio,
 startup/size/memory and mobile results. This initial host intentionally writes
 no private Game JSON as an incompatible Source save. Wider native features,
 controllers/touch/accessibility, WebGL2 alternatives and actual headset XR

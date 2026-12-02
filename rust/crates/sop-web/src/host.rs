@@ -34,6 +34,7 @@ pub struct WebGame {
     backend: String,
     unavailable_frames: u8,
     session: crate::session::Session,
+    audio: crate::audio::Audio,
 }
 
 #[wasm_bindgen]
@@ -62,6 +63,14 @@ impl WebGame {
     pub fn pause(&mut self, paused: bool) {
         self.game.paused = paused;
         self.accumulator = 0.;
+        self.audio.clear();
+    }
+
+    pub fn audio_state(&mut self, running: bool, on: bool, seconds: f64) -> Result<(), JsValue> {
+        self.audio.state(running, on, seconds).map_err(js_error)
+    }
+    pub fn take_audio(&mut self) -> Result<String, JsValue> {
+        self.audio.take().map_err(js_error)
     }
 
     pub fn interact(&mut self) -> bool {
@@ -244,6 +253,7 @@ impl WebGame {
             backend,
             unavailable_frames: 0,
             session,
+            audio: crate::audio::Audio::default(),
         })
     }
 
@@ -301,6 +311,9 @@ impl WebGame {
                 self.steps += 1;
             }
         }
+        let door_events = self
+            .game
+            .advance_presentation(if self.game.paused { 0. } else { dt });
         let frame = sop_core::presentation::try_extract(&self.game, self.mvp.world.as_ref())
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?;
         let gpu = self.gpu.as_mut().context("graphics recovery in progress")?;
@@ -365,6 +378,7 @@ impl WebGame {
             self.mvp.world.as_ref(),
             if self.game.paused { 0. } else { dt },
         );
+        self.audio.doors(door_events, &self.game, camera)?;
         match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(output)
             | wgpu::CurrentSurfaceTexture::Suboptimal(output) => {
@@ -403,7 +417,7 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot()}),
+            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot()}),
         )?)
     }
 }

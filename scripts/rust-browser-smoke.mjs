@@ -8,14 +8,15 @@ import {resolve,join} from 'node:path';
 import {checkIn} from './game-lock.mjs';
 import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||a==='--recovery'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||/^--(?:assets|port)=.+$/.test(a)));
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
 assert(Number.isInteger(port)&&port>0&&port<65536);
 const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
-const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/index.html'];
+const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/index.html'];
+if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));let slot,server,browser;
@@ -39,14 +40,32 @@ try{
   const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return null;const e=gl.getExtension('WEBGL_debug_renderer_info');const info={vendor:gl.getParameter(e?e.UNMASKED_VENDOR_WEBGL:gl.VENDOR),renderer:gl.getParameter(e?e.UNMASKED_RENDERER_WEBGL:gl.RENDERER)};gl.getExtension('WEBGL_lose_context')?.loseContext();return info;},backend);
  const record=(label,state)=>{result.trace.push({label,state});return state;};
  const first=record('cold',await page.evaluate(()=>__rust.step(1)));assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
+ if(args.includes('--audio')){
+  assert.equal((await page.evaluate(()=>__rust.audioStatus())).state,'uninitialized','sound started before trusted input');
+  await page.keyboard.press('x');
+  await page.waitForFunction(()=>{const a=__rust.audioStatus();return a.ready&&a.state==='running'||a.error;},null,{timeout:15000});
+  const a=await page.evaluate(()=>__rust.audioStatus());assert(a.ready&&a.state==='running'&&!a.error,JSON.stringify(a));result.audio_activation=a;
+ }
  const walked=record('ordinary-walk',await page.evaluate(()=>__rust.step(60,{throttle:1})));assert(walked.game.distance_walked>first.game.distance_walked+.5);
  record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
  assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
+ if(args.includes('--audio')){
+  const a=await page.evaluate(()=>__rust.audioStatus());assert(entered.audio.door_events>0&&entered.audio.recipes>0&&a.played>0,'actual shared door-shut event did not reach Web Audio');assert(a.voices<=a.capacity&&!a.error);result.audio_entry=a;
+  const held=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});
+  assert.equal((await page.evaluate(()=>__rust.audioStatus())).voices,0,'pause retained sounding voices');
+  assert.deepEqual((await page.evaluate(()=>__rust.step(60))).game,held.game);
+  await page.evaluate(()=>__rust.pause(false));
+ }
  const driven=record('driven',await page.evaluate(()=>__rust.step(120,{throttle:.4})));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  const braked=record('braked',await page.evaluate(()=>__rust.step(180,{brake:true})));assert(Math.hypot(braked.game.car.vx,braked.game.car.vy)<.5);
  const carSave=args.includes('--source-saves')?await saveOccupied(page):null;
  assert(await page.evaluate(()=>__rust.interact()));const exited=record('exited',await page.evaluate(()=>__rust.step(180)));assert(!exited.game.driving&&!exited.game.boarding.play);
+ if(args.includes('--audio')){
+  const baseline=await page.evaluate(()=>({game:__rust.status().game,audio:__rust.audioStatus()}));await page.keyboard.press('m');
+  const muted=await page.evaluate(()=>({game:__rust.status().game,audio:__rust.audioStatus()}));assert(!muted.audio.on&&muted.audio.voices===0);assert.deepEqual(muted.game,baseline.game);assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false');
+  await page.keyboard.press('m');assert((await page.evaluate(()=>__rust.audioStatus())).on);result.audio_mute_controls=true;result.audio_scope='Trusted-gesture activation, actual shared door recording/recipes, pause/mute and bounded voice retirement; engine/gait/world sounds remain required.';
+ }
  if(carSave){result.source_saves=await observeSourceSaves(page,carSave,braked,exited);result.source_saves_connected=true;}
  for(const view of ['eye','third','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},view);await page.screenshot({path:join(out,view+'.png')});}
  const before=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});const after=record('paused-held',await page.evaluate(()=>__rust.step(120,{throttle:1})));assert.deepEqual(after.game,before.game);

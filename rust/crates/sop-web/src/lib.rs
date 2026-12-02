@@ -1,5 +1,7 @@
 //! Browser fetch adapter and executable shared Rust walking/driving host.
 #[cfg(target_arch = "wasm32")]
+mod audio;
+#[cfg(target_arch = "wasm32")]
 mod gpu;
 #[cfg(target_arch = "wasm32")]
 mod host;
