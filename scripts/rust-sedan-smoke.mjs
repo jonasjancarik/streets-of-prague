@@ -229,7 +229,10 @@ async function main(){
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
   // Scripted traffic initializes on the first ordinary step, not status polling.
   // Preserve the exact cold save clock here; every stepped state checks full readiness.
-  async function ready(label){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy&&(!taxiMissionCheck||s.taxi_mission?.available===true)){valid(s,false);validateSeated(s,vehicle);mark(label,s);return s;}await sleep(30);}throw Error(`owned readiness timeout: ${label}`);}
+  // Optional distant tiles can remain budget-refused on the full Prague map.
+  // Required support, ownership and the actual R2 readiness are checked here
+  // and by valid(); waiting for every wanted tile would prevent the first tick.
+  async function ready(label){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy&&(!taxiMissionCheck||s.taxi_mission?.available===true)){valid(s,false);validateSeated(s,vehicle);mark(label,s);return s;}await sleep(30);}throw Error(`owned readiness timeout: ${label}`);}
   async function startChild(slot,label){
     if(startupCheck){const d=validator.upgrade(JSON.parse(read(savePath(profile,slot),1024*1024)));assert(d&&d.car,'actual Source occupied save required');await startupForSaved(d,label);}
     if(facadeProof)assert.deepEqual(authenticateInitialFacadeCache({directory:facadeCache,data,indexRaw,point:initial}),facadeProof,'authenticated facade inputs/cache changed before launch');
