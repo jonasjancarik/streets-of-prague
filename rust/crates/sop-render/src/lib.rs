@@ -76,6 +76,7 @@ pub mod standing_trees;
 pub mod land_use;
 pub mod mapped_fences;
 pub mod static_tram;
+pub mod mapped_water;
 pub mod precipitation;
 mod renderer_owner;
 pub use renderer_owner::RendererOwner;

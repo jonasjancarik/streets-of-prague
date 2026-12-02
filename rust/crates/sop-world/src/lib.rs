@@ -72,6 +72,7 @@ pub mod tree_trunks;
 pub mod tunnel_earth;
 pub mod tunnel_interior;
 pub mod water_surface;
+pub mod mapped_water;
 
 pub const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub trait AssetSource {
