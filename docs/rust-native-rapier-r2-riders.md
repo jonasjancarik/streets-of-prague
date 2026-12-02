@@ -1,5 +1,28 @@
 # R2 rider contact consumer
 
+## Candidate route admission
+
+The frozen738/7fe replay selected a real approaching courier Bike33:1 only
+69.675m away, but the genuine directed DriveWay was516.419m/6edges. The old
+observer pinned that Euclidean candidate before its unchanged500m local-route
+gate, so it failed before contact despite a healthy Scene.
+
+Selection now checks actual read-only directions before pinning the first
+candidate. Missing/outside/no-route/partial, endpoint gap, local size limits and
+unsupported layered candidates are recorded compactly and skipped; malformed,
+stale or genuine Source error replies still fail. Candidates may be reconsidered
+only after actual graph revision, at least8m target movement or2m body movement.
+At most64 candidate searches occur within the existing1200 wait ticks,120s wall
+and12000 global control-step bounds. No actor, goal, support or population changes
+are made. A spontaneous real encounter during ordinary waiting keeps the same
+full-ID/finite-mass/ejection proofs and needs no invented route.
+
+Each probe retains actual reply hash/byte size, full target ID and compact route
+summary, including rejection reason. Node syntax and focused contract checks
+pass:516.419m rejection followed by a valid local candidate, actual unavailable
+states, and nonretryable malformed/error states. The failed live receipt remains
+failed; replay uses the same immutable binary with no Rust rebuild.
+
 The current finite-mass replacement is described in
 [Nearby ridden Bike authority](rust-native-rapier-r2-ridden-bike.md). The kinematic
 receipt and implementation notes below retain the original failed profile.

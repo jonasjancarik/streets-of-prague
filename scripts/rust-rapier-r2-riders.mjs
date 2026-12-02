@@ -9,6 +9,23 @@ const same=(a,b)=>actorKey({id:a})===actorKey({id:b});
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const selectionRadius=200; // Actual replay riders were152–178m north, still in Home52_61.
+const routeProbeLimit=64;
+export function riderRouteCandidate(s,goal){
+ const r=s.drive_route;
+ assert(r&&['ready','missing','outside','no_route','error'].includes(r.state),'invalid actual encounter directions state');
+ assert(Number.isSafeInteger(r.revision)&&r.revision===s.navigation.revision,'stale actual candidate directions');
+ const summary={state:r.state,revision:r.revision,reached:r.reached,gap:r.gap,length:r.length,
+  points:r.points?.length,edges:r.edges?.length,first:r.points?.[0],last:r.points?.at(-1),tile:r.tile};
+ assert.notEqual(r.state,'error',`actual encounter directions error: ${JSON.stringify(r)}`);
+ if(r.state!=='ready')return{rejection:r.state,summary};
+ if(!r.reached)return{rejection:'partial',summary};
+ assert(Number.isFinite(r.gap)&&r.gap>=0);
+ if(r.gap>8)return{rejection:'endpoint_gap',summary};
+ const way=usableWay(s,goal,8); // Malformed/stale/source-support contracts still fail.
+ if(way.length>500||way.points.length>256||way.edges.length>64)return{rejection:'local_profile_limits',summary};
+ if(!way.levels.every(l=>l===0))return{rejection:'layered_profile',summary};
+ return{way,summary,rejection:null};
+}
 // Observer feasibility only: this is not a predicted collision or a route.
 // A departing6.75m/s rider cannot yield Source's >3.5m/s normal threshold
 // when followed at9m/s. Select a real front-sector/approaching body instead.
@@ -56,6 +73,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  const until=Date.now()+120000,directions=[];let ticks=0,probes=0,accepted=null,target=null,best=Infinity,stalled=0;
  const observed=new Map(),eventIds=new Set(),dynamicObserved=new Map();
  let selection=null,lastControl=null,lastProbe=null,lastDirections=null,initialTurn=null,lastProbePose=null;
+ const routeChecks=[],rejectedRoutes=new Map();
  async function clearForward(label){
   const car=s.game.car,ux=Math.cos(car.h),uy=Math.sin(car.h),samples=[];
   const level=s.game.car_support.level??0;
@@ -94,17 +112,34 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  }
  try {
  // No reroll: retain real normal population/clock and choose only actual bodies.
- for(let n=0;n<1200&&!target;n++){
+ for(let n=0;n<1200&&!target&&!accepted;n++){
   const c=s.game.car;
   const candidates=(s.traffic.cycle_poses??[]).map(p=>({p,approach:riderApproach(c,p)})).filter(p=>p.approach)
    .sort((a,b)=>Number(b.p.courier!==null)-Number(a.p.courier!==null)||a.approach.distance-b.approach.distance);
-  target=candidates[0]?.p??null;
-  if(target)selection={point:[c.x,c.y],heading:c.h,target:structuredClone(target),approach:candidates[0].approach,
-   candidates:candidates.map(({p,approach})=>({id:p.id,courier:p.courier,...approach}))};
-  else await advance({handbrake:true});
+  for(const candidate of candidates){
+   const p=candidate.p,old=rejectedRoutes.get(actorKey(p));
+   // A rejected path is retried only after real actor/body movement or graph
+   // revision changes; stationary polling never starts another route search.
+   if(old&&old.revision===s.navigation.revision&&Math.hypot(p.x-old.goal[0],p.y-old.goal[1])<8
+    &&Math.hypot(c.x-old.from[0],c.y-old.from[1])<2)continue;
+   assert(routeChecks.length<routeProbeLimit,'bounded actual candidate route probes exhausted');
+   const goal=[p.x,p.y],clock=s.progress.clock;
+   s=await call({op:'drive_route',x:goal[0],y:goal[1]});guard(s);assert.equal(s.progress.clock,clock);
+   const checked=riderRouteCandidate(s,goal);lastDirections=checked.summary;
+   const raw=JSON.stringify(s.drive_route),bytes=Buffer.byteLength(raw);assert(bytes<=2*1024*1024,'actual candidate reply exceeds Source bound');
+   const record={id:p.id,goal,from:[c.x,c.y],revision:s.navigation.revision,...checked.summary,rejection:checked.rejection,
+    bytes,sha256:createHash('sha256').update(raw).digest('hex')};
+   routeChecks.push(record);
+   if(checked.rejection){rejectedRoutes.set(actorKey(p),record);continue;}
+   target=p;
+   selection={point:[c.x,c.y],heading:c.h,target:structuredClone(p),approach:candidate.approach,route:checked.summary,
+    candidates:candidates.map(({p,approach})=>({id:p.id,courier:p.courier,...approach}))};
+   break;
+  }
+  if(!target)await advance({handbrake:true});
  }
- assert(target,'no naturally admitted feasible front/approaching rider within bounded current graph');
- const approachTarget=target.id,approachGoal=[target.x,target.y];
+ assert(target||accepted,'no naturally admitted reachable front/approaching rider within bounded current graph');
+ const approachTarget=target?.id??accepted.event.car,approachGoal=target?[target.x,target.y]:[accepted.cycle_before.x,accepted.cycle_before.y];
  let localTarget=null;
  const closeRider=radius=>(s.traffic.cycle_poses??[]).map(p=>({p,approach:riderApproach(s.game.car,p)}))
   .filter(p=>p.approach&&p.approach.distance<=radius)
@@ -208,13 +243,13 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++){s=await step({handbrake:true},1);ticks++;guard(s);validateCycles(s);}
  assert(s.game.driving&&!s.game.boarding.play);
  mark('r2-rider-original-remounted',s);
- return{status:s,receipt:{start,target:accepted.event.car,approach_target:approachTarget,approach_goal:approachGoal,selection,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,surface_probe_policy:'three actual forward samples per2m/.1rad/level-or-phase change; native support and contacts every fixed step',captures,
+ return{status:s,receipt:{start,target:accepted.event.car,approach_target:approachTarget,approach_goal:approachGoal,selection,candidate_routes:routeChecks,candidate_route_probe_limit:routeProbeLimit,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,surface_probe_policy:'three actual forward samples per2m/.1rad/level-or-phase change; native support and contacts every fixed step',captures,
   observed_full_ids:[...observed.keys()],collision_count:s.game.collisions,damage:s.game.car.damage,
   legacy_nonmigrated_peers_kinematic:true,encounter_cycle_authority:'same_scene_finite_mass_dynamic_bike',finite_count_only_reservation:true,
   bag_branch_qualified:accepted.bag!==null,ragdoll_qualified:false,forced_encounter:false,visual_review_required:true}};
  }catch(error){
   const way=directions.at(-1)?.way;
-  const partial={start,target:target?.id,selection_radius:selectionRadius,selection,initial_turn:initialTurn,ticks,probes,accepted,last_control:lastControl,last_probe:lastProbe,last_directions:lastDirections,
+  const partial={start,target:target?.id,selection_radius:selectionRadius,selection,candidate_routes:routeChecks,candidate_route_probe_limit:routeProbeLimit,initial_turn:initialTurn,ticks,probes,accepted,last_control:lastControl,last_probe:lastProbe,last_directions:lastDirections,
    mounted_riders:(s.traffic.cycle_poses??[]).filter(p=>p.rider).slice(0,8).map(p=>({id:p.id,point:[p.x,p.y],velocity:[p.vx,p.vy],level:p.level,courier:p.courier,distance:Math.hypot(p.x-s.game.car.x,p.y-s.game.car.y),approach:riderApproach(s.game.car,p)})),
    nearby_vehicles:[...(s.traffic.poses??[]),...cyclePoses(s),...(s.motion?.poses??[])].map(p=>({id:p.id,point:[p.x,p.y],velocity:[p.vx,p.vy],rider:Boolean(p.rider)})).filter(p=>Math.hypot(p.point[0]-s.game.car.x,p.point[1]-s.game.car.y)<=20).slice(0,8),
    last:{point:[s.game.car.x,s.game.car.y],h:s.game.car.h,
@@ -227,6 +262,13 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
 }
 export function selfTest(){
  riddenTest();
+ const routeState=length=>({navigation:{revision:3},game:{car:{x:0,y:0,h:0},car_support:{level:0}},drive_route:{state:'ready',revision:3,from:[0,0,0],goal:[length,0],reached:true,gap:0,length,points:[[0,0],[length,0]],stations:[0,length],levels:[0,0],edges:[{id:'actual-query-fixture',speed:6}]}});
+ const long=routeState(516.419),local=routeState(40);
+ assert.equal(riderRouteCandidate(long,long.drive_route.goal).rejection,'local_profile_limits');
+ assert(riderRouteCandidate(local,local.drive_route.goal).way,'a later reachable candidate remains selectable');
+ for(const state of ['no_route','outside','missing']){const s=routeState(40);s.drive_route={state,revision:3};assert.equal(riderRouteCandidate(s,[40,0]).rejection,state);}
+ const fault=routeState(40);fault.drive_route={state:'error',revision:3,kind:'source',reason:'real failure'};assert.throws(()=>riderRouteCandidate(fault,[40,0]));
+ const bad=routeState(40);bad.drive_route.from[0]=1;assert.throws(()=>riderRouteCandidate(bad,[40,0]),'invalid Source/body proof is not an unreachable-candidate retry');
  const driver={x:0,y:0,h:0};
  const candidate={x:12,y:0,vx:-6.75,vy:0,level:0,rider:{}};
  assert.equal(riderApproach(driver,candidate).closing_bound,15.75);
