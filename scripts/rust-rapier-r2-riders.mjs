@@ -35,7 +35,7 @@ export function riderReceipt(s,old,event){
  assert(solved?.closing_speed>3.5&&Math.hypot(...solved.impulse)>0,'actual solved cycle normal receipt absent');
  const impact=s.motion.events.find(e=>e.detached&&same(e.detached,event.car)
   &&(e.a==='Foreground'||e.b==='Foreground'));
- assert(impact&&impact.contact.hit===solved.closing_speed,'existing Source shunt consumer absent');
+ assert(impact&&impact.hit===solved.closing_speed,'existing Source shunt consumer absent');
  const loose=s.motion.cycle_poses.find(p=>same(p.id,event.car));
  const person=s.crowd.state.poses.find(p=>same(p.id,event.person));
  assert(loose&&!loose.rider&&!s.traffic.cycle_poses.some(p=>same(p.id,event.car)), 'same cycle lease was lost or duplicated');
@@ -244,7 +244,7 @@ export function selfTest(){
  const event={car,person,bag:null,source_look:look,external:[7,9]};
  const loose={id:car,kind:'bike',courier:null,rider:null,x:0,y:0,h:0,height:0,vx:0,vy:0,paint:[0,0,0,1]};
  const s={cycles:{requested:true,contacts:{fault:null,bags:[]}},traffic:{cycle_poses:[]},
-  motion:{cycle_poses:[loose],events:[{a:'Foreground',b:{City:car},detached:car,contact:{hit:6}}]},
+  motion:{cycle_poses:[loose],events:[{a:'Foreground',b:'City(CityActorId { slot: 1, generation: 1 })',detached:car,hit:6}]},
   crowd:{state:{active:1,poses:[{id:person,state:'down',held:false,height:0,appearance:{look},rider_seed:104729}]}},
   physics:{epoch:7,scene:{steps:9},r2:{contacts:[{key:{Car:car},closing_speed:6,impulse:[900,0,0]}]}}};
  riderReceipt(s,old,event);

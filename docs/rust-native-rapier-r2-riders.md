@@ -1,5 +1,25 @@
 # R2 rider contact consumer
 
+## Actual northern encounter, 2 December
+
+Frozen `0a1573d5`, receipt `1796208197405-2356`, now cooks and publishes the
+real northern collider pair (68,142,960 B including R2 primitive capacity),
+reaches a genuine 8.984958 m/s closing contact, and produces the existing
+same-ID Source rider ejection and fallen person with preserved Look/seed.
+The observer stopped because it expected a nested contact DTO; native motion
+events actually expose flat `hit`. Its fixture and field check are corrected;
+the failed receipt remains failed.
+
+This is not physical acceptance. The current kinematic peer receives roughly
+11,300 Ns and its 90 kg Bike reaches about 125.6 m/s. The physics lane is
+replacing that approximation with genuine nearby Bike movement/contact
+authority in the same Rapier Scene, keeping Source AI intent, actor counts,
+leases, ejection/appearance/bag rules and actual world support. No velocity
+clamp or hidden impulse scaling substitutes for that migration. NPC prop
+notifications and Moto remain required follow-ons; existing player/owned prop
+rules stay intact. The genuine contacted rider in this receipt is non-courier;
+it does not qualify the bag branch.
+
 This connects the existing native Source rider ejection to the opt-in original
 Hatch R2 mover. It is not default driving migration, ragdoll physics, police
 interoperability or live acceptance. Root owns the serialized device run.
