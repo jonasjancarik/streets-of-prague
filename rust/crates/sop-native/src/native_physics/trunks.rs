@@ -509,7 +509,7 @@ impl Scene {
             } else {
                 0
             })
-            .is_none_or(|n| n > 1024 * 1024)
+            .is_none_or(|n| n > super::OWNER_RECORD_BYTES)
         {
             return Err(Error::Limit);
         }

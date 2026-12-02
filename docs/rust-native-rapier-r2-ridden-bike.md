@@ -1,5 +1,10 @@
 # Nearby ridden Bike authority
 
+The subsequent [NPC mapped-bin gameplay consumer](rust-native-rapier-r2-npc-props.md)
+adds genuine solved prop outcomes and selects2MiB records/94MiB shapes within
+the unchanged96MiB Scene. Numeric receipts below preserve this slice's historical
+1MiB record partition; they are not silently requalified under the new share.
+
 This opt-in R2 consumer replaces a nearby genuinely mounted Bike's kinematic
 proxy with the existing two-ray dynamic Bike controller. The real Traffic/loose
 CityVehicle lease and full ID stay in their Source owner. No actor constructor,

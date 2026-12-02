@@ -241,7 +241,7 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
     assert_eq!(scene.steps(), before);
     assert!(matches!(scene.retire(1, ticket), Err(Error::Pinned(_))));
     let status = scene.status();
-    assert!(status.owned_bytes < 1024 * 1024 && status.shape_reservation_bytes <= 63 * 1024 * 1024);
+    assert!(status.owned_bytes < super::super::OWNER_RECORD_BYTES && status.shape_reservation_bytes <= 63 * 1024 * 1024);
     eprintln!(
         "real owned Van shape={} records={} both sequences={} lease={:?}",
         status.shape_reservation_bytes,
@@ -436,7 +436,7 @@ fn real_home_bike_and_original_share_one_step_lease_and_two_actual_wheels() {
     assert_eq!(scene.steps(), before);
     assert!(matches!(scene.retire(1, ticket), Err(Error::Pinned(_))));
     let status = scene.status();
-    assert!(status.owned_bytes < 1024 * 1024 && status.shape_reservation_bytes <= 63 * 1024 * 1024);
+    assert!(status.owned_bytes < super::super::OWNER_RECORD_BYTES && status.shape_reservation_bytes <= 63 * 1024 * 1024);
     eprintln!(
         "real owned Bike shape={} records={} both sequences={} lease={:?}",
         status.shape_reservation_bytes,
@@ -486,7 +486,7 @@ fn real_home_ridden_bike_replaces_proxy_solves_finite_mass_and_keeps_body_on_tak
     assert!(scene.r2_ridden_ids().next().is_none());assert_eq!(scene.r2_owned_id(),Some(id));
     assert!(matches!(scene.retire(1,ticket),Err(Error::Pinned(_))));
     eprintln!("same-Scene ridden actual shape={} records={}",scene.status().shape_reservation_bytes,scene.status().owned_bytes);
-    assert!(scene.status().owned_bytes<1024*1024);
+    assert!(scene.status().owned_bytes<super::super::OWNER_RECORD_BYTES);
     // A genuine new candidate footprint can require2_2 before Original does.
     // Missing collider IR publishes demand without adding/advancing a body.
     let mut support=Support::default();support.track(&*tile.world,1.8,-60.);

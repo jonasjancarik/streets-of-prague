@@ -26,7 +26,7 @@ const HOME: TileId = TileId(2, 1);
 // Reserve this native Scene share from the existing 768 MiB cache before
 // optional scenery; do not lower collider fidelity or increase that cache.
 const SCENE_RESERVATION: usize = 96 * 1024 * 1024;
-const SHAPES: usize = SCENE_RESERVATION - 1024 * 1024;
+const SHAPES: usize = SCENE_RESERVATION - crate::native_physics::OWNER_RECORD_BYTES;
 // Final shape topology plus bounded host records. Sealed-worker conversion
 // overlap is separately charged beside its escaping source pin. Backend opaque
 // allocator scratch is reported separately as unknown, never as RSS proof.
@@ -173,6 +173,10 @@ impl State {
     pub fn take_r2_prop_impacts(&mut self,epoch:u64)->Result<crate::native_physics::prop_impacts::Batch>{
         ensure!(epoch==self.epoch&&self.r2_requested,"R2 prop owner absent");
         self.scene.as_mut().context("R2 prop Scene absent")?.take_r2_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 prop receipt: {e:?}"))
+    }
+    pub fn take_r2_npc_prop_impacts(&mut self,epoch:u64)->Result<crate::native_physics::npc_prop_impacts::Batch>{
+        ensure!(epoch==self.epoch&&self.r2_requested,"R2 NPC prop owner absent");
+        self.scene.as_mut().context("R2 NPC prop Scene absent")?.take_r2_npc_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 NPC prop receipt: {e:?}"))
     }
     pub fn r2_consumer_wait(&mut self,reason:Option<&'static str>){self.r2_consumer_wait=reason;if reason.is_some(){self.discard_wall_debt();}}
     pub fn r2_contacts_stamp(&self)->Result<(u64,u64)>{self.scene.as_ref().context("R2 Scene absent")?.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("R2 actual contact stamp: {e:?}"))}
@@ -368,7 +372,7 @@ impl State {
             .and_then(|n| n.checked_add(64 * 1024))
             .and_then(|n| n.checked_add(128 * 1024))
             .context("R1 owner-record bound overflow")?;
-        ensure!(records <= 1024 * 1024, "R1 owner-record reservation limit");
+        ensure!(records <= crate::native_physics::OWNER_RECORD_BYTES, "R1 owner-record reservation limit");
         let charge = cache
             .reserve_temporary_cpu(SCENE_RESERVATION)
             .context("R1 shared CPU reservation unavailable")?;
@@ -836,6 +840,6 @@ impl State {
         !self.requested || (self.ready && !self.support_unready)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"owner_record_reservation_bytes":crate::native_physics::OWNER_RECORD_BYTES,"shape_reservation_limit_bytes":SHAPES,"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

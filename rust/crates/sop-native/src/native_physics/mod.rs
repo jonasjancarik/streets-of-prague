@@ -11,6 +11,7 @@ mod owned;
 mod r2;
 mod trunks;
 pub mod prop_impacts;
+pub mod npc_prop_impacts;
 mod tires;
 mod raycast_vehicle;
 #[allow(unused_imports)]
@@ -29,6 +30,8 @@ use sop_world::{
 use std::sync::Arc;
 
 pub const DT: f64 = backend::DT;
+/// Partition of the existing96MiB Scene, not additional cache credit.
+pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Error {
     Epoch,

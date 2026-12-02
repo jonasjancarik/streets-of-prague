@@ -2617,7 +2617,8 @@ impl App {
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 {
             let batch=self.physics.take_r2_prop_impacts(u64::from(self.scene_epoch))?;
-            self.audio_events.crashes_with_r2_props(impacts,key,batch,traffic_listener(&self.game,self.camera,key),self.sound.as_mut()).map_err(anyhow::Error::msg)?;
+            let npcs=self.physics.take_r2_npc_prop_impacts(u64::from(self.scene_epoch))?;
+            self.audio_events.crashes_with_r2_props_and_npcs(impacts,key,batch,Some(npcs),traffic_listener(&self.game,self.camera,key),self.sound.as_mut()).map_err(anyhow::Error::msg)?;
         }else{
             self.audio_events.crashes(impacts,key,traffic_listener(&self.game,self.camera,key),self.sound.as_mut()).map_err(anyhow::Error::msg)?;
         }

@@ -276,8 +276,19 @@ impl Effects {
         source:Option<sop_core::city_identity::CityActorId>,car:&mut Car,chassis:Body,
         am:Motion,bm:Motion,sequence:u64,
     )->Result<(Option<sop_core::driving::motion::Impact>,Option<super::Knock>),Error>{
+        let Some(applied)=apply_contact(b,prop,source,car,chassis,am,bm,sequence)? else {return Ok((None,None));};
+        let r=applied.receipt;
+        self.records[self.len]=Some(r);self.len+=1;self.total+=1;
+        self.notices+=u64::from(r.notice.is_some());self.damage+=r.damage;
+        Ok((applied.wall,applied.knock))
+    }
+}
+
+pub(super) struct Applied { pub receipt:Receipt, pub wall:Option<sop_core::driving::motion::Impact>, pub knock:Option<super::Knock> }
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core::city_identity::CityActorId>,car:&mut Car,chassis:Body,am:Motion,bm:Motion,sequence:u64)->Result<Option<Applied>,Error>{
         let Some(hit) = solved(b, chassis, prop.body, am, bm)? else {
-            return Ok((None, None));
+            return Ok(None);
         };
         let fallback = !prop.detached && bins::detaches(hit.closing);
         let fixing = prop.pending_fixing.filter(|_|prop.pending_fixing_by==source)
@@ -362,12 +373,7 @@ impl Effects {
             heard,
             notice,
         };
-        self.records[self.len] = Some(r);
-        self.len += 1;
-        self.total += 1;
-        self.notices += u64::from(notice.is_some());
-        self.damage += damage;
-        Ok((
+        Ok(Some(Applied { receipt: r, wall:
             (standing && hit.closing > 1.2).then_some(sop_core::driving::motion::Impact {
                 speed: hit.closing,
                 kind: sop_core::driving::motion::ImpactKind::Wall,
@@ -375,15 +381,15 @@ impl Effects {
                 y: -hit.point.z,
                 mass: car.mass(),
             }),
-            fallback.then_some(super::Knock {
+            knock: fallback.then_some(super::Knock {
                 row: prop.row,
                 speed: hit.closing,
                 point: hit.point.to_array(),
                 normal: hit.normal.to_array(),
             }),
-        ))
-    }
+        }))
 }
+
 
 /// Synthetic receiver-only fixture. No World/source/physical contact claim.
 #[cfg(test)]

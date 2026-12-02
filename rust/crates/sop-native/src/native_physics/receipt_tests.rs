@@ -236,8 +236,9 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     assert_eq!(accepted.notice.is_some(),speed*0.3>=1.2);
     assert!(scene.props.iter().find(|p|p.row==905).unwrap().detached);
     prop_impacts::exercise_pair_fixture(&assets,receipt);
+    npc_prop_impacts::exercise_scene_fixture(&tile,assets.clone(),receipt);
     assert_eq!(scene.steps(),before+60);assert!(car.external_motion.unwrap().wheel_contact.into_iter().any(|v|v));
-    assert!(scene.status().owned_bytes<=1024*1024);assert!(scene.status().shape_reservation_bytes<=63*1024*1024);
+    assert!(scene.status().owned_bytes<=OWNER_RECORD_BYTES);assert!(scene.status().shape_reservation_bytes<=63*1024*1024);
     eprintln!("actual R2 Source Home owner={} shape={} primitiveCapacity={} records={}",scene.status().owned_bytes,scene.status().shape_reservation_bytes,r2::SHAPE_CAPACITY_BYTES,r2::records_capacity_bytes(scene.limits));
 }
 // Explicit primitive World fixture; no Prague producer completeness claim.

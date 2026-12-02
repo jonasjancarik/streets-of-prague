@@ -420,14 +420,20 @@ impl Events {
     }
     #[cfg(feature="rapier-physics")]
     pub fn r2_prop_preflight(&self,epoch:u64)->Result<(),&'static str>{
-        if epoch!=self.epoch()||self.sequence.checked_add(66).is_none()||self.crash_total.checked_add(66).is_none(){return Err("R2 prop audio owner/capacity");}Ok(())
+        if epoch!=self.epoch()||self.sequence.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64).is_none()||self.crash_total.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64).is_none(){return Err("R2 prop audio owner/capacity");}Ok(())
     }
     /// Actual dynamic owner's landing -> its furniture -> wall, then the other
     /// parked body's furniture. Legacy hosted City intrinsic order is unchanged.
     #[cfg(feature="rapier-physics")]
-    pub fn crashes_with_r2_props(&mut self,impacts:sop_core::play::native_car::Impacts,occupied_key:u64,batch:crate::native_physics::prop_impacts::Batch,listener:audio::PassingListener,mut sound:Option<&mut audio::Sound>)->Result<(),&'static str>{
+    #[allow(dead_code, reason="Existing standalone receivers retain the player/owned-only entry point")]
+    pub fn crashes_with_r2_props(&mut self,impacts:sop_core::play::native_car::Impacts,occupied_key:u64,batch:crate::native_physics::prop_impacts::Batch,listener:audio::PassingListener,sound:Option<&mut audio::Sound>)->Result<(),&'static str>{
+        self.crashes_with_r2_props_and_npcs(impacts,occupied_key,batch,None,listener,sound)
+    }
+    #[cfg(feature="rapier-physics")]
+    pub fn crashes_with_r2_props_and_npcs(&mut self,impacts:sop_core::play::native_car::Impacts,occupied_key:u64,batch:crate::native_physics::prop_impacts::Batch,npcs:Option<crate::native_physics::npc_prop_impacts::Batch>,listener:audio::PassingListener,mut sound:Option<&mut audio::Sound>)->Result<(),&'static str>{
         self.r2_prop_preflight(batch.epoch())?;
         if self.prop_sequence.is_some_and(|s|batch.sequence()<=s){return Err("stale R2 prop audio step");}
+        if npcs.as_ref().is_some_and(|n|n.epoch()!=batch.epoch()||n.sequence()!=batch.sequence()||n.events().any(|e|e.contact.body.is_none())){return Err("foreign R2 NPC prop batch");}
         let original_key=self.car_key();
         let occupied_dynamic=occupied_key==original_key||batch.owned_id().is_some_and(|id|id.encoded()==occupied_key);
         let landing=|r:&&sop_core::driving::motion::Impact|occupied_dynamic&&r.kind==sop_core::driving::motion::ImpactKind::Car;
@@ -447,6 +453,12 @@ impl Events {
             self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
         }
         }
+        if let Some(npcs)=npcs {for event in npcs.events(){
+            let r=&event.contact;let Some(n)=r.notice else{continue};let body_key=r.body.unwrap().encoded();
+            let input=audio::CrashInput{a:if n.by_prop{npcs.prop_key(r.row)}else{body_key},b:n.by_prop.then_some(body_key),kind:if matches!(r.rule,crate::native_physics::prop_impacts::Rule::StandingWall){audio::CrashKind::Wall}else{audio::CrashKind::Bin},speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
+            self.sequence+=1;self.crash_total+=1;let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
+            let result=sound.as_deref_mut().map(|s|s.crash(input,ears));if self.crashes.len()==HISTORY{self.crashes.pop_front();}self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
+        }}
         self.prop_sequence=Some(batch.sequence());Ok(())
     }
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
@@ -587,6 +599,13 @@ mod tests {
         let tail:Vec<_>=events.crashes.iter().rev().take(3).rev().map(|r|(r.input.kind,r.input.a)).collect();
         assert_eq!(tail,[(audio::CrashKind::Car,city.id().encoded()),(audio::CrashKind::Bin,city.id().encoded()),(audio::CrashKind::Wall,city.id().encoded())]);
         assert_eq!(events.crashes[events.crashes.len()-2].input.mass,2200.);
+        let npc=crate::native_physics::npc_prop_impacts::audio_fixture(1,4,city.id());
+        let count=events.crash_total;
+        assert!(events.crashes_with_r2_props_and_npcs(Default::default(),original,audio_fixture(1,4,false),Some(crate::native_physics::npc_prop_impacts::audio_fixture(2,4,city.id())),crash_listener(original,&game),None).is_err());
+        assert_eq!(events.crash_total,count);
+        events.crashes_with_r2_props_and_npcs(Default::default(),original,audio_fixture(1,4,false),Some(npc),crash_listener(original,&game),None).unwrap();
+        let last=events.crashes.back().unwrap();assert_eq!(last.input.a,city.id().encoded());assert_eq!(last.input.kind,audio::CrashKind::Bin);assert_eq!(last.input.mass,90.);assert_eq!(events.crash_total,count+2);
+        assert!(events.crashes_with_r2_props_and_npcs(Default::default(),original,audio_fixture(1,4,false),Some(crate::native_physics::npc_prop_impacts::audio_fixture(1,4,city.id())),crash_listener(original,&game),None).is_err());
         events.reset(2,None);let old=events.crash_total;
         assert!(events.crashes_with_r2_props(Default::default(),original,audio_fixture(1,3,true),crash_listener(original,&game),None).is_err());
         assert_eq!(events.crash_total,old);assert!(events.crashes.is_empty());
