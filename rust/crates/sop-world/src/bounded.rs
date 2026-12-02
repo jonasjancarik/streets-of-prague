@@ -540,7 +540,12 @@ impl World {
                 .chain(&tile.metadata.fences)
                 .enumerate()
             {
-                let h = barrier.h.unwrap_or(1.5).clamp(0.3, 5.);
+                let h = if i < tile.metadata.walls.len() {
+                    barrier.h.unwrap_or(1.5).clamp(0.3, 5.)
+                } else {
+                    crate::mapped_fences::source_height(&barrier.kind, barrier.h)
+                };
+                ensure!(h.is_finite() && h >= 0., "invalid Source fence height");
                 for pair in barrier.pts.windows(2) {
                     let a = pair[0];
                     let b = pair[1];

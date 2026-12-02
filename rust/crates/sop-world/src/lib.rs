@@ -28,6 +28,7 @@ pub mod levels;
 mod map_index_owner;
 pub mod models;
 pub mod mission_places;
+pub mod mapped_fences;
 pub mod metro_markers;
 pub mod native_bins;
 pub mod native_wires;
