@@ -183,9 +183,9 @@ impl State {
                     p.path.at(pose.along + 8.).point,
                 ),
             ]
-        }).chain(needed)
+        }).chain(self.owner.rider.and(needed))
     }
-    pub fn ride_ready(&self, clock: f64, dt: f64, world: &impl Ground) -> bool {
+    pub fn ride_ready(&mut self, clock: f64, dt: f64, world: &impl Ground) -> bool {
         let Some(id) = self.owner.rider else {
             return true;
         };
@@ -194,6 +194,11 @@ impl State {
         };
         let mut next = self.owner.clone();
         next.update(&p.metadata.lines, &p.cars, clock + dt, world);
+        #[cfg(feature="rapier-physics")]
+        if self.physics.enabled&&!next.poses[id].visible{
+            let at=next.poses[id].along;
+            self.physics.needed=Some((p.cars[id].path.at(at-8.).point,p.cars[id].path.at(at+8.).point));
+        }
         next.poses[id].visible && self.standing_at(id,&next.poses[id],world).is_some()
     }
     pub fn picture(
