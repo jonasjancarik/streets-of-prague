@@ -182,11 +182,22 @@ export async function main(argv,scenario=null){
     const r={index:i,file,stored:file!==null,bytes,sha256:hash(raw),state:way.state,revision:way.revision,gap:way.gap,length:way.length,start_access:way.start_access,start_gap:way.start_gap};walkDirections.push(r);return r;}
   async function stop(){const a=active;await call({op:'shutdown'});await Promise.race([a.done,sleep(15000)]);assert(a.exited&&a.exit?.code===0,a.log);assert(!/panicked|uncaptured GPU error/i.test(a.log));a.cleanup={exited:true,exit:a.exit};clearTimeout(a.timer);active=null;}
   async function shot(label,view){if(last.controls_help?.open)assert.equal(last.game.view,view,'help capture must retain its actual view');else await call({op:'view',view});await step({handbrake:last.game.driving},24);
+    // Streaming may retire an optional page after the last fixed step and
+    // conservatively invalidate readiness until the next source synchronization.
+    // Wait for genuine required sources; keep the final capture checks strict.
+    if(scenario?.profile==='r2')await ready(label+'-physics-ready');
     let weatherKind=null,resume=false;
     if(scenario?.weatherCheck){const s=await call({op:'status'});weatherKind=s.weather_fx.kind;if(view!=='overhead'&&!s.game.paused){await call({op:'pause',value:true});resume=true;}}
     try{for(let attempt=0;attempt<4;attempt++){
       if(weatherKind!==null&&view!=='overhead')await waitWeather({call},weatherKind);
       const status=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});
+      if(scenario?.profile==='r2'&&!captured.physics.ready){
+        assert(attempt<3&&preparingCaptures.length<32,'actual capture physics readiness did not converge');
+        const name=label+'-physics-preparing-'+attempt;
+        for(const extension of['.png','.json']){const target=join(out,name+extension);assert(!existsSync(target));renameSync(join(out,label+extension),target);}
+        preparingCaptures.push({label,attempt,picture:name+'.png',status:name+'.json',reason:'physics_source_preparing',epoch:captured.physics.epoch,required:captured.physics.required,installed:captured.physics.installed});
+        await ready(label+'-physics-retry-ready');continue;
+      }
       const w=captured.weather_fx,particles=w&&(w.conditions.rain>.01||w.conditions.snow>.01);
       if(weatherKind!==null&&view!=='overhead'&&particles&&(w.pending||w.cover[3]!==1)){
         // Capture resolves the actual camera; a previous status can still name
