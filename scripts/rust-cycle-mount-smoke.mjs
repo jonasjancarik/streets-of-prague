@@ -53,7 +53,12 @@ export function validateMounted(s,kind){
   assert(p.id&&Number.isInteger(p.id.slot)&&p.id.generation>0&&Number.isSafeInteger(p.key)&&p.key>2,'actual controlled City lease missing');
   assert(p.appearance_ready,'actual SELF appearance not ready');assert(p.rider&&p.rider.seed===null,'SELF consumed/inherited an NPC rider seed');
   assert(p.animation?.kind===kind&&Number.isFinite(p.animation.time)&&Number.isFinite(p.animation.foot_down)&&p.animation.foot_down>=0&&p.animation.foot_down<=1,'actual source Ride clock missing');
-  assert(p.parked?.car.class==='hatch'&&!p.parked.car.two,'original parked hatch was replaced by the controlled cycle');
+  if(s.police?.body_presence?.original===false){
+    const stock=s.startup_stock;
+    assert(stock?.committed&&stock.context==='owned'&&stock.epoch===s.pause_menu.scene_epoch
+      &&['source_owned_overlap','source_world_samples_blocked'].includes(stock.omitted),'missing authenticated Source Original omission');
+    assert.equal(s.police.body_presence.current,true);assert.equal(p.parked,null);assert.equal(s.hatch_pose,null,'omitted Original published a pose');
+  }else assert(p.parked?.car.class==='hatch'&&!p.parked.car.two,'original parked hatch was replaced by the controlled cycle');
   for(const a of [...(s.traffic?.poses??[]),...(s.traffic?.cycle_poses??[]),...(s.motion?.poses??[]),...(s.motion?.cycle_poses??[])])assert.notEqual(key(a.id),key(p.id),'controlled City lease also published as NPC/loose actor');
   return p;
 }
@@ -65,6 +70,9 @@ export function selfTest(fixture){
   assert.equal(JSON.stringify(seed),before);assert.throws(()=>deriveSeed({...seed,clock:0},fixture.cases[0]));
   const s={game:{driving:true,car:{two:'bike'}},player_vehicle:{controlled:true,kind:'bike',id:{slot:2,generation:1},key:4294967301,appearance_ready:true,rider:{seed:null},animation:{kind:'bike',time:.25,foot_down:1},parked:{car:{class:'hatch'}}}};
   validateMounted(s,'bike');assert.throws(()=>validateMounted({...s,player_vehicle:{...s.player_vehicle,rider:{seed:104729}}},'bike'));
+  const omitted={...s,police:{body_presence:{original:false,current:true}},pause_menu:{scene_epoch:3},hatch_pose:null,
+    startup_stock:{context:'owned',committed:true,epoch:3,omitted:'source_owned_overlap'},player_vehicle:{...s.player_vehicle,parked:null}};
+  validateMounted(omitted,'bike');assert.throws(()=>validateMounted({...omitted,startup_stock:null},'bike'));
   assert.throws(()=>validateMounted({...s,motion:{cycle_poses:[{id:s.player_vehicle.id}]}},'bike'));
 }
 async function main(){
