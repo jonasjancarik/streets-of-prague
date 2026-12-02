@@ -142,8 +142,10 @@ nearby contact candidate retains its full ID; unsupported ground, trunk refusal
 and other real obstruction still fail.
 
 Genuine DriveWay pursuit uses9m/s straight cruise and2m/s turns; the bounded
-local approach uses9/3m/s. Every movement input first checks three actual
-forward Surface samples at the real heading and width. These samples do not
+local approach uses9/3m/s. Three actual forward Surface samples at the real
+heading and width are refreshed after2m travel,0.1rad turn, or a level/phase
+change. Native support/contacts are still checked on every single fixed step;
+the observer avoids three redundant TCP queries for every tiny movement. These samples do not
 certify the full swept vehicle or dynamic traffic. A selected rider passing
 behind causes an explicit refusal rather than a speculative forward U-turn.
 The original120s wall/12000-step bounds remain; at most three Surface queries

@@ -54,17 +54,24 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  const start={steps:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],collisions:s.game.collisions,damage:s.game.car.damage};
  const until=Date.now()+120000,directions=[];let ticks=0,probes=0,accepted=null,target=null,best=Infinity,stalled=0;
  const observed=new Map(),eventIds=new Set();
- let selection=null,lastControl=null,lastProbe=null,lastDirections=null,initialTurn=null;
+ let selection=null,lastControl=null,lastProbe=null,lastDirections=null,initialTurn=null,lastProbePose=null;
  async function clearForward(label){
   const car=s.game.car,ux=Math.cos(car.h),uy=Math.sin(car.h),samples=[];
+  const level=s.game.car_support.level??0;
+  // These are observer spot checks, not a second collision authority. Reuse
+  // nearby samples; Native still checks actual support/contacts on EVERY step.
+  if(lastProbePose&&lastProbePose.label===label&&lastProbePose.level===level
+   &&Math.hypot(car.x-lastProbePose.x,car.y-lastProbePose.y)<2
+   &&Math.abs(wrap(car.h-lastProbePose.h))<.1)return;
   for(const off of[-car.interaction_geometry.width/2,0,car.interaction_geometry.width/2]){
    assert(++probes<=36000,'bounded actual road-surface probes exhausted'); // ≤3 per admitted control tick.
    const point=[car.x+ux*2-uy*off,car.y+uy*2+ux*off];
-   const p=await call({op:'surface',x:point[0],y:point[1],level:s.game.car_support.level??0});
+   const p=await call({op:'surface',x:point[0],y:point[1],level});
    samples.push({point,ready:p.ready,level:p.level,cell:p.cell,height:p.height});
    lastProbe={label,samples};
    assert(p.ready&&p.level===0&&p.cell===0&&Number.isFinite(p.height),'ordinary encounter forward samples obstructed/unready');
   }
+  lastProbePose={x:car.x,y:car.y,h:car.h,level,label};
  }
  async function advance(input={},n=1){
   assert(ticks+n<=12000&&Date.now()<until,'bounded natural R2 rider encounter exhausted');
@@ -194,7 +201,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++){s=await step({handbrake:true},1);ticks++;guard(s);validateCycles(s);}
  assert(s.game.driving&&!s.game.boarding.play);
  mark('r2-rider-original-remounted',s);
- return{status:s,receipt:{start,target:accepted.event.car,approach_target:approachTarget,approach_goal:approachGoal,selection,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,captures,
+ return{status:s,receipt:{start,target:accepted.event.car,approach_target:approachTarget,approach_goal:approachGoal,selection,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,surface_probe_policy:'three actual forward samples per2m/.1rad/level-or-phase change; native support and contacts every fixed step',captures,
   observed_full_ids:[...observed.keys()],collision_count:s.game.collisions,damage:s.game.car.damage,
   temporary_source_profile_kinematic_geometry:true,finite_count_only_reservation:true,
   bag_branch_qualified:accepted.bag!==null,ragdoll_qualified:false,forced_encounter:false,visual_review_required:true}};
