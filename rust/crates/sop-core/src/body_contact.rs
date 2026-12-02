@@ -253,8 +253,14 @@ pub fn resolve_tram(
     role: Role,
     circles: &Circles,
 ) -> Result<Contact, Error> {
+    resolve_rail(KinematicRail{position:tram.position,velocity:tram.velocity,circles:tram.circles,radius:1.25},car,role,circles)
+}
+/// Same Source collideBodies kernel, with the actual funicular's width and
+/// variable circle count. It acquires no fake car/Tram identity or controller.
+pub struct KinematicRail<'a>{pub position:[f64;2],pub velocity:[f64;2],pub circles:&'a [[f64;2]],pub radius:f64}
+pub fn resolve_rail(tram:KinematicRail<'_>,car:&mut Car,role:Role,circles:&Circles)->Result<Contact,Error>{
     validate(car)?;
-    if !tram
+    if tram.circles.is_empty()||tram.circles.len()>32||!tram.radius.is_finite()||tram.radius<=0.||tram.radius>5.||!tram
         .position
         .into_iter()
         .chain(tram.velocity)
@@ -270,7 +276,7 @@ pub fn resolve_tram(
             velocity: tram.velocity,
         },
         tram.circles,
-        1.25,
+        tram.radius,
         0.,
         &mut Endpoint::Car(car, role),
         circles.points(),

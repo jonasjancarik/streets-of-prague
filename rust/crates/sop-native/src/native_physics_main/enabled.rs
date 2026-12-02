@@ -156,6 +156,7 @@ impl State {
     pub fn prepare_r2_original(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,anchor:[[f64;4];4],walker:Option<([f64;2],[f64;2])>,input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,ridden:&crate::native_physics::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<bool>{
         ensure!(self.r2_requested&&self.ready()&&epoch==self.epoch,"R2 source/epoch not ready");
         let scene=self.scene.as_mut().context("R2 Scene absent")?;
+        scene.set_r2_rail_footprints(input).map_err(|e|anyhow::anyhow!("R2 actual rail support footprint: {e:?}"))?;
         scene.set_r2_walker_support(walker).map_err(|e|anyhow::anyhow!("R2 Walker support footprint: {e:?}"))?;
         scene.set_r2_ridden_footprints(ridden).map_err(|e|anyhow::anyhow!("R2 ridden support pins: {e:?}"))?;
         match scene.prepare_r2_support_original(original,owned.map(|(_,c,m)|(c,m))){

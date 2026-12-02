@@ -563,6 +563,9 @@ pub struct NativeTraffic {
     tram_obstacles: Vec<Obstacle>,
     tram_memory: Option<sop_core::network::GraphMemory>,
     tram_passenger:bool,
+    funicular_obstacles:Vec<Obstacle>,
+    funicular_memory:Option<sop_core::network::GraphMemory>,
+    funicular_passenger:bool,
     bus_passenger:Option<CityActorId>,
     events: Vec<Event>,
     honk_origins: Vec<HonkOrigin>,
@@ -647,6 +650,9 @@ impl NativeTraffic {
             tram_obstacles:Vec::new(),
             tram_memory:None,
             tram_passenger:false,
+            funicular_obstacles:Vec::new(),
+            funicular_memory:None,
+            funicular_passenger:false,
             bus_passenger:None,
             events: Vec::with_capacity(limits.events),
             honk_origins: Vec::with_capacity(limits.agents),
@@ -732,6 +738,20 @@ impl NativeTraffic {
     }
     pub fn agents(&self) -> &[traffic::Agent] {
         self.traffic.agents()
+    }
+    pub fn set_funicular(&mut self,frame:Option<sop_core::funicular::contact::Frame>,riding:bool,at:[f64;2],budget:&sop_core::network::GraphBudget)->Result<(),NetworkError>{
+        if self.funicular_memory.is_none(){
+            let charge=budget.reserve_memory(96*std::mem::size_of::<Obstacle>())?;let mut values=Vec::new();values.try_reserve_exact(96).map_err(|_|NetworkError::Limit("funicular traffic snapshot allocation"))?;
+            if values.capacity()!=96{return Err(NetworkError::Limit("funicular traffic snapshot capacity"));}self.funicular_obstacles=values;self.funicular_memory=Some(charge);
+        }
+        let mut next=[None;96];let mut len=0;
+        if let Some(frame)=frame{for f in frame.bodies.into_iter().flatten(){
+            if(f.point[0]-at[0]).hypot(f.point[1]-at[1])>=430.{continue;}
+            let(points,n)=f.circles()?;for p in points.into_iter().take(n){cell(p[0],p[1])?;
+                next[len]=Some(Obstacle{x:p[0],y:p[1],z:Some(f.height),r:f.width/2.,vx:f.velocity[0],vy:f.velocity[1],kind:ObstacleKind::Tram,car_key:None,piece_key:None});len+=1;
+            }
+        }}
+        self.funicular_obstacles.clear();self.funicular_obstacles.extend(next[..len].iter().flatten().copied());self.funicular_passenger=riding;Ok(())
     }
     /// Production opts in before initialize; old component callers remain
     /// explicitly unrequested, not a product all-green fallback.
@@ -1448,7 +1468,7 @@ impl NativeTraffic {
                 !g.driving && !sop_core::driving::native_coast::moving(&g.car),
             )?;
         }
-        if !g.driving && !self.tram_passenger && self.bus_passenger.is_none() {
+        if !g.driving && !self.tram_passenger && !self.funicular_passenger && self.bus_passenger.is_none() {
             self.snapshot.push(Obstacle {
                 x: g.walker.x,
                 y: g.walker.y,
@@ -1478,6 +1498,7 @@ impl NativeTraffic {
             })?;
         }
         for &v in &self.tram_obstacles {self.snapshot.push(v)?;}
+        for &v in &self.funicular_obstacles {self.snapshot.push(v)?;}
         self.snapshot.finish();
         self.external.clear();
         if hosts.is_none() {
@@ -1877,7 +1898,7 @@ impl NativeTraffic {
         self.latch(result)
     }
     pub fn scratch_bytes(&self) -> usize {
-        self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+std::mem::size_of_val(&self.r2_movers)+self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>()
+        self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+std::mem::size_of_val(&self.r2_movers)+(self.tram_obstacles.capacity()+self.funicular_obstacles.capacity())*std::mem::size_of::<Obstacle>()
             + self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
             + self.events.capacity() * std::mem::size_of::<Event>()

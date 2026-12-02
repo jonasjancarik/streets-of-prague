@@ -3061,6 +3061,7 @@ impl App {
         }
         traffic.set_bus_passenger(self.bus_service.owner.as_ref().map(|o|&o.ride))?;
         if let Some(trams)=&mut self.tram_service.owner{trams.freeze_bodies(at,430.)?;traffic.set_trams(trams.obstacles(),&trams.ride)?;}
+        if self.options.funiculars{traffic.set_funicular(self.funicular.contact_frame(),self.funicular.active(),at,stream.navigation.drive.budget())?;}
         let initialized = traffic.initialized();
         let season = sop_core::season::Season::at(self.progress.season_day)
             .context("cycle season invalid")?;
@@ -3361,6 +3362,21 @@ impl App {
                     .collide_owned_without_cycles(motion, traffic, &mut bodies, &world)
                     .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
             }
+            if receipt.updated&&let Some(frame)=self.funicular.contact_frame(){
+                let sequence=if self.options.rapier_r2{
+                    #[cfg(feature="rapier-physics")]
+                    {self.physics.r2_contacts_stamp()?.1}
+                    #[cfg(not(feature="rapier-physics"))]
+                    {unreachable!("validated Rapier feature")}
+                }else{traffic.step_sequence()};
+                #[cfg(feature="rapier-physics")]
+                let solved=self.physics.r2_contacts().filter_map(|c|{if let native_physics::actors::Key::Funicular(key)=c.key{Some(native_motion::funicular::Solved{epoch:key.epoch(),sequence,source:c.source.map_or(native_motion::Key::Foreground,native_motion::Key::City),car:key.car(),hit:c.closing_speed})}else{None}});
+                #[cfg(not(feature="rapier-physics"))]
+                let solved=std::iter::empty();
+
+                let hit=motion.collide_funicular(&mut bodies,&mut native_motion_bridge::Access(traffic),&world,frame,sequence,solved).map_err(|e|anyhow::anyhow!("actual funicular car contacts: {e:?}"))?;
+                if hit.controlled_hit>6.{self.camera_shake=(self.camera_shake+hit.controlled_hit*0.04).min(1.2);}
+            }
             if receipt.updated{for hit in motion.tram_events(){
                 if hit.controlled&&hit.contact.hit>6.{self.camera_shake=(self.camera_shake+hit.contact.hit*0.04).min(1.2);}
                 if let Some(sound)=&mut self.sound{let l=traffic_listener(bodies.game(),self.camera,foreground_key);let car=match hit.car{native_motion::Key::Foreground=>hatch_key,native_motion::Key::City(id)=>id.encoded()};sound.crash(audio::CrashInput{a:car,b:None,speed:hit.contact.hit,kind:audio::CrashKind::Tram,x:hit.contact.point[0],y:hit.contact.point[1],mass:hit.mass},audio::CrashListener{x:l.x,y:l.y,occupied:l.occupied.map(|c|c.key),right:l.right});}
@@ -3424,6 +3440,7 @@ impl App {
         {
             contacts.set_bus_passenger(self.bus_service.owner.as_ref().and_then(|o|o.ride.vehicle));
             contacts.set_funicular_passenger(self.funicular.passenger(),self.scene_epoch)?;
+            contacts.set_funicular_frame(self.funicular.contact_frame(),self.scene_epoch)?;
             let mut person_owner=native_police::ContactOwner{inspector:self.police.inspector.as_mut(),bodies:&mut bodies,environment:&police_environment,traffic,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark)};
             contacts.step_owner_with_trams(
                 crowd,

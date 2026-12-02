@@ -97,7 +97,7 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
-struct Access<'a>(&'a mut NativeTraffic);
+pub(crate) struct Access<'a>(pub(crate) &'a mut NativeTraffic);
 impl TrafficAccess for Access<'_> {
     fn retired_before_contacts(&self,id:CityActorId)->bool{self.0.retired_before_contacts(id)}
     fn candidates(

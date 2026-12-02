@@ -13,6 +13,7 @@ use sop_core::{
     play::{Game, Ground},
     support::ROOFTOP,
 };
+pub use sop_core::funicular::contact as funicular;
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
     PlayerHurt {
@@ -31,6 +32,10 @@ pub enum Event {
 /// Diagnostic source mutations, not invented global gameplay/audio events.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub enum Mutation {
+    FunicularCivilianPush{person:CityActorId,epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
+    FunicularExternalPush{person:ExternalKey,epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
+    FunicularPlayerPush{epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
+    FunicularPlayerKnock{epoch:u32,car:usize,velocity:[f64;2]},
     TramCivilianPush{person:CityActorId,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
     TramExternalPush{person:ExternalKey,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
     TramPlayerPush{tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
@@ -265,12 +270,16 @@ pub struct NativePersonContacts {
     last_sequence: Option<u64>,
     bus_passenger: Option<CityActorId>,
     funicular_passenger:Option<crate::native_funicular_passenger::Passenger>,
+    funicular_frame:Option<funicular::Frame>,
     query_stamp: u64,
     last: Receipt,
 }
 impl NativePersonContacts {
     pub(crate) fn set_bus_passenger(&mut self,id:Option<CityActorId>){self.bus_passenger=id;}
     pub(crate)fn set_funicular_passenger(&mut self,p:Option<crate::native_funicular_passenger::Passenger>,epoch:u32)->Result<(),NetworkError>{if p.as_ref().is_some_and(|p|!p.current(epoch)){return Err(NetworkError::Invalid("funicular passenger epoch"));}self.funicular_passenger=p;Ok(())}
+    pub(crate) fn set_funicular_frame(&mut self,frame:Option<funicular::Frame>,epoch:u32)->Result<(),NetworkError>{
+        if frame.is_some_and(|f|f.epoch!=epoch||epoch==0){return Err(NetworkError::Invalid("funicular contact frame epoch"));}self.funicular_frame=frame;Ok(())
+    }
     pub fn new(limits: Limits) -> Result<Self, NetworkError> {
         if limits.cars == 0
             || limits.cars > 1025
@@ -305,6 +314,7 @@ impl NativePersonContacts {
             last_sequence: None,
             bus_passenger: None,
             funicular_passenger:None,
+            funicular_frame:None,
             query_stamp: 0,
             last: Receipt::default(),
         })
@@ -312,6 +322,7 @@ impl NativePersonContacts {
     pub fn reset(&mut self) {
         self.bus_passenger = None;
         self.funicular_passenger=None;
+        self.funicular_frame=None;
         self.external_bodies = [None; 2];
         self.bodies.fill(None);
         self.external_keys.clear();
@@ -335,7 +346,7 @@ impl NativePersonContacts {
         self.fault
     }
     pub fn retained_bytes(&self) -> usize {
-        self.external_keys.capacity() * std::mem::size_of::<ExternalKey>()
+        std::mem::size_of_val(&self.funicular_frame) + self.external_keys.capacity() * std::mem::size_of::<ExternalKey>()
             + self.bodies.capacity() * std::mem::size_of::<Option<Body>>()
             + self.marks.capacity() * std::mem::size_of::<Option<(Key, u64)>>()
             + self.candidates.capacity() * std::mem::size_of::<Key>()
@@ -596,6 +607,7 @@ impl NativePersonContacts {
     ) -> Result<Receipt, NetworkError> {
         let riding=self.funicular_passenger.is_some() || tram_frame.is_some_and(|f|f.riding()) || self.bus_passenger.is_some_and(|id|traffic.vehicle(id).or_else(||motion.vehicle(id)).is_some_and(|v|matches!(v.car.body_key(),"bus"|"minibus")));
         let trams=tram_frame.map(|f|f.bodies()).unwrap_or_default();
+        let funicular=self.funicular_frame;
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -755,7 +767,13 @@ impl NativePersonContacts {
                         self.mutation(Mutation::TramCivilianPush{person:id,tram:t.key.id(),from,to:hit.target})?;
                     }
                 }
-                let(_,p,_)=crowd.contact_people().find(|p|p.0==id).ok_or(NetworkError::Invalid("tram civilian remained owned"))?;
+                if let Some(frame)=funicular {for f in frame.bodies.into_iter().flatten(){
+                    self.charge()?;let(_,p,_)=crowd.contact_people().find(|p|p.0==id).ok_or(NetworkError::Invalid("funicular civilian owner"))?;
+                    if let Some(hit)=f.hit([p.x,p.y],p.support.height,0.3)?&&self.free(ground,hit.target)?{
+                        let from=[p.x,p.y];self.record()?;crowd.push_contact(id,hit.target)?;self.mutation(Mutation::FunicularCivilianPush{person:id,epoch:frame.epoch,car:f.car,from,to:hit.target})?;
+                    }
+                }}
+                let(_,p,_)=crowd.contact_people().find(|p|p.0==id).ok_or(NetworkError::Invalid("funicular civilian remained owned"))?;
                 self.query(traffic, [p.x, p.y])?;
                 for i in 0..self.candidates.len() {
                     self.charge()?;
@@ -811,7 +829,13 @@ impl NativePersonContacts {
                     if(p.point[0]-t.point[0]).abs()>=18.||(p.point[1]-t.point[1]).abs()>=18.{continue}
                     if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,p.point,Some(p.height),0.3)?&&self.external_free(ground,key,hit.target)?{self.record()?;owner.push(key,hit.target)?;self.mutation(Mutation::TramExternalPush{person:key,tram:t.key.id(),from:p.point,to:hit.target})?;}
                 }
-                let p=owner.person(key).ok_or(NetworkError::Invalid("tram external remained owned"))?;
+                if let Some(frame)=funicular{for f in frame.bodies.into_iter().flatten(){
+                    self.charge()?;let p=owner.person(key).ok_or(NetworkError::Invalid("funicular external owner"))?;
+                    if let Some(hit)=f.hit(p.point,Some(p.height),0.3)?&&self.external_free(ground,key,hit.target)?{
+                        self.record()?;owner.push(key,hit.target)?;self.mutation(Mutation::FunicularExternalPush{person:key,epoch:frame.epoch,car:f.car,from:p.point,to:hit.target})?;
+                    }
+                }}
+                let p=owner.person(key).ok_or(NetworkError::Invalid("funicular external remained owned"))?;
                 self.query(traffic, p.point)?;
                 for j in 0..self.candidates.len() {
                     self.charge()?;
@@ -881,6 +905,20 @@ impl NativePersonContacts {
                         if game.walker.down<=0.&&t.velocity[0]*hit.normal[0]+t.velocity[1]*hit.normal[1]>2.{let velocity=[t.velocity[0]+hit.normal[0]*2.,t.velocity[1]+hit.normal[1]*2.];game.walker.knock(velocity[0],velocity[1]);self.mutation(Mutation::TramPlayerKnock{tram:t.key.id(),velocity})?;self.event(Event::PlayerHurt{points:velocity[0].hypot(velocity[1])*2.5})?;self.event(Event::Shake{amount:0.8})?;}
                     }
                 }
+                if let Some(frame)=funicular{for f in frame.bodies.into_iter().flatten(){
+                    self.charge()?;
+                    if let Some(hit)=f.hit([game.walker.x,game.walker.y],game.walker_support.height,0.35)?{
+                        if self.events.len()+self.mutations.len()+4>self.limits.records{return Err(NetworkError::Limit("funicular SELF contact records"));}
+                        if self.walker_free(ground,game,hit.target)?{let from=[game.walker.x,game.walker.y];[game.walker.x,game.walker.y]=hit.target;self.mutation(Mutation::FunicularPlayerPush{epoch:frame.epoch,car:f.car,from,to:hit.target})?;}
+                        // Actual Source funicular threshold is1m/s, and only SELF
+                        // is knocked here. Civilians and officers are pushed.
+                        if game.walker.down<=0.&&f.velocity[0]*hit.normal[0]+f.velocity[1]*hit.normal[1]>1.{
+                            let velocity=[f.velocity[0]+hit.normal[0]*2.,f.velocity[1]+hit.normal[1]*2.];game.walker.knock(velocity[0],velocity[1]);
+                            self.mutation(Mutation::FunicularPlayerKnock{epoch:frame.epoch,car:f.car,velocity})?;self.event(Event::PlayerHurt{points:velocity[0].hypot(velocity[1])*2.5})?;self.event(Event::Shake{amount:0.8})?;
+                        }
+                        break;
+                    }
+                }}
                 if let Some(carrier) = self.carrier
                     && game.walker.down <= 0.
                     && game.walker.perch > 0.3

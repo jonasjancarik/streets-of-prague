@@ -14,16 +14,29 @@ use sop_core::city_identity::CityActorId;
 #[path="../native_contact_capacity.rs"]
 pub(crate) mod contact_capacity;
 pub const CAPACITY:usize=contact_capacity::ACTORS;
-const CONTACT_CAPACITY:usize=contact_capacity::PAIRS;
+pub const PROXY_CAPACITY:usize=contact_capacity::PROXY_ACTORS;
+const CONTACT_CAPACITY:usize=contact_capacity::SOLVER_PAIRS;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct RailKey { epoch:u32, car:u8, part:u8 }
+impl RailKey {
+    /// Only the actual prepared Native funicular owner produces this key.
+    pub(crate) fn for_prepared_car(epoch:u32,car:usize,part:usize)->Option<Self>{
+        (epoch>0&&car<3&&(part==0||car==2&&part==1)).then_some(Self{epoch,car:car as u8,part:part as u8})
+    }
+    pub fn epoch(self)->u32{self.epoch}
+    pub fn car(self)->usize{usize::from(self.car)}
+    pub fn part(self)->usize{usize::from(self.part)}
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Key {
     Car(Option<CityActorId>),
     Person(CityActorId),
     ExternalPerson(CityActorId),
     Walker,
+    Funicular(RailKey),
 }
 impl Key {
-    fn city_id(self)->Option<CityActorId>{match self{Self::Car(id)=>id,Self::Person(id)|Self::ExternalPerson(id)=>Some(id),Self::Walker=>None}}
+    fn city_id(self)->Option<CityActorId>{match self{Self::Car(id)=>id,Self::Person(id)|Self::ExternalPerson(id)=>Some(id),Self::Walker|Self::Funicular(_)=>None}}
 }
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub enum Primitive {
@@ -151,7 +164,7 @@ pub fn legacy_car_consumer_with_riders(
     Ok(None)
 }
 pub struct Inputs {
-    values: [Option<Snapshot>; CAPACITY],
+    values: [Option<Snapshot>; PROXY_CAPACITY],
     len: usize,
     cars: usize,
     people: usize,
@@ -159,7 +172,7 @@ pub struct Inputs {
 impl Default for Inputs {
     fn default() -> Self {
         Self {
-            values: [None; CAPACITY],
+            values: [None; PROXY_CAPACITY],
             len: 0,
             cars: 0,
             people: 0,
@@ -176,7 +189,7 @@ impl Inputs {
         {
             return Err(Error::ForeignSource);
         }
-        if self.len == CAPACITY {
+        if self.len == PROXY_CAPACITY {
             return Err(Error::Limit);
         }
         let cars = self.cars + usize::from(matches!(s.key, Key::Car(_)));
@@ -184,6 +197,7 @@ impl Inputs {
         if cars > contact_capacity::CARS || people > contact_capacity::PEOPLE {
             return Err(Error::Limit);
         }
+        if matches!(s.key,Key::Funicular(_))&&self.iter().filter(|v|matches!(v.key,Key::Funicular(_))).count()==contact_capacity::FUNICULAR_PARTS{return Err(Error::Limit);}
         self.values[self.len] = Some(s);
         self.len += 1;
         self.cars = cars;
@@ -217,7 +231,7 @@ pub struct Contact {
     pub other_velocity:[f64;3],
 }
 pub(super) struct Proxies {
-    slots: [Option<Slot>; CAPACITY],
+    slots: [Option<Slot>; PROXY_CAPACITY],
     // Keep the fixed pair bank off the event thread's stack, including its
     // constructor temporary. Box::new([None; N]) would still build it inline.
     contacts: Box<[Option<Contact>; CONTACT_CAPACITY]>,
@@ -227,7 +241,7 @@ pub(super) struct Proxies {
 impl Default for Proxies {
     fn default() -> Self {
         Self {
-            slots: [None; CAPACITY],
+            slots: [None; PROXY_CAPACITY],
             contacts: vec![None; CONTACT_CAPACITY]
                 .into_boxed_slice()
                 .try_into()
@@ -473,6 +487,9 @@ impl Proxies {
     pub fn contacts(&self) -> impl Iterator<Item = &Contact> {
         self.contacts[..self.len].iter().flatten()
     }
+    pub(super) fn rail_readbacks<'a>(&'a self,b:&'a Backend)->impl Iterator<Item=(RailKey,[[f64;4];4])>+'a{
+        self.slots.iter().flatten().filter_map(|s|{let Key::Funicular(key)=s.source.key else{return None;};let p=b.world.bodies[s.body.body].position();Some((key,glam::DMat4::from_rotation_translation(glam::DQuat::from_array(p.rotation.to_array()),glam::DVec3::from_array(p.translation.to_array())).to_cols_array_2d()))})
+    }
     pub fn acknowledge(&mut self) {
         self.pending = false;
     }
@@ -481,6 +498,31 @@ impl Proxies {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn authentic_four_funicular_parts_keep_one_solver_and_retire_epoch_keys(){
+        let Some(bank)=std::env::var_os("SOP_NATIVE_FUNI_BANK")else{eprintln!("actual funicular bank not supplied; qualified carrier supplies SOP_NATIVE_FUNI_BANK");return;};
+        let data=std::env::var_os("SOP_NATIVE_DATA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let sha=sop_world::asset_hash::sha256(&std::fs::read(data.join("index.json")).unwrap());
+        let p=sop_world::models::funicular::Prepared::decode(&std::fs::read(bank).unwrap(),sha).unwrap();
+        let mut input=Inputs::default();
+        for id in 0..3{let at=p.cars[id].path.at(0.);let pose=sop_core::funicular::Pose{point:at.point,heading:at.heading,height:21.25729733129762,slope:0.1150956465339884,visible:true,..Default::default()};
+            for part in 0..=usize::from(p.metadata.cars[id].frame.is_some()){
+                let(matrix,half,offset)=p.rigid_part(id,part,&pose).unwrap();
+                input.push(Snapshot{key:Key::Funicular(RailKey::for_prepared_car(1,id,part).unwrap()),primitive:Primitive::Box{half,offset},matrix:matrix.to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.}).unwrap();
+            }
+        }
+        assert_eq!(input.len(),4);assert!(std::mem::size_of::<Key>()<=16);assert_eq!(std::mem::size_of::<Option<Contact>>(),168);
+        let mut b=Backend::new();b.world.gravity=Vector::ZERO;let mut proxies=Proxies::default();proxies.prepare(&mut b,&input).unwrap();
+        let first=input.iter().next().unwrap();let m=glam::DMat4::from_cols_array_2d(&first.matrix);let(_,q,_)=m.to_scale_rotation_translation();
+        let position=m.transform_point3(glam::dvec3(0.,1.4,3.));let velocity=q*glam::dvec3(0.,0.,-6.);
+        let car=sop_core::driving::Car::new(0.,0.,0.);let d=car.dimensions();
+        let (body,collider)=b.world.insert(RigidBodyBuilder::dynamic().pose(Pose::from_parts(Vector::from_array(position.to_array()),Rotation::from_array(q.to_array()))).linvel(Vector::from_array(velocity.to_array())),ColliderBuilder::cuboid(d.length/2.,d.height/2.,d.width/2.).mass(car.mass()));
+        let mut hit=None;for _ in 0..40{proxies.before(&mut b,&input).unwrap();let v=b.world.bodies[body].linvel();let w=b.world.bodies[body].angvel();b.step();proxies.after(&b,collider,v,w).unwrap();hit=proxies.contacts().copied().find(|c|matches!(c.key,Key::Funicular(k)if k.car()==0));if hit.is_some(){break;}proxies.acknowledge();}
+        let hit=hit.expect("actual funicular body has a real solver receipt");assert!(hit.closing_speed>4.&&glam::DVec3::from_array(hit.impulse).length()>0.);assert_eq!(hit.source,None);assert!(matches!(hit.key,Key::Funicular(k)if k.epoch()==1&&k.car()==0&&k.part()==0));
+        assert!(proxies.before(&mut b,&input).is_err(),"receipt must be acknowledged once");proxies.acknowledge();
+        for s in input.values.iter_mut().flatten(){let Key::Funicular(k)=s.key else{unreachable!()};s.key=Key::Funicular(RailKey::for_prepared_car(2,k.car(),k.part()).unwrap());}
+        proxies.prepare(&mut b,&input).unwrap();assert_eq!(b.world.bodies.len(),5);assert!(proxies.snapshots().all(|s|matches!(s.key,Key::Funicular(k)if k.epoch()==2)));assert!(b.finite());
+    }
     #[test]
     fn legacy_consumer_refuses_missing_swept_support_and_uninstalled_rider_before_step() {
         struct Ground(bool);

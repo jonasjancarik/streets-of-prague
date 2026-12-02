@@ -1,6 +1,8 @@
 //! Actual Source cable clock and passenger state. No road-car lease or solver.
 use crate::play::Ground;
 use serde::{Deserialize, Serialize};
+#[path="funicular_contact.rs"]
+pub mod contact;
 pub const CARS: usize = 3;
 pub const FAST: f64 = 6.;
 #[derive(Clone, Debug, Deserialize, Serialize)]

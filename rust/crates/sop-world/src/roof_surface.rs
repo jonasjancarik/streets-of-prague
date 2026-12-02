@@ -1,6 +1,6 @@
 //! Source roofSurface.ts lookup over the same Float32 world positions as rendering.
 //! Prepared off-thread; queries allocate nothing and own no resident tile references.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 const CELL: f64 = 12.;
 const MAX_REFERENCES: usize = 256 * 1024;
@@ -17,6 +17,28 @@ fn key(u: i64, v: i64) -> i64 {
     u * 65536 + v
 }
 impl RoofSurface {
+    /// Old roof lookup, new lookup and its position staging coexist until the
+    /// verified replacement is complete. The caller charges this before work.
+    pub(crate) fn passage_preparation_bound(p:&crate::passages::Prepared)->Result<usize>{
+        let triangles=p.ipr_triangles.checked_sub(p.edits.len()).and_then(|n|n.checked_add(p.edits.iter().map(|e|e.vertices.len()/3).sum())).context("passage roof triangle overflow")?;
+        triangles.checked_mul(72).and_then(|n|n.checked_add(MAX_REFERENCES*132)).context("passage roof preparation overflow")
+    }
+    /// Same validated f64 original-parent cuts as render and rigid capture.
+    /// Do not keep raw, now-hidden roof faces as standing-volume obstacles.
+    pub(crate) fn ipr_passages(bytes:&[u8],p:&crate::passages::Prepared)->Result<Self>{
+        let n=p.ipr_triangles;let colors=(8+n*18+3)&!3;let legacy=colors+n*3;
+        ensure!(bytes.len()==legacy||bytes.len()==legacy+n,"actual passage roof IPR payload");
+        let material=(bytes.len()>legacy).then(||&bytes[legacy..]);
+        let count=n-p.edits.len()+p.edits.iter().map(|e|e.vertices.len()/3).sum::<usize>();
+        ensure!(count.checked_mul(36).is_some_and(|b|b<=crate::MAX_ASSET_BYTES),"passage roof position budget");
+        let mut positions=Vec::new();positions.try_reserve_exact(count*3)?;
+        for parent in 0..n{
+            if material.is_some_and(|m|matches!(m[parent]&15,10|11)){continue;}
+            let points=std::array::from_fn(|v|{let at=8+parent*18+v*6;let word=|i|f64::from(i16::from_le_bytes([bytes[at+i],bytes[at+i+1]]))/100.;[p.r#box[0]+word(0),p.r#box[1]+word(4),word(2)]});
+            p.cut(parent as u32,points,|tri|{positions.extend(tri.map(|v|[v[0]as f32,v[2]as f32,-v[1]as f32]));Ok(())})?;
+        }
+        Self::new(&positions)
+    }
     /// The source excludes material 10 roof windows and 11 chimneys from support.
     /// This covers raw IPR faces; generated facade/roof details and landmarks are
     /// added by their future builders, rather than treating earth as a roof.

@@ -15,7 +15,7 @@ impl Plan {
         police: Option<&crate::native_police::State>,
         retained: impl Iterator<Item = CityActorId>,
         owned: Option<CityActorId>,
-        centres: [[f64; 2]; 2],
+        centres: [[f64; 2]; 3],
         world: &impl Ground,
     ) -> Result<Self, &'static str> {
         let mut old = [None; CAPACITY];

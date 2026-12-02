@@ -206,14 +206,18 @@ impl App {
             ||c.bags().iter().any(|b|!world.ready(b.x,b.y)||!world.height(b.x,b.y).is_finite())){
             hold!("actual_cycle_effect_frame_unavailable");
         }
-        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.physics.r2_ridden_ids(),owned_id,[at,owned.map_or(at,|(_,c,_)|[c.x,c.y])],&world){Ok(p)=>p,Err(reason)=>hold!(reason)};
+        // The parked Original, an owned car and the actual on-foot/riding
+        // player may occupy three different places. Never use a stale Walker
+        // location after returning to driving.
+        let centres=[at,owned.map_or(at,|(_,c,_)|[c.x,c.y]),if self.game.driving{at}else{[self.game.walker.x,self.game.walker.y]}];
+        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.physics.r2_ridden_ids(),owned_id,centres,&world){Ok(p)=>p,Err(reason)=>hold!(reason)};
         let mut riders=[None;8];
         let mut rider_count=0;
         let mut input = Inputs::default();
         let mut peer_centres=[None;crate::native_ridden_host::CAPACITY];
         for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref()).enumerate(){peer_centres[i]=Some(p);}
         let near = |x: f64, y: f64, v: f64| -> bool {
-            [at,owned.map_or(at,|(_,c,_)|[c.x,c.y])].into_iter().chain(peer_centres.into_iter().flatten()).any(|at|
+            centres.into_iter().chain(peer_centres.into_iter().flatten()).any(|at|
                 (x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt())
         };
         // Source throws use the OTHER presolve contact-point velocity. Include
@@ -373,11 +377,15 @@ impl App {
                 })
                 .map_err(|e| anyhow::anyhow!("R2 walker capacity: {e:?}"))?;
         }
+        if self.options.funiculars {
+            if self.gpu.as_ref().is_none_or(|g|self.funicular.prepared.as_ref().is_none_or(|p|!g.renderer.funicular_ready(p))){hold!("actual_funicular_picture_owner");}
+            if let Some(reason)=self.funicular.prepare_physics(self.progress.clock.t,&world,&near,&mut input)?{hold!(reason);}
+        }
         let cars = input
             .iter()
             .filter(|p| matches!(p.key, ActorKey::Car(_)))
             .count();
-        ensure!(cars+ridden_plan.len()<=crate::native_physics::actors::contact_capacity::CARS&&input.iter().count()+ridden_plan.len()<=crate::native_physics::actors::CAPACITY,"R2 local combined actual actor envelope");
+        ensure!(cars+ridden_plan.len()<=crate::native_physics::actors::contact_capacity::CARS&&input.iter().count()+ridden_plan.len()<=crate::native_physics::actors::PROXY_CAPACITY,"R2 local combined actual actor envelope");
         let dynamic=usize::from(original.is_some())+usize::from(owned.is_some())+ridden_plan.len();
         let possible_pairs=cars*dynamic+dynamic*dynamic.saturating_sub(1)/2;
 
@@ -454,7 +462,7 @@ impl App {
             hold!("actual_trunk_model_picture_owner");
         }
         let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),&world)?;
-        let walker=original.is_none().then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
+        let walker=(!self.game.driving).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
         if !self.physics.prepare_r2_original(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired)?
         {
             if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){contacts.cancel_external(crowd)?;}

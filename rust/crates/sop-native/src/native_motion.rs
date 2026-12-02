@@ -3,6 +3,8 @@
 #[allow(dead_code,reason="Real Source tram consumer is assembled before admission") ]
 #[path="native_motion_trams.rs"]
 pub mod trams;
+#[path="native_motion_funicular.rs"]
+pub mod funicular;
 
 use sop_core::{
     city_identity::CityActorId,
@@ -332,6 +334,7 @@ pub struct NativeMotion {
     events: Vec<ContactEvent>,
     tram_events:Vec<trams::Contact>,
     last_tram:Option<(Arc<()>,u32,u64)>,
+    last_funicular:Option<funicular::Receipt>,
     tram_charge:Option<sop_core::network::GraphMemory>,
     limits: Limits,
     fatal: Option<Error>,
@@ -385,6 +388,7 @@ impl NativeMotion {
             events: reserve(limits.events)?,
             tram_events:Vec::new(),
             last_tram:None,
+            last_funicular:None,
             tram_charge:None,
             limits,
             fatal: None,
@@ -603,7 +607,7 @@ impl NativeMotion {
         self.counters
     }
     pub fn scratch_bytes(&self) -> usize {
-        64 + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<ExternalContact>>()
+        64 + std::mem::size_of_val(&self.last_funicular) + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<ExternalContact>>()
             + self.loose.capacity() * std::mem::size_of::<LooseVehicle>()
             + self.indices.capacity() * std::mem::size_of::<Option<usize>>()
             + (self.done.capacity() + self.seen.capacity())

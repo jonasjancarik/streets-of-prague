@@ -395,6 +395,15 @@ impl World {
         };
         let mut passage_state=std::mem::take(&mut world.passages);
         passage_state.verify(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice));world.passages=passage_state;
+        if let Some(p)=&world.passages.prepared{
+            let bound=crate::roof_surface::RoofSurface::passage_preparation_bound(p)?;
+            let retained=world.retained_bytes()?;
+            let captured=capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes);
+            // INPUT_BYTES bounds the still-live fetched/decoded caller inputs;
+            // retained already includes the old lookup during replacement.
+            ensure!(retained.checked_add(captured).and_then(|n|n.checked_add(crate::tile_job::physics_budget::INPUT_BYTES)).and_then(|n|n.checked_add(bound)).is_some_and(|n|n<=crate::tile_job::physics_budget::WORKER_BYTES),"same passage roof worker envelope");
+            world.roofs=crate::roof_surface::RoofSurface::ipr_passages(surfaces.ipr_source.as_deref().context("passage roof original IPR")?,p)?;
+        }
         if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_passages(raw,counts,world.passages.prepared.as_deref())?;}
         let mut buildings = if perimeter {
             None

@@ -286,6 +286,7 @@ pub struct Scene {
     proxy: Option<(Body, [f64; 3])>,
     r2: Option<Box<r2::R2>>,
     r2_ridden_footprints:[Option<pins::Footprint>;actors::CAPACITY],
+    r2_rail_footprints:[Option<pins::Footprint>;actors::contact_capacity::FUNICULAR_PARTS],
     r2_walker_support:Option<pins::Footprint>,
     trunks: Option<Box<trunks::Trunks>>,
     doorsteps: Option<Box<steps::Steps>>,
@@ -333,6 +334,7 @@ impl Scene {
             proxy: None,
             r2: None,
             r2_ridden_footprints:[None;actors::CAPACITY],
+            r2_rail_footprints:[None;actors::contact_capacity::FUNICULAR_PARTS],
             r2_walker_support:None,
             trunks: None,
             doorsteps: None,
@@ -659,7 +661,7 @@ impl Scene {
         });
         let trunks=self.trunks.iter().flat_map(|t|t.pins(&self.map));
         self.pins
-            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().flatten().copied()).chain(self.r2_walker_support))
+            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().flatten().copied()).chain(self.r2_rail_footprints.iter().flatten().copied()).chain(self.r2_walker_support))
             .map_err(|e| match e {
                 pins::Error::ForeignMap => Error::ForeignMap,
                 pins::Error::Limit => Error::Limit,

@@ -31,7 +31,7 @@ mod person_witness;
 /// Conservative logical reservation, not allocator/RSS measurement. Every
 /// actual new primitive is <=128B including its shared-shape Arc header; the
 /// fixed full capacity remains charged even with fewer live peer slots.
-pub(super) const SHAPE_CAPACITY_BYTES: usize = (actors::CAPACITY + 2) * 128;
+pub(super) const SHAPE_CAPACITY_BYTES: usize = (actors::PROXY_CAPACITY + 2) * 128;
 pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     use rapier3d_f64::{
         control::Wheel,
@@ -39,7 +39,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         geometry::{Collider, ColliderHandle},
     };
     use std::mem::size_of;
-    let bodies = limits.props + 1 + actors::CAPACITY + 2;
+    let bodies = limits.props + 1 + actors::PROXY_CAPACITY + 2;
     let colliders = limits.colliders + bodies;
     size_of::<R2>()
         + Proxies::heap_capacity_bytes()
@@ -145,9 +145,23 @@ impl Scene {
         let mut next=[None;actors::CAPACITY];for(i,p)in input.iter().enumerate(){if let Some(p)=p{RigidPose::from_matrix(p.matrix)?;let c=&p.vehicle.car;let r=8.+c.speed()*DT;if !r.is_finite()||r>16.{return Err(Error::Limit);}next[i]=Some(pins::Footprint{bounds:[c.x-r,c.y-r,c.x+r,c.y+r]});}}
         self.r2_ridden_footprints=next;Ok(())
     }
+    pub fn set_r2_rail_footprints(&mut self,input:&actors::Inputs)->Result<(),Error>{
+        let mut next=[None;actors::contact_capacity::FUNICULAR_PARTS];let mut n=0;
+        for s in input.iter(){if let actors::Key::Funicular(key)=s.key{
+            if u64::from(key.epoch())!=self.epoch||n==next.len(){return Err(Error::ForeignSource);}
+            let actors::Primitive::Box{half,offset}=s.primitive else{return Err(Error::ForeignSource);};
+            let m=DMat4::from_cols_array_2d(&s.matrix);RigidPose::from_matrix(s.matrix)?;
+            let c=m.transform_point3(DVec3::from_array(offset));
+            let radius=DVec3::from_array(half).length()+1.;
+            let v=DVec3::from_array(s.velocity);let angular=DVec3::from_array(s.angular_velocity).length();
+            let pad=radius+(v.length()+angular*(radius+DVec3::from_array(offset).length()))*DT;
+            if !pad.is_finite()||pad>16.{return Err(Error::Limit);}
+            next[n]=Some(pins::Footprint{bounds:[c.x-pad,-c.z-pad,c.x+pad,-c.z+pad]});n+=1;
+        }}self.r2_rail_footprints=next;Ok(())
+    }
     pub fn prepare_r2_ridden(&mut self,epoch:u64,input:&super::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<(),Error>{
         self.check_epoch(epoch)?;let r=self.r2.as_mut().ok_or(Error::ForeignSource)?;
-        if r.pending||input.iter().flatten().any(|p|r.proxies.snapshots().any(|s|s.key==actors::Key::Car(Some(p.vehicle.id()))))||input.iter().flatten().count()+r.proxies.snapshots().count()>actors::CAPACITY||input.iter().flatten().count()+r.proxies.snapshots().filter(|s|matches!(s.key,actors::Key::Car(_))).count()>actors::contact_capacity::CARS{return Err(Error::ForeignSource);}
+        if r.pending||input.iter().flatten().any(|p|r.proxies.snapshots().any(|s|s.key==actors::Key::Car(Some(p.vehicle.id()))))||input.iter().flatten().count()+r.proxies.snapshots().count()>actors::PROXY_CAPACITY||input.iter().flatten().count()+r.proxies.snapshots().filter(|s|matches!(s.key,actors::Key::Car(_))).count()>actors::contact_capacity::CARS{return Err(Error::ForeignSource);}
         r.riders.prepare(&mut self.backend,input,epoch,self.steps,retired)
     }
 
@@ -160,7 +174,7 @@ impl Scene {
     }
     pub fn r2_status(&self) -> serde_json::Value {
         self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"local_envelope":actors::contact_capacity::status(),"pending_contacts":r.pending,"readback":r.last,
-            "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"original_present":r.hatch.is_some(),"tires":r.hatch.as_ref().map(|h|h.tires_status()),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.as_ref().map(|h|h.body().into_raw_parts()),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
+            "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"original_present":r.hatch.is_some(),"tires":r.hatch.as_ref().map(|h|h.tires_status()),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.as_ref().map(|h|h.body().into_raw_parts()),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::PROXY_CAPACITY,"rail_readbacks":r.proxies.rail_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
             "nearby_four_wheel":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class().is_some()).map(|p|serde_json::json!({"id":p.id,"class":p.bike.four_wheel_class(),"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"nearby_sedans":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Sedan)).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"ridden_bikes":r.riders.slots.iter().flatten().filter(|p|p.bike.two_wheel_kind().is_some()).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"npc_prop_gameplay_notices":true,"npc_prop_impacts":r.npc_prop_effects.status(),"prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_wood_with_explicit_remaining_guards","tree_fall":false}))
     }
     /// NativeKnown standing trunks have a genuine 2D disk but no authored rigid
@@ -942,6 +956,10 @@ mod tests {
         let proposed=records;
         eprintln!("Ridden preflight BikeInline={} Wheel={} Vector={} per_controller={npc_controller} actor_pairs={actor_pairs} conservative_records={proposed}",size_of::<super::super::bike::Bike>(),size_of::<rapier3d_f64::control::Wheel>(),size_of::<rapier3d_f64::math::Vector>());
         assert!(records < super::super::OWNER_RECORD_BYTES);
+        let aggregate=records+139*105+64*1024+128*1024+Scene::step_record_capacity_bytes();
+        eprintln!("Actual Prague aggregate owner reservation={aggregate}/{} fixed_scene_inline={} key={} proxy_slots={} road_dynamic_slots={} solver_pairs={} host_pairs={}",super::super::OWNER_RECORD_BYTES,size_of::<Scene>(),size_of::<actors::Key>(),actors::PROXY_CAPACITY,actors::CAPACITY,actors::contact_capacity::SOLVER_PAIRS,actors::contact_capacity::PAIRS);
+        assert!(aggregate<=super::super::OWNER_RECORD_BYTES);
+        assert!(size_of::<Scene>()<64*1024);
         const {
             assert!(65_990_496 + SHAPE_CAPACITY_BYTES <= 63 * 1024 * 1024);
         }

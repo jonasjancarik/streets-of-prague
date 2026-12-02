@@ -11,6 +11,9 @@ use std::sync::{
     Weak,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(feature="rapier-physics")]
+#[path="native_funicular_physics.rs"]
+mod physics;
 pub struct Completed {
     scope: Arc<()>,
     index: Arc<MapIndex>,
@@ -45,6 +48,8 @@ pub struct State {
     pub last_landing: Option<Landing>,
     pub epoch: u32,
     pub standing: Option<sop_world::models::funicular::Standing>,
+    #[cfg(feature="rapier-physics")]
+    physics: physics::Clock,
 }
 impl Default for State {
     fn default() -> Self {
@@ -68,6 +73,8 @@ impl Default for State {
             last_landing: None,
             epoch: 0,
             standing: None,
+            #[cfg(feature="rapier-physics")]
+            physics: Default::default(),
         }
     }
 }
@@ -79,6 +86,14 @@ impl Drop for State {
     }
 }
 impl State {
+    pub(crate) fn contact_frame(&self)->Option<native_person_contacts::funicular::Frame>{
+        let p=self.prepared.as_ref()?;
+        Some(native_person_contacts::funicular::Frame{epoch:self.epoch,bodies:std::array::from_fn(|id|{
+            let pose=self.owner.poses[id];if !pose.visible||self.owner.rider==Some(id){return None;}
+            let spec=&p.metadata.lines[p.cars[id].line].spec;
+            Some(native_person_contacts::funicular::Body{car:id,point:pose.point,heading:pose.heading,height:pose.height,slope:pose.slope,velocity:pose.velocity,length:spec.length,width:spec.width})
+        })})
+    }
     pub fn passenger(&self) -> Option<Passenger> {
         self.prepared.as_ref()?;
         Passenger::for_active_car(self.scope.clone(), self.epoch, self.owner.rider)
@@ -96,6 +111,8 @@ impl State {
         self.last_landing = None;
         self.standing = None;
         self.epoch = epoch;
+        #[cfg(feature="rapier-physics")]
+        {self.physics=Default::default();}
     }
     pub fn complete(&mut self, c: Completed, index: Option<&Arc<MapIndex>>) {
         if !Arc::ptr_eq(&self.scope, &c.scope) {
@@ -115,7 +132,16 @@ impl State {
     }
     pub fn step(&mut self, game: &mut Game, world: &impl Ground, clock: f64) -> Result<()> {
         if let Some(p) = &self.prepared {
-            self.owner.update(&p.metadata.lines, &p.cars, clock, world);
+            #[cfg(feature="rapier-physics")]
+            if self.physics.enabled {
+                let next=self.physics.next.take().context("actual R2 funicular Source step was not prepared")?;
+                ensure!(next.clock==clock&&next.epoch==self.epoch,"actual R2 funicular Source clock/epoch changed");
+                // Only update()'s poses are predicted. Preserve genuine later
+                // arrest/leaving/Inspector mutations to the live ride owner.
+                self.owner.poses=next.poses;self.physics.committed=Some(clock);
+            } else {self.owner.update(&p.metadata.lines,&p.cars,clock,world);}
+            #[cfg(not(feature="rapier-physics"))]
+            self.owner.update(&p.metadata.lines,&p.cars,clock,world);
             if let Some((seat, velocity)) = self.owner.seat() {
                 let id=self.owner.rider.context("actual funicular rider")?;
                 let floor=self.standing_at(id,&seat,world).context("actual funicular standing volume unavailable")?;
@@ -131,23 +157,7 @@ impl State {
         Ok(())
     }
     fn standing_at(&self,id:usize,pose:&funicular::Pose,world:&impl Ground)->Option<sop_world::models::funicular::Standing>{
-        let prepared=self.prepared.as_ref()?;
-        let chosen=self.standing.map(|f|f.floor);
-        for candidate in 0..8{
-            if chosen.is_some_and(|floor|floor!=candidate){continue;}
-            let Some(floor)=prepared.standing(id,pose,Some(candidate))else{continue;};
-            // Temporary carried support never admits an unprepared tile or an
-            // intersecting terrain surface, roof or other prepared deck.
-            let mut clear=true;
-            for dx in [-0.3,0.,0.3]{for dy in [-0.3,0.,0.3]{
-                let x=floor.point[0]+dx;let y=floor.point[1]+dy;
-                if !world.ready(x,y){clear=false;continue;}
-                let terrain=world.terrain_height(x,y);let roof=world.rooftop_at(x,y);
-                clear&=terrain.is_finite()&&terrain<=floor.height+1e-5&&!(roof>floor.height+1e-5&&roof<floor.height+sop_world::models::funicular::STANDING_HEIGHT);
-                world.each_level(x,y,&mut |_,h|{clear&=!(h>floor.height+1e-5&&h<floor.height+sop_world::models::funicular::STANDING_HEIGHT);});
-            }}
-            if clear{return Some(floor);}
-        }None
+        self.prepared.as_ref()?.standing_clear(id,pose,self.standing,world)
     }
     pub fn capture_anchor(&self)->Option<[f64;2]>{self.owner.rider.map(|id|self.owner.poses[id].point)}
     pub fn boardable(&self, point: [f64; 2], any: bool) -> Option<usize> {
@@ -155,6 +165,10 @@ impl State {
         self.owner.near(&p.metadata.lines, &p.cars, point, any)
     }
     pub fn interests(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+        #[cfg(feature="rapier-physics")]
+        let needed=self.physics.needed;
+        #[cfg(not(feature="rapier-physics"))]
+        let needed=None;
         self.owner.rider.into_iter().flat_map(|id| {
             let p = &self.prepared.as_ref().unwrap().cars[id];
             let pose = self.owner.poses[id];
@@ -169,7 +183,7 @@ impl State {
                     p.path.at(pose.along + 8.).point,
                 ),
             ]
-        })
+        }).chain(needed)
     }
     pub fn ride_ready(&self, clock: f64, dt: f64, world: &impl Ground) -> bool {
         let Some(id) = self.owner.rider else {
@@ -196,7 +210,10 @@ impl State {
         if !r.funicular_ready(p) {
             return Ok(());
         }
-        self.owner.update(&p.metadata.lines, &p.cars, clock, world);
+        #[cfg(feature="rapier-physics")]
+        if !self.physics.enabled {self.owner.update(&p.metadata.lines,&p.cars,clock,world);}
+        #[cfg(not(feature="rapier-physics"))]
+        self.owner.update(&p.metadata.lines,&p.cars,clock,world);
         self.instances.clear();
         for c in &p.metadata.cars {
             let id = c.source.id;
@@ -212,12 +229,6 @@ impl State {
                     - glam::DVec3::from_array(camera.eye))
                 .length_squared()
                     < range * range;
-            let root = glam::DMat4::from_translation(glam::dvec3(
-                pose.point[0],
-                pose.height,
-                -pose.point[1],
-            )) * glam::DMat4::from_rotation_y(pose.heading);
-            let pitch = glam::DMat4::from_rotation_z(pose.slope.atan());
             let model = p.body_matrix(id,&pose);
             self.instances.push(sop_render::funicular::Instance {
                 car: id,
@@ -225,7 +236,7 @@ impl State {
                 model: model.to_cols_array_2d(),
             });
             if let Some(frame) = c.frame {
-                let model = root * glam::DMat4::from_translation(glam::dvec3(0., 0.25, 0.)) * pitch;
+                let model = p.frame_matrix(id,&pose).context("actual separate funicular frame transform")?;
                 self.instances.push(sop_render::funicular::Instance {
                     car: id,
                     page: frame,
@@ -288,7 +299,7 @@ impl State {
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_actual_source_funiculars","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.prepared.as_ref().is_some_and(|p|r.is_some_and(|r|r.funicular_ready(p))),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"standing":self.standing,"runtime":self.owner,"lines":self.prepared.as_ref().map(|p|&p.metadata.lines),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(|r|r.funicular_status()),"last_landing":self.last_landing,"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"source_mid_stop_limit":"car1 pause at mirror distance does not meet Source Nebozizek stop detection","required_gaps":["shared_rail_contacts_rapier_interoperability","Source_StopWaiting_queues","NH_ordinary_route_acceptance","device_appearance_acceptance"]})
+        serde_json::json!({"profile":"native_known_actual_source_funiculars","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.prepared.as_ref().is_some_and(|p|r.is_some_and(|r|r.funicular_ready(p))),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"standing":self.standing,"runtime":self.owner,"lines":self.prepared.as_ref().map(|p|&p.metadata.lines),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(|r|r.funicular_status()),"last_landing":self.last_landing,"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"source_mid_stop_limit":"car1 pause at mirror distance does not meet Source Nebozizek stop detection","required_gaps":["ordinary_R2_device_interoperability","funicular_waiting_crowd_ordinary_acceptance","NH_ordinary_route_acceptance","device_appearance_acceptance"]})
     }
 }
 impl App {
@@ -303,6 +314,9 @@ impl App {
             .boardable([self.game.walker.x, self.game.walker.y], false)
             .into();
         v["cars"] = serde_json::json!(self.funicular.prepared.as_ref().map(|p| &p.cars));
+        v["source_contacts"]=serde_json::json!(self.city_motion.as_ref().and_then(|m|m.0.funicular_receipt()));
+        #[cfg(feature="rapier-physics")]
+        {v["rail"]=serde_json::json!({"requested":self.options.rapier_r2,"epoch":self.funicular.epoch,"committed_clock":self.funicular.physics.committed,"pending_clock":self.funicular.physics.next.as_ref().map(|n|n.clock),"actual_parts":4,"kinematic_only":true,"contacts":self.city_motion.as_ref().and_then(|m|m.0.funicular_receipt())});}
         v
     }
     pub(super) fn prepare_funicular(&mut self) -> Result<()> {
@@ -317,6 +331,8 @@ impl App {
             self.funicular.map = Arc::downgrade(stream.index());
             self.funicular.epoch = self.scene_epoch;
         }
+        #[cfg(feature="rapier-physics")]
+        {self.funicular.physics.enabled=self.options.rapier_r2;}
         if self.funicular.prepared.is_none()
             && self.funicular.pending.is_none()
             && self.funicular.error.is_none()

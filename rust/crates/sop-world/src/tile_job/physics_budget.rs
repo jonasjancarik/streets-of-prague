@@ -12,7 +12,7 @@ const HEIGHTS: usize = 1024 * 1024;
 const LEVEL_SAMPLES: usize = 65_536;
 pub const RETAINED_BYTES: usize = 96 * 1024 * 1024;
 /// Same input/metadata category in the existing336MiB capture recipe.
-pub(super) const INPUT_BYTES: usize = 48 * 1024 * 1024;
+pub(crate) const INPUT_BYTES: usize = 48 * 1024 * 1024;
 /// Bounded TIN triangulation completes before IPR/World output construction.
 pub(super) const TIN_BUILD_BYTES: usize = 32 * 1024 * 1024;
 /// Logical phase bounds, not allocator/RSS measurements. `persistent` includes
