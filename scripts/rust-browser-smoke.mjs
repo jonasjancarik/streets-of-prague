@@ -1,0 +1,55 @@
+// Actual browser correctness, not a frame-time benchmark or an XR receipt.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {resolve,join} from 'node:path';
+import {checkIn} from './game-lock.mjs';
+const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
+assert(args.every(a=>a==='--webgl2'||/^--(?:assets|port)=.+$/.test(a)));
+const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
+const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
+assert(Number.isInteger(port)&&port>0&&port<65536);
+const backend=args.includes('--webgl2')?'webgl2':'webgpu';
+const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
+const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
+const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/index.html'];
+const hash=b=>createHash('sha256').update(b).digest('hex');
+result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let slot,server,browser;
+try{
+ slot=await checkIn('bench','Rust browser '+backend+' ordinary walking/driving');await slot.take();
+ server=spawn(process.execPath,[join(root,'scripts/rust-browser-host.mjs'),'--assets='+assets,'--port='+port],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
+ let log='';server.stdout.on('data',x=>log+=x);server.stderr.on('data',x=>log+=x);
+ const owned='http://127.0.0.1:'+port+'/rust-host/index.html';
+ for(let n=0;n<100&&!log.includes(owned)&&server.exitCode===null;n++)await sleep(30);
+ assert(log.includes(owned)&&server.exitCode===null,'owned local asset server did not start: '+log);
+ const {chromium}=createRequire(import.meta.url)('playwright');
+ browser=await chromium.launch({channel:'chrome',headless:true});result.browser_version=browser.version();
+ const page=await browser.newPage({viewport:{width:960,height:640}});
+ page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error')result.errors.push(m.text());});
+ const started=Date.now();await page.goto(owned+'?backend='+backend,{waitUntil:'domcontentloaded'});
+ await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
+ assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
+ await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
+ result.cold_host_wall_ms=Date.now()-started;result.prepared_wasm_memory_bytes=await page.evaluate(()=>__rust.memoryBytes());
+ result.adapter=await page.evaluate(async backend=>{if(backend==='webgpu'){const a=await navigator.gpu?.requestAdapter();return a?{vendor:a.info.vendor,architecture:a.info.architecture,device:a.info.device,description:a.info.description,isFallbackAdapter:a.info.isFallbackAdapter}:null;}
+  const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return null;const e=gl.getExtension('WEBGL_debug_renderer_info');const info={vendor:gl.getParameter(e?e.UNMASKED_VENDOR_WEBGL:gl.VENDOR),renderer:gl.getParameter(e?e.UNMASKED_RENDERER_WEBGL:gl.RENDERER)};gl.getExtension('WEBGL_lose_context')?.loseContext();return info;},backend);
+ const record=(label,state)=>{result.trace.push({label,state});return state;};
+ const first=record('cold',await page.evaluate(()=>__rust.step(1)));assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
+ const walked=record('ordinary-walk',await page.evaluate(()=>__rust.step(60,{throttle:1})));assert(walked.game.distance_walked>first.game.distance_walked+.5);
+ record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
+ assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
+ const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
+ const driven=record('driven',await page.evaluate(()=>__rust.step(120,{throttle:.4})));assert(driven.game.distance_driven>entered.game.distance_driven+1);
+ const braked=record('braked',await page.evaluate(()=>__rust.step(180,{brake:true})));assert(Math.hypot(braked.game.car.vx,braked.game.car.vy)<.5);
+ assert(await page.evaluate(()=>__rust.interact()));const exited=record('exited',await page.evaluate(()=>__rust.step(180)));assert(!exited.game.driving&&!exited.game.boarding.play);
+ for(const view of ['eye','third','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},view);await page.screenshot({path:join(out,view+'.png')});}
+ const before=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});const after=record('paused-held',await page.evaluate(()=>__rust.step(120,{throttle:1})));assert.deepEqual(after.game,before.game);
+ await page.setViewportSize({width:760,height:600});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());assert.equal(resized.width,760);assert.equal(resized.height,600);
+ for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);
+ assert(!result.errors.length,result.errors.join('\n'));result.passed=true;result.server_log=log;
+}catch(error){result.error=error.stack;}
+finally{await browser?.close();if(server){server.kill();await sleep(100);}slot?.out();writeFileSync(join(out,'result.json'),JSON.stringify(result,null,2));}
+console.log(JSON.stringify({passed:result.passed,backend,out,error:result.error,adapter:result.adapter}));if(!result.passed)process.exitCode=1;

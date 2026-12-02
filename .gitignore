@@ -34,3 +34,4 @@ screenshots/
 .claude/settings.local.json
 .claude/worktrees/
 .codex-attachments/
+/rust/target-browser/

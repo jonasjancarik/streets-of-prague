@@ -8,8 +8,12 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 sop-app.workspace = true
 sop-world.workspace = true
+sop-core.workspace = true
+sop-render.workspace = true
+wgpu.workspace = true
+serde_json.workspace = true
 anyhow.workspace = true
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
 js-sys = "=0.3.107"
-web-sys = { version = "=0.3.107", features = ["Window", "Response"] }
+web-sys = { version = "=0.3.107", features = ["Window", "Response", "HtmlCanvasElement"] }

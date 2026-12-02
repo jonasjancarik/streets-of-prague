@@ -1,4 +1,6 @@
-//! Stage 1 fetch adapter. Executable browser scene belongs to secondary checkpoint B1.
+//! Browser fetch adapter and executable shared Rust walking/driving host.
+#[cfg(target_arch = "wasm32")]
+mod host;
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use anyhow::{Result, anyhow, ensure};

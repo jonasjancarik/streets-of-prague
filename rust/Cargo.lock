@@ -3274,11 +3274,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "js-sys",
+ "serde_json",
  "sop-app",
+ "sop-core",
+ "sop-render",
  "sop-world",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "wgpu",
 ]
 
 [[package]]
