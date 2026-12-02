@@ -168,6 +168,8 @@ to genuine wall3296 and Source foot edge8525186764>8525186765. Its facing stance
 level0 cell0 with ground13.6419078586. Movement uses real route queries and
 ordinary controls; Eye/Third/Overhead captures require Root visual review. This
 does not qualify all-city coverage or the remaining functionalist/panel families.
+Use `--close --houses` to visit OBUV and this house in one ordinary Home walk,
+reusing the streamed approach and keeping both sets of capture/support checks.
 
 ## Shared-run publication repair
 
