@@ -72,12 +72,30 @@ remain unchanged; the renderer generation advances once. WebGPU receipt
 `1796239557157-20984` records the real explicit host destroy separately because
 that backend does not report the same callback. The initial GL callback-wait
 failure is preserved. These checks do not qualify unexpected hardware/context
-loss, particularly WebGL context restoration. The host offers automatic callback
+loss beyond the explicit host action in those earlier receipts. The host offers automatic callback
 recovery and a retry control while retaining recoverable CPU/save state.
 
 Paused capture uses a read-only collision-readiness query; paused restore validates
 support before retaining the caller's pause state. No simulation tick is advanced
 to save or recreate graphics.
+
+Actual WebGL context restoration is now connected separately. Canvas listeners
+are installed before GPU creation; loss opts into browser restoration, holds
+input/movement and silences voices. The host waits for `webglcontextrestored`
+before dropping/rebuilding the old GPU owner once from retained CPU data.
+Repeated/stale events are guarded and listeners are removed on final page exit.
+This uses the documented [context-lost event](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/webglcontextlost_event)
+and [restoreContext readiness](https://developer.mozilla.org/en-US/docs/Web/API/WEBGL_lose_context/restoreContext).
+The pinned wgpu-hal30.0.2 GL canvas adapter installs neither listener; a public-only
+Claude Opus high assessment and local source inspection confirmed this boundary.
+
+Actual Chrome/ANGLE receipt `1796245938346-21616` uses `WEBGL_lose_context`
+on the real game canvas, observes default prevention and lost/restored events,
+refuses movement while lost, and rebuilds exactly one GPU generation. It retains
+Game, progression and Source bytes and presents the reviewed recovered view.
+The same short flow includes walking/driving, audio, saves and explicit device
+recovery. Hardware GPU-process crashes, loss during initial preparation,
+mobile/other browsers and XR still need their own qualification.
 
 Browser sound now activates from a trusted key or pointer gesture and plays the
 actual `bump-door.m4a` recording for shared `Game.advance_presentation` door-shut

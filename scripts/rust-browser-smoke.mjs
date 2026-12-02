@@ -8,7 +8,8 @@ import {resolve,join} from 'node:path';
 import {checkIn} from './game-lock.mjs';
 import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||/^--(?:assets|port)=.+$/.test(a)));
+assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
 assert(Number.isInteger(port)&&port>0&&port<65536);
@@ -81,6 +82,25 @@ try{
   assert.deepEqual(recreated.game,before.game);assert.deepEqual(recreated.progress,before.progress);
   assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000007)),savedBefore,'GPU recovery changed authoritative Source capture');
   await page.screenshot({path:join(out,'paused-recovered.png')});result.device_destroy_recovery=true;
+ }
+ if(args.includes('--context-loss')){
+  const held=await page.evaluate(()=>({state:__rust.status(),save:__rust.exportSource(1700000000009),context:__rust.contextStatus()}));
+  await page.evaluate(()=>{
+   const gl=document.querySelector('#game').getContext('webgl2'),ext=gl?.getExtension('WEBGL_lose_context');if(!ext)throw Error('Actual canvas context-loss extension unavailable');
+   globalThis.__contextProbe={ext,prevented:false};document.querySelector('#game').addEventListener('webglcontextlost',event=>{__contextProbe.prevented=event.defaultPrevented;},{once:true});ext.loseContext();
+  });
+  await page.waitForFunction(()=>__rust.contextStatus().lost,null,{timeout:10000});
+  assert(await page.evaluate(()=>__contextProbe.prevented),'context loss did not opt into browser restoration');
+  assert(await page.evaluate(()=>{try{__rust.step(1,{throttle:1});return false;}catch{return true;}}),'lost context allowed movement');
+  assert.deepEqual((await page.evaluate(()=>__rust.status())).game,held.state.game);
+  assert.equal((await page.evaluate(()=>__rust.audioStatus())).voices,0);
+  await page.evaluate(()=>__contextProbe.ext.restoreContext());
+  await page.waitForFunction(generation=>{const c=__rust.contextStatus();return !c.lost&&!c.recovering&&__rust.status().graphics.generation===generation+1;},held.state.graphics.generation,{timeout:20000});
+  const restored=record('actual-context-restored',await page.evaluate(()=>__rust.step(1)));
+  assert(restored.graphics.ready);assert.deepEqual(restored.game,held.state.game);assert.deepEqual(restored.progress,held.state.progress);
+  assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000009)),held.save,'actual context recovery changed Source capture');
+  const context=await page.evaluate(()=>__rust.contextStatus());assert.equal(context.losses,held.context.losses+1);assert.equal(context.restores,held.context.restores+1);result.actual_context_recovery=context;
+  await page.screenshot({path:join(out,'actual-context-recovered.png')});
  }
  await page.setViewportSize({width:760,height:600});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());assert.equal(resized.width,760);assert.equal(resized.height,600);
  for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);
