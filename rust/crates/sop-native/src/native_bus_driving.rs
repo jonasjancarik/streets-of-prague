@@ -150,7 +150,13 @@ impl App {
             .city_crowd
             .as_mut()
             .context("actual driver shared Crowd")?;
-        let visuals = &self.crowd_visuals;
+        // A Source spawnAt driver uses the SAME FigureKit stream as other
+        // shared civilians. M013's ambient-only admission cannot accept this
+        // retained constructor. Require its actual CPU and GPU owners.
+        let figure_ready=self.gpu.as_ref().is_some_and(|g|g.renderer.simple_people_ready());
+        let model=self.mvp.as_ref().map(|m|&m.avatar);
+        let people=&self.people_visuals;
+        let cycles=&self.cycle_visuals;
         crowd
             .prepare_bus_driver(
                 driver,
@@ -159,7 +165,9 @@ impl App {
                 &world,
                 wardrobe,
                 &mut || self.random.draw(),
-                &mut |p| visuals.as_ref().is_some_and(|v| v.ready_person(p)),
+                &mut |p| figure_ready&&model.is_some_and(|model|
+                    people.as_ref().is_some_and(|v|v.assets.supports(model,p.appearance.look))
+                    ||cycles.as_ref().is_some_and(|v|v.assets.supports(model,p.appearance.look))),
             )
             .map_err(Into::into)
     }
