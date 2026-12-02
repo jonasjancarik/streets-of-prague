@@ -26,7 +26,8 @@ pub enum Kind {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub position: [f32; 3],
-    pub alpha: f32,
+    /// Shore alpha, or genuine laying angle for Rim/Weir.
+    pub scalar: f32,
 }
 pub struct Part {
     pub kind: Kind,
@@ -62,6 +63,9 @@ pub struct Prepared {
     pub stats: Stats,
 }
 impl Prepared {
+    pub fn map_id(&self) -> Option<usize> {
+        self.world.upgrade().map(|w| Arc::as_ptr(&w.index) as usize)
+    }
     pub fn check(&self, w: &Arc<World>, digest: [u8; 32]) -> Result<()> {
         ensure!(
             self.world.ptr_eq(&Arc::downgrade(w))
@@ -94,6 +98,7 @@ struct Meter<'a> {
     budget: Budget,
     stats: Stats,
     cancel: &'a dyn Fn() -> bool,
+    external: usize,
 }
 impl Meter<'_> {
     fn work(&mut self, n: u64) -> Result<()> {
@@ -107,6 +112,9 @@ impl Meter<'_> {
         Ok(())
     }
     fn phase(&mut self, n: usize) -> Result<()> {
+        let n = n
+            .checked_add(self.external)
+            .context("water external overlap")?;
         ensure!(!(self.cancel)(), "water cancelled");
         self.stats.preparation_peak = self.stats.preparation_peak.max(n);
         ensure!(
@@ -207,6 +215,7 @@ fn finish(
             .budget
             .preparation_bytes
             .checked_sub(prior)
+            .and_then(|n| n.checked_sub(m.external))
             .context("water output overlap")?,
         work: WORK - m.stats.work,
     };
@@ -269,7 +278,15 @@ fn finish(
             alpha.is_finite() && (0. ..=1.).contains(&alpha),
             "water alpha"
         );
-        part.vertices.push(Vertex { position: p, alpha });
+        part.vertices.push(Vertex {
+            position: p,
+            scalar: alpha,
+        });
+    }
+    drop(a.normals);
+    drop(a.alpha);
+    if matches!(kind, Kind::Rim | Kind::Weir) {
+        lay(&mut part, world, out.retained_bytes(), m)?;
     }
     m.stats.vertices += part.vertices.len();
     m.stats.indices += part.indices.len();
@@ -319,6 +336,7 @@ pub fn prepare(
             ..Default::default()
         },
         cancel,
+        external: 0,
     };
     m.work(points as u64 * 3)?;
     m.phase(points * 256 + 1024 * 1024)?;
@@ -347,6 +365,7 @@ pub fn prepare(
                 })
                 .sum::<usize>();
         m.phase(out.retained_bytes() + extra + 1024 * 1024)?;
+        m.external += extra;
         let g = geometry::polygons(&polys)?;
         finish(
             &mut out,
@@ -356,6 +375,7 @@ pub fn prepare(
             true,
             &mut m,
         )?;
+        m.external -= extra;
     }
     finish(
         &mut out,
@@ -365,16 +385,10 @@ pub fn prepare(
         true,
         &mut m,
     )?;
-    let mut outlines = Vec::new();
-    for rs in water {
-        for ring in rs {
-            if ring.len() >= 2 {
-                let mut line = ring.clone();
-                line.push(ring[0]);
-                outlines.push(line);
-            }
-        }
-    }
+    let outlines = geometry::outlines(water, d.r#box);
+    let outline_bytes = lines_bytes(&outlines);
+    m.phase(out.retained_bytes() + outline_bytes)?;
+    m.external += outline_bytes;
     finish(
         &mut out,
         geometry::strips(&outlines, 0.9)?,
@@ -383,6 +397,8 @@ pub fn prepare(
         false,
         &mut m,
     )?;
+    m.external -= outline_bytes;
+    drop(outlines);
     finish(
         &mut out,
         geometry::strips(&d.weirs, 2.4)?,
@@ -396,6 +412,9 @@ pub fn prepare(
         .iter()
         .map(|line| sop_core::network::offset_line(line, -1.6))
         .collect::<Vec<_>>();
+    let foam_bytes = lines_bytes(&foam);
+    m.phase(out.retained_bytes() + foam_bytes)?;
+    m.external += foam_bytes;
     finish(
         &mut out,
         geometry::strips(&foam, 2.2)?,
@@ -404,11 +423,68 @@ pub fn prepare(
         false,
         &mut m,
     )?;
+    m.external -= foam_bytes;
+    drop(foam);
     out.stats = m.stats;
     out.stats.parts = out.parts.len();
     out.stats.retained_bytes = out.retained_bytes();
     ensure!(!cancel(), "water cancelled");
     Ok(out)
+}
+fn lines_bytes(lines: &Vec<Vec<[f64; 2]>>) -> usize {
+    lines.capacity() * size_of::<Vec<[f64; 2]>>()
+        + lines.iter().map(|p| p.capacity() * 16).sum::<usize>()
+}
+fn lay(part: &mut Part, world: &World, prior: usize, m: &mut Meter<'_>) -> Result<()> {
+    let live = prior
+        + part.retained_bytes()
+        + part.indices.len() * size_of::<crate::Vertex>()
+        + part.vertices.len() * 5
+        + size_of::<crate::Mesh>()
+        + size_of::<crate::MaterialRange>();
+    m.phase(live)?;
+    let mut mesh = crate::Mesh::default();
+    mesh.vertices.try_reserve_exact(part.indices.len())?;
+    for &i in &part.indices {
+        mesh.vertices.push(crate::Vertex {
+            position: part.vertices[i as usize].position,
+            normal: [0., 1., 0.],
+            color: [1.; 3],
+            uv: [0.; 2],
+        });
+    }
+    mesh.materials.push(crate::MaterialRange {
+        vertices: 0..mesh.vertices.len(),
+        family: crate::MaterialFamily::Pavement,
+    });
+    let stats = crate::pavement_laying::apply(
+        &mut mesh,
+        world.tiles[0].metadata.r#box,
+        crate::pavement_laying::Limits {
+            bytes: m
+                .budget
+                .preparation_bytes
+                .checked_sub(live)
+                .and_then(|n| n.checked_sub(m.external))
+                .context("water laying overlap")?,
+            work: WORK - m.stats.work,
+            ..Default::default()
+        },
+        m.cancel,
+    )
+    .map_err(|e| anyhow::anyhow!("water Source laying: {e:?}"))?;
+    m.work(stats.work)?;
+    m.phase(live + stats.scratch_peak)?;
+    let mut seen = vec![false; part.vertices.len()];
+    for (&i, v) in part.indices.iter().zip(&mesh.vertices) {
+        let p = &mut part.vertices[i as usize];
+        if seen[i as usize] {
+            ensure!(p.scalar == v.uv[0], "water laying shared component");
+        }
+        p.scalar = v.uv[0];
+        seen[i as usize] = true;
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests;

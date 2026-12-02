@@ -46,10 +46,10 @@ fn actual_water_packets() -> Result<()> {
                 .with_land_use_request(crate::land_use::Request::Requested)
                 .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
                 .with_static_tram_request(crate::static_tram::Request::Requested);
-            if id == TileId(2, 1) || id == TileId(2, 2) {
-                if let Some(f) = &fine {
-                    ready(input.fetch_facades(f, &files));
-                }
+            if (id == TileId(2, 1) || id == TileId(2, 2))
+                && let Some(f) = &fine
+            {
+                ready(input.fetch_facades(f, &files));
             }
             let p = if captured {
                 input.build_r1(
@@ -119,7 +119,12 @@ fn actual_water_packets() -> Result<()> {
                     }
                     if top.is_finite() {
                         let d = top - point[1];
-                            if id==TileId(3,3)&&!captured{eprintln!("WATER_POINT {}",serde_json::json!({"point":point,"native_ground_base":top,"native_sampler_water":p.world.tram_ground(point[0],-point[2],Some(1))}));}
+                        if id == TileId(3, 3) && !captured {
+                            eprintln!(
+                                "WATER_POINT {}",
+                                serde_json::json!({"point":point,"native_ground_base":top,"native_sampler_water":p.world.tram_ground(point[0],-point[2],Some(1))})
+                            );
+                        }
                         range = [range[0].min(d), range[1].max(d)];
                         matched += 1;
                     }

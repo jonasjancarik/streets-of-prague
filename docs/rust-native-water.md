@@ -1,0 +1,152 @@
+# Native mapped water: non-weir river and pools
+
+This bounded presentation slice adds actual Source open water, complete quiet
+pools, shoreline alpha skirts and quay rims. It does not change water queries,
+swimming, terrain, support, colliders or the R1 source receipt. Weir-bearing tiles
+are explicitly unavailable as a whole family; scene/model/lamp reflections and
+whole-city appearance remain unfinished. Device and visible acceptance are
+separate from the CPU checks below.
+
+## Source inputs and picture
+
+`mapped_water::prepare` consumes the actual immutable tile World and its digest.
+It follows `ground.ts`: `splitQuietWater` (complete inset 0.04 m and area at most
+3000 m²), actual polygon triangulation, Source 2/8 m refinement and 2 m boundary
+conformity, afloat Label(1) height and genuine kerb-depth sampling. Shore skirts
+are the actual six-metre alpha geometry; outlines omit tile-border segments
+within 0.05 m. Quay rims retain the Source 0.9 m strip and real post-finish laying.
+The 16-byte vertex carries position and shore alpha or the actual laying angle.
+No constant water height, invented lift or terrain-footprint cut is used.
+
+The retained shader ports `webgpu/water.ts` and `pWater`: quiet/open and
+street/overview slopes, rain rings, water colour and Fresnel, actual shared sky,
+sun and fog. Rim slabs use Source colour `#7c776c`, laying, existing GRIT and
+current weather. Shore shade is Source `(0.08,0.07,0.06)` with squared alpha
+scaled by 0.35. Normal depth testing and Source no-depth-write are retained.
+The ordinary opaque scene continues to occlude water behind buildings/bridges.
+
+The genuine `vltava-banks.webp` is 396334 bytes, SHA-256
+`ddf3027f7b63b3b151510f25f4e591ff6f5b69ef73afb26fc1b50f6d1bdeeeef`.
+The decoder admits only that canonical 2048×1024 RGBA image, reverses rows for
+Source texture orientation, and bounds decode overlap at 24 MiB. One shared
+8 MiB sRGB, linear-clamp, non-mipped texture serves all admitted tiles. Its alpha
+is genuine photographed depth/coverage. The actual 38 `riverBankStations.json`
+rows are projected through the current MapIndex; closest-segment selection is
+cached until camera movement exceeds six metres. Source 145–230 m distance fade,
+pair interpolation, panorama/depth lookup and seasonal bank attenuation remain.
+No station is invented from the camera or world mesh.
+
+`App::water_packet` supplies the actual camera, same map, current season/cover,
+current tracked Metro cut and `render_life_size()` street predicate (false in
+Photo). The accepted unscaled `weather.borrow().time` and same weather/sky
+uniforms come from the existing asphalt packet. There is no new clock or RNG.
+
+## Bounded owners and publication
+
+This optional family follows the actual requested Source ground profile.
+Unrequested/default World paths are unchanged. `Prepared` holds only a Weak
+World plus tile/digest; it never keeps a hidden strong World owner or backref.
+The coordinator binds both actual World and ChunkArc identities to its ticket.
+
+The existing source packet remains capped at 96 MiB for R1. Water is separately
+named SourceAux, at most **1 MiB per tile**, charged exactly through the existing
+768 MiB cache. The worker reserves its actual conservative World/MapIndex pin
+plus **32 MiB** before dispatch; **10 million work** and complete Source row/point
+bounds remain. Its pending slot and permit survive cancellation until the owning
+completion is acknowledged. It participates in the existing shared worker count
+and respects Root's borrowed 384 MiB cooking credit. No second reservation
+framework or additional cache allowance is introduced. Coordinator metadata has
+an explicit 128 KiB charge. Shared atlas and renderer metadata are reported once
+in aggregate retained resource diagnostics, rather than multiplied per tile.
+
+A successful worker completion validates the exact scope/serial/ticket and live
+World/ChunkArc before retaining output. GPU upload requires the matching committed
+Page and current Renderer owner, charges actual vertex/index/layer-uniform bytes
+before allocation, and publishes only the complete bank. Failure returns its
+charge. Same-ticket base replacement releases the exact old bank before base
+CPU totals change. Retirement drops output; stale/foreign completions cannot
+clear a new pending job. GPU reset keeps CPU data, clears old upload receipts and
+reuploads under the new owner without subtracting old GPU charges from it.
+
+`mapped_water` status reports the atlas hash, shared CPU/GPU bytes, exact
+per-tile statistics/refusals and current bank frame. Capture DrawStats report
+open/quiet/shore draw and index counts; these prove submitted cohorts, not
+per-pixel visibility or reflection completeness.
+
+## Preserved depth finding and deliberate scope
+
+A bounded Source CPU comparison used the actual `groundLayers` and real lattice
+at Ujezd `3_3`. Water heights agree at the 16 sampled weir faces. Source's Eye
+Base depth is displaced by −0.3 m while its colour pass does not write depth;
+overhead has no such ground-depth prepass. Source itself hides 14 of these 16
+faces. Two Source-visible faces are hidden by current native GroundBase,
+approximately 0.214/0.281 m higher at those samples. This is not permission to
+expose all water with a blanket footprint cut, extend a weir or change support.
+
+The earlier raw-bank and depth probe refusals remain local evidence. This slice
+therefore **refuses every weir-bearing tile's whole water bank**, before work and
+again before GPU upload. Source weir CPU geometry remains available for diagnosis,
+but is never silently omitted while reporting the tile Ready. A faithful paired
+street/overhead depth solution remains required. Original native Base stays
+intact on every refusal, cancellation and reset.
+
+## Practical ordinary scenario
+
+`node scripts/rust-water-smoke.mjs --binary=ABSOLUTE_FROZEN_EXE`
+
+The CPU self-check is `node scripts/rust-water-smoke.mjs --self-test`.
+The scenario owns its isolated profile, two child processes, shared GameLock,
+fixed 1/60 stepping, bounded logs/captures and binary/source/observer hashes.
+Cold native `--at=2.7,-184` validates real ground and the current native cold
+Hatch anchor/body envelope. A genuine manual on-foot save is changed only to
+noon and validated by the Source v1/v2 reader, then resumed without `--at`.
+That current native Foot anchor is not a full Source stock-geography parity claim.
+
+The player walks ordinary actual graph paths to the Home quiet pool and the
+level-one Most Legií footway. The pool is at `[-76.91,-286.225]`; its real nearby
+footway is `1295555725>1295555742>0`. The bridge approach uses actual
+`2570781804>2570781805>0`, looking at genuine river `[110,-48]`. Native support,
+solid/cell and water/deck separation are checked before pictures. Eye/TPV and
+normal 100 m overhead views cover each; existing ordinary Weather controls add
+Rain, then GPU recreation retains the same Source water owner. The route returns
+on foot and restores heading through actual Eye/orbit controls before exit.
+There are at most ten captures, including the two ordinary Weather UI pictures.
+No live teleport, phase forcing, collision bypass, pixel-identity oracle or OS
+mouse injection is used. Root must review pool/rim, river/bank readability,
+building/bridge occlusion, rain and recreated views on a qualified frozen build.
+
+## CPU checks
+
+The focused actual packet probe covers requested normal/R1 Home, neighbor,
+dense `1_1` and the explicitly gated weir tile, including the same directed
+facade cache. The Native lifetime carrier uses actual Home/weir data to verify
+cancel/ack, foreign completion rejection, exact SourceAux release, reset-retained
+CPU and final Weak World retirement. Complete WGSL Naga validation and canonical
+atlas tamper/profile checks are offline. Packaging tests rederive asset closure
+and tamper refusal with the new genuine atlas whitelist entry. No native game,
+GPU, audible-output, frame-time or whole-water acceptance is claimed here.
+
+Final actual directed-cache packet check (normal / R1 base and separate water):
+
+| Tile | Base normal / R1 | Water normal / R1 | Max water work / preparation |
+| --- | ---: | ---: | ---: |
+| Home `2_1` | 123155832 / 96387910 B | 333108 / 333108 B | 2742401 / 2039603 B |
+| Neighbor `2_2` | 126905305 / 100427771 B | 437704 / 441940 B | 3816711 / 2533863 B |
+| Dense `1_1` | 15067509 / 21714765 B | 14000 / 14000 B | 93268 / 1061568 B |
+
+The neighbor's raw source96 attempt still refuses: its real remaining235525 B
+cannot contain441940 B water. This is preserved; the exact separate SourceAux
+charge makes it fit the existing shared cache without widening source96.
+The diagnostic `3_3` whole raw weir bank is682836 B /5447797 work /4654920 B
+preparation, but runtime admission intentionally refuses it as explained above.
+Home/neighbor water samples coincide with current GroundBase to ordinary f64
+rounding; the Source weir depth finding is distinct, not generalized to them.
+
+Checked offline: all8 actual requested normal/R1 packets (4.01 s test), complete
+WGSL Naga and canonical atlas/profile/tamper cases (2 tests), the actual Native
+bank-station/cancel/ack/replace/reset/retirement carrier (1 test), and Native +
+World +Render all-target strict Clippy with `sop-native/rapier-physics` (58.76 s).
+The first two strict attempts found only new collapsible-if style warnings;
+those failed logs are preserved separately. Three existing focused packaging
+closure/tamper cases and observer syntax/actual-source self-check also pass.
+Root owns the final merged release/Wasm and device/visual qualification.

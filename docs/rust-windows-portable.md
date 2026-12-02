@@ -925,3 +925,13 @@ to the normal world-assets whitelist. Its canonical decoder and shared GRIT bank
 need no new launcher option. Existing frozen ZIPs remain unchanged; a future
 qualified executable/package and extracted-launcher check must qualify this
 bundle separately. See [mapped paved surfaces](rust-native-paved-ground.md).
+
+## Mapped-water atlas closure
+
+The optional Source water presentation uses the genuine `vltava-banks.webp`
+through the ordinary `--assets` world group. It is included and hashed by the
+existing runtime inventory; no new native or launcher flag is needed. The
+canonical decoder, shared 8 MiB atlas and complete non-weir river/pool/shore scope
+are described in [rust-native-water.md](rust-native-water.md). Weir-bearing tiles
+and model/lamp reflections remain explicitly unavailable. Adding this closure
+does not retroactively qualify any earlier frozen executable or preview ZIP.

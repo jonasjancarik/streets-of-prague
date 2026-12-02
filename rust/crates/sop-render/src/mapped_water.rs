@@ -1,2 +1,591 @@
 //! Retained genuine mapped-water picture bank; no gameplay water owner.
 pub mod assets;
+use anyhow::{Context, Result};
+pub fn shader() -> Result<String> {
+    let source = crate::native_asphalt::shader()?;
+    let at = source
+        .find("@fragment fn fs_asphalt")
+        .context("water shared ground seam")?;
+    let mut s = source[..at].to_owned();
+    let o = s.find("struct Output").context("water output")?;
+    let end = o + s[o..].find("};").context("water output end")?;
+    s.insert_str(end, "@location(4) scalar:f32,");
+    s.push_str(crate::sky_textures::WGSL);
+    s.push_str(crate::sky_composition::WGSL);
+    let dome = include_str!("../../../shaders/source_dome.wgsl");
+    let a = dome.find("fn dome_noise").context("actual sky sampler")?;
+    let b = dome.find("@fragment").context("actual sky fragment")?;
+    s.push_str(&dome[a..b]);
+    let a = dome
+        .find(" let d=normalize(direction);")
+        .context("actual skyAt composition")?;
+    let body = dome[a..].replace("camera.eye.xz", "point");
+    s.push_str(
+        "fn water_sky(direction:vec3<f32>,point:vec2<f32>)->vec4<f32>{let a=source_atmosphere;\n",
+    );
+    s.push_str(&body);
+    s.push_str(include_str!("../../../shaders/mapped_water.wgsl"));
+    Ok(s)
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn water_complete_shader() {
+        let s = super::shader().unwrap();
+        let m = wgpu::naga::front::wgsl::parse_str(&s)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&s)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        )
+        .validate(&m)
+        .unwrap();
+    }
+}
+
+use anyhow::ensure;
+use sop_world::{
+    mapped_water::{Kind, Part, Prepared},
+    streaming::Ticket,
+};
+use std::sync::{Arc, Weak};
+#[derive(Clone, Copy, Debug)]
+pub struct Input {
+    map: usize,
+    values: [[f32; 4]; 4],
+}
+impl Input {
+    pub fn from_source(
+        index: &Arc<sop_world::MapIndex>,
+        controls: [f64; 4],
+        a: [f64; 4],
+        b: [f64; 4],
+        cut: Option<[f32; 4]>,
+    ) -> Result<Self> {
+        ensure!(
+            controls
+                .iter()
+                .all(|v| v.is_finite() && (0. ..=1.).contains(v))
+                && (controls[2] == 0. || controls[2] == 1.),
+            "water actual bank controls"
+        );
+        ensure!(
+            a.iter()
+                .chain(&b)
+                .all(|v| v.is_finite() && (v.abs() <= 1e6))
+                && [a[3], b[3]]
+                    .iter()
+                    .all(|v| *v >= 0. && *v < 38. && v.fract() == 0.),
+            "water genuine station observations"
+        );
+        ensure!(
+            cut.is_none_or(|c| c.iter().all(|v| v.is_finite()) && c[3] > 0.),
+            "water actual Metro cut"
+        );
+        Ok(Self {
+            map: Arc::as_ptr(index) as usize,
+            values: [
+                controls.map(|v| v as f32),
+                a.map(|v| v as f32),
+                b.map(|v| v as f32),
+                cut.unwrap_or([0.; 4]),
+            ],
+        })
+    }
+}
+pub struct Upload {
+    ticket: Ticket,
+    owner: Weak<()>,
+    bank: Weak<Prepared>,
+    bytes: usize,
+}
+impl Upload {
+    pub fn ticket(&self) -> Ticket {
+        self.ticket
+    }
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+struct GpuPart {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    uniform: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    count: u32,
+    bounds: [[f32; 3]; 2],
+    kind: Kind,
+}
+impl GpuPart {
+    fn bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size() + self.uniform.size()
+    }
+    fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
+        sop_world::chunks::Chunk {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            bounds: self.bounds,
+            double_sided: true,
+            visibility: Default::default(),
+            material: Default::default(),
+            role: Default::default(),
+        }
+        .visible(matrix)
+    }
+}
+struct Overlay {
+    ticket: Ticket,
+    bank: Weak<Prepared>,
+    parts: Vec<GpuPart>,
+}
+pub(crate) struct Ready {
+    owner: Arc<()>,
+    shared: Arc<()>,
+    samples: u32,
+    source: Weak<assets::Prepared>,
+    pipelines: [wgpu::RenderPipeline; 2],
+    asphalt: wgpu::BindGroup,
+    layout: wgpu::BindGroupLayout,
+    frame: wgpu::Buffer,
+    _atlas: wgpu::Texture,
+    view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+    overlays: Vec<Overlay>,
+}
+impl Ready {
+    pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
+        ensure!(
+            Arc::ptr_eq(&self.owner, &r.lighting_owner)
+                && r.shared_atmosphere
+                    .as_ref()
+                    .is_some_and(|s| Arc::ptr_eq(&self.shared, &s.token))
+                && self.source.strong_count() > 0
+                && r.source_scene
+                    .as_ref()
+                    .is_none_or(|s| s.sample_count() == self.samples),
+            "water resource/sample owner"
+        );
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        Ok(())
+    }
+    pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
+        q.write_buffer(&self.frame, 0, bytemuck::cast_slice(&input.values));
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        pages: &'a std::collections::BTreeMap<Ticket, crate::pages::Page>,
+        camera: [[f32; 4]; 4],
+        input: Input,
+        stats: &mut crate::diagnostics::DrawStats,
+    ) {
+        // Source opaque ground layers precede its transparent shoreline skirts.
+        for shade in [false, true] {
+            for o in &self.overlays {
+                if !pages.get(&o.ticket).is_some_and(|p| p.ready) {
+                    continue;
+                }
+                let Some(bank) = o.bank.upgrade() else {
+                    continue;
+                };
+                if bank.map_id() != Some(input.map) {
+                    continue;
+                }
+                for part in &o.parts {
+                    if !part.visible(camera) {
+                        continue;
+                    }
+                    if (part.kind == Kind::ShoreShade) != shade {
+                        continue;
+                    }
+                    p.set_pipeline(&self.pipelines[usize::from(shade)]);
+                    p.set_bind_group(1, &self.asphalt, &[]);
+                    p.set_bind_group(2, &part.bind, &[]);
+                    p.set_vertex_buffer(0, part.vertices.slice(..));
+                    p.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    p.draw_indexed(0..part.count, 0, 0..1);
+                    stats.mapped_water_draws += 1;
+                    stats.mapped_water_open_draws += u64::from(part.kind == Kind::Open);
+                    stats.mapped_water_quiet_draws += u64::from(part.kind == Kind::Quiet);
+                    stats.mapped_water_shore_draws += u64::from(shade);
+                    stats.mapped_water_indices += u64::from(part.count);
+                    stats.triangles += u64::from(part.count) / 3;
+                }
+            }
+        }
+    }
+}
+impl crate::Renderer {
+    pub fn mapped_water_page_ready(&self, ticket: Ticket) -> bool {
+        self.pages.get(&ticket).is_some_and(|p| p.ready)
+    }
+    pub fn mapped_water_ready(&self) -> bool {
+        self.mapped_water.is_some()
+    }
+    pub fn mapped_water_cpu_bytes(&self) -> usize {
+        self.mapped_water.as_ref().map_or(0, |r| {
+            std::mem::size_of::<Ready>()
+                + r.overlays.capacity() * std::mem::size_of::<Overlay>()
+                + r.overlays
+                    .iter()
+                    .map(|o| o.parts.capacity() * std::mem::size_of::<GpuPart>())
+                    .sum::<usize>()
+        })
+    }
+    pub fn mapped_water_texture_bytes(&self) -> u64 {
+        self.mapped_water
+            .as_ref()
+            .map_or(0, |_| assets::GPU_BYTES as u64)
+    }
+    pub fn mapped_water_buffer_bytes(&self) -> u64 {
+        self.mapped_water.as_ref().map_or(0, |r| {
+            r.frame.size()
+                + r.overlays
+                    .iter()
+                    .flat_map(|o| &o.parts)
+                    .map(GpuPart::bytes)
+                    .sum::<u64>()
+        })
+    }
+    pub async fn prepare_mapped_water(
+        &mut self,
+        source: &Arc<assets::Prepared>,
+        samples: u32,
+    ) -> Result<()> {
+        ensure!(self.mapped_water.is_none(), "water already prepared");
+        let shared = self
+            .shared_atmosphere
+            .as_ref()
+            .context("water shared atmosphere")?;
+        let asphalt = self
+            .native_asphalt
+            .as_ref()
+            .context("water actual ground/weather")?;
+        asphalt.check(&self.lighting_owner, &shared.token, samples)?;
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source river atlas/frame/layer"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: std::num::NonZeroU64::new(64),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: std::num::NonZeroU64::new(16),
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let frame = crate::buffer_upload::create(
+            &self.device,
+            "actual Source water frame",
+            bytemuck::cast_slice(&[0f32; 16]),
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        )?;
+        let atlas = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("canonical Source RiverBanks RGBA sRGB, no mips"),
+            size: wgpu::Extent3d {
+                width: assets::WIDTH,
+                height: assets::HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &atlas,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            source.pixels(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(assets::WIDTH * 4),
+                rows_per_image: Some(assets::HEIGHT),
+            },
+            wgpu::Extent3d {
+                width: assets::WIDTH,
+                height: assets::HEIGHT,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = atlas.create_view(&Default::default());
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Source river linear clamp, no mips"),
+            min_filter: wgpu::FilterMode::Linear,
+            mag_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source mapped water/waves/banks"),
+                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+            });
+        let pl = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Source water retained layout"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&asphalt.layout),
+                    Some(&layout),
+                    Some(&shared.layout),
+                ],
+                immediate_size: 0,
+            });
+        let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
+        let pipelines = [false, true].map(|shade| {
+            self.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("Source water/shore ordered picture"),
+                    layout: Some(&pl),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs_water"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: 16,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &attrs,
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_water"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: crate::source_scene::SCENE_FORMAT,
+                            blend: if shade {
+                                Some(wgpu::BlendState::ALPHA_BLENDING)
+                            } else {
+                                None
+                            },
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: if shade { Some(wgpu::Face::Back) } else { None },
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+        });
+        let asphalt_bind = asphalt.bind.clone();
+        let v = validation.pop();
+        let o = oom.pop();
+        let v = v.await;
+        let o = o.await;
+        if let Some(e) = v.or(o) {
+            anyhow::bail!("water pipeline/resource preparation: {e}");
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        self.mapped_water = Some(Ready {
+            owner: self.lighting_owner.clone(),
+            shared: shared.token.clone(),
+            samples,
+            source: Arc::downgrade(source),
+            pipelines,
+            asphalt: asphalt_bind,
+            layout,
+            frame,
+            _atlas: atlas,
+            view,
+            sampler,
+            overlays: Vec::new(),
+        });
+        Ok(())
+    }
+    pub fn can_install_mapped_water(&self, ticket: Ticket, bank: &Arc<Prepared>) -> Result<usize> {
+        self.poll_device_loss()?;
+        let r = self
+            .mapped_water
+            .as_ref()
+            .context("water kit unavailable")?;
+        r.check(self)?;
+        ensure!(
+            self.pages.get(&ticket).is_some_and(|p| p.ready)
+                && bank.tile == ticket.tile
+                && bank.map_id().is_some(),
+            "water actual committed Page/World"
+        );
+        ensure!(
+            bank.stats.weirs == 0
+                && bank
+                    .parts
+                    .iter()
+                    .all(|p| !matches!(p.kind, Kind::Weir | Kind::WeirFoam)),
+            "water Source weir view-depth pairing pending"
+        );
+        ensure!(
+            bank.parts.len() <= 4
+                && bank.retained_bytes() <= sop_world::mapped_water::OUTPUT_BYTES
+                && !r.overlays.iter().any(|o| o.ticket == ticket),
+            "water complete bounded tile/unique upload"
+        );
+        for p in &bank.parts {
+            validate(p)?;
+        }
+        Ok(bank.gpu_bytes() + bank.parts.len() * 16)
+    }
+    pub fn install_mapped_water(&mut self, ticket: Ticket, bank: &Arc<Prepared>) -> Result<Upload> {
+        let expected = self.can_install_mapped_water(ticket, bank)?;
+        let r = self.mapped_water.as_ref().unwrap();
+        let mut parts = Vec::new();
+        parts.try_reserve_exact(bank.parts.len())?;
+        for p in &bank.parts {
+            let vertices = crate::buffer_upload::create(
+                &self.device,
+                "Source water positions/scalars",
+                bytemuck::cast_slice(&p.vertices),
+                wgpu::BufferUsages::VERTEX,
+            )?;
+            let indices = crate::buffer_upload::create(
+                &self.device,
+                "Source water complete indices",
+                bytemuck::cast_slice(&p.indices),
+                wgpu::BufferUsages::INDEX,
+            )?;
+            let uniform = crate::buffer_upload::create(
+                &self.device,
+                "Source water layer kind",
+                bytemuck::cast_slice(&[p.kind as u8 as f32, 0., 0., 0.]),
+                wgpu::BufferUsages::UNIFORM,
+            )?;
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("one shared Source bank atlas"),
+                layout: &r.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: r.frame.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&r.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&r.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: uniform.as_entire_binding(),
+                    },
+                ],
+            });
+            parts.push(GpuPart {
+                vertices,
+                indices,
+                uniform,
+                bind,
+                count: u32::try_from(p.indices.len())?,
+                bounds: p.bounds,
+                kind: p.kind,
+            });
+        }
+        self.poll_device_loss()?;
+        let r = self.mapped_water.as_mut().unwrap();
+        ensure!(r.overlays.len() < 49, "water tile GPU bound");
+        r.overlays.try_reserve(1)?;
+        r.overlays.push(Overlay {
+            ticket,
+            bank: Arc::downgrade(bank),
+            parts,
+        });
+        Ok(Upload {
+            ticket,
+            owner: Arc::downgrade(&r.owner),
+            bank: Arc::downgrade(bank),
+            bytes: expected,
+        })
+    }
+    pub fn owns_mapped_water_upload(&self, u: &Upload) -> bool {
+        self.mapped_water
+            .as_ref()
+            .is_some_and(|r| u.owner.ptr_eq(&Arc::downgrade(&r.owner)))
+    }
+    pub fn forget_mapped_water(&mut self, u: &Upload) -> bool {
+        let Some(r) = self
+            .mapped_water
+            .as_mut()
+            .filter(|r| u.owner.ptr_eq(&Arc::downgrade(&r.owner)))
+        else {
+            return false;
+        };
+        let Some(i) = r
+            .overlays
+            .iter()
+            .position(|o| o.ticket == u.ticket && o.bank.ptr_eq(&u.bank))
+        else {
+            return false;
+        };
+        r.overlays.remove(i);
+        true
+    }
+}
+fn validate(p: &Part) -> Result<()> {
+    ensure!(
+        !p.vertices.is_empty()
+            && !p.indices.is_empty()
+            && p.indices.len().is_multiple_of(3)
+            && p.vertices
+                .iter()
+                .all(|v| v.position.iter().all(|v| v.is_finite()) && v.scalar.is_finite())
+            && p.indices.iter().all(|&i| (i as usize) < p.vertices.len()),
+        "water complete finite picture"
+    );
+    Ok(())
+}

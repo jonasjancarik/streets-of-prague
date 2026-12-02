@@ -106,3 +106,39 @@ pub(super) fn skirts(water: &[Polygon], bounds: [f64; 4]) -> Result<g::Geometry>
     }
     Ok(g)
 }
+
+pub(super) fn outlines(water: &[Polygon], bounds: [f64; 4]) -> Vec<Vec<[f64; 2]>> {
+    let mut out = Vec::new();
+    for rings in water {
+        for ring in rings {
+            let mut run = Vec::new();
+            for i in 0..ring.len() {
+                let a = ring[i];
+                let b = ring[(i + 1) % ring.len()];
+                let cut = [
+                    (0, bounds[0]),
+                    (0, bounds[2]),
+                    (1, bounds[1]),
+                    (1, bounds[3]),
+                ]
+                .iter()
+                .any(|&(k, v)| (a[k] - v).abs() < 0.05 && (b[k] - v).abs() < 0.05);
+                if cut {
+                    if run.len() > 1 {
+                        out.push(std::mem::take(&mut run));
+                    }
+                    run.clear();
+                    continue;
+                }
+                if run.is_empty() {
+                    run.push(a);
+                }
+                run.push(b);
+            }
+            if run.len() > 1 {
+                out.push(run);
+            }
+        }
+    }
+    out
+}

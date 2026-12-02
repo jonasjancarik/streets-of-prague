@@ -34,7 +34,7 @@ impl Streaming {
         if !renderer.static_tram_ready() {
             return Ok(());
         }
-        let other = other_jobs + self.wires_pending() + self.shades.pending_jobs();
+        let other = other_jobs + self.wires_pending() + self.shades.pending_jobs()+self.water.pending_jobs();
         let work = if self.tram_bed.pending_jobs() == 0 {
             self.tram_rails.next_work(&self.cache, other)?
         } else {

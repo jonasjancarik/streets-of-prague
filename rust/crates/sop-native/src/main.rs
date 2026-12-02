@@ -52,6 +52,9 @@ mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
 mod native_static_tram;
+mod native_water_jobs;
+mod native_water_banks;
+mod native_water_main;
 mod native_static_tram_jobs;
 mod native_static_tram_jobs_main;
 mod native_standing_trees;
@@ -339,6 +342,8 @@ enum Event {
     ),
     StreamWires(Box<native_stream_wires::Finished<sop_world::streaming::TemporaryCpu>>),
     StreamWiresFailed(native_stream_wires::CompletionKey, String),
+    StreamWater(Box<native_water_jobs::Finished<sop_world::streaming::TemporaryCpu>>),
+    StreamWaterFailed(native_water_jobs::Key,String),
     StreamStaticTram(Box<native_static_tram_jobs::Finished<sop_world::streaming::TemporaryCpu>>),
     StreamStaticTramFailed(native_static_tram_jobs::Key,String),
     StreamFootShade(Box<native_foot_shade::Finished<sop_world::streaming::TemporaryCpu>>),
@@ -421,6 +426,7 @@ struct Gpu {
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
+    water_source:Option<Arc<sop_render::mapped_water::assets::Prepared>>,
     mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
@@ -437,6 +443,7 @@ struct Gpu {
     land_use_error:Option<String>,
     mapped_fences_error:Option<String>,
     static_tram_error:Option<String>,
+    water_error:Option<String>,
     standing_error:Option<String>,
     foot_shade_error:Option<String>,
     paint_error: Option<String>,
@@ -694,6 +701,7 @@ struct App {
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
+    water_source:Option<Arc<sop_render::mapped_water::assets::Prepared>>,
     mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
@@ -702,6 +710,7 @@ struct App {
     shop_signs_source: Option<Arc<sop_render::shop_signs::PreparedShopSigns>>,
     frames: u64,
     standing_view_error:Option<String>,
+    water_banks:std::cell::RefCell<native_water_banks::State>,
     counter: Instant,
     counter_frames: u64,
     started: Option<Instant>,
@@ -3714,6 +3723,7 @@ impl App {
         let cached_facade_atlas = self.facade_atlas_source.clone();
         let cached_masonry = self.masonry_source.clone();
         let cached_asphalt=self.asphalt_source.clone();
+        let cached_water=self.water_source.clone();
         let cached_fences=self.mapped_fences_source.clone();
         let cached_pavement=self.pavement_source.clone();
         let cached_setts=self.setts_source.clone();
@@ -3837,6 +3847,7 @@ impl App {
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
                 let mut asphalt_source=cached_asphalt;
+                let mut water_source=cached_water;let mut water_error=None;
                 let mut mapped_fences_source=cached_fences;let mut mapped_fences_error=None;let mut static_tram_error=None;
                 let mut pavement_source=cached_pavement;
                 let mut setts_source=cached_setts;
@@ -3994,6 +4005,7 @@ impl App {
                         if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,4).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,4).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(4).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
+                        if renderer.native_asphalt_ready()&&let Err(error)=native_water_main::prepare(&mut renderer,&mut water_source,&material_assets,4).await{water_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped water unavailable");}
                         if renderer.native_asphalt_ready()&&renderer.native_pavement_ready()&&let Err(error)=renderer.prepare_static_tram(4).await{static_tram_error=Some(format!("{error:#}"));tracing::warn!(%error,"native static tram surfaces unavailable");}
                         if prepare_asphalt{renderer.prepare_precipitation(4).await.context("required precipitation picture bank")?;}
                         if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,4).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
@@ -4167,7 +4179,7 @@ impl App {
                     display_source,
                     facade_atlas_source,
                     masonry_source,
-                    asphalt_source,
+                    asphalt_source,water_source,water_error,
                     pavement_source,
                     setts_source,
                     setts_error,land_use_error,mapped_fences_source,mapped_fences_error,static_tram_error,
@@ -4466,7 +4478,7 @@ impl App {
             };
             let packet=self.land_use_packet(packet)?;
             let packet=self.mapped_fence_packet(packet)?;
-            let packet=self.static_tram_packet(packet)?;
+            let packet=self.static_tram_packet(packet)?;let packet=self.water_packet(packet)?;
             let packet=self.weather_packet(packet,extent)?;
             let packet=packet.with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
@@ -4629,7 +4641,7 @@ impl App {
         record["paved_material"] = self.setts_status();
         record["land_use_material"]=self.land_use_status();
         record["mapped_fences"]=self.mapped_fence_status();
-        record["static_tram"]=self.static_tram_status();
+        record["static_tram"]=self.static_tram_status();record["mapped_water"]=self.water_status();
         record["weather_fx"]=self.weather_status();
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
@@ -6454,7 +6466,7 @@ impl App {
             value["paved_material"] = self.setts_status();
             value["land_use_material"]=self.land_use_status();
             value["mapped_fences"]=self.mapped_fence_status();
-            value["static_tram"]=self.static_tram_status();
+            value["static_tram"]=self.static_tram_status();value["mapped_water"]=self.water_status();
             value["weather_fx"]=self.weather_status();
             value["standing_trees"]=self.standing_tree_status();
             value["foot_shade"] = self.foot_shade_status();
@@ -7500,6 +7512,8 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
             }
+            Event::StreamWater(done)=>{if let Some(stream)=&mut self.streaming && let Err(error)=stream.complete_water(*done){tracing::debug!(%error,"retired water completion");}}
+            Event::StreamWaterFailed(key,error)=>{if let Some(stream)=&mut self.streaming{let _=stream.fail_water(&key,error);}}
             Event::StreamStaticTram(done)=>{if let Some(stream)=&mut self.streaming{match stream.complete_static_tram(*done){Ok(accepted)=>self.profiler.marker("static_tram_projection",serde_json::json!({"accepted":accepted})),Err(error)=>tracing::debug!(%error,"retired static tram projection")}}}
             Event::StreamStaticTramFailed(key,error)=>{if let Some(stream)=&mut self.streaming{let _=stream.fail_static_tram(&key,error);}}
             Event::StreamFootShade(done) => {
@@ -7611,6 +7625,7 @@ impl ApplicationHandler<Event> for App {
                 if self.standing_source.is_none(){self.standing_source=gpu.standing_source.clone();}
                 if self.standing_pixels.is_none(){self.standing_pixels=gpu.standing_pixels.clone();}
                 if self.asphalt_source.is_none(){self.asphalt_source=gpu.asphalt_source.clone();}
+                if self.water_source.is_none(){self.water_source=gpu.water_source.clone();}
                 if self.mapped_fences_source.is_none(){self.mapped_fences_source=gpu.mapped_fences_source.clone();}
                 if self.masonry_source.is_none() {
                     self.masonry_source = gpu.masonry_source.clone();
@@ -8163,7 +8178,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -8949,10 +8964,10 @@ fn main() -> Result<()> {
         display_source: None,
         facade_atlas_source: None,
         masonry_source: None,
-        asphalt_source:None,mapped_fences_source:None,
+        asphalt_source:None,water_source:None,mapped_fences_source:None,
         pavement_source:None,
         setts_source:None,
-        standing_source:None,standing_pixels:None,standing_view_error:None,
+        standing_source:None,standing_pixels:None,standing_view_error:None,water_banks:std::cell::RefCell::new(native_water_banks::State::default()),
         shop_signs_source: None,
         frames: 0,
         counter: Instant::now(),

@@ -4,7 +4,10 @@ use image::{ColorType, ImageDecoder, codecs::webp::WebPDecoder};
 use std::{io::Cursor, mem::size_of};
 pub const ENCODED_BYTES: usize = 396334;
 pub const SHA256_HEX: &str = "ddf3027f7b63b3b151510f25f4e591ff6f5b69ef73afb26fc1b50f6d1bdeeeef";
-pub const SHA256:[u8;32]=[221,243,2,127,123,99,179,177,81,81,15,37,244,229,145,255,111,91,105,239,115,175,178,111,193,181,15,109,27,222,238,239];
+pub const SHA256: [u8; 32] = [
+    221, 243, 2, 127, 123, 99, 179, 177, 81, 81, 15, 37, 244, 229, 145, 255, 111, 91, 105, 239,
+    115, 175, 178, 111, 193, 181, 15, 109, 27, 222, 238, 239,
+];
 pub const WIDTH: u32 = 2048;
 pub const HEIGHT: u32 = 1024;
 pub const GPU_BYTES: usize = WIDTH as usize * HEIGHT as usize * 4;

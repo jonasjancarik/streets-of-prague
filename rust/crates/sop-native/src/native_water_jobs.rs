@@ -1,0 +1,443 @@
+//! One bounded optional Source water job; exact existing cache/Renderer owners.
+use anyhow::{Context, Result, ensure};
+use sop_render::{Renderer, mapped_water::Upload};
+use sop_world::{
+    bounded::World,
+    chunks::Chunk,
+    mapped_water::{self, Prepared},
+    streaming::{Cache, TemporaryCpu, Ticket},
+    tile_job::PreparedTile,
+};
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+};
+pub const COORDINATOR_BYTES: usize = 128 * 1024;
+const ROWS: usize = 49;
+#[derive(Clone)]
+struct Seen {
+    ticket: Ticket,
+    world: Weak<World>,
+    chunks: Weak<Vec<Chunk>>,
+    digest: [u8; 32],
+}
+impl Seen {
+    fn new(ticket: Ticket, p: &PreparedTile) -> Self {
+        Self {
+            ticket,
+            world: Arc::downgrade(&p.world),
+            chunks: Arc::downgrade(&p.chunks),
+            digest: p.source_digest,
+        }
+    }
+    fn base(&self, c: &Cache<PreparedTile>) -> bool {
+        c.resident(self.ticket.tile)
+            .filter(|r| r.ticket == self.ticket)
+            .and_then(|r| r.payload.as_ref())
+            .is_some_and(|p| {
+                self.world.ptr_eq(&Arc::downgrade(&p.world))
+                    && self.chunks.ptr_eq(&Arc::downgrade(&p.chunks))
+            })
+    }
+    fn current(&self, c: &Cache<PreparedTile>) -> bool {
+        self.base(c)
+            && c.resident(self.ticket.tile)
+                .and_then(|r| r.payload.as_ref())
+                .is_some_and(|p| p.source_digest == self.digest)
+    }
+}
+pub struct OwnerStamp(Seen);
+impl OwnerStamp {
+    pub fn new(ticket: Ticket, p: &PreparedTile) -> Self {
+        Self(Seen::new(ticket, p))
+    }
+}
+#[derive(Clone)]
+pub struct Key {
+    scope: Arc<()>,
+    serial: u64,
+    ticket: Ticket,
+}
+impl Key {
+    fn same(&self, b: &Self) -> bool {
+        Arc::ptr_eq(&self.scope, &b.scope) && self.serial == b.serial && self.ticket == b.ticket
+    }
+}
+struct Pending {
+    key: Key,
+    seen: Seen,
+    cancel: Arc<AtomicBool>,
+}
+struct Row {
+    seen: Seen,
+    attempted: bool,
+    ready: Option<Arc<Prepared>>,
+    cpu: usize,
+    gpu: Option<Upload>,
+    error: Option<String>,
+    gpu_error: Option<String>,
+}
+pub struct Work<R> {
+    key: Key,
+    seen: Seen,
+    world: Arc<World>,
+    cancel: Arc<AtomicBool>,
+    permit: R,
+}
+pub struct Finished<R> {
+    key: Key,
+    seen: Seen,
+    result: Result<Arc<Prepared>, String>,
+    permit: Option<R>,
+}
+impl<R> Work<R> {
+    pub fn key(&self) -> Key {
+        self.key.clone()
+    }
+    pub fn run(self) -> Finished<R> {
+        let Self {
+            key,
+            seen,
+            world,
+            cancel,
+            permit,
+        } = self;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            mapped_water::prepare(
+                &world,
+                seen.digest,
+                mapped_water::Budget {
+                    preparation_bytes: mapped_water::PREPARATION_BYTES,
+                    retained_bytes: mapped_water::OUTPUT_BYTES,
+                },
+                &|| cancel.load(Ordering::Acquire),
+            )
+            .map(Arc::new)
+            .map_err(message)
+        }))
+        .unwrap_or_else(|_| Err("water worker panicked".into()));
+        drop(world);
+        Finished {
+            key,
+            seen,
+            result,
+            permit: Some(permit),
+        }
+    }
+}
+fn message(error: impl std::fmt::Display) -> String {
+    let s = error.to_string();
+    let mut end = s.len().min(1024);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_owned()
+}
+pub struct State {
+    scope: Arc<()>,
+    serial: u64,
+    rows: Vec<Row>,
+    pending: Option<Pending>,
+    backpressure: Option<&'static str>,
+}
+impl State {
+    pub fn new() -> Result<Self> {
+        ensure!(
+            std::mem::size_of::<Self>()
+                + ROWS * (std::mem::size_of::<Row>() + 2 * 1024)
+                + std::mem::size_of::<Pending>()
+                + 64
+                <= COORDINATOR_BYTES,
+            "water bounded coordinator reservation"
+        );
+        let rows = Vec::new();
+        Ok(Self {
+            scope: Arc::new(()),
+            serial: 0,
+            rows,
+            pending: None,
+            backpressure: None,
+        })
+    }
+    pub fn pending_jobs(&self) -> usize {
+        usize::from(self.pending.is_some())
+    }
+    pub fn cancel_all(&mut self) {
+        if let Some(p) = &self.pending {
+            p.cancel.store(true, Ordering::Release);
+        }
+    }
+    pub fn reset_render(&mut self) {
+        for r in &mut self.rows {
+            r.gpu = None;
+            r.gpu_error = None;
+        }
+    }
+    fn release(
+        r: &mut Row,
+        cache: &mut Cache<PreparedTile>,
+        renderer: Option<&mut Renderer>,
+    ) -> Result<()> {
+        let current = r.seen.base(cache);
+        if let Some(u) = r.gpu.take()
+            && let Some(g) = renderer
+            && g.owns_mapped_water_upload(&u)
+        {
+            g.forget_mapped_water(&u);
+            if current {
+                ensure!(
+                    cache.release_fine_gpu_bytes(u.ticket(), u.bytes()),
+                    "water GPU release accounting"
+                );
+            }
+        }
+        if r.cpu != 0 {
+            if current {
+                ensure!(
+                    cache.release_fine_cpu_bytes(r.seen.ticket, r.cpu),
+                    "water CPU release accounting"
+                );
+            }
+            r.cpu = 0;
+        }
+        r.ready = None;
+        Ok(())
+    }
+    pub fn before_replace(
+        &mut self,
+        old: &OwnerStamp,
+        cache: &mut Cache<PreparedTile>,
+        mut renderer: Option<&mut Renderer>,
+    ) -> Result<()> {
+        let ticket = old.0.ticket;
+        ensure!(old.0.current(cache), "water stale pre-overwrite owner");
+        if let Some(p) = &self.pending
+            && p.seen.ticket == ticket
+            && p.seen.current(cache)
+        {
+            p.cancel.store(true, Ordering::Release);
+        }
+        for r in &mut self.rows {
+            if r.seen.ticket == ticket && r.seen.current(cache) {
+                Self::release(r, cache, renderer.as_deref_mut())?;
+                r.attempted = false;
+            }
+        }
+        Ok(())
+    }
+    pub fn reconcile(
+        &mut self,
+        cache: &mut Cache<PreparedTile>,
+        mut renderer: Option<&mut Renderer>,
+    ) -> Result<()> {
+        if let Some(p) = &self.pending
+            && !p.seen.current(cache)
+        {
+            p.cancel.store(true, Ordering::Release);
+        }
+        let mut i = 0;
+        while i < self.rows.len() {
+            if !self.rows[i].seen.current(cache) {
+                Self::release(&mut self.rows[i], cache, renderer.as_deref_mut())?;
+                self.rows.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        for r in cache.residents() {
+            let Some(p) = &r.payload else {
+                continue;
+            };
+            if p.world.static_tram_request != sop_world::static_tram::Request::Requested
+                || self.rows.iter().any(|q| q.seen.ticket == r.ticket)
+            {
+                continue;
+            }
+            let m = &p.world.tiles[0].metadata;
+            if m.areas.get("water").is_none_or(Vec::is_empty) && m.weirs.is_empty() {
+                continue;
+            }
+            ensure!(self.rows.len() < ROWS, "water retained row bound");
+            if self.rows.capacity() < ROWS {
+                self.rows.try_reserve_exact(ROWS - self.rows.len())?;
+            }
+            let error=(!m.weirs.is_empty()).then(||"Source weir street/overhead depth pairing pending; complete tile water family refused".to_owned());
+            self.rows.push(Row {
+                seen: Seen::new(r.ticket, p),
+                attempted: error.is_some(),
+                ready: None,
+                cpu: 0,
+                gpu: None,
+                error,
+                gpu_error: None,
+            });
+        }
+        Ok(())
+    }
+    pub fn next_work(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        other_jobs: usize,
+    ) -> Result<Option<Work<TemporaryCpu>>> {
+        self.backpressure = None;
+        if self.pending.is_some() || other_jobs != 0 || cache.counts().pending_jobs != 0 {
+            return Ok(None);
+        }
+        let Some(r) = self
+            .rows
+            .iter_mut()
+            .find(|r| !r.attempted && r.seen.current(cache))
+        else {
+            return Ok(None);
+        };
+        let p = cache
+            .resident(r.seen.ticket.tile)
+            .and_then(|r| r.payload.as_ref())
+            .context("water live payload")?;
+        let bytes = p
+            .ground_world_pin_bytes()
+            .checked_add(mapped_water::PREPARATION_BYTES)
+            .context("water actual worker overlap")?;
+        let Some(permit) = cache.reserve_temporary_cpu(bytes) else {
+            self.backpressure = Some("shared CPU budget including actual cook reservation");
+            return Ok(None);
+        };
+        let serial = self
+            .serial
+            .checked_add(1)
+            .context("water sequence overflow")?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let key = Key {
+            scope: self.scope.clone(),
+            serial,
+            ticket: r.seen.ticket,
+        };
+        let seen = r.seen.clone();
+        let world = p.world.clone();
+        r.attempted = true;
+        self.serial = serial;
+        self.pending = Some(Pending {
+            key: key.clone(),
+            seen: seen.clone(),
+            cancel: cancel.clone(),
+        });
+        Ok(Some(Work {
+            key,
+            seen,
+            world,
+            cancel,
+            permit,
+        }))
+    }
+    pub fn complete<R>(
+        &mut self,
+        mut done: Finished<R>,
+        cache: &mut Cache<PreparedTile>,
+    ) -> Result<bool> {
+        ensure!(
+            self.pending.as_ref().is_some_and(|p| p.key.same(&done.key)),
+            "water stale completion"
+        );
+        let pending = self.pending.take().unwrap();
+        drop(done.permit.take());
+        if pending.cancel.load(Ordering::Acquire) || !done.seen.current(cache) {
+            return Ok(false);
+        }
+        let Some(r) = self
+            .rows
+            .iter_mut()
+            .find(|r| r.seen.ticket == done.key.ticket)
+        else {
+            return Ok(false);
+        };
+        match done.result {
+            Ok(p) => {
+                ensure!(
+                    p.retained_bytes() <= mapped_water::OUTPUT_BYTES,
+                    "water SourceAux output bound"
+                );
+                if !cache.add_fine_cpu_bytes(r.seen.ticket, p.retained_bytes()) {
+                    r.error = Some("shared CPU admission unavailable".into());
+                    return Ok(false);
+                }
+                r.cpu = p.retained_bytes();
+                r.ready = Some(p);
+                Ok(true)
+            }
+            Err(e) => {
+                r.error = Some(e);
+                Ok(false)
+            }
+        }
+    }
+    pub fn worker_failed(&mut self, key: &Key, error: String) -> Result<()> {
+        ensure!(
+            self.pending.as_ref().is_some_and(|p| p.key.same(key)),
+            "water foreign failed completion"
+        );
+        self.pending = None;
+        if let Some(r) = self.rows.iter_mut().find(|r| r.seen.ticket == key.ticket) {
+            r.error = Some(message(error));
+        }
+        Ok(())
+    }
+    pub fn upload(
+        &mut self,
+        cache: &mut Cache<PreparedTile>,
+        renderer: &mut Renderer,
+        left: &mut usize,
+    ) -> Result<()> {
+        if !renderer.mapped_water_ready() {
+            return Ok(());
+        }
+        for r in &mut self.rows {
+            if r.gpu.is_some() || r.gpu_error.is_some() || !r.seen.current(cache) {
+                continue;
+            }
+            let Some(bank) = &r.ready else {
+                continue;
+            };
+            let bytes = match renderer.can_install_mapped_water(r.seen.ticket, bank) {
+                Ok(b) => b,
+                Err(e) => {
+                    if !renderer.mapped_water_page_ready(r.seen.ticket) {
+                        self.backpressure = Some("committed Page preparing");
+                        continue;
+                    }
+                    r.gpu_error = Some(message(e));
+                    continue;
+                }
+            };
+            if bytes > *left {
+                self.backpressure = Some("frame upload allowance");
+                break;
+            }
+            if !cache.add_fine_gpu_bytes(r.seen.ticket, bytes) {
+                self.backpressure = Some("shared GPU budget");
+                break;
+            }
+            match renderer.install_mapped_water(r.seen.ticket, bank) {
+                Ok(u) => {
+                    r.gpu = Some(u);
+                    *left -= bytes;
+                }
+                Err(e) => {
+                    ensure!(
+                        cache.release_fine_gpu_bytes(r.seen.ticket, bytes),
+                        "water failed upload release"
+                    );
+                    r.gpu_error = Some(message(e));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"aux_limit":mapped_water::OUTPUT_BYTES,"cpu_bytes":self.rows.iter().map(|r|r.cpu).sum::<usize>(),"backpressure":self.backpressure,"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.seen.ticket,"source_digest":r.seen.digest,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"cpu_bytes":r.cpu,"gpu_bytes":r.gpu.as_ref().map_or(0,Upload::bytes),"stats":r.ready.as_ref().map(|p|p.stats),"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>()})
+    }
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        self.cancel_all();
+    }
+}

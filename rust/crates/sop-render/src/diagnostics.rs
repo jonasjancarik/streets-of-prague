@@ -15,6 +15,7 @@ pub struct DrawStats {
     pub metro_train_instances:u64,
     pub metro_ride_triangles:u64,
     pub land_use_draws:u64,
+    pub mapped_water_draws:u64,pub mapped_water_open_draws:u64,pub mapped_water_quiet_draws:u64,pub mapped_water_shore_draws:u64,pub mapped_water_indices:u64,
     pub static_tram_held_factor:f32,pub static_tram_held_min_pixels:f32,
     pub static_tram_draws:u64,pub static_tram_paint_draws:u64,pub static_tram_double_draws:u64,pub static_tram_top_only_draws:u64,pub static_tram_rail_draws:u64,pub static_tram_deck_draws:u64,pub static_tram_indices:u64,
     pub mapped_fence_draws:u64,

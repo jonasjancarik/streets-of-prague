@@ -55,7 +55,8 @@ impl Streaming {
         self.shades.before_replace(old,&mut self.cache,renderer.as_deref_mut())?;
         let ticket=old.ticket();let p=self.cache.resident(ticket.tile).and_then(|r|r.payload.as_ref()).ok_or_else(||anyhow::anyhow!("old tram projection owner retired"))?;
         let stamp=crate::native_static_tram_jobs::OwnerStamp::new(ticket,p);
-        self.tram_rails.before_replace(&stamp,&mut self.cache,renderer.as_deref_mut())?;self.tram_bed.before_replace(&stamp,&mut self.cache,renderer)?;Ok(())
+        let water_stamp=crate::native_water_jobs::OwnerStamp::new(ticket,p);
+        self.tram_rails.before_replace(&stamp,&mut self.cache,renderer.as_deref_mut())?;self.tram_bed.before_replace(&stamp,&mut self.cache,renderer.as_deref_mut())?;self.water.before_replace(&water_stamp,&mut self.cache,renderer)?;Ok(())
     }
     pub fn foot_shade_status(&self) -> serde_json::Value {
         let mut status = self.shades.status();

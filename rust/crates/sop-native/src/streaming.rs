@@ -71,6 +71,8 @@ pub struct Streaming {
     wires: crate::native_stream_wires::State,
     wire_revision: u64,
     pub(super) shades: crate::native_foot_shade::State,
+    pub(super) water:crate::native_water_jobs::State,
+    _water_charge:Option<sop_world::streaming::TemporaryCpu>,
     pub(super) tram_rails:crate::native_static_tram_jobs::State,
     _tram_coordinators_charge:Option<sop_world::streaming::TemporaryCpu>,
     pub(super) tram_bed:crate::native_static_tram_jobs::State,
@@ -91,7 +93,7 @@ impl Drop for Streaming {
         self.navigation.cancel_metadata();
         self.wires.cancel_all();
         self.upgrades.cancel_worker();
-        self.shades.cancel_all();self.tram_rails.cancel_all();self.tram_bed.cancel_all();
+        self.water.cancel_all();self.shades.cancel_all();self.tram_rails.cancel_all();self.tram_bed.cancel_all();
         for cancel in self.physics_jobs.values(){cancel.store(true,std::sync::atomic::Ordering::Release);}
     }
 }
@@ -384,6 +386,7 @@ impl Streaming {
         navigation.queue(ticket);
         let mut wires = crate::native_stream_wires::State::new()?;
         wires.reconcile(&cache)?;
+        let water_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_water_jobs::COORDINATOR_BYTES).ok_or_else(||anyhow::anyhow!("water coordinator CPU budget"))?)}else{None};
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
         Ok(Self {
             standing_request,land_use_request,mapped_fences_request,static_tram_request,
@@ -424,6 +427,7 @@ impl Streaming {
             wire_revision: 1,
             shades:crate::native_foot_shade::State::new()?,
             _tram_coordinators_charge:tram_coordinators_charge,
+            water:crate::native_water_jobs::State::new()?,_water_charge:water_charge,
             tram_rails:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Rail)?,
             tram_bed:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Trambed)?,
             shade_revision:u64::MAX,
@@ -570,7 +574,7 @@ impl Streaming {
         }
         if self.shade_revision!=self.joined {
             self.shades.reconcile(&mut self.cache,Some(renderer))?;
-            self.tram_rails.reconcile(&mut self.cache,Some(renderer))?;self.tram_bed.reconcile(&mut self.cache,Some(renderer))?;
+            self.water.reconcile(&mut self.cache,Some(renderer))?;self.tram_rails.reconcile(&mut self.cache,Some(renderer))?;self.tram_bed.reconcile(&mut self.cache,Some(renderer))?;
             self.shade_revision=self.joined;
         }
         if self.wire_revision != self.joined {
@@ -587,14 +591,14 @@ impl Streaming {
             );
         }
         if let Some(p)=physics.as_deref_mut() {
-            let other=self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+p.pending_jobs();
+            let other=self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+p.pending_jobs();
             self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy)?;
         }
         if let Some(p)=physics.as_deref_mut()
-            && let Some(work)=p.plan(&self.cache,self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs())? {
+            && let Some(work)=p.plan(&self.cache,self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs())? {
             crate::native_physics_io::start_cook(work,runtime,proxy);
         }
-        let external=self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
+        let external=self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
         // Only typed retained-capacity failures are automatically requeued.
         // Their measured-size permit must exist before requests marks Loading.
         self.cache.requeue_cpu_capacity();
@@ -657,8 +661,9 @@ impl Streaming {
             });
         }
         if external==0 {self.start_wire_job(runtime,proxy)?;}
-        self.start_foot_shade(renderer,runtime,proxy,physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs())?;
+        self.start_foot_shade(renderer,runtime,proxy,physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs())?;
         self.start_static_tram_jobs(renderer,runtime,proxy,physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
+        self.start_water_job(renderer,runtime,proxy,physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
         let mut ready: Vec<_> = self
             .cache
             .residents()
@@ -728,7 +733,7 @@ impl Streaming {
         }
         self.upload_wires(renderer, &mut bytes_left)?;
         self.shades.upload(&mut self.cache,renderer,&mut bytes_left)?;
-        self.tram_rails.upload(&mut self.cache,renderer,&mut bytes_left)?;self.tram_bed.upload(&mut self.cache,renderer,&mut bytes_left)?;
+        self.water.upload(&mut self.cache,renderer,&mut bytes_left)?;self.tram_rails.upload(&mut self.cache,renderer,&mut bytes_left)?;self.tram_bed.upload(&mut self.cache,renderer,&mut bytes_left)?;
         let ready = self.can_tick_with_options(game, options);
         if ready && !self.ready {
             game.camera.fresh = true;
@@ -793,7 +798,7 @@ impl Streaming {
     pub fn device_reset(&mut self) {
         self.uploads.clear();
         self.wires.gpu_reset();
-        self.shades.reset_render();self.tram_rails.reset_render();self.tram_bed.reset_render();
+        self.water.reset_render();self.shades.reset_render();self.tram_rails.reset_render();self.tram_bed.reset_render();
         self.cache.reset_render();
     }
     pub(super) fn wires_pending(&self)->usize {self.wires.pending_jobs()}
@@ -807,7 +812,7 @@ impl Streaming {
     ) -> Result<()> {
         // Fine work starts after the existing coarse queue drains, sharing its
         // two-worker limit. New coarse demand can still use the remaining slot.
-        if self.wires.pending_jobs() != 0 || self.cache.counts().pending_jobs != 0 {
+        if self.water.pending_jobs()!=0 || self.wires.pending_jobs() != 0 || self.cache.counts().pending_jobs != 0 {
             return Ok(());
         }
         let Some(plan) = self.wires.plan(&self.cache)? else {
