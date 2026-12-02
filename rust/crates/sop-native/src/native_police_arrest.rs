@@ -15,6 +15,7 @@ use sop_core::{
 };
 use sop_world::MapIndex;
 pub trait Transitions {
+    fn busted(&mut self,wallet:&mut sop_core::money::Wallet);
     fn frozen(&self) -> f64;
     fn set_frozen(&mut self, value: f64);
     /// Actual ordinary leave receipt, including synchronous shared-bike billing
@@ -149,6 +150,7 @@ impl Scene {
             [game.walker.x, game.walker.y] = at;
             game.walker_support = support;
         }
+        transitions.busted(&mut progress.wallet);
         self.busted += 1;
         transitions.set_frozen(f64::INFINITY);
         let mut core = std::mem::take(&mut self.core);

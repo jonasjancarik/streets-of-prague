@@ -260,6 +260,7 @@ impl NativeCrowd {
             pending_mission: None,
         })
     }
+    pub fn future_actor_obligations(&self)->usize{self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())}
     pub fn spare_ejections(&self) -> usize {
         if self.fault().is_some() || self.core.pending().is_some() {
             return 0;

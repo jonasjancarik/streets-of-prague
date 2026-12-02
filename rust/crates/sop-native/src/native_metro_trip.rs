@@ -68,6 +68,7 @@ pub struct State {
     pub prepared: Option<Arc<Prepared>>,
     pub error: Option<String>,
     pub hold: Option<&'static str>,
+    dodging:bool,without_authorized:bool,without_option:bool,completed_dodging:Option<bool>,
     phase: Option<Phase>,
     from: Option<usize>,
     to: Option<usize>,
@@ -102,7 +103,7 @@ impl Default for State {
             prepared: None,
             error: None,
             hold: None,
-            phase: None,
+            phase: None,dodging:false,without_authorized:false,without_option:false,completed_dodging:None,
             from: None,
             to: None,
             tab: 0,
@@ -328,8 +329,8 @@ impl State {
         match phase {
             Phase::Ticket => match key {
                 Key::Back => self.close(),
-                Key::Up => self.choice = (self.choice + 3) % 4,
-                Key::Down => self.choice = (self.choice + 1) % 4,
+                Key::Up => {let n=if self.without_option{5}else{4};self.choice=(self.choice+n-1)%n},
+                Key::Down => self.choice=(self.choice+1)%if self.without_option{5}else{4},
                 Key::Confirm => self.buy(self.choice, progress)?,
                 Key::Ticket1 => self.buy(0, progress)?,
                 Key::Ticket2 => self.buy(1, progress)?,
@@ -376,6 +377,7 @@ impl State {
         Ok(true)
     }
     fn buy(&mut self, i: usize, p: &mut Progress) -> Result<()> {
+        if i>=4&&self.without_authorized{self.without_authorized=false;self.dodging=true;self.phase=Some(Phase::Pick);return Ok(())}
         if i >= 4 {
             self.note = Some("A valid ticket is required for this ride");
             return Ok(());
@@ -498,13 +500,20 @@ impl State {
         }
         Ok(())
     }
+    pub fn inspector_preparing(&mut self){self.note=Some("Preparing your journey...");self.row_key=None;}
+    pub fn inspector_option(&mut self,available:bool){if self.without_option!=available{self.without_option=available;self.row_key=None;}}
+    pub fn authorize_without(&mut self,permit:crate::native_police::inspector::NoTicketPermit,owner:&crate::native_police::inspector::Inspector)->Result<()>{ensure!(self.phase==Some(Phase::Ticket)&&owner.owns_permit(&permit,u64::from(self.epoch)),"Metro actual inspector admission");self.without_authorized=true;Ok(())}
+    pub fn needs_inspector(&self,key:Key)->bool{self.phase==Some(Phase::Ticket)&&(matches!(key,Key::Without)||matches!(key,Key::Confirm)&&self.choice==4)}
+    pub fn take_dodging_arrival(&mut self)->Option<bool>{self.completed_dodging.take()}
     pub fn complete_arrival(&mut self) {
+        self.completed_dodging=Some(self.dodging);
         self.arrivals += 1;
         self.arrived_once = true;
         self.last_arrival = self.arrival.take();
         self.close();
     }
     fn close(&mut self) {
+        self.dodging=false;self.without_authorized=false;
         self.phase = None;
         self.trip = None;
         self.arrival = None;
@@ -619,7 +628,7 @@ impl State {
                 self.rows.push(format!(
                     "{} {}",
                     if self.choice == 4 { ">" } else { " " },
-                    if cs {
+                    if self.without_option {if cs{"Vstoupit bez jizdenky"}else{"Go in without a ticket"}} else if cs {
                         "Pro tuto cestu je potreba jizdenka"
                     } else {
                         "A valid ticket is required for this ride"
@@ -754,8 +763,9 @@ impl State {
         Ok(&self.rows)
     }
     pub fn status(&self) -> serde_json::Value {
+        let missing: &[&str]=if self.without_option{&["full_source_crowd_density","full_source_world_equivalence"]}else{&["no_ticket_inspector","full_source_crowd_density","full_source_world_equivalence"]};
         let names = self.prepared.as_ref().map(|p| &p.network);
         let name = |i: Option<usize>| i.and_then(|i| names.map(|n| n.stations()[i].name.as_str()));
-        serde_json::json!({"profile":"native_known_paid_source_metro","active":self.active(),"phase":self.phase,"epoch":self.epoch,"source_ready":self.prepared.is_some(),"pending":self.pending.is_some(),"error":self.error,"fault":self.fault,"gpu_error":self.gpu_error,"hold":self.hold,"from":name(self.from),"destination":name(self.to),"choice":self.choice,"tab":self.tab,"selected":self.sel,"ticket_purchases":self.tickets_bought,"rides":self.rides_begun,"arrivals":self.arrivals,"skips":self.skips,"arrived_once":self.arrived_once,"trip":self.trip.as_ref().map(|t|serde_json::json!({"phase":t.phase(),"elapsed":t.elapsed(),"total":t.total(),"k":t.watched_step(),"r":t.watched_seconds(),"pace":t.pace(),"steps":t.steps(),"picture":t.picture().ok()})),"arrival":self.arrival.as_ref().map(|a|serde_json::json!({"target":a.target,"began":a.began,"placed":a.placed,"crowd":a.crowd,"traffic_released":a.traffic_released})),"last_arrival":self.last_arrival.as_ref().map(|a|serde_json::json!({"target":a.target,"began":a.began,"placed":a.placed,"crowd":a.crowd,"traffic_released":a.traffic_released})),"cpu_bytes":self.prepared.as_ref().map(|p|p.retained_bytes()),"footfall_hashes":self.prepared.as_ref().map(|p|p.footfall.hashes()),"missing":["no_ticket_inspector","full_source_crowd_density","full_source_world_equivalence"]})
+        serde_json::json!({"profile":"native_known_paid_source_metro","active":self.active(),"phase":self.phase,"epoch":self.epoch,"source_ready":self.prepared.is_some(),"pending":self.pending.is_some(),"error":self.error,"fault":self.fault,"gpu_error":self.gpu_error,"hold":self.hold,"from":name(self.from),"destination":name(self.to),"choice":self.choice,"dodging":self.dodging,"tab":self.tab,"selected":self.sel,"ticket_purchases":self.tickets_bought,"rides":self.rides_begun,"arrivals":self.arrivals,"skips":self.skips,"arrived_once":self.arrived_once,"trip":self.trip.as_ref().map(|t|serde_json::json!({"phase":t.phase(),"elapsed":t.elapsed(),"total":t.total(),"k":t.watched_step(),"r":t.watched_seconds(),"pace":t.pace(),"steps":t.steps(),"picture":t.picture().ok()})),"arrival":self.arrival.as_ref().map(|a|serde_json::json!({"target":a.target,"began":a.began,"placed":a.placed,"crowd":a.crowd,"traffic_released":a.traffic_released})),"last_arrival":self.last_arrival.as_ref().map(|a|serde_json::json!({"target":a.target,"began":a.began,"placed":a.placed,"crowd":a.crowd,"traffic_released":a.traffic_released})),"cpu_bytes":self.prepared.as_ref().map(|p|p.retained_bytes()),"footfall_hashes":self.prepared.as_ref().map(|p|p.footfall.hashes()),"inspector_enabled":self.without_option,"missing":missing})
     }
 }

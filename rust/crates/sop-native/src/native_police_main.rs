@@ -38,6 +38,8 @@ impl Fade {
 #[derive(Default)]
 pub struct State {
     pub owner: Option<native_police::State>,
+    pub inspector: Option<native_police::inspector::Inspector>,
+    pub inspector_updated: bool,
     pub arrest: Option<native_police::arrest::Scene>,
     pub view: Option<native_police_view::View>,
     pub assets: Option<Arc<native_police_assets::Assets>>,
@@ -167,14 +169,108 @@ impl State {
         });
         &self.ordinary_rows[..rows.len().max(index + 1)]
     }
+    pub fn inspector_rows(
+        &mut self,
+        language: sop_app::persistence::preferences::Lang,
+        wallet: &sop_core::money::Wallet,
+    ) -> Option<&[String]> {
+        use std::fmt::Write;
+        let i = self.inspector.as_ref()?;
+        let paid = i
+            .last_paid
+            .filter(|p| wallet.paid_t > 0. && wallet.paid == *p);
+        if i.core.phase != sop_core::inspector::Phase::Decide && paid.is_none() && !i.core.called {
+            return None;
+        }
+        let cs = language == sop_app::persistence::preferences::Lang::Cs;
+        for r in &mut self.rows {
+            r.clear();
+        }
+        self.rows[0].push_str(if cs {
+            "KONTROLA JIZDENEK"
+        } else {
+            "TICKET INSPECTION"
+        });
+        if i.core.phase == sop_core::inspector::Phase::Decide {
+            let _ = write!(
+                self.rows[1],
+                "B {} 1200 Kc",
+                if cs {
+                    "zaplatit pokutu"
+                } else {
+                    "pay the fine"
+                }
+            );
+            let _ = write!(
+                self.rows[2],
+                "{} {} s",
+                if cs {
+                    "Rozhodnete se do"
+                } else {
+                    "Decide within"
+                },
+                i.core.left.ceil().max(0.)
+            );
+        } else if let Some(paid) = paid {
+            let _ = write!(
+                self.rows[1],
+                "{} {:.0} Kc",
+                if cs { "Pokuta" } else { "Fine" },
+                paid
+            );
+            self.rows[2].push_str(if paid < sop_core::money::FINE {
+                if cs {
+                    "Zaplatili jste vsechny sve penize."
+                } else {
+                    "They took all the money you had."
+                }
+            } else if cs {
+                "Jizda bez jizdenky."
+            } else {
+                "Riding without a ticket."
+            });
+        }
+        if i.core.called && paid.is_none() {
+            self.rows[1].push_str(if cs {
+                "Revizor zavolal policii."
+            } else {
+                "The inspector called the police."
+            });
+            if i.core.owed > 0. {
+                let _ = write!(
+                    self.rows[2],
+                    "{} {:.0} Kc",
+                    if cs { "Dluzna pokuta" } else { "Fine owed" },
+                    i.core.owed
+                );
+            }
+        }
+        let _ = write!(
+            self.rows[3],
+            "{} {:.0} Kc",
+            if cs { "Penize" } else { "Money" },
+            wallet.balance
+        );
+        Some(&self.rows)
+    }
     pub fn on_wasted(&mut self, count: u64) {
         let previous = self.wasted_seen.replace(count);
-        if previous.is_some_and(|p| p != count)
-            && let Some(police) = &mut self.owner
-        {
-            police.wanted.forgive();
+        if previous.is_some_and(|p| p != count) {
+            if let Some(police) = &mut self.owner {
+                police.wanted.forgive();
+            }
+            if let Some(inspector) = &mut self.inspector {
+                inspector.wasted();
+            }
         }
     }
+    pub fn rebind_presentation(&mut self, epoch: u32) {
+        self.epoch = Some(epoch);
+        if let Some(inspector) = &mut self.inspector {
+            inspector.rebind(u64::from(epoch));
+        }
+    }
+
     pub fn fade_at(&self, now: f64) -> f32 {
         self.fade.value(now)
     }
@@ -182,6 +278,7 @@ impl State {
         self.fade = Default::default();
         self.wasted_seen = None;
         self.owner = None;
+        self.inspector = None;
         self.arrest = None;
         self.view = None;
         self.metadata = None;
@@ -200,6 +297,7 @@ pub struct Environment<'a, 'b> {
     pub nearby: Option<&'a RefCell<NearbyTiles>>,
 }
 pub struct Transitions<'a> {
+    pub inspector: &'a mut Option<native_police::inspector::Inspector>,
     pub recovery: &'a mut recovery::Recovery,
     pub book: &'a mut Option<Box<native_shared_bikes::NativeSharedBikes>>,
     pub book_ui: &'a mut native_shared_bikes_ui::State,
@@ -209,6 +307,11 @@ pub struct Transitions<'a> {
     pub epoch: u32,
 }
 impl native_police::arrest::Transitions for Transitions<'_> {
+    fn busted(&mut self, wallet: &mut sop_core::money::Wallet) {
+        if let Some(inspector) = self.inspector {
+            inspector.busted(wallet);
+        }
+    }
     fn frozen(&self) -> f64 {
         self.recovery.state.frozen
     }
@@ -236,10 +339,16 @@ impl native_police::arrest::Transitions for Transitions<'_> {
             .map_err(|_| NetworkError::Invalid("arrest actual rental leave"))?;
         }
         if let Some(outcome) = receipt.outcome {
+            let wasted = self.recovery.wasted;
             if outcome.hurt_points > 0. {
                 self.recovery
                     .hurt_with_random(game, progress, random, outcome.hurt_points)
                     .map_err(|_| NetworkError::Invalid("arrest actual leave health"))?;
+            }
+            if self.recovery.wasted != wasted
+                && let Some(i) = self.inspector
+            {
+                i.wasted();
             }
             *self.camera_shake = self.camera_shake.max(outcome.shake);
             outcome.after_hurt(game);
@@ -379,6 +488,7 @@ impl App {
             nearby: Some(nearby),
         };
         let mut transition = Transitions {
+            inspector: &mut self.police.inspector,
             recovery: &mut self.recovery,
             book: &mut self.shared_bikes,
             book_ui: &mut self.shared_bikes_ui,
@@ -568,15 +678,26 @@ impl App {
                     stream.index().clone(),
                     &stream.navigation,
                 )?;
-                Ok((owner, arrest, view, metadata))
+                Ok((
+                    owner,
+                    arrest,
+                    view,
+                    metadata,
+                    native_police::inspector::Inspector::new(
+                        traffic.police_ids().clone(),
+                        stream.navigation.drive.budget(),
+                        u64::from(self.scene_epoch),
+                    )?,
+                ))
             })();
             match result {
-                Ok((owner, arrest, view, metadata)) => {
+                Ok((owner, arrest, view, metadata, inspector)) => {
+                    self.police.inspector = Some(inspector);
                     self.police.owner = Some(owner);
                     self.police.wasted_seen = Some(self.recovery.wasted);
                     self.police.arrest = Some(arrest);
                     self.police.view = Some(view);
-                    self.police.people_snapshot = Vec::with_capacity(16);
+                    self.police.people_snapshot = Vec::with_capacity(17);
                     self.police.metadata = Some(metadata);
                     self.police.nearby = Some(RefCell::new(
                         NearbyTiles::new(49).expect("bounded police scope"),
@@ -638,7 +759,7 @@ impl App {
         });
     }
     pub(super) fn police_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&g.renderer.police_people_ready_for(&a.officer.source)&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
+        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&g.renderer.police_people_ready_for(&a.officer.source)&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
     }
 }
 

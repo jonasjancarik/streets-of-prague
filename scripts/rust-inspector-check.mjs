@@ -1,0 +1,47 @@
+// Natural Source Metro inspection, ordinary movement and actual Wallet only.
+import assert from 'node:assert/strict';
+import {readFileSync,statSync} from 'node:fs';
+import {join} from 'node:path';
+import {approachMetro,awaitMetroReady,metro,heldBody} from './rust-metro-check.mjs';
+import {walkSourceRoute} from './rust-courier-walk.mjs';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const key=id=>id?`${id.slot}:${id.generation}`:null;
+const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+export function inspector(s){const p=s.police;assert(p?.requested&&p.assets_ready&&p.gpu_ready&&p.initialized,'actual police/inspector owners unavailable');
+  assert.equal(p.error,null);assert.equal(p.gpu_error,null);assert.equal(p.runtime?.fault,null);const i=p.inspector;
+  assert.equal(i?.profile,'native_known_metro_street_inspector');assert.equal(i.epoch,s.pause_menu.scene_epoch);assert.equal(i.fault,null);return i;}
+// External choice is an actual authored walk vertex; native WalkingWay still
+// certifies every connector and segment. No coordinates or movement are injected.
+export function departureGoal(data,index,s){const at=inspector(s).at,ti=Math.floor((at[0]+index.origin[0])/index.tile),tj=Math.floor((at[1]+index.origin[1])/index.tile),available=new Set(index.tiles.map(([i,j])=>`${i}_${j}`));let bytes=0;
+  for(let di=-1;di<=1;di++)for(let dj=-1;dj<=1;dj++){const i=ti+di,j=tj+dj;if(!available.has(`${i}_${j}`))continue;const path=join(data,'tiles',`${i}_${j}.json`);assert(statSync(path).size<=512*1024);const raw=readFileSync(path);bytes+=raw.length;assert(bytes<=4*1024*1024);const tile=JSON.parse(raw);assert(tile.i===i&&tile.j===j);
+    for(const edge of tile.walk??[])for(const point of edge.pts??[]){const d=Math.hypot(point[0]-at[0],point[1]-at[1]);if(d>=12&&d<=20)return{goal:point.slice(0,2),tile:[i,j],edge:edge.id??null,encoded_bytes:bytes};}}
+  throw Error('actual bounded local walk vertex unavailable; no invented inspector escape point');}
+async function entrance(c,name){let s=await c.call({op:'status'});for(let n=0;n<120;n++){const rows=s.metro_markers?.placements?.filter(p=>p.placed&&!p.gone&&Math.hypot(p.point[0]-s.game.walker.x,p.point[1]-s.game.walker.y)<180)??[];
+    if(rows.length){const p=rows.reduce((a,b)=>Math.hypot(a.point[0]-s.game.walker.x,a.point[1]-s.game.walker.y)<=Math.hypot(b.point[0]-s.game.walker.x,b.point[1]-s.game.walker.y)?a:b);await walkSourceRoute(c,{goal:p.point,label:`inspector-reenter-${name}`,endpointGap:2.5,arrived:v=>Math.hypot(v.game.walker.x-p.point[0],v.game.walker.y-p.point[1])<3,guard:v=>assert(!v.metro_trip.active)});return;}
+    s=await c.step({},1);await sleep(20);
+  }throw Error('genuine destination entrance placement unavailable');}
+export async function observeInspector(c,{data,index,approachCheckpoint=null,action='run'}){assert(['run','pay'].includes(action));const {call,step,mark,shot,recover}=c;
+  const approached=await approachMetro(c,{data,index,approachCheckpoint});let s=await awaitMetroReady(c);for(let n=0;n<600&&!(s.police?.initialized&&s.police?.gpu_ready&&s.police?.inspector);n++)s=await step({},1);inspector(s);
+  const before=structuredClone({money:s.progress.money,checks:inspector(s).checks,hatch:heldBody(s.game.car),key:s.player_vehicle.key}),trips=[];
+  for(let attempt=0;attempt<8&&inspector(s).phase!=='decide';attempt++){
+    if(attempt)await entrance(c,attempt);s=await awaitMetroReady(c);s=await call({op:'interact'});const from=metro(s).from;assert.equal(metro(s).phase,'ticket');assert(['Malostranská','Staroměstská'].includes(from));assert(metro(s).inspector_enabled);
+    const checks=inspector(s).checks,arrivals=metro(s).arrivals;let admitted=false;
+    for(let n=0;n<600;n++){s=await call({op:'metro',key:'without'});if(metro(s).phase==='pick'){admitted=true;break;}assert.equal(metro(s).phase,'ticket');assert.equal(s.progress.money,before.money);s=await step({},1);await sleep(10);}
+    assert(admitted,'real inspector person/model/capacity reservation unavailable');assert(inspector(s).trip_reserved&&inspector(s).reserved&&!inspector(s).person);assert.equal(metro(s).ticket_purchases,0);assert.equal(s.progress.money,before.money);
+    s=await call({op:'metro',key:from==='Malostranská'?'up':'down'});assert.equal(metro(s).selected,from==='Malostranská'?8:9);s=await call({op:'metro',key:'confirm'});assert.equal(metro(s).phase,'ride');const plan=structuredClone(metro(s).trip.steps);
+    s=await call({op:'metro',key:'confirm'});let ticks=0;while(metro(s).active&&ticks<7200){s=await step({},1);ticks++;if(ticks%30===0)await sleep(10);}assert(!metro(s).active&&metro(s).arrivals===arrivals+1,'real supported no-ticket arrival incomplete');
+    const i=inspector(s);assert.equal(i.checks,checks+1);assert(Number.isFinite(i.last_roll)&&i.last_roll>=0&&i.last_roll<1);assert.equal(i.phase,i.last_roll<.15?'decide':'off');assert(!i.person,'inspector actor allocated before Source run');assert.equal(s.progress.money,before.money);assert.deepEqual(heldBody(s.game.car),before.hatch);assert.equal(s.player_vehicle.key,before.key);
+    trips.push({attempt,from,destination:metro(s).destination,plan,ticks,arrival:metro(s).last_arrival,roll:i.last_roll,phase:i.phase,clock:s.progress.clock});mark(`inspector-natural-arrival-${attempt}`,s);
+  }
+  assert.equal(inspector(s).phase,'decide','bounded genuine trips produced no inspection; no forced roll or qualification');const decision=structuredClone(inspector(s));assert(decision.left>0&&decision.left<=5&&decision.reserved&&!decision.person);
+  s=await recover(s);assert.equal(inspector(s).phase,'decide');await shot('inspector-decision','third',{settle:0});let actor=null,walk=null;
+  if(action==='pay'){s=await call({op:'inspector_pay'});assert.equal(inspector(s).phase,'off');assert.equal(inspector(s).person,null);}
+  else{const chosen=departureGoal(data,index,s);mark('inspector-pinned-authored-walk',s);walk=await walkSourceRoute(c,{goal:chosen.goal,label:'inspector-source-run',endpointGap:1.5,arrived:v=>inspector(v).phase!=='decide',guard:v=>assert.equal(inspector(v).phase,'decide')});
+    s=await call({op:'status'});assert.equal(inspector(s).phase,'chase','Source timeout payment is not actor/run acceptance');actor=structuredClone(inspector(s).person);assert(actor?.id&&actor.look?.hex?.length===4&&actor.look.hex.every(Number.isInteger));assert.equal(s.progress.money,before.money);assert(!s.crowd?.state?.poses?.some(p=>key(p.id)===key(actor.id)),'independent inspector reused a civilian lease');
+    s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused);await shot('inspector-person-third','third',{settle:0});await shot('inspector-person-top','overhead',{settle:0});s=await call({op:'view',view:'eye'});const eyeUntil=Date.now()+5000;while(!(s.camera?.fov===55&&Math.abs(s.camera.eye[1]-s.eye_camera.height)<.2&&Math.hypot(s.camera.eye[0]-s.game.walker.x,s.camera.eye[2]+s.game.walker.y)<.6)){assert(Date.now()<eyeUntil,'actual pedestrian lens did not replace previous camera');await sleep(20);s=await call({op:'status'});}const p=inspector(s).person,e=s.camera.eye,dx=p.point[0]-e[0],dz=-p.point[1]-e[2],d=Math.hypot(dx,dz);assert(Number.isFinite(p.gz)&&d>.1);await call({op:'orbit',yaw:wrap(Math.atan2(-dz,dx)-s.game.walker.h),pitch:Math.max(-1.2,Math.min(.6,Math.atan2(p.gz+1-e[1],d)))});await shot('inspector-person-eye','eye',{settle:0,retainOrbit:true});s=await call({op:'pause_menu',action:'close'});
+    for(let n=0;n<1800&&inspector(s).fines===decision.fines;n++)s=await step({},1);assert.equal(inspector(s).fines,decision.fines+1,'actual inspector did not catch/pay; no synthetic reward or fine');assert.equal(key(inspector(s).person?.id),key(actor.id),'payment replaced the genuine inspector');
+  }
+  const paid=Math.min(1200,before.money);assert.equal(s.progress.money,before.money-paid);assert.equal(inspector(s).fines,decision.fines+1);assert.equal(inspector(s).last_paid,paid);assert.equal(inspector(s).owed,0);mark('inspector-actual-fine',s);await shot('inspector-fine','third',{settle:0});
+  return{completed:true,branch:action,expected_money:before.money-paid,trips,approach:approached,decision,actor,walk,final:structuredClone(inspector(s)),called_observed:inspector(s).called,escalation_qualified:false,arrest_qualified:false};
+}
+export async function selfTest(){const i={profile:'native_known_metro_street_inspector',epoch:7,fault:null},s={police:{requested:true,initialized:true,assets_ready:true,gpu_ready:true,error:null,gpu_error:null,runtime:{fault:null},inspector:i},pause_menu:{scene_epoch:7}};assert.equal(inspector(s),i);assert.throws(()=>inspector({...s,police:{...s.police,inspector:{...i,epoch:6}}}));assert.throws(()=>inspector({...s,police:{...s.police,gpu_ready:false}}));}

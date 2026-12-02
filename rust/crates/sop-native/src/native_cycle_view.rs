@@ -254,7 +254,7 @@ impl CycleView {
             ejected_person: None,
             frames: Vec::with_capacity(MAX_CYCLES),
             // Genuine NPC/ejected cohort plus one separately owned SELF slot.
-            simple: Vec::with_capacity(MAX_MOUNTED + 1),
+            simple: Vec::with_capacity(MAX_MOUNTED + 2),
             bags: Vec::with_capacity(128),
             detailed: Detailed {
                 prepared,
@@ -848,8 +848,14 @@ impl CycleView {
         cycle: Option<CycleInstance>,
         simple: Option<simple_people::Instance>,
     ) -> Result<()> {
+        self.render_with_player_and_inspector(r,model,cycle,simple,None)
+    }
+    pub fn render_with_player_and_inspector(&mut self,r:&mut Renderer,model:&Model,cycle:Option<CycleInstance>,simple:Option<simple_people::Instance>,inspector:Option<simple_people::Instance>)->Result<()>{
+        if let Some(i)=inspector{ensure!(self.simple.len()+usize::from(simple.is_some())<MAX_MOUNTED+2&&self.simple.iter().all(|p|p.id!=i.id)&&simple.is_none_or(|p|p.id!=i.id),"actual inspector aggregate identity/capacity");}
         self.push_player(cycle, simple)?;
+        if let Some(i)=inspector{self.simple.push(i);}
         let result = self.render(r, model);
+        if inspector.is_some(){self.simple.pop();}
         self.pop_player(cycle.is_some(), simple.is_some());
         result
     }
@@ -918,3 +924,5 @@ impl CycleView {
             - size_of::<AvatarController>()
     }
 }
+
+pub(crate) fn simple_capacity_with_inspector()->usize{MAX_MOUNTED+2}

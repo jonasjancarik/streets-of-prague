@@ -319,6 +319,7 @@ pub enum Command {
     },
     /// Same native F1 keyboard controls card; no actor/state injection.
     ControlsHelp { action: ControlsHelpAction },
+    InspectorPay,
     PauseMenu {
         action: PauseMenuAction,
     },

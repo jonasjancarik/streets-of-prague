@@ -77,3 +77,5 @@ pub mod satnav;
 
 pub mod police;
 pub mod arrest;
+
+pub mod inspector;

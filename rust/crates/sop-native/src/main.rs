@@ -106,6 +106,7 @@ mod native_police_assets;
 mod native_police_routes;
 mod native_police_view;
 mod native_police_main;
+mod native_inspector_main;
 mod native_police_metadata;
 #[allow(
     dead_code,
@@ -1847,6 +1848,7 @@ impl App {
         self.radio_remembered = car_key
             .zip(prepared.remembered_station.source_value())
             .map(|(key, station)| (key, station, radio_data));
+        if let Some(gpu)=&mut self.gpu{gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();}
         self.police.reset_scene(prepared.police_heat);
         self.progress = prepared.progress;
         self.poses = Some(poses);
@@ -1946,7 +1948,7 @@ impl App {
         self.camera = None;
         self.follow_error = None;
         self.scene_epoch = next_epoch;
-        self.metro_trip.rebind(next_epoch);
+        self.metro_trip.rebind(next_epoch);self.police.rebind_presentation(next_epoch);
         self.lane_assist.reset();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;
         self.physics.reset();
@@ -2644,8 +2646,9 @@ impl App {
         // This host currently admits one unscaled step per frame/explicit step.
         self.progress.wallet.update(dt);
         self.police.on_wasted(self.recovery.wasted);
-        self.mission_updated=false;
+        self.mission_updated=false;self.police.inspector_updated=false;
         self.update_city_traffic(dt)?;
+        if !self.police.inspector_updated&&!self.game.paused{self.inspector_step(dt,false)?;}
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2{native_r2_host::finish_fallback(self)?;}
         self.finish_r1_after_contacts()?;
@@ -2853,7 +2856,7 @@ impl App {
                 let target=native_police_main::target(&base_bodies,&world)?;
                 let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
                 let pictures=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)};
-                let mut transitions=native_police_main::Transitions{recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.shared_bikes_ui,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
+                let mut transitions=native_police_main::Transitions{inspector:&mut self.police.inspector,recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.shared_bikes_ui,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
                 police.update(native_police::Frame{environment:&environment,bodies:&mut base_bodies,navigation:&stream.navigation,coverage:&stream.coverage,crowd,target,dt,stamp,dim:self.lighting_state.map_or(0.,|s|s.dark),conditions:sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false},protected_ids:protected},traffic,motion,&pictures,&mut random,&mut |police,host,crowd,traffic,motion,person,tackled,random|{
                     use native_police::arrest::Transitions;
                     if transitions.frozen()>0. {return Ok(());}
@@ -2865,8 +2868,17 @@ impl App {
                     arrest.begin(police,host,traffic,motion,&environment,&mut self.progress,u64::from(self.scene_epoch),permit,person,tackled,&mut transitions,&mut||random())
                 })?;
         }
+        if initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
+            let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
+            inspector.update(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false)?;self.police.inspector_updated=true;
+        }
         let civilian_people:&[native_traffic::PersonObstacle]=self.city_crowd.as_ref().map_or(&[],|c|c.pre_traffic());
-        let people=if let Some(police)=&self.police.owner{police.traffic_people(civilian_people,&mut self.police.people_snapshot)?;self.police.people_snapshot.as_slice()}else{civilian_people};
+        let people=if let Some(police)=&self.police.owner{police.traffic_people(civilian_people,&mut self.police.people_snapshot)?;
+        if let Some(i)=&self.police.inspector&&let (Some(id),Some(p))=(i.id(),i.core.person.as_ref()){
+            anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|p|p.id!=id),"inspector actual snapshot identity/capacity");
+            self.police.people_snapshot.push(native_traffic::PersonObstacle{id,x:p.point[0],y:p.point[1],height:i.support.height,vx:p.velocity[0],vy:p.velocity[1]});
+        }
+        self.police.people_snapshot.as_slice()}else{civilian_people};
         let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?;
         let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref()};
         let mut population=None;
@@ -2999,7 +3011,7 @@ impl App {
                     busy:bodies.player_scripted() || bodies.game().paused || self.menu_loading || self.pending_restore.is_some()
                         || self.recovery.pending.is_some() || self.progress.health.dead()
                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
-                        || self.pause_menu.is_open() || self.transfer.is_open(),
+                        || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
                     // JOBS.taxi has no minimum-standing requirement.
                     allowed:true,
                 },&mut self.progress.wallet,native_mission_host::CourierResources {
@@ -3042,7 +3054,7 @@ impl App {
                                     busy:host.player_scripted() || host.game().paused || self.menu_loading || self.pending_restore.is_some()
                                         || self.recovery.pending.is_some() || self.progress.health.dead()
                                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
-                                        || self.pause_menu.is_open() || self.transfer.is_open(),
+                                        || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
                                     allowed:true,
                                 },&mut self.progress.wallet,native_mission_host::CourierResources {
                                     carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
@@ -3132,7 +3144,7 @@ impl App {
         {
             contacts.step_owner(
                 crowd,
-                &mut native_police::ContactOwner{bodies:&mut bodies,environment:&police_environment,traffic,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark)},
+                &mut native_police::ContactOwner{inspector:self.police.inspector.as_mut(),bodies:&mut bodies,environment:&police_environment,traffic,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark)},
                 traffic,
                 motion,
                 &world,
@@ -3150,7 +3162,7 @@ impl App {
                             &mut self.random,
                             points,
                         )?;
-                        if self.recovery.wasted!=wasted && let Some(police)=bodies.police.as_mut(){police.wanted.forgive();}
+                        if self.recovery.wasted!=wasted && let Some(police)=bodies.police.as_mut(){police.wanted.forgive();if let Some(i)=&mut self.police.inspector{i.wasted();}}
                     }
                     native_person_contacts::Event::Shake { amount } => self.camera_shake = amount,
                     native_person_contacts::Event::PersonCrash {
@@ -3190,6 +3202,7 @@ impl App {
             }
             crowd.refresh(&world)?;
         }
+        if let(Some(i),Some(p))=(&mut self.police.inspector,bodies.police.as_ref()){i.forgive_debt_if_clear(p.wanted.stars());}
         // Actual correction is complete; props publish BEFORE the deferred
         // Source life/refill tail. The caller fallback is once-only for early exits.
         native_physics_host::finish_owned(&mut self.physics,u64::from(self.scene_epoch),&bodies,&world)?;
@@ -4380,7 +4393,7 @@ impl App {
             self.gpu.as_deref_mut(),
             self.crowd_visuals.as_ref(),
             self.cycle_visuals.as_mut(),
-            self.people_visuals.as_ref(),
+            self.people_visuals.as_ref(),self.police.inspector.as_ref(),
             self.mvp.as_deref(),
             self.cycle_error.as_deref(),
             self.foreground_bodies.as_ref(),
@@ -4963,7 +4976,7 @@ impl App {
             .context("all passenger appearances are preparing")?;
         let season = sop_core::season::Season::at(self.progress.season_day).context("mission season")?;
         let busy = self.game.paused || self.pending_restore.is_some() || self.menu_loading
-            || self.recovery.pending.is_some() || self.progress.health.dead() || self.police.active()
+            || self.recovery.pending.is_some() || self.progress.health.dead() || self.police.active() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide)
             || self.transfer.is_open() || self.audio_settings.is_open() || self.first_person_settings.is_open() || self.pause_menu.is_open();
         let ground = GroundView::new(&mvp.world,Some(stream));
         let courier_mode = native_mission_carry::mode(&self.game);
@@ -5216,6 +5229,7 @@ impl App {
         }
         if state == ElementState::Pressed && !repeat {
             match key {
+                KeyCode::KeyB => {if let Err(error)=self.inspector_pay(){tracing::warn!(%error,"inspector payment unavailable");}}
                 KeyCode::KeyJ | KeyCode::KeyK => {
                     let action = if key == KeyCode::KeyJ {
                         sop_app::mvp::MissionAction::Job
@@ -5502,7 +5516,7 @@ impl App {
         self.update_satnav(0.);
         self.refresh_navigation_line();
         if let Err(error)=self.refresh_navigation_map(){tracing::debug!(%error,"map picture is preparing");}
-        self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();
+        self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}
         let pause_snapshot = self.pause_snapshot();
         let saved_snapshot = self.saved_snapshot();
@@ -6055,6 +6069,8 @@ impl App {
             }
         } else if self.police.active() {
             if let Some(rows)=self.police.rows(self.pause_menu.status().language){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
+        } else if let Some(rows)=self.police.inspector_rows(self.pause_menu.status().language,&self.progress.wallet){
+            gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
         } else if let Some(runtime) = self.missions.as_ref().filter(|m|m.dialog_active()) {
             gpu.renderer.hud(self.pad_hints.rows(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);
         } else if !self.departures_hud.is_empty() {
@@ -6293,6 +6309,7 @@ impl App {
         civilian: Option<&native_crowd_view::CivilianView>,
         cycles: Option<&mut native_cycle_view::CycleView>,
         people: Option<&native_people_view::PeopleView>,
+        inspector:Option<&native_police::inspector::Inspector>,
         mvp: Option<&Mvp>,
         error: Option<&str>,
         bodies: Option<&presentation::BodyFrame>,
@@ -6309,6 +6326,7 @@ impl App {
         let Some(civilian) = civilian else {
             return Ok(());
         };
+        anyhow::ensure!(cycles.is_some() || inspector.is_none_or(|i|i.id().is_none()),"actual inspector cohort unavailable");
         if let Some(view) = cycles {
             let mvp = mvp.context("cycle model absent")?;
             let cycle = bodies.and_then(|b| b.cycle);
@@ -6317,7 +6335,8 @@ impl App {
                 .filter(|_| !life_size || mvp.detailed_avatar.is_none())
                 .map(|c| c.simple_instance(&mvp.avatar, life_size))
                 .transpose()?;
-            view.render_with_player(&mut gpu.renderer, &mvp.avatar, cycle_packet, simple_packet)?;
+            let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten();
+            view.render_with_player_and_inspector(&mut gpu.renderer, &mvp.avatar, cycle_packet, simple_packet,inspector)?;
             match (civilian.instance(), view.instance()) {
                 (Some(a), Some(b)) => gpu
                     .renderer
@@ -6794,6 +6813,7 @@ impl App {
                     error = Some(e.to_string());
                 }
             }
+            Command::InspectorPay => {if let Err(e)=self.inspector_pay(){error=Some(format!("{e:#}"));}}
             Command::ControlsHelp { action } => {
                 if let Err(e)=self.controls_help_action(action) {error=Some(e.to_string());}
             }
@@ -8055,7 +8075,7 @@ impl ApplicationHandler<Event> for App {
                     self.gpu.as_deref_mut(),
                     self.crowd_visuals.as_ref(),
                     self.cycle_visuals.as_mut(),
-                    self.people_visuals.as_ref(),
+                    self.people_visuals.as_ref(),self.police.inspector.as_ref(),
                     self.mvp.as_deref(),
                     self.cycle_error.as_deref(),
                     self.foreground_bodies.as_ref(),

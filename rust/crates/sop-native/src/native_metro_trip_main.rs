@@ -198,6 +198,7 @@ impl App {
                 && !self.first_person_settings.is_open(),
             "Metro input is held by a menu"
         );
+        if self.metro_trip.needs_inspector(key)&&!self.inspector_no_ticket()?{self.metro_trip.inspector_preparing();return Ok(true);}
         let mvp = self
             .mvp
             .as_ref()
@@ -223,6 +224,7 @@ impl App {
         if self.metro_trip.phase() == Some(Phase::Arriving) {
             self.tick_metro_trip(0.)?;
         }
+        if !self.metro_trip.active()&&let Some(i)=&mut self.police.inspector{i.cancel_trip();}
         self.input = Default::default();
         self.refresh(0.);
         Ok(true)
@@ -281,6 +283,7 @@ impl App {
             if self.metro_trip.phase() != Some(Phase::Arriving) {
                 return Ok(false);
             }
+            if let Some(i)=&mut self.police.inspector{i.reset_for_teleport();}
             native_metro_arrival::step_with_reset(
                 &mut self.metro_trip,
                 &mut self.game,
@@ -301,6 +304,8 @@ impl App {
             Ok(arrived) => {
                 if arrived {
                     if let Some(police)=&mut self.police.owner{police.wanted.forgive();}
+                    let dodging=self.metro_trip.take_dodging_arrival().context("Metro actual completion receipt absent")?;
+                    if let Some(i)=&mut self.police.inspector{i.arrived(dodging,dodging.then(||self.camera_random.draw()),[self.game.walker.x,self.game.walker.y])?;}else{ensure!(!dodging,"actual inspector owner absent");}
                     self.native_follow
                         .reset()
                         .map_err(|e| anyhow::anyhow!("Metro follow reset: {e:?}"))?;

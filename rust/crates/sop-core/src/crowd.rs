@@ -840,7 +840,7 @@ fn random_look(q: &Queries<'_>, r: &mut dyn FnMut() -> f64, w: Wardrobe) -> Look
 }
 /// The actual source randomLook mapping, shared by civilian and rider
 /// constructors. The caller owns validation, query accounting and draw order.
-pub(crate) fn look_from_samples(draws: [f64; 5], w: Wardrobe) -> Look {
+pub fn look_from_samples(draws: [f64; 5], w: Wardrobe) -> Look {
     const SHIRTS: [u32; 15] = [
         0x3b4a63, 0x5c3a3a, 0x2f2f33, 0x6a6f5a, 0x8a6d4e, 0xa8a39a, 0x264653, 0x7b4b6a, 0xc26a3d,
         0x4f6d7a, 0x1f2a36, 0x9c3b30, 0xd8d2c4, 0xb8893a, 0xe0e0dc,

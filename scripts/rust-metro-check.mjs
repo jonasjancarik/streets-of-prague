@@ -106,7 +106,7 @@ async function drive(c,goal,ordinal){const {call,step,mark,recordRoute}=c;let s=
     if(steps%60<count){if(controls.length===48)controls.shift();controls.push({steps,segment,direction,cursor,input:control.input,point:[s.game.car.x,s.game.car.y],speed:speed(s),collisions:s.game.collisions});}
     assert(stalled<600,`ordinary Metro approach obstructed ${JSON.stringify({ordinal,cursor,point:[s.game.car.x,s.game.car.y],speed:speed(s)})}`);
   }}finally{mark(`metro-road-${ordinal}`,{...s,metro_approach:{goal,steps,queries,records,cursor,controls,alignments}});}return{goal,steps,queries,records,alignments};}
-export async function observeMetro(c,{data,index,approachCheckpoint=null}){const {call,step,mark,shot,recordWalkRoute,recover}=c;let s=await call({op:'status'});assert(!s.game.driving);const money=s.progress.money;
+export async function approachMetro(c,{data,index,approachCheckpoint=null}){const {call,step,mark,shot}=c;let s=await call({op:'status'});assert(!s.game.driving);const money=s.progress.money;
   const foot=(goal,label,arrived,endpointGap=1.5)=>walkSourceRoute(c,{goal,label,arrived,endpointGap,guard:v=>{assert(!v.metro_trip.active);}});
   let source=null;const roads=[];
   if(!approachCheckpoint){
@@ -117,6 +117,9 @@ export async function observeMetro(c,{data,index,approachCheckpoint=null}){const
   assert(!s.game.driving&&!s.game.boarding.play);let hatch=structuredClone(s.game.car);const hatchKey=s.player_vehicle.key;
   const rows=s.metro_markers?.placements;assert(Array.isArray(rows),'actual retained entrance placements absent');let entrance=rows.filter(p=>p.placed&&!p.gone&&Math.hypot(p.point[0]-ENTRANCE[0],p.point[1]-ENTRANCE[1])<=31).sort((a,b)=>Math.hypot(a.point[0]-ENTRANCE[0],a.point[1]-ENTRANCE[1])-Math.hypot(b.point[0]-ENTRANCE[0],b.point[1]-ENTRANCE[1]))[0];assert(entrance,'genuine Malostranska entrance placement is unready');
   const walk=await foot(entrance.point,'metro-entrance',v=>Math.hypot(v.game.walker.x-entrance.point[0],v.game.walker.y-entrance.point[1])<3,2.5);await shot('metro-entrance-eye','eye');await shot('metro-entrance-top','overhead');
+  return{source,roads,walk,entrance,hatch,hatchKey,money};
+}
+export async function observeMetro(c,{data,index,approachCheckpoint=null}){const {call,step,mark,shot,recordWalkRoute,recover}=c;const approached=await approachMetro(c,{data,index,approachCheckpoint});let {source,roads,walk,entrance,hatch,hatchKey,money}=approached;let s=await call({op:'status'});
   s=await awaitMetroReady(c);const populationBefore={pending:s.traffic?.state?.pending,remaining:s.traffic?.state?.remaining_attempts,initial_complete:s.traffic?.state?.initial_complete};
   s=await call({op:'interact'});assert.equal(metro(s).phase,'ticket');assert.equal(metro(s).from,'Malostranská');const held=structuredClone({car:s.game.car,walker:s.game.walker,clock:s.progress.clock,money:s.progress.money,epoch:s.pause_menu.scene_epoch});
   hatch=structuredClone(held.car);await shot('metro-ticket','overhead');s=await call({op:'metro',key:'without'});assert.equal(metro(s).phase,'ticket');assert.equal(s.progress.money,money);assert.equal(metro(s).ticket_purchases,0);
