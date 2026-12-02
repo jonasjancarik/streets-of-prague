@@ -31,8 +31,12 @@ impl Session {
             game.boarding.play.is_none(),
             "finish entering or leaving before saving"
         );
+        // Movement admission intentionally rejects pause. A cold read-only
+        // snapshot checks the same support geometry without advancing a tick.
+        let mut support_query = game.clone();
+        support_query.paused = false;
         ensure!(
-            game.step_ready(mvp.world.as_ref(), 1. / 60.),
+            support_query.step_ready(mvp.world.as_ref(), 1. / 60.),
             "save awaits actual collision support"
         );
         let p = &self.progress;
@@ -172,7 +176,6 @@ impl Session {
         progress.wallet.set_held(plan.held_ticket);
         progress.health.resume_value(plan.vitals.health);
         let mut next = Game::default();
-        next.paused = game.paused;
         ensure!(
             mvp.world.ready(plan.target[0], plan.target[1]),
             "saved position is outside this bounded browser map; original retained"
@@ -211,6 +214,7 @@ impl Session {
             next.step_ready(mvp.world.as_ref(), 1. / 60.),
             "saved vehicle support is not ready; original retained"
         );
+        next.paused = game.paused;
         *game = next;
         self.progress = progress;
         self.baseline = Some(data);

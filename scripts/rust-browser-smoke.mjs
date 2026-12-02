@@ -8,7 +8,7 @@ import {resolve,join} from 'node:path';
 import {checkIn} from './game-lock.mjs';
 import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||a==='--recovery'||/^--(?:assets|port)=.+$/.test(a)));
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
 assert(Number.isInteger(port)&&port>0&&port<65536);
@@ -51,6 +51,18 @@ try{
  for(const view of ['eye','third','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},view);await page.screenshot({path:join(out,view+'.png')});}
  const before=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});const after=record('paused-held',await page.evaluate(()=>__rust.step(120,{throttle:1})));assert.deepEqual(after.game,before.game);
  assert.deepEqual(after.progress,before.progress,'pause changed Source clock/wallet/health');
+ if(args.includes('--recovery')){
+  const savedBefore=await page.evaluate(()=>__rust.exportSource(1700000000007));
+  await page.evaluate(()=>__rust.destroyDevice());
+  await page.waitForFunction(backend=>{const g=__rust.status().graphics;return backend==='webgpu'?g.callback_observed:g.destroyed_by_host&&g.lost;},backend,{timeout:10000});
+  result.loss_observation=(await page.evaluate(()=>__rust.status())).graphics;
+  await page.evaluate(async()=>await __rust.recoverGraphics());
+  const recreated=record('paused-device-recreated',await page.evaluate(()=>__rust.step(1)));
+  assert(recreated.graphics.ready&&!recreated.graphics.lost);assert.equal(recreated.graphics.generation,before.graphics.generation+1);
+  assert.deepEqual(recreated.game,before.game);assert.deepEqual(recreated.progress,before.progress);
+  assert.equal(await page.evaluate(()=>__rust.exportSource(1700000000007)),savedBefore,'GPU recovery changed authoritative Source capture');
+  await page.screenshot({path:join(out,'paused-recovered.png')});result.device_destroy_recovery=true;
+ }
  await page.setViewportSize({width:760,height:600});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());assert.equal(resized.width,760);assert.equal(resized.height,600);
  for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);
  assert(!result.errors.length,result.errors.join('\n'));result.passed=true;result.server_log=log;

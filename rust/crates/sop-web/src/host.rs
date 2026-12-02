@@ -7,7 +7,7 @@ use sop_core::{
     play::{Game, View},
     presentation::ModelId,
 };
-use sop_render::{Renderer, actors::Pose, capabilities::Profile};
+use sop_render::actors::Pose;
 use sop_world::models::{ActionSample, BakedSample, PoseEvaluator};
 use wasm_bindgen::prelude::*;
 
@@ -19,10 +19,11 @@ fn js_error(error: impl std::fmt::Display) -> JsValue {
 /// and browser release gates remain separate; no private Game saves are written.
 #[wasm_bindgen]
 pub struct WebGame {
-    surface: wgpu::Surface<'static>,
-    renderer: Renderer,
-    config: wgpu::SurfaceConfiguration,
-    depth: wgpu::TextureView,
+    gpu: Option<crate::gpu::BrowserGpu>,
+    canvas: web_sys::HtmlCanvasElement,
+    graphics_generation: u64,
+    destroyed_by_host: bool,
+    previous_loss_callback: bool,
     mvp: Mvp,
     game: Game,
     avatar: PoseEvaluator,
@@ -107,6 +108,44 @@ impl WebGame {
         self.snapshot().map_err(js_error)
     }
 
+    pub fn graphics_lost(&self) -> bool {
+        self.destroyed_by_host
+            || self
+                .gpu
+                .as_ref()
+                .is_none_or(|g| g.renderer.device_loss().is_lost())
+    }
+    pub fn destroy_device(&mut self) -> Result<(), JsValue> {
+        self.gpu
+            .as_ref()
+            .ok_or_else(|| js_error("graphics recovery in progress"))?
+            .renderer
+            .device
+            .destroy();
+        // The GL backend does not necessarily emit a device-lost callback for
+        // explicit destroy. Record that real host action separately.
+        self.destroyed_by_host = true;
+        Ok(())
+    }
+    /// Drop GPU resources before requesting a replacement; retain the exact
+    /// Game, collision world, model data and authoritative Source baseline.
+    pub async fn recover_graphics(&mut self) -> Result<(), JsValue> {
+        if let Some(old) = self.gpu.take() {
+            self.previous_loss_callback = old.renderer.device_loss().is_lost();
+            old.renderer.device.destroy();
+            drop(old);
+        }
+        self.accumulator = 0.;
+        let next = crate::gpu::BrowserGpu::prepare(self.canvas.clone(), &self.mvp, &self.backend)
+            .await
+            .map_err(js_error)?;
+        self.gpu = Some(next);
+        self.graphics_generation += 1;
+        self.unavailable_frames = 0;
+        self.destroyed_by_host = false;
+        Ok(())
+    }
+
     pub fn export_source(&self, at: f64) -> Result<String, JsValue> {
         self.session
             .capture(&self.mvp, &self.game, at)
@@ -179,65 +218,8 @@ impl WebGame {
         backend: String,
         session: crate::session::Session,
     ) -> Result<Self> {
-        let backends = match backend.as_str() {
-            "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
-            "webgl2" => wgpu::Backends::GL,
-            _ => bail!("browser backend must be webgpu or webgl2"),
-        };
-        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = backends;
-        let instance = wgpu::Instance::new(descriptor);
-        let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
         let mvp = sop_app::mvp::load(&FetchAssets(data), &FetchAssets(assets)).await?;
-        let chunks = sop_world::chunks::partition(&mvp.world.mesh, 64.)?;
-        ensure!(
-            chunks.iter().map(|c| c.bytes()).sum::<usize>() <= 256 * 1024 * 1024,
-            "bounded browser world exceeds retained GPU budget"
-        );
-        let mut renderer = Renderer::new(
-            &instance,
-            Some(&surface),
-            &sop_world::Mesh::default(),
-            Profile::Portable,
-        )
-        .await?;
-        renderer.prepare_streaming().await?;
-        renderer.begin_streaming();
-        // The Stage2 host retains one complete bounded scene, not a streaming
-        // tile cache. Its page lease lasts exactly as long as this WebGame.
-        let first = &mvp.world.index.tiles[0];
-        let ticket = sop_world::streaming::Ticket {
-            tile: sop_world::streaming::TileId(first[0], first[1]),
-            generation: 1,
-        };
-        for chunk in &chunks {
-            renderer.upload_chunk(ticket, chunk)?;
-        }
-        renderer.commit_tile(ticket);
-        renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
-        let width = canvas.width().clamp(1, 4096);
-        let height = canvas.height().clamp(1, 4096);
-        let mut config = surface
-            .get_default_config(&renderer.adapter, width, height)
-            .context("browser canvas has no compatible surface configuration")?;
-        // A WebGPU canvas exposes a linear base format. Keep the shared
-        // lighting pipeline's sRGB target through an allowed texture view.
-        let caps = surface.get_capabilities(&renderer.adapter);
-        if caps.formats.contains(&renderer.format) {
-            config.format = renderer.format;
-        } else {
-            let base = renderer.format.remove_srgb_suffix();
-            ensure!(
-                caps.formats.contains(&base),
-                "canvas has no compatible sRGB render view"
-            );
-            config.format = base;
-            config.view_formats = vec![renderer.format];
-        }
-        surface.configure(&renderer.device, &config);
-        let depth = renderer
-            .texture(width, height, true)
-            .create_view(&Default::default());
+        let gpu = crate::gpu::BrowserGpu::prepare(canvas.clone(), &mvp, &backend).await?;
         let avatar = mvp.avatar.evaluator();
         let car = mvp.car.evaluator();
         let mut game = Game::default();
@@ -247,10 +229,11 @@ impl WebGame {
             "initial browser collision support absent"
         );
         Ok(Self {
-            surface,
-            renderer,
-            config,
-            depth,
+            gpu: Some(gpu),
+            canvas,
+            graphics_generation: 1,
+            destroyed_by_host: false,
+            previous_loss_callback: false,
             mvp,
             game,
             avatar,
@@ -265,20 +248,10 @@ impl WebGame {
     }
 
     fn configure(&mut self, width: u32, height: u32) -> Result<()> {
-        ensure!(
-            (1..=4096).contains(&width) && (1..=4096).contains(&height),
-            "canvas extent outside bounded host"
-        );
-        if (width, height) != (self.config.width, self.config.height) {
-            self.config.width = width;
-            self.config.height = height;
-            self.surface.configure(&self.renderer.device, &self.config);
-            self.depth = self
-                .renderer
-                .texture(width, height, true)
-                .create_view(&Default::default());
-        }
-        Ok(())
+        self.gpu
+            .as_mut()
+            .context("graphics recovery in progress")?
+            .resize(width, height)
     }
 
     fn advance(
@@ -298,6 +271,12 @@ impl WebGame {
             throttle.is_finite() && throttle.abs() <= 1. && steer.is_finite() && steer.abs() <= 1.,
             "invalid controls"
         );
+        ensure!(!self.destroyed_by_host, "graphics device was destroyed");
+        self.gpu
+            .as_ref()
+            .context("graphics recovery in progress")?
+            .renderer
+            .poll_device_loss()?;
         if !self.game.paused {
             self.accumulator += dt;
             while self.accumulator + 1e-12 >= 1. / 60. {
@@ -324,6 +303,7 @@ impl WebGame {
         }
         let frame = sop_core::presentation::try_extract(&self.game, self.mvp.world.as_ref())
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?;
+        let gpu = self.gpu.as_mut().context("graphics recovery in progress")?;
         for actor in frame.actors {
             let a = actor.animation;
             let (slot, bones, sample) = match (actor.model, a.action) {
@@ -359,7 +339,7 @@ impl WebGame {
                     BakedSample::default(),
                 ),
             };
-            self.renderer.pose(
+            gpu.renderer.pose(
                 slot,
                 &Pose {
                     model: actor.transform.render_matrix(),
@@ -368,40 +348,39 @@ impl WebGame {
                 },
             );
         }
-        self.renderer.avatar_visible(frame.actors[0].visible);
-        self.renderer
-            .original_hatch_visible(frame.actors[1].visible);
-        self.renderer.canopy_pose(frame.canopy)?;
-        self.renderer.hud(
+        gpu.renderer.avatar_visible(frame.actors[0].visible);
+        gpu.renderer.original_hatch_visible(frame.actors[1].visible);
+        gpu.renderer.canopy_pose(frame.canopy)?;
+        gpu.renderer.hud(
             &[
                 "STREETS OF PRAGUE".into(),
                 "WASD MOVE  SHIFT RUN  E ENTER/EXIT".into(),
                 "P PAUSE  V CAMERA  F5 SAVE".into(),
                 "PHYSICAL".into(),
             ],
-            self.config.width,
-            self.config.height,
+            gpu.config.width,
+            gpu.config.height,
         );
         let camera = self.game.camera(
             self.mvp.world.as_ref(),
             if self.game.paused { 0. } else { dt },
         );
-        match self.surface.get_current_texture() {
+        match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(output)
             | wgpu::CurrentSurfaceTexture::Suboptimal(output) => {
                 let view = output.texture.create_view(&wgpu::TextureViewDescriptor {
-                    format: Some(self.renderer.format),
+                    format: Some(gpu.renderer.format),
                     ..Default::default()
                 });
-                self.renderer.draw_frame(
+                gpu.renderer.draw_frame(
                     &view,
-                    &self.depth,
+                    &gpu.depth,
                     camera,
-                    self.config.width,
-                    self.config.height,
+                    gpu.config.width,
+                    gpu.config.height,
                     None,
                 );
-                self.renderer.queue.present(output);
+                gpu.renderer.queue.present(output);
                 self.frames += 1;
                 self.unavailable_frames = 0;
             }
@@ -411,7 +390,7 @@ impl WebGame {
                     self.unavailable_frames <= 8,
                     "browser canvas remained unavailable after reconfiguration"
                 );
-                self.surface.configure(&self.renderer.device, &self.config)
+                gpu.surface.configure(&gpu.renderer.device, &gpu.config)
             }
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {}
             wgpu::CurrentSurfaceTexture::Validation => bail!("browser surface validation failed"),
@@ -423,7 +402,7 @@ impl WebGame {
         Ok(serde_json::to_string(
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"frames":self.frames,"fixed_steps":self.steps,
-            "width":self.config.width,"height":self.config.height,
+            "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
             "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot()}),
         )?)
     }

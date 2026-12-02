@@ -64,8 +64,23 @@ Unsupported saved content is refused before live or stored state changes.
 Wider source-save consumers, menus, autosave/settings and quota/device matrices
 remain required browser parity; the original documents stay intact.
 
+`--recovery` also destroys the actual graphics device while paused and prepares
+a replacement from retained CPU world/model data. The old GPU resources drop
+before replacement allocation. Gameplay, progression and Source export bytes
+remain unchanged; the renderer generation advances once. WebGPU receipt
+`1796239568673-11984` observes its real lost-device callback. WebGL2 receipt
+`1796239557157-20984` records the real explicit host destroy separately because
+that backend does not report the same callback. The initial GL callback-wait
+failure is preserved. These checks do not qualify unexpected hardware/context
+loss, particularly WebGL context restoration. The host offers automatic callback
+recovery and a retry control while retaining recoverable CPU/save state.
+
+Paused capture uses a read-only collision-readiness query; paused restore validates
+support before retaining the caller's pause state. No simulation tick is advanced
+to save or recreate graphics.
+
 Still required for B1: native input/state
-comparison, audio activation, device recovery,
+comparison, audio activation,
 startup/size/memory and mobile results. This initial host intentionally writes
 no private Game JSON as an incompatible Source save. Wider native features,
 controllers/touch/accessibility, WebGL2 alternatives and actual headset XR
