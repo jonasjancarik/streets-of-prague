@@ -2,6 +2,25 @@
 
 ## Playable integration checkpoint, 2 December
 
+Combined native candidate `2ff0f530` (source `bf44d09d`) now includes scheduled
+bus takeover/driver release/Physical driving/doors/loose-car Source saves, complete
+close OBUV frontages and supported doorsteps, authentic Czech street plates,
+required-first Scene credit, nearby named road profiles, mature wood and actual
+funicular floor/base anchors. R17d passes World/Native all-target strict, default
+Native, 66 physics and11 person/driver checks. Its sole failed positive crown
+fixture hit adjacent unsupported young wood; the guard remains unchanged. The
+corrected genuine mature-tree case passes against the same linked dependencies.
+R17e passes actual Bus/Minibus Source capture/restore, funicular Source base-anchor
+capture, release and shared/browser Wasm checks. One immutable candidate is used
+for the affected police, combined bus/waiting/driving, OBUV and street-plate routes;
+live acceptance is pending. Reuse unchanged earlier lifecycles and retain failures.
+
+Independent owners continue full authored station passages for supported Petřín
+alighting/walking, house style4 then functionalist frontages, and finite police
+motion handoff. Main connects browser audio through shared Rust sound recipes.
+The short ordered critical path is maintained in `docs/rust-parallel-work.md`;
+all remaining stages, content, Rapier and browser/platform gates stay required.
+
 Browser persistence `c561ea29` and recovery `89137262` are integrated. The same
 short ordinary drive smoke now includes canonical Source slot writes, foot and
 occupied-Hatch geographic/progression reload, actual TypeScript validation,

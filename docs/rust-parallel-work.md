@@ -1,5 +1,39 @@
 # Rust parallel implementation
 
+## Current critical path, 2 December evening
+
+Keep all stages4–10 and the secondary browser/platform track in scope. The
+ordered list below governs current work; older assignment notes are historical.
+
+1. Integration owns one combined native candidate: scheduled bus takeover,
+   driving, doors, loose-car/save ownership, close OBUV frontages/doorsteps,
+   authentic street plates, required Scene credit, mature wood and funicular
+   floor/base anchors. R17d passes strict/default builds, 66 physics and11 person
+   checks. Its sole failed crown fixture selected adjacent unsupported young
+   wood; the physics owner corrected the positive setup to actual mature wood
+   without changing the guard or assertions. Reuse those passes and the focused
+   correction; finish bus/funicular save checks and one release/Wasm build, then
+   batch the affected ordinary routes on that binary. Preserve failed receipts.
+2. Transit owns complete authored station passages: real raster, wall cuts,
+   lining, support and rendering together. Next finished behavior is alighting
+   at Petřín and walking out on supported ground under unchanged Source exits.
+   Actual-data CPU preflight passes; Main/material/observer integration remains.
+3. World presentation owns house style4, then remaining functionalist styles,
+   through the existing complete-frontage consumer and ordinary route. Physics
+   independently owns finite police motion handoff, preserving AI/contact/event
+   and arrest behavior with one authority per body. Both return runnable slices.
+4. Integration independently connects browser audio using shared Rust event and
+   sound recipes, then native state comparison and required wider browser gates.
+   Existing browser walk/drive, Source saves and device recovery evidence is reused.
+
+Feature owners deliver their application wiring and practical scenario, rather
+than leaving final adapters to Main. Use focused development checks and batch
+compatible features; no per-helper release/freeze/full lifecycle ceremony. Keep
+essential save/data, money/rules, collision/crash, event-order and resource checks.
+Serialize GPU/device measurements. Share gameplay/data/save behavior in Rust;
+native and browser adapters consume it. Physical remains the sole handling mode;
+required Rapier migration, full content and platform gates remain open.
+
 ## Recovered assignments, 2 December after reboot
 
 Current follow-ons: `rust-bus-stop-residency` owns all3102 real signs and bounded
