@@ -35,6 +35,8 @@ pub struct WebGame {
     unavailable_frames: u8,
     session: crate::session::Session,
     audio: crate::audio::Audio,
+    pad: sop_app::gamepad::State,
+    jump_pending: bool,
 }
 
 #[wasm_bindgen]
@@ -64,6 +66,48 @@ impl WebGame {
         self.game.paused = paused;
         self.accumulator = 0.;
         self.audio.clear();
+        if paused {self.pad.focus_lost();} else {self.pad.suspend();}
+        self.jump_pending = false;
+    }
+
+    /// Browser device sampling is an adapter; the native host uses this same
+    /// bounded Source state machine, including focus and held-button latches.
+    pub fn gamepad(&mut self, raw: &str, focused: bool, dt: f64) -> Result<String, JsValue> {
+        if raw.len() > 1024 {return Err(js_error("bounded standard gamepad sample"));}
+        let raw: Option<sop_app::gamepad::Raw> = serde_json::from_str(raw).map_err(js_error)?;
+        let frame = self.pad.poll(
+            raw,
+            focused,
+            self.game.paused,
+            self.game.view != View::Overhead,
+            dt,
+        );
+        if focused && !self.game.paused && self.game.view != View::Overhead {
+            self.game.orbit(
+                self.game.orbit_yaw - frame.look_degrees[0].to_radians(),
+                self.game.orbit_pitch - frame.look_degrees[1].to_radians(),
+            );
+        }
+        let changes: Vec<_> = frame
+            .changes()
+            .map(|c| serde_json::json!({"key":c.key,"down":c.down}))
+            .collect();
+        serde_json::to_string(&serde_json::json!({"changes":changes,"look":frame.look_degrees,"zoom":frame.zoom,"used":frame.used,"connected":self.pad.connected(),"using":self.pad.using_pad()})).map_err(js_error)
+    }
+
+    pub fn gamepad_suspend(&mut self) {
+        self.pad.focus_lost();
+        self.jump_pending = false;
+    }
+
+    pub fn keyboard_used(&mut self) {
+        self.pad.keyboard_used();
+    }
+
+    pub fn jump(&mut self) {
+        if !self.game.paused && !self.game.driving {
+            self.jump_pending = true;
+        }
     }
 
     pub fn audio_state(&mut self, running: bool, on: bool, seconds: f64) -> Result<(), JsValue> {
@@ -166,6 +210,8 @@ impl WebGame {
             .restore(&self.mvp, &mut self.game, raw)
             .map_err(js_error)?;
         self.accumulator = 0.;
+        self.pad.focus_lost();
+        self.jump_pending = false;
         Ok(())
     }
     pub fn save_slot(&mut self, slot: &str, at: f64) -> Result<String, JsValue> {
@@ -254,6 +300,8 @@ impl WebGame {
             unavailable_frames: 0,
             session,
             audio: crate::audio::Audio::default(),
+            pad: sop_app::gamepad::State::default(),
+            jump_pending: false,
         })
     }
 
@@ -294,18 +342,20 @@ impl WebGame {
                     self.game.step_ready(self.mvp.world.as_ref(), 1. / 60.),
                     "movement awaits collision support"
                 );
-                self.game.tick(
-                    self.mvp.world.as_ref(),
-                    Controls {
-                        throttle,
-                        steer,
-                        handbrake: brake,
-                        run,
-                        strafe,
-                        ..Default::default()
-                    },
-                    1. / 60.,
-                );
+                use sop_app::gamepad::KeyCode;
+                let mut controls = self.pad.merge(Controls {
+                    throttle: throttle + f64::from(self.pad.key_down(KeyCode::ArrowUp))
+                        - f64::from(self.pad.key_down(KeyCode::ArrowDown)),
+                    steer: steer + f64::from(self.pad.key_down(KeyCode::ArrowLeft)),
+                    handbrake: self.game.driving && (brake || self.pad.key_down(KeyCode::Space)),
+                    run: run || self.pad.key_down(KeyCode::ShiftLeft),
+                    strafe,
+                    jump: std::mem::take(&mut self.jump_pending),
+                    ..Default::default()
+                });
+                controls.throttle = controls.throttle.clamp(-1., 1.);
+                controls.steer = controls.steer.clamp(-1., 1.);
+                self.game.tick(self.mvp.world.as_ref(), controls, 1. / 60.);
                 self.session.advance(1. / 60.);
                 self.accumulator = (self.accumulator - 1. / 60.).max(0.);
                 self.steps += 1;
@@ -417,7 +467,7 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot()}),
+            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()}}),
         )?)
     }
 }

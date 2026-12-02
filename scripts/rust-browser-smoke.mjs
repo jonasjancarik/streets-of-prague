@@ -8,7 +8,7 @@ import {resolve,join} from 'node:path';
 import {checkIn} from './game-lock.mjs';
 import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||/^--(?:assets|port)=.+$/.test(a)));
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
@@ -41,6 +41,12 @@ try{
   const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return null;const e=gl.getExtension('WEBGL_debug_renderer_info');const info={vendor:gl.getParameter(e?e.UNMASKED_VENDOR_WEBGL:gl.VENDOR),renderer:gl.getParameter(e?e.UNMASKED_RENDERER_WEBGL:gl.RENDERER)};gl.getExtension('WEBGL_lose_context')?.loseContext();return info;},backend);
  const record=(label,state)=>{result.trace.push({label,state});return state;};
  const first=record('cold',await page.evaluate(()=>__rust.step(1)));assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
+ const pad=async(buttons=0,triggers=[0,0])=>page.evaluate(({buttons,triggers})=>{globalThis.__padProbe={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},(_,i)=>({pressed:!!(buttons&(1<<i)),value:i===6?triggers[0]:i===7?triggers[1]:Number(!!(buttons&(1<<i)))}))};},{buttons,triggers});
+ if(args.includes('--gamepad')){
+  // Substitute only the device's ordinary input readings, never Game/world state.
+  await page.evaluate(()=>Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>[null,globalThis.__padProbe||null]}));
+  await pad();await page.evaluate(()=>__rust.step(1));
+ }
  if(args.includes('--audio')){
   assert.equal((await page.evaluate(()=>__rust.audioStatus())).state,'uninitialized','sound started before trusted input');
   await page.keyboard.press('x');
@@ -49,8 +55,9 @@ try{
  }
  const walked=record('ordinary-walk',await page.evaluate(()=>__rust.step(60,{throttle:1})));assert(walked.game.distance_walked>first.game.distance_walked+.5);
  record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
- assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
+ if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
+ if(args.includes('--gamepad')){assert(!entered.game.boarding.play,'held X repeated entry');await pad();}
  if(args.includes('--audio')){
   const a=await page.evaluate(()=>__rust.audioStatus());assert(entered.audio.door_events>0&&entered.audio.recipes>0&&a.played>0,'actual shared door-shut event did not reach Web Audio');assert(a.voices<=a.capacity&&!a.error);result.audio_entry=a;
   const held=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});
@@ -58,10 +65,17 @@ try{
   assert.deepEqual((await page.evaluate(()=>__rust.step(60))).game,held.game);
   await page.evaluate(()=>__rust.pause(false));
  }
- const driven=record('driven',await page.evaluate(()=>__rust.step(120,{throttle:.4})));assert(driven.game.distance_driven>entered.game.distance_driven+1);
- const braked=record('braked',await page.evaluate(()=>__rust.step(180,{brake:true})));assert(Math.hypot(braked.game.car.vx,braked.game.car.vy)<.5);
+ if(args.includes('--gamepad')){
+  // Source activates a resumed pad on a pressed button/full trigger, then keeps
+  // its analogue value as pressure eases below the device's pressed threshold.
+  await pad(1<<7,[0,1]);await page.evaluate(()=>__rust.step(1));await pad(0,[0,.4]);
+ }
+ const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
+ if(args.includes('--gamepad'))await pad(1);
+ const braked=record('braked',await page.evaluate(pad=>__rust.step(180,pad?{}:{brake:true}),args.includes('--gamepad')));assert(Math.hypot(braked.game.car.vx,braked.game.car.vy)<.5);
  const carSave=args.includes('--source-saves')?await saveOccupied(page):null;
- assert(await page.evaluate(()=>__rust.interact()));const exited=record('exited',await page.evaluate(()=>__rust.step(180)));assert(!exited.game.driving&&!exited.game.boarding.play);
+ if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()));const exited=record('exited',await page.evaluate(()=>__rust.step(180)));assert(!exited.game.driving&&!exited.game.boarding.play);
+ if(args.includes('--gamepad')){await pad();result.controller_scope='Synthetic standard device readings through actual browser polling and shared native/Rust input: X entry/hold/exit, RT driving, A handbrake. Hardware, haptics, touch and XR remain unqualified.';result.controller_hardware_qualified=false;}
  if(args.includes('--audio')){
   const baseline=await page.evaluate(()=>({game:__rust.status().game,audio:__rust.audioStatus()}));await page.keyboard.press('m');
   const muted=await page.evaluate(()=>({game:__rust.status().game,audio:__rust.audioStatus()}));assert(!muted.audio.on&&muted.audio.voices===0);assert.deepEqual(muted.game,baseline.game);assert.equal(await page.locator('#sound').getAttribute('aria-pressed'),'false');
@@ -69,6 +83,12 @@ try{
  }
  if(carSave){result.source_saves=await observeSourceSaves(page,carSave,braked,exited);result.source_saves_connected=true;}
  for(const view of ['eye','third','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},view);await page.screenshot({path:join(out,view+'.png')});}
+ if(args.includes('--gamepad')){
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await pad(1<<2);
+  await page.evaluate(()=>__rust.step(1));await page.evaluate(()=>__rust.pause(false));
+  const held=await page.evaluate(()=>__rust.step(2));assert(!held.game.driving&&!held.game.boarding.play,'background-held controller X fired on resume');
+  await pad();await page.evaluate(()=>__rust.step(1));await page.evaluate(()=>__rust.pause(true));result.controller_focus_latch=true;
+ }
  const before=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});const after=record('paused-held',await page.evaluate(()=>__rust.step(120,{throttle:1})));assert.deepEqual(after.game,before.game);
  assert.deepEqual(after.progress,before.progress,'pause changed Source clock/wallet/health');
  if(args.includes('--recovery')){
