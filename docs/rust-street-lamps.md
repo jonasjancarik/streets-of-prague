@@ -321,3 +321,29 @@ mounts,33 supported clear footway points). Final merged strict/default/release/
 Wasm and all real views remain Root-owned. Initial compile failures (private colour helper and old window
 borrow) remain preserved in lane evidence. No game/GPU/performance run occurred
 in this lane.
+
+## Recovery base-frame admission
+
+Frozen01418978 plain-starter receipt1796221640852-2000 reached the genuine Source
+menu reload, then exited on `vehicle light owner/current single base frame`
+during GPU recreation. The receipt is preserved as failed. This was an actual
+Native lifecycle defect: CPU view/input survived the retired device, while the
+new ready lamp bank started with frame0. `refresh` could return during ongoing
+initialization before its final static-map update, but late vehicle extraction
+still saw the retained old input.
+
+Every refresh now invalidates only the frame input before any early return;
+static lamp preparation does the same for its independent capture path. The
+actual current Renderer/source must report an unconsumed positive base frame
+before any late vehicle sampling. Otherwise the current source packet explicitly
+omits lamps, using the existing valid black-resource fallback until the static
+base is ready. `frame_input_ready` reports this admission slot. Gathered CPU
+rows, geometry, camera spring and model owners remain retained. Source identity,
+Renderer checks, positive-frame requirement and single-append guard are unchanged.
+There is no new GPU allocation, clock or charge. This also prevents a second tail
+append if a same-device refresh exits before it can prepare another base.
+
+The existing plain starter/menu/GPU scenario and the ordinary headlight observer
+are the actual integration regressions; no additional lifecycle/corpus is added.
+Lane host compilation is checked separately, while Root owns the new frozen
+binary and serialized device proof.

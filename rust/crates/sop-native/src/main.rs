@@ -5660,6 +5660,9 @@ impl App {
             "hud_lines":self.departures_hud,"placement":self.stop_placement.status()})
     }
     fn refresh(&mut self, dt: f64) {
+        // A CPU view survives recovery; its prior-device base packet does not.
+        // Only the final successful static update may republish this input.
+        self.street_lamps.input = None;
         if self.recover_observed_device_loss(){return;}
         self.update_satnav(0.);
         self.refresh_navigation_line();

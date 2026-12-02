@@ -623,6 +623,14 @@ impl Renderer {
         };
         Ok(())
     }
+    /// Read-only admission for the late tail. A recreated bank has no base
+    /// frame, and an already composed base cannot accept a second tail.
+    pub fn street_lamp_vehicle_base_ready(&self, source: &Prepared) -> Result<bool> {
+        let Some(s) = &self.street_lamps else { return Ok(false) };
+        s.check(self)?;
+        ensure!(s.source.identity().same(&source.identity()), "vehicle light actual base source");
+        Ok(s.status.frame > 0 && s.vehicle_frame != s.status.frame)
+    }
     /// Dynamic Source CoreCar tail of the same accepted base frame. Static
     /// markers remain gather-only; only these actual active subranges upload.
     pub fn append_vehicle_lights(
