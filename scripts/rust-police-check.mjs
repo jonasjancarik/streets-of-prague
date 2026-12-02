@@ -31,7 +31,7 @@ export function patrolPin(first){
   const id=structuredClone(first.id),body=structuredClone(first.key),handoffs=[];
   assert(Number.isSafeInteger(id.slot)&&id.slot>=0&&id.slot<=0xffffffff&&Number.isSafeInteger(id.generation)&&id.generation>0&&id.generation<=0xffffffff);
   assert(liveryPaint[body?.livery]&&typeof body.ram==='boolean','actual canonical police body key');
-  let owner='patrol';
+  let owner='patrol',registration=null;
   function read(s){
     const found=pinnedOwner(s,id),row=found.row;
     if(found.owner==='loose'){
@@ -39,6 +39,8 @@ export function patrolPin(first){
       const paint=linearHex(liveryPaint[body.livery]);assert(Array.isArray(row.paint)&&row.paint.length===4);
       assert(paint.every((v,i)=>Number.isFinite(row.paint[i])&&Math.abs(v-row.paint[i])<1e-6)&&row.paint[3]===1,'same police body livery');
     }else{assert.deepEqual(row.key,body,'same canonical police body key');}
+    const plate=(s.police.render?.cars?.plates??[]).filter(p=>p&&key(p.id)===key(id));assert(plate.length<=1,'duplicate actual police registration owner');
+    if(plate.length){const value=plate[0].registration;assert(Number.isInteger(value)&&value>=100000&&value<=999999);if(registration!==null)assert.equal(value,registration,'same police body registration changed');registration=value;}
     if(found.owner!==owner){
       assert(handoffs.length<8,'bounded actual patrol ownership changes');
       let witness;
@@ -56,7 +58,33 @@ export function patrolPin(first){
     }
     return row;
   }
-  return {read,handoffs,id,body,police_registration:'not_exposed_by_native_status'};
+  return {read,handoffs,id,body,get police_registration(){return registration??'not_exposed_by_native_status';}};
+}
+// Read-only evidence on the existing ordinary police route; no actor selection,
+// movement, time or RNG is changed to manufacture a finite police encounter.
+export function finitePoliceProof(){
+  const seen=new Map();
+  function read(s){
+    if(!s.physics?.r2_requested)return;
+    const r=s.physics.r2;if(!r?.active)return;
+    const rows=r.nearby_four_wheel.filter(p=>p.class==='police'),stamp=s.police?.runtime?.r2_motion;
+    assert.equal(new Set(rows.map(p=>key(p.id))).size,rows.length,'duplicate finite police full ID');
+    for(const row of rows){
+      const m=row.readback,k=key(row.id),scope=`${m?.owner}/${k}`;assert.equal(m?.kind,'police');assert.equal(m.mass,1500);assert.equal(m.wheel_count,4);
+      assert.equal(m.owner,s.physics.epoch);assert.equal(m.sequence,s.physics.scene.steps);
+      assert([m.model,m.linear_velocity,m.angular_velocity,m.wheel_rotation,m.wheel_steering,m.suspension_length].every(a=>Array.isArray(a)&&a.flat().every(Number.isFinite)));
+      assert.equal(m.wheel_rotation.length,4);assert.equal(m.wheel_contact.length,4);assert(!r.proxies.some(p=>key(p.key?.Car)===k),'finite police also has a legacy proxy');
+      if(!seen.has(scope)){assert(seen.size<16,'bounded actual finite police evidence');seen.set(scope,{id:row.id,owner:m.owner,first_sequence:m.sequence,first_body:row.body_handle,ai:false,drawn:false,registration:null});}
+      const proof=seen.get(scope);proof.last_sequence=m.sequence;
+      if(stamp?.owner===m.owner&&stamp.sequence===m.sequence&&stamp.ids.some(id=>id&&key(id)===k)){
+        const ai=stamp.next_controls.filter(v=>key(v.id)===k);assert(ai.length<=1);if(ai.length){assert.equal(ai[0].legacy_solver,false,'Source AI kept a second live solver');proof.ai=true;}
+      }
+      const plates=(s.police.render?.cars?.plates??[]).filter(p=>p&&key(p.id)===k);assert(plates.length<=1);
+      if(plates.length){const p=plates[0];assert(Number.isInteger(p.registration)&&p.registration>=100000&&p.registration<=999999);if(proof.registration!==null)assert.equal(p.registration,proof.registration);proof.registration=p.registration;proof.drawn||=p.external===true;}
+    }
+  }
+  function finish(required){const rows=[...seen.values()];if(required)assert(rows.some(p=>p.ai&&p.drawn&&p.registration!==null),'existing real police route did not exercise AI-owned finite chassis and actual wheel draw');return rows;}
+  return{read,finish};
 }
 // Source speeding checks sees(...,60): full dim leaves27m; rear cap30m.
 // A24m route endpoint allowance leaves room for the existing2m pursuit stop.
@@ -101,8 +129,8 @@ async function repositionForOfficer(c,s,{body,officer,goal}){
   return{s,ticks};
   }finally{mark('police-ordinary-reposition',{...s,police_reposition:{officer,goal,start,ticks,routes,rows,collisions_before:collisions,damage_before:damage}});}
 }
-export async function observePolice(c){const {call,step:advance,mark,shot,recover,recordRoute}=c;let pin=null,trackPin=false;
-  const step=async(input,count)=>{const value=await advance(input,count);if(trackPin)pin.read(value);return value;};let s=await call({op:'status'});const money=s.progress.money;
+export async function observePolice(c){const {call,step:advance,mark,shot,recover,recordRoute}=c;let pin=null,trackPin=false;const finite=finitePoliceProof();
+  const step=async(input,count)=>{const value=await advance(input,count);if(trackPin)pin.read(value);finite.read(value);return value;};let s=await call({op:'status'});const money=s.progress.money,requireFinite=!!s.physics?.r2_requested;
   const door=nearestFrontDoor(s);await walkSourceRoute(c,{goal:door,label:'police-original-door',endpointGap:1.5,arrived:v=>Math.hypot(v.game.walker.x-door[0],v.game.walker.y-door[1])<.45,guard:v=>assert(!v.game.driving)});
   s=await call({op:'status'});assert(originalCarGap(s)<=1.8);s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);const body=originalHatch(s);
   let wait=0;const until=Date.now()+60000;while(!s.police?.initialized||!s.police.gpu_ready||!s.police.runtime.patrols.length){assert(Date.now()<until&&wait<3600,`genuine patrol admission unavailable: ${JSON.stringify(s.police)}`);assert(!s.police.error&&!s.police.gpu_error);s=await step({handbrake:true},6);wait+=6;await sleep(10);}
@@ -137,9 +165,9 @@ export async function observePolice(c){const {call,step:advance,mark,shot,recove
   }
   const end=police(s);assert(officer&&recovered,'actual officer/recovery path was not observed');assert.equal(end.arrest.busted,1);assert(end.arrest.last_jump>=10800&&end.arrest.last_jump<28800);assert.equal(end.runtime.heat,0);assert(!s.game.driving&&!s.game.boarding.play);assert.equal(end.body_presence.original,false,'same-lifetime actual kept Original was not retired');assert.equal(end.body_presence.current,false);assert.equal(s.progress.money,money,'unconnected inspector fine was invented');
   assert(Math.hypot(s.game.walker.x-end.arrest.cell[0],s.game.walker.y-end.arrest.cell[1])<150,'arrival did not use the actual supported Source cell');await shot('police-cell-third','third');await shot('police-cell-eye','eye');await shot('police-cell-top','overhead');
-  return{completed:true,expected_money:money,body,patrol:first,patrol_owner_handoffs:pin.handoffs,police_registration:pin.police_registration,notice,officer,phases,source_time_jump:end.arrest.last_jump,wait,approach_steps:steps,stopped,arrest_steps:elapsed,reposition:reposition&&{steps:reposition.ticks},collisions:s.game.collisions,damage:s.game.car.damage,escape_qualified:false,audio_output_checked:false};
+  return{completed:true,expected_money:money,body,patrol:first,patrol_owner_handoffs:pin.handoffs,police_registration:pin.police_registration,finite_police:finite.finish(requireFinite),notice,officer,phases,source_time_jump:end.arrest.last_jump,wait,approach_steps:steps,stopped,arrest_steps:elapsed,reposition:reposition&&{steps:reposition.ticks},collisions:s.game.collisions,damage:s.game.car.damage,escape_qualified:false,audio_output_checked:false};
 }
-export function selfTest(){patrolPinSelfTest();
+export function selfTest(){patrolPinSelfTest();finitePoliceSelfTest();
   const trapped={game:{car:{x:-4401.774401925359,y:1408.911441698038,vx:0,vy:0}},police:{arrest:{active:false},runtime:{officers:[{id:{slot:41,generation:1},point:[-4404.172524533875,1406.5229795659939],velocity:[3.7140173418047167,-3.7673614110987295],held:false,down:0,grip:0,out:0}]}}};
   let t=officerTrap(trapped,{slot:41,generation:1},null,6);for(let n=0;n<50;n++)t=officerTrap(trapped,{slot:41,generation:1},t,6);assert.equal(t.ticks,300);assert.equal(officerTrap(trapped,{slot:41,generation:2},t,6),null);
   const moving=structuredClone(trapped);moving.police.runtime.officers[0].point[0]+=.2;assert.equal(officerTrap(moving,{slot:41,generation:1},t,6).ticks,0);moving.police.runtime.officers[0].held=true;assert.equal(officerTrap(moving,{slot:41,generation:1},t,6),null);
@@ -167,4 +195,13 @@ function patrolPinSelfTest(){
   const chase=structuredClone(base);chase.police.runtime.patrols=[];chase.police.runtime.cars=[first];chase.police.runtime.events=[{kind:'enlisted',car:id}];
   assert.equal(patrolPin(first).read(chase).id.slot,4);
   chase.police.runtime.events=[];assert.throws(()=>patrolPin(first).read(chase));
+}
+
+function finitePoliceSelfTest(){
+  const id={slot:4,generation:2},model=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[1,2,3,1]];
+  const s={physics:{r2_requested:true,epoch:2,scene:{steps:3},r2:{active:true,proxies:[],nearby_four_wheel:[{id,class:'police',body_handle:[1,1],readback:{kind:'police',mass:1500,wheel_count:4,owner:2,sequence:3,model,linear_velocity:[1,2,3],angular_velocity:[.1,.2,.3],wheel_rotation:[1,2,3,4],wheel_steering:[.1,.1,0,0],suspension_length:[.2,.2,.2,.2],wheel_contact:[true,true,true,true]}}]}},police:{runtime:{r2_motion:{owner:2,sequence:3,ids:[id],next_controls:[{id,legacy_solver:false,controls:{throttle:1}}]}},render:{cars:{plates:[{id,registration:123456,external:true}]}}}};
+  const proof=finitePoliceProof();proof.read(s);proof.read(s);assert.equal(proof.finish(true).length,1);assert.throws(()=>finitePoliceProof().finish(true));
+  for(const change of [s=>s.physics.r2.nearby_four_wheel[0].readback.mass=0,s=>s.physics.r2.nearby_four_wheel[0].readback.owner++,s=>s.physics.r2.proxies.push({key:{Car:id}}),s=>s.police.runtime.r2_motion.next_controls[0].legacy_solver=true]){const bad=structuredClone(s);change(bad);assert.throws(()=>finitePoliceProof().read(bad));}
+  const bad=structuredClone(s);bad.police.render.cars.plates[0].registration++;assert.throws(()=>proof.read(bad));
+  const undrawn=structuredClone(s);undrawn.police.render.cars.plates[0].external=false;const pending=finitePoliceProof();pending.read(undrawn);assert.throws(()=>pending.finish(true));
 }
