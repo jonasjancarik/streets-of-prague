@@ -120,6 +120,15 @@ pub trait CycleEffects {
     ) -> Result<(), Error>;
 }
 struct NoCycleEffects;
+/// Initial external-owned pairs resolve through HostBodies only. Any attempt
+/// to reach an unstamped legacy provider is a hard error, never an empty world.
+struct NoLegacyAccess;
+impl TrafficAccess for NoLegacyAccess {
+    fn candidates(&self,_:[f64;2],_:f64,_:&mut Candidates)->Result<(),Error>{Err(Error::Provider)}
+    fn vehicle(&self,_:CityActorId)->Option<&CityVehicle>{None}
+    fn vehicle_mut(&mut self,_:CityActorId)->Option<&mut CityVehicle>{None}
+    fn take_for_shunt(&mut self,_:CityActorId)->Option<CityVehicle>{None}
+}
 impl CycleEffects for NoCycleEffects {
     fn preflight(&mut self, _: Key, car: &sop_core::driving::Car) -> Result<(), Error> {
         if car.two_wheel().is_some() && car.rider.is_some() {
@@ -490,6 +499,33 @@ impl NativeMotion {
     pub fn preflight_external_contacts(&self,n:usize)->Result<(),Error>{
         if self.fatal.is_some()||self.has_external_contacts()||self.advanced{return Err(Error::Sequence);}
         if n>32||self.limits.events<n||self.loose.len()+self.reserved_returns()+n>self.limits.loose{return Err(Error::Limit);}Ok(())
+    }
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Initial migrated-pair consumer is opt-in R2"))]
+    pub fn initial_external_ready(&self)->bool{
+        self.fatal.is_none()&&!self.advanced&&!self.standing_pending&&self.phase_generation==0&&self.loose.is_empty()
+    }
+    /// The ordinary first Traffic phase initializes its population, without a
+    /// legacy movement/contact phase. Consume only actual already-solved hosted
+    /// four-wheel pairs here. No dt, query, constructor, RNG or cycle aging.
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Initial migrated-pair consumer is opt-in R2"))]
+    pub fn finish_initial_external_owned(&mut self,host:&mut impl HostBodies,world:&impl Ground)->Result<(),Error>{
+        if !self.initial_external_ready()||!self.has_external_contacts(){return Err(Error::Sequence);}
+        for hit in self.external_contacts.iter().flatten(){
+            if !matches!(hit.response,ExternalResponse::AlreadySolved){return Err(Error::Provider);}
+            for key in [hit.source,hit.other]{
+                if !host.keys().contains(&Some(key)){return Err(Error::Provider);}
+                let c=host.body(key).ok_or(Error::MissingBody)?.car;
+                if c.four_wheel().is_none()||c.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence){return Err(Error::Sequence);}
+                body_contact::validate(c).map_err(Error::Contact)?;
+                if !native_car::ready(c,world,1./60.){return Err(Error::Unready);}
+            }
+        }
+        self.events.clear();self.counters=Default::default();self.guarded=true;
+        for i in 0..self.external_contacts.len(){if let Some(hit)=self.external_contacts[i].take(){
+            let circles=host.body(hit.source).ok_or(Error::MissingBody)?.car.collision_circles().map_err(Error::Contact)?;
+            self.pair(host,&mut NoLegacyAccess,world,hit.source,hit.other,&circles,&mut NoCycleEffects,Some(hit),&mut|_,_,_,_,_|Ok(()))?;
+        }}
+        Ok(())
     }
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
     pub fn queue_external_contacts(&mut self,owner:u64,sequence:u64,records:&[Option<ExternalContact>;32])->Result<(),Error>{

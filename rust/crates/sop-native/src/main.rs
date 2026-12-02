@@ -3089,10 +3089,13 @@ impl App {
                     .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
             }
             if receipt.updated {
+                let contact_sequence=traffic.step_sequence();
+                #[cfg(feature="rapier-physics")]
+                let contact_sequence=if self.options.rapier_r2{self.physics.r2_contacts_stamp()?.1}else{contact_sequence};
                 self.contact_audio.consume_contacts(
                     sop_app::sound::EventStamp {
                         epoch: u64::from(self.scene_epoch),
-                        sequence: traffic.step_sequence(),
+                        sequence: contact_sequence,
                     },
                     motion.events(),
                     hatch_key,

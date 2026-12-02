@@ -112,3 +112,20 @@ Early private checks failed on a stale test type path, the real profile weather
 range assumption, one old test literal, test float syntax and style/borrow issues.
 These are retained as failed development results, not live receipts. No lane
 game/GPU/release run was performed.
+
+## Initial owned-pair bootstrap
+
+The cold owned scene has no initialized Traffic population yet. Its genuine
+Original/Van pair can already produce a solved contact on the first Scene step.
+Admission therefore checks the actual hosted pair and picture capacity without
+requiring the later legacy population phase when no legacy proxy exists. Any
+real legacy proxy still requires the complete existing Traffic/graph consumer.
+
+At the ordinary initial contact tail, the actual already-solved hosted four-wheel
+receipts pass through the same Motion pair gameplay rules once. This path cannot
+query or advance legacy vehicles, construct actors, draw RNG, or age Bags/Cycles.
+Both original body identities, support and external owner/sequence are validated;
+LegacyRelay and stale/replayed batches refuse. Contact audio uses the actual Scene
+sequence in both initial and later R2 contact phases. The focused initial receiver
+check covers one real lease, no legacy movement/query, and no replay. Native
+all-target feature and default bin Clippy pass after this correction.

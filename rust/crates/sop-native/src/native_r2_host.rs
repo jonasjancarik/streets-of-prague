@@ -352,6 +352,10 @@ impl App {
                 .preflight_external_contacts(possible_pairs)
                 .map_err(|e| anyhow::anyhow!("R2 car receipt capacity: {e:?}"))?;
             ensure!(bridge.fault().is_none(), "R2 car bridge fault");
+            if owned.is_some() && self.gpu.as_ref().is_none_or(|g|self.near_traffic_source.as_ref().is_none_or(|s|g.renderer.check_near_city_source(s).is_err())){hold!("actual_owned_van_picture");}
+            if cars==0 {
+                if self.city_traffic.as_ref().is_none_or(|t|!t.initialized()&&(!t.agents().is_empty()||!motion.initial_external_ready())){hold!("actual_initial_owned_pair_consumer");}
+            }else{
             let Some(traffic) = self.city_traffic.as_ref() else {
                 hold!("actual_car_consumer");
             };
@@ -376,6 +380,7 @@ impl App {
             stream.coverage.around(at, 330., &mut self.city_nearby)?;
             if stream.navigation.near(&self.city_nearby).is_err() {
                 hold!("actual_car_graph");
+            }
             }
         }
         if rider_count>0 {
@@ -444,6 +449,15 @@ pub fn finish_fallback(app: &mut App) -> Result<()> {
         return Ok(());
     }
     let stamp = app.physics.r2_contacts_stamp()?;
+    if app.city_motion.as_ref().is_some_and(|m|m.0.has_external_contacts()&&m.0.initial_external_ready()){
+        let hatch_key=app.hatch_key();let foreground_key=app.car_key();
+        let listener=crate::traffic_listener(&app.game,app.camera,foreground_key);
+        let mvp=app.mvp.as_ref().context("R2 initial pair World absent")?;
+        let world=GroundView::new(&mvp.world,app.streaming.as_ref());
+        let motion=&mut app.city_motion.as_mut().unwrap().0;
+        motion.finish_initial_external_owned(&mut app.player_vehicle.bodies(&mut app.game),&world).map_err(|e|anyhow::anyhow!("R2 actual initial owned pair: {e:?}"))?;
+        app.contact_audio.consume_contacts(sop_app::sound::EventStamp{epoch:stamp.0,sequence:stamp.1},motion.events(),hatch_key,listener,app.sound.as_mut());
+    }
     if app.r2_person_stamp != Some(stamp) {
         let mut random = || app.random.draw();
         let hurt = person_contacts(

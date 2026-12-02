@@ -989,3 +989,36 @@ fn external_same_scene_solved_pair_delivers_gameplay_without_a_second_impulse(){
  assert_eq!(motion.events().len(),1);assert!(ids.is_live(id));assert!(motion.loose().is_empty());
  assert_eq!(motion.queue_external_contacts(7,1,&records),Err(Error::Sequence));
 }
+
+#[test]
+fn initial_owned_pair_has_no_legacy_step_query_or_replay(){
+ struct Owned { game:Game,van:CityVehicle }
+ impl HostBodies for Owned{
+  fn game(&self)->&Game{&self.game} fn game_mut(&mut self)->&mut Game{&mut self.game}
+  fn controlled_key(&self)->Key{Key::Foreground}
+  fn keys(&self)->[Option<Key>;2]{[Some(Key::Foreground),Some(Key::City(self.van.id()))]}
+  fn active_keys(&self)->[Option<Key>;2]{[Some(Key::Foreground),None]}
+  fn body(&self,key:Key)->Option<Body<'_>>{let(car,support)=if key==Key::Foreground{(&self.game.car,&self.game.car_support)}else if key==Key::City(self.van.id()){(&self.van.car,&self.van.support)}else{return None;};Some(Body{car,support,held:false,transform:None})}
+  fn car_mut(&mut self,key:Key)->Option<&mut Car>{if key==Key::Foreground{Some(&mut self.game.car)}else if key==Key::City(self.van.id()){Some(&mut self.van.car)}else{None}}
+  fn pair_mut(&mut self,a:Key,b:Key)->Option<(&mut Car,&mut Car)>{match(a,b){(Key::Foreground,Key::City(id))if id==self.van.id()=>Some((&mut self.game.car,&mut self.van.car)),(Key::City(id),Key::Foreground)if id==self.van.id()=>Some((&mut self.van.car,&mut self.game.car)),_=>None}}
+  fn refresh_transform(&mut self,_:Key,_:&impl Ground)->Result<(),Error>{Ok(())}
+  fn record_impact(&mut self,a:Key,b:Key,hit:f64){HostBodies::record_impact(&mut self.game,a,b,hit);}
+ }
+ for legacy in [true,false]{
+  let budget=sop_core::network::GraphBudget::new(Default::default());let ids=CityIds::new(&budget,1).unwrap();
+  let car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Van,None).unwrap(),2.,0.,0.).unwrap();
+  let van=CityVehicle::from_restored_four_wheel(&budget,&ids,car,Default::default(),"#12AbEF").unwrap();
+  let mut host=Owned{game:player(2.),van};let id=host.van.id();
+  let state=sop_core::driving::ExternalMotion{owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
+  host.game.car.external_motion=Some(state);host.van.car.external_motion=Some(state);
+  let before=(host.game.car.x,host.game.car.vx,host.van.car.x,host.van.car.vx,host.game.elapsed);
+  let mut motion=NativeMotion::new(Limits::default()).unwrap();assert!(motion.initial_external_ready());motion.preflight_external_contacts(1).unwrap();
+  let mut records=[None;32];records[0]=Some(ExternalContact{source:Key::Foreground,other:Key::City(id),response:if legacy{ExternalResponse::LegacyRelay}else{ExternalResponse::AlreadySolved},owner:7,sequence:1,
+   contact:sop_core::driving::body_contact::Contact{hit:2.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.]});
+  motion.queue_external_contacts(7,1,&records).unwrap();let result=motion.finish_initial_external_owned(&mut host,&Flat);
+  assert_eq!((host.game.car.x,host.game.car.vx,host.van.car.x,host.van.car.vx,host.game.elapsed),before);
+  assert!(ids.is_live(id));assert_eq!(motion.counters().moved,0);
+  if legacy{assert_eq!(result,Err(Error::Provider));assert!(motion.has_external_contacts());assert!(motion.events().is_empty());}
+  else{result.unwrap();assert_eq!(motion.events().len(),1);assert!(!motion.has_external_contacts());assert!(motion.initial_external_ready());assert_eq!(motion.finish_initial_external_owned(&mut host,&Flat),Err(Error::Sequence));}
+ }
+}
