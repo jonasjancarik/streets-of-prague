@@ -131,9 +131,9 @@ updates and `standing_trees` status/capture records with mapped/final counts,
 source digests, NativeKnown readiness, bounded nearest actual poses, resource
 bytes, render cohorts and explicit remaining gaps.
 
-On the current Metro integration, add this private helper to
-`native_standing_trees.rs` and replace BOTH `update_standing_trees(None)` call
-sites with `update_standing_trees(self.standing_tree_cut()?)`:
+The current Metro integration uses this private helper. Capture propagates its
+Result with `?`; the refresh path composes it with the update through `and_then`
+and reports the resulting presentation error:
 
 ```rust
 fn standing_tree_cut(&self) -> anyhow::Result<Option<[f32; 4]>> {
@@ -175,5 +175,33 @@ strict Clippy, canonical geometry/image/hash/Naga checks, actual Home/dense/brid
 preparation plus off-profile/refusal/static-level checks, retained LOD/Weak owner
 lifecycle, both requested full-fine R1 packets, and shared App/Render Wasm.
 The ordinary observer source audit, Node syntax and affected packaging closure/
-tamper checks passed. These checks do not substitute for the pending actual
-TPV/Eye/overhead/GPU pictures or qualify performance.
+tamper checks passed. The connected checkpoint below supplies representative
+views and lifecycle acceptance; neither CPU checks nor fast commands qualify
+performance.
+
+## Connected standing checkpoint, 2 December
+
+Frozen `47f5abdf` (source `6230f237`) passes the combined standing/paved/Photo
+ordinary route at `docs/evidence/rust-playable-route/1796171275117-296`.
+The walker reaches the actual mapped tree by the real foot edge, turns through
+ordinary controls and returns to the original route. Standing placement/model/
+season receipts and near/far draw cohorts pass, followed by four genuine paved
+target walks, Photo controls and clean export, streamed Physical driving, GPU
+recreation, settings, Source save/menu/fresh resume and zero collisions.
+Four selected standing Eye/TPV/top and recreated TPV images were reviewed.
+The close standing views look up into the winter canopy; the recreated frame
+checks ordinary chase-camera framing. This is representative winter appearance,
+not every season, landmark or lighting condition.
+
+The run advances 599.43 simulated seconds in 45.70 seconds of fixed-step
+commands (about 13.1 times real time). Physics still steps at 1/60 s; muted
+low-rate rendering is not an FPS or contact-audio measurement. The first
+attempt `1796171219738-43828` remains failed: its observer omitted route byte
+length from the bounded stored-walk receipt. Returning the already checked
+actual byte length repairs the observer without rebuilding the executable.
+
+Standing pictures and NativeKnown static disks are now connected. Full trunk
+identity/rigid-body heights, snapping/falling, grass, hedges, dynamic shadows,
+complete landmarks and R2 trunk contact remain required separate work. The
+Prague R1 western scenario also has a separately recorded retired-device
+callback failure; this successful route does not erase it.

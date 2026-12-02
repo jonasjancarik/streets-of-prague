@@ -8,7 +8,7 @@ required work, not optional follow-ups or claims of completion.
 
 The [1 December physics decision](../plans/042-rust-engine-port.md#physics-decision-1-december-rapier-foundation-driving-later)
 chooses Rapier as the native foundation. **A bounded R1 live profile passes;
-R1 remains incomplete and R2 is planned.** R1 covers bounded streamed real-world colliders and a real
+R1 remains incomplete and the first R2 Hatch is in development.** R1 covers bounded streamed real-world colliders and a real
 loose-body/contact slice. R2 later replaces driving authority, starting with the
 Hatch, then heavy/two-wheel vehicles and every admitted road-vehicle class.
 Physical remains the sole handling mode. Existing custom-solver builds and
@@ -291,6 +291,26 @@ native recovery/upload ownership repair takes priority over R2. Standing-tree
 request/graphics admission is also being corrected before integration. These
 bounded successes do not close a stage, qualify complete appearance or provide
 current-scene FPS/audio/platform evidence.
+
+Frozen `47f5abdf` (source `6230f237`) now adds
+[mapped standing trees](rust-native-standing-trees.md#connected-standing-checkpoint-2-december)
+to the combined ordinary route (`1796171275117-296`): genuine foot-edge walk,
+representative paved surfaces, Photo, streamed Physical driving, GPU/settings
+and Source save/menu/fresh resume pass with zero collisions. Four selected new
+standing/recreated views were reviewed; fixed-step commands run about 13.1×.
+One shared Native feature Clippy/release/Wasm build passes, reusing lane checks.
+Full vegetation/landmarks and all broader release/performance/audio gates remain.
+
+The Western R1 retry no longer panics and the revised ordinary approach reaches
+real bin contact and natural sleep, but `1796171689826-47628` still fails before
+western traversal: the first destroyed device's callback stays pending and the
+second destruction refuses. Recreated graphics is not callback acceptance.
+The narrow repair retains the actual old Queue until its genuine callback;
+its required device repeat joins the next compatible feature batch. Earlier
+GPU crash, tree-obstructed approach and observer failures remain preserved.
+Satnav, the first real Rapier Hatch and faithful ordered land-use rendering
+continue as complete feature workstreams, with builds and affected scenarios
+batched at integration rather than repeated per helper or material adjustment.
 
 The earlier 1 December executable (`7e41986c…699c1c`, source `31fe3c84`)
 connects the [authentic formed Coupe](rust-native-formed-coupe.md#connected-native-checkpoint-1-december),

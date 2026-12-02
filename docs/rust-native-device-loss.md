@@ -79,3 +79,20 @@ created no page. This adds no simulation step, geometry change or budget cap.
 CPU ownership/padding checks and affected compilation cover the repair. Root's
 unchanged device-loss western scenario remains the required device acceptance;
 no new live/GPU result is claimed here.
+
+The next `47f5abdf` attempt `1796171689826-47628` no longer panics, and reaches
+real bin contact and natural sleep, but the second destruction refuses because
+the first real callback remains pending. Earlier `1796170730836-47620` also
+recreated graphics with that callback pending; it does not prove observation.
+The frozen receipts remain failed. The complete standing/Photo route separately
+passes recovery at `1796171275117-296`.
+
+The pinned wgpu-core 30.0.2 completion path obtains its Queue through a weak
+reference; dropping the final Queue before pending submissions complete leaves
+the destroyed device unable to establish an empty queue and dispatch Destroyed.
+The native retirement slot now retains exactly the old Queue alongside its
+generation and actual loss observer, releasing both only after the callback.
+It retains no old renderer, publishes no synthetic signal and changes no
+physics state. The practical observer also waits for the pending slot to clear
+and explicitly checks the first callback reason. This follow-up awaits the next
+compatible shared build and actual recovery run.

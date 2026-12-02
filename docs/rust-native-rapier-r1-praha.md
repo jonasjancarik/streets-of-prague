@@ -147,7 +147,7 @@ wider contacts/interpolation and required R2 driving remain open.
 ## Standing-tree contact approach revision
 
 The later complete-standing candidate `47f5abdf` (source `6230f237`)
-passes the early real GPU callback/recovery and unchanged CPU Scene checks in
+recreates the early GPU owner and passes unchanged CPU Scene checks in
 `docs/evidence/rust-rapier-praha-smoke/1796170730836-47620`. Its subsequent
 row16072 contact attempt remains **failed**: 86 legitimate legacy collisions,
 0.460 damage and no accepted knock after 107.23 simulated seconds. Prepared
@@ -155,6 +155,15 @@ tree ordinal26 at `[-4113.2998,2218.5]` is adjacent to that bin at
 `[-4113.1001,2217.69995]`; its admitted NativeKnown cells obstruct the old
 approach. This receipt is not a native exit/recovery failure or a prop-contact
 qualification, and the standing cells remain intact.
+
+Its retired-device callback was still pending; recreated graphics alone did not
+prove callback completion. The next attempt `1796171689826-47628` reaches a real
+row16071 knock, reverse-clear and natural sleep with the revised ordinary
+approach, then refuses the second destruction because that first callback is
+still pending. Native exits normally. Both receipts remain failed, and neither
+qualifies western traversal. The observer now waits for genuine callback
+completion and checks the initial Destroyed reason. The actual old Queue must
+remain owned until that callback; see [device recovery](rust-native-device-loss.md#western-r1-upload-race-2-december).
 
 The observer now selects the other genuinely admitted Home row16071 at
 `[-4113.7998046875,2225.89990234375]`. After the same ordinary inspection and

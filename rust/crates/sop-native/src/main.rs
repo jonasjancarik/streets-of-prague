@@ -545,7 +545,9 @@ struct App {
     initializing: bool,
     generation: u64,
     last_device_fault: Option<serde_json::Value>,
-    retired_device_loss: Option<(u64,sop_render::device_loss::DeviceLossState)>,
+    // wgpu-core maintains destroyed-device completion through its live Queue.
+    // Keep exactly that old queue until the actual callback, never the renderer.
+    retired_device_loss: Option<(u64,sop_render::device_loss::DeviceLossState,wgpu::Queue)>,
     surface_fault_drains: u64,
     suspended: bool,
     occluded: bool,
@@ -3400,7 +3402,7 @@ impl App {
         });
     }
     fn recover_observed_device_loss(&mut self) -> bool {
-        if let Some((generation,observer))=&self.retired_device_loss {
+        if let Some((generation,observer,_queue))=&self.retired_device_loss {
             match observer.observe_retired() {
                 Ok(Some(loss))=>{
                     if let Some(fault)=&mut self.last_device_fault
@@ -6508,7 +6510,7 @@ impl App {
             let loss=observer.snapshot();
             self.last_device_fault=Some(serde_json::json!({"generation":generation,"source":"explicit_device_destroy","error":null,
                 "callback":loss.as_ref().map(|l|serde_json::json!({"reason":format!("{:?}",l.reason),"message":l.message}))}));
-            if loss.is_none(){self.retired_device_loss=Some((generation,observer));}
+            if loss.is_none(){self.retired_device_loss=Some((generation,observer,gpu.renderer.queue.clone()));}
             drop(gpu);
             self.initialize();
             return serde_json::json!({"destroy_requested":true,"generation":generation});
