@@ -4,7 +4,7 @@ use std::{
     future::Future,
     path::PathBuf,
     sync::Arc,
-    task::{Context, Poll, Wake, Waker},
+    task::{Context, Poll, Waker},
 };
 struct Disk(PathBuf);
 impl AssetSource for Disk {
@@ -12,13 +12,8 @@ impl AssetSource for Disk {
         Ok(std::fs::read(self.0.join(p))?)
     }
 }
-struct Noop;
-impl Wake for Noop {
-    fn wake(self: Arc<Self>) {}
-}
 fn block<T>(f: impl Future<Output = T>) -> T {
-    let w = Waker::from(Arc::new(Noop));
-    let mut cx = Context::from_waker(&w);
+    let mut cx = Context::from_waker(Waker::noop());
     let mut f = std::pin::pin!(f);
     match f.as_mut().poll(&mut cx) {
         Poll::Ready(v) => v,
