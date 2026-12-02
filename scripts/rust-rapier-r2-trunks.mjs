@@ -1,6 +1,7 @@
 // Actual canonical mature-stem contacts during the existing bin encounter.
 // No extra route, body, placement, movement, solver or event command.
 import assert from'node:assert/strict';
+import{pursuit}from'./rust-driving-controls.mjs';
 const same=(a,b)=>a?.generation===b?.generation&&a?.tile?.[0]===b?.tile?.[0]&&a?.tile?.[1]===b?.tile?.[1];
 const finite=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(Number.isFinite);
 export function trunkReceipt(s,{required=false}={}){
@@ -30,70 +31,90 @@ export function trunkCapture(s){
  assert(s.capture_draw.standing_tree_instances>0&&s.capture_draw.standing_tree_draws>0,'actual standing picture absent');
  return{...r,draw:s.capture_draw,view:s.game.view,visual_review_required:true};
 }
-// Observer target selection only, not a path/access certificate. The one live
-// Scene remains authoritative for support, clearance and actual wood contacts.
-export function nudgeTarget(s){
- const c=s.game.car,g=c.interaction_geometry;
- assert(s.game.driving&&!s.game.boarding.play&&finite([c.x,c.y,c.h],3));
- assert(g?.length>0&&g.width>.3&&Math.hypot(c.vx,c.vy)<=2.2,'trunk nudge requires an actual low-speed occupied body');
- trunkReceipt(s);
- const forward=[Math.cos(c.h),Math.sin(c.h)],side=[-forward[1],forward[0]];
- const candidates=s.physics.trunks.active.map(t=>{
-  assert(finite(t.root,3)&&s.physics.installed.some(ticket=>same(ticket,t.ticket)),'active stem source owner unavailable');
-  const delta=[t.root[0]-c.x,t.root[2]-c.y],along=delta[0]*forward[0]+delta[1]*forward[1],lateral=delta[0]*side[0]+delta[1]*side[1];
-  return{ticket:structuredClone(t.ticket),ordinal:t.ordinal,root:[...t.root],yearly:t.yearly,along,lateral,nose_gap:along-g.length/2};
- }).filter(t=>t.nose_gap>=-.05&&t.nose_gap<=1&&Math.abs(t.lateral)<=g.width/2-.15)
- .sort((a,b)=>a.nose_gap-b.nose_gap||a.ordinal-b.ordinal);
- assert(candidates.length,'no genuine active lower stem in the bounded straight nudge corridor');
- return candidates[0];
+// Real mapped-road staging, followed by bounded local curb controls. Surface
+// spots are support/obstruction samples, NOT a path/collider certificate.
+export function roadTrunkPlan(source){
+ const p=source.trunk_approach;assert(p?.road?.id==='25674694>7874933580>0'&&p.road.level===0&&p.road.points.length===2&&finite(p.tree,2));
+ const[a,b]=p.road.points;assert(finite(a,2)&&finite(b,2)&&b[1]>a[1]);
+ const atY=p.tree[1]+7,t=(atY-a[1])/(b[1]-a[1]);assert(t>0&&t<1);
+ const roadPoint=[a[0]+(b[0]-a[0])*t,atY];
+ const join=source.contact_reverse_source?.segment?.[1];assert(finite(join,2));
+ assert(Math.hypot(p.tree[0]-roadPoint[0],p.tree[1]-roadPoint[1])<12,'actual local curb approach exceeds scope');
+ return{tile:[...p.tile],tree:[...p.tree],road:structuredClone(p.road),road_fraction:t,road_point:roadPoint,join:[...join]};
 }
-export async function nudgeTrunkContact({call,step,inspect,mark}){
+export async function approachRoadTrunk({call,step,inspect,mark,drive,source}){
  let s=await call({op:'status'});inspect(s);
  const existing=trunkReceipt(s);if(existing)return{status:s,receipt:{needed:false,contact:existing.contact}};
- const target=nudgeTarget(s),start={point:[s.game.car.x,s.game.car.y],steps:s.physics.scene.steps,epoch:s.physics.epoch};
- const bounds={ticks:360,travel:1.2,speed:2.2,cap:1.8,wall_ms:15000};
- let ticks=0,travel=0,maximumSpeed=Math.hypot(s.game.car.vx,s.game.car.vy),lastInput=null;
- const until=Date.now()+bounds.wall_ms,samples=[];
+ const plan=roadTrunkPlan(source),start={point:[s.game.car.x,s.game.car.y],steps:s.physics.scene.steps,epoch:s.physics.epoch};
+ const bounds={ticks:6000,travel:100,local_ticks:1800,local_travel:16,local_speed:2.8,probes:1200,wall_ms:120000};
+ const until=Date.now()+bounds.wall_ms,roadTrace=[],curbTrace=[],returnTrace=[],samples=[];
+ let last=[s.game.car.x,s.game.car.y],travel=0,localTravel=0,probes=0,localTicks=0,maximumSpeed=0,lastInput=null,selected=null;
+ const remember=(path,point)=>{if(!path.length||Math.hypot(point[0]-path.at(-1)[0],point[1]-path.at(-1)[1])>=1){assert(path.length<64,'bounded actual approach trace');path.push([...point]);}};
+ async function sample(){
+  const c=s.game.car,level=s.game.car_support.level??0;assert.equal(level,0,'road27 actual support left level0');
+  const points=[];for(const off of[-c.interaction_geometry.width/2,0,c.interaction_geometry.width/2]){
+   assert(++probes<=bounds.probes,'bounded road27 Surface queries');
+   const point=[c.x-Math.sin(c.h)*off,c.y+Math.cos(c.h)*off];
+   const p=await call({op:'surface',x:point[0],y:point[1],level});points.push({point,ready:p.ready,level:p.level,cell:p.cell,height:p.height});
+   assert(p.ready&&p.level===0&&p.cell===0&&Number.isFinite(p.height),'actual road27 center/side support sample obstructed/unready');
+  }
+  if(samples.length===16)samples.shift();samples.push({steps:s.physics.scene.steps,points});
+ }
+ async function watch(v,path,local=false){
+  s=v;inspect(s);assert.equal(s.physics.epoch,start.epoch);assert(s.game.driving&&!s.game.boarding.play);
+  assert(Date.now()<until&&s.physics.scene.steps-start.steps<=bounds.ticks,'bounded road27 controls exhausted');
+  const point=[s.game.car.x,s.game.car.y],d=Math.hypot(point[0]-last[0],point[1]-last[1]);travel+=d;if(local)localTravel+=d;last=point;
+  assert(travel<=bounds.travel&&localTravel<=bounds.local_travel,'bounded road27 actual travel exhausted');
+  assert(!s.physics.poses.some(p=>p.detached&&p.proxy_contact),'actual detached bin obstructs the selected tree approach');
+  const prior=path.at(-1);remember(path,point);if(!prior||prior!==path.at(-1))await sample();
+ }
  try{
-  while(ticks<bounds.ticks&&travel<bounds.travel&&Date.now()<until){
-   assert.equal(s.physics.epoch,start.epoch,'trunk nudge Scene replaced');
-   assert(s.physics.trunks.active.some(t=>t.ordinal===target.ordinal&&same(t.ticket,target.ticket)&&t.root.every((v,i)=>v===target.root[i])),'selected actual stem owner/pose changed');
-   const before=[s.game.car.x,s.game.car.y],speed=Math.hypot(s.game.car.vx,s.game.car.vy);
-   assert(speed<=bounds.speed,'ordinary trunk approach exceeded its measured speed bound');
-   lastInput=speed>=bounds.cap?{handbrake:true}:{throttle:.65,steer:0,cap:bounds.cap};
-   s=await step(lastInput,1);inspect(s);ticks++;
-   travel+=Math.hypot(s.game.car.x-before[0],s.game.car.y-before[1]);
-   maximumSpeed=Math.max(maximumSpeed,Math.hypot(s.game.car.vx,s.game.car.vy));
-   assert(maximumSpeed<=bounds.speed&&travel<=bounds.travel+bounds.speed/60+.001,'ordinary trunk nudge exceeded its finite movement bounds');
-   if(ticks%12===1){if(samples.length===16)samples.shift();samples.push({ticks,point:[s.game.car.x,s.game.car.y],speed:Math.hypot(s.game.car.vx,s.game.car.vy),input:lastInput});}
-   const contact=trunkReceipt(s);
-   if(contact){
-    assert(s.physics.trunks.active.some(t=>t.ordinal===contact.contact.ordinal&&same(t.ticket,contact.contact.ticket)),'solved Wall did not name an actual active stem');
-    mark('r2-ordinary-low-speed-trunk-nudge',s);
-    return{status:s,receipt:{needed:true,target,start,bounds,ticks,travel,maximum_speed:maximumSpeed,samples,contact:contact.contact,
-     ordinary_controls:true,clearance_certificate:false,damage_threshold_met:contact.contact.damage>0}};
+  assert(s.physics.poses.filter(p=>p.detached).every(p=>p.sleeping&&!p.proxy_contact),'bin must naturally settle clear BEFORE the road27 maneuver');
+  await drive([plan.join],-1,'r2-trunk-return-to-actual-petrinska',(v)=>watch(v,roadTrace));
+  roadTrace.length=0;s=await call({op:'status'});last=[s.game.car.x,s.game.car.y];remember(roadTrace,last);await sample();
+  await drive([plan.road_point],1,'r2-trunk-actual-janackovo-stage',(v)=>watch(v,roadTrace));
+  s=await call({op:'status'});last=[s.game.car.x,s.game.car.y];remember(roadTrace,last);remember(curbTrace,last);
+  const from=[...last];
+  while(localTicks<bounds.local_ticks&&Date.now()<until){
+   const active=s.physics.trunks.active.find(t=>Math.hypot(t.root[0]-plan.tree[0],t.root[2]-plan.tree[1])<.001&&same(t.ticket,{tile:plan.tile,generation:t.ticket.generation}));
+   if(active)selected={ticket:structuredClone(active.ticket),ordinal:active.ordinal,root:[...active.root],yearly:active.yearly};
+   const c=s.game.car,speed=Math.hypot(c.vx,c.vy);assert(speed<=bounds.local_speed,'actual road27 curb speed bound');
+   const travel={...s,game:{...s.game,car:{...c,h:c.h+Math.PI}}};
+   const control=pursuit(travel,0,from,[plan.tree],{wheelbase:c.axles.front-c.axles.rear,radius:c.physical_spec.radius,cruise:1.9,turnSpeed:1.6,arrival:.05});
+   assert(!control.reached,'tree center reached without actual solved Wall');lastInput={throttle:-control.input.throttle,steer:-control.input.steer,cap:2};
+   s=await step(lastInput,1);localTicks++;await watch(s,curbTrace,true);maximumSpeed=Math.max(maximumSpeed,Math.hypot(s.game.car.vx,s.game.car.vy));assert(maximumSpeed<=bounds.local_speed);
+   const receipt=trunkReceipt(s);
+   if(receipt){
+    const actual=s.physics.trunks.active.find(t=>t.ordinal===receipt.contact.ordinal&&same(t.ticket,receipt.contact.ticket));
+    assert(actual&&Math.hypot(actual.root[0]-plan.tree[0],actual.root[2]-plan.tree[1])<.001,'actual Wall named a different tree than the authored road27 target');
+    selected={ticket:structuredClone(actual.ticket),ordinal:actual.ordinal,root:[...actual.root],yearly:actual.yearly};
+    const picture=await call({op:'view',view:'third'});inspect(picture);mark('r2-genuine-road27-canonical-trunk-contact',s);
+    remember(curbTrace,[s.game.car.x,s.game.car.y]);
+    // Return along the ACTUAL outgoing trace under ordinary controls. No promised
+    // access certificate: the same support/collision owner can still refuse.
+    await drive(curbTrace.slice(0,-1).reverse(),1,'r2-trunk-forward-return-on-actual-curb-trace',(v)=>watch(v,returnTrace));
+    await drive(roadTrace.slice(0,-1).reverse(),-1,'r2-trunk-reverse-return-on-actual-road-trace',(v)=>watch(v,returnTrace));
+    s=await call({op:'status'});inspect(s);assert(s.physics.poses.filter(p=>p.detached).every(p=>p.sleeping&&!p.proxy_contact));
+    return{status:s,receipt:{needed:true,plan,selected,start,bounds,local_ticks:localTicks,travel,local_travel:localTravel,maximum_local_speed:maximumSpeed,probes,samples,road_trace:roadTrace,curb_trace:curbTrace,return_trace:returnTrace,contact:receipt.contact,
+     ordinary_controls:true,curb_direction:'reverse',clearance_certificate:false,damage_threshold_met:receipt.contact.damage>0}};
    }
   }
-  assert.fail('bounded ordinary trunk nudge produced no genuine Source Wall receipt');
+  assert.fail('bounded real road27 approach produced no matching solved Wall receipt');
  }catch(error){
-  const partial={target,start,bounds,ticks,travel,maximum_speed:maximumSpeed,last_input:lastInput,samples,
+  const partial={plan,selected,start,bounds,local_ticks:localTicks,travel,local_travel:localTravel,maximum_local_speed:maximumSpeed,probes,samples,road_trace:roadTrace,curb_trace:curbTrace,return_trace:returnTrace,last_input:lastInput,
    end:{point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,velocity:[s.game.car.vx,s.game.car.vy],trunks:s.physics.trunks}};
-  const detail='\nActual bounded trunk nudge: '+JSON.stringify(partial);error.stack=(error.stack??String(error))+detail;error.trunk_nudge=partial;throw error;
+  error.stack=(error.stack??String(error))+'\nActual bounded road27 approach: '+JSON.stringify(partial);error.trunk_approach=partial;throw error;
  }
 }
 export function selfTest(){
+ const plan=roadTrunkPlan({trunk_approach:{tile:[52,61],tree:[-4113.2998046875,2235.10009765625],road:{id:'25674694>7874933580>0',name:'Janáčkovo nábřeží',points:[[-4119.27,2219.78],[-4122.64,2316.93]],level:0}},contact_reverse_source:{segment:[[-4183.81,2215.31],[-4124.28,2219.6]]}});
+ assert(plan.road_fraction>0&&plan.road_fraction<1);assert.equal(plan.road_point[1],plan.tree[1]+7);assert(plan.road_point[0]<plan.tree[0]-6);
  const ticket={tile:[52,61],generation:1};
  const r={epoch:2,sequence:4,ticket,ordinal:5,source_digest:Array(32).fill(7),point:[1,2,-3],normal:[1,0,0],impulse:[900,0,0],closing_speed:4.5,damage:1.275};
  const s={physics:{epoch:2,installed:[ticket],scene:{steps:5,owned_bytes:300000,shape_reservation_bytes:32492544},trunks:{profile:'canonical_mature_broadleaf_lower_stems',wait:null,capacity:2,active:[{ticket,ordinal:5}],shape_bytes:22640,records_bytes:5000,shared_model_counted_by:'App.standing_source',shared_model_bytes:700420,last_wall:r}},
   standing_trees:{model_cpu_bytes:700420},game:{car:{damage:1.275,physical_spec:{mass:1100}},view:'third'},
   capture_draw:{standing_tree_instances:1,standing_tree_draws:1},audio:{car_key:2,crashes:{recent:[{epoch:2,kind:'wall',a:2,b:null,point:[1,3],speed:4.5,mass:1100}]}}};
  trunkCapture(s);
- const approach=structuredClone(s);approach.game.driving=true;approach.game.boarding={play:null};
- approach.game.car={...approach.game.car,x:-4115.526098250042,y:2225.485276825129,h:.25970926827525154,vx:-.10589608757771563,vy:-.028325973145976353,interaction_geometry:{length:3.9,width:1.75}};
- approach.physics.trunks.last_wall=null;
- approach.physics.trunks.active=[{ticket,ordinal:5,root:[-4113.10009765625,20.146202087402344,2225.199951171875],yearly:1128.41064453125},{ticket,ordinal:36,root:[-4113,19.085227966308594,2226.199951171875],yearly:1132.131103515625}];approach.physics.trunks.shape_bytes=45280;
- const target=nudgeTarget(approach);assert.equal(target.ordinal,36);assert(target.nose_gap>.67&&target.nose_gap<.68&&Math.abs(target.lateral)<.05);
- for(const change of[s=>s.game.car.vx=2.3,s=>s.game.car.h+=Math.PI,s=>s.physics.trunks.active[1].root[2]+=3]){const bad=structuredClone(approach);change(bad);assert.throws(()=>nudgeTarget(bad));}
  for(const change of[
   s=>s.physics.trunks.last_wall.epoch++,s=>s.physics.trunks.last_wall.impulse=[0,0,0],s=>s.physics.trunks.last_wall.ticket={...ticket,generation:2},
   s=>s.audio.crashes.recent=[],s=>s.physics.trunks.last_wall.damage=0,s=>s.capture_draw.standing_tree_instances=0,

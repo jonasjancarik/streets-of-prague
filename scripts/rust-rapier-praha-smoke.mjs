@@ -66,7 +66,13 @@ export function sourcePlan(index,reference,mapped,tile){
   const a=edge.pts[1],b=edge.pts[2],length=Math.hypot(b[0]-a[0],b[1]-a[1]),end=project([70.15,-212.37]);
   assert(length>22&&Math.hypot(...b.map((v,i)=>v-end[i]))<.01);
   const reverse=b.map((v,i)=>v+(a[i]-v)*22/length);
-  return {home:[52,61],contact_row:16071,rows,
+  const north=tile.drive.find(e=>e.id==='25674694>7874933580>0');
+  const tree=tile.trees?.find(p=>Math.abs(p[0]+4113.3)<.001&&Math.abs(p[1]-2235.1)<.001);
+  const trunk_approach=north&&tree?{tile:[52,61],tree:tree.slice(0,2).map(Math.fround),
+    road:{id:north.id,name:north.name,points:north.pts.map(p=>p.slice(0,2)),level:0},
+    scope:'actual authored Janackovo road and mapped tree; local ordinary controls, not a DriveWay/access certificate'}:null;
+  if(trunk_approach)assert(north.name==='Janáčkovo nábřeží'&&north.pts.length===2&&!north.bridge,'actual level0 north road required');
+  return {home:[52,61],contact_row:16071,rows,trunk_approach,
     contact_reverse_point:reverse,
     contact_reverse_source:{edge:edge.id,segment:[a,b],distance:22,
       scope:'ordinary reverse along the already-driven mapped one-way segment; not a legal DriveWay claim'},
@@ -78,6 +84,7 @@ export async function selfTest(){oldTest();readinessSelfTest();await treeWalkTes
   const p=sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),JSON.parse(read(join(root,'public/data/praha_now/tiles/52_61.json'),2*1024*1024)));
   for(const q of [...p.rows.map(r=>r.point),...p.approach_points,p.walking_point,p.contact_reverse_point])assert.deepEqual(q.map((v,a)=>Math.floor((v+index.origin[a])/index.tile)),p.home,'first contact path escaped real Home');
   assert.throws(()=>sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),{drive:[]}));
+  assert.equal(p.trunk_approach.road.id,'25674694>7874933580>0');assert.deepEqual(p.trunk_approach.tree,[-4113.2998046875,2235.10009765625]);
   assert.equal(p.contact_row,16071);assert.deepEqual(p.rows[0].point,[-4113.7998046875,2225.89990234375]);
   assert(Math.abs(Math.hypot(...p.contact_reverse_point.map((v,i)=>v-p.contact_reverse_source.segment[1][i]))-22)<1e-9);
   assert(Math.hypot(p.rows[1].point[0]+4113.1,p.rows[1].point[1]-2217.7)<.001);console.log('Praha R1 source/projection observer checks passed; no game/device.');
@@ -99,6 +106,7 @@ export async function main(argv,scenario=null){
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const source=sourcePlan(index,reference,JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024)),JSON.parse(read(join(data,'tiles/52_61.json'),2*1024*1024)));
+  if(scenario?.trunkCheck)assert(source.trunk_approach,'actual road27 source data unavailable');
   if(scenario||argv.includes('--western-check'))source.western=westernPlan(JSON.parse(read(join(data,'tiles/51_61.json'),2*1024*1024)),source);
   const seedProfile=resolve(root,option('seed-profile')??'docs/evidence/rust-map-seed/1796120036036-47364/profile'),seedSlot=option('seed-slot')??'hand:1796120040582';assert(/^hand:\d+$/.test(seedSlot));
   const seedRaw=read(slotPath(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),initial=checkSeed(seed,index),seedHash=hash(seedRaw),validator=await sourceValidator();assert(validator.upgrade(seed));

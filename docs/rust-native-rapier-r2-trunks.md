@@ -103,19 +103,40 @@ Visible dent shading, high-speed/falling/destruction and audible output are not
 claimed. Root must review the same actual street/tree/bin pictures and run the
 ordinary encounter before any live acceptance claim.
 
-The failed combined receipt `1796191678905-39476` remains failed: its genuine
-stems5/36 were installed, but braking for the bin capture stopped short of their
-slim wood meshes. With `--trunk-contact-check`, a missing Wall receipt now permits
-one bounded ordinary straight nudge before the existing retreat/rest phase.
-It selects an actual active, still-installed stem in the current forward lane;
-the recorded pose selects36,0.675m beyond the nose and0.043m laterally. This is
-target selection, not a path-clearance certificate. Ordinary input uses cap1.8,
-measured speed at most2.2m/s, at most1.2m travel plus one fixed-step tolerance,
-360ticks and15s wall time. It stops at a genuine active-stem Wall receipt,
-including a legal zero-damage result below3m/s, or fails with bounded actual
-target/control/pose diagnostics. No Source tree, support, physics or pose changes
-are involved. Syntax and the existing full R2 observer self-test pass; no game or
-device run was made for this amendment.
+The failed combined receipts `1796191678905-39476` and
+`1796193153823-45776` remain failed. The first stopped short of the slim stems;
+the attempted bounded nudge then genuinely pushed the detached bin instead.
+Neither is evidence of a trunk Wall contact.
+
+The corrected observer first preserves the bin detachment/audio evidence, ordinary
+retreat, 600 natural rest ticks and the existing bin-rest TPV/top pictures. A
+missing trunk receipt then selects the real mapped tree at
+(-4113.299805,2235.100098), prepared ordinal27 in the actual dataset. Its source
+road is Janáčkovo nábřeží edge `25674694>7874933580>0`, from
+(-4119.27,2219.78) to (-4122.64,2316.93). Both inputs come from the already-hashed
+52_61 tile. The car returns to the actual Petřínská join under ordinary reverse,
+then drives to a point interpolated on that real north road, 7m north of the tree.
+The short curb encounter uses ordinary reverse toward the authored tree point;
+this keeps the sleeping bin behind the chosen encounter. It must observe the
+same actual active canonical root and a genuine matching solved Wall receipt.
+It returns using the measured outgoing traces and ordinary inputs. None of
+these local maneuvers is described as a DriveWay or an access certificate.
+
+Bounds are 6,000 Scene ticks,100m total actual travel,1,800 curb ticks/16m curb
+travel,2.8m/s measured curb speed,1,200 real Surface queries and120s wall time.
+Car-center/side samples require actual ready level0,finite height and open cells;
+the actual Scene remains the collision/support authority and can refuse. A real
+detached-bin contact aborts this approach. Target, controls, sampled support,
+actual traces and terminal state are retained on failure. Legal zero damage
+below the Source threshold is still accepted; a pose alone never qualifies.
+
+The prop collector retains at most128 initial/interesting records,16 quiet-tail
+samples and bounded per-row/rule aggregates. Repeated legitimate quiet contacts
+cannot exhaust an artificial gameplay log quota. Observed sealed batches are
+counted separately from native cumulative totals, which include capture/batched
+steps. The first confirmed detachment stays retained. Syntax and the existing
+full R2 self-test pass; no game,Native build or device run was made for this
+observer amendment.
 
 ## Focused checks
 
