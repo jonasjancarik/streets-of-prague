@@ -422,4 +422,12 @@ impl crate::Renderer {
             )
         })
     }
+    pub(crate) fn retained_standing_tree_buffer_bytes(&self) -> u64 {
+        self.standing_trees.as_ref().map_or(0, |ready| {
+            ready.vertices.size() + ready.indices.size() + ready.poses.size() + ready.uniform.size()
+        })
+    }
+    pub(crate) fn retained_standing_tree_texture_bytes(&self) -> u64 {
+        self.standing_trees.as_ref().map_or(0, |_| assets::GPU_BYTES)
+    }
 }

@@ -407,6 +407,12 @@ impl crate::Renderer {
             0
         }
     }
+    pub(crate) fn retained_native_asphalt_uniform_bytes(&self) -> u64 {
+        self.native_asphalt.as_ref().map_or(0, |ready| ready.uniform.size())
+    }
+    pub(crate) fn retained_native_asphalt_texture_bytes(&self) -> u64 {
+        self.native_asphalt.as_ref().map_or(0, |_| assets::GPU_BYTES)
+    }
     pub fn world_asphalt_chunks(&self) -> usize {
         self.pages
             .values()

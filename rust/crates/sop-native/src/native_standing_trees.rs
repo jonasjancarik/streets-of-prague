@@ -33,8 +33,16 @@ pub async fn prepare(
         .await
 }
 impl App {
+    pub(super) fn standing_tree_cut(&self) -> Result<Option<[f32; 4]>> {
+        Ok(self.metro_trip.frame()?.map(|frame| [
+            frame.picture.x as f32,
+            (frame.ground - sop_core::metro_trip::DEPTH) as f32,
+            -frame.picture.y as f32,
+            sop_core::metro_trip::HOLE as f32,
+        ]))
+    }
     /// Cut must be the same actual Source DIG receipt used by an installed Metro
-    /// ride. None certifies no active ride on the marker-only base integration.
+    /// ride. None certifies no active ride in the installed Metro state.
     pub(super) fn update_standing_trees(&mut self, cut: Option<[f32; 4]>) -> Result<()> {
         let detail = self.render_detail();
         let season = sop_core::season::Season::at(self.progress.season_day)

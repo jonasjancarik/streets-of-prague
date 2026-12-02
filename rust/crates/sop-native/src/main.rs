@@ -4208,7 +4208,7 @@ impl App {
         self.update_bins()?;
         self.update_signal_heads()?;
         self.update_metro_markers()?;
-        self.update_standing_trees(None)?;
+        self.update_standing_trees(self.standing_tree_cut()?)?;
         let dimensions = self
             .gpu
             .as_ref()
@@ -5979,7 +5979,7 @@ impl App {
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
         }
-        self.standing_view_error=self.update_standing_trees(None).err().map(|e|format!("{e:#}"));
+        self.standing_view_error=self.standing_tree_cut().and_then(|cut|self.update_standing_trees(cut)).err().map(|e|format!("{e:#}"));
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         self.signal_head_view_error = self
             .update_signal_heads()
