@@ -57,10 +57,14 @@ pub async fn prepare_complete_bounded(
         .context("close source wall")?;
     let input = labels::Inputs::fetch(assets, &world.index, primary.key.ticket.tile).await?;
     ensure!(!cancelled(), "close labels cancelled");
-    let labels = input.resolve(wall, primary.facade.complete(), |x, y| world.ground(x, y))?;
+    let mut labels = input.resolve(wall, primary.facade.complete(), |x, y| world.ground(x, y))?;
+    let (caption_bytes, caption_work) =
+        super::captions::resolve(assets, &world.index, primary.facade.complete(), &mut labels)
+            .await?;
     let draw = label_art::prepare(assets, wall, primary.facade.complete(), &labels).await?;
     ensure!(!cancelled(), "close label artwork cancelled");
     let label_work = draw.work
+        + caption_work
         + input.addresses.len() * wall.input.len()
         + 2 * input.roads.len()
             * input.roads.len()
@@ -69,12 +73,21 @@ pub async fn prepare_complete_bounded(
         primary.work + label_work <= WORK,
         "close complete source/label work"
     );
-    let mut peak = primary.peak_bytes.max(
-        primary.facade.accounting().retained_bytes
-            + input.bytes
-            + draw.peak_bytes
-            + primary.source.bytes,
-    );
+    let mut peak = primary
+        .peak_bytes
+        .max(
+            primary.facade.accounting().retained_bytes
+                + primary.retained_aux_bytes()
+                + primary.source.bytes
+                + input.bytes
+                + caption_bytes,
+        )
+        .max(
+            primary.facade.accounting().retained_bytes
+                + input.bytes
+                + draw.peak_bytes
+                + primary.source.bytes,
+        );
     if !draw.vertices.is_empty() {
         ensure!(
             primary.facade.complete().positions().len() + draw.vertices.len() <= VERTICES,
@@ -182,7 +195,11 @@ pub async fn prepare_complete_bounded(
         + labels
             .streets
             .iter()
-            .map(|s| s.name.capacity() + s.key.capacity())
+            .map(|s| {
+                s.name.capacity()
+                    + s.key.capacity()
+                    + s.caption.as_ref().map_or(0, String::capacity)
+            })
             .sum::<usize>();
     let retained_bytes = size_of::<Complete>()
         + primary.facade.accounting().retained_bytes

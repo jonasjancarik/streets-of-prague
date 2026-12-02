@@ -16,6 +16,7 @@ pub use mask::{Mask, masked_indices};
 mod geometry;
 pub mod label_art;
 pub mod labels;
+pub mod captions;
 pub use flight::{FLIGHT_TRIANGLES, FLIGHT_VERTICES, Flight};
 #[derive(serde::Deserialize)]
 pub struct Tables {

@@ -9,10 +9,14 @@ sky context, address cells and named road junctions. No prepared facade cache is
 required. Existing seventeen material kinds render the resulting typed chunks.
 
 This is a route slice, not all-city facade completion. Unsupported primary
-profiles, café boards, positive street-name offers or memorial-plaque offers
+profiles, café boards or memorial-plaque offers
 keep the whole parent group coarse. Party/blank/upper/mapped exclusions remain
 Source exclusions. A resolver returning no junction label stays empty. The real
-OBUV door resolves CP599/CO3 and no street label.
+OBUV door resolves CP599/CO3 and no street label. Positive street plates now
+require the actual Source cadastral district and Prague borough caption. A
+missing district file produces no plate, as Source does; an unresolved offer is
+not an artwork requirement. Ambiguous duplicate corner keys keep the whole
+affected group coarse pending the larger Source pair/selection policy.
 
 ## Production and ownership
 
@@ -82,6 +86,35 @@ with an actual resolved request array, e.g.:
 ./scripts/rust-generate-frontage-art.ps1 -Requests resolved.json -Data public/data/ujezd_now
 ```
 
+The generator reads UTF8 explicitly, including Windows PowerShell5. The map's
+`native-frontage-art/index.json` inventories exact whole strings, byte counts and
+content hashes with original Source/font provenance. It is generated production
+data and remains under the ignored map-data tree. The Source preflight example
+`frontage_label_preflight DATA OUTPUT TILE... --complete` inventories real
+supported/unsupported clusters and exports actual resolved requests; it never
+creates positive addresses or junctions.
+
+Street artwork contains the complete uppercase title and caption separated by
+one newline, using the existing Source Impact font. The native painted consumer
+reproduces the Source0.8×0.4m bowed12×6 plate, navy/cream/red bands, folded corners
+and screw details. Text is cold whole-string vector artwork; the deliberate
+GDI+ ink-bounds fit remains an adaptation of Source canvas layout. Actual district
+and borough rows use the original polygon odd/even test and map projection.
+The original borough profile is pinned/copied by the existing Source generator.
+Its166,579 frozen bytes and bounded street status/key storage are charged once
+to the existing cache metadata invoice; actual per-job caption decode overlaps
+are included inside the existing24MiB label phase of the64MiB job.
+
+Five actual route tiles contain779 primary-supported clusters. Before artifact
+generation111 Home and87 Praha clusters lacked required whole house-number
+artwork. Real generated requests now provide128 Home and102 Praha house strings,
+plus seven unique Praha title/caption artworks for eight actual offers. All779
+complete CPU productions pass the measured admission checks; this does not assert
+simultaneous resident/GPU/physics admission or visual acceptance. Home's16 named
+junction offers have no Source district data and therefore produce no street
+plate. The two Praha tiles contain eight positive, unique corner keys and no
+authored memorial mounts; no memorial placements are invented for this slice.
+
 ## Focused acceptance
 
 The CPU example `building_shell_probe --close --r1` checks genuine OBUV complete
@@ -98,3 +131,8 @@ walk edge near OBUV. It observes complete-wall/current-owner and Scene-step
 readiness and captures third-person, eye-height and overhead views. Pictures
 still require visual review. This receipt does not qualify performance, audio,
 all-city facade coverage or broad platform lifecycle behavior.
+
+For the genuine positive street-family route use the same observer with
+`--praha --plates --binary=PATH`. It walks the ordinary Praha52_61→51_61 route,
+then an actual Source walk edge beside a currently published real street plate,
+and records the actual Czech title/caption and Eye/Third/Overhead captures.

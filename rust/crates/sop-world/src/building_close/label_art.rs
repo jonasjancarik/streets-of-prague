@@ -3,6 +3,7 @@
 use super::*;
 use crate::AssetSource;
 use glam::DVec3;
+mod street;
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Profile {
@@ -275,12 +276,12 @@ pub async fn prepare(
         peak_bytes: 0,
     };
     ensure!(
-        geometry.plaque_mounts().is_empty(),
-        "required authored memorial plaque consumer unavailable"
+        labels.streets.len() <= 4 && labels.streets.iter().all(|s| s.key.len() <= 256&&s.name.len()<=160&&s.caption.as_ref().is_some_and(|s|s.len()<=160)),
+        "complete street offer metadata envelope"
     );
     ensure!(
-        labels.streets.is_empty(),
-        "actual positive street label consumer pending complete caption/artwork"
+        geometry.plaque_mounts().is_empty(),
+        "required authored memorial plaque consumer unavailable"
     );
     let n = DVec3::from_array(w.normal.map(f64::from));
     let right = DVec3::new(n.z, 0., -n.x);
@@ -321,6 +322,27 @@ pub async fn prepare(
                     + 16384 * 48,
             );
         }
+    }
+    for offer in &labels.streets {
+        let caption = offer
+            .caption
+            .as_ref()
+            .context("actual street caption absent")?;
+        let text = offer.name.to_uppercase() + "\n" + &caption.to_uppercase();
+        let art = Artwork::fetch(source, "street", &text).await?;
+        let at = DVec3::from_array(geometry.plate_mounts()[offer.mount].map(f64::from));
+        out.street_panel(at, n, right, &art)?;
+        out.texts.push(text);
+        let bytes = size_of::<Artwork>()
+            + art.contours.capacity() * size_of::<Vec<[f64; 2]>>()
+            + art
+                .contours
+                .iter()
+                .map(|r| r.capacity() * 16)
+                .sum::<usize>();
+        out.peak_bytes = out.peak_bytes.max(
+            out.vertices.capacity() * size_of::<PaintVertex>() + bytes + 512 * 1024 + 16384 * 48,
+        );
     }
     ensure!(
         out.work <= WORK && out.vertices.len().is_multiple_of(3),

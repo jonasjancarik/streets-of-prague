@@ -15,6 +15,7 @@ pub struct House {
     pub co: String,
 }
 pub struct StreetOffer {
+    pub caption:Option<String>,
     pub mount: usize,
     pub name: String,
     pub key: String,
@@ -244,6 +245,7 @@ impl Inputs {
             }
             if let Some((name, key, distance)) = self.corner(x, -z, nx, -nz)? {
                 out.streets.push(StreetOffer {
+                    caption:None,
                     mount,
                     name,
                     key,

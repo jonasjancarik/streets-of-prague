@@ -17,13 +17,42 @@ use std::sync::{
 const WALLS: usize = 24;
 const FLIGHTS: usize = 16;
 const JOB_BYTES: usize = 64 * 1024 * 1024;
-const METADATA_BYTES: usize = 128 * 1024;
+const METADATA_BYTES: usize = 128 * 1024
+    + building_close::captions::BOROUGH_BYTES
+    + WALLS
+        * 4
+        * (std::mem::size_of::<StreetSummary>()
+            + 320
+            + std::mem::size_of::<String>()
+            + 256
+            + std::mem::size_of::<&str>())
+    + WALLS * std::mem::size_of::<Vec<StreetSummary>>();
 struct Capped<'a>(&'a TrackedAssets, &'a AtomicBool);
 impl AssetSource for Capped<'_> {
+    async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        match self.read(path).await {
+            Ok(v) => Ok(Some(v)),
+            Err(error)
+                if error.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                        || cause
+                            .downcast_ref::<reqwest::Error>()
+                            .is_some_and(|e| e.status() == Some(reqwest::StatusCode::NOT_FOUND))
+                }) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
     async fn read(&self, path: &str) -> Result<Vec<u8>> {
         ensure!(!self.1.load(Ordering::Acquire), "close IO cancelled");
         let limit = if path == "addresses.json" {
             64 * 1024
+        } else if path == "districts.json" {
+            1024 * 1024
         } else if path.starts_with("tiles/") {
             256 * 1024
         } else {
@@ -47,6 +76,7 @@ struct Row {
 }
 #[derive(serde::Serialize)]
 struct Summary {
+    streets: Vec<StreetSummary>,
     target: [f32; 3],
     triangles: [usize; 17],
     peak_bytes: usize,
@@ -56,6 +86,12 @@ struct Summary {
     real_houses: usize,
     real_streets: usize,
     labels: Vec<[String; 2]>,
+}
+#[derive(serde::Serialize)]
+struct StreetSummary {
+    name: String,
+    caption: String,
+    target: [f32; 3],
 }
 impl Summary {
     fn new(c: &Complete) -> Self {
@@ -81,6 +117,16 @@ impl Summary {
             bounds = wall.bounds;
         }
         Self {
+            streets: c
+                .labels
+                .streets
+                .iter()
+                .map(|s| StreetSummary {
+                    name: s.name.clone(),
+                    caption: s.caption.clone().unwrap_or_default(),
+                    target: c.primary.facade.complete().plate_mounts()[s.mount],
+                })
+                .collect(),
             target: std::array::from_fn(|k| (bounds[0][k] + bounds[1][k]) * 0.5),
             triangles: *c.primary.facade.triangle_counts(),
             peak_bytes: c.peak_bytes,
@@ -147,6 +193,8 @@ pub struct State {
     scope: Arc<()>,
     dirty: Vec<Ticket>,
     backpressure: Option<&'static str>,
+    offers_dirty: bool,
+    ambiguous: Vec<String>,
 }
 fn same(a: &Flight, b: &Flight) -> bool {
     a.key().ticket.tile == b.key().ticket.tile
@@ -260,6 +308,7 @@ impl State {
             }
         }
         row.cpu = cpu;
+        self.offers_dirty = true;
         shades.reconcile(cache, renderer)?;
         Ok(true)
     }
@@ -326,6 +375,7 @@ impl State {
         let view_changed = self.active != active;
         self.active = active;
         if moved || changed || view_changed || revision != self.revision {
+            self.offers_dirty = true;
             self.last_eye = Some(eye);
             self.revision = revision;
             for r in &mut self.rows {
@@ -494,6 +544,52 @@ impl State {
                 retained.push(k.flight.clone());
             }
         }
+        if self.offers_dirty {
+            self.ambiguous.clear();
+            let mut seen = Vec::<&str>::with_capacity(WALLS * 4);
+            for resident in cache.residents() {
+                let Some(p) = &resident.payload else {
+                    continue;
+                };
+                for c in p.close.iter().filter(|c| {
+                    self.rows
+                        .iter()
+                        .any(|r| r.wanted && r.current(cache) && r.key == c.primary.key)
+                }) {
+                    for offer in &c.labels.streets {
+                        ensure!(seen.len() < WALLS * 4, "actual close offer metadata bound");
+                        if seen.contains(&offer.key.as_str())
+                            && !self.ambiguous.contains(&offer.key)
+                        {
+                            self.ambiguous.push(offer.key.clone());
+                        }
+                        seen.push(&offer.key);
+                    }
+                }
+            }
+            self.offers_dirty = false;
+            for row in self.rows.iter().filter(|r| r.visible && r.current(cache)) {
+                let p = cache
+                    .resident(row.key.ticket.tile)
+                    .unwrap()
+                    .payload
+                    .as_ref()
+                    .unwrap();
+                if p.close
+                    .iter()
+                    .filter(|c| c.primary.key == row.key)
+                    .any(|c| {
+                        c.labels
+                            .streets
+                            .iter()
+                            .any(|s| self.ambiguous.contains(&s.key))
+                    })
+                    && !self.dirty.contains(&row.key.ticket)
+                {
+                    self.dirty.push(row.key.ticket);
+                }
+            }
+        }
         // One compatible tile candidate, including any support-held small stairs.
         let tickets = cache
             .residents()
@@ -528,9 +624,14 @@ impl State {
                 .close
                 .iter()
                 .filter(|c| {
-                    self.rows
+                    c.labels
+                        .streets
                         .iter()
-                        .any(|r| r.key == c.primary.key && r.wanted && r.current(cache))
+                        .all(|s| !self.ambiguous.contains(&s.key))
+                        && self
+                            .rows
+                            .iter()
+                            .any(|r| r.key == c.primary.key && r.wanted && r.current(cache))
                 })
                 .cloned()
                 .collect::<Vec<_>>();
@@ -712,9 +813,7 @@ impl State {
                 }
             }
         }
-        if self.pending.len() + other_jobs >= 2
-            || !renderer.close_materials_ready()
-        {
+        if self.pending.len() + other_jobs >= 2 || !renderer.close_materials_ready() {
             return Ok(());
         }
         if let Some(row) = self
@@ -788,7 +887,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self, cache: &Cache<PreparedTile>) -> serde_json::Value {
-        serde_json::json!({"high_m":42,"keep_m":50,"high_walls":WALLS,"considered_interest":self.interest_total,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"authoritative_flights":self.kept.len(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
+        serde_json::json!({"high_m":42,"keep_m":50,"high_walls":WALLS,"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"authoritative_flights":self.kept.len(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {
