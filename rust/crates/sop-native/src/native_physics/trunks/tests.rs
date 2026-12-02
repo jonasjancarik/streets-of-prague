@@ -202,7 +202,10 @@ fn actual_mature_pair_uses_canonical_stems_one_scene_and_real_wall_damage() {
     assert!((wall.damage - (wall.closing_speed - 3.).max(0.) * 0.85).abs() < 1e-12);
     let shape = scene.status().shape_reservation_bytes;
     let handles = scene.trunks.as_ref().unwrap().handles();
-    assert!(scene.status().owned_bytes < 1024 * 1024 && shape < 63 * 1024 * 1024);
+    assert!(
+        scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES
+            && shape < 63 * 1024 * 1024
+    );
     assert!(
         matches!(scene.retire(1, ticket), Err(Error::Pinned(_))),
         "parked supported owner must remain resident"
