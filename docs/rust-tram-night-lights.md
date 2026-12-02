@@ -83,3 +83,15 @@ Required later lighting work remains explicit: generated fill, cables/banners,
 emergency beacon pools, glints, air beams and close lamp/headlight shadows.
 Full native night lighting, whole-map visual/performance and full Source physical
 tram proxies are not claimed by this slice.
+
+Final finite lane checkpoint: Native math/retained-capacity cases pass2/2; the
+existing real Home carrier passes1/1 with combined Native state5,628,768B below
+8MiB. The new child keeps140,320B,2210 pools and884 markers for all442 actors.
+The actual canonical37-route cache passes the five real model/current-picture
+check (15T/T3/14T/KT8/52T anchors, compact fallback, wrong/stale/incomplete actor).
+Final Native `rapier-physics` host compilation passes, including the actual
+recovery prerequisite. Node old/new observer contracts, syntax and diff checks
+pass. No isolated broad strict/release/Wasm or game/GPU run is repeated; Root
+owns the final merged batch and actual night pictures. Local10f40add is the
+already integrated recovery83cf/d992 union, not an additional feature prerequisite
+to cherry-pick twice.
