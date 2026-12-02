@@ -129,8 +129,8 @@ impl Template {
         let stem = (f64::from(year) / 4.).floor() / 128.;
         let top = ((stem + 0.52) * 0.17).max(2.2 / m.y_axis.y.max(0.1)) - stem;
         let scale = (0.2 - top) / 1.5;
-        if scale < 0. {
-            return Err(Error::ForeignSource);
+        if !scale.is_finite() {
+            return Err(Error::Invalid);
         }
         let fit = |y: f64| if y < 0.2 { 0.2 - (0.2 - y) * scale } else { y };
         let wide = outline
@@ -139,9 +139,17 @@ impl Template {
             .fold(1., f64::max);
         let min = self.upper.min;
         let max = self.upper.max;
+        // Source permits a signed lower-crown fit. It is piecewise affine and
+        // can reverse below TREE_FROM, so both endpoints AND the breakpoint
+        // determine its Y interval. Both branch limits equal .2 because
+        // .2-(.2-.2)*finite_scale=.2: Source fitting is continuous there.
+        // Keep the same eight transformed corners.
+        let ys = [fit(min.y), fit(max.y), fit(0.2_f64.clamp(min.y, max.y))];
+        let y_min = ys.into_iter().fold(f64::INFINITY, f64::min);
+        let y_max = ys.into_iter().fold(f64::NEG_INFINITY, f64::max);
         Ok(Bounds::points(
             [min.x * wide, max.x * wide].into_iter().flat_map(|x| {
-                [fit(min.y), fit(max.y)].into_iter().flat_map(move |y| {
+                [y_min, y_max].into_iter().flat_map(move |y| {
                     [min.z * wide, max.z * wide]
                         .into_iter()
                         .map(move |z| m.transform_point3(DVec3::new(x, y, z)))

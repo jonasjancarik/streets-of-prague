@@ -245,3 +245,36 @@ fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
     }
     assert!(Trunks::records_bytes() < 16 * 1024);
 }
+#[test]
+fn actual_ujezd_startup_pair_accepts_authored_upper_wood_fitting(){
+    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile=ready(TileBytes::fetch(&files,&index,TileId(2,1))).unwrap()
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .build_r1(index.clone(),Some(context),None,||false).unwrap();
+    let models=Arc::new(PreparedTrees::prepare().unwrap());
+    let templates=[Template::prepare(&models,4).unwrap(),Template::prepare(&models,5).unwrap()];
+    let trees=&tile.world.standing.as_ref().unwrap().instances;
+    let broadleaf=trees.count()-trees.big-trees.shrubs-trees.conifers;
+    let mut reversed=0;
+    for (i,&matrix) in trees.matrices.iter().enumerate(){
+        let unit=f64::from(matrix[5]);
+        let crown=DVec3::new(f64::from(matrix[0]),f64::from(matrix[1]),f64::from(matrix[2])).length();
+        if i>=broadleaf+trees.big||i<broadleaf&&crown<=3.2{continue;}
+        let year=trees.yearly[i];let stem=(f64::from(year)/4.).floor()/128.;
+        let top=((stem+0.52)*0.17).max(2.2/unit.max(0.1))-stem;
+        let scale=(0.2-top)/1.5;
+        reversed+=usize::from(scale<0.);
+        let bounds=templates[usize::from(i>=broadleaf)].upper_bounds(matrix,year,trees.outlines[i])
+            .unwrap_or_else(|e|panic!("actual Ujezd ordinal {i}, unit {unit}, year {year}, scale {scale}: {e:?}"));
+        assert!(bounds.min.is_finite()&&bounds.max.is_finite()&&bounds.min.cmple(bounds.max).all());
+        let local=templates[usize::from(i>=broadleaf)].upper;
+        if scale<0. && local.min.y<0.2 && local.max.y>0.2 {
+            // Endpoints alone miss the real minimum at the continuous join.
+            let join=f64::from(matrix[13])+0.2*unit;
+            assert!(bounds.min.y<=join && join<=bounds.max.y,"Source join omitted for actual row {i}");
+        }
+    }
+    assert!(reversed>0,"actual initial source contains a legitimate reversed upper fitting");
+}

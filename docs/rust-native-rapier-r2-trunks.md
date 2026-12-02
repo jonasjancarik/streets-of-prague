@@ -151,3 +151,26 @@ shapes/287,628B records. Observer syntax and full R2 self-check pass. Early
 private checks caught two style lints and one array type-inference error;
 those attempts failed and were corrected. No lane release/GPU/game run was
 made. Shared Wasm/build and live device acceptance remain Root's combined gate.
+
+## Real Ujezd signed crown fitting correction
+
+The first owned-Van live run on immutable `08f001c2` stopped before its first
+fixed step: receipt `1796197444654-15032` remains failed. The canonical-contact
+preflight rejected actual Ujezd tree ordinal50 (`unit=3.8976686001`,
+`year=.6866012`) because its Source upper-crown fitting scale is
+`-.2429599889`. Source `webgpu/streetTrees.fitted` permits that signed value.
+This was a native conservative-bound assumption, not foreign model ownership.
+
+The refusal AABB now takes the same piecewise affine fitting's extrema from both
+canonical Y endpoints and `TREE_FROM=.2` when crossed. The two branch limits are
+continuous: `.2-(.2-.2)*finite_scale=.2`. Transforming the resulting local box
+still needs eight corners and the existing charged work/storage. Actual lower
+stem vertices, colliders, support, pictures and near upper-wood contact holds are
+unchanged. No upper branches or new source kind is admitted by this correction.
+
+The focused actual2_1 fitting check first reproduced the exact refusal, then
+passed with its real join enclosed. The existing actual Home dual-body case now
+includes requested standing and the genuine canonical preflight on every one of
+its120 shared Scene steps: same two bodies/lease/query visibility, one solved
+pair,24,433,488B shapes and312,762B owner records. Root owns the combined build and
+ordinary live Van retry; this CPU result is not gameplay qualification.

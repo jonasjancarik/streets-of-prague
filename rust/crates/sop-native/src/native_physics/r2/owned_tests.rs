@@ -43,6 +43,7 @@ fn real_home_two_chassis_share_one_step_keys_support_and_wheels() {
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &map, TileId(2, 1)))
         .unwrap()
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
         .build_r1(map.clone(), Some(context), None, || false)
         .unwrap();
     let assets = Arc::new(
@@ -96,10 +97,12 @@ fn real_home_two_chassis_share_one_step_keys_support_and_wheels() {
     let id = van.id();
     van.car.vy = 4.;
     let input = Inputs::default();
+    let trees = Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());
     let mut solved = false;
     for _ in 0..120 {
         let hm = pose(&hatch, &hs, &tile.world);
         let vm = pose(&van.car, &van.support, &tile.world);
+        assert_eq!(scene.prepare_r2_trunks_pair(1,Some(&trees),&hatch,hm,&input,Some((&van.car,vm))).unwrap(),None);
         scene.prepare_r2(1, &hatch, hm, &input).unwrap();
         scene
             .prepare_r2_owned(1, id, &van.car, vm, &hatch, hm)
