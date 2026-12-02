@@ -11,8 +11,10 @@ separate from the CPU checks below.
 
 `mapped_water::prepare` consumes the actual immutable tile World and its digest.
 It follows `ground.ts`: `splitQuietWater` (complete inset 0.04 m and area at most
-3000 m²), actual polygon triangulation, Source 2/8 m refinement and 2 m boundary
-conformity, afloat Label(1) height and genuine kerb-depth sampling. Shore skirts
+3000 m²), actual polygon triangulation, existing native 2/8 m cold subdivision
+and 2 m boundary conformity, afloat Label(1) height and genuine kerb-depth
+sampling. This native subdivision is not exact Source worker topology: the real
+worker uses fine8 for lattice input, and quality fine2 only for TIN. Shore skirts
 are the actual six-metre alpha geometry; outlines omit tile-border segments
 within 0.05 m. Quay rims retain the Source 0.9 m strip and real post-finish laying.
 The 16-byte vertex carries position and shore alpha or the actual laying angle.
@@ -75,20 +77,35 @@ per-pixel visibility or reflection completeness.
 
 ## Preserved depth finding and deliberate scope
 
-A bounded Source CPU comparison used the actual `groundLayers` and real lattice
-at Ujezd `3_3`. Water heights agree at the 16 sampled weir faces. Source's Eye
-Base depth is displaced by −0.3 m while its colour pass does not write depth;
-overhead has no such ground-depth prepass. Source itself hides 14 of these 16
-faces. Two Source-visible faces are hidden by current native GroundBase,
-approximately 0.214/0.281 m higher at those samples. This is not permission to
-expose all water with a blanket footprint cut, extend a weir or change support.
+The first direct `groundLayers` probe at Ujezd `3_3` used `fine:2` and
+`steps:null`. Its 14/16 hidden-face result is **INVALID as Source runtime
+evidence**. It bypassed two actual `tileWorker.ts` inputs: lattice fine is
+undefined (`ground.ts` defaults it to8), and actual height labels cause the
+worker to pass `steps:[]` even when metadata has no terraces.
 
-The earlier raw-bank and depth probe refusals remain local evidence. This slice
-therefore **refuses every weir-bearing tile's whole water bank**, before work and
-again before GPU upload. Source weir CPU geometry remains available for diagnosis,
-but is never silently omitted while reporting the tile Ready. A faithful paired
-street/overhead depth solution remains required. Original native Base stays
-intact on every refusal, cancellation and reset.
+That distinction matters: Source `stepSides([],water)` exists and cuts Base
+at the real water outline. The corrected one-tile CPU probe uses the genuine
+lattice/labels, no absent grade/road/TIN input, fine8/flat8 and Some(empty steps).
+On the SAME16 samples it finds **0 hidden**: actual Source Base depth lies
+0.284–0.300 m below Source water. Source Base is5538 vertices/27516 indices;
+water is8660 vertices/49950 indices. The old14 result must not be described as
+a Source game/data limitation or used to select visible faces. Both probes
+remain preserved as separately labeled local evidence.
+
+Source's street depth pass draws its Base at −0.3 m, with original colour
+geometry writing no depth; normal overhead has no such pass in this native
+no-post profile. `groundDepthView` also enables it when Source AO+post is on;
+that unsupported post mode is not inferred from camera detail. Native must
+prepare the genuine Source outline/label receipt and pair it atomically with
+water before replacing any existing GroundBase depth behavior. A blanket
+footprint hole or guessed lift is not an equivalent substitute.
+
+The current integrated runtime therefore still **refuses every weir-bearing
+tile's whole water bank**, before work and again before GPU upload. Source weir
+CPU geometry remains diagnostic only. Original native Base remains intact on
+refusal, cancellation and reset. The follow-on paired producer/owner and its
+complete resource/admission proof remain pending. No support/IR change is
+implied by the corrected render-input finding.
 
 ## Practical ordinary scenario
 
@@ -140,7 +157,7 @@ charge makes it fit the existing shared cache without widening source96.
 The diagnostic `3_3` whole raw weir bank is682836 B /5447797 work /4654920 B
 preparation, but runtime admission intentionally refuses it as explained above.
 Home/neighbor water samples coincide with current GroundBase to ordinary f64
-rounding; the Source weir depth finding is distinct, not generalized to them.
+rounding; the corrected Source worker recipe finding is distinct, not generalized to them.
 
 Checked offline: all8 actual requested normal/R1 packets (4.01 s test), complete
 WGSL Naga and canonical atlas/profile/tamper cases (2 tests), the actual Native
