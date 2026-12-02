@@ -1,62 +1,48 @@
 # Rust engine port: remaining-stage ledger
 
-Frozen `ccb189db` now passes the ordinary [mapped fence/close-hedge
-route](rust-native-mapped-fences.md#connected-native-acceptance-2-december): genuine
+Frozen `8bff9076` (Rust `d5cce80b`) now passes the genuine
+[tram street/bridge route](rust-native-static-tram.md#connected-native-route-2-december):
 walking, streamed Physical driving, GPU recovery, settings and Source save/reload,
-zero collisions, six reviewed views and about9.9× command-time fixed-step speed.
-The same candidate's [F1 controls help](rust-native-controls-help.md#connected-native-acceptance-2-december)
-passes three readable English/Czech foot/car views and pause/input checks, before
-an unrelated failed live-traffic reverse; that whole receipt remains failed.
-The [short underpass diagnostic](rust-native-underpass-appearance.md#connected-local-appearance-acceptance-2-december)
-also passes with two reviewed views: the left slope is fixed, while the central
-Source opening remains. These bounded capabilities do not close a stage.
+zero collisions and six reviewed Eye/TPV/overhead views. The compact
+[HUD](rust-native-hud.md#compact-ordinary-picture) is readable in those pictures.
+Fixed1/60 correctness steps run at about9.42× command-time speed; this is not
+an FPS claim. Five-crate all-target strict, release, affected weather/HUD and
+shared Wasm checks pass. Root`030f555a` now integrates general deck finishes,
+held road paint and the below-deck sidedness correction for the next candidate.
+Root`cac8a532` fixes bounded route-metadata staging; `5ae71348` connects actual
+Metro fare inspection, B payment, independent inspector identity/presentation,
+street chase, Wallet and law/lifecycle consumers. These complete compatible
+slices share one strict/release/Wasm build and serialized practical checks;
+their new live acceptance is still pending.
 
-The next combined candidate, frozen `8bff9076` (Rust `d5cce80b`), integrates
-mature-trunk contacts, one-star police/arrest, static tram rails/decks and compact
-HUD. Five-crate all-target strict, release, affected weather/HUD and shared Wasm
-pass. Its [tram street/bridge route](rust-native-static-tram.md#connected-native-route-2-december)
-passes `1796192565829-26644`, with six reviewed views and about9.42× command-time
-fixed-step speed. Below-deck sidedness and broader presentation remain open.
+Previously accepted [mapped fences/close hedges](rust-native-mapped-fences.md#connected-native-acceptance-2-december),
+[F1 controls](rust-native-controls-help.md#connected-native-acceptance-2-december)
+and the [left underpass slope](rust-native-underpass-appearance.md#connected-local-appearance-acceptance-2-december)
+retain their evidence; the central Source opening remains. These bounded
+capabilities do not close a stage. Browser/XR has a returned
+[public API assessment](rust-browser-xr-feasibility.md), without browser/device acceptance.
 
-R2 rider runtime is integrated but not
-yet live-qualified: ordinary one-way alignment now works, but its original
-faraway target moves onto an unsupported layered contact route. The observer
-now follows a fixed real level-zero corridor and selects an actual nearby
-contact; that correction awaits the next compatible candidate. The weather/bin
-replay `1796187561800-41108` reaches the
-real bin hit, then truthfully stops at unsupported mapped mature trunk row5;
-row36 shares that corridor. The complete bounded mature-stem consumer is now
-integrated, together with the complete opt-in one-star police/arrest feature,
-in that shared binary. The first new weather/bin run admits both stems but stops
-at a capture-readiness race; the first police run rejects a genuine11.24m route
-gap using an overly strict10m boarding criterion. Both observer corrections use
-the same binary and retain actual exposure/crime requirements. No world actors
-are removed and failed receipts remain failed. Ready precipitation after
-recovery/fresh and complete live police/rider/trunk acceptance remain open.
+Current player-facing gaps include live police arrest, R2 rider ejection and
+mature-trunk contact acceptance. All are connected in source. Real repeats expose
+concrete blockers: `1796193456567-33152` follows genuine level-zero roads to the52_62
+boundary, where collider cooking cannot obtain its384MiB envelope from the existing
+768MiB cache while city/camera support is pinned. Root`b8ae019f` reserves that same
+credit before ordinary residency and lends it to actual source jobs. Its focused
+Native/World compile and shared-cache publication/foreign-credit regression pass;
+final combined build and city-boundary acceptance remain pending. No memory cap,
+actor identity or source geometry is changed.
 
-The next same-binary repeats expose actual integration blockers, rather than
-new accepted contacts. `1796193153823-45776` proves the paused exposure retry
-produces a ready final weather picture, then the detached bin blocks the chosen
-tree approach and quiet contact diagnostics exhaust the observer's record cap.
-`1796193456567-33152` follows genuine level-zero roads to the52_62 boundary,
-where collider cooking cannot obtain its384MiB envelope from the existing768MiB
-cache while city/camera support is pinned. Root is reserving that same cooking
-credit before ordinary scene residency and lending it to actual source jobs.
-No memory cap, actor identity or source geometry is changed.
-Police repeat `1796193834722-14380` reaches the genuine128MiB retained graph
-limit before an observed crime; the player owner is fixing admission alongside
-the complete Metro inspector feature. All three native children exited0; their
-acceptance results remain failed. These repairs join general deck finishes and
-the owned Van migration in the next compatible build batch.
-
-The ordinary [HUD](rust-native-hud.md#compact-ordinary-picture) is now compacted
-around three essential rows, with contextual notices retained and detailed
-controls on F1. Its six existing release HUD checks pass, including the actual
-compact display and zero allocations for1000 equivalent frames. Picture review
-joins the next larger compatible build, rather than a separate lifecycle.
-The secondary [browser/XR API assessment](rust-browser-xr-feasibility.md) has
-returned from Claude Opus high and Root pinned-source review; no browser/device
-implementation or acceptance is claimed.
+Police `1796193834722-14380` reaches actual retained-graph memory contention
+before an observed crime. The integrated fix bounds metadata staging to32MiB
+before typed decoding, retaining the128MiB global graph limit, and reuses a real
+route across unrelated additions while actual edge retirement invalidates it. Weather/bin
+`1796193153823-45776` proves the paused exposure retry produces a ready final
+picture, then a real detached bin blocks the chosen tree approach and quiet contact
+diagnostics exhaust the observer's record cap. Its owner is correcting bounded
+aggregation and the ordinary separated approach. All three native children exited0;
+their acceptance results remain failed. Earlier failed receipts stay unchanged.
+These repairs join complete compatible returned features in one shared build;
+owned Van R2 continues independently and joins when ready.
 
 The active goal covers every remaining stage of [plan 042](../plans/042-rust-engine-port.md),
 including B1 and browser parity. **Physical is the only handling mode**, per the
