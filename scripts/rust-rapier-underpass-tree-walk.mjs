@@ -11,10 +11,16 @@ export function alternatives(from,previous,next){
     at=Math.min(length,projected+4),rejoin=previous.map((v,i)=>v+along[i]*at),advance=Math.min(3,at-projected-.25);
   assert(advance>0&&distance(from,rejoin)<=6,'bounded on-segment rejoin unavailable');
   const out=[];
-  for(const offset of [.9,1.3,1.7])for(const side of [1,-1]){
-    const a=from.map((v,i)=>v+normal[i]*offset*side),b=a.map((v,i)=>v+along[i]*advance),points=[a,b,rejoin];
+  // Keep the original six candidates first. Near a real segment corner their
+  // sideways vector can enter a trunk cell before clearing it. Two short
+  // retreats along THIS actual segment offer a separate, fully probed exit.
+  for(const retreat of [0,.6,.9])for(const offset of [.9,1.3,1.7])for(const side of [1,-1]){
+    if(retreat>projected)continue;
+    const back=from.map((v,i)=>v-along[i]*retreat),
+      a=back.map((v,i)=>v+normal[i]*offset*side),
+      b=a.map((v,i)=>v+along[i]*(advance+retreat)),points=retreat?[back,a,b,rejoin]:[a,b,rejoin];
     const joined=[from,...points],length=points.reduce((n,p,i)=>n+distance(joined[i],p),0);
-    if(length<=14)out.push({side:side===1?'left':'right',offset,points,length,rejoin:{previous,next,fraction:at/distance(previous,next),point:rejoin}});
+    if(length<=14)out.push({side:side===1?'left':'right',offset,retreat,points,length,rejoin:{previous,next,fraction:at/distance(previous,next),point:rejoin}});
   }
   return out;
 }
@@ -77,13 +83,22 @@ export function treeDetours(){
 }
 export async function selfTest(){
  const from=[-4506.346719449094,2271.1201765664823],previous=[-4514.97,2229.44],next=[-4505.09,2278.06],a=alternatives(from,previous,next);
- assert.equal(a.length,6);assert(a.every(a=>a.length<=14&&a.rejoin.fraction>0&&a.rejoin.fraction<=1&&distance(a.points.at(-1),a.rejoin.point)<1e-10));
+ assert.equal(a.length,18);assert(a.every(a=>a.length<=14&&a.rejoin.fraction>0&&a.rejoin.fraction<=1&&distance(a.points.at(-1),a.rejoin.point)<1e-10));
  assert(a[0].points[0][0]<from[0]&&a[1].points[0][0]>from[0],'real footway side ordering');
- const reverse=alternatives(from,next,previous);assert.equal(reverse.length,6);assert(reverse.every(a=>a.rejoin.fraction>0&&a.rejoin.fraction<1));
+ const reverse=alternatives(from,next,previous);assert.equal(reverse.length,18);assert(reverse.every(a=>a.rejoin.fraction>0&&a.rejoin.fraction<1));
+ const cornerFrom=[-4496.9263234431,2322.6502743167275],cornerPrevious=[-4505.09,2278.06],cornerNext=[-4496.92,2323.39],corner=alternatives(cornerFrom,cornerPrevious,cornerNext);
+ assert.equal(corner.length,18);assert(corner.every(c=>c.length<=14));
+ assert(corner.slice(0,6).every(c=>c.retreat===0&&c.points.length===3));
+ for(const c of corner.slice(6)){
+  assert([.6,.9].includes(c.retreat)&&c.points.length===4);
+  assert(Math.abs(distance(cornerFrom,c.points[0])-c.retreat)<1e-9);
+  assert(c.points[0][1]<cornerFrom[1]&&c.points[1][1]<cornerFrom[1],'retreat clears northward corner before lateral move');
+  assert.deepEqual(c.rejoin.point,cornerNext);assert.equal(c.rejoin.fraction,1);
+ }
  assert.throws(()=>alternatives(from,previous,from));
  let advanced=0,marked=null;const driver=treeDetours(),state={game:{walker:{x:from[0],y:from[1],h:0,z:0,perch:0,down:0,flight:null},walker_support:{level:0}},standing_trees:{nearest:[{tile:[51,61],ordinal:855,distance:.85}]}};
  await assert.rejects(driver.onObstruction({status:()=>state,check:()=>{},way:{points:[previous,next],revision:85},index:1,
    call:async c=>{assert.equal(c.op,'surface');return{ready:true,level:0,cell:1,height:53.};},advance:()=>{advanced++;throw Error('refused preflight moved actor');},
    mark:(_label,s)=>{marked=s.courier_walk;}}),/no real supported local foot corridor/);
- assert.equal(advanced,0);assert.equal(driver.receipts[0].candidates.length,6);assert(marked.local_tree_detour.candidates.every(c=>c.refusal));
+ assert.equal(advanced,0);assert.equal(driver.receipts[0].candidates.length,18);assert(marked.local_tree_detour.candidates.every(c=>c.refusal));
 }

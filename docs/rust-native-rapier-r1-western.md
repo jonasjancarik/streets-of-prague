@@ -187,3 +187,32 @@ admitted steps. The default Courier7200 limit,120 s real walking wall bound,
 unchanged. No Source deadline, speed, route, arrival or support rule changes.
 Focused syntax/actual-length allowance/refusal and existing walking checks pass;
 Root owns the unchanged-binary replay. No Rust build/game/GPU was run in lane.
+
+
+The later unchanged-binary receipt `1796174252233-34492` remains failed.
+The first tree855 detour succeeds again, but the next obstruction is tree442 at
+`[-4496.20020,2322.80005]`. The actual walker stops at
+`[-4496.92632,2322.65027]`, only0.740m before the actual Way corner
+`[-4496.92,2323.39]`. All six direct-side candidates refuse before movement:
+Surface reports real ready level0 cells255 at their first lateral samples.
+This is a blocked corridor result, not missing data or proof that no local
+walking passage exists.
+
+The Western-only local driver now tries the same six direct-side candidates
+first, then twelve candidates with a0.6m or0.9m retreat opposite the current
+actual segment direction before the side move. Retreats may not extend behind
+the real previous segment endpoint. Their forward side leg and final exact
+on-segment rejoin point stay unchanged; the actual current corner is retained
+as that rejoin in this failure. Every retreat, side, forward and rejoin segment
+passes the SAME genuine Surface/level/height/cell and0.3m foot-probe preflight
+before any ordinary movement. No probe, current cell or unknown support is
+waived. Actual geometry may still refuse every candidate.
+
+Each complete candidate remains at most14m; the existing total2400Surface
+queries,1200ordinary ticks,30s local wall bound, four local maneuvers and
+first-Way/global bounds remain unchanged. Candidate receipts add the exact
+retreat length and all actual points/refusals. These are ordinary local controls,
+not an invented WalkingWay/access certificate. A successful maneuver still
+requires a new real Core route to the unchanged portal goal. Focused syntax,
+actual-corner geometry, no-movement-on-refusal and existing Praha source checks
+pass in CPU-only mode; Root owns the unchanged-binary replay.
