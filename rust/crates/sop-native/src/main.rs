@@ -8695,7 +8695,7 @@ impl ApplicationHandler<Event> for App {
 // App construction contains large fixed owner records. Finish and unwind that
 // frame before entering callbacks on Windows' actual 1 MiB main-thread stack.
 #[inline(never)]
-fn prepare_app() -> Result<(EventLoop<Event>, Box<App>)> {
+fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(
@@ -8760,7 +8760,7 @@ fn prepare_app() -> Result<(EventLoop<Event>, Box<App>)> {
             scene.building_triangles,
             scene.tile.r#box
         );
-        return Ok(());
+        return Ok(None);
     }
     let assets = profiling::TrackedAssets {
         inner: assets,
@@ -9248,10 +9248,10 @@ fn prepare_app() -> Result<(EventLoop<Event>, Box<App>)> {
         app.install_mission_seed(Ok(saves::mission::Seed::fresh()),u64::from(app.scene_epoch))
             .context("mission startup")?;
     }
-    Ok((event_loop, Box::new(app)))
+    Ok(Some((event_loop, Box::new(app))))
 }
 fn main() -> Result<()> {
-    let (event_loop, mut app) = prepare_app()?;
+    let Some((event_loop, mut app)) = prepare_app()? else { return Ok(()); };
     event_loop.run_app(app.as_mut())?;
     if let Some(path) = &app.options.metrics_out {
         if let Some(gpu) = &app.gpu {
