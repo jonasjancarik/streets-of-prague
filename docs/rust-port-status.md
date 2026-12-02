@@ -2,6 +2,37 @@
 
 ## Playable integration checkpoint, 2 December
 
+Combined `e96cd5d8` (native `a6d39d61`) passes startup4, physics58, corrected
+stop-render4, all-target/default strict, release and shared Wasm. The measured
+stack repair is present in the executable: retained main frame856B instead of
+415,864B; R2 preparation114,536B instead of384,984B, with the SAME1MiB stack.
+Inspect-only data loading also exits cleanly. The first R14 compile failure at
+inspect-only setup return is preserved separately and corrected in this source.
+
+Rider `1796231211607-1984` completes genuine90kg Bike34:1 contact/ejection,
+remount, pause/GPU, Source F5/menu and fresh Foot launch at actual52_60/row16060,
+with two clean exits. Three selected fallen-person Eye, normal overhead and
+fresh TPV pictures are reviewed. Its original receipt remains **failed** only at
+the final source-file hash read: the teardown still applied4MiB to the5.6MiB
+vehicle fixture. A separate offline receipt verifies all115 pinned inputs and
+the completed runtime/clean-child trace without another game run; see
+`docs/evidence/rust-rapier-r2-smoke/1796231211607-1984/result.json` and local
+`.codex-attachments/r14-r2-postrun-input-verification.json`. The future teardown
+now uses the same targeted fixture allowance as initial authentication. No
+gameplay/physics assertion is relaxed or failed receipt relabelled. Nearby
+Sedan/Van admissions are zero on this route: the new Van CPU contact/takeover
+case passes, but natural nearby Van/Sedan device coverage remains open.
+
+Complete stop-bank `1796231301469-25220` passes the existing route176 lifecycle
+with the same platform's key1627 Eye/top pictures and actual retirement after
+the ride; two clean children. Both new sign views are reviewed. Cable night
+`1796231262575-23128` passes the combined generated/cable walk; three cable
+Eye/TPV/top pictures are reviewed, including spans between actual wall anchors.
+Unchanged generated-light visuals and older unrelated lifecycles are reused.
+These are bounded source/ownership/appearance checks, not all-city, audio or
+performance acceptance. Native facade production, funiculars and police/R2
+interoperability continue in independent feature worktrees.
+
 Route176 is now playable through its full ordinary passenger lifecycle on
 `5f35a9d3` (native `6dea1e18`): receipt `1796229061807-16252` walks to the real
 stop, boards actual Traffic7:g2, buys the46Kč ticket, selects the next stop,
@@ -26,13 +57,13 @@ Subsequent cold receipt `1796228988252-18984` exposes a **real native stack
 overflow** (0xC00000FD), before gameplay. The frozen Windows main stack is1MiB;
 PE unwind records show415,864B retained setup and384,984B R2 preparation frames.
 Repair `79da96da` unwinds setup before callbacks and keeps the SAME903-contact
-bank directly on the heap, with explicit record accounting. Native validation
-and fresh-resume acceptance remain pending the next combined candidate. No
+bank directly on the heap, with explicit record accounting. Its completed
+combined build/runtime and separate hash-verification outcomes are above. No
 stack-limit increase or retry-until-pass qualification is used.
 
 The next source batch also includes authentic lamp cables (`50b9fe4f`) and
 genuine nearby base-Van authority (`401273ec`). Their bounded lane checks are
-reused; the new Van case and combined release remain pending. Stop-sign residency
+reused; the new Van case and combined release now pass. Stop-sign residency
 and a no-cache facade producer proceed independently. Police/inspector/bus R2
 interoperability is a required next living-city slice, with local/global capacity
 scope explicitly distinguished.

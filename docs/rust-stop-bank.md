@@ -1,5 +1,11 @@
 # Complete native stop pictures
 
+Frozen `e96cd5d8` (native `a6d39d61`) passes route176 receipt
+`1796231301469-25220`: actual key1627 placement/label/print ownership, Eye/top
+pictures, retirement during the same ride, pause/GPU and Source save/menu/fresh.
+Both new sign views are reviewed; two children exit cleanly. Complete-bank
+descriptor/codec evidence covers all3102 signs; this device route does not.
+
 `--stop-bank-cache=DIR` connects the complete Praha Source stop catalogue to the
 existing `native_stop_placement` and StopSign renderer. It requires `--departures`
 and `--source-atmosphere`, and excludes the legacy `--stop-sign-cache` flag. The
