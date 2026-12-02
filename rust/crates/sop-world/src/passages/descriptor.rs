@@ -1,2 +1,2 @@
 // Actual Source passage preparation functions/dependencies.
-pub const SOURCE_DIGEST: &str = "1a79e60a0b144d2fbb39a52668c45dabd99da229a3ba41355acb7ac94bb156a3";
+pub const SOURCE_DIGEST: &str = "bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa";

@@ -17,7 +17,7 @@ const root=fileURLToPath(new URL('../',import.meta.url)),args=process.argv.slice
 const values=k=>args.flatMap((x,i)=>x===k?[args[i+1]]:x.startsWith(k+'=')?[x.slice(k.length+1)]:[]),one=(k,d)=>values(k)[0]??d;
 const data=resolve(one('--data',resolve(root,'public/data/praha_now'))),out=resolve(one('--out',resolve(root,'.codex-attachments/cache/passages')));
 const hash=b=>createHash('sha256').update(b).digest('hex'),sources={},modules=new Map();let inputs={};
-function source(path){const b=readFileSync(path);sources[relative(root,path).replaceAll('\\','/')]=hash(b);return b.toString('utf8');}
+function source(path){const text=readFileSync(path,'utf8').replaceAll('\r\n','\n');sources[relative(root,path).replaceAll('\\','/')]=hash(Buffer.from(text));return text;}
 function input(path,limit=64*1024*1024){const p=resolve(data,path);if(statSync(p).size>limit)throw Error('passage input byte bound: '+path);const b=readFileSync(p);inputs[path]=hash(b);return b;}
 let edits,lining;
 function load(path){
@@ -38,7 +38,7 @@ const worker=source(resolve(root,'src/tileWorker.ts')),ast=ts.createSourceFile('
 if(!groundFunction)throw Error('actual Source ground consumer absent');
 const groundCode=ts.transpileModule(groundFunction.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 const groundAt=new Function(...Object.keys(groundDeps),groundCode+';return groundAt;')(...Object.values(groundDeps));
-sources['scripts/rust-prepare-passages.mjs']=hash(readFileSync(fileURLToPath(import.meta.url)));source(resolve(root,'scripts/rust-facade-source-tin.mjs'));source(resolve(root,'scripts/rust-source-passage-kerbs.mjs'));source(resolve(root,'package-lock.json'));
+source(fileURLToPath(import.meta.url));source(resolve(root,'scripts/rust-facade-source-tin.mjs'));source(resolve(root,'scripts/rust-source-passage-kerbs.mjs'));source(resolve(root,'package-lock.json'));
 const indexBytes=input('index.json'),index=JSON.parse(indexBytes),available=new Set(index.tiles.map(([i,j])=>`${i}_${j}`));
 const keys=values('--tile');if(!keys.length&&!args.includes('--all'))throw Error('supply --tile I_J (repeatable) or --all');
 const tiles=keys.length?keys:[...available];const ab=b=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);

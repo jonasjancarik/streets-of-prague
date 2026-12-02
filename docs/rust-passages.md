@@ -23,9 +23,17 @@ or bounds fail explicitly. OSM-only building openings still need their native
 building producer; they are not silently admitted as empty IPR. The first bank is
 `tiles/49_62.passages.json.gz`: 7 paths, 15 sections, 16 original parents, 110 cut
 triangles, 1,920 lining triangles, 98 portal triangles and 900 support samples.
-Its 84,669 encoded bytes have SHA-256
+The original lane bank's 84,669 encoded bytes have SHA-256
 `4dc61098ad57efa169e029c28555069351b111faf7b613d0a9646707f248f4eb`.
-After Root review, publish matching derived files alongside the same actual data.
+It remains preserved in the feature worktree. Integrated production hashes the
+same LF-normalized source representation it executes, so LF/CRLF checkouts do not
+invalidate identical preparation code. Root regenerated the actual bank and
+verified all geometry/data fields unchanged, all17 canonical source hashes and
+all5 raw inputs. The published local bank is84,666B, SHA-256
+`04d6313f938d751da12ff9ef3ca3d1fe5f35593e9e90f1087c0492948110730c`,
+with compiled producer digest
+`bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa`.
+Raw maps and the original bank were not changed. Device acceptance remains pending.
 No additional runtime flag or alternate handling mode is introduced.
 
 For this bank, the compiled producer digest is
