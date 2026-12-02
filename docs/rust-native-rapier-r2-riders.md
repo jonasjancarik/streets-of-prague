@@ -4,6 +4,17 @@ This connects the existing native Source rider ejection to the opt-in original
 Hatch R2 mover. It is not default driving migration, ragdoll physics, police
 interoperability or live acceptance. Root owns the serialized device run.
 
+Initial shared run `1796186113164-14092` on frozen `ccb189db` remains failed
+before the rider helper: the old road-clear Western reverse backed into genuine
+car32:1 stopped at`[-4199.978,2214.067]`. Scene reports no fault or consumer hold;
+this is an obstructed route with the newly admitted live population. The help
+checks/pictures completed before that tail; the whole run is not relabeled.
+The rider observer now starts immediately after ordinary north-facing Hatch
+boarding, keeping every actual actor and using a genuine front/approaching
+encounter. It makes no Western crossing/retirement claim. Existing road-clear
+weather/prop regression runs separately on the same binary. No Rust rebuild,
+actor reroll, body placement or collision change repairs this observer scope.
+
 ## Actual owners and phase
 
 `native_r2_host::prepare_r2_tick` visits genuine nearby Traffic vehicles and
