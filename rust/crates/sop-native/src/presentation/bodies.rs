@@ -226,6 +226,7 @@ impl<'a> BodyContext<'a> {
                 hatch: HatchInput::from_body(self.hatch, false, night),
                 cycle: None,
                 city_four_wheel: Some(ControlledFourWheel {
+                    external:c.external_motion,
                     id,
                     class: c.four_wheel().unwrap().class,
                     transform: active,
@@ -408,6 +409,7 @@ pub enum ControlledRole {
 }
 #[derive(Clone, Copy)]
 pub struct ControlledFourWheel {
+    pub external:Option<sop_core::driving::ExternalMotion>,
     pub id: CityActorId,
     pub class: sop_core::vehicle::FourWheelClass,
     pub transform: Transform,
@@ -425,6 +427,7 @@ pub struct ControlledFourWheel {
 impl ControlledFourWheel {
     pub fn driven_input(self) -> sop_render::near_city_cars::player::DrivenInput {
         sop_render::near_city_cars::player::DrivenInput {
+            external:self.external,
             occupied: self.occupied,
             seated: matches!(self.role, ControlledRole::Seated),
             forward_speed: self.forward_speed,

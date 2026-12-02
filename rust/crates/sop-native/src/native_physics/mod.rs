@@ -98,6 +98,7 @@ struct Prop {
     detached: bool,
     heard_step: Option<u64>,
     pending_fixing: Option<f64>,
+    pending_fixing_by:Option<sop_core::city_identity::CityActorId>,
     source: sop_world::native_bins::RigidSource,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -527,6 +528,7 @@ impl Scene {
             detached: false,
             heard_step: None,
             pending_fixing: None,
+            pending_fixing_by:None,
             source,
         });
         self.refresh_poses()?;
@@ -600,6 +602,10 @@ impl Scene {
         proxy: Option<&HatchProxy>,
         physical: Option<pins::Footprint>,
     ) -> Result<(), Error> {
+        self.prepare_pins_pair(extra,proxy,physical,None)
+    }
+    fn prepare_pins_pair(&mut self,extra:Option<[f64;3]>,proxy:Option<&HatchProxy>,
+        physical:Option<pins::Footprint>,second:Option<pins::Footprint>)->Result<(),Error>{
         let radius = DVec3::from_array(self.assets.half()).length() + 1.;
         let props = self.props.iter().map(|p| {
             let (c, _) = self.backend.pose(p.body);
@@ -633,7 +639,7 @@ impl Scene {
         });
         let trunks=self.trunks.iter().flat_map(|t|t.pins(&self.map));
         self.pins
-            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(trunks))
+            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks))
             .map_err(|e| match e {
                 pins::Error::ForeignMap => Error::ForeignMap,
                 pins::Error::Limit => Error::Limit,

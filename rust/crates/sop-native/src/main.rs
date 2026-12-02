@@ -1146,7 +1146,7 @@ impl App {
             .map_or_else(|| self.hatch_key(), |id| id.encoded())
     }
     fn returned_controlled_id(&self) -> Option<sop_core::city_identity::CityActorId> {
-        let id = self.controlled_view.id()?;
+        let id = self.controlled_view.history_id()?;
         self.city_motion.as_ref().and_then(|(motion, _)| {
             motion
                 .loose()
@@ -2516,7 +2516,7 @@ impl App {
         }else{self.lane_assist.filter(None,&self.game,assist_body,ctl)};
         if self.options.rapier_r2 {
             #[cfg(feature="rapier-physics")]
-            if !native_r2_host::tick(&mut self.physics,&mut self.player_vehicle,&mut self.game,&world,ctl,dt,play_options,self.r2_input.as_ref().context("R2 admitted actor input absent")?,u64::from(self.scene_epoch))?{self.physics.discard_wall_debt();return Ok(false);}
+            if !native_r2_host::tick(&mut self.physics,&mut self.player_vehicle,self.city_motion.as_mut().map(|m|&mut m.0),&mut self.game,&world,ctl,dt,play_options,self.r2_input.as_ref().context("R2 admitted actor input absent")?,u64::from(self.scene_epoch))?{self.physics.discard_wall_debt();return Ok(false);}
             #[cfg(not(feature="rapier-physics"))]
             anyhow::bail!("R2 requires rapier-physics");
         }else{self.game.tick_with_options(&world, ctl, dt, play_options);}
@@ -4288,6 +4288,7 @@ impl App {
                     occupied: !p.loose,
                     wheel_picture: p.wheel_picture.map(|p| {
                         sop_render::near_city_cars::WheelPicture {
+                            external:p.external,
                             steering: p.steering,
                             travel: p.travel,
                             doors: p.doors,
@@ -5812,7 +5813,7 @@ impl App {
             self.cycle_error = Some(format!("carried bag publication: {error:#}"));
             return;
         }
-        if self.controlled_view.id().is_some() || bodies.city_four_wheel.is_some() {
+        if self.controlled_view.id().is_some() || self.controlled_view.has_external_history() || bodies.city_four_wheel.is_some() {
             let returned_id = self.returned_controlled_id();
             let result = (|| -> Result<()> {
                 let source = self

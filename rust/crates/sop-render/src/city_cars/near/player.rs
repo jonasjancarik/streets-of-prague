@@ -7,6 +7,7 @@ use sop_world::models::avatar::{AvatarDriverSeats, AvatarSeat};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct DrivenInput {
+    pub external:Option<sop_core::driving::ExternalMotion>,
     pub id: CityActorId,
     pub class: FourWheelClass,
     pub model: DMat4,
@@ -36,6 +37,7 @@ pub struct DrivenInstance {
     pub(super) camera: CameraUniform,
     pub(super) view: NearView,
     input: DrivenInput,
+    pub(super) external:crate::hatch::ExternalWheels,
 }
 impl ControlledMotion {
     pub fn new(
@@ -58,6 +60,7 @@ impl ControlledMotion {
     pub fn registration(&self) -> Option<u32> {
         self.motion.map(|m| m.registration())
     }
+    pub fn external_history(&self)->bool{self.motion.is_some_and(|m|m.external_offset().is_some())}
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
     }
@@ -155,6 +158,7 @@ impl ControlledMotion {
             "cockpit body is not actual near packet"
         );
         let mut motion = self.motion;
+        let mut external=crate::hatch::ExternalWheels::default();
         let pose = if near {
             if motion.is_none() {
                 motion = Some(HatchMotion::from_mounts(
@@ -163,7 +167,7 @@ impl ControlledMotion {
                 )?);
             }
             let m = motion.as_mut().unwrap();
-            let wheels = m.update(input.position, input.heading, input.steering, input.travel)?;
+            let(wheels,actual)=super::actual_wheels(m,input.external,input.position,input.heading,input.steering,input.travel)?;external=actual;
             Some(HatchPose::new(
                 instance.model,
                 HatchAppearance {
@@ -186,6 +190,7 @@ impl ControlledMotion {
             camera: uniform,
             view,
             input,
+            external,
         })
     }
 }
@@ -207,6 +212,7 @@ impl DrivenInstance {
     pub fn pose(&self) -> Option<HatchPose> {
         self.pose
     }
+    pub fn external_wheels(&self)->Option<crate::hatch::ExternalWheels>{self.input.external.map(|_|self.external)}
     pub fn id(&self) -> CityActorId {
         self.instance.id
     }
@@ -419,6 +425,7 @@ mod tests {
         let mut visual = ControlledMotion::new(&source, id, FourWheelClass::Sedan).unwrap();
         assert!(visual.registration().is_none());
         let mut input = DrivenInput {
+            external:None,
             id,
             class: FourWheelClass::Sedan,
             model: DMat4::from_translation(glam::DVec3::new(1., 0., 8.)),

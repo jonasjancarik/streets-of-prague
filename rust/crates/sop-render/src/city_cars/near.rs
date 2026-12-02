@@ -42,6 +42,7 @@ impl NearView {
 }
 #[derive(Clone, Copy)]
 pub struct WheelPicture {
+    pub external:Option<sop_core::driving::ExternalMotion>,
     pub steering: f64,
     pub travel: [f64; 4],
     pub doors: [f32; 4],
@@ -95,6 +96,7 @@ struct Tagged {
     id: CityActorId,
     class: usize,
     pose: HatchPose,
+    external:crate::hatch::ExternalWheels,
     occupied: bool,
     forward_speed: f64,
 }
@@ -107,6 +109,7 @@ struct Frame {
     far: Vec<super::Instance>,
     tagged: Vec<Tagged>,
     packed: Vec<HatchPose>,
+    external:Vec<crate::hatch::ExternalWheels>,
     formed: Vec<crate::formed_sedan::Instance>,
     formed_active: bool,
     formed_coupe_active: bool,
@@ -132,6 +135,7 @@ impl Frame {
             far: Vec::with_capacity(MAX_INSTANCES),
             tagged: Vec::with_capacity(MAX_INSTANCES),
             packed: Vec::with_capacity(MAX_INSTANCES),
+            external:Vec::with_capacity(MAX_INSTANCES),
             formed: Vec::new(),
             formed_active: false,
             formed_coupe_active: false,
@@ -268,6 +272,7 @@ impl Frame {
                         id: i.id,
                         class,
                         pose: p.pose.context("controlled close pose missing")?,
+                        external:p.external,
                         occupied: i.occupied,
                         forward_speed: i.forward_speed,
                     });
@@ -286,14 +291,15 @@ impl Frame {
                     } else {
                         0.
                     };
-                    let physical = i.wheel_picture.is_some_and(|p| p.physical);
+                    let actual=i.wheel_picture.and_then(|p|p.external);
+                    let physical = i.wheel_picture.is_some_and(|p| p.physical)||actual.is_some();
                     let (steering, travel) = if physical {
                         let picture = i.wheel_picture.unwrap();
                         (picture.steering, picture.travel)
                     } else {
                         (inferred, [0.; 4])
                     };
-                    let mut wheels = motion.update(i.position, i.heading, steering, travel)?;
+                    let(mut wheels,external)=actual_wheels(motion,actual,i.position,i.heading,steering,travel)?;
                     // Ordinary route traffic has no active Physical/suspension fit.
                     // Positive registration disables that shader branch, as source.
                     if !physical {
@@ -314,6 +320,7 @@ impl Frame {
                             },
                             shift: if physical { wheels.shift } else { [0.; 4] },
                         },
+                        external,
                         occupied: i.occupied,
                         forward_speed: i.forward_speed,
                     });
@@ -359,11 +366,13 @@ impl Frame {
         self.next_history.sort_unstable_by_key(|h| h.id.encoded());
         self.tagged.sort_unstable_by_key(|i| i.class);
         self.packed.clear();
+        self.external.clear();
         let ranges = std::array::from_fn(|class| {
             let start = self.packed.len() as u32;
             for t in &self.tagged {
                 if t.class == class {
                     self.packed.push(t.pose);
+                    self.external.push(t.external);
                     if collect_formed && CLASSES[class] == FourWheelClass::Sedan {
                         self.formed.push(crate::formed_sedan::Instance {
                             id: t.id,
@@ -415,8 +424,17 @@ impl Frame {
             + self.far.capacity() * size_of::<super::Instance>()
             + self.tagged.capacity() * size_of::<Tagged>()
             + self.packed.capacity() * INSTANCE_BYTES
+            + self.external.capacity()*size_of::<crate::hatch::ExternalWheels>()
             + self.formed.capacity() * size_of::<crate::formed_sedan::Instance>()
     }
+}
+fn actual_wheels(motion:&mut HatchMotion,external:Option<sop_core::driving::ExternalMotion>,position:[f64;2],heading:f64,steering:f64,travel:[f64;4])->Result<(crate::hatch::HatchWheels,crate::hatch::ExternalWheels)>{
+    if let Some(e)=external{
+        let wheels=motion.external(position,steering,e.wheel_rotation[0])?;
+        let offset=motion.external_offset().unwrap();
+        let actual=crate::hatch::ExternalWheels::from_readback(e.wheel_rotation.map(|r|r-offset),travel,e.wheel_steering)?;
+        Ok((wheels,actual))
+    }else{Ok((motion.update(position,heading,steering,travel)?,Default::default()))}
 }
 fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
     ensure!(
@@ -434,6 +452,9 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
             source_shaders::atmosphere_shader(Family::Hatch)?
         }
     };
+    s=crate::hatch::external_wheel_shader(&s)?;
+    replace(&mut s,"@group(1) @binding(3) var<uniform> external_wheels:ExternalWheels;","@group(1) @binding(1) var<storage,read> actual_wheels_bank:array<ExternalWheels>;")?;
+    s=s.replace("external_wheels.values","actual_wheels.values");
     replace(
         &mut s,
         "@group(1) @binding(0) var<uniform> car:Hatch;",
@@ -458,7 +479,7 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     replace(
         &mut s,
         "fn roll_wheel(p:vec3<f32>,hinge:vec3<f32>)",
-        "fn roll_wheel(p:vec3<f32>,hinge:vec3<f32>,roll:vec4<f32>)",
+        "fn roll_wheel(p:vec3<f32>,hinge:vec3<f32>,roll:vec4<f32>,actual_wheels:ExternalWheels)",
     )?;
     let start = s.find("fn roll_wheel").unwrap();
     let end = s.find("fn wheel_level").unwrap();
@@ -472,14 +493,14 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     replace(
         &mut s,
         "@location(6) painted:f32)->Output {",
-        "@location(6) painted:f32,@builtin(instance_index) instance:u32)->Output {\n let car=cars[instance];",
+        "@location(6) painted:f32,@builtin(instance_index) instance:u32)->Output {\n let car=cars[instance]; let actual_wheels=actual_wheels_bank[instance];",
     )?;
     s = s
         .replace(
             "roll_wheel(p-axle,hinge)",
-            "roll_wheel(p-axle,hinge,car.roll)",
+            "roll_wheel(p-axle,hinge,car.roll,actual_wheels)",
         )
-        .replace("roll_wheel(n,hinge)", "roll_wheel(n,hinge,car.roll)")
+        .replace("roll_wheel(n,hinge)", "roll_wheel(n,hinge,car.roll,actual_wheels)")
         .replace("wheel_level(p-pivot)", "wheel_level(p-pivot,car.level)")
         .replace("wheel_level(n)", "wheel_level(n,car.level)");
     s = s
@@ -501,7 +522,7 @@ pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     ensure!(
-        l.max_storage_buffers_per_shader_stage >= 1
+        l.max_storage_buffers_per_shader_stage >= 2
             && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
             && l.max_buffer_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
             && l.max_vertex_attributes >= 7
@@ -536,6 +557,7 @@ pub struct ReadyNearCityCars {
     bodies: Vec<Body>,
     mounts: [[f64; 16]; 8],
     instances: wgpu::Buffer,
+    external:wgpu::Buffer,
     pose_layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
     material: wgpu::BindGroup,
@@ -588,7 +610,7 @@ impl ReadyNearCityCars {
         s.owns(&self.owner)
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.instances.size()
+        self.instances.size()+self.external.size()
             + self
                 .bodies
                 .iter()
@@ -754,7 +776,7 @@ impl Renderer {
             "near car original far bank/all classes required"
         );
         ensure!(
-            (s.bytes() + MAX_INSTANCES * INSTANCE_BYTES) as u64 <= MAX_GPU_BYTES,
+            (s.bytes() + MAX_INSTANCES * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>())) as u64 <= MAX_GPU_BYTES,
             "near car GPU byte budget"
         );
         for b in s.bodies() {
@@ -819,7 +841,7 @@ impl Renderer {
                         ),
                     },
                     count: None,
-                }],
+                },wgpu::BindGroupLayoutEntry{binding:1,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64)},count:None}],
             });
         let material_layout =
             self.device
@@ -850,13 +872,14 @@ impl Renderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let external=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("near actual four-wheel readback"),size:(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one near traffic pose binding"),
             layout: &pose_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: instances.as_entire_binding(),
-            }],
+            },wgpu::BindGroupEntry{binding:1,resource:external.as_entire_binding()}],
         });
         let view = texture.create_view(&Default::default());
         let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -942,6 +965,7 @@ impl Renderer {
             bodies,
             mounts: std::array::from_fn(|i| s.get(CLASSES[i]).unwrap().wheel_mounts),
             instances,
+            external,
             pose_layout,
             bind,
             material,
@@ -1127,6 +1151,7 @@ impl Renderer {
         if !near.frame.packed.is_empty() {
             self.queue
                 .write_buffer(&near.instances, 0, bytemuck::cast_slice(&near.frame.packed));
+            self.queue.write_buffer(&near.external,0,bytemuck::cast_slice(&near.frame.external));
         }
         if !far.frame.packed.is_empty() {
             self.queue
@@ -1143,10 +1168,10 @@ impl Renderer {
             };
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
-            u.0 += (near.frame.packed.len() * INSTANCE_BYTES
+            u.0 += (near.frame.packed.len() * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>())
                 + far.frame.packed.len() * super::INSTANCE_BYTES) as u64;
             u.1 +=
-                u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
+                2*u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
             if formed_frame.is_some() {
                 u.0 += (near.frame.formed.len() * crate::formed_sedan::POSE_BYTES) as u64 + 16;
                 u.1 += 1 + u64::from(!near.frame.formed.is_empty());
@@ -1427,6 +1452,7 @@ mod tests {
         let mut actual = Frame::new();
         commit(&mut old, &[car], view);
         let mut picture = WheelPicture {
+            external:None,
             steering: -0.3,
             travel: [0.03, 0., 0.01, -0.01],
             doors: [0.; 4],
@@ -1467,6 +1493,20 @@ mod tests {
         }
         let allocations = crate::city_cars::tests::ALLOCS.replace(None);
         assert_eq!(allocations, Some(0));
+    }
+    #[test]
+    fn external_four_wheel_picture_keeps_phase_and_rigid_body_through_loose_updates(){
+        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),1).unwrap();let lease=ids.allocate().unwrap();
+        let mut car=instance(lease.id(),FourWheelClass::Van,1.);
+        let external=sop_core::driving::ExternalMotion{owner:2,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[1.,2.,3.,4.],wheel_steering:[0.1,0.2,0.,0.],wheel_contact:[true;4],suspension_length:[0.2;4],up:1.,sleeping:false};
+        car.wheel_picture=Some(WheelPicture{external:Some(external),steering:0.1,travel:[0.01,0.02,0.03,0.04],doors:[0.2,0.,0.,0.],physical:false});
+        let view=NearView{cockpit:None,street:true,reach:30.};let mut frame=Frame::new();commit(&mut frame,&[car],view);
+        let actual=frame.external[0];let registration=frame.packed[0].roll[3];
+        assert_eq!(frame.packed[0].level,[0.,0.,0.,1.]);assert_eq!(frame.packed[0].shift,[0.;4]);
+        assert_eq!(actual.values[0],[0.,0.01,0.1,1.]);assert_ne!(actual.values[0][0],actual.values[1][0]);
+        car.position[0]+=2.;car.model[3][0]+=2.;commit(&mut frame,&[car],view);
+        assert_eq!(frame.external[0],actual,"no second distance-integrated external wheel clock");
+        assert_eq!(frame.packed[0].roll[3],registration);assert_eq!(frame.packed[0].doors,[0.2,0.,0.,0.]);
     }
     #[test]
     fn source_lod_hysteresis_overhead_and_uninitialized_physical_are_explicit() {

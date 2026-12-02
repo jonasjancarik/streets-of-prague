@@ -118,16 +118,28 @@ impl State {
         ensure!(self.scene.is_none()&&!requested||self.scene.is_none()&&self.requested,"R2 admission requires the shared Scene before configuration");
         self.r2_requested=requested;Ok(())
     }
+    #[allow(dead_code,reason="Single-body carrier compatibility beside the keyed pair host")]
     pub fn prepare_r2(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>)->Result<bool> {
+        self.prepare_r2_pair(epoch,car,matrix,input,trees,None)
+    }
+    pub fn r2_owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.scene.as_ref().and_then(Scene::r2_owned_id)}
+    pub fn prepare_r2_pair(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,
+        owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>)->Result<bool>{
         ensure!(self.r2_requested&&self.ready()&&epoch==self.epoch,"R2 source/epoch not ready");
         let scene=self.scene.as_mut().context("R2 Scene absent")?;
-        self.r2_hold=scene.prepare_r2_trunks(epoch,trees,car,matrix,input).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
+        self.r2_hold=scene.prepare_r2_trunks_pair(epoch,trees,car,matrix,input,owned.map(|(_,c,m)|(c,m))).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
         if self.r2_hold.is_some(){self.discard_wall_debt();return Ok(false);}
-        scene.prepare_r2(epoch,car,matrix,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;Ok(true)
+        scene.prepare_r2(epoch,car,matrix,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
+        if let Some((id,c,m))=owned{scene.prepare_r2_owned(epoch,id,c,m,car,matrix).map_err(|e|anyhow::anyhow!("R2 owned Van admission: {e:?}"))?;}
+        Ok(true)
     }
     pub fn run_r2(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions)->Result<sop_core::play::native_car::Step> {
         ensure!(self.r2_requested&&self.before.is_some()&&epoch==self.epoch,"R2 fixed boundary absent");
         self.scene.as_mut().context("R2 Scene absent")?.run_r2(epoch,car,controls,input,road).map_err(|e|anyhow::anyhow!("R2 one world step: {e:?}"))
+    }
+    pub fn run_r2_pair(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<sop_core::driving::Controls>)>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions)->Result<(sop_core::play::native_car::Step,Option<sop_core::play::native_car::Step>)>{
+        ensure!(self.r2_requested&&self.before.is_some()&&epoch==self.epoch,"R2 fixed boundary absent");
+        self.scene.as_mut().context("R2 Scene absent")?.run_r2_pair(epoch,car,controls,owned,input,road).map_err(|e|anyhow::anyhow!("R2 one keyed world step: {e:?}"))
     }
     pub fn r2_weather_supported(&self)->bool{self.r2_requested}
     pub fn r2_trunks_active(&self)->bool{self.scene.as_ref().is_some_and(Scene::r2_trunks_active)}

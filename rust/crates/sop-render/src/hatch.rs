@@ -164,7 +164,7 @@ pub struct HatchPose {
     pub shift: [f32; 4],
 }
 #[repr(C)]
-#[derive(Clone,Copy,Default,bytemuck::Pod,bytemuck::Zeroable)]
+#[derive(Clone,Copy,Debug,PartialEq,Default,bytemuck::Pod,bytemuck::Zeroable)]
 pub struct ExternalWheels {pub values:[[f32;4];4]}
 impl ExternalWheels {
     pub fn from_readback(rotation:[f64;4],travel:[f64;4],steering:[f64;4])->Result<Self>{
@@ -173,8 +173,8 @@ impl ExternalWheels {
     }
     fn validate(&self)->Result<()>{ensure!(self.values.iter().flatten().all(|v|v.is_finite())&&self.values.iter().all(|v|v[3]==0.||v[3]==1.),"invalid external wheel upload");Ok(())}
 }
-/// Only the original Hatch bank uses this extra binding. Shared NPC near/cycle
-/// shaders keep the unmodified Source compact pose and their existing layouts.
+/// Original uniform and near per-instance adapters share these actual-wheel
+/// expressions while preserving the Source compact pose stride.
 pub(crate) fn external_wheel_shader(input:&str)->Result<String>{
     // include_str follows checkout line endings. Normalize the actual complete
     // assembled source before matching the checked semantic fragments.

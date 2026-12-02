@@ -624,6 +624,7 @@ mod tests {
         frame.tagged.push(super::super::Tagged {
             id,
             class,
+            external:Default::default(),
             occupied: true,
             forward_speed: 0.,
             pose: HatchPose {

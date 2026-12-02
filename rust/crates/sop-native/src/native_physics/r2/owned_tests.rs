@@ -1,0 +1,216 @@
+use super::*;
+use sop_core::{
+    city_identity::CityIds,
+    network::GraphBudget,
+    support::Support,
+    traffic::CityVehicle,
+    vehicle::{self, FourWheelClass},
+};
+use sop_world::{AssetSource, tile_job::TileBytes};
+struct Files(std::path::PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+fn ready<F: std::future::Future>(f: F) -> F::Output {
+    use std::task::{Context, Poll, Waker};
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        _ => panic!("local files"),
+    }
+}
+fn pose(c: &Car, s: &Support, w: &World) -> [[f64; 4]; 4] {
+    sop_core::presentation::car_transform(c, s, w)
+        .unwrap()
+        .render_matrix_f64()
+        .to_cols_array_2d()
+}
+#[test]
+fn real_home_two_chassis_share_one_step_keys_support_and_wheels() {
+    let files = Files(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
+    );
+    let map = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &map, TileId(2, 1)))
+        .unwrap()
+        .build_r1(map.clone(), Some(context), None, || false)
+        .unwrap();
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(
+        1,
+        map,
+        assets,
+        Limits {
+            shape_bytes: 63 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ticket = Ticket {
+        tile: TileId(2, 1),
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene
+        .install(
+            1,
+            ticket,
+            Cooked::prepare(
+                tile.physics.as_ref().unwrap().as_ref().unwrap(),
+                CookLimits::default(),
+                || false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let budget = GraphBudget::new(Default::default());
+    let ids = CityIds::new(&budget, 2).unwrap();
+    let mut hatch = Car::new(1., -179., std::f64::consts::FRAC_PI_2);
+    let mut hs = Support::default();
+    hs.track(&*tile.world, hatch.x, hatch.y);
+    let mut vs = Support::default();
+    vs.track(&*tile.world, 2.7, -184.);
+    let van = Car::from_profile(
+        vehicle::profile(FourWheelClass::Van, None).unwrap(),
+        2.7,
+        -184.,
+        std::f64::consts::FRAC_PI_2,
+    )
+    .unwrap();
+    let mut van = CityVehicle::from_restored_four_wheel(&budget, &ids, van, vs, "#12AbEF").unwrap();
+    let id = van.id();
+    van.car.vy = 4.;
+    let input = Inputs::default();
+    let mut solved = false;
+    for _ in 0..120 {
+        let hm = pose(&hatch, &hs, &tile.world);
+        let vm = pose(&van.car, &van.support, &tile.world);
+        scene.prepare_r2(1, &hatch, hm, &input).unwrap();
+        scene
+            .prepare_r2_owned(1, id, &van.car, vm, &hatch, hm)
+            .unwrap();
+        let before = scene.steps();
+        let handles = (
+            scene.r2_body().unwrap().body,
+            scene
+                .r2
+                .as_ref()
+                .unwrap()
+                .owned
+                .as_ref()
+                .unwrap()
+                .hatch
+                .body(),
+        );
+        assert_ne!(handles.0, handles.1);
+        assert_eq!(scene.steps(), before);
+        if before == 0 {
+            use rapier3d_f64::{parry::query::Ray, prelude::QueryFilter};
+            let collider = scene
+                .r2
+                .as_ref()
+                .unwrap()
+                .owned
+                .as_ref()
+                .unwrap()
+                .hatch
+                .collider();
+            let hit = scene
+                .backend
+                .world
+                .broad_phase
+                .as_query_pipeline(
+                    scene.backend.world.narrow_phase.query_dispatcher(),
+                    &scene.backend.world.bodies,
+                    &scene.backend.world.colliders,
+                    QueryFilter::only_dynamic().exclude_collider(scene.r2_body().unwrap().collider),
+                )
+                .cast_ray(
+                    &Ray::new(
+                        Vector::new(vm[3][0] - 4., vm[3][1] + 1., vm[3][2]),
+                        Vector::X,
+                    ),
+                    8.,
+                    true,
+                )
+                .unwrap();
+            assert_eq!(
+                hit.0, collider,
+                "new actual Van collider must be query-visible before the first world step"
+            );
+        }
+        scene
+            .run_r2_pair(
+                1,
+                &mut hatch,
+                None,
+                Some((id, &mut van.car, Some(Controls::default()))),
+                &input,
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(scene.steps(), before + 1);
+        assert_eq!(scene.r2_owned_id(), Some(id));
+        assert!(ids.is_live(id));
+        for c in [&hatch, &van.car] {
+            let m = c.external_motion.unwrap();
+            assert_eq!((m.owner, m.sequence), (1, scene.steps()));
+            assert!(c.physical.is_none());
+            assert!(
+                m.suspension_length
+                    .into_iter()
+                    .all(|v| v.is_finite() && v >= 0.)
+            );
+        }
+        solved |= scene
+            .r2_contacts()
+            .any(|c| c.already_solved && c.source.is_none() && c.key == actors::Key::Car(Some(id)));
+        scene.take_r2_prop_impacts(1).unwrap();
+        scene.acknowledge_r2(1).unwrap();
+        hs.track(&*tile.world, hatch.x, hatch.y);
+        van.support.track(&*tile.world, van.car.x, van.car.y);
+    }
+    assert!(
+        solved,
+        "controlled CPU approach on genuine source terrain must exercise the actual dynamic pair"
+    );
+    let foreign = ids.allocate().unwrap();
+    let before = scene.steps();
+    assert!(matches!(
+        scene.prepare_r2_owned(
+            1,
+            foreign.id(),
+            &van.car,
+            pose(&van.car, &van.support, &tile.world),
+            &hatch,
+            pose(&hatch, &hs, &tile.world)
+        ),
+        Err(Error::ForeignSource)
+    ));
+    assert_eq!(scene.steps(), before);
+    assert!(matches!(scene.retire(1, ticket), Err(Error::Pinned(_))));
+    let status = scene.status();
+    assert!(status.owned_bytes < 1024 * 1024 && status.shape_reservation_bytes <= 63 * 1024 * 1024);
+    eprintln!(
+        "real owned Van shape={} records={} both sequences={} lease={:?}",
+        status.shape_reservation_bytes,
+        status.owned_bytes,
+        scene.steps(),
+        id
+    );
+}

@@ -462,13 +462,20 @@ impl Scene {
         matrix: [[f64; 4]; 4],
         input: &actors::Inputs,
     ) -> Result<Option<(TileId, usize)>, Error> {
+        self.prepare_r2_trunks_pair(epoch,source,car,matrix,input,None)
+    }
+    pub fn prepare_r2_trunks_pair(&mut self,epoch:u64,source:Option<&Arc<PreparedTrees>>,
+        car:&sop_core::driving::Car,matrix:[[f64;4];4],input:&actors::Inputs,
+        owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,
+    )->Result<Option<(TileId,usize)>,Error>{
         self.check_epoch(epoch)?;
         RigidPose::from_matrix(matrix)?;
         if self.r2.as_ref().is_some_and(|r| r.pending) {
             return Err(Error::ForeignSource);
         }
         let Some(source) = source else {
-            return self.r2_standing_contact(car, matrix, input);
+            if let Some(hit)=self.r2_standing_contact(car,matrix,input)?{return Ok(Some(hit));}
+            return owned.map_or(Ok(None),|(c,m)|self.r2_standing_contact(c,m,input));
         };
         if self
             .trunks
@@ -515,7 +522,7 @@ impl Scene {
         if !margin.is_finite() || margin > 5. {
             return Err(Error::Limit);
         }
-        let mut bodies = [None; 33];
+        let mut bodies = [None; 34];
         bodies[0] = Some(
             Bounds::points([-d.length / 2., d.length / 2.].into_iter().flat_map(|x| {
                 [0., d.height].into_iter().flat_map(move |y| {
@@ -526,7 +533,17 @@ impl Scene {
             }))
             .expand(margin),
         );
-        for (n, p) in (1..).zip(self.props.iter().filter(|p| p.detached)) {
+        if let Some((c,matrix))=owned{
+            let d=c.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
+            let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
+            let accel=c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel.abs();
+            let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
+            if !extra.is_finite()||extra>5.{return Err(Error::Limit);}
+            bodies[1]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
+                [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
+            })).expand(extra));
+        }
+        for (n, p) in (if owned.is_some(){2}else{1}..).zip(self.props.iter().filter(|p| p.detached)) {
             if n == bodies.len() {
                 return Err(Error::Limit);
             }

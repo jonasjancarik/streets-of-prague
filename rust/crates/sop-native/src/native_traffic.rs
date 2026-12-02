@@ -318,6 +318,7 @@ impl ExternalBody {
 /// animation clock or synthetic steering is run while building a snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct WheelPicture {
+    pub external:Option<sop_core::driving::ExternalMotion>,
     pub steering: f64,
     pub travel: [f64; 4],
     pub doors: [f32; 4],
@@ -327,6 +328,7 @@ impl WheelPicture {
     pub fn from_car(car: &Car) -> Option<Self> {
         car.four_wheel()?;
         Some(Self {
+            external:car.external_motion,
             steering: car.steer,
             travel: car.travel,
             doors: car.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),

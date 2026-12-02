@@ -11,6 +11,7 @@ use rapier3d_f64::{
 };
 use sop_core::city_identity::CityActorId;
 pub const CAPACITY: usize = 41;
+const CONTACT_CAPACITY:usize=2*CAPACITY+1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Key {
     Car(Option<CityActorId>),
@@ -196,6 +197,9 @@ struct Slot {
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Contact {
+    /// None is the original Hatch; Some is the actual owned City body.
+    pub source:Option<CityActorId>,
+    pub already_solved:bool,
     pub key: Key,
     pub point: [f64; 3],
     pub normal: [f64; 3],
@@ -206,7 +210,7 @@ pub struct Contact {
 }
 pub(super) struct Proxies {
     slots: [Option<Slot>; CAPACITY],
-    contacts: [Option<Contact>; CAPACITY],
+    contacts: [Option<Contact>; CONTACT_CAPACITY],
     len: usize,
     pending: bool,
 }
@@ -214,7 +218,7 @@ impl Default for Proxies {
     fn default() -> Self {
         Self {
             slots: [None; CAPACITY],
-            contacts: [None; CAPACITY],
+            contacts: [None; CONTACT_CAPACITY],
             len: 0,
             pending: false,
         }
@@ -333,6 +337,12 @@ impl Proxies {
         before_velocity: Vector,
         before_omega: Vector,
     ) -> Result<(), Error> {
+        self.after_from(b,None,collider,before_velocity,before_omega)
+    }
+    pub fn after_from(
+        &mut self,b:&Backend,source:Option<CityActorId>,collider:ColliderHandle,
+        before_velocity:Vector,before_omega:Vector,
+    )->Result<(),Error>{
         for slot in self.slots.iter().flatten() {
             let Some(pair) = b
                 .world
@@ -394,11 +404,12 @@ impl Proxies {
             }
             if total > 0. {
                 let point = weighted_point / total;
-                if !point.is_finite() || !impulse.is_finite() || self.len >= CAPACITY {
+                if !point.is_finite() || !impulse.is_finite() || self.len >= CONTACT_CAPACITY {
                     return Err(Error::Backend);
                 }
                 let hatch_velocity = weighted_velocity / total;
                 self.contacts[self.len] = Some(Contact {
+                    source,already_solved:false,
                     key: slot.source.key,
                     point: point.to_array(),
                     normal: normal.to_array(),
@@ -412,6 +423,19 @@ impl Proxies {
         }
         self.pending = true;
         Ok(())
+    }
+    /// The actual two dynamic chassis share the same solve. Retain normal
+    /// gameplay evidence without relaying a second physical impulse.
+    #[allow(clippy::too_many_arguments,reason="Actual full-ID pair, bodies and both presolve snapshots remain explicit")]
+    pub fn dynamic_pair(&mut self,b:&Backend,other:CityActorId,a:Body,peer:Body,
+        am:super::prop_impacts::Motion,bm:super::prop_impacts::Motion,mass:f64)->Result<(),Error>{
+        if let Some(c)=super::prop_impacts::solved(b,a,peer,am,bm)?{
+            if self.len==CONTACT_CAPACITY{return Err(Error::Limit);}
+            self.contacts[self.len]=Some(Contact{source:None,already_solved:true,key:Key::Car(Some(other)),
+                point:c.point.to_array(),normal:c.normal.to_array(),impulse:c.impulse.to_array(),
+                closing_speed:c.closing,mass,hatch_velocity:c.incoming.to_array()});
+            self.len+=1;
+        }Ok(())
     }
     pub fn snapshots(&self) -> impl Iterator<Item = &Snapshot> {
         self.slots.iter().flatten().map(|s| &s.source)

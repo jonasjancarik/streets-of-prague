@@ -6,7 +6,8 @@ use super::{
 };
 use rapier3d_f64::math::Vector;
 use sop_core::driving::Car;
-pub const CAPACITY: usize = 32;
+pub const PROP_CAPACITY:usize=32;
+pub const CAPACITY: usize = 2*PROP_CAPACITY;
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
@@ -22,6 +23,7 @@ pub struct Notice {
 }
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct Receipt {
+    pub body:Option<sop_core::city_identity::CityActorId>,
     pub row: u32,
     pub home: sop_world::streaming::TileId,
     pub source_digest: [u8; 32],
@@ -43,6 +45,7 @@ pub struct Batch {
     sequence: u64,
     records: [Option<Receipt>; CAPACITY],
     len: usize,
+    owned:Option<sop_core::city_identity::CityActorId>,
 }
 impl Batch {
     pub fn epoch(&self) -> u64 {
@@ -51,6 +54,7 @@ impl Batch {
     pub fn sequence(&self) -> u64 {
         self.sequence
     }
+    pub fn owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.owned}
     pub fn records(&self) -> impl Iterator<Item = &Receipt> {
         self.records[..self.len].iter().flatten()
     }
@@ -82,13 +86,14 @@ impl Motion {
     }
 }
 pub(super) struct Solved {
+    pub incoming:Vector,
     pub point: Vector,
     pub normal: Vector,
     pub impulse: Vector,
     pub closing: f64,
 }
 /// Cuboid/cuboid only. Same verified solver-manifold/contact-ID API as actors.
-fn solved(
+pub(super) fn solved(
     b: &Backend,
     a: Body,
     other: Body,
@@ -105,6 +110,7 @@ fn solved(
     let first = pair.collider1 == a.collider;
     let (mut total, mut largest, mut closing) = (0., 0., 0f64);
     let (mut point, mut impulse, mut normal) = (Vector::ZERO, Vector::ZERO, Vector::ZERO);
+    let mut incoming=Vector::ZERO;
     for m in pair.solver_manifolds() {
         let n = m.data.normal * if first { 1. } else { -1. };
         let (mut seen, mut sum) = (0u32, 0.);
@@ -139,6 +145,7 @@ fn solved(
                     .max(0.),
             );
             point += at * lambda;
+            incoming+=(am.velocity+am.omega.cross(da))*lambda;
             total += lambda;
             sum += lambda;
         }
@@ -152,6 +159,7 @@ fn solved(
         return Ok(None);
     }
     let out = Solved {
+        incoming:incoming/total,
         point: point / total,
         normal,
         impulse,
@@ -217,6 +225,9 @@ impl Effects {
         self.pending
     }
     pub fn take(&mut self, epoch: u64, sequence: u64) -> Result<Batch, Error> {
+        self.take_owned(epoch,sequence,None)
+    }
+    pub fn take_owned(&mut self,epoch:u64,sequence:u64,owned:Option<sop_core::city_identity::CityActorId>)->Result<Batch,Error>{
         if !self.pending {
             return Err(Error::ForeignSource);
         }
@@ -226,6 +237,7 @@ impl Effects {
             sequence,
             records: self.records,
             len: self.len,
+            owned,
         })
     }
     pub fn status(&self) -> serde_json::Value {
@@ -252,12 +264,18 @@ impl Effects {
         ),
         Error,
     > {
+        self.contact_owned(b,prop,None,car,chassis,am,bm,sequence)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn contact_owned(&mut self,b:&mut Backend,prop:&mut Prop,
+        source:Option<sop_core::city_identity::CityActorId>,car:&mut Car,chassis:Body,
+        am:Motion,bm:Motion,sequence:u64,
+    )->Result<(Option<sop_core::driving::motion::Impact>,Option<super::Knock>),Error>{
         let Some(hit) = solved(b, chassis, prop.body, am, bm)? else {
             return Ok((None, None));
         };
         let fallback = !prop.detached && bins::detaches(hit.closing);
-        let fixing = prop
-            .pending_fixing
+        let fixing = prop.pending_fixing.filter(|_|prop.pending_fixing_by==source)
             .or_else(|| fallback.then_some(hit.closing));
         let (rule, damage, dent_force, heard, notice) = if let Some(speed) = fixing {
             if fallback {
@@ -323,6 +341,7 @@ impl Effects {
             .map_err(|_| Error::Invalid)?;
         }
         let r = Receipt {
+            body:source,
             row: prop.row,
             home: prop.home,
             source_digest: prop.digest,
@@ -366,6 +385,7 @@ impl Effects {
 pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
     let mut records = [None; CAPACITY];
     records[0] = Some(Receipt {
+        body:None,
         row: 905,
         home: sop_world::streaming::TileId(2, 1),
         source_digest: [7; 32],
@@ -394,7 +414,13 @@ pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
         sequence,
         records,
         len: 1,
+        owned:None,
     }
+}
+#[cfg(test)]
+pub(crate) fn owned_audio_fixture(epoch:u64,sequence:u64,id:sop_core::city_identity::CityActorId)->Batch{
+    let mut batch=audio_fixture(epoch,sequence,false);batch.owned=Some(id);
+    let r=batch.records[0].as_mut().unwrap();r.body=Some(id);r.notice.as_mut().unwrap().mass=2200.;batch
 }
 
 /// Genuine Source row/model/rules, explicit primitive contact setup. This
@@ -428,6 +454,7 @@ pub(super) fn exercise_pair_fixture(
         detached: false,
         heard_step: None,
         pending_fixing: None,
+        pending_fixing_by:None,
         source: sop_world::native_bins::RigidSource::from_receipt(receipt, 905).unwrap(),
     };
     let mut effects = Effects::default();

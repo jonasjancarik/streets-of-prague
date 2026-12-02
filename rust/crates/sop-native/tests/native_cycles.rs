@@ -248,7 +248,7 @@ fn cycle_contact_order(fail_hook: bool,external:bool) {
         // Explicit solved-receipt receiver fixture: no live physics/contact claim.
         game.car.external_motion=Some(sop_core::driving::ExternalMotion{owner:7,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
         let mut records=[None;32];
-        records[0]=Some(native_motion::ExternalContact{other:native_motion::Key::City(id),owner:7,sequence:1,
+        records[0]=Some(native_motion::ExternalContact{source:native_motion::Key::Foreground,response:native_motion::ExternalResponse::LegacyRelay,other:native_motion::Key::City(id),owner:7,sequence:1,
             contact:sop_core::driving::body_contact::Contact{hit:6.,point:[car.x,car.y],normal:[1.,0.],impulse:true},impulse:[900.,0.],incoming_velocity:[6.,0.]});
         motion.queue_external_contacts(7,1,&records).unwrap();
     }

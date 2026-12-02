@@ -244,12 +244,20 @@ pub struct ContactEvent {
 /// Genuine external-solver result. This conveys an impulse, never an externally
 /// corrected Car pose. Full actor identity and Hatch epoch/sequence bind it.
 #[derive(Clone,Copy,Debug)]
+#[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Same-Scene dual-body response is opt-in; legacy default keeps its original solver"))]
+pub enum ExternalResponse {
+    LegacyRelay,
+    /// Both real bodies were solved by the same Scene. Gameplay only.
+    AlreadySolved,
+}
+#[derive(Clone,Copy,Debug)]
 pub struct ExternalContact {
-    pub other: Key,pub owner:u64,pub sequence:u64,pub contact:Contact,pub impulse:[f64;2],
+    pub source: Key,pub other: Key,pub owner:u64,pub sequence:u64,pub contact:Contact,pub impulse:[f64;2],
+    pub response: ExternalResponse,
     /// Actual presolve contact-point velocity, not Hatch post-solve speed.
     pub incoming_velocity:[f64;2],
 }
-const _:()={assert!(std::mem::size_of::<ExternalContact>()<=128);};
+const _:()={assert!(std::mem::size_of::<ExternalContact>()<=256);};
 /// Actual Car.swing notification, copied before any owner replacement.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct DoorShut {
@@ -488,9 +496,9 @@ impl NativeMotion {
         if owner==0||sequence==0||self.external_contacts.iter().any(Option::is_some)
             ||self.last_external.is_some_and(|(o,s)|o==owner&&s>=sequence){return Err(Error::Sequence);}
         for (i,c) in records.iter().enumerate(){if let Some(c)=c
-            && (c.owner!=owner||c.sequence!=sequence||c.other==Key::Foreground
+            && (c.owner!=owner||c.sequence!=sequence||c.other==c.source
                 ||!c.impulse.into_iter().chain(c.incoming_velocity).chain(c.contact.point).chain(c.contact.normal).chain([c.contact.hit]).all(f64::is_finite)
-                ||records[..i].iter().flatten().any(|r|r.other==c.other)){return Err(Error::Invalid);}
+                ||records[..i].iter().flatten().any(|r|(r.source==c.source&&r.other==c.other)||(r.source==c.other&&r.other==c.source))){return Err(Error::Invalid);}
         }
         self.external_contacts = *records;self.last_external=Some((owner,sequence));Ok(())
     }
@@ -599,6 +607,21 @@ impl NativeMotion {
                 let e = Error::Contact(e);
                 self.fatal = Some(e);
                 return Err(e);
+            }
+            // The one Scene already advanced this same full-ID loose body.
+            // Validate its current frame receipt; never run legacy coast or
+            // zero its external velocity under a later support hold.
+            if let Some(external)=v.vehicle.car.external_motion {
+                if self.last_external!=Some((external.owner,external.sequence)) {
+                    return Err(Error::Sequence);
+                }
+                v.already_advanced=false;
+                v.held=false;
+                v.active=true;
+                self.active.push(v.vehicle.id());
+                v.transform=Some(presentation::car_transform(&v.vehicle.car,&v.vehicle.support,ground)
+                    .map_err(|_|Error::MissingBody)?);
+                continue;
             }
             // The final shared Game boarding tick already advanced this same
             // body. Consume its one-step receipt without a second coast clock.
@@ -1055,14 +1078,16 @@ impl NativeMotion {
         effects.begin_external_contacts(self.last_external)?;
         for i in 0..self.external_contacts.len(){
             if let Some(hit)=self.external_contacts[i].take(){
-                let car=game.body(Key::Foreground).ok_or(Error::MissingBody)?.car;
+                let car=self.actual_body(game,traffic,hit.source)?.car;
                 if car.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence){return Err(Error::Sequence);}
+                if matches!(hit.response,ExternalResponse::AlreadySolved)
+                    && self.actual_body(game,traffic,hit.other)?.car.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence){return Err(Error::Sequence);}
                 if let Key::City(id)=hit.other
                     && game.body(hit.other).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&traffic.retired_before_contacts(id){
                     self.counters.external_retired_before_effects+=1;continue;
                 }
                 let ca=car.collision_circles().map_err(Error::Contact)?;
-                self.pair(game,traffic,ground,Key::Foreground,hit.other,&ca,effects,Some(hit),contact)?;
+                self.pair(game,traffic,ground,hit.source,hit.other,&ca,effects,Some(hit),contact)?;
             }
         }
         effects.end_external_contacts()?;
@@ -1314,7 +1339,7 @@ impl NativeMotion {
             // Rapier has already solved this pair for the Hatch. Relay exactly
             // its opposite impulse to the still-legacy owner; NO separation,
             // velocity rewrite or second impulse is applied to the Hatch.
-            if !kinematic_b{
+            if !kinematic_b&&matches!(e.response,ExternalResponse::LegacyRelay){
                 bc.vx+=e.impulse[0]/bc.mass();bc.vy+=e.impulse[1]/bc.mass();
                 let d=bc.dimensions();let iz=0.9*bc.mass()*(d.length*d.length+d.width*d.width)/12.;
                 bc.w+=((e.contact.point[0]-bc.x)*e.impulse[1]-(e.contact.point[1]-bc.y)*e.impulse[0])/iz;

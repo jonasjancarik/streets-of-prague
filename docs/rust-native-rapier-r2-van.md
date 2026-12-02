@@ -1,0 +1,114 @@
+# Owned Default Van in the shared R2 Scene
+
+This opt-in slice adds the genuine Source Default Van to the existing dynamic
+Original Hatch. It uses the actual owned City ID/lease, preformed Van body,
+cabins, SELF driver and two front doors. It does not substitute a Sedan or add a
+handling mode. The normal Physical baseline remains available without R2.
+
+The authored profile is2200kg,5.2×2.0×2.3m,RWD, front/rear axles1.7/−1.65,
+track1.69 and wheel radius0.34. Source weather is1.1 and toughness4.5. The same
+existing four-wheel preparation derives COM,inertia,springs,damping,steering and
+drive inputs from that profile. A coefficient above1 is valid; it is not a
+normalized weather Condition. Wet/snow inputs still use the real Source road
+multiplier on the retained four wheels. Wall damage is
+`max(0,closing−toughness)*0.85`; landing damage retains its existing Source rule.
+
+## Authority and ownership
+
+The original Hatch and one owned Van are dynamic in the SAME CPU Scene. Both
+controllers update before one world step; both full poses, origin velocities,
+angular velocities and four wheel readbacks publish with the same epoch/sequence.
+The existing post-boarding Core callback remains the only chosen car mover, after
+the unchanged lane-assist/Satnav input filter. There is no copied logical Car,
+second Scene step, new clock or parallel legacy advancement.
+
+When Game hosts the Van, NativePlayerVehicle retains the original Hatch. At
+Source LEFT/Rise/return, the same Van lease moves to NativeMotion; its external
+readback bypasses legacy coast. The same controller persists through remount,
+pause and GPU loss. Required support includes both cars and sleeping props.
+Missing actual geometry/support/consumer capacity holds before stepping.
+Whole logical load creates a new Scene. Source v1/v2 save fields are unchanged;
+the occupied Van is saved, while transient wheel/backend state is not serialized.
+
+Normal receipts name the actual source and other full body keys. A migrated
+dynamic pair delivers gameplay/dent/collision effects once with `AlreadySolved`
+and no second physical impulse. A still-legacy peer uses the existing normal-only
+`LegacyRelay`, with its explicit frictionless, infinite-mass/one-dt approximation.
+Police pair callbacks and the one cycle effect Step remain intact. Two chassis
+touching the same person select its strongest real contact before consuming the
+existing once-only full-ID witness. No speculative people/IDs/RNG are introduced.
+
+One sealed mapped-prop batch includes both real body identities. Occupied dynamic
+landing, own prop notices and Wall stay ordered; parked-owner notices retain their
+actual emitter. Fixed-bin detachment still accepts one genuine source knock per
+row, bound to the chassis which accepted it. It adds no second shove or event
+family. Existing Source cooldowns and numeric thresholds remain intact.
+
+## Presentation and bounds
+
+The unchanged near body/cabin/plate data uses a fixed per-instance64B external
+wheel bank. All four actual phases, steering and suspension values are used for
+both controlled and returned-loose Van; rigid body tilt is not applied twice.
+Legacy near pictures use the existing neutral external branch. The pose stride
+remains144B. Both complete Source shader profiles and the legacy composed variant
+are checked. Near-bank CPU capacities and its additional65,536B GPU buffer are
+included in existing32MiB/512MiB bounds; no frame resource allocation is added.
+CPU picture history retains the actual external phase/registration after return
+so renderer recreation cannot seed it from a new position. This history owns no
+Car or City lease. Van seated Eye keeps its existing chase fallback.
+
+The real Home CPU pair measured 24,433,488 B shapes and 307,394 B owner records.
+The fixed second-chassis shape reservation adds128B; complete accepted Western
+geometry plus both canonical stem slots therefore reserves66,041,280B, below
+63MiB by19,008B. Owner records stay within the existing1MiB part of64MiB Scene.
+No source faces, population or global limits are reduced or raised. Real overlap
+can still refuse admission. Worker/cache/source-map accounting remains unchanged.
+
+## Practical qualification
+
+Root runs the existing owned-vehicle observer with:
+
+```text
+node scripts/rust-sedan-smoke.mjs --vehicle=van --rapier-r2-check --binary=EXE --seed-profile=GENUINE_UJEZD_FOOT_PROFILE --seed-slot=hand:1 --near-traffic-cache=FILE
+```
+
+Its Source validator derives only the existing car/heading fields. The same
+ordinary E exit, vacant-body picture, entry/cancel/same-ID remount, short throttle
+and steering, pause, F5/menu/fresh and real Destroyed/GPU recovery remain required.
+The flag checks the actual keyed pair, one Game/Scene clock, four wheel data,
+returned lease/picture and both published source positions. It records full
+physics status in the existing trace. TPV, on-foot Eye and normal overhead views
+need Root's visual review; no per-ID GPU visibility counter is invented.
+
+The first runnable scope requires genuine Ujezd startup-stock geography. The
+native owned restore currently keeps the real default Original there; full-Praha
+owned startup must first use Source's actual geographic startup-stock placement.
+Clamped far support or moving the Original for test convenience is not admitted.
+Other owned classes/variants, additional dynamic City bodies, full police/officer
+interoperability, upper wood/falling trees and high-speed/rollover qualification
+remain required follow-ons. No native performance/audio-output claim is made.
+
+## Checks
+
+The real Home pair retains its actual lease, source World/support and two distinct
+bodies through120 single Scene steps, genuine dynamic-pair contact and foreign-ID
+refusal. It also checks cold first-use query visibility without an extra step.
+The existing legacy-relay receiver and new AlreadySolved receiver check one event,
+no duplicate solver response and stale replay refusal. The near renderer checks
+actual independent wheel data, rigid tilt, unchanged registration and no second
+distance clock, alongside existing composed Naga/layout and bounded-driver cases.
+The owned observer Source/self-test passes. Root owns combined build/device/live
+acceptance; CPU checks alone do not qualify the practical route.
+
+Final Native all-target feature Clippy passes. The real pair and first-query
+checks pass together with the existing capacity case; the keyed audio receiver
+passes its real full-ID emitter/order/replay checks. The near renderer batch has
+11 passes and one existing cache-dependent ignored case, including all composed
+shader variants. Both actual external-car receiver cases pass. Shared release,
+Wasm and device acceptance remain Root's combined batch. Default Native bin
+Clippy also passes.
+
+Early private checks failed on a stale test type path, the real profile weather
+range assumption, one old test literal, test float syntax and style/borrow issues.
+These are retained as failed development results, not live receipts. No lane
+game/GPU/release run was performed.

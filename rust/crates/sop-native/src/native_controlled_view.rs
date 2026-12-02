@@ -1,6 +1,7 @@
 //! One actual controlled city's retained picture/history owner. No gameplay,
 //! clock, camera policy, pipelines or resources are created here. GPU absence
-//! skips prepare; only a proven same-epoch returned lease releases CPU history.
+//! skips prepare; a proven same-epoch return hands picture history to the near
+//! bank. External wheel history additionally survives renderer recreation.
 use crate::presentation::{ControlledFourWheel, ControlledRole};
 use anyhow::{Context, Result, ensure};
 use sop_core::{Camera, city_identity::CityActorId};
@@ -26,6 +27,10 @@ pub struct State {
     prepares: u64,
     handoffs: u64,
     last_returned: Option<(u32, CityActorId)>,
+    /// External wheel phase/registration survives a renderer-only reset even
+    /// after the real lease has returned to Motion. This is picture history,
+    /// never a second Car or CityActorLease.
+    external_returned:Option<Owned>,
 }
 pub struct Inputs<'a> {
     pub epoch: u32,
@@ -45,6 +50,7 @@ enum Change {
     Body,
     Pending,
     Return,
+    History,
 }
 impl State {
     /// Run before moving a game lease. An error never replaces an existing pair.
@@ -61,6 +67,7 @@ impl State {
     }
     pub fn adopt(&mut self, epoch: u32, motion: ControlledMotion) -> Result<()> {
         self.can_adopt(epoch)?;
+        if self.external_returned.as_ref().is_some_and(|o|o.motion.id()==motion.id()){self.external_returned=None;}
         self.owned = Some(Owned { epoch, motion });
         self.role = None;
         self.awaiting_return = false;
@@ -73,6 +80,8 @@ impl State {
     pub fn id(&self) -> Option<CityActorId> {
         self.owned.as_ref().map(|o| o.motion.id())
     }
+    pub fn history_id(&self)->Option<CityActorId>{self.id().or_else(||self.external_returned.as_ref().map(|o|o.motion.id()))}
+    pub fn has_external_history(&self)->bool{self.external_returned.is_some()}
     pub fn epoch(&self) -> Option<u32> {
         self.owned.as_ref().map(|o| o.epoch)
     }
@@ -87,6 +96,8 @@ impl State {
         serde_json::json!({"id":self.id(),"epoch":self.epoch(),"role":self.role,
             "registration":self.owned.as_ref().and_then(|o|o.motion.registration()),
             "packet_ready":self.packet.is_some(),"near":self.packet.as_ref().is_some_and(|p|p.near()),
+            "external_wheels":self.packet.as_ref().and_then(|p|p.external_wheels()).map(|e|e.values),
+            "external_returned":self.external_returned.as_ref().map(|o|serde_json::json!({"epoch":o.epoch,"id":o.motion.id(),"registration":o.motion.registration()})),
             "pending_return":self.awaiting_return,
             "prepares":self.prepares,"handoffs":self.handoffs,"last_returned":self.last_returned,
             "cpu_bytes":self.retained_bytes()})
@@ -113,6 +124,10 @@ impl State {
             return Ok(Change::Body);
         }
         if let Some(returned) = returned {
+            if self.owned.is_none()&&let Some(o)=&self.external_returned{
+                ensure!(o.epoch==epoch&&o.motion.id()==returned,"foreign/stale external history");
+                return Ok(Change::History);
+            }
             let o = self
                 .owned
                 .as_ref()
@@ -164,11 +179,16 @@ impl State {
                     .renderer
                     .restore_near_city_motion(input.source, &owned.motion)?;
                 self.last_returned = Some((owned.epoch, owned.motion.id()));
-                self.owned = None;
+                if owned.motion.external_history(){
+                    self.external_returned=self.owned.take();
+                }else{self.owned=None;}
                 self.packet = None;
                 self.role = None;
                 self.awaiting_return = false;
                 self.handoffs = self.handoffs.saturating_add(1);
+            }
+            Change::History=>{
+                input.renderer.restore_near_city_motion(input.source,&self.external_returned.as_ref().unwrap().motion)?;
             }
             Change::Pending | Change::Empty => {
                 self.packet = None;
@@ -231,6 +251,7 @@ mod tests {
         assert!(state.adopt(2, motion()).is_err());
         assert_eq!(state.status(), before);
         let body = ControlledFourWheel {
+            external:None,
             id: lease.id(),
             class,
             transform: Transform {

@@ -1,4 +1,4 @@
-//! R2 original Hatch owner. Forces/controller update do not step the Scene.
+//! R2 Original Hatch and admitted Default Van controllers. Updates never step the Scene.
 //! Map/render coordinates are [east,up,-north]; model +X forward,+Y up.
 use super::{Error, backend::Backend, raycast_vehicle::*};
 use rapier3d_f64::{
@@ -34,8 +34,21 @@ impl Hatch {
         car: &Car,
         matrix: [[f64; 4]; 4],
     ) -> Result<Self, Error> {
+        Self::insert_class(backend,car,matrix,FourWheelClass::Hatch)
+    }
+    /// Same four-wheel owner/math, admitted only for the actual default Van.
+    /// City lease/role and complete source support are the host's preflight.
+    pub(super) fn insert_owned_van(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        let mut vehicle=Self::insert_class(backend,car,matrix,FourWheelClass::Van)?;
+        // A later-admitted body joins the existing Scene clock, never starts a
+        // second simulation sequence or advances a legacy owner to catch up.
+        vehicle.sequence=sequence;
+        Ok(vehicle)
+    }
+    fn insert_class(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass)->Result<Self,Error>{
         let c = car.four_wheel().ok_or(Error::Invalid)?;
-        if c.class != FourWheelClass::Hatch
+        if c.class != class
+            || (class==FourWheelClass::Van&&(c.variant.is_some()||!sop_core::traffic::CityVehicle::supported_player_four_wheel(car)))
             || car.external_motion.is_some()
             || car.physical.is_some()
         {

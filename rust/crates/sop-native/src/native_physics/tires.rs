@@ -41,10 +41,10 @@ impl Tires {
             conditions.wet,
             conditions.snow,
             conditions.street_snow,
-            spec.weather,
         ]
         .into_iter()
         .all(|v| v.is_finite() && (0. ..=1.).contains(&v))
+            || !spec.weather.is_finite() || spec.weather < 0.
         {
             return Err(Error::Invalid);
         }
