@@ -5,6 +5,7 @@ use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;
 mod action;
 mod appearance;
+pub mod mapped_fences;
 pub mod avatar;
 pub mod cycles;
 mod decoder;

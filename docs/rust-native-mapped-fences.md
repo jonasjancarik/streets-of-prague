@@ -76,3 +76,17 @@ actual fence`[24.69,-137.44]→[27.97,-137.25]`, then uses a genuine WalkingWay
 about193m toward the authored hedge`[-187,-56.1]→[-185.6,-77.8]`. Support/access
 and pictures still require ordinary game qualification; no teleport or invented
 fence location is a substitute.
+
+## Canonical procedural atlas prerequisite
+
+The original Source `pickets`, `leaves`, `barrier` and both `ironwork` Canvas
+constructors are exported once by `scripts/rust-generate-mapped-fences.mjs`
+in a blank GPU-disabled browser, using actual Three187 texture defaults.
+The embedded `SOPFENC1` bank is11,851B compressed/229,376B decoded across all
+five maps; the bounded World decoder validates canonical source/cache/pixel
+hashes, complete ordered ranges and actual SRGB/flip/repeat/filter metadata.
+It owns an independent immutable ModelIdentity and no map/World/actor pin.
+No runtime browser, texture synthesis, network request or new packaging flag is
+needed for these small original procedural maps. Actual photographed close
+fence/hedge textures remain separate genuine runtime assets in the full feature.
+This CPU atlas prerequisite is not yet a picture/placement/GPU readiness claim.

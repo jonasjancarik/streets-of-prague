@@ -30,3 +30,6 @@ rust/third_party/rstar/** -text
 rust/third_party/rstar/*.json text eol=lf
 # Canonical unmodified Source standing-tree constructor bank.
 rust/assets/standing-trees-v1.bin.gz binary
+
+# Original canonical Source fence and hedge procedural atlases.
+rust/assets/mapped-fences-v1.bin binary
