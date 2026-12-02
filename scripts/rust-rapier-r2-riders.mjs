@@ -10,6 +10,10 @@ const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const selectionRadius=200; // Actual replay riders were152–178m north, still in Home52_61.
 const routeProbeLimit=64;
+// Ordinary control targets only; the actual vehicle solver owns every step.
+// A 9m/s follower cannot catch a6.75m/s courier above the Source3.5m/s threshold.
+const contactCruise=13,localRadius=32,localRegion=48;
+const controlProfile={corridor_cruise:9,contact_cruise:contactCruise,local_radius:localRadius,local_region:localRegion};
 export function riderRouteCandidate(s,goal){
  const r=s.drive_route;
  assert(r&&['ready','missing','outside','no_route','error'].includes(r.state),'invalid actual encounter directions state');
@@ -27,13 +31,13 @@ export function riderRouteCandidate(s,goal){
  return{way,summary,rejection:null};
 }
 // Observer feasibility only: this is not a predicted collision or a route.
-// A departing6.75m/s rider cannot yield Source's >3.5m/s normal threshold
-// when followed at9m/s. Select a real front-sector/approaching body instead.
+// Select a real front-sector body that the ordinary control target can approach
+// above Source's normal threshold; this neither predicts nor fabricates a hit.
 export function riderApproach(car,p){
  const dx=p.x-car.x,dy=p.y-car.y,distance=Math.hypot(dx,dy);
  if(!p.rider||p.level!==0||!Number.isFinite(distance)||distance<.1||distance>selectionRadius)return null;
  const heading_error=wrap(Math.atan2(dy,dx)-car.h);
- const radial_velocity=(p.vx*dx+p.vy*dy)/distance,closing_bound=9-radial_velocity;
+ const radial_velocity=(p.vx*dx+p.vy*dy)/distance,closing_bound=contactCruise-radial_velocity;
  if(!Number.isFinite(closing_bound)||Math.abs(heading_error)>Math.PI/3||closing_bound<=4)return null;
  return{distance,heading_error,radial_velocity,closing_bound};
 }
@@ -182,7 +186,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
   directions.push({sha256:createHash('sha256').update(raw).digest('hex'),bytes:Buffer.byteLength(raw),way});
   let segment=1;
   for(let n=0;n<10000&&segment<way.points.length&&!accepted;n++){
-   target=closeRider(16);
+   target=closeRider(localRadius);
    if(target){localTarget=target.id;break;}
    const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{wheelbase:s.game.car.axles.front-s.game.car.axles.rear,
     radius:s.game.car.physical_spec.radius,cruise:9,turnSpeed:2,arrival:1.2,earlyCornerBrake:true});
@@ -193,10 +197,10 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  }
  let localStart=null;
  for(let n=0;n<1800&&!accepted;n++){
-  if(!localTarget){target=closeRider(16);if(!target){await advance({handbrake:true});continue;}localTarget=target.id;}
+  if(!localTarget){target=closeRider(localRadius);if(!target){await advance({handbrake:true});continue;}localTarget=target.id;}
   target=(s.traffic.cycle_poses??[]).find(p=>same(p.id,localTarget)&&p.rider);assert(target,'actual nearby target retired; no fabricated rider');
   const car=s.game.car,dist=Math.hypot(target.x-car.x,target.y-car.y);
-  assert(dist<=28,'local contact attempt left bounded genuine encounter region');
+  assert(dist<=localRegion,'local contact attempt left bounded genuine encounter region');
   if(!localStart)localStart={point:[car.x,car.y],target:structuredClone(target)};
   // These finite actual samples are local readiness evidence, not a certificate
   // for the whole swept chassis or a moving traffic corridor. Native contacts
@@ -205,7 +209,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
   assert(Math.abs(angle)<Math.PI/2,'selected rider passed behind; refusing a speculative forward U-turn');
   await clearForward('local-live-target');
   const control=pursuit(s,0,[car.x,car.y],[[target.x,target.y]],{wheelbase:car.axles.front-car.axles.rear,
-   radius:car.physical_spec.radius,cruise:9,turnSpeed:3,arrival:.05});
+   radius:car.physical_spec.radius,cruise:contactCruise,turnSpeed:3,arrival:.05});
   await advance(control.input);
   if(dist<best-.03){best=dist;stalled=0;}else stalled++;assert(stalled<600,'ordinary local encounter is not progressing');
  }
@@ -244,13 +248,13 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++){s=await step({handbrake:true},1);ticks++;guard(s);validateCycles(s);}
  assert(s.game.driving&&!s.game.boarding.play);
  mark('r2-rider-original-remounted',s);
- return{status:s,receipt:{start,target:accepted.event.car,approach_target:approachTarget,approach_goal:approachGoal,selection,candidate_routes:routeChecks,candidate_route_probe_limit:routeProbeLimit,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,surface_probe_policy:'three actual forward samples per2m/.1rad/level-or-phase change; native support and contacts every fixed step',captures,
+ return{status:s,receipt:{start,target:accepted.event.car,approach_target:approachTarget,approach_goal:approachGoal,selection,candidate_routes:routeChecks,candidate_route_probe_limit:routeProbeLimit,control_profile:controlProfile,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,surface_probe_policy:'three actual forward samples per2m/.1rad/level-or-phase change; native support and contacts every fixed step',captures,
   observed_full_ids:[...observed.keys()],collision_count:s.game.collisions,damage:s.game.car.damage,
   legacy_nonmigrated_peers_kinematic:true,encounter_cycle_authority:'same_scene_finite_mass_dynamic_bike',finite_count_only_reservation:true,
   bag_branch_qualified:accepted.bag!==null,ragdoll_qualified:false,forced_encounter:false,visual_review_required:true}};
  }catch(error){
   const way=directions.at(-1)?.way;
-  const partial={start,target:target?.id,selection_radius:selectionRadius,selection,candidate_routes:routeChecks,candidate_route_probe_limit:routeProbeLimit,initial_turn:initialTurn,ticks,probes,accepted,last_control:lastControl,last_probe:lastProbe,last_directions:lastDirections,
+ const partial={start,target:target?.id,selection_radius:selectionRadius,selection,candidate_routes:routeChecks,candidate_route_probe_limit:routeProbeLimit,control_profile:controlProfile,initial_turn:initialTurn,ticks,probes,accepted,last_control:lastControl,last_probe:lastProbe,last_directions:lastDirections,
    mounted_riders:(s.traffic.cycle_poses??[]).filter(p=>p.rider).slice(0,8).map(p=>({id:p.id,point:[p.x,p.y],velocity:[p.vx,p.vy],level:p.level,courier:p.courier,distance:Math.hypot(p.x-s.game.car.x,p.y-s.game.car.y),approach:riderApproach(s.game.car,p)})),
    nearby_vehicles:[...(s.traffic.poses??[]),...cyclePoses(s),...(s.motion?.poses??[])].map(p=>({id:p.id,point:[p.x,p.y],velocity:[p.vx,p.vy],rider:Boolean(p.rider)})).filter(p=>Math.hypot(p.point[0]-s.game.car.x,p.point[1]-s.game.car.y)<=20).slice(0,8),
    last:{point:[s.game.car.x,s.game.car.y],h:s.game.car.h,
@@ -272,8 +276,9 @@ export function selfTest(){
  const bad=routeState(40);bad.drive_route.from[0]=1;assert.throws(()=>riderRouteCandidate(bad,[40,0]),'invalid Source/body proof is not an unreachable-candidate retry');
  const driver={x:0,y:0,h:0};
  const candidate={x:12,y:0,vx:-6.75,vy:0,level:0,rider:{}};
- assert.equal(riderApproach(driver,candidate).closing_bound,15.75);
- assert.equal(riderApproach(driver,{...candidate,vx:6.75}),null,'departing rider cannot reach Source threshold at9m/s');
+ assert.equal(riderApproach(driver,candidate).closing_bound,19.75);
+ assert.equal(riderApproach(driver,{...candidate,vx:6.75}).closing_bound,6.25,'ordinary controls can overtake the actual courier profile');
+ assert.equal(riderApproach(driver,{...candidate,vx:10.25}),null,'insufficient closing speed must still refuse selection');
  assert.equal(riderApproach(driver,{...candidate,x:-12}),null,'no forced forward U-turn');
  assert.equal(riderApproach(driver,{...candidate,level:-1}),null,'no invented layer connection');
  assert.equal(riderApproach(driver,{...candidate,vx:NaN}),null);

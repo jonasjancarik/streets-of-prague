@@ -1,5 +1,28 @@
 # Rust parallel implementation
 
+## Recovered assignments, 2 December after reboot
+
+Integration recovered `codex/rust-engine-completion` at `79f26e9c`. Completed
+Moto/tram-night build `14ed8eb1` (native `1da7e39a`) is preserved; only unfinished
+ordinary checks resume. Old terminal sessions and worker PIDs are invalidated
+against actual reboot/process state. Existing accepted starter, tram passenger,
+headlight and Charles evidence is reused.
+
+- `rust-bus-passenger` / `codex/rust-bus-passenger` resumes its existing complete
+  route176 passenger WIP, including native consumers, shared transit clock,
+  inspector/HUD/audio/save and proposed Main wiring.
+- `rust-presentation-sedan` / `codex/rust-rapier-r2-nearby-sedan` resumes measured
+  finite nearby Sedan authority, genuine catalogue admission, solved NPC world/
+  landing notices, existing presentation and Source ownership/save consumers.
+- `rust-generated-lighting` / `codex/rust-generated-lighting` continues authentic
+  street/path fill after preserving the clean tram-night tree. All source rows,
+  the shared16MiB map budget and existing8MiB runtime lamp kit remain explicit.
+
+Root retains shared-contract/application and serialized GPU acceptance ownership.
+Workers return complete runnable slices and focused checks with separate Cargo
+outputs. The suspected missing HUD glyphs were disproved against original pixels;
+no publication fix or additional precision corpus is planned.
+
 ## Execution update, 1 December: end-to-end feature ownership
 
 The user approved this workflow to shorten integration time. One feature owner

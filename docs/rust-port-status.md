@@ -2,6 +2,33 @@
 
 ## Playable integration checkpoint, 2 December
 
+After the16:03:57CET machine reboot, integration is recovered at `79f26e9c`.
+The immutable `14ed8eb1` hash and completed R12 build receipts match. The old
+terminal/PID claims are retired: no game, build or lane process survived, and
+the unfinished Moto directory has only an isolated profile, not a result.
+That interruption is recorded separately without changing any frozen or failed
+receipt. Existing bus/Sedan worktrees are preserved and their owners resumed;
+generated lighting continues in its own worktree. No accepted baseline is rebuilt.
+
+Tram night receipt `1796224448049-12236` now passes ordinary real-platform
+approach/wait and all three same-actor night TPV/Eye/normal-overhead pictures on
+`14ed8eb1`, with one clean exit. All three are reviewed: authentic tram, cabin/
+road light and shared mapped illumination are present. Individual marker-pixel
+coverage and broad night/scene parity are not claimed. The accepted all-service
+passenger lifecycle is reused rather than repeated for these pictures.
+
+Owned-Moto receipt `1796224377827-1412` exposes an observer dispatch error: the
+ordinary validator still calls Bike despite the selected Moto check. Its actual
+state has the genuine260kg two-ray Moto owner and validates through the existing
+Moto validator. Only that dispatch is corrected. Rider receipt
+`1796224383786-10544` produces no contact/ejection and zero collisions/damage;
+it reaches an old target position while the real courier departs. The observer
+now hands off to ordinary local pursuit within32m, retaining a48m region and
+using a13m/s control target so it can overtake a6.75m/s courier above the unchanged
+Source contact threshold. These are recorded control inputs, not native motion,
+actor, clock or RNG edits; no rider kind is filtered. Both failed receipts remain
+failed and will be replayed together on the unchanged binary.
+
 Combined Moto/tram-night candidate `14ed8eb1` (native source `1da7e39a`) passes
 all52 shared physics cases, affected World/Render/Native all-target strict,
 default Native strict, feature release and shared Wasm. Focused actual tram

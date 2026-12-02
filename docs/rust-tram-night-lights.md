@@ -1,5 +1,17 @@
 # Source tram night pools and markers
 
+## Connected night pictures, 2 December
+
+Frozen `14ed8eb1`, receipt `1796224448049-12236`, passes the actual clock-only
+night setup, ordinary Újezd platform approach/wait and three paused same-actor
+TPV/Eye/normal100m overhead captures. Root reviewed all three; the actual tram,
+cabin and road pools remain present with mapped illumination. One child exits0.
+Actual current-picture and submitted-cohort metadata retain the genuine actor,
+fitted optics and shared map counts. This does not independently prove raster
+coverage of each tiny marker or complete night appearance. Existing accepted
+all-service ride/fare/alight/save/GPU evidence on `6a962302` is reused; no extra
+full passenger lifecycle is added for lighting. No audio/FPS claim.
+
 This bounded addition consumes actual scheduled Native tram pictures in the
 existing shadow-level-zero lamp maps. Source authority is `lamps.ts`1413–1449,
 `trams.ts::sync` and `TramStreetView::lampOrigin`. It adds no actor, timetable,
