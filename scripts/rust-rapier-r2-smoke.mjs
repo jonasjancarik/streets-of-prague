@@ -16,7 +16,15 @@ const finite=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite),sam
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 export function validate(s){
  assert(!s.physics?.r2_unsupported_trunk,`unsupported genuine standing-trunk contact: ${JSON.stringify(s.physics?.r2_unsupported_trunk)}`);
- assert(!s.physics?.r2_consumer_wait,`required legacy contact consumer unavailable: ${s.physics?.r2_consumer_wait}`);
+ // A zero-step preparation hold can wait for an actual same-epoch graph job.
+ // Missing consumers without such work remain immediate semantic refusals.
+ const nav=s.navigation,metadata=nav?.metadata;
+ const preparing=s.physics?.r2_consumer_wait==='actual_car_graph'
+  &&Number.isSafeInteger(s.physics.epoch)&&s.physics.epoch>0
+  &&s.batch?.completed===0&&s.batch.reason==='preparing'
+  &&!nav?.errors?.length&&!metadata?.errors?.length
+  &&(nav?.pending_tiles>0||(metadata?.pending_jobs>0&&metadata.pending?.epoch===s.physics.epoch));
+ assert(!s.physics?.r2_consumer_wait||preparing,`required legacy contact consumer unavailable: ${s.physics?.r2_consumer_wait}`);
 }
 export function check(s){
  validate(s);const p=s.physics;

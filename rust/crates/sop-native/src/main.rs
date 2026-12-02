@@ -7921,7 +7921,33 @@ impl ApplicationHandler<Event> for App {
                             Ok(tiles)=>{self.police.metadata_error=None;tiles},Err(error)=>{self.police.metadata_error=Some(format!("{error:?}"));&[]}
                         }
                     }else{&[]};
-                    stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.missions.as_ref().and_then(|m|m.target()),police,&self.runtime,&self.proxy);
+                    // Traffic's real330m graph is metadata interest, separate
+                    // from full render/physics packets. Reserved cook headroom
+                    // must not make an otherwise supported nearby car lose its
+                    // genuine streets just because optional scenery is queued.
+                    let extra=(||->anyhow::Result<([sop_world::streaming::TileId;128],usize)>{
+                        let mut tiles=[sop_world::streaming::TileId(0,0);128];let mut len=0;
+                        for &tile in police {
+                            if tiles[..len].contains(&tile){continue;}
+                            anyhow::ensure!(len<tiles.len(),"city metadata tile union limit");
+                            tiles[len]=tile;len+=1;
+                        }
+                        if self.options.traffic {
+                            // Look ahead with real metadata; consumer queries
+                            // still use their authentic330m neighborhood.
+                            stream.coverage.around(from,500.,&mut self.city_nearby)?;
+                            for &(_,tile) in self.city_nearby.entries(){
+                                if tiles[..len].contains(&tile){continue;}
+                                anyhow::ensure!(len<tiles.len(),"city metadata tile union limit");
+                                tiles[len]=tile;len+=1;
+                            }
+                        }
+                        Ok((tiles,len))
+                    })();
+                    let (extra,len)=match extra{Ok(value)=>value,Err(error)=>{
+                        self.fail(event_loop,format!("city metadata interest: {error:#}"));return;
+                    }};
+                    stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.missions.as_ref().and_then(|m|m.target()),&extra[..len],&self.runtime,&self.proxy);
                 }
                 let photo_interest=match self.photo.streaming(self.scene_epoch) {
                     Ok(interest)=>interest,

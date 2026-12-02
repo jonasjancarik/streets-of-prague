@@ -18,6 +18,24 @@ use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = super::MAX_INSTANCES;
 pub const INSTANCE_BYTES: usize = size_of::<HatchPose>();
 pub const MAX_GPU_BYTES: u64 = 32 * 1024 * 1024;
+// Every consumer of the shared near-car vertex shader uses this pose ABI,
+// including ordinary police bodies that retain the legacy wheel path.
+fn pose_layout_entries(capacity: usize) -> [wgpu::BindGroupLayoutEntry; 2] {
+    std::array::from_fn(|binding| wgpu::BindGroupLayoutEntry {
+        binding: binding as u32,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new((capacity * if binding == 0 {
+                INSTANCE_BYTES
+            } else {
+                size_of::<crate::hatch::ExternalWheels>()
+            }) as u64),
+        },
+        count: None,
+    })
+}
 pub mod drivers;
 pub mod player;
 pub mod police;
@@ -830,18 +848,7 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("near traffic shared source pose storage"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(
-                            (MAX_INSTANCES * INSTANCE_BYTES) as u64,
-                        ),
-                    },
-                    count: None,
-                },wgpu::BindGroupLayoutEntry{binding:1,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64)},count:None}],
+                entries: &pose_layout_entries(MAX_INSTANCES),
             });
         let material_layout =
             self.device

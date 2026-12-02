@@ -4,6 +4,7 @@ use sop_core::police::BodyKey;
 use sop_world::models::police::PreparedPolice;
 pub const MAX_INSTANCES: usize = 16;
 pub const MAX_GPU_BYTES: u64 = 16 * 1024 * 1024;
+const EXTERNAL_WHEEL_BYTES: usize = MAX_INSTANCES * size_of::<crate::hatch::ExternalWheels>();
 #[derive(Clone, Copy)]
 pub struct Instance {
     pub id: CityActorId,
@@ -116,6 +117,7 @@ pub struct ReadyPoliceCars {
     scene: Option<Scene>,
     bodies: Vec<Body>,
     instances: wgpu::Buffer,
+    external_wheels: wgpu::Buffer,
     bind: wgpu::BindGroup,
     material: wgpu::BindGroup,
     registration: wgpu::Texture,
@@ -144,6 +146,7 @@ impl ReadyPoliceCars {
     }
     pub fn buffer_bytes(&self) -> u64 {
         self.instances.size()
+            + self.external_wheels.size()
             + self
                 .bodies
                 .iter()
@@ -237,7 +240,7 @@ impl Renderer {
             "police car original far bank/all classes required"
         );
         ensure!(
-            (s.bytes() + MAX_INSTANCES * INSTANCE_BYTES) as u64 <= MAX_GPU_BYTES,
+            (s.bytes() + MAX_INSTANCES * INSTANCE_BYTES + EXTERNAL_WHEEL_BYTES) as u64 <= MAX_GPU_BYTES,
             "police car GPU byte budget"
         );
         for b in s.bodies() {
@@ -291,18 +294,7 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("police shared source pose storage"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(
-                            (MAX_INSTANCES * INSTANCE_BYTES) as u64,
-                        ),
-                    },
-                    count: None,
-                }],
+                entries: &pose_layout_entries(MAX_INSTANCES),
             });
         let material_layout =
             self.device
@@ -328,10 +320,17 @@ impl Renderer {
                     ],
                 });
         let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("police retained 1024 poses"),
+            label: Some("police retained actual poses"),
             size: (MAX_INSTANCES * INSTANCE_BYTES) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
+        });
+        // All flags remain zero: these ordinary police wheels keep their
+        // existing compact Source pose, with no external physics wheel owner.
+        let external_wheels=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("police retained ordinary wheel defaults"),
+            contents: &[0u8;EXTERNAL_WHEEL_BYTES],
+            usage: wgpu::BufferUsages::STORAGE,
         });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one police pose binding"),
@@ -339,6 +338,9 @@ impl Renderer {
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: instances.as_entire_binding(),
+            },wgpu::BindGroupEntry {
+                binding:1,
+                resource:external_wheels.as_entire_binding(),
             }],
         });
         let view = texture.create_view(&Default::default());
@@ -424,6 +426,7 @@ impl Renderer {
             scene,
             bodies,
             instances,
+            external_wheels,
             bind,
             material,
             registration: texture.clone(),
