@@ -106,8 +106,8 @@ It preserves the existing default behavior and accepts the parent's optional
 steps. It can join `--controls-help-check --weather-check --prop-impact-check` in
 one Root qualification rather than creating another lifecycle corpus.
 
-After the existing road/streaming route, it selects a naturally admitted nearby
-real rider without rerolling. It requests bounded genuine DriveWays, then records
+Within the selected local encounter scope, it selects a naturally admitted
+nearby real rider without rerolling. It requests bounded genuine DriveWays, then records
 ordinary local steering toward that live actor distinctly from graph routing.
 Actual Surface/level/height/cell and Native collision/trunk gates remain binding.
 No spawn, placement, velocity, damage, effect, fake boarding or reward command
@@ -122,6 +122,35 @@ then remounts through ordinary E and continues the existing pause/GPU/save/menu/
 fresh lifecycle. CPU full-ID evidence plus aggregate draw evidence does not
 invent a per-person GPU counter. A missing live courier branch is reported, not
 manufactured. Real appearance and handling still require Root visual review.
+
+### Actual populated-route failure and encounter correction
+
+The first combined live receipt `1796186113164-14092` on immutable `ccb189db`
+failed before the rider helper. The old westward reverse route met a genuine
+stopped1050kg City car32:1: the Hatch repeatedly contacted it rather than
+completing a road-clear route. That failure remains failed; it does not qualify
+the rider runtime. Root's rider-only caller separates the local encounter from
+that western crossing/retirement scope and keeps the normal population.
+
+The encounter now chooses only a genuine level-zero rider within90m and the
+Hatch's forward60-degree sector, with measured radial velocity permitting more
+than4m/s closing at an ordinary9m/s target speed. This is observer feasibility,
+not a collision prediction or proof of a clear route. In particular, following
+a departing6.75m/s bike at the former5.5m/s target could never catch it. The
+chosen full ID stays fixed; retirement, unsupported ground, trunk refusal and
+other real obstruction still fail without choosing a replacement.
+
+Genuine DriveWay pursuit uses9m/s straight cruise and2m/s turns; the bounded
+local approach uses9/3m/s. Every movement input first checks three actual
+forward Surface samples at the real heading and width. These samples do not
+certify the full swept vehicle or dynamic traffic. A selected rider passing
+behind causes an explicit refusal rather than a speculative forward U-turn.
+The original120s wall/12000-step bounds remain; at most three Surface queries
+per admitted step gives a finite36000-query bound. Last selection, measured
+velocity, actual input, samples and up to eight nearby real actor summaries
+survive an unsuccessful attempt. Ordinary exit/bag-priority/remount behavior
+is unchanged. Focused syntax and selection/receipt self-checks pass; Root owns
+the next same-binary practical run.
 
 ## Focused evidence
 

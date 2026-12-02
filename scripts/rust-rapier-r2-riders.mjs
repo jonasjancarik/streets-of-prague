@@ -6,6 +6,18 @@ import{usableWay}from'./rust-taxi-route-check.mjs';
 import{actorKey,cyclePoses,validateCycles}from'./rust-smoke-cycles.mjs';
 const same=(a,b)=>actorKey({id:a})===actorKey({id:b});
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
+const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+// Observer feasibility only: this is not a predicted collision or a route.
+// A departing6.75m/s rider cannot yield Source's >3.5m/s normal threshold
+// when followed at9m/s. Select a real front-sector/approaching body instead.
+export function riderApproach(car,p){
+ const dx=p.x-car.x,dy=p.y-car.y,distance=Math.hypot(dx,dy);
+ if(!p.rider||p.level!==0||!Number.isFinite(distance)||distance<.1||distance>90)return null;
+ const heading_error=wrap(Math.atan2(dy,dx)-car.h);
+ const radial_velocity=(p.vx*dx+p.vy*dy)/distance,closing_bound=9-radial_velocity;
+ if(!Number.isFinite(closing_bound)||Math.abs(heading_error)>Math.PI/3||closing_bound<=4)return null;
+ return{distance,heading_error,radial_velocity,closing_bound};
+}
 export function riderReceipt(s,old,event){
  validateCycles(s);
  assert(same(old.id,event.car)&&event.external?.[0]===s.physics.epoch
@@ -33,10 +45,24 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
  const start={steps:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],collisions:s.game.collisions,damage:s.game.car.damage};
  const until=Date.now()+120000,directions=[];let ticks=0,probes=0,accepted=null,target=null,best=Infinity,stalled=0;
  const observed=new Map(),eventIds=new Set();
+ let selection=null,lastControl=null,lastProbe=null;
+ async function clearForward(label){
+  const car=s.game.car,ux=Math.cos(car.h),uy=Math.sin(car.h),samples=[];
+  for(const off of[-car.interaction_geometry.width/2,0,car.interaction_geometry.width/2]){
+   assert(++probes<=36000,'bounded actual road-surface probes exhausted'); // ≤3 per admitted control tick.
+   const point=[car.x+ux*2-uy*off,car.y+uy*2+ux*off];
+   const p=await call({op:'surface',x:point[0],y:point[1],level:s.game.car_support.level??0});
+   samples.push({point,ready:p.ready,level:p.level,cell:p.cell,height:p.height});
+   lastProbe={label,samples};
+   assert(p.ready&&p.level===0&&p.cell===0&&Number.isFinite(p.height),'ordinary encounter forward samples obstructed/unready');
+  }
+ }
  async function advance(input={},n=1){
   assert(ticks+n<=12000&&Date.now()<until,'bounded natural R2 rider encounter exhausted');
   const before=new Map(cyclePoses(s).filter(p=>p.rider).map(p=>[actorKey(p),structuredClone(p)]));
   for(const [key,p]of before)observed.set(key,p);
+  lastControl={input:structuredClone(input),count:n,point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,
+   target:target?{id:target.id,point:[target.x,target.y],velocity:[target.vx,target.vy]}:null};
   s=await step(input,n);ticks+=n;guard(s);validateCycles(s);
   assert(s.game.driving&&!s.game.boarding.play,'encounter lost occupied original Hatch');
   for(const event of s.cycles.contacts.events){
@@ -52,12 +78,14 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
  // No reroll: retain real normal population/clock and choose only actual bodies.
  for(let n=0;n<1200&&!target;n++){
   const c=s.game.car;
-  target=(s.traffic.cycle_poses??[]).filter(p=>p.rider&&p.level===0&&Math.hypot(p.x-c.x,p.y-c.y)<=90)
-   .sort((a,b)=>Number(b.courier!==null)-Number(a.courier!==null)
-    ||Math.hypot(a.x-c.x,a.y-c.y)-Math.hypot(b.x-c.x,b.y-c.y))[0]??null;
-  if(!target)await advance({handbrake:true});
+  const candidates=(s.traffic.cycle_poses??[]).map(p=>({p,approach:riderApproach(c,p)})).filter(p=>p.approach)
+   .sort((a,b)=>Number(b.p.courier!==null)-Number(a.p.courier!==null)||a.approach.distance-b.approach.distance);
+  target=candidates[0]?.p??null;
+  if(target)selection={point:[c.x,c.y],heading:c.h,target:structuredClone(target),approach:candidates[0].approach,
+   candidates:candidates.map(({p,approach})=>({id:p.id,courier:p.courier,...approach}))};
+  else await advance({handbrake:true});
  }
- assert(target,'no naturally admitted supported rider within bounded current graph');
+ assert(target,'no naturally admitted feasible front/approaching rider within bounded current graph');
  const targetId=target.id;
  // Genuine current DriveWay only. Local final steering aims at the live actor,
  // and is recorded as ordinary controls, never an invented routing certificate.
@@ -76,8 +104,8 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
    target=(s.traffic.cycle_poses??[]).find(p=>same(p.id,targetId)&&p.rider);assert(target,'actual rider retired during road approach');
    if(Math.hypot(target.x-s.game.car.x,target.y-s.game.car.y)<=16||s.navigation.revision!==way.revision)break;
    const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{wheelbase:s.game.car.axles.front-s.game.car.axles.rear,
-    radius:s.game.car.physical_spec.radius,cruise:5.5,turnSpeed:2,arrival:1.2,earlyCornerBrake:true});
-   if(control.reached){segment++;continue;}await advance(control.input);
+    radius:s.game.car.physical_spec.radius,cruise:9,turnSpeed:2,arrival:1.2,earlyCornerBrake:true});
+   if(control.reached){segment++;continue;}await clearForward('actual-drive-way');await advance(control.input);
   }
  }
  let localStart=null;
@@ -86,16 +114,14 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
   const car=s.game.car,dist=Math.hypot(target.x-car.x,target.y-car.y);
   assert(dist<=28,'local contact attempt left bounded genuine encounter region');
   if(!localStart)localStart={point:[car.x,car.y],target:structuredClone(target)};
-  // Query actual ready/cell/level/height ahead of each local input. Real vehicle
-  // collision and swept trunk admission remain authoritative at every tick.
-  const reach=Math.min(dist,2),ux=(target.x-car.x)/Math.max(dist,.01),uy=(target.y-car.y)/Math.max(dist,.01);
-  for(const off of[-car.interaction_geometry.width/2,0,car.interaction_geometry.width/2]){
-   assert(++probes<=6000,'bounded actual road-surface probes exhausted');
-   const p=await call({op:'surface',x:car.x+ux*reach-uy*off,y:car.y+uy*reach+ux*off,level:s.game.car_support.level??0});
-   assert(p.ready&&p.level===0&&p.cell===0&&Number.isFinite(p.height),'local ordinary encounter is obstructed/unready');
-  }
+  // These finite actual samples are local readiness evidence, not a certificate
+  // for the whole swept chassis or a moving traffic corridor. Native contacts
+  // and trunk holds still decide every real step.
+  const angle=wrap(Math.atan2(target.y-car.y,target.x-car.x)-car.h);
+  assert(Math.abs(angle)<Math.PI/2,'selected rider passed behind; refusing a speculative forward U-turn');
+  await clearForward('local-live-target');
   const control=pursuit(s,0,[car.x,car.y],[[target.x,target.y]],{wheelbase:car.axles.front-car.axles.rear,
-   radius:car.physical_spec.radius,cruise:5.5,turnSpeed:3,arrival:.05});
+   radius:car.physical_spec.radius,cruise:9,turnSpeed:3,arrival:.05});
   await advance(control.input);
   if(dist<best-.03){best=dist;stalled=0;}else stalled++;assert(stalled<600,'ordinary local encounter is not progressing');
  }
@@ -134,13 +160,15 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
  for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++){s=await step({handbrake:true},1);ticks++;guard(s);validateCycles(s);}
  assert(s.game.driving&&!s.game.boarding.play);
  mark('r2-rider-original-remounted',s);
- return{status:s,receipt:{start,target:targetId,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,captures,
+ return{status:s,receipt:{start,target:targetId,selection,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,captures,
   observed_full_ids:[...observed.keys()],collision_count:s.game.collisions,damage:s.game.car.damage,
   temporary_source_profile_kinematic_geometry:true,finite_count_only_reservation:true,
   bag_branch_qualified:accepted.bag!==null,ragdoll_qualified:false,forced_encounter:false,visual_review_required:true}};
  }catch(error){
   const way=directions.at(-1)?.way;
-  const partial={start,target:target?.id,ticks,probes,accepted,last:{point:[s.game.car.x,s.game.car.y],h:s.game.car.h,
+  const partial={start,target:target?.id,selection,ticks,probes,accepted,last_control:lastControl,last_probe:lastProbe,
+   nearby_vehicles:[...(s.traffic.poses??[]),...cyclePoses(s),...(s.motion?.poses??[])].map(p=>({id:p.id,point:[p.x,p.y],velocity:[p.vx,p.vy],rider:Boolean(p.rider)})).filter(p=>Math.hypot(p.point[0]-s.game.car.x,p.point[1]-s.game.car.y)<=20).slice(0,8),
+   last:{point:[s.game.car.x,s.game.car.y],h:s.game.car.h,
    speed:speed(s),support:s.game.car_support,collisions:s.game.collisions,damage:s.game.car.damage,
    wait:s.physics.r2_consumer_wait,refusal:s.cycles?.contacts?.last_external_refusal},
    directions:directions.map(({sha256,bytes,way})=>({sha256,bytes,revision:way.revision,length:way.length,gap:way.gap})),
@@ -149,6 +177,13 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
  }
 }
 export function selfTest(){
+ const driver={x:0,y:0,h:0};
+ const candidate={x:12,y:0,vx:-6.75,vy:0,level:0,rider:{}};
+ assert.equal(riderApproach(driver,candidate).closing_bound,15.75);
+ assert.equal(riderApproach(driver,{...candidate,vx:6.75}),null,'departing rider cannot reach Source threshold at9m/s');
+ assert.equal(riderApproach(driver,{...candidate,x:-12}),null,'no forced forward U-turn');
+ assert.equal(riderApproach(driver,{...candidate,level:-1}),null,'no invented layer connection');
+ assert.equal(riderApproach(driver,{...candidate,vx:NaN}),null);
  const car={slot:1,generation:1},person={slot:2,generation:1},look={hex:[1,2,3,4],sleeves:true};
  const old={id:car,kind:'bike',courier:null,rider:{look,seed:104729}};
  const event={car,person,bag:null,source_look:look,external:[7,9]};
