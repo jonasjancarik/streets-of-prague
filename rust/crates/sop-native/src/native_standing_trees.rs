@@ -71,7 +71,7 @@ impl App {
             wet: weather.wet as f32,
             snow: weather.cover as f32,
             storm: weather.storm as f32,
-            time: self.game.elapsed as f32,
+            time: self.weather.borrow().time as f32,
             cut,
         };
         gpu.renderer.update_standing_trees(input, |visit| {

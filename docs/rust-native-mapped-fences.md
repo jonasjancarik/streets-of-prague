@@ -1,5 +1,11 @@
 # Native static mapped fences and hedges
 
+Fence leaf wind and standing-tree sway now use the same retained accepted visual
+phase as native sky/asphalt/precipitation. Source `main.ts` advances `time.value`
+with accepted dt, then supplies it to both weather effects and `TREE_SWAY`.
+Using that existing native phase avoids freezing/jumping vegetation with Metro
+or logical-clock changes; it adds no clock, RNG, resource or geometry.
+
 The bounded static picture family now has a complete native CPU/retained-render
 path and ordinary observer. Live eye/third-person/overhead acceptance is pending.
 The shared visible fallback/captured Barrier height follows actual Source rules.

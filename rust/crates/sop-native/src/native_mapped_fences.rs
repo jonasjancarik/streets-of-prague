@@ -41,7 +41,7 @@ impl App {
         let input = sop_render::mapped_fences::Input::from_source(
             self.progress.season_day,
             self.progress.weather.conditions(),
-            self.game.elapsed,
+            self.weather.borrow().time,
             self.render_detail(), // Source furnitureCamera(fromStreet), including tilted Photo.
             self.render_detail(),
         )?;
