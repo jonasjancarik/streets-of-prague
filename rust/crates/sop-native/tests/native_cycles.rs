@@ -134,13 +134,14 @@ fn frame<'a>(
 }
 #[test]
 fn actual_cycle_shunt_ejects_into_same_crowd_then_coasts_and_holds_same_leases() {
-    cycle_contact_order(false);
+    cycle_contact_order(false,false);
 }
 #[test]
 fn after_bags_hook_failure_skips_both_passes_and_cannot_replay_the_partial_step() {
-    cycle_contact_order(true);
+    cycle_contact_order(true,false);
 }
-fn cycle_contact_order(fail_hook: bool) {
+#[cfg_attr(not(feature="rapier-physics"),allow(unused_variables,reason="External receiver case is feature gated"))]
+fn cycle_contact_order(fail_hook: bool,external:bool) {
     let f: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/cycle_admission.json"
     ))
@@ -235,6 +236,22 @@ fn cycle_contact_order(fail_hook: bool) {
             ..Default::default()
         },
     );
+    #[cfg(feature="rapier-physics")]
+    if external {
+        let car=&traffic.vehicle(id).unwrap().car;
+        let mut requests=[None;8];
+        requests[0]=Some(native_crowd::rider_reservation::Request{id,rider:car.cycle_rider().unwrap(),bag:car.courier.is_some(),region:[[car.x-8.,car.y-8.],[car.x+8.,car.y+8.]]});
+        let before_ids=ids.available();
+        state.reserve_external((7,1),&mut crowd,&walk,&world,&requests,&mut |_|true).unwrap();
+        assert_eq!(ids.available(),before_ids-1);
+        assert!(crowd.reserve_mission(&walk,7).is_err(),"actual rider credit cannot be stolen");
+        // Explicit solved-receipt receiver fixture: no live physics/contact claim.
+        game.car.external_motion=Some(sop_core::driving::ExternalMotion{owner:7,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+        let mut records=[None;32];
+        records[0]=Some(native_motion::ExternalContact{other:native_motion::Key::City(id),owner:7,sequence:1,
+            contact:sop_core::driving::body_contact::Contact{hit:6.,point:[car.x,car.y],normal:[1.,0.],impulse:true},impulse:[900.,0.],incoming_velocity:[6.,0.]});
+        motion.queue_external_contacts(7,1,&records).unwrap();
+    }
     motion
         .advance_loose_guarded(&world, 1. / 60., false)
         .unwrap();
@@ -324,6 +341,20 @@ fn cycle_contact_order(fail_hook: bool) {
     let fallen = crowd.poses().iter().find(|p| p.id == event.person).unwrap();
     assert_eq!(fallen.state, sop_core::crowd::State::Down);
     assert!(fallen.then.is_some());
+    #[cfg(feature="rapier-physics")]
+    if external {
+        assert_eq!(event.external,Some((7,1)));
+        assert_eq!(event.source_look,Some(fallen.appearance.look));
+        assert_eq!(fallen.rider_seed,original.rider.unwrap().seed);
+        assert_eq!(state.bags()[0].age,0.);
+        assert_eq!(ids.available(),1021,"only actual car, ambient and fallen actor own IDs");
+        assert_eq!(crowd.spare_ejections(),6);
+        let after=ids.available();
+        state.cancel_external(&mut crowd).unwrap();
+        assert_eq!(ids.available(),after,"unused credits already released once");
+        assert!(state.events().len()==1&&state.events()[0].bag.is_some());
+        return;
+    }
     assert_eq!(fallen.rider_seed, None);
     bridge
         .advance_cycle_presentation(&mut traffic, &mut motion, 1. / 60.)
@@ -564,3 +595,7 @@ fn cycle_contact_order(fail_hook: bool) {
     drop(traffic);
     assert_eq!(ids.available(), 1024);
 }
+
+#[cfg(feature="rapier-physics")]
+#[test]
+fn r2_count_reservation_reaches_the_same_contact_step_once(){cycle_contact_order(false,true);}

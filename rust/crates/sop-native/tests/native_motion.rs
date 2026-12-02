@@ -910,7 +910,7 @@ fn external_normal_receipt_keeps_hatch_authority_and_same_legacy_lease_once() {
     let mut motion=NativeMotion::new(Limits{slots:8,loose:8,..Default::default()}).unwrap();
     motion.preflight_external_contacts(1).unwrap();
     let mut records=[None;32];records[0]=Some(ExternalContact{other:Key::City(id),owner:7,sequence:1,
-        contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.]});
+        contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.]});
     motion.queue_external_contacts(7,1,&records).unwrap();
     assert_eq!(motion.queue_external_contacts(7,1,&records),Err(Error::Sequence));
     // The genuine legacy actor can move later in its normal phase. Identity,
@@ -933,7 +933,7 @@ fn actual_full_id_retirement_is_counted_once_but_unknown_missing_owner_faults(){
   let(_g,_batch,ids,mut host,id)=setup();let mut game=player(2.);
   game.car.external_motion=Some(sop_core::driving::ExternalMotion{owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
   let mut motion=NativeMotion::new(Limits::default()).unwrap();let mut records=[None;32];
-  records[0]=Some(ExternalContact{other:Key::City(id),owner:7,sequence:1,contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.]});
+  records[0]=Some(ExternalContact{other:Key::City(id),owner:7,sequence:1,contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.]});
   motion.queue_external_contacts(7,1,&records).unwrap();drop(host.traffic.detach(id));assert!(!ids.is_live(id));
   host.order.clear();host.retired=witnessed.then_some(id);motion.advance_loose(&Flat,1./60.,false).unwrap();
   let result=motion.collide(&mut game,&mut host,&Flat);

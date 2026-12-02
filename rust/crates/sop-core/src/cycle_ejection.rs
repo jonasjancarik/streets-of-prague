@@ -50,6 +50,26 @@ impl ThrowRider {
         hurt: u8,
         c: &mut Context<'_>,
     ) -> Result<Option<Ejected>, Error> {
+        self.run_inner(car, velocity, hurt, c, None)
+    }
+    pub fn run_with_capacity(
+        &mut self,
+        car: &mut Car,
+        velocity: [f64; 2],
+        hurt: u8,
+        c: &mut Context<'_>,
+        capacity: &mut crate::city_identity::ActorCapacity,
+    ) -> Result<Option<Ejected>, Error> {
+        self.run_inner(car, velocity, hurt, c, Some(capacity))
+    }
+    fn run_inner(
+        &mut self,
+        car: &mut Car,
+        velocity: [f64; 2],
+        hurt: u8,
+        c: &mut Context<'_>,
+        mut capacity: Option<&mut crate::city_identity::ActorCapacity>,
+    ) -> Result<Option<Ejected>, Error> {
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -63,9 +83,13 @@ impl ThrowRider {
         body_contact::validate(car).map_err(Error::Contact)?;
         let rider = car.cycle_rider();
         if rider.is_some() {
-            c.crowd
-                .preflight_spawn_at(c.graph, c.ids)
-                .map_err(Error::Crowd)?;
+            if let Some(capacity) = capacity.as_deref() {
+                c.crowd
+                    .preflight_spawn_at_with_capacity(c.graph, c.ids, capacity)
+            } else {
+                c.crowd.preflight_spawn_at(c.graph, c.ids)
+            }
+            .map_err(Error::Crowd)?;
             if car.courier.is_some() {
                 c.bags.can_drop().map_err(Error::Bag)?;
             }
@@ -105,11 +129,13 @@ impl ThrowRider {
                 .map(|_| ());
             self.work += c.crowd.last_work();
             prepared.map_err(Error::Crowd)?;
-            let person = c
-                .crowd
-                .admit(c.ids, c.ready)
-                .map_err(Error::Crowd)?
-                .ok_or(Error::AssetNotReady)?;
+            let person = if let Some(capacity) = capacity.as_deref_mut() {
+                c.crowd.admit_with_capacity(c.ids, capacity, c.ready)
+            } else {
+                c.crowd.admit(c.ids, c.ready)
+            }
+            .map_err(Error::Crowd)?
+            .ok_or(Error::AssetNotReady)?;
             self.work += 1;
             c.crowd
                 .knock(

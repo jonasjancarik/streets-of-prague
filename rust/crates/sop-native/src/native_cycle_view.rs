@@ -53,6 +53,10 @@ impl CycleAssets {
     pub fn owns(&self, m: &Model) -> bool {
         m.owns(&self.owner)
     }
+    pub fn supports(&self,model:&Model,look:SourceLook)->bool{
+        self.owns(model)&&self.figures.owns(model)&&look.hex.iter().all(|&v|v<=0xffffff)
+            &&AvatarLook::from_hex(look.hex,look.sleeves).is_ok_and(|v|v.validate().is_ok())
+    }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + self.bodies.retained_bytes()

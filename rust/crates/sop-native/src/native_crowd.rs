@@ -32,6 +32,9 @@ pub(crate) mod arrival;
 #[cfg(feature="rapier-physics")]
 #[path="native_crowd/rigid_contacts.rs"]
 pub(crate) mod rigid_contacts;
+#[cfg(feature="rapier-physics")]
+#[path="native_crowd/rider_reservation.rs"]
+pub(crate) mod rider_reservation;
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Pose {
     pub id: CityActorId,
@@ -161,6 +164,8 @@ pub(crate) struct EjectionInput<'a> {
 }
 pub struct NativeCrowd {
     #[cfg(feature="rapier-physics")]
+    riders: Option<rider_reservation::Reservation>,
+    #[cfg(feature="rapier-physics")]
     pub(crate) rigid_contacts:rigid_contacts::Frame,
     core: Crowd,
     ids: CityIds,
@@ -184,6 +189,24 @@ pub struct NativeCrowd {
     pending_mission: Option<u64>,
 }
 impl NativeCrowd {
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn extra_picture_count(&self)->usize{
+        self.core.people().iter().filter(|p|{
+            let a=p.person().appearance;!(a.group==1&&a.person==0)
+        }).count()
+    }
+    fn r2_ejection_count(&self)->usize{
+        #[cfg(feature="rapier-physics")]
+        {self.riders.as_ref().map_or(0,|r|r.remaining())}
+        #[cfg(not(feature="rapier-physics"))]
+        {0}
+    }
+    fn r2_ejection_bytes(&self)->usize{
+        #[cfg(feature="rapier-physics")]
+        {std::mem::size_of::<Option<rider_reservation::Reservation>>()}
+        #[cfg(not(feature="rapier-physics"))]
+        {0}
+    }
     pub fn new(graph: &WalkGraph, ids: CityIds, limit: usize) -> Result<Self, NetworkError> {
         Self::new_with_capacity(graph, ids, limit, limit)
     }
@@ -211,6 +234,8 @@ impl NativeCrowd {
             },
         )?;
         Ok(Self {
+            #[cfg(feature="rapier-physics")]
+            riders:None,
             core,
             ids,
             #[cfg(feature="rapier-physics")]
@@ -243,6 +268,7 @@ impl NativeCrowd {
         self.core
             .available()
             .saturating_sub(self.mission.as_ref().map_or(0, |r| r.future_count()))
+            .saturating_sub(self.r2_ejection_count())
             .min(self.ids.available())
             .saturating_sub(ambient)
     }
@@ -386,6 +412,7 @@ impl NativeCrowd {
         self.core.retained_bytes()
             + 64
             + std::mem::size_of::<mission::Reservation>()
+            + self.r2_ejection_bytes()
             + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<Pose>()
             + self.people.capacity() * std::mem::size_of::<PersonObstacle>()
             + self.velocities.capacity() * std::mem::size_of::<Option<Velocity>>()

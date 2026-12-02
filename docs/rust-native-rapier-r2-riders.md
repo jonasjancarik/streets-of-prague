@@ -1,0 +1,136 @@
+# R2 rider contact consumer
+
+This connects the existing native Source rider ejection to the opt-in original
+Hatch R2 mover. It is not default driving migration, ragdoll physics, police
+interoperability or live acceptance. Root owns the serialized device run.
+
+## Actual owners and phase
+
+`native_r2_host::prepare_r2_tick` visits genuine nearby Traffic vehicles and
+their full City IDs before Game/Scene movement. Non-held mounted actors require
+their real level-zero support, actual Source Look, matching FigureKit/Model,
+current GPU banks and the unchanged combined seven-extra-person picture bound.
+The proxy keeps the genuine Bike/Moto profile dimensions and mass. This is a
+finite gameplay-profile kinematic approximation, not an enclosure of every
+modern visual animation pose. The existing conservative canonical Fall/Getup
+person envelope applies after the real person exists.
+
+Cold startup preserves the ordinary first Traffic phase: an absent cycle effect
+owner with no admitted cycle does not deadlock Game before that phase constructs
+the owner. No early constructor/RNG or synthetic initialization tick is added.
+Every actual mounted request still requires all consumers before Scene.
+
+One private NativeCrowd reservation protects real remaining Crowd slots and
+count-only CityIds capacity. It never pops a free slot, issues an ID, constructs
+a Person/Look or draws RNG speculatively. The existing actor pool consumes a
+reserved credit atomically at actual Source `Crowd.admit`; unused count release
+does not retire an actor or advance its generation. Vacant ambient and existing
+mission/officer obligations remain protected. Eight configured people remain
+eight; a ninth person is refused before Scene. Actual bags/events remain bounded
+by the existing128/8 capacities and their genuine next-ID limits.
+
+Possible ejection sides and bag locations include the existing bounded legacy
+one-dt motion/lateral span. The host checks complete actual playable tile owners
+covering those regions and Source side/place queries, not just corner samples.
+The first profile refuses unsupported nonzero-level/bridge/tunnel spawn paths,
+nearest/indoor fallback, stale exclusion filters and missing support.
+
+The narrow Core helper visits the same first-eligible-radius nearest candidate
+order and prepares the same Source `sides` kernel. It first proves warming cannot
+change the eligible filter or invoke Source's adjacent/random fallback. Regions
+are bounded to32 nearest cells,128 candidate edges and the existing100,000 work
+limit. Source side buffers retain their actual existing GraphBudget leases;
+partial valid warming remains charged even on refusal. Lazy-work credit is
+restored on every exit. There is no clock/RNG/constructor or parallel graph.
+
+The single Scene step produces its existing genuine accumulated normal receipt.
+The receipt also carries actual presolve Hatch contact-point velocity: using
+post-solve speed could incorrectly throw a rider with a stopped velocity. No
+second Hatch response is applied. Existing Source shunt threshold3.5 and injury
+threshold9 remain. The same Source ThrowRider tips the same car, constructs one
+real person, preserves actual Look/claimed seed, knocks that person Down and
+conditionally drops its real courier bag. The opposite solved normal impulse
+then reaches the still-legacy vehicle once, with the established frictionless,
+infinite-mass, one-dt approximation explicit.
+
+`CycleEffects::begin_external_contacts/end_external_contacts` delimit only the
+existing external receipt loop. They use the already-created cycle Step, after
+the existing Crowd and Bags phases and after the existing mission callback.
+There is no second `begin_step`, Bags aging, throw constructor or contact loop.
+Unused credits release before remaining legacy pairs. Held/cancelled frames
+release the matching quota; unknown/foreign/stale owners remain errors. The
+controlled SELF path retains the existing quick-exit/health consumer and never
+creates an NPC rider. Loose mounted actors remain explicitly unsupported in
+this first profile rather than bypassing their effect owner.
+
+New cycle events expose `source_look` and optional actual external `(epoch,
+sequence)` beside existing car/person/bag IDs. `last_external_refusal` is a
+diagnostic of the last failed source preparation, not a ready/empty claim.
+Source preparation work joins the existing1M whole Step work allowance.
+
+## Lifetime and accounting
+
+The CPU Scene, identities, pending quotas and Source caches remain independent
+of GPU ownership. No per-step GPU/resource installation is added. Normal pause,
+actual device recovery and logical Source load retain their existing policy;
+backend state/quotas do not enter Source saves. A new Crowd scope invalidates old
+weak tokens. Missing readiness discards wall debt before Game/Rapier mutation.
+
+The fixed native reservation record layout and added event fields are charged
+inside the existing Scene record allowance, with actual capacities still
+reported by the NativeCrowd/contact owners. The pure layout leaf is also included
+by the standalone physics accounting carrier; it instantiates no second owner.
+The focused capacity check reports246,337B known R2 records. Primitives stay
+within the existing42×128B reservation; the unchanged full Home/West shape
+total is65,995,872B. The63MiB shape/64MiB
+Scene, GraphBudget, streaming and worker limits are unchanged. Existing
+Source/render World geometry and standing-tree guards are unchanged.
+
+## Practical observer
+
+Use the existing runner with the genuine existing Praha foot save and source
+data, adding `--rider-contact-check`. The flag adds the real `--cycles` resources.
+It preserves the existing default behavior and accepts the parent's optional
+`--fast-control-batch=6`; the actual encounter itself always uses fixed single
+steps. It can join `--controls-help-check --weather-check --prop-impact-check` in
+one Root qualification rather than creating another lifecycle corpus.
+
+After the existing road/streaming route, it selects a naturally admitted nearby
+real rider without rerolling. It requests bounded genuine DriveWays, then records
+ordinary local steering toward that live actor distinctly from graph routing.
+Actual Surface/level/height/cell and Native collision/trunk gates remain binding.
+No spawn, placement, velocity, damage, effect, fake boarding or reward command
+exists. Missing natural encounters, route support, obstruction or deadlines fail
+with the last real route/target/control summary retained in the error receipt.
+
+The observer requires one actual solved normal and same-frame Source ejection,
+the same car lease transferred to loose ownership, a distinct real Down person,
+exact Look/seed, and a real bag only when that actual courier branch exists. It
+captures aggregate TPV/normal-top and ordinary timed-exit pedestrian Eye pictures,
+then remounts through ordinary E and continues the existing pause/GPU/save/menu/
+fresh lifecycle. CPU full-ID evidence plus aggregate draw evidence does not
+invent a per-person GPU counter. A missing live courier branch is reported, not
+manufactured. Real appearance and handling still require Root visual review.
+
+## Focused evidence
+
+The count-only ID test and Source-region preparation test pass: no speculative
+generation changes, atomic actual credit use, unchanged Source selection/Look/
+constructor RNG, real GraphBudget growth and credit restoration on refusal.
+The same native contact Step receiver case passes with a genuine Source
+bike/courier fixture: one person and bag, preserved full car lease and once-only
+credit release. Foreign Crowd scope, protected mission capacity and ninth-person
+refusal pass. These are CPU fixtures, not a live Rapier encounter.
+
+The implementation reuses the already-qualified solver normal extraction and
+canonical person envelope. No additional precision/reference corpus, release,
+game, GPU or performance run was made in this lane. Earlier compile checks caught
+a private helper visibility issue and narrow lint/layout issues; corrected code
+and final affected checks are the handoff evidence, not those failed attempts.
+
+Final Native feature/default bin strict checks and affected cycle/motion/physics
+carrier strict checks pass, as do the eight cycle cases, normal-receipt receiver,
+Scene headroom case and Node observer checks. Shared Wasm/release/device checks
+belong to Root's combined batch. The broader Core test-style pass separately
+finds existing `tests/play.rs` suspicious assignment/collapsible-if lints; this
+slice leaves that independent file unchanged and reports the failed check.

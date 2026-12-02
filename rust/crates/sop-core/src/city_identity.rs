@@ -27,6 +27,7 @@ struct Slot {
 struct State {
     slots: Vec<Slot>,
     free: Vec<u32>,
+    reserved: usize,
     _allocation: OwnedAllocation,
 }
 #[derive(Clone, Debug)]
@@ -51,14 +52,19 @@ impl CityIds {
                 })
                 .collect(),
             free: (0..capacity as u32).rev().collect(),
+            reserved: 0,
             _allocation: allocation,
         }))))
     }
     pub fn available(&self) -> usize {
-        self.0.lock().expect("city identity lock").free.len()
+        let state = self.0.lock().expect("city identity lock");
+        state.free.len() - state.reserved
     }
     pub fn allocate(&self) -> Result<ActorLease, NetworkError> {
         let mut state = self.0.lock().expect("city identity lock");
+        if state.reserved != 0 && state.free.len() == state.reserved {
+            return Err(NetworkError::Limit("city actor slots reserved"));
+        }
         let slot = state
             .free
             .pop()
@@ -83,6 +89,70 @@ impl CityIds {
     }
     pub fn owns(&self, lease: &ActorLease) -> bool {
         Arc::ptr_eq(&self.0, &lease.owner.0)
+    }
+    /// Capacity only: no slot is popped, identity issued or generation changed.
+    pub fn reserve_capacity(&self, count: usize) -> Result<ActorCapacity, NetworkError> {
+        let mut state = self.0.lock().expect("city identity lock");
+        if count > state.free.len() - state.reserved {
+            return Err(NetworkError::Limit("city identity capacity"));
+        }
+        state.reserved += count;
+        Ok(ActorCapacity {
+            owner: self.clone(),
+            remaining: count,
+        })
+    }
+    pub fn owns_capacity(&self, capacity: &ActorCapacity) -> bool {
+        Arc::ptr_eq(&self.0, &capacity.owner.0)
+    }
+    /// The actual constructor/admission consumes its credit and issues the
+    /// same next free identity atomically. Ordinary allocation cannot steal it.
+    pub fn allocate_reserved(
+        &self,
+        capacity: &mut ActorCapacity,
+    ) -> Result<ActorLease, NetworkError> {
+        if !self.owns_capacity(capacity) || capacity.remaining == 0 {
+            return Err(NetworkError::Invalid("foreign/exhausted city capacity"));
+        }
+        let mut state = self.0.lock().expect("city identity lock");
+        let slot = *state
+            .free
+            .last()
+            .ok_or(NetworkError::Limit("reserved city slot missing"))?;
+        if state.reserved == 0 {
+            return Err(NetworkError::Invalid("city capacity accounting"));
+        }
+        state.free.pop();
+        state.reserved -= 1;
+        capacity.remaining -= 1;
+        let value = &mut state.slots[slot as usize];
+        value.live = true;
+        Ok(ActorLease {
+            id: CityActorId {
+                slot,
+                generation: value.generation,
+            },
+            owner: self.clone(),
+        })
+    }
+}
+/// A count-only reservation on this existing pool. Drop releases unused
+/// capacity, never an ActorLease; appearance/identity order is unchanged.
+#[must_use]
+pub struct ActorCapacity {
+    owner: CityIds,
+    remaining: usize,
+}
+impl ActorCapacity {
+    pub fn remaining(&self) -> usize {
+        self.remaining
+    }
+}
+impl Drop for ActorCapacity {
+    fn drop(&mut self) {
+        let mut state = self.owner.0.lock().expect("city identity lock");
+        debug_assert!(state.reserved >= self.remaining);
+        state.reserved -= self.remaining;
     }
 }
 #[derive(Debug)]
@@ -112,6 +182,38 @@ impl Drop for ActorLease {
 mod tests {
     use super::*;
     use crate::network::GraphLimits;
+    #[test]
+    fn capacity_never_issues_or_retires_speculative_ids_and_consumes_atomically() {
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new(&budget, 3).unwrap();
+        let usage = budget.usage().bytes;
+        {
+            let unused = ids.reserve_capacity(2).unwrap();
+            assert_eq!(ids.available(), 1);
+            assert_eq!(unused.remaining(), 2);
+        }
+        let first = ids.allocate().unwrap();
+        assert_eq!(first.id().slot(), 0);
+        assert_eq!(first.id().generation(), 1);
+        let mut reserved = ids.reserve_capacity(1).unwrap();
+        let ordinary = ids.allocate().unwrap();
+        assert_eq!(ordinary.id().slot(), 1);
+        assert!(ids.allocate().is_err());
+        let foreign = CityIds::new(&budget, 1).unwrap();
+        assert!(foreign.allocate_reserved(&mut reserved).is_err());
+        assert_eq!(reserved.remaining(), 1);
+        let actual = ids.allocate_reserved(&mut reserved).unwrap();
+        assert_eq!(actual.id().slot(), 2);
+        assert_eq!(actual.id().generation(), 1);
+        assert!(ids.allocate_reserved(&mut reserved).is_err());
+        drop(reserved);
+        assert_eq!(ids.available(), 0);
+        drop(actual);
+        let next = ids.allocate().unwrap();
+        assert_eq!(next.id().slot(), 2);
+        assert_eq!(next.id().generation(), 2);
+        assert_eq!(budget.usage().bytes, usage + 288);
+    }
     #[test]
     fn leases_transfer_without_retiring_and_stale_or_exhausted_slots_never_alias() {
         let budget = GraphBudget::new(GraphLimits::default());

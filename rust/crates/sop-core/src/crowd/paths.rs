@@ -141,7 +141,7 @@ impl Crowd {
         }
         best
     }
-    fn sides(&mut self, q: &Queries<'_>, e: &Arc<WalkEdge>, now: bool) -> bool {
+    pub(super) fn sides(&mut self, q: &Queries<'_>, e: &Arc<WalkEdge>, now: bool) -> bool {
         if self
             .sides
             .get(&e.serial().0)

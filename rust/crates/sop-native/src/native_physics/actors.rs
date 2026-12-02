@@ -94,7 +94,13 @@ pub fn legacy_car_consumer(
     held: bool,
     world: &impl sop_core::play::Ground,
 ) -> Result<Option<&'static str>, Error> {
-    if car.two_wheel().is_some() && (car.rider.is_some() || car.courier.is_some()) {
+    legacy_car_consumer_with_riders(car,held,world,false)
+}
+pub fn legacy_car_consumer_with_riders(
+    car:&sop_core::driving::Car,held:bool,world:&impl sop_core::play::Ground,
+    riders_preflighted:bool,
+)->Result<Option<&'static str>,Error>{
+    if car.two_wheel().is_some() && (car.rider.is_some() || car.courier.is_some()) && !riders_preflighted {
         return Ok(Some("actual_cycle_rider_effects_unavailable"));
     }
     sop_core::driving::body_contact::validate(car).map_err(|_| Error::Invalid)?;

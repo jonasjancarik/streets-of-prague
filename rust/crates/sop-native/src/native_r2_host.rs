@@ -13,6 +13,31 @@ use sop_core::{
     presentation::car_transform,
 };
 
+/// Whole actual playable tile owners, not sparse probes pretending to certify
+/// an unready interior. Cold Source side preparation queries only these boxes.
+fn ready_region(world:&GroundView<'_>,bounds:[[f64;2];2])->bool{
+    if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}
+    match world{
+        GroundView::Bounded(w)=>{
+            let b=w.bounds;
+            bounds[0][0]>b[0]+0.5&&bounds[0][1]>b[1]+0.5&&bounds[1][0]<b[2]-0.5&&bounds[1][1]<b[3]-0.5
+                &&world.ready(bounds[0][0],bounds[0][1])&&world.ready(bounds[1][0],bounds[1][1])
+        }
+        GroundView::Stream(s)=>{
+            let Some(lo)=s.coverage.at(bounds[0])else{return false;};
+            let Some(hi)=s.coverage.at(bounds[1])else{return false;};
+            if u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)>16{return false;}
+            let index=s.index();
+            for x in lo.0..=hi.0{for y in lo.1..=hi.1{
+                let point=[f64::from(x)*index.tile-index.origin[0]+0.01,
+                    f64::from(y)*index.tile-index.origin[1]+0.01];
+                if s.coverage.at(point)!=Some(sop_world::streaming::TileId(x,y))||!s.cache.playable(sop_world::streaming::TileId(x,y)){return false;}
+            }}
+            true
+        }
+    }
+}
+
 fn car_snapshot(key: Key, car: &Car, matrix: [[f64; 4]; 4], held: bool) -> Snapshot {
     let d = car.dimensions();
     Snapshot {
@@ -119,6 +144,9 @@ impl PeoplePrimitives {
 }
 impl App {
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
+        if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){
+            contacts.cancel_external(crowd)?;
+        }
         self.audio_events.r2_prop_preflight(u64::from(self.scene_epoch)).map_err(anyhow::Error::msg)?;
         self.physics.r2_consumer_wait(None);
         macro_rules! hold {
@@ -141,7 +169,15 @@ impl App {
             Err(sop_core::presentation::ExtractError::Unready) => hold!("actual_actor_support"),
             Err(e) => anyhow::bail!("R2 original pose: {e:?}"),
         };
-        if self.options.cycles && self.cycle_contacts.as_ref().is_none_or(|c|c.fault().is_some()||!c.bags().is_empty()){hold!("actual_cycle_effect_frame_unavailable");}
+        // The ordinary first Traffic phase cold-creates this owner after Game.
+        // With no admitted cycle yet there is no effect consumer to require.
+        // Every actual mounted proxy below still requires the complete owner.
+        if self.options.cycles && self.cycle_contacts.as_ref().is_some_and(|c|c.fault().is_some()
+            ||c.bags().iter().any(|b|!world.ready(b.x,b.y)||!world.height(b.x,b.y).is_finite())){
+            hold!("actual_cycle_effect_frame_unavailable");
+        }
+        let mut riders=[None;8];
+        let mut rider_count=0;
         let mut input = Inputs::default();
         let near = |x: f64, y: f64, v: f64| -> bool {
             (x - at[0]).abs() <= 16. + v * native_physics_dt()
@@ -152,7 +188,18 @@ impl App {
                 let v = a.vehicle();
                 if near(v.car.x, v.car.y, v.car.speed()) {
                     let held=traffic.actor_held(v.id());
-                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&v.car,held,&world).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
+                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.options.cycles).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
+                    if !held && let Some(rider)=v.car.cycle_rider(){
+                        if v.support.level!=Some(0)||v.support.height.is_none(){hold!("actual_rider_level_support");}
+                        if rider_count==riders.len(){hold!("actual_rider_capacity");}
+                        let d=v.car.dimensions();
+                        let speed=v.car.speed().max(v.car.vmax());
+                        let reach=d.width/2.+0.5+speed*0.05+3.2+1.;
+                        riders[rider_count]=Some(crate::native_crowd::rider_reservation::Request{
+                            id:v.id(),rider,bag:v.car.courier.is_some(),
+                            region:[[v.car.x-reach,v.car.y-reach],[v.car.x+reach,v.car.y+reach]],
+                        });rider_count+=1;
+                    }
                     let pose = if held { traffic.poses().iter().find(|p|p.id==v.id()).map(|p|p.transform)
                         .or_else(||traffic.cycle_poses().iter().find(|p|p.id==v.id()).map(|p|p.transform))
                         .context("R2 held Traffic pose unavailable")?
@@ -200,7 +247,7 @@ impl App {
         }
         if let Some(id) = self.player_vehicle.city_id()
             && near(self.game.car.x, self.game.car.y, self.game.car.speed()) {
-                if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&self.game.car,self.game.car_held,&world).map_err(|e|anyhow::anyhow!("R2 hosted consumer: {e:?}"))?{hold!(reason);}
+                if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&self.game.car,self.game.car_held,&world,self.options.cycles).map_err(|e|anyhow::anyhow!("R2 hosted consumer: {e:?}"))?{hold!(reason);}
                 let pose = car_transform(&self.game.car, &self.game.car_support, &world)
                     .map_err(|e| anyhow::anyhow!("R2 hosted primitive: {e:?}"))?;
                 input
@@ -314,10 +361,36 @@ impl App {
                 hold!("actual_car_graph");
             }
         }
+        if rider_count>0 {
+            let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
+            let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};
+            let Some(gpu)=self.gpu.as_ref()else{hold!("actual_rider_picture");};
+            if !crate::native_cycle_view::Ready::from_renderer(&gpu.renderer).basic()
+                ||!gpu.renderer.simple_people_owns(&mvp.avatar)
+                ||!gpu.renderer.city_avatars_ready()
+                ||riders.iter().flatten().any(|r|!view.assets.supports(&mvp.avatar,r.rider.look)){
+                hold!("actual_rider_picture");
+            }
+            let Some(crowd)=self.city_crowd.as_mut()else{hold!("actual_rider_people_owner");};
+            let mounted=self.city_traffic.as_ref().map_or(0,|t|t.mounted_riders())
+                +self.city_motion.as_ref().map_or(0,|m|m.0.mounted_riders());
+            if mounted+crowd.extra_picture_count()>7{hold!("actual_rider_aggregate_picture_capacity");}
+            crowd.sync_graph(&stream.navigation.walk,stream.navigation.revision())?;
+            let Some(contacts)=self.cycle_contacts.as_mut()else{hold!("actual_rider_effect_owner");};
+            let stamp=(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?);
+            if let Err(reason)=contacts.reserve_external(stamp,crowd,&stream.navigation.walk,&world,&riders,&mut |bounds|ready_region(&world,bounds)){
+                self.physics.r2_consumer_wait(Some(match reason{
+                    crate::native_motion_bridge::cycles::Error::Limit=>"actual_rider_capacity",
+                    _=>"actual_rider_support_or_source_preparation",
+                }));
+                return Ok(false);
+            }
+        }
         if !self
             .physics
             .prepare_r2(u64::from(self.scene_epoch), original, matrix, &input)?
         {
+            if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){contacts.cancel_external(crowd)?;}
             return Ok(false);
         }
         if let Some(crowd) = self.city_crowd.as_mut() {
@@ -396,6 +469,7 @@ pub fn queue_car_contacts(
                     impulse: true,
                 },
                 impulse: [c.impulse[0], -c.impulse[2]],
+                incoming_velocity:[c.hatch_velocity[0],-c.hatch_velocity[2]],
             });
             len += 1;
         }

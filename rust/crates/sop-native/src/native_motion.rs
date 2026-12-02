@@ -102,6 +102,8 @@ impl Candidates {
 /// Real source rider side effects, owned outside the car controller. Admission
 /// must reserve the required person/visual/bag resources before the same shunt.
 pub trait CycleEffects {
+    fn begin_external_contacts(&mut self,_stamp:Option<(u64,u64)>)->Result<(),Error>{Ok(())}
+    fn end_external_contacts(&mut self)->Result<(),Error>{Ok(())}
     fn preflight(&mut self, key: Key, car: &sop_core::driving::Car) -> Result<(), Error>;
     fn throw_rider(
         &mut self,
@@ -233,7 +235,10 @@ pub struct ContactEvent {
 #[derive(Clone,Copy,Debug)]
 pub struct ExternalContact {
     pub other: Key,pub owner:u64,pub sequence:u64,pub contact:Contact,pub impulse:[f64;2],
+    /// Actual presolve contact-point velocity, not Hatch post-solve speed.
+    pub incoming_velocity:[f64;2],
 }
+const _:()={assert!(std::mem::size_of::<ExternalContact>()<=128);};
 /// Actual Car.swing notification, copied before any owner replacement.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct DoorShut {
@@ -469,7 +474,7 @@ impl NativeMotion {
             ||self.last_external.is_some_and(|(o,s)|o==owner&&s>=sequence){return Err(Error::Sequence);}
         for (i,c) in records.iter().enumerate(){if let Some(c)=c
             && (c.owner!=owner||c.sequence!=sequence||c.other==Key::Foreground
-                ||!c.impulse.into_iter().chain(c.contact.point).chain(c.contact.normal).chain([c.contact.hit]).all(f64::is_finite)
+                ||!c.impulse.into_iter().chain(c.incoming_velocity).chain(c.contact.point).chain(c.contact.normal).chain([c.contact.hit]).all(f64::is_finite)
                 ||records[..i].iter().flatten().any(|r|r.other==c.other)){return Err(Error::Invalid);}
         }
         self.external_contacts = *records;self.last_external=Some((owner,sequence));Ok(())
@@ -1015,6 +1020,7 @@ impl NativeMotion {
         ground: &impl Ground,
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
+        effects.begin_external_contacts(self.last_external)?;
         for i in 0..self.external_contacts.len(){
             if let Some(hit)=self.external_contacts[i].take(){
                 let car=game.body(Key::Foreground).ok_or(Error::MissingBody)?.car;
@@ -1027,6 +1033,7 @@ impl NativeMotion {
                 self.pair(game,traffic,ground,Key::Foreground,hit.other,&ca,effects,Some(hit))?;
             }
         }
+        effects.end_external_contacts()?;
         let mut foreground_done = false;
         let keys = game.active_keys();
         let mut borrowed = None;
@@ -1250,7 +1257,7 @@ impl NativeMotion {
         };
         let (ac, bc) = self.mutable_pair(game, traffic, a, b)?;
         if shunt {
-            effects.throw_rider(b, bc, [ac.vx, ac.vy], u8::from(closing > 9.))?;
+            effects.throw_rider(b, bc, external.map_or([ac.vx, ac.vy],|e|e.incoming_velocity), u8::from(closing > 9.))?;
         }
         let ia = if kinematic_a { 0. } else { 1. / ac.mass() };
         let ib = if br == Role::Traffic || kinematic_b {

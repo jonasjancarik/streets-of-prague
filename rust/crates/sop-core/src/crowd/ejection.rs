@@ -16,10 +16,30 @@ pub(super) fn revive(p: &mut Person) {
 }
 impl Crowd {
     pub fn preflight_spawn_at(&self, graph: &WalkGraph, ids: &CityIds) -> Result<(), Error> {
+        self.preflight_spawn_at_inner(graph, ids, None)
+    }
+    pub fn preflight_spawn_at_with_capacity(
+        &self,
+        graph: &WalkGraph,
+        ids: &CityIds,
+        capacity: &crate::city_identity::ActorCapacity,
+    ) -> Result<(), Error> {
+        self.preflight_spawn_at_inner(graph, ids, Some(capacity))
+    }
+    fn preflight_spawn_at_inner(
+        &self,
+        graph: &WalkGraph,
+        ids: &CityIds,
+        capacity: Option<&crate::city_identity::ActorCapacity>,
+    ) -> Result<(), Error> {
         if let Some(e) = self.fault {
             return Err(e);
         }
-        if self.pending.is_some() || self.available() == 0 || ids.available() == 0 {
+        let id_ready = capacity.map_or_else(
+            || ids.available() > 0,
+            |c| ids.owns_capacity(c) && c.remaining() > 0,
+        );
+        if self.pending.is_some() || self.available() == 0 || !id_ready {
             return Err(Error::Limit("source spawnAt reserved capacity"));
         }
         if self.indexed.is_empty()

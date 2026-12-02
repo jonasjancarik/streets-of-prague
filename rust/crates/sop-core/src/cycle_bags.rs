@@ -166,6 +166,11 @@ impl Bags {
             Ok(())
         }
     }
+    /// Count-only preflight; actual next ID advances only in drop_at.
+    pub fn preflight_drops(&self,count:usize)->Result<(),Error>{
+        if let Some(e)=self.fault{return Err(e);}
+        if count>self.available()||self.next.checked_add(count as u64).is_none(){Err(Error::Capacity)}else{Ok(())}
+    }
     pub fn drop_at(
         &mut self,
         point: [f64; 2],

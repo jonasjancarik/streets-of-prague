@@ -13,6 +13,8 @@ mod arrival;
 mod ejection;
 mod passenger;
 mod paths;
+mod rider_preflight;
+pub use rider_preflight::SpawnRegionReceipt;
 pub use passenger::ParkedPerson;
 pub type Error = NetworkError;
 const MAX_PEOPLE: usize = 8;
@@ -558,6 +560,22 @@ impl Crowd {
         ids: &CityIds,
         ready: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<Option<CityActorId>, Error> {
+        self.admit_inner(ids, None, ready)
+    }
+    pub fn admit_with_capacity(
+        &mut self,
+        ids: &CityIds,
+        capacity: &mut crate::city_identity::ActorCapacity,
+        ready: &mut dyn FnMut(&Person) -> bool,
+    ) -> Result<Option<CityActorId>, Error> {
+        self.admit_inner(ids, Some(capacity), ready)
+    }
+    fn admit_inner(
+        &mut self,
+        ids: &CityIds,
+        capacity: Option<&mut crate::city_identity::ActorCapacity>,
+        ready: &mut dyn FnMut(&Person) -> bool,
+    ) -> Result<Option<CityActorId>, Error> {
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -567,7 +585,11 @@ impl Crowd {
         if !ready(p) {
             return Ok(None);
         }
-        let lease = ids.allocate()?;
+        let lease = if let Some(capacity) = capacity {
+            ids.allocate_reserved(capacity)?
+        } else {
+            ids.allocate()?
+        };
         let id = lease.id();
         self.pending_spawn = None;
         self.people.push(Civilian {

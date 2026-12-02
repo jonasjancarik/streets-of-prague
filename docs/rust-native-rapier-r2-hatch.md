@@ -1,5 +1,10 @@
 # Opt-in first Hatch Rapier slice
 
+The additive [rider consumer](rust-native-rapier-r2-riders.md) connects actual
+count-reserved Source ejection to the same contact pass. Its ordinary encounter
+observer is prepared; live rider acceptance remains separate from the dry,
+weather and prop receipts below.
+
 This bounded first R2 implementation has the connected native acceptance below;
 it does not replace the existing default Physical mover yet. Build
 with `rapier-physics` and request both `--rapier-r1 --rapier-r2`; a flag/feature

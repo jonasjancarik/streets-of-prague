@@ -593,6 +593,10 @@ impl Renderer {
             .as_ref()
             .is_some_and(|b| b.check(self).is_ok())
     }
+    /// Actual retained Figure/VAT owner as well as current device readiness.
+    pub fn simple_people_owns(&self,model:&Model)->bool{
+        self.simple_people.as_ref().is_some_and(|b|b.check(self).is_ok()&&b.owns(model))
+    }
     pub fn simple_people_status(&self) -> Option<Status> {
         self.simple_people.as_ref().map(|b| b.frame.status)
     }

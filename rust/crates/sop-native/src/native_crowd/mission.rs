@@ -73,6 +73,7 @@ impl NativeCrowd {
         count: usize,
     ) -> Result<MissionToken, NetworkError> {
         let required = protected_ejections
+            .saturating_sub(self.r2_ejection_count())
             .checked_add(count)
             .ok_or(NetworkError::Limit("mission capacity sum"))?;
         if self.mission.is_some()

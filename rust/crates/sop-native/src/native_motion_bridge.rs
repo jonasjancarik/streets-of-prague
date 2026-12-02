@@ -781,6 +781,10 @@ impl NativeMotionBridge {
             }
         } else {
             self.skipped = receipt.held;
+            #[cfg(feature="rapier-physics")]
+            if let Some((state,input))=cycles{
+                state.cancel_external(input.crowd).map_err(Error::Cycle)?;
+            }
             if motion.frame_pending() {
                 motion
                     .finish_frame_without_contacts()

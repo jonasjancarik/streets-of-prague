@@ -10,6 +10,10 @@ use sop_core::{
     driving::{Car, Controls, motion},
     play::native_car,
 };
+#[allow(dead_code,reason="Same exact native rider owner layouts; no native host is linked by the standalone physics carrier")]
+#[path="../native_rider_capacity.rs"]
+#[allow(clippy::duplicate_mod,reason="Exact pure native record layout without linking the Main host into the standalone physics carrier")]
+mod rider_capacity;
 /// Conservative logical reservation, not allocator/RSS measurement. Every
 /// actual new primitive is <=128B including its shared-shape Arc header; the
 /// fixed full capacity remains charged even with fewer live peer slots.
@@ -35,6 +39,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + 2 * std::mem::size_of::<super::prop_impacts::Batch>()
         + 32 * std::mem::size_of::<super::prop_impacts::Motion>()
         + std::mem::size_of::<Option<u64>>() // fixed original prop audio sequence guard
+        + rider_capacity::retained_capacity_bytes()
 }
 pub(super) struct R2 {
     hatch: Hatch,
