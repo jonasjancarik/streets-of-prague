@@ -10,7 +10,9 @@ use std::{
 };
 pub const READ_LIMIT: usize = 512 * 1024;
 pub const MAX_TILES: usize = 128;
-pub const WORKER_BYTES: usize = 64 * 1024 * 1024;
+// Bound is certified BEFORE typed DTO construction, including encoded/input/
+//fingerprint coexistence. Actual MapIndex pin remains charged separately.
+pub const WORKER_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const FINGERPRINT_STAGING: usize = 16 * 1024 * 1024;
 const TABLE_BYTES: usize = 512 * 1024;
 static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
@@ -138,9 +140,9 @@ impl MetadataWork {
                 encoded.len() <= READ_LIMIT && encoded.capacity() <= 2 * READ_LIMIT + 1024,
                 "navigation metadata read allocation limit"
             );
-            let input = Input::prepare_metadata(&self.index, self.key.tile, &encoded, &|| {
+            let input = Input::prepare_metadata_bounded(&self.index, self.key.tile, &encoded, &|| {
                 self.cancel.load(Ordering::Acquire)
-            })?;
+            },WORKER_BYTES)?;
             ensure!(
                 input.retained_bytes() <= 16 * 1024 * 1024,
                 "navigation metadata retained inputs limit"

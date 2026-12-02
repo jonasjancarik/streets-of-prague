@@ -37,6 +37,7 @@ pub struct Navigation {
     queued: BTreeSet<Ticket>,
     nearby: NearbyTiles,
     revision: u64,
+    retired_revision:u64,
 }
 /// A minimap intentionally shows only streets already learnt. Missing receipts
 /// are counted, rather than asserted to contain no road or requested by the map.
@@ -63,6 +64,7 @@ impl Default for Navigation {
             queued: BTreeSet::new(),
             nearby: NearbyTiles::new(4096).expect("bounded native query storage"),
             revision: 0,
+            retired_revision:0,
         }
     }
 }
@@ -232,6 +234,7 @@ impl Navigation {
                 .release(r.batches.1)
                 .expect("owning walk graph receipt");
             self.changed();
+            self.retired_revision=self.revision;
         }
     }
     fn add_input(
@@ -344,7 +347,7 @@ impl Navigation {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"revision":self.revision,"ready_tiles":self.tiles.len(),"world_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"metadata":self.metadata_status(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
+        serde_json::json!({"revision":self.revision,"retired_revision":self.retired_revision,"ready_tiles":self.tiles.len(),"world_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"metadata":self.metadata_status(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
     }
 }
 
@@ -499,6 +502,7 @@ mod tests {
             "metadata retained a rendered World"
         );
         assert!(Arc::ptr_eq(&held, &nav.drive.edges()[0]));
+        assert_eq!(nav.retired_revision,0,"retained metadata receipt cannot revoke a Way");
         assert_eq!(held.refs(), 1);
         cache.reconcile([demand(0)]).unwrap();
         let fresh = cache.requests()[0];
@@ -517,6 +521,8 @@ mod tests {
             nav.retire(t);
         }
         assert!(nav.drive.edges().is_empty());
+        assert_eq!(nav.retired_revision,nav.revision);
+        assert!(nav.retired_revision>0);
         let before = nav.budget.usage().bytes;
         drop(held);
         assert!(
@@ -525,12 +531,40 @@ mod tests {
         );
     }
     #[test]
+    fn actual_police_metadata_worker_leaves_room_for_real_directions_under_same_global_cap(){
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let index=Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+        let id=TileId(53,58);let raw=std::fs::read(root.join("tiles/53_58.json")).unwrap();
+        let input=Input::prepare_metadata_bounded(&index,id,&raw,&||false,metadata::WORKER_BYTES).unwrap();
+        let expected=metadata::fingerprint(&input).unwrap();
+        assert!(Input::prepare_metadata_bounded(&index,id,&raw,&||false,1).is_err());
+        let mut nav=Navigation::default();let batches=nav.add_input(input).unwrap();
+        nav.tiles.insert(id,TileReceipt{batches,fingerprint:expected,index:index.clone(),worlds:0,metadata:true});
+        let raw_edge=nav.drive.edges().iter().find(|e|e.path().length()>10.).unwrap();
+        let a=raw_edge.path().at(2.);let b=raw_edge.path().at(8.);let from=sop_core::routing::Driver{x:a.x,y:a.y,h:a.ang};let goal=[b.x,b.y];
+        let coverage=Coverage::new(&index);
+        let mut around=NearbyTiles::new(16).unwrap();coverage.around([from.x,from.y],200.,&mut around).unwrap();
+        for &(_,tile) in around.entries(){if nav.tiles.contains_key(&tile){continue}let bytes=std::fs::read(root.join(format!("tiles/{}_{}.json",tile.0,tile.1))).unwrap();let input=Input::prepare_metadata_bounded(&index,tile,&bytes,&||false,metadata::WORKER_BYTES).unwrap();let fingerprint=metadata::fingerprint(&input).unwrap();let batches=nav.add_input(input).unwrap();nav.tiles.insert(tile,TileReceipt{batches,fingerprint,index:index.clone(),worlds:0,metadata:true});}
+        // Existing real retained consumers plus ONE actual metadata worker.
+        let other=index.tiles.iter().map(|t|TileId(t[0],t[1])).find(|t|!nav.tiles.contains_key(t)).unwrap();nav.reconcile_metadata(index,1,&[id,other]).unwrap();
+        let work=nav.next_metadata_work().unwrap().unwrap();
+        let existing=nav.budget.reserve_memory(nav.budget.limits().bytes-nav.budget.usage().bytes-34*1024*1024).unwrap();
+        let extra=nav.budget.reserve_memory(32*1024*1024).unwrap();
+        assert!(matches!(crate::native_mission_route::query(&nav,&coverage,from,goal),crate::native_mission_route::Reply::Error{kind:"limit",reason:"retained graph budget",..}));
+        drop(extra);
+        assert!(matches!(crate::native_mission_route::query(&nav,&coverage,from,goal),crate::native_mission_route::Reply::Ready{..}));
+        assert!(nav.budget.usage().bytes<=128*1024*1024);
+        nav.cancel_metadata();assert_eq!(nav.complete_metadata(work.fetch_failed("actual cancelled fetch")).unwrap(),MetadataCompletion::Cancelled);
+        drop(existing);
+        println!("actual53_58 decoded input/fingerprint verified; bounded worker {}B",metadata::WORKER_BYTES);
+    }
+    #[test]
     fn metadata_work_world_race_cancel_failure_and_budget_are_owned_and_bounded() {
         let index = payload(TileId(0, 0), false).world.index.clone();
         let mut nav = Navigation::default();
         nav.reconcile_metadata(index.clone(), 1, &[TileId(0, 0)])
             .unwrap();
-        let block = nav.budget.reserve_memory(80 * 1024 * 1024).unwrap();
+        let block = nav.budget.reserve_memory(nav.budget.limits().bytes-nav.budget.usage().bytes-metadata::WORKER_BYTES/2).unwrap();
         assert!(nav.next_metadata_work().unwrap().is_none());
         assert!(!nav.metadata_ready());
         drop(block);

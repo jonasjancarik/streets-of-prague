@@ -20,18 +20,21 @@ export function pinned(s,id){const p=police(s),rows=[...p.runtime.patrols,...p.r
 // A24m route endpoint allowance leaves room for the existing2m pursuit stop.
 // It is only an approach certificate. The retained real Notice remains required.
 export function observationWay(s,goal){return usableWay(s,goal,24);}
+// Additions cannot revoke these actual graph edges. A real receipt retirement
+// advances retired_revision; old binaries conservatively use global revision.
+export function routeOwnership(s){return s.navigation.retired_revision??s.navigation.revision;}
 export async function observePolice(c){const {call,step,mark,shot,recover,recordRoute}=c;let s=await call({op:'status'});const money=s.progress.money;
   const door=nearestFrontDoor(s);await walkSourceRoute(c,{goal:door,label:'police-original-door',endpointGap:1.5,arrived:v=>Math.hypot(v.game.walker.x-door[0],v.game.walker.y-door[1])<.45,guard:v=>assert(!v.game.driving)});
   s=await call({op:'status'});assert(originalCarGap(s)<=1.8);s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);const body=originalHatch(s);
   let wait=0;const until=Date.now()+60000;while(!s.police?.initialized||!s.police.gpu_ready||!s.police.runtime.patrols.length){assert(Date.now()<until&&wait<3600,`genuine patrol admission unavailable: ${JSON.stringify(s.police)}`);assert(!s.police.error&&!s.police.gpu_error);s=await step({handbrake:true},6);wait+=6;await sleep(10);}
   const first=structuredClone(police(s).runtime.patrols[0]),id=first.id,rows=[],routes=[];assert(Number.isSafeInteger(id.slot)&&Number.isSafeInteger(id.generation));mark('police-natural-patrol-pinned',s);
-  let way,segment=1,goal=null,queries=0,steps=0,stalled=0,best=[s.game.car.x,s.game.car.y],aligned=false;
+  let way,wayOwnership=null,segment=1,goal=null,queries=0,steps=0,stalled=0,best=[s.game.car.x,s.game.car.y],aligned=false;
   const chaseUntil=Date.now()+180000;
   try{while(police(s).runtime.stars===0){assert(Date.now()<chaseUntil&&steps<18000,'bounded genuine crime approach exhausted');assert.equal(originalHatch(s),body);const target=pinned(s,id),at=[target.x,target.y];
-    if(!way||way.revision!==s.navigation.revision||Math.hypot(at[0]-goal[0],at[1]-goal[1])>25||segment===way.points.length){
+    if(!way||wayOwnership!==routeOwnership(s)||Math.hypot(at[0]-goal[0],at[1]-goal[1])>25||segment===way.points.length){
       assert(queries<256,'bounded moving-patrol directions exhausted');goal=at;const clock=s.progress.clock;s=await call({op:'drive_route',x:goal[0],y:goal[1]});assert.equal(s.progress.clock,clock);queries++;routes.push(recordRoute(s.drive_route));
       if(['missing','unready'].includes(s.drive_route?.state)){assert(!s.route_navigation?.error,'real metadata union refused');s=await step({handbrake:true},6);steps+=6;await sleep(10);way=null;continue;}
-      way=observationWay(s,goal);segment=incomingCursor(s,way).segment;
+      way=observationWay(s,goal);wayOwnership=routeOwnership(s);segment=incomingCursor(s,way).segment;
       if(!aligned){const a=way.points[segment-1],b=way.points[segment],h=Math.atan2(b[1]-a[1],b[0]-a[0]);if(Math.abs(wrap(h-s.game.car.h))>Math.PI/2){({s}=await alignOrdinary(s,h,a,{advance:step,mark,ordinal:'police'}));way=null;aligned=true;continue;}aligned=true;}
     }
     const cursor=routeProgress(s,way,segment);segment=cursor.segment;assert(cursor.cross_track<18,'ordinary police approach left actual road corridor');
@@ -55,7 +58,7 @@ export async function observePolice(c){const {call,step,mark,shot,recover,record
   assert(Math.hypot(s.game.walker.x-end.arrest.cell[0],s.game.walker.y-end.arrest.cell[1])<150,'arrival did not use the actual supported Source cell');await shot('police-cell-third','third');await shot('police-cell-eye','eye');await shot('police-cell-top','overhead');
   return{completed:true,expected_money:money,body,patrol:first,notice,officer,phases,source_time_jump:end.arrest.last_jump,wait,approach_steps:steps,stopped,arrest_steps:elapsed,collisions:s.game.collisions,damage:s.game.car.damage,escape_qualified:false,audio_output_checked:false};
 }
-export function selfTest(){const id={slot:4,generation:2};const s={police:{requested:true,initialized:true,assets_ready:true,gpu_ready:true,error:null,gpu_error:null,runtime:{profile:'native_known_one_star_police',fault:null,stars:1,patrols:[{id}],cars:[]},arrest:{fault:null}}};const from=[-4180.5638246811095,1950.507127638516,-1.5284817172003458],goal=[-4314.84377204589,1909.6211624427747];
+export function selfTest(){assert.equal(routeOwnership({navigation:{revision:32,retired_revision:25}}),25);assert.equal(routeOwnership({navigation:{revision:32}}),32);const id={slot:4,generation:2};const s={police:{requested:true,initialized:true,assets_ready:true,gpu_ready:true,error:null,gpu_error:null,runtime:{profile:'native_known_one_star_police',fault:null,stars:1,patrols:[{id}],cars:[]},arrest:{fault:null}}};const from=[-4180.5638246811095,1950.507127638516,-1.5284817172003458],goal=[-4314.84377204589,1909.6211624427747];
   // The actual failed drive-12, unchanged (14 points, two real edge IDs).
   const w={"edges":[{"bridge":false,"id":"25674993>25674997>0","level":null,"serial":44,"speed":9,"tunnel":false},{"bridge":false,"id":"25674997>25674996>0","level":null,"serial":38,"speed":9,"tunnel":false}],"from":[-4180.5638246811095,1950.507127638516,-1.5284817172003458],"gap":11.24188744525047,"goal":[-4314.84377204589,1909.6211624427747],"length":137.56407740628563,"levels":[0,0,0,0,0,0,0,0,0,0,0,0,0,0],"points":[[-4180.563325734042,1950.5071483982524],[-4180.35,1945.38],[-4180.309722032976,1944.2951800881453],[-4180.355362497693,1942.6308269471358],[-4180.622144908331,1941.1353575681808],[-4181.110069264891,1939.8087719512798],[-4181.819135567372,1938.6510700964327],[-4182.7493438157735,1937.6622520036399],[-4183.900694010097,1936.842317672901],[-4185.273186150342,1936.1912671042162],[-4186.866820236508,1935.7091002975856],[-4187.42,1935.58],[-4293.85,1912.46],[-4303.76,1911.5]],"reached":true,"revision":35,"state":"ready","stations":[0,5.131584410930575,6.2171517998034,7.882130607478704,9.40120977527021,10.814680530783827,12.172269793422032,13.529859056059784,14.943329811573841,16.462408979365172,18.127387787040334,18.69543244864181,127.60768749829202,137.56407740628563],"turns":[{"at":6.2171517998034,"kind":"right","onto":"Pavla Švandy ze Semčic"}]};
   const route={drive_route:w,navigation:{revision:35},game:{car:{x:from[0],y:from[1],h:from[2]},car_support:{level:0}}};

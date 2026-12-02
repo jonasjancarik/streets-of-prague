@@ -45,3 +45,7 @@ mod native_police_view;
 #[allow(dead_code)]
 #[path = "../src/native_police_metadata.rs"]
 mod native_police_metadata;
+
+#[allow(dead_code)]
+#[path = "../src/native_mission_route.rs"]
+mod native_mission_route;

@@ -73,6 +73,18 @@ impl Input {
         bytes: &[u8],
         cancel: &impl Fn() -> bool,
     ) -> Result<Self> {
+        Self::prepare_metadata_bounded(index, id, bytes, cancel, usize::MAX)
+    }
+    /// A finite worker charge must cover decoded Street DTOs plus the cloned
+    /// graph Input, before either pointer-rich cohort is constructed. The
+    /// caller also keeps its encoded Vec and fingerprint scratch charged.
+    pub fn prepare_metadata_bounded(
+        index: &MapIndex,
+        id: TileId,
+        bytes: &[u8],
+        cancel: &impl Fn() -> bool,
+        peak_limit: usize,
+    ) -> Result<Self> {
         ensure!(bytes.len() <= 512 * 1024, "navigation metadata read limit");
         ensure!(!cancel(), "navigation metadata cancelled");
         ensure!(
@@ -110,17 +122,42 @@ impl Input {
         // Borrow row slices first, bounding the pointer-rich DTO count before
         // decoding it with the same Street implementation used by full tiles.
         let limits = sop_core::network::GraphLimits::default();
+        let mut row_count = 0usize;
         for raw in [h.drive, h.walk] {
             let rows: Vec<&serde_json::value::RawValue> = serde_json::from_str(raw.get())?;
             ensure!(
                 rows.len() <= limits.batch_edges,
                 "navigation metadata edge count"
             );
+            row_count = row_count
+                .checked_add(rows.len())
+                .ok_or_else(|| anyhow::anyhow!("navigation metadata rows overflow"))?;
         }
+        // Vec growth <=2n, plus both arrays' small-capacity floor. Per row,
+        //256B covers the three numeric Vec minimum capacities (4x16/16/32).
+        //16x encoded bytes bounds growing numeric payloads, decoded/clone text,
+        //serde scratch and borrowed-row scanning; even shortest [0,0] payloads
+        //are covered. Raw Input clones use exact slice/iterator lengths.
+        let encoded = 2 * 512 * 1024 + 1024;
+        let dto = (row_count * 2 + 8) * std::mem::size_of::<crate::roads::Street>()
+            + row_count * (std::mem::size_of::<RawStreetEdge>() + 256)
+            + bytes.len() * 16
+            + 65536
+            + encoded;
+        let output = row_count * std::mem::size_of::<RawStreetEdge>() + bytes.len() * 8 + 65536;
+        let fingerprint = output + 16 * 1024 * 1024 + encoded;
+        ensure!(
+            dto.max(fingerprint) <= peak_limit,
+            "navigation metadata decoded staging limit"
+        );
         ensure!(!cancel(), "navigation metadata cancelled");
         let drive: Vec<crate::roads::Street> = serde_json::from_str(h.drive.get())?;
         let walk: Vec<crate::roads::Street> = serde_json::from_str(h.walk.get())?;
         let input = Self::prepare_streets(&drive, &walk)?;
+        ensure!(
+            input.retained_bytes() <= output,
+            "navigation metadata decoded allocation bound"
+        );
         ensure!(!cancel(), "navigation metadata cancelled");
         Ok(input)
     }
