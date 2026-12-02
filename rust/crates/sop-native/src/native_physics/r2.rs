@@ -190,6 +190,11 @@ impl Scene {
         input: &Inputs,
     ) -> Result<(), Error> {
         self.check_epoch(epoch)?;
+        // A returned owned body keeps its dynamic owner through LEFT/Rise/loose.
+        // Reject contradictory proxy input before support pins or backend mutation.
+        if self.r2_owned_id().is_some_and(|id| input.iter().any(|p|p.key==actors::Key::Car(Some(id)))) {
+            return Err(Error::ForeignSource);
+        }
         if epoch > u64::from(u32::MAX) {
             return Err(Error::Limit);
         }
@@ -292,6 +297,7 @@ impl Scene {
     ) -> Result<(), Error> {
         self.check_epoch(epoch)?;
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
+        if r.proxies.snapshots().any(|p|p.key==actors::Key::Car(Some(id))) {return Err(Error::ForeignSource);}
         if r.pending {
             return Err(Error::ForeignSource);
         }
@@ -397,6 +403,7 @@ impl Scene {
                     .external_motion
                     .is_some_and(|s| s.owner != epoch || s.sequence != self.steps)
                 || r.owned.as_ref().map(|v| v.id) != owned.as_ref().map(|v| v.0)
+                || r.owned.as_ref().is_some_and(|v|input.iter().any(|p|p.key==actors::Key::Car(Some(v.id))))
             {
                 return Err(Error::ForeignSource);
             }

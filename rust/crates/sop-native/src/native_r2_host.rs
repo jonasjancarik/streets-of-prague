@@ -238,7 +238,7 @@ impl App {
         if let Some((motion, _)) = &self.city_motion {
             for a in motion.loose() {
                 let v = a.vehicle();
-                if near(v.car.x, v.car.y, v.car.speed()) {
+                if Some(v.id())!=owned_id && near(v.car.x, v.car.y, v.car.speed()) {
                     if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&v.car,a.held(),&world).map_err(|e|anyhow::anyhow!("R2 loose consumer: {e:?}"))?{hold!(reason);}
                     let pose = if a.held() {
                         a.retained_transform()

@@ -129,3 +129,29 @@ LegacyRelay and stale/replayed batches refuse. Contact audio uses the actual Sce
 sequence in both initial and later R2 contact phases. The focused initial receiver
 check covers one real lease, no legacy movement/query, and no replay. Native
 all-target feature and default bin Clippy pass after this correction.
+
+## Returned-Van authority correction
+
+Live `1796198935666-33736` on immutable `f9dccb44` passed startup and Source
+LEFT/Rise, then failed the observer's required authority check after112 Scene
+steps. The exact returned Van lease remained dynamically owned by Scene while the
+host's loose-cohort loop also sent its full ID as a legacy kinematic snapshot.
+Traffic/hosted cohorts already excluded that ID; the loose cohort did not. This
+was a real duplicate contact authority, not a harmless diagnostic alias.
+
+The loose-cohort builder now excludes the actual retained `r2_owned_id`. Scene
+also rejects that ID in contradictory proxy input before pin/backend preparation
+or stepping, and owned admission refuses an existing proxy alias. The SAME Van
+controller/body/readback and exact City lease continue through LEFT, Rise, loose
+coast exclusion and remount; no source pose, solver impulse, timing or observer
+gate is changed. All bounds and source content remain unchanged.
+
+The actual Home dual-body check still completes120 shared Scene steps with the
+same supported bodies/lease. It now deliberately submits the contradictory real
+Van snapshot and verifies refusal with unchanged body/collider counts, steps,
+readbacks and proxy status. A focused Source cabin receiver separately completes
+LEFT/Rise/loose/remount using one frozen external readback, proving no legacy
+coast, wheel reset, replacement lease or second physical controller. That receiver
+is an ownership check; it does not pretend to run another physics world. Root
+owns the immutable ordinary lifecycle retry; the original failed receipt stays
+failed.

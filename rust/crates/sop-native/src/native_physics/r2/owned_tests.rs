@@ -102,6 +102,20 @@ fn real_home_two_chassis_share_one_step_keys_support_and_wheels() {
     for _ in 0..120 {
         let hm = pose(&hatch, &hs, &tile.world);
         let vm = pose(&van.car, &van.support, &tile.world);
+        if scene.steps()==1 {
+            // Actual returned-body snapshot shape/pose, deliberately presented
+            // as a contradictory legacy proxy. No Scene/car state may change.
+            let d=van.car.dimensions();let motion=van.car.external_motion.unwrap();
+            let mut duplicate=Inputs::default();duplicate.push(actors::Snapshot{
+                key:actors::Key::Car(Some(id)),primitive:actors::Primitive::Box{half:[d.length/2.,d.height/2.,d.width/2.],offset:[0.,d.height/2.,0.]},
+                matrix:vm,velocity:motion.linear_velocity,angular_velocity:motion.angular_velocity,mass:van.car.mass(),
+            }).unwrap();
+            let before=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),hatch.external_motion,van.car.external_motion);
+            assert!(matches!(scene.prepare_r2(1,&hatch,hm,&duplicate),Err(Error::ForeignSource)));
+            assert!(matches!(scene.run_r2_pair(1,&mut hatch,None,Some((id,&mut van.car,None)),&duplicate,Default::default()),Err(Error::ForeignSource)));
+            assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),hatch.external_motion,van.car.external_motion),before);
+            assert!(ids.is_live(id));
+        }
         assert_eq!(scene.prepare_r2_trunks_pair(1,Some(&trees),&hatch,hm,&input,Some((&van.car,vm))).unwrap(),None);
         scene.prepare_r2(1, &hatch, hm, &input).unwrap();
         scene

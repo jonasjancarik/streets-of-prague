@@ -722,3 +722,34 @@ fn actual_left_joins_loose_during_rise_before_later_same_lease_shunts() {
         assert!(ids.is_live(id));
     }
 }
+
+#[test]
+fn external_van_left_rise_loose_and_remount_keep_actual_lease_and_readback(){
+    use native_player_vehicle::{CabinAction,CabinProgress};
+    let (mut player,mut game,mut motion,ids)=owned_cabin(Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),0.,0.,0.).unwrap());
+    let id=player.city_id().unwrap();
+    let readback=sop_core::driving::ExternalMotion{owner:2,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[1.,2.,3.,4.],wheel_steering:[0.1,0.2,0.,0.],wheel_contact:[true;4],suspension_length:[0.11,0.12,0.13,0.14],up:1.,sleeping:false};
+    game.car.external_motion=Some(readback);game.car.origin[2]=2.;
+    // Receiver-only frozen external readback. The real-world dual-body case
+    // separately proves the sole Scene step and rejects duplicate proxy input.
+    fn external_tick(player:&mut NativePlayerVehicle,game:&mut Game,motion:&mut NativeMotion)->CabinProgress{
+        player.prepare_boarding_step(game,motion).unwrap();
+        game.tick_with_car_step(&Flat,Default::default(),1./60.,player.play_options(Default::default()),|_,_,_,_|Ok::<_,()>(sop_core::play::native_car::Step::default())).unwrap();
+        player.reconcile_boarding(game,motion).unwrap()
+    }
+    assert!(matches!(player.interact_owned_cabin(&mut game,&mut motion,&Flat).unwrap(),CabinAction::Progress(CabinProgress::Exiting(x))if x==id));
+    let mut left=false;
+    for _ in 0..180{if matches!(external_tick(&mut player,&mut game,&mut motion),CabinProgress::Returned{id:x,cancelled:false}if x==id){left=true;break;}}
+    assert!(left&&!game.driving&&player.city_id().is_none());
+    assert_eq!(motion.vehicle(id).unwrap().car.external_motion,Some(readback));
+    assert!(motion.vehicle(id).unwrap().car.physical.is_none());assert!(ids.is_live(id));
+    motion.queue_external_contacts(2,1,&[None;32]).unwrap();
+    let before=serde_json::to_value(&motion.vehicle(id).unwrap().car).unwrap();
+    motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();motion.finish_frame_without_contacts().unwrap();
+    assert_eq!(serde_json::to_value(&motion.vehicle(id).unwrap().car).unwrap(),before,"legacy loose coast changed the external body");
+    let graph=sop_core::network::DriveGraph::default();let traffic=native_traffic::NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();
+    assert!(matches!(player.try_interact_loose_with_cabins(&mut game,&mut motion,&traffic,&Flat,&[],Look::SOURCE_SELF,&mut|_|true).unwrap(),CabinAction::Progress(CabinProgress::Entering(x))if x==id));
+    for _ in 0..240{if external_tick(&mut player,&mut game,&mut motion)==CabinProgress::Seated(id){break;}}
+    assert!(game.driving);assert_eq!(player.city_id(),Some(id));assert_eq!(game.car.external_motion,Some(readback));
+    assert!(game.car.physical.is_none()&&motion.loose().is_empty()&&ids.is_live(id));assert_eq!(motion.reserved_returns(),1);
+}
