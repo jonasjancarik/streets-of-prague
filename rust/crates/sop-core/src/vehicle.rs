@@ -15,6 +15,8 @@ pub enum FourWheelClass {
     Taxi,
     Pickup,
     Police,
+    Bus,
+    Minibus,
 }
 impl FourWheelClass {
     pub const fn body_key(self) -> &'static str {
@@ -28,6 +30,8 @@ impl FourWheelClass {
             Self::Taxi => "taxi",
             Self::Pickup => "pickup",
             Self::Police => "police",
+            Self::Bus => "bus",
+            Self::Minibus => "minibus",
         }
     }
 }
@@ -92,7 +96,8 @@ pub struct PhysicalSpec {
     pub drag: f64,
     pub reverse: f64,
     pub weather: f64,
-    pub cabin: [f64; 2],
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub cabin: Option<[f64; 2]>,
 }
 impl Default for PhysicalSpec {
     fn default() -> Self {
@@ -109,7 +114,7 @@ impl Default for PhysicalSpec {
             drag: 0.6,
             reverse: 0.3,
             weather: 1.,
-            cabin: [-1.15, 0.85],
+            cabin: Some([-1.15, 0.85]),
         }
     }
 }
@@ -143,7 +148,7 @@ impl Profile {
     /// Admit only exact exported source records for this bounded catalog. No
     /// arbitrary dimensions/masses or unsupported chassis reach preparation.
     pub fn valid(&self) -> bool {
-        let Some(record) = CATALOG.iter().find(|r| {
+        let Some(record) = CATALOG.iter().chain(BUS_CATALOG.iter()).find(|r| {
             r.class == self.class
                 && r.body_style == self.body_style
                 && r.variant.map(|v| v.1) == self.variant.as_ref().map(|v| v.name.as_str())
@@ -191,6 +196,7 @@ impl Record {
     }
 }
 include!("vehicle_profiles.rs");
+include!("vehicle_bus_profiles.rs");
 /// Source identity uses Car.setVariant's exact make|model|engine string. None
 /// selects the base TYPES record, not a random traffic/refit distribution.
 pub fn profile(class: FourWheelClass, variant: Option<&str>) -> Option<Profile> {
@@ -203,6 +209,7 @@ pub fn profile_with_style(
 ) -> Option<Profile> {
     CATALOG
         .iter()
+        .chain(BUS_CATALOG.iter())
         .find(|r| {
             r.class == class && r.body_style == body_style && r.variant.map(|v| v.1) == variant
         })

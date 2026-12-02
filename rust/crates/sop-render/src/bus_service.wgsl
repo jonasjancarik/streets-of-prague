@@ -1,0 +1,20 @@
+struct BusPose{model:mat4x4<f32>,doors:vec4<f32>,control:vec4<f32>};
+struct BusFittings{boards:array<mat4x4<f32>,6>,drivers:array<mat4x4<f32>,2>};
+@group(1) @binding(0) var<storage,read> bus_poses:array<BusPose>;
+@group(1) @binding(1) var bus_labels:texture_2d_array<f32>;
+@group(1) @binding(2) var bus_roofs:texture_2d_array<f32>;
+@group(1) @binding(3) var bus_sampler:sampler;
+@group(1) @binding(4) var<uniform> bus_fittings:BusFittings;
+struct BusOutput{@builtin(position)clip:vec4<f32>,@location(0)n:vec3<f32>,@location(1)c:vec3<f32>,@location(2)world:vec3<f32>,@location(3)depth:f32,@location(4)uv:vec2<f32>,@location(5)@interpolate(flat)surface:u32,@location(6)@interpolate(flat)caption:u32,@location(7)lit:f32};
+fn bus_swing(p:vec2<f32>,tag:f32,doors:vec4<f32>)->vec2<f32>{if tag<.5||tag>4.5{return p;}var a=-doors.x;if tag>=1.5{a=doors.y;}if tag>=2.5{a=-doors.z;}if tag>=3.5{a=doors.w;}let c=cos(a);let s=sin(a);return vec2(p.x*c+p.y*s,p.y*c-p.x*s);}
+@vertex fn vs_bus(@location(0)position:vec3<f32>,@location(1)normal:vec3<f32>,@location(2)colour:vec3<f32>,@location(3)hinge:vec3<f32>,@location(4)painted:f32,@builtin(instance_index)i:u32)->BusOutput{
+ let pose=bus_poses[i];let kind=u32(pose.control.x);let surface=u32(pose.control.y);var p=position;var n=normal;var c=colour;var lit=0.;
+ if surface<3u{p=vec3(hinge.x+bus_swing(p.xz-hinge.xy,hinge.z,pose.doors).x,p.y,hinge.y+bus_swing(p.xz-hinge.xy,hinge.z,pose.doors).y);n=vec3(bus_swing(n.xz,hinge.z,pose.doors).x,n.y,bus_swing(n.xz,hinge.z,pose.doors).y);let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);c*=mix(vec3(1.),vec3(.5775804,.005181517,.027320891),own-2.*lamp);if lamp>.5{let flags=u32(pose.control.w);let tail=f32((flags/32u)%4u);lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if (flags/u32(exp2(lamp-1.)))%2u>0u{lit=-1.;c=vec3(.05,.05,.055);}}}
+ if surface==3u{let fitted=bus_fittings.drivers[kind];p=(fitted*vec4(p,1.)).xyz;n=normalize((fitted*vec4(n,0.)).xyz);c*=.78;}
+ if surface>=4u{let at=bus_fittings.boards[kind*3u+surface-4u];p=(at*vec4(p,1.)).xyz;n=normalize((at*vec4(n,0.)).xyz);}
+ let world=pose.model*vec4(p,1.);var o:BusOutput;o.clip=camera.view_projection*world;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.world=world.xyz;o.depth=o.clip.w;o.uv=position.xy+vec2(.5);o.lit=lit;o.surface=surface;o.caption=u32(pose.control.z);return o;
+}
+@fragment fn fs_bus(i:BusOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
+ if i.surface>=4u{var tex:vec4<f32>;let uv=vec2(i.uv.x,1.-i.uv.y);if i.surface==6u{tex=textureSample(bus_roofs,bus_sampler,uv,i32(i.caption));}else{tex=textureSample(bus_labels,bus_sampler,uv,i32(i.caption*2u+select(0u,1u,i.surface==5u)));}return source_apply_fog(tex,i.depth);}
+ var n=normalize(i.n);if !front{n=-n;}let v=normalize(camera.eye.xyz-i.world);var lit=source_lambert(i.c,n,i.world);if i.surface!=3u{lit+=base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,source_cloud(i.world));}lit+=i.c*max(i.lit,0.)*1.6;var alpha=1.;if i.surface==2u{let grazing=pow(1.-abs(dot(n,v)),2.);alpha=.7;lit+=light.sky_ref.rgb*(.25+.7*grazing);}return source_apply_fog(vec4(lit,alpha),i.depth);
+}

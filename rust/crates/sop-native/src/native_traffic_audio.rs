@@ -142,7 +142,7 @@ impl State {
                 id: o.id,
                 x: o.x,
                 y: o.y,
-                kind: ordinary(o.class).then_some(audio::HornKind::Car),
+                kind: if matches!(o.class,FourWheelClass::Bus|FourWheelClass::Minibus){Some(audio::HornKind::Heavy)}else{ordinary(o.class).then_some(audio::HornKind::Car)},
             });
             let two = cycles.iter().map(|o| SoundOrigin {
                 id: o.id,
@@ -385,6 +385,7 @@ fn traits(car: &sop_core::driving::Car) -> Result<audio::PassingTraits, Error> {
     let Some(profile) = car.four_wheel() else {
         return Err(Error::UnsupportedClass);
     };
+    if matches!(profile.class,FourWheelClass::Bus|FourWheelClass::Minibus){return Ok(audio::PassingTraits{electric_variant:false,heavy:true,two:None});}
     // The admitted eight ordinary source classes have no heavy/two flags.
     // Never infer those flags from mass, Physics presence, model or paint.
     if !ordinary(profile.class) {
@@ -413,6 +414,10 @@ fn ordinary(class: FourWheelClass) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bus_audio_uses_actual_heavy_traits_without_a_new_engine(){
+        for class in [FourWheelClass::Bus,FourWheelClass::Minibus]{let car=sop_core::driving::Car::from_profile(sop_core::vehicle::profile(class,None).unwrap(),1.,2.,0.).unwrap();let actual=traits(&car).unwrap();assert!(actual.heavy&&!actual.electric_variant&&actual.two.is_none());assert!(car.physical.is_none());}
+    }
     use serde_json::Value;
     use sop_app::sound::{EarRight, Gate};
     use sop_core::{

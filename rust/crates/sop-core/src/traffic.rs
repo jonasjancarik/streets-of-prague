@@ -9,6 +9,7 @@ use crate::{
 };
 use std::{borrow::Cow, sync::Arc};
 mod controller;
+mod bus;
 pub use controller::MotionIntent;
 pub use controller::{
     CarKey, CarMode, ControllerInputs, ControllerLimits, Emergency, ExternalCar, Obstacle,
@@ -450,8 +451,12 @@ pub struct Agent {
     notice: Option<f64>,
     controller: controller::AgentController,
     kerb:Option<Kerb>,
+    bus:Option<crate::buses::Run>,
+    hired:bool,
 }
 impl Agent {
+    pub fn bus(&self)->Option<&crate::buses::Run>{self.bus.as_ref()}
+    pub fn hired(&self)->bool{self.hired}
     pub fn vehicle(&self) -> &CityVehicle {
         &self.vehicle
     }
@@ -827,6 +832,7 @@ impl Traffic {
             notice: None,
             controller: Default::default(),
             kerb:None,
+            bus:None,hired:false,
         });
         Ok(SpawnOutcome::Spawned(id))
     }

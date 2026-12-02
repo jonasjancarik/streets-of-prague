@@ -2,7 +2,7 @@
 use crate::{interaction::distance, network::*};
 use std::{collections::HashMap, sync::Arc};
 mod route;
-pub use route::{Route, RouteChoice, RouteLeg, RouteLook, RouteOptions};
+pub use route::{CheckedPick as CheckedRoutePick, Route, RouteChoice, RouteLeg, RouteLook, RouteOptions};
 mod driving;
 pub use driving::{DriveWay, Driver, find_way, turn_at};
 mod walking;

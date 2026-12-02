@@ -6,6 +6,7 @@ pub(super) struct PopulationCancellation {
     initial: bool,
     remaining: usize,
     pending: bool,
+    bus_refill:bool,
 }
 impl NativeTraffic {
     pub(crate) fn preflight_arrival_release(&self) -> Result<bool, NetworkError> {
@@ -42,10 +43,12 @@ impl NativeTraffic {
             initial: matches!(b.kind, BatchKind::Initial),
             remaining: b.remaining,
             pending: self.pending.is_some(),
+            bus_refill:self.bus_refill_pending,
         });
         if self.arrival_population_cancelled.is_some_and(|c| c.initial) {
             self.initial_cancelled = true;
         }
+        self.bus_refill_pending=false;
         drop(self.pending.take()); // Releases its exact graph allocation/reference.
         self.events.clear();
         self.retired_mask.fill(None);

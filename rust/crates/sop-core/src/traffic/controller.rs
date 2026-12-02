@@ -170,6 +170,10 @@ pub(super) struct Scratch {
     events: Vec<TrafficEvent>,
     allowed: Vec<bool>,
     migrated: Vec<bool>,
+    pub(super) bus_detour:Option<crate::buses::Detour>,
+    pub(super) bus_probe:Option<crate::buses::Run>,
+    pub(super) bus_options:Option<Vec<Arc<DriveEdge>>>,
+    pub(super) bus_options_memory:Option<GraphMemory>,
     _allocation: OwnedAllocation,
 }
 impl Scratch {
@@ -206,6 +210,10 @@ impl Scratch {
             events: Vec::new(),
             allowed: Vec::with_capacity(agents),
             migrated: Vec::with_capacity(agents),
+            bus_detour:None,
+            bus_probe:None,
+            bus_options:None,
+            bus_options_memory:None,
             _allocation: allocation,
         })
     }
@@ -1079,6 +1087,11 @@ fn step(
         target = target.min(6.);
     }
     if let Some(kerb)=a.kerb{target=target.min(if kerb.left>kerb.merge{2.2}else{4.});}
+    if let Some(run)=&mut a.bus{
+        let stop=run.stop_control(c.x,c.y,length,a.speed,dt,r)?;
+        if let Some(max)=stop.target{target=target.min(max);}
+        if let Some(open)=stop.doors{a.vehicle.car.passenger_doors(open);}
+    }
     let held = match &mut inputs.signals {
         SignalProvider::Absent => false,
         SignalProvider::Query(query) => {
@@ -1206,19 +1219,17 @@ fn step(
             target = 0.;
         }
     }
-    let acc = if target > a.speed { 3. } else { 9. };
+    let heavy=a.bus.is_some();
+    let acc = if target > a.speed {if heavy{1.2}else{3.}} else { 9. };
     let braking=target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
     if !migrated{a.vehicle.car.braking=braking;}
     a.speed += clamp(target - a.speed, -acc * dt, acc * dt);
     let ds=if migrated {external_motion::actual_progress(a,work.limits.lane_pieces)?}else if retreat != 0. {-retreat}else{a.speed*dt};
-    let p = a.route.advance(
-        g,
-        ds,
-        &mut RouteChoice {
-            random: r,
-            pick: None,
-        },
-    )?;
+    let mut choice=RouteChoice{random:r,pick:None};
+    let p=if let Some(bus)=&mut a.bus{
+        let scratch=work.bus_detour.as_mut().ok_or(NetworkError::Invalid("bus route work not prepared"))?;
+        a.route.advance_with_checked_pick(g,ds,&mut choice,&mut |e,opts|bus.pick(g,e,opts,scratch))?
+    }else{a.route.advance(g,ds,&mut choice)?};
     if a.route.ended() {
         a.controller.gone = true;
         return Ok(());
@@ -1228,6 +1239,10 @@ fn step(
     let prev_y = c.y;
     let mut x=p.x;let mut y=p.y;
     let mut ang = p.ang;
+    let mut centre_s=a.route.station();
+    if heavy{let f=a.route.lookahead(6.).p;if (f.x-p.x).hypot(f.y-p.y)>3.{ang=(f.y-p.y).atan2(f.x-p.x);}
+        x+=ang.cos()*6.*0.42;y+=ang.sin()*6.*0.42;centre_s=(centre_s+6.*0.42).min(a.route.legs()[0].end());}
+
     if let Some(kerb)=&mut a.kerb {
         kerb.left-=if migrated{ds.max(0.)}else{a.speed*dt};let t=clamp(kerb.left/kerb.merge,0.,1.);let f=t*t*(3.-2.*t);
         x+=p.ang.sin()*kerb.off*f;y-=p.ang.cos()*kerb.off*f;
@@ -1257,7 +1272,7 @@ fn step(
         level_on_lane(
             e,
             if on.is_some() {
-                a.route.station()
+                centre_s
             } else {
                 next_leg.unwrap().start()
             },

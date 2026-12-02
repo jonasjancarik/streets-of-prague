@@ -226,7 +226,6 @@ fn admission_is_bounded_atomic_and_resets_cached_physics_without_unknown_chassis
         "moto",
         "boat",
         "helicopter",
-        "bus",
         "truck",
         "artic",
     ] {
@@ -344,4 +343,22 @@ fn tagged_bikes_have_no_four_wheel_state_and_legacy_helpers_refuse_atomically() 
     let mut bad = serde_json::to_value(Car::new(0., 0., 0.)).unwrap();
     bad["body_style"] = json!("police_city");
     assert!(serde_json::from_value::<Car>(bad).is_err());
+}
+
+#[test]
+fn actual_traffic_bus_cabin_absence_keeps_source_fallbacks_and_player_gate_closed(){
+ for class in [FourWheelClass::Bus,FourWheelClass::Minibus]{
+  let p=vehicle::profile(class,None).unwrap();assert!(p.valid());assert_eq!(p.spec.cabin,None);
+  let spec=serde_json::to_value(p.spec).unwrap();assert!(spec.get("cabin").is_none());
+  assert_eq!(serde_json::from_value::<vehicle::PhysicalSpec>(spec).unwrap().cabin,None);
+  let mut c=Car::from_profile(p,0.,0.,0.).unwrap();
+  assert!(!sop_core::traffic::CityVehicle::supported_player_four_wheel(&c));
+  let shape=c.dimensions();let capsule=sop_core::person_contact::Capsule::from_car(&c,Some(0.)).unwrap();
+  assert_eq!(capsule.top_at([shape.length/2.,0.]).unwrap(),shape.height);
+  assert_eq!(capsule.top_at([-shape.length/2.,0.]).unwrap(),shape.height);
+  c.passenger_doors(true);assert_eq!(c.door.unwrap()[6..],[1.45f32,1.45]);
+  assert_eq!(c.swing_doors(0.5),0);assert!((c.door.unwrap()[2]-0.575).abs()<1e-6);
+  c.passenger_doors(false);assert_eq!(c.swing_doors(1.),0);assert!(c.door.is_none());
+ }
+ assert_eq!(serde_json::to_value(vehicle::PhysicalSpec::default()).unwrap()["cabin"],json!([-1.15,0.85]));
 }

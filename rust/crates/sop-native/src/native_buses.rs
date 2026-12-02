@@ -1,0 +1,702 @@
+//! Complete actual-feed bus owner. Traffic keeps the only car/lease/mover; this
+//! owner keeps source route captions, waiting-board policy and passenger state.
+use crate::{
+    native_bus_assets::Prepared,
+    native_bus_board::Board,
+    native_bus_captions::{self, Lease, Pool},
+    native_motion::NativeMotion,
+    native_traffic::{BusRefill, NativeTraffic},
+    navigation::Navigation,
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::{
+    buses::{Ride, Start, Starts},
+    city_identity::CityActorId,
+    network::{DriveEdge, DriveGraph, GraphMemory, NetworkError},
+    play::{Game, Ground},
+};
+use sop_render::{Renderer, bus_service::Instance};
+use sop_world::{
+    streaming::{Cache, Coverage, NearbyTiles, TileId},
+    tile_job::PreparedTile,
+};
+use std::{mem::size_of, sync::Arc};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Initial,
+    Refill,
+    Waiting,
+}
+struct Record {
+    id: CityActorId,
+    route: usize,
+    caption: Lease,
+    close: bool,
+    halt: usize,
+}
+struct Pending {
+    start: Start,
+    route: usize,
+    caption: Lease,
+    origin: Origin,
+}
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Landing {
+    pub id: CityActorId,
+    pub route: usize,
+    pub halt: usize,
+    pub exit: [f64; 2],
+    pub point: [f64; 2],
+}
+pub struct State {
+    pub assets: Arc<Prepared>,
+    pub ride: Ride,
+    pub board: Board,
+    pub pool: Pool,
+    pub epoch: u32,
+    pub boardings: u64,
+    pub alightings: u64,
+    pub last_landing: Option<Landing>,
+    pub hold: Option<&'static str>,
+    records: Vec<Record>,
+    pending: Option<Pending>,
+    pub initial_left: usize,
+    rows: Vec<Instance>,
+    nearby: NearbyTiles,
+    metadata_tiles: Vec<TileId>,
+    missing: Vec<[f64; 2]>,
+    _memory: GraphMemory,
+}
+impl State {
+    pub fn new(assets: Arc<Prepared>, epoch: u32, graph: &DriveGraph) -> Result<Self> {
+        ensure!(
+            assets.service.owns(&assets.service.index, graph),
+            "bus actual prepared map/graph"
+        );
+        let bytes = size_of::<Self>()
+            + 1024 * size_of::<Record>()
+            + sop_render::bus_service::MAX_INSTANCES * size_of::<Instance>()
+            + 1024 * size_of::<crate::native_bus_board::Due>()
+            + 8192 * (size_of::<usize>() + size_of::<sop_world::timetables::buses::StopLine>())
+            + 1024 * size_of::<[f64; 2]>()
+            + 128 * size_of::<TileId>()
+            + 64 * 1024;
+        let memory = graph.budget().reserve_memory(bytes)?;
+        Ok(Self {
+            pool: Pool::new(&assets.models),
+            assets,
+            ride: Ride::new(graph),
+            board: Board::new(),
+            epoch,
+            boardings: 0,
+            alightings: 0,
+            last_landing: None,
+            hold: None,
+            records: Vec::with_capacity(1024),
+            pending: None,
+            initial_left: 3,
+            rows: Vec::with_capacity(sop_render::bus_service::MAX_INSTANCES),
+            nearby: NearbyTiles::new(128)?,
+            metadata_tiles: Vec::with_capacity(128),
+            missing: Vec::with_capacity(1024),
+            _memory: memory,
+        })
+    }
+    pub fn active(&self) -> bool {
+        self.ride.vehicle.is_some()
+    }
+    pub fn pictures_ready(&self, r: &Renderer) -> bool {
+        r.buses_ready(&self.assets.models)
+            && self
+                .records
+                .iter()
+                .all(|p| self.pool.ready(&p.caption, r, &self.assets.models))
+    }
+    pub fn update_board(
+        &mut self,
+        dt: f64,
+        at: [f64; 2],
+        eligible: bool,
+        stops: &sop_world::timetables::buses::Stops,
+        t: &NativeTraffic,
+    ) -> Result<bool> {
+        let records = &self.records;
+        self.board.update(
+            dt,
+            at,
+            eligible,
+            stops,
+            &self.assets.service.lines,
+            t.core_traffic(),
+            &|id| records.iter().find(|r| r.id == id).map(|r| r.route),
+        )
+    }
+    pub fn rebind(&mut self, epoch: u32) {
+        self.epoch = epoch;
+    }
+    pub fn route_of(&self, id: CityActorId) -> Option<usize> {
+        self.records.iter().find(|r| r.id == id).map(|r| r.route)
+    }
+    pub fn last_halt(&self, id: CityActorId) -> Option<usize> {
+        self.records.iter().find(|r| r.id == id).map(|r| r.halt)
+    }
+    pub fn remember_runs(&mut self, t: &NativeTraffic) {
+        for r in &mut self.records {
+            if let Some(run) = t.core_traffic().bus_agent(r.id).and_then(|a| a.bus()) {
+                r.halt = run.stop;
+            }
+        }
+    }
+    pub fn metadata_tiles(&self) -> &[TileId] {
+        &self.metadata_tiles
+    }
+    pub fn spawn_point(&self) -> Option<[f64; 2]> {
+        self.pending.as_ref().map(|p| {
+            let v = p.start.edge.path().at(p.start.station);
+            [v.x, v.y]
+        })
+    }
+    pub fn pending_origin(&self) -> Option<Origin> {
+        self.pending.as_ref().map(|p| p.origin)
+    }
+    pub fn can_select(&self, r: &Renderer) -> bool {
+        r.buses_ready(&self.assets.models)
+            && self.pending.is_none()
+            && self.pool.spare() > 0
+            && self.records.len() < 1024
+    }
+    fn selected(&mut self, start: Start, origin: Origin) -> Result<()> {
+        ensure!(
+            self.pending.is_none() && self.records.len() < 1024,
+            "bus selection capacity/linear pending owner"
+        );
+        let route = self
+            .assets
+            .service
+            .lines
+            .iter()
+            .position(|l| Arc::ptr_eq(l, &start.line))
+            .context("actual selected source BusLine owner")?;
+        let caption = self.pool.reserve(&self.assets.models, route)?;
+        ensure!(
+            caption.raw_route() == route,
+            "actual selected raw bus caption association"
+        );
+        self.pending = Some(Pending {
+            start,
+            route,
+            caption,
+            origin,
+        });
+        self.hold = Some("caption_preparing");
+        Ok(())
+    }
+    pub fn select_random(
+        &mut self,
+        t: &sop_core::traffic::Traffic,
+        g: &DriveGraph,
+        edges: &[Arc<DriveEdge>],
+        random: &mut dyn FnMut() -> f64,
+        avoid: &mut dyn FnMut(f64, f64) -> bool,
+        origin: Origin,
+    ) -> Result<bool> {
+        ensure!(
+            self.pending.is_none() && self.records.len() < 1024 && self.pool.spare() > 0,
+            "bus selection required resources"
+        );
+        let starts = Starts::prepare(g, &self.assets.service.lines, edges)?;
+        let mut ok = |x, y| {
+            avoid(x, y)
+                && !t
+                    .agents()
+                    .iter()
+                    .any(|a| (a.vehicle().car.x - x).hypot(a.vehicle().car.y - y) < 20.)
+        };
+        let mut running = |line: &sop_core::buses::Line, along: f64| {
+            t.agents().iter().filter_map(|a| a.bus()).any(|r| {
+                r.line.reference == line.reference
+                    && r.line.destination == line.destination
+                    && (r.along - along).abs() < 400.
+            })
+        };
+        if let Some(start) = starts.random(g, random, &mut ok, &mut running)? {
+            self.selected(start, origin)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    pub fn select_at(
+        &mut self,
+        t: &sop_core::traffic::Traffic,
+        g: &DriveGraph,
+        line: usize,
+        along: f64,
+        edges: &[Arc<DriveEdge>],
+        avoid: &mut dyn FnMut(f64, f64) -> bool,
+    ) -> Result<bool> {
+        let source = self
+            .assets
+            .service
+            .lines
+            .get(line)
+            .context("actual waiting bus line")?
+            .clone();
+        let starts = Starts::prepare(g, std::slice::from_ref(&source), edges)?;
+        let mut ok = |x, y| {
+            avoid(x, y)
+                && !t
+                    .agents()
+                    .iter()
+                    .any(|a| (a.vehicle().car.x - x).hypot(a.vehicle().car.y - y) < 20.)
+        };
+        if let Some(start) = starts.at(g, source, along, f64::INFINITY, &mut ok)? {
+            self.selected(start, Origin::Waiting)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+    pub fn caption_work(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+    ) -> Result<Option<native_bus_captions::Work>> {
+        let Some(p) = &self.pending else {
+            return Ok(None);
+        };
+        if !self.pool.needs_work(&p.caption) {
+            return Ok(None);
+        }
+        let Some(cpu) =
+            cache.reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES)
+        else {
+            self.hold = Some("caption_cpu_budget");
+            return Ok(None);
+        };
+        Ok(Some(self.pool.work(
+            &p.caption,
+            self.assets.models.clone(),
+            cpu,
+        )?))
+    }
+    pub fn caption_complete(&mut self, c: native_bus_captions::Completed) -> Result<bool> {
+        self.pool.complete(c)
+    }
+    pub fn cancel_pending_for_arrival(&mut self) {
+        self.pending = None;
+        self.board.selected = None;
+        self.board.due.clear();
+        self.hold = None;
+    }
+    pub fn reap(&mut self, t: &NativeTraffic, m: &NativeMotion) {
+        self.records
+            .retain(|r| t.vehicle(r.id).is_some() || m.vehicle(r.id).is_some());
+    }
+    fn source_support(&self, world: &impl Ground) -> bool {
+        let Some(p) = &self.pending else {
+            return false;
+        };
+        let at = p.start.edge.path().at(p.start.station);
+        let spec = &self.assets.models.metadata.bodies[usize::from(p.start.line.small())].spec;
+        let radius = (spec.length / 2. + spec.width / 2. + 2.5).max(8.);
+        [-radius, 0., radius].into_iter().all(|dx| {
+            [-radius, 0., radius]
+                .into_iter()
+                .all(|dy| world.ready(at.x + dx, at.y + dy))
+        }) && world.base_cell(at.x, at.y) != 255
+    }
+    fn node_ready(
+        nav: &Navigation,
+        coverage: &Coverage,
+        nearby: &mut NearbyTiles,
+        missing: &mut Vec<[f64; 2]>,
+        wanted: &mut Vec<TileId>,
+        e: &DriveEdge,
+    ) -> Result<(), NetworkError> {
+        let p = e.path().at(e.path().length());
+        if coverage.at([p.x, p.y]).is_none() {
+            return Err(NetworkError::Limit(
+                "bus road endpoint outside available map",
+            ));
+        }
+        coverage
+            .around([p.x, p.y], 30., nearby)
+            .map_err(|_| NetworkError::Limit("bus node metadata query"))?;
+        for &(_, tile) in nearby.entries() {
+            if !wanted.contains(&tile) {
+                if wanted.len() == 128 {
+                    return Err(NetworkError::Limit(
+                        "bus metadata interest exceeds shared128-tile bound",
+                    ));
+                }
+                wanted.push(tile);
+            }
+        }
+        if nav.near(nearby).is_err() {
+            if missing.len() < missing.capacity() && !missing.contains(&[p.x, p.y]) {
+                missing.push([p.x, p.y]);
+            }
+            return Err(NetworkError::Invalid("bus road receipts preparing"));
+        }
+        Ok(())
+    }
+    pub fn prepare_navigation(
+        &mut self,
+        t: &mut NativeTraffic,
+        nav: &Navigation,
+        coverage: &Coverage,
+        dt: f64,
+    ) -> Result<()> {
+        ensure!(
+            self.assets
+                .service
+                .owns(&self.assets.service.index, &nav.drive),
+            "bus active map/graph identity"
+        );
+        self.missing.clear();
+        self.metadata_tiles.clear();
+        let near = &mut self.nearby;
+        let missing = &mut self.missing;
+        let wanted = &mut self.metadata_tiles;
+        t.preflight_bus_frame(&nav.drive, dt, &mut |_, e| {
+            Self::node_ready(nav, coverage, near, missing, wanted, e)
+        })?;
+        self.refresh_metadata_interest(coverage)?;
+        Ok(())
+    }
+    fn refresh_metadata_interest(&mut self, coverage: &Coverage) -> Result<()> {
+        for at in &self.missing {
+            coverage.around(*at, 30., &mut self.nearby)?;
+            for (_, tile) in self.nearby.entries() {
+                if !self.metadata_tiles.contains(tile) {
+                    ensure!(
+                        self.metadata_tiles.len() < 128,
+                        "bus metadata interest exceeds shared128-tile bound"
+                    );
+                    self.metadata_tiles.push(*tile);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn constructor_ready(
+        &mut self,
+        t: &mut sop_core::traffic::Traffic,
+        nav: &Navigation,
+        coverage: &Coverage,
+        world: &impl Ground,
+        r: &Renderer,
+    ) -> Result<bool> {
+        let Some(p) = &self.pending else {
+            return Ok(false);
+        };
+        if !self.pool.ready(&p.caption, r, &self.assets.models) {
+            self.hold = Some("caption_preparing");
+            return Ok(false);
+        }
+        if !self.source_support(world) {
+            self.hold = Some("spawn_world_preparing");
+            return Ok(false);
+        }
+        let near = &mut self.nearby;
+        let missing = &mut self.missing;
+        let wanted = &mut self.metadata_tiles;
+        match t.preflight_bus_start(&nav.drive, &p.start, &mut |e| {
+            Self::node_ready(nav, coverage, near, missing, wanted, e)
+        }) {
+            Ok(()) => {
+                self.hold = None;
+                Ok(true)
+            }
+            Err(NetworkError::Invalid("bus road receipts preparing")) => {
+                self.hold = Some("road_metadata_preparing");
+                self.refresh_metadata_interest(coverage)?;
+                Ok(false)
+            }
+            Err(NetworkError::Limit(_)) => {
+                self.hold = Some("source_route_work_limit");
+                Ok(false)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+    fn adopted(&mut self, id: CityActorId, route: usize, caption: Lease, origin: Origin) {
+        if origin == Origin::Initial {
+            self.initial_left -= 1;
+        }
+        self.records.push(Record {
+            id,
+            route,
+            caption,
+            close: false,
+            halt: 0,
+        });
+        self.hold = None;
+    }
+    pub fn publish_pending(
+        &mut self,
+        t: &mut NativeTraffic,
+        nav: &Navigation,
+        coverage: &Coverage,
+        world: &impl Ground,
+        r: &Renderer,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<Option<CityActorId>> {
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|p| p.origin == Origin::Refill)
+        {
+            return Ok(None);
+        }
+        if !self.constructor_ready_core_native(t, nav, coverage, world, r)? {
+            return Ok(None);
+        }
+        let pending = self.pending.take().unwrap();
+        let Pending {
+            start,
+            route,
+            caption,
+            origin,
+        } = pending;
+        let id = t.admit_bus(&nav.drive, start, world, random)?;
+        self.adopted(id, route, caption, origin);
+        Ok(Some(id))
+    }
+    fn constructor_ready_core_native(
+        &mut self,
+        t: &mut NativeTraffic,
+        nav: &Navigation,
+        coverage: &Coverage,
+        world: &impl Ground,
+        r: &Renderer,
+    ) -> Result<bool> {
+        let Some(p) = &self.pending else {
+            return Ok(false);
+        };
+        if !self.pool.ready(&p.caption, r, &self.assets.models) {
+            self.hold = Some("caption_preparing");
+            return Ok(false);
+        }
+        if !self.source_support(world) {
+            self.hold = Some("spawn_world_preparing");
+            return Ok(false);
+        }
+        let near = &mut self.nearby;
+        let missing = &mut self.missing;
+        let wanted = &mut self.metadata_tiles;
+        match t.preflight_bus_start(&nav.drive, &p.start, &mut |e| {
+            Self::node_ready(nav, coverage, near, missing, wanted, e)
+        }) {
+            Ok(()) => {
+                self.hold = None;
+                Ok(true)
+            }
+            Err(NetworkError::Invalid("bus road receipts preparing")) => {
+                self.hold = Some("road_metadata_preparing");
+                self.refresh_metadata_interest(coverage)?;
+                Ok(false)
+            }
+            Err(NetworkError::Limit(_)) => {
+                self.hold = Some("source_route_work_limit");
+                Ok(false)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Source refill phase, real world/renderer and protected identities"
+    )]
+    pub fn refill(
+        &mut self,
+        t: &mut sop_core::traffic::Traffic,
+        nav: &Navigation,
+        coverage: &Coverage,
+        world: &impl Ground,
+        r: &Renderer,
+        edges: &[Arc<DriveEdge>],
+        random: &mut dyn FnMut() -> f64,
+        avoid: &mut dyn FnMut(f64, f64) -> bool,
+        protected: usize,
+    ) -> Result<BusRefill> {
+        if let Some(p) = &self.pending {
+            if p.origin != Origin::Refill {
+                return Ok(BusRefill::Pending);
+            }
+        } else {
+            if t.agents().iter().filter(|a| a.bus().is_some()).count() >= 3 {
+                return Ok(BusRefill::Complete(None));
+            }
+            if !self.can_select(r) {
+                self.hold = Some("bus_resource_preparing");
+                return Ok(BusRefill::Pending);
+            }
+            if !self.select_random(t, &nav.drive, edges, random, avoid, Origin::Refill)? {
+                return Ok(BusRefill::Complete(None));
+            }
+        }
+        if !self.constructor_ready(t, nav, coverage, world, r)? {
+            return Ok(BusRefill::Pending);
+        }
+        t.preflight_bus(&nav.drive)?;
+        if t.available_ids() <= protected {
+            self.hold = Some("protected_person_capacity");
+            return Ok(BusRefill::Pending);
+        }
+        let p = self.pending.take().unwrap();
+        let Pending {
+            start,
+            route,
+            caption,
+            origin,
+        } = p;
+        let id = t.add_bus(&nav.drive, start, random)?;
+        let v = t.vehicle_mut(id).unwrap();
+        v.support.track(world, v.car.x, v.car.y);
+        self.adopted(id, route, caption, origin);
+        Ok(BusRefill::Complete(Some(id)))
+    }
+    pub fn boardable(
+        &self,
+        g: &Game,
+        t: &NativeTraffic,
+        r: &Renderer,
+    ) -> Result<Option<CityActorId>> {
+        if g.driving || g.boarding.active() || g.paused || self.active() {
+            return Ok(None);
+        }
+        let id = self
+            .ride
+            .boardable(t.core_traffic(), [g.walker.x, g.walker.y])?;
+        Ok(id.filter(|id| {
+            self.records
+                .iter()
+                .find(|p| p.id == *id)
+                .is_some_and(|p| self.pool.ready(&p.caption, r, &self.assets.models))
+        }))
+    }
+    pub fn board(
+        &mut self,
+        g: &Game,
+        t: &mut NativeTraffic,
+        r: &Renderer,
+        id: CityActorId,
+    ) -> Result<()> {
+        ensure!(
+            self.boardable(g, t, r)? == Some(id) && self.boardings < u64::MAX,
+            "bus actual boarding/resources"
+        );
+        t.board_bus(&mut self.ride, id, [g.walker.x, g.walker.y])?;
+        self.boardings += 1;
+        Ok(())
+    }
+    pub fn leave(&mut self, t: &mut NativeTraffic, landing: Option<Landing>) -> Result<()> {
+        ensure!(self.alightings < u64::MAX, "bus alighting sequence");
+        t.leave_bus(&mut self.ride)?;
+        self.alightings += 1;
+        self.last_landing = landing;
+        Ok(())
+    }
+    pub fn interrupted(&mut self, t: &mut NativeTraffic) -> Result<(), NetworkError> {
+        if self.active() {
+            t.leave_bus(&mut self.ride)?;
+        }
+        Ok(())
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual retained body/caption owners and Source view flags"
+    )]
+    pub fn update_pictures(
+        &mut self,
+        r: &mut Renderer,
+        t: &NativeTraffic,
+        m: &NativeMotion,
+        _world: &impl Ground,
+        camera: sop_core::Camera,
+        detail: bool,
+        reach: f64,
+        night: bool,
+    ) -> Result<()> {
+        if !r.buses_ready(&self.assets.models) {
+            return Ok(());
+        }
+        ensure!(
+            [12., 16., 20., 30., 40., 60.].contains(&reach),
+            "Source bus detail tier reach"
+        );
+        self.reap(t, m);
+        self.rows.clear();
+        for rec in &mut self.records {
+            let (v, traffic) = if let Some(v) = t.vehicle(rec.id) {
+                (v, true)
+            } else if let Some(v) = m.vehicle(rec.id) {
+                (v, false)
+            } else {
+                continue;
+            };
+            let c = &v.car;
+            let kind = match c.body_key() {
+                "bus" => 0,
+                "minibus" => 1,
+                _ => anyhow::bail!("bus record changed actual body class"),
+            };
+            let transform = if traffic {
+                t.poses()
+                    .iter()
+                    .find(|p| p.id == rec.id)
+                    .map(|p| p.transform)
+            } else {
+                m.loose()
+                    .iter()
+                    .find(|p| p.vehicle().id() == rec.id)
+                    .and_then(|p| p.retained_transform())
+            }
+            .context("bus actual retained body picture")?;
+            let model = transform.render_matrix_f64().to_cols_array_2d();
+            let close = detail
+                && (c.x - camera.eye[0]).hypot(c.y + camera.eye[2])
+                    < reach * if rec.close { 1.15 } else { 1. };
+            rec.close = close;
+            let ready = self.pool.ready(&rec.caption, r, &self.assets.models);
+            let slot = ready.then_some(rec.caption.slot() as u32);
+            let on = night && (traffic || c.speed() >= 0.5);
+            let lamps = u32::from(c.damage_state().map_or(0, |d| d.broken()))
+                + u32::from(on) * 16
+                + if c.braking && traffic {
+                    64
+                } else {
+                    u32::from(on) * 32
+                };
+            let base = Instance {
+                id: rec.id.encoded(),
+                kind,
+                surface: if close { 1 } else { 0 },
+                slot,
+                route: rec.caption.route(),
+                lamps,
+                model,
+                doors: c.door.map_or([0.; 4], |d| d[..4].try_into().unwrap()),
+            };
+            self.rows.push(base);
+            if close {
+                self.rows.push(Instance { surface: 2, ..base });
+                if traffic {
+                    self.rows.push(Instance { surface: 3, ..base });
+                }
+            }
+            if ready && c.burnt != Some(true) {
+                for surface in 4..=6 {
+                    self.rows.push(Instance { surface, ..base });
+                }
+            }
+        }
+        ensure!(
+            self.rows.len() <= sop_render::bus_service::MAX_INSTANCES,
+            "bus picture actual body capacity"
+        );
+        r.update_buses(&self.assets.models, &self.rows)?;
+        self.pool.upload_turn(r, &self.assets.models)?;
+        Ok(())
+    }
+}

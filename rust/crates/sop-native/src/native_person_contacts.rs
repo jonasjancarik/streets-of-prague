@@ -250,10 +250,12 @@ pub struct NativePersonContacts {
     limits: Limits,
     fault: Option<NetworkError>,
     last_sequence: Option<u64>,
+    bus_passenger: Option<CityActorId>,
     query_stamp: u64,
     last: Receipt,
 }
 impl NativePersonContacts {
+    pub(crate) fn set_bus_passenger(&mut self,id:Option<CityActorId>){self.bus_passenger=id;}
     pub fn new(limits: Limits) -> Result<Self, NetworkError> {
         if limits.cars == 0
             || limits.cars > 1025
@@ -286,11 +288,13 @@ impl NativePersonContacts {
             limits,
             fault: None,
             last_sequence: None,
+            bus_passenger: None,
             query_stamp: 0,
             last: Receipt::default(),
         })
     }
     pub fn reset(&mut self) {
+        self.bus_passenger = None;
         self.external_bodies = [None; 2];
         self.bodies.fill(None);
         self.external_keys.clear();
@@ -528,7 +532,7 @@ impl NativePersonContacts {
         random: &mut dyn FnMut() -> f64,
         tram_frame:Option<crate::native_motion::trams::Frame<'_>>,
     ) -> Result<Receipt, NetworkError> {
-        let riding=tram_frame.is_some_and(|f|f.riding());
+        let riding=tram_frame.is_some_and(|f|f.riding()) || self.bus_passenger.is_some_and(|id|traffic.vehicle(id).or_else(||motion.vehicle(id)).is_some_and(|v|matches!(v.car.body_key(),"bus"|"minibus")));
         let trams=tram_frame.map(|f|f.bodies()).unwrap_or_default();
         if let Some(e) = self.fault {
             return Err(e);

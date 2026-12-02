@@ -34,9 +34,7 @@ impl Capsule {
         let radius = car.collision_radius();
         let cabin = car
             .four_wheel()
-            .map_or([-shape.length / 2., shape.length / 2.], |c| {
-                c.physical_spec.cabin
-            });
+            .and_then(|c|c.physical_spec.cabin).unwrap_or([-shape.length / 2.,shape.length / 2.]);
         let values = [
             car.x,
             car.y,

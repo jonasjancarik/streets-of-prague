@@ -1224,6 +1224,7 @@ impl Renderer {
         self.check_simple_people_source()?;
         self.check_ground_bags_source()?;
         self.check_trams_source()?;
+        self.check_buses_source()?;
         self.check_stop_signs_source(&camera)?;
         self.check_metro_markers_source(&camera)?;
         self.check_native_wires_source()?;
@@ -1747,6 +1748,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if let Some(buses)=&self.bus_service{buses.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(trams) = &self.tram_service {
                 trams.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
                 pass.set_bind_group(1,&source.empty,&[]);

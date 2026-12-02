@@ -110,7 +110,7 @@ impl App {
             &mut || self.random.draw(),
             &mut self.progress.wallet,
             pay,
-            self.tram_service.active(),
+            self.tram_service.active()||self.bus_service.active(),
             run_now,
         )?;
         inspector.forgive_debt_if_clear(owner.wanted.stars());

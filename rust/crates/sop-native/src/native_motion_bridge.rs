@@ -491,6 +491,46 @@ impl NativeMotionBridge {
             .map_err(Error::Traffic);
         self.latch(result)
     }
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub(crate) fn finish_population_with_buses(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        population: native_traffic::Population,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+        on_city_life: impl FnOnce(
+            &native_traffic::CityLife,
+            &mut dyn FnMut() -> f64,
+            &mut NativeMotion,
+        ) -> Result<(), NetworkError>,
+        on_bus_refill:&mut native_traffic::BusRefillFn<'_>,
+    ) -> Result<Receipt, Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if self.pending.is_some() || motion.frame_pending() {
+            return Err(Error::Sequence);
+        }
+        let result = traffic
+            .finish_population_with_buses(
+                population,
+                graph,
+                world,
+                frame,
+                random,
+                admission,
+                ready,
+                |life, random| on_city_life(life, random, motion),
+                on_bus_refill,
+            )
+            .map_err(Error::Traffic);
+        self.latch(result)
+    }
     fn prepare_external(
         &mut self,
         motion: &NativeMotion,

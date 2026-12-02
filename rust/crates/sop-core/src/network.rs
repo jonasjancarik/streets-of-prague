@@ -106,6 +106,12 @@ impl Polyline {
     pub fn pts(&self) -> &[Point] {
         &self.pts
     }
+    /// Actual retained point/cumulative/angle capacities for an owned metadata
+    /// consumer. This does not allocate, mutate geometry or mint graph ownership.
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.pts.capacity()*std::mem::size_of::<Point>()
+            +(self.cum.capacity()+self.angs.capacity())*std::mem::size_of::<f64>()
+    }
     pub fn cum(&self) -> &[f64] {
         &self.cum
     }

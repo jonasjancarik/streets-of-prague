@@ -372,11 +372,9 @@ impl App {
         if let Some(error) = &self.tram_service.error {
             anyhow::bail!("tram service: {error}")
         }
-        let Some(owner) = self.tram_service.owner.as_ref() else {
-            return Ok(false);
-        };
+        if self.bus_service.error.is_some(){anyhow::bail!("bus service: {:?}",self.bus_service.error);}
         if self.gpu.as_ref().is_none_or(|g| {
-            g.renderer.trams_admission(&owner.models).is_err() || !g.renderer.city_cars_ready()
+            !g.renderer.city_cars_ready() || self.options.trams&&self.tram_service.owner.as_ref().is_none_or(|o|g.renderer.trams_admission(&o.models).is_err()) || self.options.buses&&(!self.bus_service.ready()||self.bus_service.owner.as_ref().is_none_or(|o|!o.pictures_ready(&g.renderer)))
         }) {
             self.tram_service.hold = Some("renderer_preparing");
             return Ok(false);
@@ -416,11 +414,11 @@ impl App {
             let world = GroundView::new(&mvp.world, Some(stream));
             let eligible = !self.game.driving
                 && !self.game.boarding.active()
-                && !owner.active()
+                && !self.tram_service.active() && !self.bus_service.active()
                 && self.game.walker.flight.is_none()
                 && self.game.walker_support.level != Some(sop_core::support::ROOFTOP);
-            let owner = self.tram_service.owner.as_mut().unwrap();
             let dt = if self.game.paused { 0. } else { real_dt };
+            let tram_steps=if let Some(owner)=self.tram_service.owner.as_mut(){
             owner.board.update(
                 &owner.service,
                 dt,
@@ -431,16 +429,20 @@ impl App {
                 && owner.board.mine > 8.
                 && self.input.handbrake
                 && self.input.throttle == 0.;
-            let steps = owner.frame_steps(
+            owner.frame_steps(
                 real_dt,
                 self.game.paused,
                 self.input.run,
                 waiting,
                 &mut |p| Ok(stream.coverage.at(p).is_some() && world.ready(p[0], p[1])),
-            )?;
+            )?
+            }else{sop_core::trams::WorldSteps::new(real_dt,1.,self.game.paused)?};
+            let tram_priority=self.tram_service.active()||self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some());
+            let bus_steps=self.bus_begin_frame(real_dt,tram_priority)?;
+            let steps=if tram_priority{tram_steps}else{bus_steps.unwrap_or(tram_steps)};
             // Source main.ts3306-3308: unscaled Wallet and PID before simulation.
             self.progress.wallet.update(steps.real_dt);
-            owner.begin_real_frame(steps.real_dt)?;
+            if let Some(owner)=&mut self.tram_service.owner{owner.begin_real_frame(steps.real_dt)?;}
             if self.saves.enabled() {
                 self.saves.interval += steps.real_dt;
             }
@@ -519,6 +521,7 @@ impl App {
             owner.finish_real_frame(frame.steps.real_dt)?;
         }
         self.finish_tram_frame()?;
+        self.finish_bus_frame()?;
         self.tram_service.completed_frames += 1;
         self.tram_service.hold = None;
         Ok(true)
@@ -529,7 +532,7 @@ impl App {
             || self.game.paused
             || self.game.driving
             || self.game.boarding.active()
-            || self.police.active()
+            || self.police.active() || self.bus_service.active()
         {
             return Ok(false);
         }
@@ -649,6 +652,7 @@ impl App {
         Ok(true)
     }
     pub(super) fn tram_interrupt(&mut self) {
+        if let Err(error)=self.bus_interrupt(){self.bus_service.error=Some(format!("{error:#}"));}
         if let Some(o) = &mut self.tram_service.owner {
             o.interrupted()
         }

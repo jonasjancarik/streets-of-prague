@@ -32,6 +32,8 @@ use sop_core::{
 use std::{cell::RefCell, sync::Arc};
 #[path = "native_traffic_population.rs"]
 mod population;
+#[path="native_traffic_bus.rs"]
+mod bus;
 #[path = "native_traffic_arrival.rs"]
 mod arrival;
 #[path = "native_signals.rs"]
@@ -41,6 +43,8 @@ pub mod signals;
     reason = "Additive city phase types also serve path-imported legacy carriers"
 )]
 pub use population::{CityLife, DeferredStep, Population};
+#[allow(unused_imports)]
+pub(crate) use population::{BusRefill,BusRefillFn};
 
 const LIFE_RADIUS: f64 = 330.;
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -548,6 +552,8 @@ fn cell(x: f64, y: f64) -> Result<[i32; 2], NetworkError> {
 
 pub struct NativeTraffic {
     r2_movers:Option<(u64,u64,[Option<CityActorId>;41])>,
+    bus_navigation:Option<bus::Guard>,
+    bus_refill_pending:bool,
     traffic: Traffic,
     signals: signals::State,
     ids: CityIds,
@@ -556,6 +562,7 @@ pub struct NativeTraffic {
     tram_obstacles: Vec<Obstacle>,
     tram_memory: Option<sop_core::network::GraphMemory>,
     tram_passenger:bool,
+    bus_passenger:Option<CityActorId>,
     events: Vec<Event>,
     honk_origins: Vec<HonkOrigin>,
     cycle_honk_origins: Vec<CycleHonkOrigin>,
@@ -629,6 +636,8 @@ impl NativeTraffic {
         )?;
         Ok(Self {
             r2_movers:None,
+            bus_navigation:None,
+            bus_refill_pending:false,
             traffic,
             signals: signals::State::new(graph),
             ids,
@@ -637,6 +646,7 @@ impl NativeTraffic {
             tram_obstacles:Vec::new(),
             tram_memory:None,
             tram_passenger:false,
+            bus_passenger:None,
             events: Vec::with_capacity(limits.events),
             honk_origins: Vec::with_capacity(limits.agents),
             cycle_honk_origins: Vec::with_capacity(7),
@@ -1383,11 +1393,12 @@ impl NativeTraffic {
         defer_extract: bool,
         hosts: Option<&HostSnapshot>,
     ) -> Result<Receipt, NetworkError> {
+        if self.traffic.agents().iter().any(|a|a.bus().is_some())&&self.bus_navigation.as_ref().is_none_or(|b|!graph.owns_identity(&b.owner)||b.before!=Some((self.steps,frame.dt))){return Err(NetworkError::Invalid("bus road preflight must precede snapshot"));}
         self.held_actors.clear();
         self.held_mask.fill(None);
         for a in self.traffic.agents() {
             let id = a.vehicle().id();
-            if !traffic_footprint_ready(world, &a.vehicle().car) {
+            if !traffic_footprint_ready(world, &a.vehicle().car)||self.bus_navigation.as_ref().is_some_and(|b|b.holds(id)) {
                 *self
                     .held_mask
                     .get_mut(id.slot() as usize)
@@ -1431,7 +1442,7 @@ impl NativeTraffic {
                 !g.driving && !sop_core::driving::native_coast::moving(&g.car),
             )?;
         }
-        if !g.driving && !self.tram_passenger {
+        if !g.driving && !self.tram_passenger && self.bus_passenger.is_none() {
             self.snapshot.push(Obstacle {
                 x: g.walker.x,
                 y: g.walker.y,
@@ -1856,7 +1867,7 @@ impl NativeTraffic {
         self.latch(result)
     }
     pub fn scratch_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.r2_movers)+self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>()
+        self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+std::mem::size_of_val(&self.r2_movers)+self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>()
             + self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
             + self.events.capacity() * std::mem::size_of::<Event>()

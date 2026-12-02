@@ -316,11 +316,12 @@ impl Physics {
         let boxy = shape.height > 1.9;
         let top = w * if boxy { 0.96 } else { 0.86 };
         let shoulder = shape.height * if boxy { 0.85 } else { 0.6 };
-        let roof_back = if boxy { -l + 0.15 } else { spec.cabin[0] + 0.2 };
+        let cabin=spec.cabin.unwrap_or([-l*0.6,l*0.5]);
+        let roof_back = if boxy { -l + 0.15 } else { cabin[0] + 0.2 };
         let roof_front = if boxy {
-            (spec.cabin[1] - 0.2).max(l - 1.1)
+            (cabin[1] - 0.2).max(l - 1.1)
         } else {
-            spec.cabin[1] - 0.25
+            cabin[1] - 0.25
         };
         for y in [w, -w] {
             for x in [l - 0.35, 0., 0.35 - l] {

@@ -405,6 +405,7 @@ pub struct DriveGraph {
 /// Shared graph-owner proof; contains no graph/World clone.
 #[derive(Clone, Debug)]
 pub struct DriveGraphIdentity(Arc<()>);
+impl DriveGraphIdentity{pub fn same_graph(&self,other:&Self)->bool{Arc::ptr_eq(&self.0,&other.0)}}
 impl Default for DriveGraph {
     fn default() -> Self {
         Self::with_budget(GraphBudget::new(GraphLimits::default()))

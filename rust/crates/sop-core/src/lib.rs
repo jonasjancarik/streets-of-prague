@@ -1,6 +1,7 @@
 //! Shared coordinates. Keep map/simulation arithmetic double precision until extraction.
 pub mod bike_share;
 pub mod boarding;
+pub mod buses;
 pub mod camera;
 pub mod city_identity;
 pub mod clock;

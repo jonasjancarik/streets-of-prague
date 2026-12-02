@@ -1,0 +1,802 @@
+//! Shared Source procedural bus geometry and bounded caption residency. The
+//! complete compressed catalogue stays CPU-owned; one binding serves all64 slots.
+use crate::{
+    Renderer,
+    diagnostics::DrawStats,
+    source_scene::{SCENE_FORMAT, SourceProfile},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_world::models::{
+    ModelIdentity,
+    bus_service::{CaptionSet, PreparedBuses, RESIDENT_SETS, Vertex},
+};
+use std::{mem::size_of, ops::Range, sync::Arc};
+
+pub const MAX_INSTANCES: usize = 1024 * 7;
+const DRAWS: usize = 8;
+const GPU_LIMIT: u64 = 64 * 1024 * 1024;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Instance {
+    pub id: u64,
+    pub kind: u32,
+    pub surface: u32,
+    pub slot: Option<u32>,
+    pub route: usize,
+    pub lamps: u32,
+    pub model: [[f64; 4]; 4],
+    pub doors: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    model: [[f32; 4]; 4],
+    doors: [f32; 4],
+    control: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Fittings {
+    boards: [[[f32; 4]; 4]; 6],
+    drivers: [[[f32; 4]; 4]; 2],
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub instances: usize,
+    pub actors: usize,
+    pub resident_caption_sets: usize,
+    pub sequence: u64,
+    pub buffer_bytes: u64,
+    pub texture_bytes: u64,
+}
+struct Frame {
+    rows: Vec<Packed>,
+    input: Vec<Instance>,
+    ranges: [Range<u32>; DRAWS],
+    status: Status,
+}
+impl Frame {
+    fn new() -> Self {
+        Self {
+            rows: Vec::with_capacity(MAX_INSTANCES),
+            input: Vec::with_capacity(MAX_INSTANCES),
+            ranges: std::array::from_fn(|_| 0..0),
+            status: Status::default(),
+        }
+    }
+    fn prepare(
+        &mut self,
+        source: &PreparedBuses,
+        slots: &[Option<usize>; RESIDENT_SETS],
+        input: &[Instance],
+    ) -> Result<bool> {
+        ensure!(
+            input.len() <= MAX_INSTANCES && self.status.sequence < u64::MAX,
+            "bus pose capacity/sequence"
+        );
+        for (n, i) in input.iter().enumerate() {
+            ensure!(
+                i.id >> 32 > 0
+                    && i.kind < 2
+                    && i.lamps < 128
+                    && i.surface <= 6
+                    && i.route < source.metadata.captions.routes.len()
+                    && i.slot
+                        .is_none_or(|slot| slot < RESIDENT_SETS as u32
+                            && slots[slot as usize] == Some(i.route))
+                    && (i.surface < 4 || i.slot.is_some())
+                    && i.doors
+                        .iter()
+                        .all(|v| v.is_finite() && (0. ..=1.45).contains(v)),
+                "actual bus/slot/caption pose association"
+            );
+            ensure!(
+                !input[..n]
+                    .iter()
+                    .any(|j| j.id == i.id && j.surface == i.surface),
+                "duplicate actual bus body part"
+            );
+            let m = glam::DMat4::from_cols_array_2d(&i.model);
+            ensure!(
+                i.model
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() <= 1e7)
+                    && (m.determinant() - 1.).abs() < 1e-5
+                    && (m.x_axis.length() - 1.).abs() < 1e-5
+                    && (m.y_axis.length() - 1.).abs() < 1e-5
+                    && (m.z_axis.length() - 1.).abs() < 1e-5
+                    && m.w_axis.w == 1.,
+                "actual unscaled rigid bus transform"
+            );
+        }
+        if self.input == input {
+            return Ok(false);
+        }
+        self.rows.clear();
+        for draw in 0..DRAWS {
+            let first = self.rows.len() as u32;
+            for i in input.iter().filter(|i| draw_of(i) == draw) {
+                self.rows.push(Packed {
+                    model: i.model.map(|c| c.map(|v| v as f32)),
+                    doors: i.doors,
+                    control: [
+                        i.kind as f32,
+                        i.surface as f32,
+                        i.slot.unwrap_or(0) as f32,
+                        i.lamps as f32,
+                    ],
+                });
+            }
+            self.ranges[draw] = first..self.rows.len() as u32;
+        }
+        self.input.clear();
+        self.input.extend_from_slice(input);
+        self.status.sequence += 1;
+        self.status.instances = input.len();
+        self.status.actors = input
+            .iter()
+            .enumerate()
+            .filter(|(n, i)| !input[..*n].iter().any(|j| j.id == i.id))
+            .count();
+        Ok(true)
+    }
+}
+fn draw_of(i: &Instance) -> usize {
+    if i.surface >= 4 {
+        7
+    } else if i.surface == 3 {
+        6
+    } else {
+        i.kind as usize * 3 + i.surface as usize
+    }
+}
+pub struct ReadyBuses {
+    asset: ModelIdentity,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Arc<()>,
+    samples: u32,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    poses: wgpu::Buffer,
+    _fittings: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    empty: wgpu::BindGroup,
+    labels: wgpu::Texture,
+    roofs: wgpu::Texture,
+    opaque: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
+    label: wgpu::RenderPipeline,
+    ranges: [Range<u32>; DRAWS],
+    slots: [Option<usize>; RESIDENT_SETS],
+    frame: Frame,
+}
+impl ReadyBuses {
+    fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        let s = r.source_scene.as_ref().context("bus Source scene")?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner)
+                && self.generation == r.source_generation
+                && Arc::ptr_eq(&self.scene, s.city_token())
+                && self.samples == s.sample_count(),
+            "bus GPU/scene ownership"
+        );
+        Ok(())
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        if self.frame.rows.is_empty() {
+            return;
+        }
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(3, shared, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for glass in [false, true] {
+            for d in 0..DRAWS {
+                if self.frame.ranges[d].is_empty() || (d == 2 || d == 5) != glass {
+                    continue;
+                }
+                p.set_pipeline(if glass {
+                    &self.glass
+                } else if d == 7 {
+                    &self.label
+                } else {
+                    &self.opaque
+                });
+                p.draw_indexed(self.ranges[d].clone(), 0, self.frame.ranges[d].clone());
+                stats.actor_draws += 1;
+                stats.triangles += u64::from(self.ranges[d].end - self.ranges[d].start)
+                    * u64::from(self.frame.ranges[d].end - self.frame.ranges[d].start)
+                    / 3;
+            }
+        }
+    }
+}
+pub fn shader() -> Result<String> {
+    let s = source_shaders::atmosphere_shader(Family::World)?;
+    let at = s
+        .find("@vertex fn vs_main")
+        .context("bus Source shader seam")?;
+    Ok(format!(
+        "{}\n{}",
+        s[..at].replace(
+            "struct Camera { view_projection: mat4x4<f32> }",
+            "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
+        ),
+        include_str!("bus_service.wgsl")
+    ))
+}
+fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let mut out = vec![0; (nw * nh * 4) as usize];
+    for y in 0..nh {
+        for x in 0..nw {
+            for c in 0..4 {
+                let mut sum = 0.;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let v = f64::from(
+                            src[((((y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)) * 4) + c)
+                                as usize],
+                        ) / 255.;
+                        sum += if c == 3 {
+                            v
+                        } else if v <= 0.04045 {
+                            v / 12.92
+                        } else {
+                            ((v + 0.055) / 1.055).powf(2.4)
+                        };
+                    }
+                }
+                let v = sum * 0.25;
+                let v = if c == 3 {
+                    v
+                } else if v <= 0.0031308 {
+                    v * 12.92
+                } else {
+                    1.055 * v.powf(1. / 2.4) - 0.055
+                };
+                out[((y * nw + x) * 4 + c) as usize] = (v * 255.).round().clamp(0., 255.) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn texture_bytes(w: u32, h: u32, layers: usize) -> u64 {
+    (0..(w.max(h).ilog2() + 1))
+        .map(|m| u64::from((w >> m).max(1) * (h >> m).max(1)) * layers as u64 * 4)
+        .sum()
+}
+fn texture(r: &Renderer, w: u32, h: u32, layers: usize) -> wgpu::Texture {
+    r.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("retained actual bus captions"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: layers as u32,
+        },
+        mip_level_count: w.max(h).ilog2() + 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+fn pipeline(
+    r: &Renderer,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    samples: u32,
+    glass: bool,
+    label: bool,
+) -> wgpu::RenderPipeline {
+    const ATTR: [wgpu::VertexAttribute; 5] =
+        wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32];
+    r.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Source shared procedural bus"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("vs_bus"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 52,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ATTR,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs_bus"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: SCENE_FORMAT,
+                    blend: (glass || label).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(!glass && !label),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+}
+impl Renderer {
+    pub async fn prepare_buses(&self, source: &PreparedBuses) -> Result<ReadyBuses> {
+        let scene = self.source_scene.as_ref().context("bus Source scene")?;
+        self.check_source_owner(scene)?;
+        ensure!(
+            scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
+            "bus Source profile"
+        );
+        let limits = self.device.limits();
+        ensure!(
+            limits.max_texture_array_layers >= RESIDENT_SETS as u32 * 2
+                && limits.max_texture_dimension_2d >= 512,
+            "actual adapter bus caption array capacity"
+        );
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        let mut ranges: [Range<u32>; DRAWS] = std::array::from_fn(|_| 0..0);
+        for kind in 0..2 {
+            for fitted in [false, true] {
+                let p = &source.pages[kind * 2 + usize::from(fitted)];
+                let meta = &source.metadata.bodies[kind].pages[usize::from(fitted)];
+                let base = vertices.len() as u32;
+                vertices.extend_from_slice(&p.vertices);
+                let first = indices.len() as u32;
+                indices.extend(p.indices.iter().map(|i| base + i));
+                if fitted {
+                    for group in &meta.groups {
+                        ranges[kind * 3 + 1 + group.material] = (first + group.start as u32)
+                            ..(first + (group.start + group.count) as u32);
+                    }
+                } else {
+                    ranges[kind * 3] = first..indices.len() as u32;
+                }
+            }
+        }
+        let base = vertices.len() as u32;
+        vertices.extend_from_slice(&source.driver.vertices);
+        let first = indices.len() as u32;
+        indices.extend(source.driver.indices.iter().map(|i| base + i));
+        ranges[6] = first..indices.len() as u32;
+        let base = vertices.len() as u32;
+        for p in [
+            [-0.5, -0.5, 0.],
+            [0.5, -0.5, 0.],
+            [0.5, 0.5, 0.],
+            [-0.5, 0.5, 0.],
+        ] {
+            vertices.push(Vertex {
+                position: p,
+                normal: [0., 0., 1.],
+                colour: [1.; 3],
+                hinge: [0.; 3],
+                painted: 0.,
+            });
+        }
+        let first = indices.len() as u32;
+        indices.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+        ranges[7] = first..indices.len() as u32;
+        let fittings = Fittings {
+            boards: std::array::from_fn(|n| {
+                let b = &source.metadata.bodies[n / 3];
+                let a = if n % 3 == 2 { b.roof } else { b.boards[n % 3] };
+                glam::Mat4::from_cols_array(&a.map(|v| v as f32)).to_cols_array_2d()
+            }),
+            drivers: std::array::from_fn(|n| {
+                let s = source.metadata.bodies[n].pages[1].driver_seat.unwrap();
+                let scale = 1.01f64.min((s[3] - 0.115 - s[1]) / source.metadata.driver.height);
+                glam::Mat4::from_scale_rotation_translation(
+                    glam::Vec3::splat(scale as f32),
+                    glam::Quat::IDENTITY,
+                    glam::Vec3::new(s[0] as f32, s[1] as f32, s[2] as f32),
+                )
+                .to_cols_array_2d()
+            }),
+        };
+        let buffer_bytes = (vertices.len() * 52
+            + indices.len() * 4
+            + MAX_INSTANCES * size_of::<Packed>()
+            + size_of::<Fittings>()) as u64;
+        let texture_bytes =
+            texture_bytes(512, 64, RESIDENT_SETS * 2) + texture_bytes(256, 128, RESIDENT_SETS);
+        ensure!(
+            buffer_bytes + texture_bytes <= GPU_LIMIT,
+            "bus family actual measured GPU budget"
+        );
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let vertices = crate::buffer_upload::create(
+            &self.device,
+            "actual complete2-kind Source bus geometry",
+            bytemuck::cast_slice(&vertices),
+            wgpu::BufferUsages::VERTEX,
+        )?;
+        let indices = crate::buffer_upload::create(
+            &self.device,
+            "actual Source bus indices",
+            bytemuck::cast_slice(&indices),
+            wgpu::BufferUsages::INDEX,
+        )?;
+        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("retained actual bus poses"),
+            size: (MAX_INSTANCES * size_of::<Packed>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let fitted = crate::buffer_upload::create(
+            &self.device,
+            "Source bus board/driver anchors",
+            bytemuck::bytes_of(&fittings),
+            wgpu::BufferUsages::UNIFORM,
+        )?;
+        let labels = texture(self, 512, 64, RESIDENT_SETS * 2);
+        let roofs = texture(self, 256, 128, RESIDENT_SETS);
+        let lv = labels.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let rv = roofs.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Source bus caption sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("shared bus poses/captions/fittings"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                (MAX_INSTANCES * size_of::<Packed>()) as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 4,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(size_of::<Fittings>() as u64),
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("retained bus shared binding"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: poses.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&lv),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&rv),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: fitted.as_entire_binding(),
+                },
+            ],
+        });
+        let empty_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("bus unused group"),
+                entries: &[],
+            });
+        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bus unused group"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let shared = &self
+            .shared_atmosphere
+            .as_ref()
+            .context("bus atmosphere")?
+            .layout;
+        let pipeline_layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("coherent Source bus pipeline layout"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&layout),
+                    Some(&empty_layout),
+                    Some(shared),
+                ],
+                immediate_size: 0,
+            });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source bus body/doors/captions"),
+                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+            });
+        let opaque = pipeline(
+            self,
+            &module,
+            &pipeline_layout,
+            scene.sample_count(),
+            false,
+            false,
+        );
+        let glass = pipeline(
+            self,
+            &module,
+            &pipeline_layout,
+            scene.sample_count(),
+            true,
+            false,
+        );
+        let label = pipeline(
+            self,
+            &module,
+            &pipeline_layout,
+            scene.sample_count(),
+            false,
+            true,
+        );
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let submit = self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submit),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        if let Some(e) = validation.await.or(oom.await) {
+            anyhow::bail!("bus GPU preparation: {e}")
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let mut frame = Frame::new();
+        frame.status.buffer_bytes = buffer_bytes;
+        frame.status.texture_bytes = texture_bytes;
+        Ok(ReadyBuses {
+            asset: source.identity(),
+            renderer: self.hatch_owner.clone(),
+            generation: self.source_generation,
+            scene: scene.city_token().clone(),
+            samples: scene.sample_count(),
+            vertices,
+            indices,
+            poses,
+            _fittings: fitted,
+            bind,
+            empty,
+            labels,
+            roofs,
+            opaque,
+            glass,
+            label,
+            ranges,
+            slots: [None; RESIDENT_SETS],
+            frame,
+        })
+    }
+    pub fn install_buses(&mut self, ready: ReadyBuses, source: &PreparedBuses) -> Result<()> {
+        ready.check(self)?;
+        ensure!(source.owns(&ready.asset), "bus GPU asset owner");
+        self.bus_service = Some(ready);
+        Ok(())
+    }
+    pub fn buses_ready(&self, source: &PreparedBuses) -> bool {
+        self.bus_service
+            .as_ref()
+            .is_some_and(|b| b.check(self).is_ok() && source.owns(&b.asset))
+    }
+    pub fn bus_caption_ready(&self, source: &PreparedBuses, slot: usize, route: usize) -> bool {
+        self.buses_ready(source)
+            && self
+                .bus_service
+                .as_ref()
+                .is_some_and(|b| b.slots.get(slot) == Some(&Some(route)))
+    }
+    pub fn update_buses(&mut self, source: &PreparedBuses, input: &[Instance]) -> Result<()> {
+        ensure!(
+            self.buses_ready(source),
+            "bus retained GPU family unavailable"
+        );
+        let b = self.bus_service.as_mut().unwrap();
+        if b.frame.prepare(source, &b.slots, input)? && !b.frame.rows.is_empty() {
+            self.queue
+                .write_buffer(&b.poses, 0, bytemuck::cast_slice(&b.frame.rows));
+        }
+        Ok(())
+    }
+    /// A slot can be replaced only after the actual retained cohort stops using
+    /// it. Pending captions never repaint a still-published old bus.
+    pub fn upload_bus_caption(
+        &mut self,
+        source: &PreparedBuses,
+        slot: usize,
+        set: &CaptionSet,
+    ) -> Result<()> {
+        ensure!(
+            self.buses_ready(source) && source.owns_set(set) && slot < RESIDENT_SETS,
+            "bus caption actual GPU/asset/slot owner"
+        );
+        let b = self.bus_service.as_mut().unwrap();
+        ensure!(
+            !b.frame.input.iter().any(|i| i.slot == Some(slot as u32))
+                || b.slots[slot] == Some(set.route),
+            "bus caption slot still published by prior owner"
+        );
+        for (n, image) in set.images.iter().enumerate() {
+            let mut pixels = image.pixels.clone();
+            let (mut w, mut h) = (image.width, image.height);
+            let mips = w.max(h).ilog2() + 1;
+            for mip in 0..mips {
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: if n == 2 { &b.roofs } else { &b.labels },
+                        mip_level: mip,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: if n == 2 {
+                                slot as u32
+                            } else {
+                                slot as u32 * 2 + n as u32
+                            },
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &pixels,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 4),
+                        rows_per_image: Some(h),
+                    },
+                    wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                if mip + 1 < mips {
+                    pixels = downsample(&pixels, w, h);
+                    w = (w / 2).max(1);
+                    h = (h / 2).max(1);
+                }
+            }
+        }
+        b.slots[slot] = Some(set.route);
+        b.frame.status.resident_caption_sets = b.slots.iter().flatten().count();
+        Ok(())
+    }
+    pub fn clear_buses(&mut self) {
+        if let Some(b) = &mut self.bus_service {
+            b.frame.input.clear();
+            b.frame.rows.clear();
+            b.frame.ranges = std::array::from_fn(|_| 0..0);
+            b.frame.status.instances = 0;
+            b.frame.status.actors = 0;
+        }
+    }
+    pub fn buses_status(&self) -> Option<Status> {
+        self.bus_service
+            .as_ref()
+            .filter(|b| b.check(self).is_ok())
+            .map(|b| b.frame.status)
+    }
+    pub(crate) fn check_buses_source(&self) -> Result<()> {
+        if let Some(b) = &self.bus_service {
+            b.check(self)?;
+        }
+        Ok(())
+    }
+    pub fn retained_bus_buffer_bytes(&self) -> u64 {
+        self.bus_service
+            .as_ref()
+            .map_or(0, |b| b.frame.status.buffer_bytes)
+    }
+    pub fn retained_bus_texture_bytes(&self) -> u64 {
+        self.bus_service
+            .as_ref()
+            .map_or(0, |b| b.frame.status.texture_bytes)
+    }
+    pub fn retained_bus_cpu_bytes(&self) -> usize {
+        self.bus_service.as_ref().map_or(0, |b| {
+            size_of::<ReadyBuses>()
+                + b.frame.rows.capacity() * size_of::<Packed>()
+                + b.frame.input.capacity() * size_of::<Instance>()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn coherent_bus_shader_and_measured_caption_arrays() {
+        let s = super::shader().unwrap();
+        let m = wgpu::naga::front::wgsl::parse_str(&s)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&s)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&m)
+        .unwrap();
+        assert_eq!(
+            super::texture_bytes(512, 64, 128) + super::texture_bytes(256, 128, 64),
+            33556736
+        );
+    }
+}

@@ -51,6 +51,7 @@ pub mod stop_signs;
 pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_service;
+pub mod bus_service;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::police as police_cars;
@@ -173,6 +174,7 @@ pub struct Renderer {
     metro_markers: Option<metro_markers::ReadyMetroMarkers>,
     metro_ride: Option<metro_ride::ReadyMetroRide>,
     tram_service: Option<tram_service::ReadyTrams>,
+    bus_service:Option<bus_service::ReadyBuses>,
     native_wires: Option<native_wires::ReadyNativeWires>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
@@ -376,6 +378,7 @@ impl Renderer {
             metro_markers: None,
             metro_ride: None,
             tram_service: None,
+            bus_service:None,
             native_wires: None,
             lighting_owner,
             device_loss,
@@ -960,7 +963,7 @@ impl Renderer {
             + self.retained_ground_bag_buffer_bytes()
             + self.retained_stop_sign_buffer_bytes()
             + self.retained_metro_marker_buffer_bytes()
-            + self.retained_tram_buffer_bytes()
+            + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
             + self.retained_furniture_bin_buffer_bytes()
             + self.retained_signal_head_buffer_bytes()
@@ -1006,7 +1009,7 @@ impl Renderer {
             + self.retained_formed_coupe_texture_bytes()
             + self.retained_stop_sign_texture_bytes()
             + self.retained_metro_marker_texture_bytes()
-            + self.retained_tram_texture_bytes()
+            + self.retained_tram_texture_bytes()+self.retained_bus_texture_bytes()
             + self.retained_furniture_bin_texture_bytes()
             + self.retained_signal_head_texture_bytes()
     }

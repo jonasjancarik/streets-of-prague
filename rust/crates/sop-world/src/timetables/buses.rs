@@ -13,8 +13,10 @@ use sop_core::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-pub const MAX_STOPS: usize = 4096;
-pub const MAX_LINES: usize = 512;
+// Current genuine Praha feed: 602 raw directions / 7,205 stops. These are local
+// DTO bounds; host GraphBudget and scene CPU allowances remain unchanged.
+pub const MAX_STOPS: usize = 8192;
+pub const MAX_LINES: usize = 1024;
 pub const MAX_REFS: usize = 256;
 const MAX_CALLS: usize = 200_000;
 const MAX_POINTS: usize = 100_000;
@@ -66,6 +68,9 @@ pub struct SignRoute {
     pub following: Vec<String>,
 }
 impl Routes {
+    pub fn retained_bytes(&self)->usize{
+        std::mem::size_of::<Self>()+self.lines.capacity()*std::mem::size_of::<Line>()+self.lines.iter().map(|l|l.reference.capacity()+l.destination.capacity()+l.path.retained_bytes()-std::mem::size_of::<Polyline>()+l.stops.capacity()*std::mem::size_of::<Halt>()+l.stops.iter().map(|h|h.name.capacity()+h.platform.as_ref().map_or(0,String::capacity)).sum::<usize>()).sum::<usize>()
+    }
     /// Actual BusStops.build input, before StopSign's own locale sorting/paint.
     /// Cold worker only; bus platform IDs are not printed as platform letters.
     pub fn sign_descriptor(&self, stop: &Stop) -> Result<SignDescriptor, DecodeError> {
@@ -114,6 +119,7 @@ impl Routes {
             bytes,
             Limits {
                 bytes: 8 * 1024 * 1024,
+                lines: MAX_LINES,
                 ..Limits::default()
             },
         )?;
@@ -572,7 +578,7 @@ impl Stops {
         }
         out
     }
-    fn near(&self, x: f64, y: f64, r: f64, mut visit: impl FnMut(usize, &Stop)) {
+    pub fn near(&self, x: f64, y: f64, r: f64, mut visit: impl FnMut(usize, &Stop)) {
         let a = cell(x - r - 15., y - r - 15.);
         let b = cell(x + r + 15., y + r + 15.);
         for i in a.0..=b.0 {

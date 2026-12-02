@@ -453,6 +453,11 @@ impl Car {
         }
         self.door.get_or_insert([0.; 8])[3 + n as usize] = if on { 1.1 } else { 0. };
     }
+    /// Source Car.passengerDoors: the two actual paired bus leaves, not cab doors.
+    pub fn passenger_doors(&mut self,on:bool){
+        if !matches!(self.four_wheel().map(|f|f.class),Some(crate::vehicle::FourWheelClass::Bus|crate::vehicle::FourWheelClass::Minibus))||(!on&&self.door.is_none()){return;}
+        let d=self.door.get_or_insert([0.;8]);d[6]=if on{1.45}else{0.};d[7]=d[6];
+    }
     /// Source Car.swing, called once per rendered frame rather than physics step.
     /// Returns the real number of ordinary hatch door-shut events this frame.
     pub fn swing_doors(&mut self, dt: f64) -> u8 {
@@ -460,6 +465,7 @@ impl Car {
     }
     /// Source police-mode car without its crew keeps its door open.
     pub fn swing_doors_with_crew(&mut self,dt:f64,crew:bool)->u8 {
+        let bus=matches!(self.four_wheel().map(|f|f.class),Some(crate::vehicle::FourWheelClass::Bus|crate::vehicle::FourWheelClass::Minibus));
         let speed = self.interaction_vehicle().speed;
         let Some(d) = &mut self.door else {
             return 0;
@@ -471,9 +477,10 @@ impl Car {
                 d[4 + i] = 0.;
             }
             let was = d[i];
+            let leaf=bus&&i>1;let rate=if leaf{1.15}else{5.5};
             d[i] =
-                (d[i] as f64 + (d[4 + i] as f64 - d[i] as f64).clamp(-5.5 * dt, 5.5 * dt)) as f32;
-            if was > 0. && d[i] <= 0. {
+                (d[i] as f64 + (d[4 + i] as f64 - d[i] as f64).clamp(-rate * dt, rate * dt)) as f32;
+            if was > 0. && d[i] <= 0. && !leaf {
                 shut += 1;
             }
             open += d[i] as f64 + d[4 + i] as f64;

@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::VecDeque;
+pub type CheckedPick<'a> = dyn FnMut(&DriveEdge, &[Arc<DriveEdge>]) -> Result<Option<Arc<DriveEdge>>,NetworkError> + 'a;
 type Pick<'a> = dyn FnMut(&DriveEdge, &[Arc<DriveEdge>]) -> Option<Arc<DriveEdge>> + 'a;
 pub struct RouteChoice<'a> {
     pub random: &'a mut dyn FnMut() -> f64,
@@ -137,6 +138,14 @@ impl Route {
         options: RouteOptions,
         limits: SearchLimits,
     ) -> Result<Self, NetworkError> {
+        Self::new_checked(g,edge,s,choice,options,limits,&mut None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_checked_pick(g:&DriveGraph,edge:Arc<DriveEdge>,s:f64,choice:&mut RouteChoice<'_>,options:RouteOptions,limits:SearchLimits,pick:&mut CheckedPick<'_>)->Result<Self,NetworkError>{
+        Self::new_checked(g,edge,s,choice,options,limits,&mut Some(pick))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn new_checked(g:&DriveGraph,edge:Arc<DriveEdge>,s:f64,choice:&mut RouteChoice<'_>,options:RouteOptions,limits:SearchLimits,pick:&mut Option<&mut CheckedPick<'_>>)->Result<Self,NetworkError>{
         if !g.owns_edge(&edge) || !s.is_finite() {
             return Err(NetworkError::Invalid("route start"));
         }
@@ -159,7 +168,7 @@ impl Route {
             _allocation: allocation,
             plan_allocation: None,
         };
-        route.extend(g, choice)?;
+        route.extend_checked(g, choice,pick)?;
         Ok(route)
     }
     pub fn legs(&self) -> &VecDeque<RouteLeg> {
@@ -195,6 +204,9 @@ impl Route {
         g: &DriveGraph,
         choice: &mut RouteChoice<'_>,
     ) -> Result<(), NetworkError> {
+        self.extend_checked(g,choice,&mut None)
+    }
+    fn extend_checked(&mut self,g:&DriveGraph,choice:&mut RouteChoice<'_>,checked:&mut Option<&mut CheckedPick<'_>>)->Result<(),NetworkError>{
         self.owned_by(g)?;
         while !self.dead && self.legs.iter().filter(|l| l.edge().is_some()).count() < 4 {
             let Some(e) = self.legs.back().and_then(RouteLeg::edge).cloned() else {
@@ -203,7 +215,7 @@ impl Route {
             let next = if let Some(plan) = &mut self.plan {
                 plan.pop_front()
             } else {
-                let picked = if let Some(pick) = &mut choice.pick {
+                let picked = if checked.is_some()||choice.pick.is_some() {
                     let out = g.outgoing(&e.raw().v);
                     if out.len() > g.budget().limits().candidates {
                         return Err(NetworkError::Limit("route pick candidates"));
@@ -219,7 +231,7 @@ impl Route {
                         .filter(|f| Some(f.serial()) != e.twin())
                         .cloned()
                         .collect();
-                    pick(&e, &opts)
+                    if let Some(pick)=checked{pick(&e,&opts)?}else{choice.pick.as_mut().unwrap()(&e,&opts)}
                 } else {
                     None
                 };
@@ -317,6 +329,12 @@ impl Route {
         ds: f64,
         choice: &mut RouteChoice<'_>,
     ) -> Result<PathPoint, NetworkError> {
+        self.advance_checked(g,ds,choice,&mut None)
+    }
+    pub fn advance_with_checked_pick(&mut self,g:&DriveGraph,ds:f64,choice:&mut RouteChoice<'_>,pick:&mut CheckedPick<'_>)->Result<PathPoint,NetworkError>{
+        self.advance_checked(g,ds,choice,&mut Some(pick))
+    }
+    fn advance_checked(&mut self,g:&DriveGraph,ds:f64,choice:&mut RouteChoice<'_>,pick:&mut Option<&mut CheckedPick<'_>>)->Result<PathPoint,NetworkError>{
         self.owned_by(g)?;
         if !ds.is_finite() || !(self.s + ds).is_finite() {
             return Err(NetworkError::Invalid("route distance"));
@@ -336,7 +354,7 @@ impl Route {
             let over = self.s - self.legs[0].s1;
             self.legs.pop_front();
             self.s = self.legs[0].s0 + over;
-            self.extend(g, choice)?;
+            self.extend_checked(g, choice,pick)?;
         }
         Ok(self.legs[0].path().at(self.s))
     }

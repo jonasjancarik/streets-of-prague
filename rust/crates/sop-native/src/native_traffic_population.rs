@@ -26,6 +26,8 @@ impl Meta {
     dead_code,
     reason = "Additive actual life receipt is consumed by the shared-bike host"
 )]
+pub(crate) enum BusRefill{Complete(Option<CityActorId>),Pending}
+pub(crate) type BusRefillFn<'a>=dyn FnMut(&mut Traffic,&mut dyn FnMut()->f64,&mut dyn FnMut(f64,f64)->bool,usize)->Result<BusRefill,NetworkError>+'a;
 pub struct CityLife {
     pub(super) sequence: u64,
     pub(super) clock: f64,
@@ -150,6 +152,56 @@ impl NativeTraffic {
         self.pending_population = None;
         Ok(receipt)
     }
+    #[allow(clippy::too_many_arguments, dead_code)]
+    pub(crate) fn finish_population_with_buses(
+        &mut self,
+        population: Population,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+        on_city_life: impl FnOnce(&CityLife, &mut dyn FnMut() -> f64) -> Result<(), NetworkError>,
+        on_bus_refill:&mut BusRefillFn<'_>,
+    ) -> Result<Receipt, NetworkError> {
+        if !Arc::ptr_eq(&self.population_owner, &population.owner) {
+            return Err(NetworkError::Invalid("foreign native population owner"));
+        }
+        self.check(frame)?;
+        let m = population.meta;
+        if self
+            .pending_population
+            .is_none_or(|p| p.sequence != m.sequence)
+            || self.steps != m.sequence
+            || frame.dt != m.dt
+            || frame.clock != m.clock
+            || frame.density != m.density
+            || std::ptr::from_ref(graph) as usize != m.graph
+            || graph.edges().len() != m.edges
+        {
+            return Err(NetworkError::Invalid("stale native population inputs"));
+        }
+        let mut readiness = Readiness::Vehicles { admission, ready };
+        readiness.validate()?;
+        let mut receipt = Receipt {
+            updated: true,
+            ..Default::default()
+        };
+        let result = self.advance_population_with_bus(
+            graph,
+            world,
+            frame,
+            random,
+            &mut readiness,
+            &mut receipt,
+            on_city_life,
+            &mut Some(on_bus_refill),
+        );
+        self.latch(result)?;
+        self.pending_population = None;
+        Ok(receipt)
+    }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn advance_population(
         &mut self,
@@ -161,10 +213,15 @@ impl NativeTraffic {
         receipt: &mut Receipt,
         on_city_life: impl FnOnce(&CityLife, &mut dyn FnMut() -> f64) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
+        self.advance_population_with_bus(graph,world,frame,random,ready,receipt,on_city_life,&mut None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn advance_population_with_bus(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:impl FnOnce(&CityLife,&mut dyn FnMut()->f64)->Result<(),NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>)->Result<(),NetworkError>{
         let g = frame.game;
         // A resource/readiness-interrupted batch resumes its remaining attempts.
         // Population timers freeze while interrupted; real admitted cars still move.
         if self.batch.is_some() {
+            if self.bus_refill_pending&&!self.run_bus_refill(world,frame,random,receipt,on_bus_refill)?{return Ok(());}
             self.continue_batch(graph, world, frame, random, ready, receipt)?;
         } else {
             self.life_t -= frame.dt;
@@ -174,11 +231,12 @@ impl NativeTraffic {
                 let [x, y] = actor(g);
                 self.retire.clear();
                 for a in self.traffic.agents() {
-                    if held(&self.held_mask, a.vehicle().id()) {
+                    if held(&self.held_mask, a.vehicle().id())&&(!self.bus_navigation.as_ref().is_some_and(|b|b.holds(a.vehicle().id()))||!traffic_footprint_ready(world,&a.vehicle().car)) {
                         continue;
                     }
                     let c = &a.vehicle().car;
-                    if (a.source_state().jam > 30.
+                    if !a.hired()&&(a.source_state().jam > 30.
+                        || a.bus().is_some_and(|b|b.lost)
                         || distance(c.x - x, c.y - y) > LIFE_RADIUS * 1.3)
                         && (frame.offscreen)(c.x, c.y)
                     {
@@ -200,7 +258,7 @@ impl NativeTraffic {
                         break;
                     }
                     let c = &a.vehicle().car;
-                    if matches!(c.logical_key(), "bus" | "minibus" | "police" | "garbage")
+                    if a.hired()||matches!(c.logical_key(), "bus" | "minibus" | "police" | "garbage")
                         || !(frame.offscreen)(c.x, c.y)
                     {
                         continue;
@@ -227,6 +285,7 @@ impl NativeTraffic {
                     kind: BatchKind::Refill,
                     remaining: 10,
                 });
+                if on_bus_refill.is_some(){self.bus_refill_pending=true;if !self.run_bus_refill(world,frame,random,receipt,on_bus_refill)?{return Ok(());}}
                 self.continue_batch(graph, world, frame, random, ready, receipt)?;
             }
         }
@@ -236,4 +295,14 @@ impl NativeTraffic {
 
         Ok(())
     }
+}
+
+impl NativeTraffic{
+ fn run_bus_refill(&mut self,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,receipt:&mut Receipt,callback:&mut Option<&mut BusRefillFn<'_>>)->Result<bool,NetworkError>{
+  let callback=callback.as_mut().ok_or(NetworkError::Invalid("pending bus refill needs its actual consumer"))?;
+  if self.events.len()==self.limits.events{return Err(NetworkError::Limit("bus refill native event capacity"));}
+  let [x,y]=actor(frame.game);let mut avoid=|px,py|{let d=distance(px-x,py-y);(frame.offscreen)(px,py)&&d>40.&&d<LIFE_RADIUS&&(!world.ready(px,py)||world.base_cell(px,py)!=255)};
+  let protected=self.mounted_riders()+self.external_bodies.iter().filter(|b|b.mounted_rider).count();
+  match callback(&mut self.traffic,random,&mut avoid,protected)?{BusRefill::Pending=>Ok(false),BusRefill::Complete(id)=>{if let Some(id)=id{let a=self.traffic.agents().iter().find(|a|a.vehicle().id()==id&&a.bus().is_some()).ok_or(NetworkError::Invalid("bus refill actual adopted agent"))?;if !world.ready(a.vehicle().car.x,a.vehicle().car.y){return Err(NetworkError::Invalid("bus refill support changed after admission"));}self.event(Event::Spawned(id))?;receipt.spawned+=1;}self.bus_refill_pending=false;Ok(true)}}
+ }
 }
