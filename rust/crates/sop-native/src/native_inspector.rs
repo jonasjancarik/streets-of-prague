@@ -118,6 +118,26 @@ impl Inspector {
             && self.credit.is_some()
             && self.model.is_some()
     }
+    pub fn start_tram(
+        &mut self,
+        permit: &NoTicketPermit,
+        epoch: u64,
+        point: Point,
+        roll: f64,
+    ) -> Result<(), NetworkError> {
+        if !self.owns_permit(permit, epoch)
+            || !point.into_iter().all(f64::is_finite)
+            || !(0. ..1.).contains(&roll)
+            || self.checks == u64::MAX
+        {
+            return Err(NetworkError::Invalid("tram inspector admission"));
+        }
+        self.core.start(inspector::Where::Tram, point)?;
+        self.reconcile();
+        self.checks += 1;
+        self.last_roll = Some(roll);
+        Ok(())
+    }
     pub fn cancel_trip(&mut self) {
         self.trip_reserved = false;
         if self.core.phase != Phase::Decide {
@@ -262,6 +282,10 @@ impl Inspector {
         serde_json::json!({"profile":"native_known_metro_street_inspector","reserved_cpu_bytes":4096,"epoch":self.epoch,"phase":self.core.phase,"left":self.core.left,"called":self.core.called,"owed":self.core.owed,"elapsed":self.core.elapsed,"delay":self.core.delay,"at":self.core.at,"person":self.core.person.as_ref().map(|p|serde_json::json!({"id":self.id(),"point":p.point,"h":p.heading,"velocity":p.velocity,"down":p.down,"look":self.look,"animation":p.animation,"gz":self.support.height,"level":self.support.level})),"reserved":self.credit.is_some(),"trip_reserved":self.trip_reserved,"checks":self.checks,"last_roll":self.last_roll,"fines":self.fines,"last_paid":self.last_paid,"fault":self.core.fault().map(|e|format!("{e:?}"))})
     }
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        dead_code,
+        reason = "Legacy non-transit host wrapper preserves existing consumers"
+    )]
     pub fn update<E: Environment, H: HostBodies>(
         &mut self,
         epoch: u64,
@@ -280,6 +304,33 @@ impl Inspector {
         random: &mut dyn FnMut() -> f64,
         wallet: &mut Wallet,
         pay: bool,
+    ) -> Result<(), NetworkError> {
+        self.update_with_transit(
+            epoch, dt, host, police, traffic, crowd, nav, coverage, env, dim, wardrobe, model,
+            figures, random, wallet, pay, false, false,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_transit<E: Environment, H: HostBodies>(
+        &mut self,
+        epoch: u64,
+        dt: f64,
+        host: &H,
+        police: &mut State,
+        traffic: &NativeTraffic,
+        crowd: &NativeCrowd,
+        nav: &Navigation,
+        coverage: &Coverage,
+        env: &E,
+        dim: f64,
+        wardrobe: Wardrobe,
+        model: &Model,
+        figures: &PreparedFigureParts,
+        random: &mut dyn FnMut() -> f64,
+        wallet: &mut Wallet,
+        pay: bool,
+        riding: bool,
+        run_now: bool,
     ) -> Result<(), NetworkError> {
         if self
             .credit
@@ -336,7 +387,7 @@ impl Inspector {
                 in_car: game.driving,
                 air: game.walker.flight.is_some()
                     || support.level == Some(sop_core::support::ROOFTOP),
-                riding: false,
+                riding,
                 duty: false,
             };
             target.validate()?;
@@ -358,14 +409,16 @@ impl Inspector {
                 figures,
                 random: RefCell::new(random),
             };
-            if pay && core.phase == Phase::Decide {
+            if run_now {
+                core.run(point, heading, &mut frame)
+            } else if pay && core.phase == Phase::Decide {
                 core.pay(wallet, &mut frame)
             } else {
                 core.update(
                     dt,
                     point,
                     heading,
-                    !game.driving,
+                    !game.driving && !riding,
                     game.driving,
                     wallet,
                     &mut frame,

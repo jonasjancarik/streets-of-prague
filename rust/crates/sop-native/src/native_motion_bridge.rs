@@ -768,12 +768,13 @@ impl NativeMotionBridge {
     /// pure; Released runs after real rider effects and before resolution;
     /// Resolved runs after genuine low-closing/non-traffic correction/dents.
     #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code,reason="Legacy no-rail wrapper remains available to existing hosts and focused carriers")]
     pub fn collide_owned_with_contacts<H:native_motion::HostBodies>(
         &mut self,motion:&mut NativeMotion,traffic:&mut NativeTraffic,host:&mut H,world:&impl Ground,
         cycles:Option<(&mut cycles::NativeCycleContacts,&mut cycles::Inputs<'_>)>,
         after_bags:impl FnOnce(&mut cycles::Inputs<'_>,&H,&NativeTraffic,&NativeMotion)->Result<(),Error>,
         contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
-    )->Result<(),Error>{self.collide_impl_with_pair(motion,traffic,host,world,cycles,after_bags,contact)}
+    )->Result<(),Error>{self.collide_impl_with_pair(motion,traffic,host,world,cycles,after_bags,contact,None)}
     #[allow(clippy::too_many_arguments)]
     fn collide_impl<H: native_motion::HostBodies>(
         &mut self,
@@ -789,8 +790,18 @@ impl NativeMotionBridge {
             &NativeMotion,
         ) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.collide_impl_with_pair(motion,traffic,game,world,cycles,after_bags,|_,_,_,_,_|Ok(()))
+        self.collide_impl_with_pair(motion,traffic,game,world,cycles,after_bags,|_,_,_,_,_|Ok(()),None)
     }
+    /// Source Trams are resolved after both car passes while the SAME cycle
+    /// Step still owns rider effects/Bags. Legacy wrappers pass no tram frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn collide_owned_with_contacts_and_trams<H:native_motion::HostBodies>(
+        &mut self,motion:&mut NativeMotion,traffic:&mut NativeTraffic,host:&mut H,world:&impl Ground,
+        cycles:Option<(&mut cycles::NativeCycleContacts,&mut cycles::Inputs<'_>)>,
+        after_bags:impl FnOnce(&mut cycles::Inputs<'_>,&H,&NativeTraffic,&NativeMotion)->Result<(),Error>,
+        contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
+        trams:Option<native_motion::trams::Frame<'_>>,
+    )->Result<(),Error>{self.collide_impl_with_pair(motion,traffic,host,world,cycles,after_bags,contact,trams)}
     #[allow(clippy::too_many_arguments)]
     fn collide_impl_with_pair<H: native_motion::HostBodies>(
         &mut self,
@@ -806,6 +817,7 @@ impl NativeMotionBridge {
             &NativeMotion,
         ) -> Result<(), Error>,
         mut contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
+        mut trams:Option<native_motion::trams::Frame<'_>>,
     ) -> Result<(), Error> {
         if let Some(e) = self.fault {
             return Err(e);
@@ -840,6 +852,7 @@ impl NativeMotionBridge {
                                         &mut effects,
                                     )
                                 })
+                                .and_then(|()| {if let Some(frame)=trams.take(){motion.collide_trams(game,&mut Access(traffic),world,&mut effects,frame)}else{Ok(())}})
                                 .map_err(Error::Motion)
                         }),
                     Err(e) => Err(Error::Cycle(e)),
@@ -854,6 +867,7 @@ impl NativeMotionBridge {
                             world,
                         )
                     })
+                    .and_then(|()|{if let Some(frame)=trams.take(){motion.collide_trams_without_cycles(game,&mut Access(traffic),world,frame)}else{Ok(())}})
                     .map_err(Error::Motion)
             }
         } else {

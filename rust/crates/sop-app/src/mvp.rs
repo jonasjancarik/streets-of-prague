@@ -263,6 +263,8 @@ pub enum Command {
     MapPointer{x:f64,y:f64},
     /// Same active Metro menu W/S/A/D/E/Escape/number key path; never remote travel.
     Metro { key:sop_core::metro_trip::Key, #[serde(default)] repeat:bool },
+    /// Same ordinary tram E/B/W/S/number-key handler; no remote travel.
+    Tram { key:TramKey },
     Photo { #[serde(flatten)] action: PhotoAction },
     /// Input-only native wheel harness, browser positive-down CSS pixels.
     Wheel { delta_y: f64 },
@@ -473,3 +475,7 @@ pub enum SavedGamesAction {
     Refresh,
     Back,
 }
+
+#[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum TramKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next,Previous}

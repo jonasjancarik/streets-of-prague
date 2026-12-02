@@ -24,6 +24,14 @@ impl App {
         self.inspector_step(0., true)
     }
     pub(super) fn inspector_step(&mut self, dt: f64, pay: bool) -> Result<bool> {
+        self.inspector_step_transit(dt, pay, false)
+    }
+    pub(super) fn inspector_step_transit(
+        &mut self,
+        dt: f64,
+        pay: bool,
+        run_now: bool,
+    ) -> Result<bool> {
         if self
             .police
             .inspector
@@ -82,7 +90,7 @@ impl App {
         };
         let season =
             sop_core::season::Season::at(self.progress.season_day).context("inspector season")?;
-        inspector.update(
+        inspector.update_with_transit(
             u64::from(self.scene_epoch),
             dt,
             &bodies,
@@ -102,6 +110,8 @@ impl App {
             &mut || self.random.draw(),
             &mut self.progress.wallet,
             pay,
+            self.tram_service.active(),
+            run_now,
         )?;
         inspector.forgive_debt_if_clear(owner.wanted.stars());
         if !pay {
@@ -110,6 +120,18 @@ impl App {
         Ok(true)
     }
     pub(super) fn inspector_no_ticket(&mut self) -> Result<bool> {
+        let Some(permit) = self.reserve_inspector_trip()? else {
+            return Ok(false);
+        };
+        self.metro_trip.authorize_without(
+            permit,
+            self.police.inspector.as_mut().context("inspector owner")?,
+        )?;
+        Ok(true)
+    }
+    pub(super) fn reserve_inspector_trip(
+        &mut self,
+    ) -> Result<Option<native_police::inspector::NoTicketPermit>> {
         let (Some(inspector), Some(mvp), Some(gpu), Some(traffic), Some((motion, _)), Some(crowd)) = (
             &mut self.police.inspector,
             &self.mvp,
@@ -118,7 +140,7 @@ impl App {
             &self.city_motion,
             &self.city_crowd,
         ) else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(figures) = self
             .people_visuals
@@ -126,11 +148,24 @@ impl App {
             .map(|p| &p.assets.figures)
             .or_else(|| self.cycle_visuals.as_ref().map(|p| &p.assets.figures))
         else {
-            return Ok(false);
+            return Ok(None);
         };
-        let (Some(civilian),Some(stream))=(&mut self.crowd_visuals,&self.streaming)else{return Ok(false)};
-        if civilian.inspector.is_none(){civilian.inspector=Some(crate::native_inspector_view::View::prepare(civilian.prepared.clone(),stream.navigation.walk.budget())?);}
-        if !civilian.inspector.as_ref().is_some_and(|v|v.owns(&civilian.prepared)&&v.ready(&gpu.renderer)){return Ok(false)}
+        let (Some(civilian), Some(stream)) = (&mut self.crowd_visuals, &self.streaming) else {
+            return Ok(None);
+        };
+        if civilian.inspector.is_none() {
+            civilian.inspector = Some(crate::native_inspector_view::View::prepare(
+                civilian.prepared.clone(),
+                stream.navigation.walk.budget(),
+            )?);
+        }
+        if !civilian
+            .inspector
+            .as_ref()
+            .is_some_and(|v| v.owns(&civilian.prepared) && v.ready(&gpu.renderer))
+        {
+            return Ok(None);
+        }
         let protected = traffic
             .mounted_riders()
             .checked_add(motion.mounted_riders())
@@ -146,18 +181,37 @@ impl App {
             Ok(permit) => permit,
             Err(error) => {
                 tracing::debug!(?error, "inspector admission preparing");
-                return Ok(false);
+                return Ok(None);
             }
         };
-        self.metro_trip.authorize_without(permit, inspector)?;
-        Ok(true)
+        Ok(Some(permit))
     }
 }
 
 /// Same actual owner on logical ticks and zero-dt camera/scale refreshes.
-pub(super) fn picture(civilian:Option<&mut native_crowd_view::CivilianView>,inspector:Option<&native_police::inspector::Inspector>,camera:Option<Camera>,dt:f64,life_size:bool,detail:bool)->Result<()>{
- let(Some(civilian),Some(camera))=(civilian,camera)else{return Ok(())};
- let Some(view)=&mut civilian.inspector else{return Ok(())};
- let person=inspector.map(|i|i.visual()).transpose()?.flatten().map(|p|native_inspector_view::Person{id:p.id,look:p.look,animation:p.animation,transform:p.transform});
- view.update(person,camera,dt,life_size,detail)
+pub(super) fn picture(
+    civilian: Option<&mut native_crowd_view::CivilianView>,
+    inspector: Option<&native_police::inspector::Inspector>,
+    camera: Option<Camera>,
+    dt: f64,
+    life_size: bool,
+    detail: bool,
+) -> Result<()> {
+    let (Some(civilian), Some(camera)) = (civilian, camera) else {
+        return Ok(());
+    };
+    let Some(view) = &mut civilian.inspector else {
+        return Ok(());
+    };
+    let person = inspector
+        .map(|i| i.visual())
+        .transpose()?
+        .flatten()
+        .map(|p| native_inspector_view::Person {
+            id: p.id,
+            look: p.look,
+            animation: p.animation,
+            transform: p.transform,
+        });
+    view.update(person, camera, dt, life_size, detail)
 }

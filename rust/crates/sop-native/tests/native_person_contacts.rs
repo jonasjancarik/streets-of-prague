@@ -448,3 +448,29 @@ fn held_civilian_keeps_lease_and_partial_record_failure_is_fatal_without_replay(
     assert!(ids.is_live(id));
     walk.release(receipt).unwrap();
 }
+
+#[test]
+fn rail_self_contact_uses_source_radius_knock_hurt_and_same_owner_without_rng(){
+    use native_person_contacts::{PeopleHost,ExternalKey,ExternalPerson,Mutation};
+    use native_motion::trams::{TramKey,TramBody};
+    use sop_core::{network::NetworkError,trams::{Part,TramId}};
+    struct Owner(Game);
+    impl PeopleHost for Owner{
+        type Host=Game;fn host(&self)->&Game{&self.0}fn host_mut(&mut self)->&mut Game{&mut self.0}
+        fn visit(&self,_:&mut dyn FnMut(ExternalKey)->Result<(),NetworkError>)->Result<(),NetworkError>{Ok(())}
+        fn person(&self,_:ExternalKey)->Option<ExternalPerson>{None}
+        fn knock(&mut self,_:ExternalKey,_:[f64;2])->Result<(),NetworkError>{panic!("no external person")}
+        fn push(&mut self,_:ExternalKey,_:[f64;2])->Result<(),NetworkError>{panic!("no external person")}
+        fn hit_by_player(&mut self,_:ExternalKey,_:[f64;2],_:&NativeCrowd,_:&mut dyn FnMut()->f64)->Result<(),NetworkError>{panic!("no crime from passenger tram")}
+    }
+    let ground=Grid{blocked:false,upper:None};let drive=DriveGraph::default();let ids=CityIds::new(drive.budget(),32).unwrap();let walk=WalkGraph::with_budget(drive.budget().clone());let mut crowd=NativeCrowd::new(&walk,ids.clone(),8).unwrap();
+    let mut game=Game::default();game.car=Car::new(100.,100.,0.);game.walker.x=0.;game.walker.y=0.5;game.refresh_support(&ground);
+    let mut traffic=NativeTraffic::new(&drive,ids,Default::default()).unwrap();let mut off=|_,_|false;
+    traffic.initialize(&drive,&ground,&mut frame(&game,&[],&mut off,true),&mut||0.5,&mut|_|true).unwrap();traffic.step(&drive,&ground,&mut frame(&game,&[],&mut off,true),&mut||0.5,&mut|_|true).unwrap();
+    let motion=NativeMotion::new(Default::default()).unwrap();let scope=std::sync::Arc::new(());let parts=[-10.45,0.,10.45].map(|x|Part{x,y:0.,angle:0.});
+    let bodies=[TramBody{key:TramKey::new(scope.clone(),3,TramId(4)),point:[0.,0.],velocity:[0.,4.],height:Some(0.),circles:[[0.;2];21],parts,heights:[Some(0.);3],shove:[None;64],shove_count:0}];
+    let mut owner=Owner(game);let mut small=NativePersonContacts::new(native_person_contacts::Limits{records:2,..Default::default()}).unwrap();let before=serde_json::to_value(&owner.0).unwrap();
+    assert!(small.step_owner_with_trams(&mut crowd,&mut owner,&traffic,&motion,&ground,1./60.,true,&mut||panic!("tram contact draws no RNG"),Some(native_motion::trams::Frame::new(&scope,3,1,&bodies,None))).is_err());assert_eq!(serde_json::to_value(&owner.0).unwrap(),before);
+    let mut contacts=NativePersonContacts::new(Default::default()).unwrap();contacts.step_owner_with_trams(&mut crowd,&mut owner,&traffic,&motion,&ground,1./60.,true,&mut||panic!("tram contact draws no RNG"),Some(native_motion::trams::Frame::new(&scope,3,1,&bodies,None))).unwrap();
+    assert_eq!([owner.0.walker.x,owner.0.walker.y],[0.,1.6]);assert!(owner.0.walker.down>0.);assert!(matches!(contacts.events(),[Event::PlayerHurt{points:15.},Event::Shake{amount:0.8}]));assert!(matches!(contacts.mutations(),[Mutation::TramPlayerPush{tram:TramId(4),..},Mutation::TramPlayerKnock{tram:TramId(4),velocity:[0.,6.]}]));
+}

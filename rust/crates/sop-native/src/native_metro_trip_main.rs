@@ -129,6 +129,7 @@ impl App {
     }
     pub(super) fn try_metro_entry(&mut self) -> Result<bool> {
         if self.metro_trip.active()
+            || self.tram_service.active()
             || self.game.driving
             || self.game.boarding.active()
             || self.game.walker.flight.is_some()

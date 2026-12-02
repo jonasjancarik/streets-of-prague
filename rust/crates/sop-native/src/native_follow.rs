@@ -68,6 +68,93 @@ impl NativeFollow {
     pub fn snapshot(&self) -> follow::Snapshot {
         self.state.follow.snapshot()
     }
+    /// Source main.ts3612: front logical rail part, ordinary retained chase state.
+    /// The caller provides the genuine middle-seat support floor, not a GLB height.
+    pub fn tram_frame(
+        &mut self,
+        game: &mut Game,
+        ground: &impl Ground,
+        part: sop_core::trams::Part,
+        speed: f64,
+        previous: Option<Camera>,
+        dt: f64,
+    ) -> Result<Camera, follow::Error> {
+        if ![part.x, part.y, part.angle, speed, dt]
+            .into_iter()
+            .all(f64::is_finite)
+            || !(0. ..=1.).contains(&dt)
+            || game.driving
+            || game.view != View::Third
+        {
+            return Err(follow::Error::Invalid);
+        }
+        let mut next = self.state;
+        let angles = [game.orbit_yaw, game.orbit_pitch];
+        let mut eyes = next.eyes;
+        if next.angles != Some(angles) {
+            eyes = host::Eyes {
+                yaw: angles[0].to_degrees(),
+                pitch: angles[1].to_degrees(),
+                still: Some(0.),
+            };
+        }
+        let carried = follow::Followed {
+            key: next.key,
+            x: part.x,
+            y: part.y,
+            h: part.angle,
+            vx: part.angle.cos() * speed,
+            vy: part.angle.sin() * speed,
+        };
+        next.recenter.update(
+            &mut next.follow,
+            &mut eyes,
+            host::LookInput {
+                dt,
+                carried: Some(carried),
+                vehicle: true,
+                headset: false,
+            },
+        )?;
+        let actor = [game.walker.x, game.walker.y];
+        if !ground.ready(actor[0], actor[1]) {
+            return Err(follow::Error::Unready);
+        }
+        let support = game.walker_support.view(ground);
+        let floor = support.height(actor[0], actor[1]);
+        if !floor.is_finite() {
+            return Err(follow::Error::Unready);
+        }
+        let mut blocker = NativeBlocking {
+            ground,
+            support: &support,
+            centre: [part.x, part.y],
+            probes: 0,
+        };
+        let camera = next.follow.chase(
+            dt,
+            carried,
+            follow::ChaseOptions {
+                ground: floor,
+                len: 10.2,
+                tall: 3.6,
+                car: true,
+                tram: true,
+                forward_speed: 0.,
+                slide: false,
+                yaw: eyes.yaw.to_radians(),
+                pitch: eyes.pitch.to_radians(),
+            },
+            previous.map(incoming).transpose()?,
+            Collision::Prepared(&mut blocker),
+            MAX_PROBES,
+        )?;
+        next.eyes = eyes;
+        next.angles = Some([eyes.yaw.to_radians(), eyes.pitch.to_radians()]);
+        self.state = next;
+        [game.orbit_yaw, game.orbit_pitch] = next.angles.unwrap();
+        Ok(camera)
+    }
     /// Updates Third and the native driving Eye/chase view only. The host keeps
     /// its existing walking Eye and Overhead paths. On error neither controller
     /// nor Game look angles change; the host retains its last actual camera.

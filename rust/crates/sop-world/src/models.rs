@@ -591,3 +591,5 @@ fn global_matrices(locals: &[Transform], parents: &[Option<usize>], order: &[usi
     }
     globals
 }
+
+pub mod tram_service;

@@ -1,5 +1,9 @@
 //! Native/MVP body contacts and loose ownership. This consumes the current real
 //! Ground provider, not a fabricated source LiveMotionWorld registry.
+#[allow(dead_code,reason="Real Source tram consumer is assembled before admission") ]
+#[path="native_motion_trams.rs"]
+pub mod trams;
+
 use sop_core::{
     city_identity::CityActorId,
     driving::{
@@ -314,6 +318,9 @@ pub struct NativeMotion {
     active: Vec<CityActorId>,
     candidates: Candidates,
     events: Vec<ContactEvent>,
+    tram_events:Vec<trams::Contact>,
+    last_tram:Option<(Arc<()>,u32,u64)>,
+    tram_charge:Option<sop_core::network::GraphMemory>,
     limits: Limits,
     fatal: Option<Error>,
     advanced: bool,
@@ -362,6 +369,9 @@ impl NativeMotion {
                 cap: limits.candidates,
             },
             events: reserve(limits.events)?,
+            tram_events:Vec::new(),
+            last_tram:None,
+            tram_charge:None,
             limits,
             fatal: None,
             advanced: false,
@@ -520,7 +530,7 @@ impl NativeMotion {
                 if !native_car::ready(c,world,1./60.){return Err(Error::Unready);}
             }
         }
-        self.events.clear();self.counters=Default::default();self.guarded=true;
+        self.events.clear();self.tram_events.clear();self.counters=Default::default();self.guarded=true;
         for i in 0..self.external_contacts.len(){if let Some(hit)=self.external_contacts[i].take(){
             let circles=host.body(hit.source).ok_or(Error::MissingBody)?.car.collision_circles().map_err(Error::Contact)?;
             self.pair(host,&mut NoLegacyAccess,world,hit.source,hit.other,&circles,&mut NoCycleEffects,Some(hit),&mut|_,_,_,_,_|Ok(()))?;
@@ -557,7 +567,7 @@ impl NativeMotion {
                 * std::mem::size_of::<Option<CityActorId>>()
             + self.active.capacity() * std::mem::size_of::<CityActorId>()
             + self.candidates.values.capacity() * std::mem::size_of::<Key>()
-            + self.events.capacity() * std::mem::size_of::<ContactEvent>()
+            + self.events.capacity() * std::mem::size_of::<ContactEvent>() + self.tram_events.capacity()*std::mem::size_of::<trams::Contact>()
             + self.standing.values.capacity() * std::mem::size_of::<StandingCircle>()
             + self.standing_hits.capacity() * std::mem::size_of::<StandingHit>()
     }
@@ -632,7 +642,7 @@ impl NativeMotion {
         self.consume_scripted_return()?;
         self.active.clear();
         self.standing_pending = false;
-        self.events.clear();
+        self.events.clear();self.tram_events.clear();
         self.counters = Default::default();
         self.guarded = guarded;
         for v in &mut self.loose {
@@ -730,7 +740,7 @@ impl NativeMotion {
         self.advanced = false;
         self.standing_pending = false;
         self.consume_scripted_return()?;
-        self.events.clear();
+        self.events.clear();self.tram_events.clear();
         Ok(())
     }
     /// Source active pair pass for the admitted player + owned loose bodies.

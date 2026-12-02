@@ -79,3 +79,5 @@ pub mod police;
 pub mod arrest;
 
 pub mod inspector;
+
+pub mod trams;

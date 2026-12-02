@@ -1,0 +1,934 @@
+//! Complete scoped transit host. Shared Game/Traffic/Crowd remain actor authorities.
+use crate::*;
+use sop_core::network::{GraphBudget, GraphMemory};
+use sop_world::{
+    MapIndex,
+    streaming::{Cache, TemporaryCpu},
+    tile_job::PreparedTile,
+};
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+};
+#[derive(Clone)]
+pub struct JobKey {
+    scope: Arc<()>,
+    serial: u64,
+    epoch: u32,
+}
+impl JobKey {
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.scope, &other.scope)
+            && self.serial == other.serial
+            && self.epoch == other.epoch
+    }
+}
+struct Pending {
+    key: JobKey,
+    cancel: Arc<AtomicBool>,
+}
+pub struct Completed {
+    key: JobKey,
+    result: Result<(crate::native_tram_assets::Prepared, TemporaryCpu), String>,
+}
+pub struct Work {
+    key: JobKey,
+    cancel: Arc<AtomicBool>,
+    index: Arc<MapIndex>,
+    budget: GraphBudget,
+    graph: GraphMemory,
+    cpu: TemporaryCpu,
+}
+impl Work {
+    pub fn run(
+        self,
+        data: String,
+        assets: String,
+        cache: PathBuf,
+        handle: tokio::runtime::Handle,
+    ) -> Completed {
+        let key = self.key.clone();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handle.block_on(async move {
+                let data = assets::Assets::new(&data)?;
+                let assets = assets::Assets::new(&assets)?;
+                crate::native_tram_assets::prepare(
+                    &data,
+                    &assets,
+                    &cache,
+                    self.index,
+                    &self.budget,
+                    self.graph,
+                    &self.cancel,
+                )
+                .await
+                .map(|p| (p, self.cpu))
+            })
+        }))
+        .map_err(|_| "tram preparation worker panicked".to_owned())
+        .and_then(|r| r.map_err(|e| format!("{e:#}")));
+        Completed { key, result }
+    }
+}
+struct TransitFrame {
+    steps: sop_core::trams::WorldSteps,
+    next: usize,
+    input: Controls,
+}
+pub struct State {
+    pub owner: Option<native_tram_service::State>,
+    frame: Option<TransitFrame>,
+    pub world_step: bool,
+    permit: Option<native_police::inspector::NoTicketPermit>,
+    ride_at: Option<bool>,
+    ticket_was: bool,
+    rows: [String; 12],
+    completed_frames: u64,
+    completed_world_steps: u64,
+    completed_world_time: f64,
+    prepared: Option<Arc<crate::native_tram_assets::Prepared>>,
+    cpu: Option<TemporaryCpu>,
+    cpu_compact: bool,
+    scope: Arc<()>,
+    serial: u64,
+    epoch: u32,
+    map: Weak<MapIndex>,
+    pending: Option<Pending>,
+    pub error: Option<String>,
+    pub gpu_error: Option<String>,
+    gpu_attempt: Option<sop_render::RendererOwner>,
+    pub hold: Option<&'static str>,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            owner: None,
+            frame: None,
+            world_step: false,
+            permit: None,
+            ride_at: None,
+            ticket_was: false,
+            rows: std::array::from_fn(|_| String::new()),
+            completed_frames: 0,
+            completed_world_steps: 0,
+            completed_world_time: 0.,
+            prepared: None,
+            cpu: None,
+            cpu_compact: false,
+            scope: Arc::new(()),
+            serial: 0,
+            epoch: 0,
+            map: Weak::new(),
+            pending: None,
+            error: None,
+            gpu_error: None,
+            gpu_attempt: None,
+            hold: None,
+        }
+    }
+}
+impl State {
+    pub fn active(&self) -> bool {
+        self.owner.as_ref().is_some_and(|o| o.active())
+    }
+    pub fn requested_ready(&self) -> bool {
+        self.owner.is_some() && self.error.is_none()
+    }
+    pub fn rebind(&mut self, epoch: u32) {
+        self.epoch = epoch;
+        if let Some(o) = &mut self.owner {
+            o.rebind(epoch)
+        }
+    }
+    pub fn replace_scene(&mut self, epoch: u32) {
+        if let Some(p) = &self.pending {
+            p.cancel.store(true, Ordering::Release)
+        }
+        self.owner = None;
+        self.permit = None;
+        self.ride_at = None;
+        self.frame = None;
+        self.world_step = false;
+        self.epoch = epoch;
+        self.hold = None;
+    }
+    fn request(
+        &mut self,
+        cache: &Cache<PreparedTile>,
+        budget: &GraphBudget,
+        index: &Arc<MapIndex>,
+        epoch: u32,
+    ) -> Result<Option<Work>> {
+        if !self.map.ptr_eq(&Arc::downgrade(index)) {
+            self.replace_scene(epoch);
+            self.prepared = None;
+            self.cpu = None;
+            self.cpu_compact = false;
+            self.error = None;
+            self.gpu_error = None;
+            self.gpu_attempt = None;
+            self.map = Arc::downgrade(index);
+        } else if self.epoch != epoch {
+            self.rebind(epoch)
+        }
+        if self.prepared.is_some() || self.pending.is_some() || self.error.is_some() {
+            return Ok(None);
+        }
+        if index.area != "praha" {
+            self.error = Some("The admitted tram service requires the actual Praha map".into());
+            return Ok(None);
+        }
+        let graph = match budget.reserve_memory(native_tram_assets::LINE_STAGING_BYTES) {
+            Ok(v) => v,
+            Err(_) => {
+                self.hold = Some("graph_budget");
+                return Ok(None);
+            }
+        };
+        let Some(cpu) =
+            cache.reserve_temporary_cpu(sop_world::models::tram_service::PREPARATION_PEAK_BYTES)
+        else {
+            self.hold = Some("cpu_budget");
+            return Ok(None);
+        };
+        self.serial = self
+            .serial
+            .checked_add(1)
+            .context("tram preparation serial exhausted")?;
+        let key = JobKey {
+            scope: self.scope.clone(),
+            serial: self.serial,
+            epoch,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.pending = Some(Pending {
+            key: key.clone(),
+            cancel: cancel.clone(),
+        });
+        self.hold = Some("source_preparing");
+        Ok(Some(Work {
+            key,
+            cancel,
+            index: index.clone(),
+            budget: budget.clone(),
+            graph,
+            cpu,
+        }))
+    }
+    pub fn complete(&mut self, done: Completed, index: Option<&Arc<MapIndex>>, epoch: u32) {
+        if !self.pending.as_ref().is_some_and(|p| p.key.same(&done.key)) {
+            return;
+        }
+        self.pending = None;
+        if done.key.epoch != epoch {
+            return;
+        }
+        match done.result {
+            Ok((prepared, cpu)) => {
+                if index.is_none_or(|i| !prepared.service.owns_map(i)) {
+                    return;
+                }
+                self.prepared = Some(Arc::new(prepared));
+                self.cpu = Some(cpu);
+                self.cpu_compact = false;
+                self.hold = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    pub fn interests(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+        let missing = self
+            .owner
+            .as_ref()
+            .and_then(|o| o.pictures.missing())
+            .map(|m| (m.at, m.at));
+        let ahead = (0..4).filter_map(move |i| {
+            let o = self.owner.as_ref().filter(|o| o.active())?;
+            let v = o.ride.actual(&o.service).ok()?;
+            let p = o.service.line.at(v.station + i as f64 * 60.);
+            Some(([p.x, p.y], [p.x, p.y]))
+        });
+        missing.into_iter().chain(ahead)
+    }
+    pub fn rows(
+        &mut self,
+        lang: sop_app::persistence::preferences::Lang,
+        balance: f64,
+    ) -> Option<&[String]> {
+        use std::fmt::Write;
+        let cs = lang == sop_app::persistence::preferences::Lang::Cs;
+        let o = self.owner.as_ref()?;
+        if !o.active() && o.board.selected().is_none() {
+            return None;
+        }
+        for r in &mut self.rows {
+            r.clear()
+        }
+        let _ = write!(self.rows[0], "TRAM {}", o.service.line.reference);
+        if balance < 1e12 {
+            let _ = write!(self.rows[0], "   {balance:.0} KC");
+        } else {
+            let _ = write!(self.rows[0], "   {balance:.3e} KC");
+        }
+        if o.active() {
+            let v = o.ride.actual(&o.service).ok()?;
+            let _ = write!(self.rows[0], "   {:.0} KM/H", v.speed * 3.6);
+            self.rows[1].push_str(if cs {
+                "W / S CIL   SHIFT ZRYCHLIT SVET"
+            } else {
+                "W / S DESTINATION   SHIFT SPEED UP WORLD"
+            });
+            self.rows[2].push_str(if o.can_leave().ok()? {
+                if cs { "E VYSTOUPIT" } else { "E GET OFF" }
+            } else {
+                if cs {
+                    "E POZADAT O ZASTAVENI"
+                } else {
+                    "E REQUEST NEXT STOP"
+                }
+            });
+            let (next, n) = o.ride.upcoming(&o.service).ok()?;
+            for (i, h) in next[..n].iter().enumerate() {
+                self.rows[3 + i].push_str(if o.ride.destination == Some(*h) {
+                    "> "
+                } else {
+                    "  "
+                });
+                for c in o.service.line.halts[*h].name.chars().take(58) {
+                    self.rows[3 + i].push(c)
+                }
+            }
+            if o.pid.on() {
+                self.rows[9].push_str(if cs {
+                    "JIZDENKA: 1 30MIN 36KC   2 90MIN 46KC"
+                } else {
+                    "TICKET: 1 30MIN 36KC   2 90MIN 46KC"
+                });
+                let _ = write!(self.rows[10], "B 90MIN 46KC   3 24H 140KC   4 72H 340KC");
+                let _ = write!(self.rows[11], "{:.0} S", o.pid.left.max(0.).ceil());
+            } else {
+                self.rows[9].push_str(if cs { "JIZDENKA PLATI" } else { "VALID TICKET" });
+            }
+        } else {
+            let (_, h) = o.board.selected()?;
+            for c in h.name.chars().take(58) {
+                self.rows[1].push(c)
+            }
+            self.rows[2].push_str(if cs {
+                "MEZERNIK CEKAT   E NASTOUPIT"
+            } else {
+                "HOLD SPACE TO WAIT   E BOARD"
+            });
+            for (i, r) in o.board.rows().iter().take(6).enumerate() {
+                let _ = write!(
+                    self.rows[3 + i],
+                    "{} {}  {}",
+                    if r.mine { ">" } else { " " },
+                    o.service.line.reference,
+                    if r.here {
+                        if cs { "VE STANICI" } else { "HERE" }
+                    } else {
+                        if cs { "PRIJIZDI" } else { "DUE" }
+                    }
+                );
+                if !r.here {
+                    let _ = write!(self.rows[3 + i], " {:.0} MIN", (r.eta / 60.).ceil());
+                }
+            }
+        }
+        Some(&self.rows)
+    }
+    pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
+        serde_json::json!({"profile":"native_known_praha_line_14_ref_15","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["other_36_lines","F_driving","ambient_stop_queues","rapier_tram_proxies"]})
+    }
+}
+impl App {
+    /// One actual real-frame credit; partial readiness retains its remaining
+    /// world prefix and controls without replaying Wallet/PID/input edges.
+    pub(super) fn tick_tram_frame(&mut self, real_dt: f64) -> Result<bool> {
+        if let Some(error) = &self.tram_service.error {
+            anyhow::bail!("tram service: {error}")
+        }
+        let Some(owner) = self.tram_service.owner.as_ref() else {
+            return Ok(false);
+        };
+        if self.gpu.as_ref().is_none_or(|g| {
+            g.renderer.trams_admission(&owner.models).is_err() || !g.renderer.city_cars_ready()
+        }) {
+            self.tram_service.hold = Some("renderer_preparing");
+            return Ok(false);
+        }
+        let (Some(stream), Some(mvp)) = (&self.streaming, &self.mvp) else {
+            return Ok(false);
+        };
+        let at = if self.game.driving {
+            [self.game.car.x, self.game.car.y]
+        } else {
+            [self.game.walker.x, self.game.walker.y]
+        };
+        stream.coverage.around(at, 330., &mut self.city_nearby)?;
+        if self.traffic_signals.source().is_none()
+            || stream.navigation.near(&self.city_nearby).is_err()
+        {
+            self.tram_service.hold = Some("city_preparing");
+            return Ok(false);
+        }
+        if !self.game.paused
+            && !self.game.step_ready_with_options(
+                &GroundView::new(&mvp.world, Some(stream)),
+                real_dt.min(1. / 60.),
+                self.play_options(),
+            )
+        {
+            return Ok(false);
+        }
+        if self.tram_service.frame.is_none() {
+            anyhow::ensure!(
+                self.tram_service.completed_frames < u64::MAX,
+                "tram real frame counter"
+            );
+            let (Some(mvp), Some(stream)) = (&self.mvp, &self.streaming) else {
+                return Ok(false);
+            };
+            let world = GroundView::new(&mvp.world, Some(stream));
+            let eligible = !self.game.driving
+                && !self.game.boarding.active()
+                && !owner.active()
+                && self.game.walker.flight.is_none()
+                && self.game.walker_support.level != Some(sop_core::support::ROOFTOP);
+            let owner = self.tram_service.owner.as_mut().unwrap();
+            let dt = if self.game.paused { 0. } else { real_dt };
+            owner.board.update(
+                &owner.service,
+                dt,
+                [self.game.walker.x, self.game.walker.y],
+                eligible,
+            )?;
+            let waiting = owner.board.selected().is_some()
+                && owner.board.mine > 8.
+                && self.input.handbrake
+                && self.input.throttle == 0.;
+            let steps = owner.frame_steps(
+                real_dt,
+                self.game.paused,
+                self.input.run,
+                waiting,
+                &mut |p| Ok(stream.coverage.at(p).is_some() && world.ready(p[0], p[1])),
+            )?;
+            // Source main.ts3306-3308: unscaled Wallet and PID before simulation.
+            self.progress.wallet.update(steps.real_dt);
+            owner.begin_real_frame(steps.real_dt)?;
+            if self.saves.enabled() {
+                self.saves.interval += steps.real_dt;
+            }
+            self.tram_service.frame = Some(TransitFrame {
+                steps,
+                next: 0,
+                input: self.input,
+            });
+        }
+        if self.game.paused
+            && self
+                .tram_service
+                .frame
+                .as_ref()
+                .is_some_and(|f| f.next < f.steps.count)
+        {
+            return Ok(true);
+        }
+        let mut frame = self.tram_service.frame.take().unwrap();
+        while frame.next < frame.steps.count {
+            anyhow::ensure!(
+                self.tram_service.completed_world_steps < u64::MAX,
+                "tram world step counter"
+            );
+            // The rail mover may cross a streamed tile boundary during a scaled
+            // frame. Certify the Source acceleration-bound next centre before
+            // advancing the common Clock; no invented support or large step.
+            if let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) {
+                let actor = owner.ride.actual(&owner.service)?;
+                let next = owner
+                    .service
+                    .line
+                    .at(actor.station + (actor.speed + 1.1 * frame.steps.dt) * frame.steps.dt);
+                let world = GroundView::new(
+                    &self.mvp.as_ref().context("tram world")?.world,
+                    self.streaming.as_ref(),
+                );
+                if !world.ready(next.x, next.y) {
+                    self.tram_service.frame = Some(frame);
+                    self.tram_service.hold = Some("ride_support_preparing");
+                    return Ok(false);
+                }
+            }
+            let input = self.input;
+            self.input = frame.input;
+            self.tram_service.world_step = true;
+            let result = self.tick_world_step(frame.steps.dt);
+            self.tram_service.world_step = false;
+            self.input = input;
+            match result {
+                Ok(true) => {
+                    frame.next += 1;
+                    frame.input.jump = false;
+                    self.input.jump = false;
+                    self.tram_service.completed_world_steps += 1;
+                    self.tram_service.completed_world_time += frame.steps.dt;
+                }
+                Ok(false) => {
+                    self.tram_service.frame = Some(frame);
+                    self.tram_service.hold = Some("world_preparing");
+                    return Ok(false);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        self.progress.weather.update(
+            frame.steps.dt * frame.steps.count as f64,
+            self.progress.clock.t,
+            frame.steps.real_dt,
+            0.,
+            sop_core::season::Season::at(self.progress.season_day).context("tram actual season")?,
+            || f64::NAN,
+        )?;
+        self.weather.borrow_mut().advance(frame.steps.real_dt)?;
+        if let Some(owner) = &mut self.tram_service.owner {
+            owner.finish_real_frame(frame.steps.real_dt)?;
+        }
+        self.finish_tram_frame()?;
+        self.tram_service.completed_frames += 1;
+        self.tram_service.hold = None;
+        Ok(true)
+    }
+
+    pub(super) fn tram_interact(&mut self) -> Result<bool> {
+        if !self.options.trams
+            || self.game.paused
+            || self.game.driving
+            || self.game.boarding.active()
+            || self.police.active()
+        {
+            return Ok(false);
+        }
+        if self.tram_service.active() {
+            if self.tram_service.owner.as_ref().unwrap().can_leave()? {
+                self.tram_alight()?;
+            } else {
+                self.tram_service.owner.as_mut().unwrap().request_stop()?;
+            }
+            return Ok(true);
+        }
+        if self.game.walker.flight.is_some() || self.game.walker_support.level != Some(0) {
+            return Ok(false);
+        }
+        let Some(id) = self
+            .tram_service
+            .owner
+            .as_ref()
+            .and_then(|o| o.boardable(&self.game))
+        else {
+            return Ok(false);
+        };
+        let Some(permit) = self.reserve_inspector_trip()? else {
+            self.tram_service.hold = Some("inspector_preparing");
+            return Ok(true);
+        };
+        let owner = self.tram_service.owner.as_mut().unwrap();
+        if let Err(e) = owner.board(
+            &self.gpu.as_ref().context("tram renderer")?.renderer,
+            &self.game,
+            id,
+            &mut self.progress.wallet,
+            self.progress.clock.t,
+        ) {
+            self.police.inspector.as_mut().unwrap().cancel_trip();
+            return Err(e);
+        }
+        self.tram_service.permit = Some(permit);
+        self.tram_service.ride_at = None;
+        self.tram_service.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
+        self.input.jump = false;
+        self.game.walker.vx = 0.;
+        self.game.walker.vy = 0.;
+        self.native_follow
+            .reset()
+            .map_err(|e| anyhow::anyhow!("tram camera reset: {e:?}"))?;
+        self.eye_camera = Default::default();
+        Ok(true)
+    }
+    pub(super) fn tram_alight(&mut self) -> Result<bool> {
+        let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) else {
+            return Ok(false);
+        };
+        let exit = owner.exit_point()?;
+        let mvp = self.mvp.as_ref().context("tram landing world")?;
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let point = sop_world::placement::nearest_walkable(
+            |x, y| {
+                anyhow::ensure!(world.ready(x, y), "tram landing is preparing");
+                Ok(world.base_cell(x, y))
+            },
+            exit.x,
+            exit.y,
+            60.,
+        )?;
+        anyhow::ensure!(world.ready(point[0], point[1]), "tram landing is preparing");
+        let run = self
+            .police
+            .inspector
+            .as_ref()
+            .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide);
+        // Real inspector.run checks these same side points before consuming its
+        // retained person credit. Missing terrain must preserve the ride cursor.
+        if run {
+            for side in [0., 1., -1.] {
+                let h = exit.angle + side * std::f64::consts::FRAC_PI_2;
+                let d = if side == 0. { 0. } else { 1.5 };
+                anyhow::ensure!(
+                    world.ready(point[0] + h.cos() * d, point[1] + h.sin() * d),
+                    "tram landing is preparing"
+                );
+            }
+        }
+        self.tram_service.owner.as_mut().unwrap().leave()?;
+        self.game.walker.x = point[0];
+        self.game.walker.y = point[1];
+        self.game.walker.h = exit.angle;
+        self.game.walker.vx = 0.;
+        self.game.walker.vy = 0.;
+        self.game.walker_support.track(&world, point[0], point[1]);
+        self.tram_service.ride_at = None;
+        self.tram_service.permit = None;
+        if run {
+            self.inspector_step_transit(0., false, true)?;
+        }
+        if let Some(i) = &mut self.police.inspector {
+            i.cancel_trip();
+        }
+        self.native_follow
+            .reset()
+            .map_err(|e| anyhow::anyhow!("tram camera reset: {e:?}"))?;
+        self.eye_camera = Default::default();
+        Ok(true)
+    }
+    pub(super) fn tram_interrupt(&mut self) {
+        if let Some(o) = &mut self.tram_service.owner {
+            o.interrupted()
+        }
+        self.tram_service.permit = None;
+        self.tram_service.ride_at = None;
+        if let Some(i) = &mut self.police.inspector {
+            i.cancel_trip();
+        }
+    }
+    fn finish_tram_frame(&mut self) -> Result<()> {
+        let Some(owner) = self.tram_service.owner.as_mut().filter(|o| o.active()) else {
+            self.tram_service.ride_at = None;
+            return Ok(());
+        };
+        let ticket = self.progress.wallet.has_ticket(self.progress.clock.t);
+        if self.tram_service.ticket_was && !ticket {
+            owner
+                .pid
+                .board(&mut self.progress.wallet, self.progress.clock.t)
+        }
+        self.tram_service.ticket_was = ticket;
+        let at = owner.ride.actual(&owner.service)?.dwell > 0.;
+        if self.tram_service.ride_at == Some(false) && at {
+            let roll = self.camera_random.draw();
+            if owner.pid.check(sop_core::money::CHECK_STOP, roll) {
+                let permit = self
+                    .tram_service
+                    .permit
+                    .as_ref()
+                    .context("actual tram inspector reservation")?;
+                self.police
+                    .inspector
+                    .as_mut()
+                    .context("actual tram inspector owner")?
+                    .start_tram(
+                        permit,
+                        u64::from(self.scene_epoch),
+                        [self.game.walker.x, self.game.walker.y],
+                        roll,
+                    )?;
+            }
+        }
+        self.tram_service.ride_at = Some(at);
+        let decide = self.police.inspector.as_ref().is_some_and(|i| {
+            i.core.phase == sop_core::inspector::Phase::Decide
+                && i.core.place == sop_core::inspector::Where::Tram
+        });
+        if let Some(id) = owner.ride.vehicle {
+            owner
+                .service
+                .actor_mut(id)
+                .context("actual tram ride body")?
+                .hold = decide;
+        }
+        if !decide && owner.ride.arrived(&owner.service)? {
+            self.tram_alight()?;
+        }
+        Ok(())
+    }
+    pub(super) fn tram_command(&mut self, key: sop_app::mvp::TramKey) -> Result<()> {
+        anyhow::ensure!(
+            self.options.trams
+                && !self.game.paused
+                && !self.menu_loading
+                && self.pending_restore.is_none()
+                && !self.photo.active()
+                && !self.metro_trip.active()
+                && !self.navigation_map.active()
+                && !self.controls_help.is_open()
+                && !self.pause_menu.is_open()
+                && !self.audio_settings.is_open()
+                && !self.first_person_settings.is_open()
+                && !self.saved_games.is_open()
+                && !self.transfer.is_open()
+                && !self.missions.as_ref().is_some_and(|m| m.dialog_active()),
+            "Tram controls are unavailable during another operation"
+        );
+        use sop_app::mvp::TramKey;
+        let code = match key {
+            TramKey::Interact => KeyCode::KeyE,
+            TramKey::Ticket => KeyCode::KeyB,
+            TramKey::Next => KeyCode::KeyW,
+            TramKey::Previous => KeyCode::KeyS,
+            TramKey::Ticket30 => KeyCode::Digit1,
+            TramKey::Ticket90 => KeyCode::Digit2,
+            TramKey::TicketDay => KeyCode::Digit3,
+            TramKey::TicketThreeDays => KeyCode::Digit4,
+        };
+        let handled = if matches!(key, TramKey::Interact) {
+            self.tram_interact()?
+        } else {
+            self.tram_key(code)?
+        };
+        anyhow::ensure!(handled, "No tram action is available here");
+        Ok(())
+    }
+    pub(super) fn tram_key(&mut self, key: KeyCode) -> Result<bool> {
+        if !self.tram_service.active() {
+            return Ok(key == KeyCode::Space
+                && self
+                    .tram_service
+                    .owner
+                    .as_ref()
+                    .is_some_and(|o| o.board.selected().is_some()));
+        }
+        match key {
+            KeyCode::KeyE => {
+                self.tram_interact()?;
+            }
+            KeyCode::KeyW | KeyCode::ArrowUp => {
+                self.tram_service.owner.as_mut().unwrap().pick(1)?
+            }
+            KeyCode::KeyS | KeyCode::ArrowDown => {
+                self.tram_service.owner.as_mut().unwrap().pick(-1)?
+            }
+            KeyCode::KeyB => {
+                if !self.inspector_pay()? {
+                    let owner = self.tram_service.owner.as_mut().unwrap();
+                    owner.buy(
+                        &mut self.progress.wallet,
+                        self.progress.clock.t,
+                        sop_core::money::TICKET,
+                    );
+                }
+            }
+            KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4
+                if self.tram_service.owner.as_ref().is_some_and(|o| o.pid.on())
+                    && !self
+                        .police
+                        .inspector
+                        .as_ref()
+                        .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide) =>
+            {
+                let n = match key {
+                    KeyCode::Digit1 => 0,
+                    KeyCode::Digit2 => 1,
+                    KeyCode::Digit3 => 2,
+                    _ => 3,
+                };
+                self.tram_service.owner.as_mut().unwrap().buy(
+                    &mut self.progress.wallet,
+                    self.progress.clock.t,
+                    sop_core::money::TICKETS[n],
+                );
+            }
+            KeyCode::Space | KeyCode::KeyR => {}
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    pub(super) fn prepare_tram_service(&mut self) -> Result<()> {
+        if !self.options.trams {
+            return Ok(());
+        }
+        let startup_pending = self.startup_pending();
+        let Some(stream) = &self.streaming else {
+            return Ok(());
+        };
+        if let Some(work) = self.tram_service.request(
+            &stream.cache,
+            stream.navigation.drive.budget(),
+            stream.index(),
+            self.scene_epoch,
+        )? {
+            let proxy = self.proxy.clone();
+            let handle = self.runtime.handle().clone();
+            let data = self.options.data.clone();
+            let assets = self.options.assets.clone();
+            let cache = self
+                .options
+                .tram_model_cache
+                .clone()
+                .context("tram model cache absent")?;
+            self.runtime.spawn_blocking(move || {
+                let done = work.run(data, assets, cache, handle);
+                let _ = proxy.send_event(Event::TramServicePrepared(Box::new(done)));
+            });
+        }
+        let Some(prepared) = &self.tram_service.prepared else {
+            return Ok(());
+        };
+        if !prepared.service.owns_map(stream.index()) {
+            return Ok(());
+        }
+        let Some(gpu) = &mut self.gpu else {
+            return Ok(());
+        };
+        let ready = gpu.renderer.trams_admission(&prepared.models).is_ok();
+        if !ready
+            && !self
+                .tram_service
+                .gpu_attempt
+                .as_ref()
+                .is_some_and(|s| s.current(&gpu.renderer))
+        {
+            self.tram_service.gpu_attempt = Some(gpu.renderer.owner_stamp());
+            let result = self.runtime.block_on(async {
+                let bank = gpu.renderer.prepare_trams(&prepared.models).await?;
+                gpu.renderer.install_trams(bank, &prepared.models)
+            });
+            self.tram_service.gpu_error = result.err().map(|e| format!("{e:#}"));
+        }
+        if startup_pending
+            || self.menu_loading
+            || gpu.renderer.trams_admission(&prepared.models).is_err()
+        {
+            return Ok(());
+        }
+        if self.city_traffic.is_none() {
+            let ids = match &self.city_ids {
+                Some(ids) => ids.clone(),
+                None => {
+                    sop_core::city_identity::CityIds::new(stream.navigation.drive.budget(), 1024)?
+                }
+            };
+            self.city_traffic = Some(native_traffic::NativeTraffic::new(
+                &stream.navigation.drive,
+                ids.clone(),
+                Default::default(),
+            )?);
+            self.city_ids = Some(ids);
+        }
+        if self.city_motion.is_none() {
+            self.city_motion = Some((
+                native_motion::NativeMotion::new(Default::default())
+                    .map_err(|e| anyhow::anyhow!("tram actual motion owner: {e:?}"))?,
+                native_motion_bridge::NativeMotionBridge::new()
+                    .map_err(|e| anyhow::anyhow!("tram actual bridge owner: {e:?}"))?,
+            ));
+        }
+        self.city_traffic
+            .as_mut()
+            .unwrap()
+            .prepare_trams(stream.navigation.drive.budget())?;
+        self.city_motion
+            .as_mut()
+            .unwrap()
+            .0
+            .prepare_trams(stream.navigation.drive.budget())
+            .map_err(|e| anyhow::anyhow!("tram contact reservation: {e:?}"))?;
+        if self.tram_service.owner.is_none() {
+            for row in &mut self.tram_service.rows {
+                row.reserve(192);
+            }
+            let budget = stream.navigation.drive.budget();
+            let owner = native_tram_service::State::new(
+                self.scene_epoch,
+                self.scene_epoch.max(1),
+                prepared.service.clone(),
+                prepared.models.clone(),
+                budget,
+                &self.progress.clock,
+                &mut || self.random.draw(),
+            )?;
+            self.tram_service.owner = Some(owner);
+            self.tram_service.hold = None;
+        }
+        if !self.tram_service.cpu_compact
+            && let Some(cpu) = stream.cache.reserve_temporary_cpu(
+                prepared.retained_bytes()?
+                    + self
+                        .tram_service
+                        .owner
+                        .as_ref()
+                        .map_or(0, |o| o.retained_bytes())
+                    + std::mem::size_of::<State>()
+                    + self
+                        .tram_service
+                        .rows
+                        .iter()
+                        .map(String::capacity)
+                        .sum::<usize>(),
+            )
+        {
+            self.tram_service.cpu = Some(cpu);
+            self.tram_service.cpu_compact = true;
+        }
+        Ok(())
+    }
+    pub(super) fn tram_status(&self) -> serde_json::Value {
+        let mut status = self
+            .tram_service
+            .status(self.gpu.as_ref().map(|g| &g.renderer));
+        status["requested"] = self.options.trams.into();
+        status["boardable"] = self
+            .tram_service
+            .owner
+            .as_ref()
+            .and_then(|o| o.boardable(&self.game))
+            .map(|i| i.0)
+            .into();
+        status
+    }
+}
+
+pub(super) fn refresh(
+    owner: Option<&mut native_tram_service::State>,
+    renderer: &mut sop_render::Renderer,
+    world: &impl Ground,
+    camera: Camera,
+    detail: bool,
+    dt: f64,
+) -> Result<()> {
+    let Some(owner) = owner else { return Ok(()) };
+    if renderer.trams_admission(&owner.models).is_ok() {
+        owner.pictures.update(
+            renderer,
+            &owner.models,
+            &mut owner.service,
+            world,
+            camera,
+            400.,
+            detail,
+            1.,
+            dt,
+        )?;
+    }
+    Ok(())
+}

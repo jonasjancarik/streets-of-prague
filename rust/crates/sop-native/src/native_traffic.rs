@@ -552,6 +552,9 @@ pub struct NativeTraffic {
     ids: CityIds,
     limits: Limits,
     snapshot: Snapshot,
+    tram_obstacles: Vec<Obstacle>,
+    tram_memory: Option<sop_core::network::GraphMemory>,
+    tram_passenger:bool,
     events: Vec<Event>,
     honk_origins: Vec<HonkOrigin>,
     cycle_honk_origins: Vec<CycleHonkOrigin>,
@@ -629,6 +632,9 @@ impl NativeTraffic {
             ids,
             limits,
             snapshot: Snapshot::new(limits),
+            tram_obstacles:Vec::new(),
+            tram_memory:None,
+            tram_passenger:false,
             events: Vec::with_capacity(limits.events),
             honk_origins: Vec::with_capacity(limits.agents),
             cycle_honk_origins: Vec::with_capacity(7),
@@ -670,6 +676,26 @@ impl NativeTraffic {
             life_rounds: 0,
             refill_rounds: 0,
         })
+    }
+    /// Optional Source rail snapshot storage is reserved before service RNG/admission.
+    /// It shares the existing circle/query caps; tram identities are never City IDs.
+    pub fn prepare_trams(&mut self, budget:&sop_core::network::GraphBudget)->Result<(),NetworkError>{
+        if self.tram_memory.is_some(){return Ok(())}
+        let count=sop_core::trams::MAX_TRAMS*21;
+        let memory=budget.reserve_memory(count*std::mem::size_of::<Obstacle>())?;
+        let mut values=Vec::new();values.try_reserve_exact(count).map_err(|_|NetworkError::Limit("tram traffic snapshot allocation"))?;
+        if values.capacity()!=count{return Err(NetworkError::Limit("tram traffic snapshot capacity"))}
+        self.tram_obstacles=values;self.tram_memory=Some(memory);Ok(())
+    }
+    /// Copy the genuine pre-Traffic frozen rail circles in source order. Complete
+    /// validation precedes replacement, so a failed provider retains the last frame.
+    pub fn set_trams(&mut self,values:&[Obstacle],ride:&sop_core::trams::Ride)->Result<(),NetworkError>{
+        if self.tram_memory.is_none()||values.len()>self.tram_obstacles.capacity()||!values.len().is_multiple_of(21){return Err(NetworkError::Limit("tram traffic snapshot"))}
+        for v in values{
+            if v.kind!=ObstacleKind::Tram||v.car_key.is_some()||v.piece_key.is_some()||v.z.is_some()||v.r!=1.25||![v.x,v.y,v.vx,v.vy].into_iter().all(f64::is_finite){return Err(NetworkError::Invalid("actual tram traffic circle"))}
+            cell(v.x,v.y)?;
+        }
+        self.tram_obstacles.clear();self.tram_obstacles.extend_from_slice(values);self.tram_passenger=ride.vehicle.is_some();Ok(())
     }
     pub fn agents(&self) -> &[traffic::Agent] {
         self.traffic.agents()
@@ -823,6 +849,12 @@ impl NativeTraffic {
     /// Retained pre-controller membership/order, source moving hash then resting
     /// hash. IDs actually retired by this NativeKnownActors step are excluded;
     /// a same-lease shunt is not a retirement and remains queryable.
+    pub fn frozen_obstacles(&self,p:[f64;2],radius:f64,visit:&mut dyn FnMut(Obstacle)->Result<(),NetworkError>)->Result<(),NetworkError>{
+        self.snapshot.visit(p,radius,&mut|c|{
+            if matches!(c.body,Some(BodyKey::City(id)) if held(&self.retired_mask,id)){return Ok(())}
+            visit(c.value)
+        })
+    }
     pub fn frozen_cars_near(
         &self,
         p: [f64; 2],
@@ -1382,7 +1414,7 @@ impl NativeTraffic {
                 !g.driving && !sop_core::driving::native_coast::moving(&g.car),
             )?;
         }
-        if !g.driving {
+        if !g.driving && !self.tram_passenger {
             self.snapshot.push(Obstacle {
                 x: g.walker.x,
                 y: g.walker.y,
@@ -1411,6 +1443,7 @@ impl NativeTraffic {
                 piece_key: None,
             })?;
         }
+        for &v in &self.tram_obstacles {self.snapshot.push(v)?;}
         self.snapshot.finish();
         self.external.clear();
         if hosts.is_none() {
@@ -1804,7 +1837,8 @@ impl NativeTraffic {
         self.latch(result)
     }
     pub fn scratch_bytes(&self) -> usize {
-        self.snapshot.circles.capacity() * std::mem::size_of::<Circle>()
+        self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>()
+            + self.snapshot.circles.capacity() * std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
             + self.events.capacity() * std::mem::size_of::<Event>()
             + self.retire.capacity() * std::mem::size_of::<(CityActorId, Recycle)>()
@@ -1855,7 +1889,7 @@ impl NativeTraffic {
             "held_actors":self.held_actors,"held_count":self.held_actors.len(),"held_reason":(!self.held_actors.is_empty()).then_some("ground readiness"),
             "held_circles":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))).count(),
             "held_snapshot_moving":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))&&(c.value.vx!=0.||c.value.vy!=0.)).count(),
-            "circles":self.snapshot.circles.len(),"scratch_bytes":self.scratch_bytes(),
+            "circles":self.snapshot.circles.len(),"tram_circles":self.tram_obstacles.len(),"tram_cpu_bytes":self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>(),"scratch_bytes":self.scratch_bytes(),
             "fault":self.fault.map(|e|format!("{e:?}"))})
     }
 }

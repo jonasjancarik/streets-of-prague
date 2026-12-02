@@ -254,6 +254,7 @@ function noticeDirectories(dirs,files) {
 const PREPARATION_KINDS = {
   'facade-tiles': { flag: '--facade-cache', needs: ['--stream', '--source-atmosphere'] },
   'near-traffic': { flag: '--near-traffic-cache', needs: ['--traffic'] },
+  'tram-service': {flag:'--tram-model-cache',needs:['--trams','--police']},
   'formed-sedan': { flag: null, needs: ['--traffic'] },
   'formed-coupe': { flag: null, needs: ['--traffic'] },
 };
@@ -295,7 +296,7 @@ export function validateSpec(spec) {
     if (typeof launcher.title!=='string'||!/^[A-Za-z0-9 ,().+-]{1,120}$/.test(launcher.title)) fail('invalid launcher title');
     if (!Array.isArray(launcher.args)||launcher.args.length>16||launcher.args.some(a=>!/^--[a-z-]+$/.test(a))) fail('invalid launcher arguments');
     if (!Array.isArray(launcher.groups)||launcher.groups.length<1||launcher.groups.length>32||launcher.groups.some(g=>!Object.hasOwn(spec.groups,g))) fail('unknown launcher asset group');
-    const required={ '--stream':['world','audio','ambience','tram'], '--source-atmosphere':['sky'], '--traffic':['world'], '--crowd':['crowd'], '--cycles':['crowd'], '--police':['police'], '--mute':[] };
+    const required={ '--stream':['world','audio','ambience','tram'], '--source-atmosphere':['sky'], '--traffic':['world'], '--crowd':['crowd'], '--cycles':['crowd'], '--police':['police'], '--trams':['tramService'], '--mute':[] };
     if (!launcher.args.includes('--stream')) fail('only streamed preview launchers are admitted');
     for (const flag of launcher.args) {
       if (!Object.hasOwn(required,flag)) fail(`unsupported preview launcher flag ${flag}`);
@@ -303,6 +304,7 @@ export function validateSpec(spec) {
     }
     if (launcher.args.includes('--crowd')&&!launcher.args.includes('--traffic')) fail('crowd requires traffic');
     if (launcher.args.includes('--cycles')&&(!launcher.args.includes('--crowd')||!launcher.args.includes('--source-atmosphere'))) fail('cycles require crowd and source atmosphere');
+    if(launcher.args.includes('--trams')&&(!launcher.args.includes('--police')||!launcher.prepared?.some(n=>preparations[n]?.kind==='tram-service')))fail('trams require police inspector and complete tram service preparation');
     if (launcher.args.includes('--police')&&(!launcher.args.includes('--cycles')||!launcher.prepared?.some(n=>preparations[n]?.kind==='near-traffic'))) fail('police requires cycles and prepared near traffic');
     if (launcher.prepared!=null) {
       if (!Array.isArray(launcher.prepared)||launcher.prepared.length>8||new Set(launcher.prepared).size!==launcher.prepared.length) fail('invalid launcher preparation list');
@@ -495,8 +497,21 @@ export function facadeTileIdentity(rel, bytes, index, readData) {
   return { tile: id, sha256: sha256(bytes), bytes: bytes.length, groups: p.groups, iprTriangles: triangles, inputs: Object.keys(inputs).length };
 }
 
+/** Complete canonical native packet, never an arbitrary rendered proxy bank. */
+export function tramServiceIdentity(b,lines,tram,drivers){
+  if(!Buffer.isBuffer(b)||b.length<64||b.length>32*1024*1024||b.subarray(0,8).toString()!=='SOPTRAM1'||b.readUInt32LE(8)!==1)fail('tram complete bank header');
+  const n=b.readUInt32LE(12);if(n>256*1024||b.readUInt32LE(16)!==526773||b.readUInt32LE(20)!==60||b.readUInt32LE(24)!==526773*60+651264||b.length!==64+n+526773*60+651264)fail('tram complete bank dimensions');
+  if(sha256(b.subarray(64))!==b.subarray(32,64).toString('hex'))fail('tram whole bank fingerprint');
+  const m=JSON.parse(b.subarray(64,64+n)),payload=sha256(b.subarray(64+n));
+  if(payload!=='9bcead3b4ff9d9c72b4d22990d1dc7ef8deee6eed41e7be2dc7803da400b300a'||m.payload_sha256!==payload||!tram||sha256(tram)!==m.tram_sha256||!drivers||sha256(drivers)!==m.drivers_sha256||!lines||sha256(lines)!==m.label_source.lines_sha256)fail('tram actual geometry/assets/line identity');
+  const canonical=['kinds','draws','driver_draws','materials','roof_draw','textures'].map(k=>JSON.stringify(m[k])).join('\n');
+  if(sha256(Buffer.from(canonical))!=='5a3e950543b7e40c7296280099159c4d479c068660ed4b0f4fc581d122d29064'||m.format!=='sop-tram-service-v1')fail('tram actual Source layout/materials');
+  return{bytes:b.length,sha256:sha256(b),format:m.format,vertices:526773,draws:m.draws.length,kinds:m.kinds.map(k=>({name:k.name,parts:k.sections.length})),line_sha256:sha256(lines),required_gaps:['other_36_lines','F_driving','ambient_stop_queues','rapier_tram_proxies']};
+}
+
 /** Identity of one supplied/packaged preparation; refuses anything incomplete. */
 function preparationIdentity(name, kind, files, index, readData, carsGlb, readPublic = () => null) {
+  if(kind==='tram-service'){if(files.length!==1||files[0].rel!=='')fail(`${name} must be exactly one tram bank`);return{name,kind,...tramServiceIdentity(files[0].bytes,readData('lines.json'),readPublic('trams.glb'),readPublic('car-drivers.glb'))};}
   if (kind === 'formed-coupe') {
     if (files.length !== 1 || files[0].rel !== '') fail(`${name} must be exactly one file`);
     return {name,kind,...formedCoupeIdentity(files[0].bytes,carsGlb,readPublic('coupe-street.glb'))};
@@ -871,7 +886,7 @@ export function build(opts) {
   const dependency = opts.dependencyNotices == null ? null : readDependencyNotices(opts.dependencyNotices,repo);
 
   // Optional prepared inputs, each mapped to the one declared preparation of its kind.
-  const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache'], ['formed-sedan', opts.formedSedanCache, 'formed Sedan cache'], ['formed-coupe', opts.formedCoupeCache, 'formed Coupe cache']]
+  const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache'], ['formed-sedan', opts.formedSedanCache, 'formed Sedan cache'], ['formed-coupe', opts.formedCoupeCache, 'formed Coupe cache'],['tram-service',opts.tramModelCache,'tram service cache']]
     .filter(([, path]) => path != null)
     .map(([kind, path, label]) => {
       const name = Object.keys(spec.preparations ?? {}).find((n) => spec.preparations[n].kind === kind) ?? fail(`runtime spec declares no ${kind} preparation`);
@@ -1236,7 +1251,7 @@ function parse(argv) {
   const [command, ...rest] = argv;
   const opts = { _: [] };
   const flags = { '--binary': 'binary', '--public': 'public', '--data': 'data', '--out': 'out', '--repo': 'repo', '--spec': 'spec', '--source-commit': 'sourceCommit',
-    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--formed-coupe-cache':'formedCoupeCache', '--dependency-notices':'dependencyNotices' };
+    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--formed-coupe-cache':'formedCoupeCache', '--tram-model-cache':'tramModelCache', '--dependency-notices':'dependencyNotices' };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--zip') opts.zip = true;

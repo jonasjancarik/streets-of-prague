@@ -9,6 +9,7 @@ pub enum Mode {
     Car,
     Bike,
     Moto,
+    Tram,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Context {
@@ -52,10 +53,12 @@ impl Panel {
             Mode::Car => t("DRIVING", "V AUTĚ"),
             Mode::Bike => t("CYCLING", "NA KOLE"),
             Mode::Moto => t("RIDING", "NA MOTORCE"),
+            Mode::Tram => t("TRAM PASSENGER", "CESTUJICI TRAMVAJE"),
         };
         self.lines[0].push_str(t("KEYBOARD CONTROLS - ", "OVLÁDÁNÍ KLÁVESNICÍ - "));
         self.lines[0].push_str(mode);
         self.lines[2].push_str(match context.mode {
+            Mode::Tram => t("W / S SELECT A DESTINATION", "W / S VYBRAT CIL"),
             Mode::Foot => t(
                 "W / S WALK    A / D MOVE OR TURN",
                 "W / S CHŮZE    A / D POHYB NEBO OTOČENÍ",
@@ -112,6 +115,18 @@ impl Panel {
         } else {
             t("C CENTRE CAMERA", "C VYSTŘEDIT KAMERU")
         });
+        if matches!(context.mode, Mode::Tram) {
+            self.lines[3].clear();
+            self.lines[3].push_str(t(
+                "SHIFT SPEED UP THE WHOLE WORLD",
+                "SHIFT ZRYCHLIT CELY SVET",
+            ));
+            self.lines[4].clear();
+            self.lines[4].push_str(t(
+                "E REQUEST STOP / GET OFF   B BUY A TICKET",
+                "E POZADAT O ZASTAVENI / VYSTOUPIT   B JIZDENKA",
+            ));
+        }
         if context.jobs {
             self.lines[9].push_str(t(
                 "J JOBS    K ANOTHER OFFER    ENTER ANSWER PHONE",
@@ -188,7 +203,9 @@ impl crate::App {
                     && !self.metro_trip.active(),
                 "controls help unavailable during another operation"
             );
-            let mode = if !self.game.driving {
+            let mode = if self.tram_service.active() {
+                Mode::Tram
+            } else if !self.game.driving {
                 Mode::Foot
             } else {
                 match self.game.car.logical_key() {

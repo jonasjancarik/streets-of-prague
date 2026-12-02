@@ -1,0 +1,392 @@
+//! One real scheduled service/ride owner. No second mover, private traffic IDs,
+//! copied Game or persisted ride state is introduced here.
+use crate::{audio, native_tram_picture::Pictures};
+use anyhow::{Result, ensure};
+use sop_core::{
+    clock::Clock,
+    money::{PidRide, TicketKind, Wallet},
+    network::{GraphBudget, GraphMemory, NetworkError},
+    play::Game,
+    trams::{MAX_TRAMS, Part, Ride, Scene, Service, TramId, WorldSteps},
+};
+use sop_world::{models::tram_service::PreparedTrams, tram_service::PreparedService};
+use std::{mem::size_of, sync::Arc};
+const ALONG: [f64; 7] = [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85];
+pub use crate::native_motion::trams::{TramBody as Body, TramKey as Key};
+pub struct Seat {
+    pub part: Part,
+    pub velocity: [f64; 2],
+}
+pub struct State {
+    epoch: u32,
+    scope: Arc<()>,
+    serial: u32,
+    pub prepared: Arc<PreparedService>,
+    pub models: Arc<PreparedTrams>,
+    pub service: Service,
+    pub ride: Ride,
+    pub pid: PidRide,
+    pub board: sop_core::trams::board::Board,
+    wait_scale: f64,
+    pub pictures: Pictures,
+    bodies: Vec<Body>,
+    obstacles: Vec<sop_core::traffic::Obstacle>,
+    audio_rows: Vec<audio::TramActor>,
+    body_sequence: u64,
+    world_steps: u64,
+    real_frames: u64,
+    boardings: u64,
+    alightings: u64,
+    fault: Option<String>,
+    _memory: GraphMemory,
+}
+impl State {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        epoch: u32,
+        serial: u32,
+        prepared: Arc<PreparedService>,
+        models: Arc<PreparedTrams>,
+        budget: &GraphBudget,
+        clock: &Clock,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<Self> {
+        ensure!(serial > 0, "tram source lifetime serial");
+        let sha: String = prepared
+            .source_sha256
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        ensure!(
+            models.metadata.label_source["lines_sha256"].as_str() == Some(sha.as_str())
+                && models.metadata.label_source["line"]["ref"] == prepared.line.reference,
+            "tram actual line/headsign model binding"
+        );
+        // Every fallible retained allocation precedes the first Source constructor draw.
+        let memory = budget.reserve_memory(
+            size_of::<Self>()
+                + MAX_TRAMS
+                    * (size_of::<Body>()
+                        + 21 * size_of::<sop_core::traffic::Obstacle>()
+                        + size_of::<audio::TramActor>())
+                + 2 * size_of::<usize>(),
+        )?;
+        let pictures = Pictures::new(&models, budget)?;
+        let bodies = Vec::with_capacity(MAX_TRAMS);
+        let obstacles = Vec::with_capacity(MAX_TRAMS * 21);
+        let audio_rows = Vec::with_capacity(MAX_TRAMS);
+        let board = sop_core::trams::board::Board::new(prepared.line.clone(), budget)?;
+        let service = Service::new(prepared.line.clone(), budget, clock, random)?;
+        Ok(Self {
+            epoch,
+            scope: Arc::new(()),
+            serial,
+            prepared,
+            models,
+            service,
+            ride: Default::default(),
+            pid: Default::default(),
+            board,
+            wait_scale: 1.,
+            pictures,
+            bodies,
+            obstacles,
+            audio_rows,
+            body_sequence: 0,
+            world_steps: 0,
+            real_frames: 0,
+            boardings: 0,
+            alightings: 0,
+            fault: None,
+            _memory: memory,
+        })
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.bodies.capacity() * size_of::<Body>()
+            + self.obstacles.capacity() * size_of::<sop_core::traffic::Obstacle>()
+            + self.audio_rows.capacity() * size_of::<audio::TramActor>()
+            + self.service.retained_bytes()
+            - size_of::<Service>()
+            + self.pictures.retained_bytes()
+            - size_of::<Pictures>()
+            + self.board.retained_bytes()
+            - size_of::<sop_core::trams::board::Board>()
+            + 32
+    }
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+    pub fn rebind(&mut self, epoch: u32) {
+        self.epoch = epoch;
+        self.bodies.clear();
+        self.obstacles.clear();
+    }
+    pub fn active(&self) -> bool {
+        self.ride.vehicle.is_some()
+    }
+    pub fn key(&self, id: TramId) -> Option<Key> {
+        self.service
+            .actor(id)
+            .map(|_| Key::new(self.scope.clone(), self.epoch, id))
+    }
+    pub fn owns(&self, key: &Key) -> bool {
+        key.owns(&self.scope, self.epoch) && self.service.actor(key.id()).is_some()
+    }
+    pub fn contact_frame(&self) -> crate::native_motion::trams::Frame<'_> {
+        crate::native_motion::trams::Frame::new(
+            &self.scope,
+            self.epoch,
+            self.body_sequence,
+            &self.bodies,
+            self.ride.vehicle,
+        )
+    }
+    pub fn bodies(&self) -> &[Body] {
+        &self.bodies
+    }
+    /// Exactly Source trams.bodies before Traffic: all 21 actual circles and old
+    /// velocity hold through this step even though the same live tram later moves.
+    pub fn freeze_bodies(&mut self, at: [f64; 2], radius: f64) -> Result<u64> {
+        ensure!(
+            at.into_iter().chain([radius]).all(f64::is_finite)
+                && radius >= 0.
+                && self.body_sequence < u64::MAX,
+            "tram source body frame"
+        );
+        self.bodies.clear();
+        self.obstacles.clear();
+        for v in self.service.actors() {
+            let p = v.parts[1];
+            if (p.x - at[0]).hypot(p.y - at[1]) > radius {
+                continue;
+            }
+            let mut circles = [[0.; 2]; 21];
+            for (n, p) in v.parts.iter().enumerate() {
+                for (i, d) in ALONG.iter().enumerate() {
+                    circles[n * 7 + i] = [p.x + p.angle.cos() * d, p.y + p.angle.sin() * d];
+                }
+            }
+            self.bodies.push(Body {
+                key: Key::new(self.scope.clone(), self.epoch, v.id),
+                point: [p.x, p.y],
+                velocity: [p.angle.cos() * v.speed, p.angle.sin() * v.speed],
+                height: self.pictures.height(v.id, 1),
+                circles,
+                parts: v.parts,
+                heights: std::array::from_fn(|i| self.pictures.height(v.id, i)),
+                shove: v.shove,
+                shove_count: v.shove_count,
+            });
+        }
+        for t in &self.bodies {
+            for p in &t.circles {
+                self.obstacles.push(sop_core::traffic::Obstacle {
+                    x: p[0],
+                    y: p[1],
+                    z: None,
+                    r: 1.25,
+                    vx: t.velocity[0],
+                    vy: t.velocity[1],
+                    kind: sop_core::traffic::ObstacleKind::Tram,
+                    car_key: None,
+                    piece_key: None,
+                });
+            }
+        }
+        self.body_sequence += 1;
+        Ok(self.body_sequence)
+    }
+    /// Source trams.bodies frozen circles, without impersonating a car/person ID.
+    pub fn obstacles(&self) -> &[sop_core::traffic::Obstacle] {
+        &self.obstacles
+    }
+    /// Actual Traffic/Crowd providers and the one shared RNG; rail motion only.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        clock: &Clock,
+        dt: f64,
+        at: [f64; 2],
+        radius: f64,
+        scene: &impl Scene,
+        waiting: bool,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<()> {
+        ensure!(
+            self.fault.is_none() && self.world_steps < u64::MAX,
+            "tram fused step owner"
+        );
+        if let Err(e) = self
+            .service
+            .update(clock, dt, at, radius, scene, waiting, random)
+        {
+            self.fault = Some(e.to_string());
+            return Err(e.into());
+        }
+        for body in &mut self.bodies {
+            if let Some(v) = self.service.actor(body.key.id()) {
+                body.parts = v.parts;
+                body.shove = v.shove;
+                body.shove_count = v.shove_count;
+            }
+        }
+        self.world_steps += 1;
+        Ok(())
+    }
+    /// Called ONCE before all real-frame world substeps. No elapsed time or RNG is
+    /// consumed by status/selection, nor by the read-only route commands.
+    pub fn frame_steps(
+        &mut self,
+        real_dt: f64,
+        held: bool,
+        fast: bool,
+        wait: bool,
+        loaded: &mut impl FnMut([f64; 2]) -> Result<bool, NetworkError>,
+    ) -> Result<WorldSteps> {
+        ensure!(self.real_frames < u64::MAX, "tram real frame sequence");
+        let dt = if held { 0. } else { real_dt };
+        let target = if wait { 12. } else { 1. };
+        let mut wait_scale = self.wait_scale
+            + (target - self.wait_scale) * (dt * if wait { 1.5 } else { 4. }).min(1.);
+        if (wait_scale - target).abs() < 0.02 {
+            wait_scale = target
+        }
+        let mut ride = self.ride;
+        let scale = if self.active() {
+            ride.speed_up(&self.service, dt, fast, loaded)?
+        } else {
+            wait_scale
+        };
+        let steps = WorldSteps::new(real_dt, scale, held)?;
+        self.ride = ride;
+        self.wait_scale = wait_scale;
+        self.real_frames += 1;
+        Ok(steps)
+    }
+    pub fn begin_real_frame(&mut self, real_dt: f64) -> Result<()> {
+        ensure!(
+            real_dt.is_finite() && (0. ..=0.25).contains(&real_dt),
+            "tram real frame dt"
+        );
+        self.pid.update(real_dt);
+        Ok(())
+    }
+    pub fn finish_real_frame(&mut self, real_dt: f64) -> Result<()> {
+        ensure!(
+            real_dt.is_finite() && (0. ..=0.25).contains(&real_dt),
+            "tram real frame dt"
+        );
+        if self.active() {
+            self.ride.watch(&self.service, real_dt)?;
+        }
+        Ok(())
+    }
+    pub fn boardable(&self, game: &Game) -> Option<TramId> {
+        if game.driving || game.boarding.active() || game.paused || self.active() {
+            None
+        } else {
+            Ride::boardable(&self.service, [game.walker.x, game.walker.y])
+        }
+    }
+    /// Inspector capacity/appearance is preflighted by Main before this operation.
+    /// The actual renderer receipt is required here for every NEW boarding.
+    pub fn board(
+        &mut self,
+        renderer: &sop_render::Renderer,
+        game: &Game,
+        id: TramId,
+        wallet: &mut Wallet,
+        now: f64,
+    ) -> Result<()> {
+        ensure!(
+            self.boardable(game) == Some(id) && self.boardings < u64::MAX,
+            "tram actual boarding candidate"
+        );
+        renderer.trams_admission(&self.models)?;
+        self.ride.board(&mut self.service, id)?;
+        self.pid.board(wallet, now);
+        self.boardings += 1;
+        Ok(())
+    }
+    pub fn buy(&mut self, wallet: &mut Wallet, now: f64, kind: TicketKind) -> bool {
+        self.pid.buy(wallet, now, kind)
+    }
+    pub fn pick(&mut self, step: i32) -> Result<()> {
+        self.ride.pick(&self.service, step)?;
+        Ok(())
+    }
+    pub fn request_stop(&mut self) -> Result<()> {
+        self.ride.request_stop(&self.service)?;
+        Ok(())
+    }
+    pub fn can_leave(&self) -> Result<bool> {
+        Ok(self.ride.can_leave(&self.service)?)
+    }
+    pub fn exit_point(&self) -> Result<Part> {
+        Ok(self.ride.exit_point(&self.service)?)
+    }
+    /// Main has already prepared the real shared nearestWalkable landing and person
+    /// authority. This commits only the genuine ride cursor, never moves a walker.
+    pub fn leave(&mut self) -> Result<()> {
+        ensure!(self.alightings < u64::MAX, "tram alighting count");
+        self.ride.leave(&mut self.service)?;
+        self.pid.leave();
+        self.alightings += 1;
+        Ok(())
+    }
+    /// Actual death/arrest/teleport end, including moving exits; no normal E override.
+    pub fn interrupted(&mut self) {
+        if let Some(id) = self.ride.vehicle
+            && let Some(v) = self.service.actor_mut(id)
+        {
+            v.rider = false;
+            v.hold = false;
+        }
+        self.ride = Default::default();
+        self.pid.leave();
+    }
+    pub fn seat(&self) -> Result<Option<Seat>> {
+        if !self.active() {
+            return Ok(None);
+        }
+        let (p, velocity) = self.ride.seat(&self.service)?;
+        // Source Ride.seat copies only the real middle-part position, heading and
+        // velocity. The shared walker support owner samples this new XY; a prior
+        // rendered tram height must never become a fabricated player ground.
+        Ok(Some(Seat { part: p, velocity }))
+    }
+
+    pub fn audio(&mut self) -> Result<&[audio::TramActor]> {
+        self.audio_rows.clear();
+        for v in self.service.actors() {
+            ensure!(v.id.0 <= u64::from(u32::MAX), "tram audio lifetime key");
+            self.audio_rows.push(audio::TramActor {
+                key: (u64::from(self.serial) << 32) | v.id.0,
+                parts: v.parts.map(|p| audio::TramPart {
+                    x: p.x,
+                    y: p.y,
+                    angle: p.angle,
+                }),
+                speed: v.speed,
+                dwell: v.dwell,
+                halt: u32::try_from(v.halt)?,
+                front: self.service.front(v),
+                halt_ahead: self
+                    .service
+                    .line
+                    .halts
+                    .get(v.halt)
+                    .map(|h| self.service.line.ahead(self.service.front(v), h.station)),
+                ring: None,
+                spotted: v.spotted,
+                for_player: v.for_player,
+                blocker: v.blocker.is_some(),
+            });
+        }
+        Ok(&self.audio_rows)
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"profile":"native_known_praha_line_14_ref_15","epoch":self.epoch,"scope":self.serial,"line":self.prepared.line.reference,"actors":self.service.actors(),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"wait_scale":self.wait_scale,"board":self.board.selected().map(|(i,h)|serde_json::json!({"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["other_36_lines","tram_driving_F","ambient_stop_queues","rapier_tram_proxies"]})
+    }
+}

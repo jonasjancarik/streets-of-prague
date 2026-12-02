@@ -239,3 +239,51 @@ fn shared_native_motion_preserves_coast_and_holds_unknown_tiles() {
     game.tick(&Missing, Controls::default(), 0.01);
     assert_eq!(game.elapsed, elapsed);
 }
+#[test]
+fn real_tram_endpoint_uses_shared_response_without_car_smash_or_a_fake_car() {
+    let mut car = Car::new(0.,2.,0.);
+    car.x = 0.;
+    car.y = 2.;
+    car.h = 0.;
+    car.vx = 0.;
+    car.vy = 0.;
+    let before = serde_json::to_value(car.damage_state()).unwrap();
+    let circles = car.collision_circles().unwrap();
+    let offsets = [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85];
+    let tram = std::array::from_fn(|i| [((i / 7) as f64 - 1.) * 10.45 + offsets[i % 7], 0.]);
+    let hit = contact::resolve_tram(
+        contact::KinematicTram {
+            position: [0., 0.],
+            velocity: [0., 5.],
+            circles: &tram,
+        },
+        &mut car,
+        Role::Player,
+        &circles,
+    )
+    .unwrap();
+    close(hit.hit, 5.);
+    assert!(hit.impulse);
+    close(car.vy, 6.25);
+    close(car.y, 1.25 + circles.radius);
+    assert_eq!(
+        serde_json::to_value(car.damage_state()).unwrap(),
+        before,
+        "tram contact does not invent the car-pair smash/dent callback"
+    );
+    let after = body(&car);
+    assert!(
+        contact::resolve_tram(
+            contact::KinematicTram {
+                position: [f64::NAN, 0.],
+                velocity: [0., 5.],
+                circles: &tram
+            },
+            &mut car,
+            Role::Player,
+            &circles
+        )
+        .is_err()
+    );
+    assert_eq!(body(&car), after);
+}

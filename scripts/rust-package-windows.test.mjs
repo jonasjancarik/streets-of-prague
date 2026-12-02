@@ -660,3 +660,11 @@ test('police launcher requires its real assets, cycle owners and prepared near b
   ]){const bad=structuredClone(valid);mutate(bad.launchers.find(l=>l.args.includes('--police')));assert.throws(()=>validateSpec(bad),pattern);}
   assert(!spec.launchers.some(l=>l.args.includes('--police')));
 });
+
+test('tram service launcher requires actual police/complete prepared bank without altering old launchers',()=>{
+ const base=structuredClone(spec);validateSpec(base);
+ const active=structuredClone(base.launchers[1]);active.file='play-tram-passenger.cmd';active.args.push('--police','--trams');active.groups.push('police','tramService');active.prepared.push('tramService');base.launchers.push(active);validateSpec(base);
+ const absent=structuredClone(base);absent.launchers.at(-1).prepared=absent.launchers.at(-1).prepared.filter(n=>n!=='tramService');assert.throws(()=>validateSpec(absent),/trams require/);
+ const inspector=structuredClone(base);inspector.launchers.at(-1).args=inspector.launchers.at(-1).args.filter(n=>n!=='--police');assert.throws(()=>validateSpec(inspector),/trams require/);
+ assert(!spec.launchers.some(l=>l.args.includes('--trams')),'new unqualified profile must not alter old launchers');
+});

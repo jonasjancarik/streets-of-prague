@@ -140,6 +140,15 @@ mod native_stream_wires;
 mod native_traffic;
 mod native_traffic_audio;
 mod native_tram;
+#[allow(dead_code,reason="Real service consumer is assembled before its explicit admission flag") ]
+mod native_tram_service;
+#[allow(dead_code,reason="Real service consumer is assembled before its explicit admission flag") ]
+mod native_tram_picture;
+#[allow(dead_code)]
+mod native_tram_environment;
+#[allow(dead_code)]
+mod native_tram_assets;
+mod native_tram_main;
 mod native_vehicle_eye;
 mod native_wire_assets;
 mod navigation;
@@ -231,6 +240,12 @@ struct Options {
     /// Bounded one-star real patrol/officer/arrest profile; higher responses open.
     #[arg(long, requires_all=["cycles","near_traffic_cache"],conflicts_with_all=["rapier_r1","rapier_r2"])]
     police: bool,
+    /// NativeKnown real scheduled line15 passenger service.
+    #[arg(long,requires_all=["police","tram_model_cache"],conflicts_with_all=["rapier_r1","rapier_r2"])]
+    trams:bool,
+    /// Complete source-generated five-kind line15 cache.
+    #[arg(long,requires="trams")]
+    tram_model_cache:Option<PathBuf>,
     /// Optional source-generated close traffic pages; missing/rejected keeps far bodies.
     #[arg(long, requires = "traffic")]
     near_traffic_cache: Option<PathBuf>,
@@ -365,6 +380,7 @@ enum Event {
     HospitalPlaced(u32, Result<[f64; 2], String>),
     AmbienceReady(Result<Box<native_ambience::Prepared>, String>),
     TramReady(Result<Arc<audio::TramBank>, String>),
+    TramServicePrepared(Box<native_tram_main::Completed>),
     MenuLoadRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
     MenuLoadWritten(
         u64,
@@ -564,6 +580,7 @@ struct App {
     contact_audio: native_contact_audio::State,
     ambience: native_ambience::State,
     tram_audio: native_tram::State,
+    tram_service:native_tram_main::State,
     scene_epoch: u32,
     audio_clock: sop_app::sound::SourceContextClock,
     audio_preferences: native_audio_preferences::Session,
@@ -889,7 +906,7 @@ impl App {
     fn play_options(&self) -> sop_core::play::PlayOptions {
         let weather = self.progress.weather.conditions();
         let mut options = sop_core::play::PlayOptions {
-            external_walker_motion:self.police.scripted(),
+            external_walker_motion:self.police.scripted()||self.tram_service.active(),
             canopy_ready: self
                 .gpu
                 .as_ref()
@@ -916,6 +933,7 @@ impl App {
         let taxi_ready=self.mission_ready();
         anyhow::ensure!(self.recovery.state.frozen <= 0., "player is recovering");
         if self.metro_trip.active() { return self.metro_action(native_metro_trip::Key::Confirm,false); }
+        if self.tram_interact()?{return Ok(true)}
         self.flush_controlled_return()?;
         if self.missions.as_ref().is_some_and(|runtime|runtime.has_pedestrian_handoff())
             && self.mission_request(MissionRequest::Exchange)? {
@@ -1206,7 +1224,7 @@ impl App {
             self.controlled_appearance,
             held,
         )?
-        .extract(ground, self.progress.clock.night()).map(|mut frame|{if self.police.arrest.as_ref().is_some_and(|a|!a.visible){frame.frame.actors[0].visible=false;}frame})
+        .extract(ground, self.progress.clock.night()).map(|mut frame|{if self.tram_service.active()||self.police.arrest.as_ref().is_some_and(|a|!a.visible){frame.frame.actors[0].visible=false;}frame})
     }
     fn player_vehicle_status(&self) -> serde_json::Value {
         serde_json::json!({"kind":self.game.car.logical_key(),
@@ -1883,11 +1901,12 @@ impl App {
         self.radio_remembered = car_key
             .zip(prepared.remembered_station.source_value())
             .map(|(key, station)| (key, station, radio_data));
-        if let Some(gpu)=&mut self.gpu{gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();}
+        if let Some(gpu)=&mut self.gpu{gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_trams();}
         self.police.reset_scene(prepared.police_heat);
         self.progress = prepared.progress;
         self.poses = Some(poses);
         self.photo.reset_on_commit();
+        self.tram_service.replace_scene(epoch);
         self.scene_epoch = epoch;
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
         self.metro_trip.reset_scene(epoch);
@@ -1983,6 +2002,7 @@ impl App {
             .map_err(|e| anyhow::anyhow!("camera reset: {e:?}"))?;
         self.camera = None;
         self.follow_error = None;
+        self.tram_service.rebind(next_epoch);
         self.scene_epoch = next_epoch;
         self.metro_trip.rebind(next_epoch);self.police.rebind_presentation(next_epoch);
         self.lane_assist.reset();
@@ -2385,6 +2405,10 @@ impl App {
         let running = self.audio_clock.running() && self.audio_clock.on() && !self.options.mute;
         let key = self.car_key();
         let listener = traffic_listener(&self.game, self.camera, key);
+        if let (Some(owner),Some(sound))=(&mut self.tram_service.owner,&mut self.sound){
+            sound.tram_environment(0.); // This profile has no helicopter aloft producer.
+            match owner.audio(){Ok(sources)=>{sound.trams(audio::TramFrame{dt,listener:audio::TramListener{x:listener.x,y:listener.y,right:listener.right},sources});},Err(error)=>self.tram_service.error=Some(format!("tram audio owner: {error:#}"))}
+        }
         self.traffic_audio.update(
             self.city_traffic
                 .as_ref()
@@ -2468,7 +2492,8 @@ impl App {
             }
         }
     }
-    fn tick_game(&mut self, dt: f64) -> Result<bool> {
+    fn tick_game(&mut self,dt:f64)->Result<bool>{if self.options.trams&&!self.photo.active()&&!self.metro_trip.active()&&!self.navigation_map.active(){self.tick_tram_frame(dt)}else{self.tick_world_step(dt)}}
+    fn tick_world_step(&mut self, dt: f64) -> Result<bool> {
         if self.navigation_map.active(){if self.options.rapier_r1{native_physics_main::clock::FixedClock::scripted(dt)?;}self.physics.discard_wall_debt();self.input=Default::default();return Ok(true);}
         if self.photo.active() {
             if self.options.rapier_r1 {native_physics_main::clock::FixedClock::scripted(dt)?;self.physics.discard_wall_debt();}
@@ -2640,7 +2665,7 @@ impl App {
         if let Some(contact) =
             self.audio_events
                 .walk_contact(dt, metres, w.jumping() || w.flight.is_some())
-            && self.audio_clock.on()
+            && self.audio_clock.on() && !self.tram_service.active()
         {
             use sop_world::sound_surface::{self, Error, Footing, Missing};
             let base = if w.perch > 0.25 {
@@ -2672,6 +2697,7 @@ impl App {
             self.audio_events
                 .footfall(contact, footing, self.sound.as_mut());
         }
+        if !self.tram_service.world_step{
         // Source updates weather after simulation. Fixed clear never asks for
         // lightning randomness or Date.now (live following short-circuits).
         self.progress.weather.update(
@@ -2687,6 +2713,8 @@ impl App {
         // Wallet's real-frame clock stays distinct from the simulation prefix.
         // This host currently admits one unscaled step per frame/explicit step.
         self.progress.wallet.update(dt);
+        }
+        if self.recovery.state.wasted_t>0.||self.police.active(){self.tram_interrupt();}
         self.police.on_wasted(self.recovery.wasted);
         self.mission_updated=false;self.police.inspector_updated=false;
         self.update_city_traffic(dt)?;
@@ -2708,7 +2736,7 @@ impl App {
         if self.player_vehicle.contact_throw_required(&self.game) {
             self.exit_controlled(native_player_vehicle::ExitCause::ContactThrow)?;
         }
-        if self.saves.enabled() {
+        if self.saves.enabled() && !self.tram_service.world_step {
             self.saves.interval += dt;
         }
         if self.recovery.pending.is_some() {
@@ -2873,6 +2901,7 @@ impl App {
             .city_motion
             .as_mut()
             .context("city motion owner absent")?;
+        if let Some(trams)=&mut self.tram_service.owner{trams.freeze_bodies(at,430.)?;traffic.set_trams(trams.obstacles(),&trams.ride)?;}
         let initialized = traffic.initialized();
         let season = sop_core::season::Season::at(self.progress.season_day)
             .context("cycle season invalid")?;
@@ -2899,7 +2928,7 @@ impl App {
             && let (Some(police),Some(arrest),Some(nearby),Some(crowd))=(&mut self.police.owner,&mut self.police.arrest,&self.police.nearby,&mut self.city_crowd){
                 let stamp=motion.source_frame_stamp().context("actual police pre-snapshot stamp")?;
                 let environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
-                let target=native_police_main::target(&base_bodies,&world)?;
+                let mut target=native_police_main::target(&base_bodies,&world)?;target.riding=self.tram_service.active();
                 let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
                 let pictures=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)};
                 let mut transitions=native_police_main::Transitions{inspector:&mut self.police.inspector,recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.shared_bikes_ui,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
@@ -2911,12 +2940,13 @@ impl App {
                             .map_err(|_|sop_core::network::NetworkError::Invalid("arrest actual mission interruption"))?;
                     }
                     let permit=if let native_motion::Key::City(id)=host.controlled_key(){Some(native_player_vehicle::ScriptReturn::new(bridge.pre_snapshot_return(motion,u64::from(self.scene_epoch),stamp,id).map_err(|_|sop_core::network::NetworkError::Invalid("arrest actual pre-snapshot return"))?,u64::from(self.scene_epoch),stamp))}else{None};
-                    arrest.begin(police,host,traffic,motion,&environment,&mut self.progress,u64::from(self.scene_epoch),permit,person,tackled,&mut transitions,&mut||random())
+                    let result=arrest.begin(police,host,traffic,motion,&environment,&mut self.progress,u64::from(self.scene_epoch),permit,person,tackled,&mut transitions,&mut||random());
+                    if result.is_ok()&&arrest.active()&&let Some(tram)=&mut self.tram_service.owner{tram.interrupted();}result
                 })?;
         }
         if initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
             let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
-            inspector.update(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false)?;self.police.inspector_updated=true;
+            inspector.update_with_transit(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,self.tram_service.active(),false)?;self.police.inspector_updated=true;
         }
         let civilian_people:&[native_traffic::PersonObstacle]=self.city_crowd.as_ref().map_or(&[],|c|c.pre_traffic());
         let people=if let Some(police)=&self.police.owner{police.traffic_people(civilian_people,&mut self.police.people_snapshot)?;
@@ -3027,6 +3057,14 @@ impl App {
                 );
             }
         }
+        if initialized&&receipt.updated&&let Some(trams)=&mut self.tram_service.owner{
+            let seen=|p:[f64;2]|(p[0]-camera.eye[0]).hypot(p[1]+camera.eye[2])<=radius;
+            {let scene=native_tram_environment::Environment{host:&bodies,traffic:&*traffic,motion:&*motion,seen:&seen};trams.step(&self.progress.clock,dt,at,430.,&scene,trams.board.selected().is_some()&&self.input.handbrake&&self.input.throttle==0.&&trams.board.mine>8.,&mut random)?;}
+            if let Some(seat)=trams.seat()?{
+                anyhow::ensure!(world.ready(seat.part.x,seat.part.y),"actual ridden tram support is preparing");
+                let game=bodies.game_mut();[game.walker.x,game.walker.y]=[seat.part.x,seat.part.y];game.walker.h=seat.part.angle;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.part.x,seat.part.y);
+            }
+        }
         if let Some(crowd) = &mut self.city_crowd {
             crowd.update_owned_before_contacts(
                 &stream.navigation.walk,
@@ -3061,7 +3099,7 @@ impl App {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
-                    busy:bodies.player_scripted() || bodies.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                    busy:self.tram_service.active() || bodies.player_scripted() || bodies.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
                         || self.recovery.pending.is_some() || self.progress.health.dead()
                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
                         || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
@@ -3083,7 +3121,7 @@ impl App {
                     .as_ref()
                     .context("cycle civilian source absent")?;
                 bridge
-                    .collide_owned_with_contacts(
+                    .collide_owned_with_contacts_and_trams(
                         motion,
                         traffic,
                         &mut bodies,
@@ -3104,7 +3142,7 @@ impl App {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
-                                    busy:host.player_scripted() || host.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                                    busy:self.tram_service.active() || host.player_scripted() || host.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
                                         || self.recovery.pending.is_some() || self.progress.health.dead()
                                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
                                         || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
@@ -3127,6 +3165,7 @@ impl App {
                             }
                             Ok(())
                         },
+                        self.tram_service.owner.as_ref().map(|t|t.contact_frame()),
                     )
                     .map_err(|e| anyhow::anyhow!("native cycle contacts: {e:?}"))?;
                 if receipt.updated
@@ -3141,6 +3180,10 @@ impl App {
                     .collide_owned_without_cycles(motion, traffic, &mut bodies, &world)
                     .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
             }
+            if receipt.updated{for hit in motion.tram_events(){
+                if hit.controlled&&hit.contact.hit>6.{self.camera_shake=(self.camera_shake+hit.contact.hit*0.04).min(1.2);}
+                if let Some(sound)=&mut self.sound{let l=traffic_listener(bodies.game(),self.camera,foreground_key);let car=match hit.car{native_motion::Key::Foreground=>hatch_key,native_motion::Key::City(id)=>id.encoded()};sound.crash(audio::CrashInput{a:car,b:None,speed:hit.contact.hit,kind:audio::CrashKind::Tram,x:hit.contact.point[0],y:hit.contact.point[1],mass:hit.mass},audio::CrashListener{x:l.x,y:l.y,occupied:l.occupied.map(|c|c.key),right:l.right});}
+            }}
             if receipt.updated {
                 let contact_sequence=traffic.step_sequence();
                 #[cfg(feature="rapier-physics")]
@@ -3198,7 +3241,7 @@ impl App {
         let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?;
         if let Some((crowd, contacts)) = self.city_crowd.as_mut().zip(self.person_contacts.as_mut())
         {
-            contacts.step_owner(
+            contacts.step_owner_with_trams(
                 crowd,
                 &mut native_police::ContactOwner{inspector:self.police.inspector.as_mut(),bodies:&mut bodies,environment:&police_environment,traffic,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark)},
                 traffic,
@@ -3207,6 +3250,7 @@ impl App {
                 dt,
                 receipt.updated && initialized,
                 &mut random,
+                self.tram_service.owner.as_ref().map(|t|t.contact_frame()),
             )?;
             for event in contacts.events() {
                 match *event {
@@ -3542,6 +3586,7 @@ impl App {
         });
     }
     fn begin_hospital(&mut self) {
+        self.tram_interrupt();
         let Some(target) = self.recovery.pending else {
             return;
         };
@@ -4704,6 +4749,8 @@ impl App {
         record["hatch_active"] = r.hatch_active().into();
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["game_hud"] = self.game_hud_status();
+        record["trams"] = self.tram_status();
+        record["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();
         record["controls_help"] = self.controls_help.status();
         record["shared_bikes"]=self.shared_bikes_status();
         record["cockpit"] = self.cockpit_status();
@@ -5045,7 +5092,7 @@ impl App {
             .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))
             .context("all passenger appearances are preparing")?;
         let season = sop_core::season::Season::at(self.progress.season_day).context("mission season")?;
-        let busy = self.game.paused || (self.pending_restore.is_some() || self.cold_startup.is_some()) || self.menu_loading
+        let busy = self.tram_service.active() || self.game.paused || (self.pending_restore.is_some() || self.cold_startup.is_some()) || self.menu_loading
             || self.recovery.pending.is_some() || self.progress.health.dead() || self.police.active() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide)
             || self.transfer.is_open() || self.audio_settings.is_open() || self.first_person_settings.is_open() || self.pause_menu.is_open();
         let ground = GroundView::new(&mvp.world,Some(stream));
@@ -5298,6 +5345,7 @@ impl App {
                 .horn(false, &self.game, self.sound.as_mut());
         }
         if state == ElementState::Pressed && !repeat {
+            match self.tram_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"tram input unavailable");return},Ok(false)=>{}}
             match key {
                 KeyCode::KeyB => {if let Err(error)=self.inspector_pay(){tracing::warn!(%error,"inspector payment unavailable");}}
                 KeyCode::KeyJ | KeyCode::KeyK => {
@@ -5586,7 +5634,7 @@ impl App {
         self.update_satnav(0.);
         self.refresh_navigation_line();
         if let Err(error)=self.refresh_navigation_map(){tracing::debug!(%error,"map picture is preparing");}
-        self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();self.metro_trip.inspector_option(self.police.inspector.is_some());
+        self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();if let Err(error)=self.prepare_tram_service(){self.tram_service.error=Some(format!("{error:#}"));}self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}
         let pause_snapshot = self.pause_snapshot();
         let saved_snapshot = self.saved_snapshot();
@@ -5600,6 +5648,7 @@ impl App {
         if self.gpu.is_none() || self.initializing {
             return;
         }
+        let tram_detail=self.render_detail();
         let Some(mvp) = &self.mvp else {
             return;
         };
@@ -5659,6 +5708,10 @@ impl App {
                 Ok(None)=>self.camera=previous_camera,
                 Err(e)=>{self.metro_trip.gpu_error=Some(e.to_string());self.camera=previous_camera;return;}
             }
+        } else if self.tram_service.active() && self.game.view==View::Third {
+            let owner=self.tram_service.owner.as_ref().unwrap();
+            let actual=owner.ride.actual(&owner.service).expect("owned tram camera");
+            match self.native_follow.tram_frame(&mut self.game,&world,actual.parts[2],actual.speed,previous_camera,camera_dt){Ok(camera)=>self.camera=Some(camera),Err(error)=>{self.follow_error=Some(error);self.camera=previous_camera;return;}}
         } else if let Some(cockpit) = self.cockpit {
             self.native_follow.rest();
             self.camera = Some(cockpit.frame.camera);
@@ -5680,7 +5733,11 @@ impl App {
             }
         } else {
             self.native_follow.rest();
-            let camera = self.game.camera(&world, camera_dt);
+            let mut camera = self.game.camera(&world, camera_dt);
+            if self.tram_service.active()&&self.game.view==View::Overhead {
+                let ride=&self.tram_service.owner.as_ref().unwrap().ride;let w=&self.game.walker;let floor=self.game.walker_support.view(&world).height(w.x,w.y);let x=w.x+w.vx*0.5;let y=w.y+w.vy*0.5;
+                camera.eye=[x,floor+125.+(ride.scale-1.)*12.,-y+0.001];camera.target=[x,floor,-y];
+            }
             self.camera = if self.game.view == View::Overhead {
                 match self.overhead_zoom.frame(camera) {
                     Ok(camera) => { self.overhead_zoom_error = None; Some(camera) },
@@ -5691,6 +5748,7 @@ impl App {
         if self.camera.is_none() {
             return;
         }
+        if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,self.camera.unwrap(),tram_detail,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
         // Source main applies this horizontal jitter only to the overhead camera.
         // Its visual randomness is independent from gameplay/session draws.
         if camera_dt > 0. {
@@ -5747,11 +5805,11 @@ impl App {
                         pitch: g.orbit_pitch,
                         dt: camera_dt,
                         aspect,
-                        wall_probe: w.flight.is_none()
+                        wall_probe: !self.tram_service.active() && w.flight.is_none()
                             && g.walker_support.level != Some(sop_core::support::ROOFTOP)
                             && w.perch < 0.4,
-                        gait_active: self.audio_events.gait_active(),
-                        motion: true,
+                        gait_active: !self.tram_service.active() && self.audio_events.gait_active(),
+                        motion: !self.tram_service.active(),
                         rise: motion[0],
                         sway: motion[1],
                     },
@@ -6141,6 +6199,8 @@ impl App {
             if let Some(rows)=self.police.rows(self.pause_menu.status().language){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if let Some(rows)=self.police.inspector_rows(self.pause_menu.status().language,&self.progress.wallet){
             gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+        } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {
+            if let Some(rows)=self.tram_service.rows(self.pause_menu.status().language,self.progress.wallet.balance){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if let Some(runtime) = self.missions.as_ref().filter(|m|m.dialog_active()) {
             gpu.renderer.hud(self.pad_hints.rows(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);
         } else if !self.departures_hud.is_empty() {
@@ -6428,6 +6488,8 @@ impl App {
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
             value["photo"] = self.photo_status();
+            value["trams"] = self.tram_status();
+            value["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();
             value["metro_trip"] = self.metro_trip_status();value["police"]=self.police_status();
             value["lane_assist"] = self.lane_assist.status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
@@ -6704,6 +6766,9 @@ impl App {
         if self.metro_trip.active() && matches!(command,Command::Reset|Command::Place{..}|Command::Travel{..}|Command::View{..}) {
             return serde_json::json!({"error":"Finish the Metro ride or return to the street first","metro_trip":self.metro_trip_status()});
         }
+        if let Command::Tram{key}=command {
+            let error=self.tram_command(key).err().map(|e|e.to_string());let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;
+        }
         if let Command::Metro {key,repeat} = command {
             let error=self.metro_action(key,repeat).err().map(|e|e.to_string());
             let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;
@@ -6948,6 +7013,7 @@ impl App {
                     error = Some("invalid step or controls".into());
                 }
             }
+            Command::Tram {..}=>unreachable!("handled before ordinary commands"),
             Command::Metro {..} => unreachable!("handled before ordinary commands"),
             Command::Photo {..} |Command::Map{..}|Command::MapPointer{..} => unreachable!("handled before ordinary commands"),
             Command::PadStep {..} => unreachable!("handled before ordinary commands"),
@@ -6961,6 +7027,8 @@ impl App {
                 Err(e) => error = Some(format!("{e:#}")),
             },
             Command::Pause { value } => self.game.paused = value.unwrap_or(!self.game.paused),
+            Command::Place{..} if self.tram_service.active()=>{error=Some("Get off the tram before replacing the player".into());},
+            Command::Reset if self.tram_service.active()=>{error=Some("Get off the tram before resetting".into());},
             Command::Reset => {
                 if let Err(error) = self.stop_missions_for_scene() {
                     return serde_json::json!({"error":format!("reset mission cleanup: {error:#}")});
@@ -7030,6 +7098,7 @@ impl App {
                         if let Err(error) = self.stop_missions_for_scene() {
                             return serde_json::json!({"error":format!("travel mission cleanup: {error:#}")});
                         }
+                        self.tram_interrupt();
                         self.game.reset();
                         car_replaced = true;
                         self.game.walker.x = x;
@@ -7348,6 +7417,7 @@ impl ApplicationHandler<Event> for App {
                     Err(error) => self.mission_places_error = Some(error),
                 }
             }
+            Event::TramServicePrepared(done)=>{self.tram_service.complete(*done,self.streaming.as_ref().map(|s|s.index()),self.scene_epoch);}
             Event::TramReady(result) => {
                 self.tram_audio.loaded(result);
                 self.tram_audio.attach(self.sound.as_mut());
@@ -8075,6 +8145,7 @@ impl ApplicationHandler<Event> for App {
                                     .filter_map(|c| c.pending())
                                     .map(|p| ([p.x, p.y], [p.x, p.y])),
                             )
+                            .chain(self.tram_service.interests())
                             .chain(self.startup_stock.iter().flat_map(|s|[s.position(),s.needed_position()]).flatten().map(|p|(p,p)))
                             .chain(self.player_vehicle.parked().map(|p| {
                                 let c = &p.car;
@@ -8863,6 +8934,7 @@ fn main() -> Result<()> {
         contact_audio: native_contact_audio::State::default(),
         ambience: native_ambience::State::new(streamed && !mute),
         tram_audio: native_tram::State::new(streamed && !mute),
+        tram_service:Default::default(),
         scene_epoch: 1,
         audio_clock,
         audio_preferences,

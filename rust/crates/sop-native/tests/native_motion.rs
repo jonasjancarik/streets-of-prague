@@ -1022,3 +1022,26 @@ fn initial_owned_pair_has_no_legacy_step_query_or_replay(){
   else{result.unwrap();assert_eq!(motion.events().len(),1);assert!(!motion.has_external_contacts());assert!(motion.initial_external_ready());assert_eq!(motion.finish_initial_external_owned(&mut host,&Flat),Err(Error::Sequence));}
  }
 }
+
+#[test]
+fn actual_rail_contact_preserves_city_lease_no_smash_and_rejects_replayed_frame(){
+    use native_motion::trams::{TramKey,TramBody,Frame};
+    use sop_core::trams::{TramId,Part};
+    let (graph,_batch,ids,mut traffic,id)=setup();
+    {let c=&mut traffic.vehicle_mut(id).unwrap().car;c.x=0.;c.y=2.;}
+    let mut game=player(0.);game.car.x=100.;
+    let mut motion=NativeMotion::new(Default::default()).unwrap();motion.prepare_trams(graph.budget()).unwrap();
+    let scope=std::sync::Arc::new(());let parts=[-10.45,0.,10.45].map(|x|Part{x,y:0.,angle:0.});
+    let circles=std::array::from_fn(|i|[parts[i/7].x+[-3.85,-2.57,-1.28,0.,1.28,2.57,3.85][i%7],0.]);
+    let bodies=[TramBody{key:TramKey::new(scope.clone(),7,TramId(1)),point:[0.,0.],velocity:[0.,5.],height:Some(0.),circles,parts,heights:[Some(0.);3],shove:[None;64],shove_count:0}];
+    assert_eq!(motion.collide_trams_without_cycles(&mut game,&mut traffic,&Flat,Frame::new(&scope,7,1,&bodies,None)),Err(Error::Sequence));
+    motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+    motion.collide_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
+    motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
+    let paint=traffic.vehicle(id).unwrap().paint().to_owned();let before=ids.available();
+    motion.collide_trams_without_cycles(&mut game,&mut traffic,&Flat,Frame::new(&scope,7,1,&bodies,None)).unwrap();
+    assert!(traffic.vehicle(id).is_none());let body=motion.vehicle(id).unwrap();assert_eq!(body.id(),id);assert_eq!(body.paint(),paint);assert_eq!(body.car.damage,0.);assert!(body.car.damage_state().unwrap().blows().is_empty());assert!(body.car.vy>0.);assert_eq!(ids.available(),before);assert!(ids.is_live(id));
+    assert!(motion.events().is_empty());assert_eq!(motion.tram_events().len(),1);let hit=&motion.tram_events()[0];assert_eq!(hit.detached,Some(id));assert_eq!(hit.car,Key::City(id));assert_eq!(hit.tram.id(),TramId(1));assert_eq!(hit.mass,30000.);assert!(!hit.controlled);
+    let after=serde_json::to_value(&body.car).unwrap();
+    assert_eq!(motion.collide_trams_without_cycles(&mut game,&mut traffic,&Flat,Frame::new(&scope,7,1,&bodies,None)),Err(Error::Sequence));assert_eq!(serde_json::to_value(&motion.vehicle(id).unwrap().car).unwrap(),after);assert_eq!(motion.tram_events().len(),1);
+}

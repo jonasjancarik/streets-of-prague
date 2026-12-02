@@ -31,6 +31,10 @@ pub enum Event {
 /// Diagnostic source mutations, not invented global gameplay/audio events.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub enum Mutation {
+    TramCivilianPush{person:CityActorId,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
+    TramExternalPush{person:ExternalKey,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
+    TramPlayerPush{tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
+    TramPlayerKnock{tram:sop_core::trams::TramId,velocity:[f64;2]},
     ExternalKnock {
         person: ExternalKey,
         car: Key,
@@ -509,6 +513,23 @@ impl NativePersonContacts {
         updated: bool,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<Receipt, NetworkError> {
+        self.step_owner_with_trams(crowd,owner,traffic,motion,ground,dt,updated,random,None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_owner_with_trams(
+        &mut self,
+        crowd: &mut NativeCrowd,
+        owner: &mut impl PeopleHost,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        ground: &impl Ground,
+        dt: f64,
+        updated: bool,
+        random: &mut dyn FnMut() -> f64,
+        tram_frame:Option<crate::native_motion::trams::Frame<'_>>,
+    ) -> Result<Receipt, NetworkError> {
+        let riding=tram_frame.is_some_and(|f|f.riding());
+        let trams=tram_frame.map(|f|f.bodies()).unwrap_or_default();
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -658,6 +679,17 @@ impl NativePersonContacts {
                 if (p.x - origin[0]).abs() >= 120. || (p.y - origin[1]).abs() >= 120. {
                     continue;
                 }
+                for t in trams{
+                    self.charge()?;
+                    if (t.point[0]-origin[0]).abs()>=150.||(t.point[1]-origin[1]).abs()>=150.{continue}
+                    let(_,p,_)=crowd.contact_people().find(|p|p.0==id).ok_or(NetworkError::Invalid("tram civilian owner"))?;
+                    if (p.x-t.point[0]).abs()>=18.||(p.y-t.point[1]).abs()>=18.{continue}
+                    if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,[p.x,p.y],p.support.height,0.3)?&&self.free(ground,hit.target)?{
+                        let from=[p.x,p.y];self.record()?;crowd.push_contact(id,hit.target)?;
+                        self.mutation(Mutation::TramCivilianPush{person:id,tram:t.key.id(),from,to:hit.target})?;
+                    }
+                }
+                let(_,p,_)=crowd.contact_people().find(|p|p.0==id).ok_or(NetworkError::Invalid("tram civilian remained owned"))?;
                 self.query(traffic, [p.x, p.y])?;
                 for i in 0..self.candidates.len() {
                     self.charge()?;
@@ -707,6 +739,13 @@ impl NativePersonContacts {
                     self.last.held += 1;
                     continue;
                 }
+                for t in trams{
+                    self.charge()?;if(t.point[0]-origin[0]).abs()>=150.||(t.point[1]-origin[1]).abs()>=150.{continue}
+                    let p=owner.person(key).ok_or(NetworkError::Invalid("tram external owner"))?;
+                    if(p.point[0]-t.point[0]).abs()>=18.||(p.point[1]-t.point[1]).abs()>=18.{continue}
+                    if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,p.point,Some(p.height),0.3)?&&self.free(ground,hit.target)?{self.record()?;owner.push(key,hit.target)?;self.mutation(Mutation::TramExternalPush{person:key,tram:t.key.id(),from:p.point,to:hit.target})?;}
+                }
+                let p=owner.person(key).ok_or(NetworkError::Invalid("tram external remained owned"))?;
                 self.query(traffic, p.point)?;
                 for j in 0..self.candidates.len() {
                     self.charge()?;
@@ -758,6 +797,7 @@ impl NativePersonContacts {
             let game = owner.host_mut().game_mut();
             if !game.driving
                 && !player_scripted
+                && !riding
                 && !game.boarding.active()
                 && game.walker.flight.is_none()
                 && game.walker_support.level != Some(ROOFTOP)
@@ -765,6 +805,15 @@ impl NativePersonContacts {
                 if !ground.ready(game.walker.x, game.walker.y) {
                     self.last.held += 1;
                     return Ok(());
+                }
+                for t in trams{
+                    self.charge()?;if(t.point[0]-origin[0]).abs()>=150.||(t.point[1]-origin[1]).abs()>=150.{continue}
+                    if(game.walker.x-t.point[0]).abs()>=18.||(game.walker.y-t.point[1]).abs()>=18.{continue}
+                    if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,[game.walker.x,game.walker.y],game.walker_support.height,0.35)?{
+                        if self.events.len()+self.mutations.len()+4>self.limits.records{return Err(NetworkError::Limit("tram SELF contact records"))}
+                        if self.walker_free(ground,game,hit.target)?{let from=[game.walker.x,game.walker.y];[game.walker.x,game.walker.y]=hit.target;self.mutation(Mutation::TramPlayerPush{tram:t.key.id(),from,to:hit.target})?;}
+                        if game.walker.down<=0.&&t.velocity[0]*hit.normal[0]+t.velocity[1]*hit.normal[1]>2.{let velocity=[t.velocity[0]+hit.normal[0]*2.,t.velocity[1]+hit.normal[1]*2.];game.walker.knock(velocity[0],velocity[1]);self.mutation(Mutation::TramPlayerKnock{tram:t.key.id(),velocity})?;self.event(Event::PlayerHurt{points:velocity[0].hypot(velocity[1])*2.5})?;self.event(Event::Shake{amount:0.8})?;}
+                    }
                 }
                 if let Some(carrier) = self.carrier
                     && game.walker.down <= 0.

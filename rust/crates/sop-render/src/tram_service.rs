@@ -1,0 +1,692 @@
+//! One retained Source tram bank; pose rows batch by actual part/material draw.
+use crate::{
+    Renderer,
+    diagnostics::DrawStats,
+    source_scene::{SCENE_FORMAT, SourceProfile},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
+use std::{mem::size_of, ops::Range, sync::Arc};
+use wgpu::util::DeviceExt;
+pub const MAX_INSTANCES: usize = 12 * 32;
+const DRAWS: usize = 79;
+const GPU_LIMIT: u64 = 34 * 1024 * 1024;
+const MIPS: u32 = 9;
+fn texture_bytes() -> u64 {
+    (0..MIPS)
+        .map(|m| u64::from((448u32 >> m).max(1) * (72u32 >> m).max(1)) * 6 * 4)
+        .sum()
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Surface {
+    Compact,
+    Body,
+    Glass,
+    Display,
+    Fleet,
+    Driver,
+    Roof,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Instance {
+    pub id: u64,
+    pub kind: usize,
+    pub part: usize,
+    pub draw: usize,
+    pub surface: Surface,
+    pub model: [[f64; 4]; 4],
+    pub opening: f32,
+    pub destination: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    model: [[f32; 4]; 4],
+    control: [f32; 4],
+    text: [f32; 4],
+}
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Status {
+    pub instances: usize,
+    pub actors: usize,
+    pub draws: usize,
+    pub buffer_bytes: u64,
+    pub texture_bytes: u64,
+    pub sequence: u64,
+}
+struct Frame {
+    rows: Vec<Packed>,
+    input: Vec<Instance>,
+    ranges: [Range<u32>; DRAWS],
+    status: Status,
+}
+impl Frame {
+    fn new() -> Self {
+        Self {
+            rows: Vec::with_capacity(MAX_INSTANCES),
+            input: Vec::with_capacity(MAX_INSTANCES),
+            ranges: std::array::from_fn(|_| 0..0),
+            status: Status::default(),
+        }
+    }
+    fn prepare(&mut self, source: &PreparedTrams, input: &[Instance]) -> Result<bool> {
+        ensure!(
+            input.len() <= MAX_INSTANCES && self.status.sequence < u64::MAX,
+            "tram retained pose capacity/sequence"
+        );
+        for (n, i) in input.iter().enumerate() {
+            ensure!(
+                i.id <= u64::from(u32::MAX)
+                    && i.destination < 2
+                    && i.opening.is_finite()
+                    && (0. ..=1.).contains(&i.opening),
+                "tram actual pose fields"
+            );
+            ensure!(
+                i.model
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() <= 1e7),
+                "tram finite rigid model"
+            );
+            let m = glam::DMat4::from_cols_array_2d(&i.model);
+            ensure!(
+                (m.determinant() - 1.).abs() < 1e-5
+                    && (m.x_axis.length() - 1.).abs() < 1e-5
+                    && (m.y_axis.length() - 1.).abs() < 1e-5
+                    && (m.z_axis.length() - 1.).abs() < 1e-5
+                    && m.x_axis.w == 0.
+                    && m.y_axis.w == 0.
+                    && m.z_axis.w == 0.
+                    && m.w_axis.w == 1.,
+                "tram actual unscaled rigid body"
+            );
+            ensure!(
+                !input[..n].iter().any(|j| j.id == i.id && j.draw == i.draw),
+                "duplicate tram actual draw"
+            );
+            let k = source
+                .metadata
+                .kinds
+                .get(i.kind)
+                .context("tram actual kind")?;
+            let s = k.sections.get(i.part).context("tram actual part")?;
+            let draw = match i.surface {
+                Surface::Compact => i.draw == s.compact,
+                Surface::Body => i.draw == s.body,
+                Surface::Glass => i.draw == s.glass,
+                Surface::Display => s.displays.contains(&i.draw),
+                Surface::Fleet => s.numbers == Some(i.draw),
+                Surface::Driver => {
+                    i.part == 0
+                        && s.driver.is_some()
+                        && i.draw == source.metadata.driver_draws[(i.id % 2) as usize]
+                }
+                Surface::Roof => i.part == 0 && i.draw == source.metadata.roof_draw,
+            };
+            ensure!(draw, "tram Source geometry/material ownership");
+        }
+        if self.input == input {
+            return Ok(false);
+        }
+        self.rows.clear();
+        for d in 0..DRAWS {
+            let first = self.rows.len() as u32;
+            for i in input.iter().filter(|i| i.draw == d) {
+                self.rows.push(Packed {
+                    model: i.model.map(|c| c.map(|v| v as f32)),
+                    control: [
+                        i.opening,
+                        i.surface as u32 as f32,
+                        ((if i.kind == 1 { 2 } else { 0 }) + i.destination) as f32,
+                        0.,
+                    ],
+                    text: [
+                        ((if i.kind == 1 { 7100 } else { 9100 }) + i.id % 800) as f32,
+                        0.,
+                        0.,
+                        0.,
+                    ],
+                });
+            }
+            self.ranges[d] = first..self.rows.len() as u32;
+        }
+        self.input.clear();
+        self.input.extend_from_slice(input);
+        self.status.sequence += 1;
+        self.status.instances = input.len();
+        self.status.actors = input
+            .iter()
+            .enumerate()
+            .filter(|(n, i)| !input[..*n].iter().any(|j| i.id == j.id))
+            .count();
+        self.status.draws = self.ranges.iter().filter(|r| !r.is_empty()).count();
+        Ok(true)
+    }
+}
+pub struct ReadyTrams {
+    asset: ModelIdentity,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Arc<()>,
+    samples: u32,
+    vertices: wgpu::Buffer,
+    poses: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    empty: wgpu::BindGroup,
+    _texture: wgpu::Texture,
+    opaque: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
+    fleet: wgpu::RenderPipeline,
+    geometry: [(u32, u32); DRAWS],
+    frame: Frame,
+}
+pub struct Admission<'a> {
+    _bank: &'a ReadyTrams,
+}
+impl ReadyTrams {
+    fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        let scene = r
+            .source_scene
+            .as_ref()
+            .context("tram actual Source scene absent")?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner)
+                && self.generation == r.source_generation
+                && Arc::ptr_eq(&self.scene, scene.city_token())
+                && self.samples == scene.sample_count(),
+            "tram renderer/scene ownership"
+        );
+        Ok(())
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        if self.frame.rows.is_empty() {
+            return;
+        }
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(3, shared, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        for transparent in [false, true] {
+            p.set_pipeline(if transparent {
+                &self.glass
+            } else {
+                &self.opaque
+            });
+            for (d, range) in self.frame.ranges.iter().enumerate() {
+                if range.is_empty() {
+                    continue;
+                }
+                let is_glass = self
+                    .frame
+                    .input
+                    .iter()
+                    .find(|i| i.draw == d)
+                    .is_some_and(|i| i.surface == Surface::Glass);
+                if is_glass != transparent {
+                    continue;
+                }
+                if !transparent {
+                    p.set_pipeline(
+                        if self
+                            .frame
+                            .input
+                            .iter()
+                            .find(|i| i.draw == d)
+                            .is_some_and(|i| i.surface == Surface::Fleet)
+                        {
+                            &self.fleet
+                        } else {
+                            &self.opaque
+                        },
+                    );
+                }
+                let (first, count) = self.geometry[d];
+                p.draw(first..first + count, range.clone());
+                stats.actor_draws += 1;
+                stats.triangles += u64::from(count) * u64::from(range.end - range.start) / 3;
+            }
+        }
+    }
+}
+pub fn shader() -> Result<String> {
+    let s = source_shaders::atmosphere_shader(Family::World)?;
+    let at = s
+        .find("@vertex fn vs_main")
+        .context("tram Source vertex seam")?;
+    Ok(format!(
+        "{}\n{}",
+        s[..at].replace(
+            "struct Camera { view_projection: mat4x4<f32> }",
+            "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
+        ),
+        include_str!("tram_service.wgsl")
+    ))
+}
+fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let mut out = vec![0; (nw * nh * 4) as usize];
+    for y in 0..nh {
+        for x in 0..nw {
+            for c in 0..4 {
+                let mut sum = 0.;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let v = f64::from(
+                            src[((((y * 2 + dy).min(h - 1) * w + (x * 2 + dx).min(w - 1)) * 4) + c)
+                                as usize],
+                        ) / 255.;
+                        sum += if c == 3 {
+                            v
+                        } else if v <= 0.04045 {
+                            v / 12.92
+                        } else {
+                            ((v + 0.055) / 1.055).powf(2.4)
+                        };
+                    }
+                }
+                let v = sum * 0.25;
+                let v = if c == 3 {
+                    v
+                } else if v <= 0.0031308 {
+                    v * 12.92
+                } else {
+                    1.055 * v.powf(1. / 2.4) - 0.055
+                };
+                out[((y * nw + x) * 4 + c) as usize] = (v * 255.).round().clamp(0., 255.) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn pipeline(
+    r: &Renderer,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    samples: u32,
+    glass: bool,
+    fleet: bool,
+) -> wgpu::RenderPipeline {
+    const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2];
+    r.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Source retained tram family"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("vs_tram"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 60,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ATTR,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs_tram"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: SCENE_FORMAT,
+                    blend: glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: if glass { None } else { Some(wgpu::Face::Back) },
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(!glass),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: if fleet {
+                    wgpu::DepthBiasState {
+                        constant: 0,
+                        slope_scale: -1.,
+                        clamp: 0.,
+                    }
+                } else {
+                    Default::default()
+                },
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+}
+impl Renderer {
+    pub async fn prepare_trams(&self, source: &PreparedTrams) -> Result<ReadyTrams> {
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let scene = self
+            .source_scene
+            .as_ref()
+            .context("tram actual Source scene")?;
+        self.check_source_owner(scene)?;
+        ensure!(
+            scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost
+                && source.images.len() == 6,
+            "tram actual coherent scene/Source labels"
+        );
+        ensure!(
+            (source.vertices.len() * 60 + MAX_INSTANCES * size_of::<Packed>()) as u64
+                + texture_bytes()
+                <= GPU_LIMIT,
+            "tram GPU family byte bound"
+        );
+        let shared = &self
+            .shared_atmosphere
+            .as_ref()
+            .context("tram actual atmosphere")?
+            .layout;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let vertices = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("complete5-kind Source tram geometry"),
+                contents: bytemuck::cast_slice(&source.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("retained actual tram poses"),
+            size: (MAX_INSTANCES * size_of::<Packed>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("actual Source Canvas tram labels"),
+            size: wgpu::Extent3d {
+                width: 448,
+                height: 72,
+                depth_or_array_layers: 6,
+            },
+            mip_level_count: MIPS,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (i, image) in source.images.iter().enumerate() {
+            // Cold bounded padding keeps each actual source image's clamped edge,
+            // including small roof/fleet canvases, through the retained mip chain.
+            let mut pixels = vec![0u8; 448 * 72 * 4];
+            for y in 0..72usize {
+                for x in 0..448usize {
+                    let src = ((y.min(image.height as usize - 1) * image.width as usize)
+                        + x.min(image.width as usize - 1))
+                        * 4;
+                    pixels[(y * 448 + x) * 4..(y * 448 + x + 1) * 4]
+                        .copy_from_slice(&image.rgba[src..src + 4]);
+                }
+            }
+            let (mut w, mut h) = (448u32, 72u32);
+            for mip in 0..MIPS {
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: mip,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: i as u32,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &pixels,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 4),
+                        rows_per_image: Some(h),
+                    },
+                    wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                if mip + 1 < MIPS {
+                    pixels = downsample(&pixels, w, h);
+                    w = (w / 2).max(1);
+                    h = (h / 2).max(1);
+                }
+            }
+        }
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Source tram label sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let frame_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source tram pose/label layout"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(
+                                (MAX_INSTANCES * size_of::<Packed>()) as u64,
+                            ),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("retained Source tram bindings"),
+            layout: &frame_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: poses.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        let empty_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("tram unused group"),
+                entries: &[],
+            });
+        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tram unused group"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Source tram coherent layout"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&frame_layout),
+                    Some(&empty_layout),
+                    Some(shared),
+                ],
+                immediate_size: 0,
+            });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source tram moving parts/materials"),
+                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+            });
+        let opaque = pipeline(self, &module, &layout, scene.sample_count(), false, false);
+        let glass = pipeline(self, &module, &layout, scene.sample_count(), true, false);
+        let fleet = pipeline(self, &module, &layout, scene.sample_count(), false, true);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let submit = self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submit),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        if let Some(e) = validation.await.or(oom.await) {
+            anyhow::bail!("tram GPU preparation: {e}")
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let mut frame = Frame::new();
+        frame.status.buffer_bytes = vertices.size() + poses.size();
+        frame.status.texture_bytes = texture_bytes();
+        Ok(ReadyTrams {
+            asset: source.identity(),
+            renderer: self.hatch_owner.clone(),
+            generation: self.source_generation,
+            scene: scene.city_token().clone(),
+            samples: scene.sample_count(),
+            vertices,
+            poses,
+            bind,
+            empty,
+            _texture: texture,
+            opaque,
+            glass,
+            fleet,
+            geometry: std::array::from_fn(|i| {
+                let d = &source.metadata.draws[i];
+                (d.first, d.count)
+            }),
+            frame,
+        })
+    }
+    pub fn install_trams(&mut self, ready: ReadyTrams, source: &PreparedTrams) -> Result<()> {
+        ready.check(self)?;
+        ensure!(
+            ready.asset.same_asset(&source.identity()),
+            "tram installed Source identity"
+        );
+        self.tram_service = Some(ready);
+        Ok(())
+    }
+    pub fn trams_admission<'a>(&'a self, source: &PreparedTrams) -> Result<Admission<'a>> {
+        let b = self
+            .tram_service
+            .as_ref()
+            .context("tram GPU family unavailable")?;
+        b.check(self)?;
+        ensure!(
+            b.asset.same_asset(&source.identity()),
+            "tram actual Source owner"
+        );
+        Ok(Admission { _bank: b })
+    }
+    pub fn update_trams(&mut self, source: &PreparedTrams, input: &[Instance]) -> Result<()> {
+        self.trams_admission(source)?;
+        let b = self.tram_service.as_mut().unwrap();
+        if b.frame.prepare(source, input)? && !b.frame.rows.is_empty() {
+            let bytes = bytemuck::cast_slice(&b.frame.rows);
+            self.queue.write_buffer(&b.poses, 0, bytes);
+            if self.profiling {
+                let mut u = self.uploads.lock().unwrap();
+                u.0 += bytes.len() as u64;
+                u.1 += 1;
+            }
+        }
+        Ok(())
+    }
+    pub fn clear_trams(&mut self) {
+        if let Some(b) = &mut self.tram_service {
+            b.frame.rows.clear();
+            b.frame.input.clear();
+            b.frame.ranges = std::array::from_fn(|_| 0..0);
+            b.frame.status.instances = 0;
+            b.frame.status.actors = 0;
+            b.frame.status.draws = 0;
+        }
+    }
+    pub(crate) fn check_trams_source(&self) -> Result<()> {
+        if let Some(bank) = &self.tram_service {
+            bank.check(self)?;
+        }
+        Ok(())
+    }
+    pub fn trams_status(&self) -> Option<Status> {
+        self.tram_service
+            .as_ref()
+            .filter(|b| b.check(self).is_ok())
+            .map(|b| b.frame.status)
+    }
+    pub fn retained_tram_buffer_bytes(&self) -> u64 {
+        self.tram_service
+            .as_ref()
+            .map_or(0, |b| b.frame.status.buffer_bytes)
+    }
+    pub fn retained_tram_texture_bytes(&self) -> u64 {
+        self.tram_service
+            .as_ref()
+            .map_or(0, |b| b.frame.status.texture_bytes)
+    }
+    pub fn retained_tram_cpu_bytes(&self) -> usize {
+        self.tram_service.as_ref().map_or(0, |b| {
+            size_of::<ReadyTrams>()
+                + b.frame.rows.capacity() * size_of::<Packed>()
+                + b.frame.input.capacity() * size_of::<Instance>()
+        })
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn coherent_tram_shader_is_valid_without_a_device() {
+        let s = super::shader().unwrap();
+        let m = wgpu::naga::front::wgsl::parse_str(&s)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&s)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&m)
+        .unwrap();
+    }
+}

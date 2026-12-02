@@ -1291,3 +1291,15 @@ fn actual_cycle_candidate_resumes_only_with_real_kind_and_reserved_rider_slot() 
         assert_eq!(ids.available(), 1024);
     }
 }
+
+#[test]
+fn actual_rail_snapshot_is_bounded_atomic_and_never_uses_city_ids(){
+    use sop_core::{traffic::{Obstacle,ObstacleKind},trams::Ride};
+    let (graph,_batch,ids)=setup();let mut traffic=NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();let world=Flat{ready:true};let mut game=Game::default();game.refresh_support(&world);
+    let obstacles=std::array::from_fn::<_,21,_>(|i|Obstacle{x:i as f64,y:0.,z:None,r:1.25,vx:5.,vy:0.,kind:ObstacleKind::Tram,car_key:None,piece_key:None});
+    assert!(traffic.set_trams(&obstacles,&Ride::default()).is_err());traffic.prepare_trams(graph.budget()).unwrap();let free=ids.available();traffic.set_trams(&obstacles,&Ride::default()).unwrap();
+    let mut invalid=obstacles;invalid[20].x=f64::NAN;assert!(traffic.set_trams(&invalid,&Ride::default()).is_err());assert!(traffic.set_trams(&obstacles[..20],&Ride::default()).is_err());
+    let mut off=|_,_|false;let mut f=frame(&game,&[],&mut off);f.density.quiet=true;traffic.initialize(&graph,&world,&mut f,&mut||panic!("zero density has no constructor"),&mut|_|true).unwrap();
+    traffic.step(&graph,&world,&mut f,&mut||panic!("snapshot consumes no RNG"),&mut|_|true).unwrap();
+    let mut seen=Vec::new();traffic.frozen_obstacles([10.,0.],50.,&mut|o|{if o.kind==ObstacleKind::Tram{seen.push(o);}Ok(())}).unwrap();assert_eq!(seen.len(),21);assert_eq!(seen.iter().map(|o|o.x).collect::<Vec<_>>(),(0..21).map(f64::from).collect::<Vec<_>>());assert!(seen.iter().all(|o|o.z.is_none()&&o.car_key.is_none()&&o.piece_key.is_none()));assert_eq!(ids.available(),free);
+}

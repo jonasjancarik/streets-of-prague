@@ -229,13 +229,132 @@ pub fn resolve(
     if !ia.is_finite() || !ib.is_finite() || ia < 0. || ib < 0. {
         return Err(Error::Invalid);
     }
+    resolve_source(
+        &mut Endpoint::Car(a, ar),
+        ca.points(),
+        ca.radius,
+        ia,
+        &mut Endpoint::Car(b, br),
+        cb.points(),
+        cb.radius,
+        ib,
+    )
+}
+/// Exact Source tram endpoint: three sections ×seven circles, inverse mass0.
+/// Position/velocity are actual frozen Source data, never a placeholder Car.
+pub struct KinematicTram<'a> {
+    pub position: [f64; 2],
+    pub velocity: [f64; 2],
+    pub circles: &'a [[f64; 2]; 21],
+}
+pub fn resolve_tram(
+    tram: KinematicTram<'_>,
+    car: &mut Car,
+    role: Role,
+    circles: &Circles,
+) -> Result<Contact, Error> {
+    validate(car)?;
+    if !tram
+        .position
+        .into_iter()
+        .chain(tram.velocity)
+        .chain(tram.circles.iter().flatten().copied())
+        .all(f64::is_finite)
+    {
+        return Err(Error::Invalid);
+    }
+    let inverse = 1. / car.mass();
+    resolve_source(
+        &mut Endpoint::Tram {
+            position: tram.position,
+            velocity: tram.velocity,
+        },
+        tram.circles,
+        1.25,
+        0.,
+        &mut Endpoint::Car(car, role),
+        circles.points(),
+        circles.radius,
+        inverse,
+    )
+}
+// Private adaptation of the SAME collideBodies kernel. Only the real Car has
+// jolted/upset callbacks. The rail endpoint never acquires a car/physics owner.
+enum Endpoint<'a> {
+    Car(&'a mut Car, Role),
+    Tram {
+        position: [f64; 2],
+        velocity: [f64; 2],
+    },
+}
+impl Endpoint<'_> {
+    fn velocity(&self) -> [f64; 2] {
+        match self {
+            Self::Car(c, _) => [c.vx, c.vy],
+            Self::Tram { velocity, .. } => *velocity,
+        }
+    }
+    fn translate(&mut self, d: [f64; 2]) {
+        match self {
+            Self::Car(c, _) => {
+                c.x += d[0];
+                c.y += d[1];
+            }
+            Self::Tram { position, .. } => {
+                position[0] += d[0];
+                position[1] += d[1];
+            }
+        }
+    }
+    fn impulse(&mut self, d: [f64; 2]) {
+        match self {
+            Self::Car(c, _) => {
+                c.vx += d[0];
+                c.vy += d[1];
+            }
+            Self::Tram { velocity, .. } => {
+                velocity[0] += d[0];
+                velocity[1] += d[1];
+            }
+        }
+    }
+    fn jolted(&mut self, x: f64, y: f64) -> Result<(), Error> {
+        if let Self::Car(c, r) = self {
+            c.contact_jolted(*r, x, y)?;
+        }
+        Ok(())
+    }
+    fn angular(&mut self, p: [f64; 2], n: [f64; 2], sign: f64, j: f64, inv: f64) {
+        if let Self::Car(c, r) = self {
+            let rx = p[0] - c.x;
+            let ry = p[1] - c.y;
+            let dw = (rx * n[1] - ry * n[0]) * sign * j * inv * 0.25;
+            c.w += dw;
+            c.contact_upset(*r, rx, ry, dw);
+        }
+    }
+}
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Exact Source collideBodies two endpoints/circle radii/inverse masses"
+)]
+fn resolve_source<'a>(
+    a: &mut Endpoint<'a>,
+    ca: &[[f64; 2]],
+    ra: f64,
+    ia: f64,
+    b: &mut Endpoint<'a>,
+    cb: &[[f64; 2]],
+    rb: f64,
+    ib: f64,
+) -> Result<Contact, Error> {
     let mut best = None;
-    for p in ca.points() {
-        for q in cb.points() {
+    for p in ca {
+        for q in cb {
             let dx = q[0] - p[0];
             let dy = q[1] - p[1];
             let d = distance(dx, dy);
-            let pen = ca.radius + cb.radius - d;
+            let pen = ra + rb - d;
             if pen > 0. && best.is_none_or(|(old, _, _, _, _)| pen > old) {
                 let d = if d == 0. { 1. } else { d };
                 best = Some((pen, dx / d, dy / d, (p[0] + q[0]) / 2., (p[1] + q[1]) / 2.));
@@ -259,30 +378,24 @@ pub fn resolve(
     };
     let sa = ia / (ia + ib);
     let sb = ib / (ia + ib);
-    a.x -= nx * pen * sa;
-    a.y -= ny * pen * sa;
-    b.x += nx * pen * sb;
-    b.y += ny * pen * sb;
-    let vrel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+    a.translate([-nx * pen * sa, -ny * pen * sa]);
+    b.translate([nx * pen * sb, ny * pen * sb]);
+    let av = a.velocity();
+    let bv = b.velocity();
+    let vrel = (bv[0] - av[0]) * nx + (bv[1] - av[1]) * ny;
     if vrel >= 0. {
         return Ok(out);
     }
     let j = -(1. + 0.25) * vrel / (ia + ib);
-    a.vx -= j * ia * nx;
-    a.vy -= j * ia * ny;
-    b.vx += j * ib * nx;
-    b.vy += j * ib * ny;
-    a.contact_jolted(ar, -j * ia * nx, -j * ia * ny)?;
-    b.contact_jolted(br, j * ib * nx, j * ib * ny)?;
-    for (body, role, inv, sign) in [(a, ar, ia, -1.), (b, br, ib, 1.)] {
+    a.impulse([-j * ia * nx, -j * ia * ny]);
+    b.impulse([j * ib * nx, j * ib * ny]);
+    a.jolted(-j * ia * nx, -j * ia * ny)?;
+    b.jolted(j * ib * nx, j * ib * ny)?;
+    for (body, inv, sign) in [(a, ia, -1.), (b, ib, 1.)] {
         if inv == 0. {
             continue;
         }
-        let rx = px - body.x;
-        let ry = py - body.y;
-        let dw = (rx * ny - ry * nx) * sign * j * inv * 0.25;
-        body.w += dw;
-        body.contact_upset(role, rx, ry, dw);
+        body.angular([px, py], [nx, ny], sign, j, inv);
     }
     out.hit = -vrel;
     out.impulse = true;
