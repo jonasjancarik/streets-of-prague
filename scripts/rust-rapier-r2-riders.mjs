@@ -7,16 +7,25 @@ import{actorKey,cyclePoses,validateCycles}from'./rust-smoke-cycles.mjs';
 const same=(a,b)=>actorKey({id:a})===actorKey({id:b});
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+const selectionRadius=200; // Actual replay riders were152–178m north, still in Home52_61.
 // Observer feasibility only: this is not a predicted collision or a route.
 // A departing6.75m/s rider cannot yield Source's >3.5m/s normal threshold
 // when followed at9m/s. Select a real front-sector/approaching body instead.
 export function riderApproach(car,p){
  const dx=p.x-car.x,dy=p.y-car.y,distance=Math.hypot(dx,dy);
- if(!p.rider||p.level!==0||!Number.isFinite(distance)||distance<.1||distance>90)return null;
+ if(!p.rider||p.level!==0||!Number.isFinite(distance)||distance<.1||distance>selectionRadius)return null;
  const heading_error=wrap(Math.atan2(dy,dx)-car.h);
  const radial_velocity=(p.vx*dx+p.vy*dy)/distance,closing_bound=9-radial_velocity;
  if(!Number.isFinite(closing_bound)||Math.abs(heading_error)>Math.PI/3||closing_bound<=4)return null;
  return{distance,heading_error,radial_velocity,closing_bound};
+}
+export function attachRiderPartial(error,partial){
+ // AssertionError may already have cached its stack. Updating message alone
+ // loses the receipt when the outer harness serializes error.stack.
+ const stack=error.stack,detail='\nR2 rider partial '+JSON.stringify(partial);
+ error.rider_partial=partial;error.message+=detail;
+ error.stack=stack?stack+detail:error.message;
+ return error;
 }
 export function riderReceipt(s,old,event){
  validateCycles(s);
@@ -45,7 +54,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
  const start={steps:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],collisions:s.game.collisions,damage:s.game.car.damage};
  const until=Date.now()+120000,directions=[];let ticks=0,probes=0,accepted=null,target=null,best=Infinity,stalled=0;
  const observed=new Map(),eventIds=new Set();
- let selection=null,lastControl=null,lastProbe=null;
+ let selection=null,lastControl=null,lastProbe=null,lastDirections=null;
  async function clearForward(label){
   const car=s.game.car,ux=Math.cos(car.h),uy=Math.sin(car.h),samples=[];
   for(const off of[-car.interaction_geometry.width/2,0,car.interaction_geometry.width/2]){
@@ -95,6 +104,10 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
   if(Math.hypot(target.x-s.game.car.x,target.y-s.game.car.y)<=16)break;
   const goal=[target.x,target.y],clock=s.progress.clock;
   s=await call({op:'drive_route',x:goal[0],y:goal[1]});guard(s);assert.equal(s.progress.clock,clock);
+  const rawWay=s.drive_route;
+  lastDirections=rawWay?{state:rawWay.state,reached:rawWay.reached,gap:rawWay.gap,length:rawWay.length,
+   revision:rawWay.revision,from:rawWay.from,goal:rawWay.goal,point_count:rawWay.points?.length,
+   edge_count:rawWay.edges?.length,points:rawWay.points?.slice(0,256),points_truncated:(rawWay.points?.length??0)>256}:null;
   const way=usableWay(s,goal,8);assert(way.length<=500&&way.points.length<=256&&way.edges.length<=64,'actual encounter route exceeds bounded local profile');
   assert(way.levels.every(l=>l===0),'layered encounter approach is outside this level-zero rider profile');
   const raw=JSON.stringify(way);assert(Buffer.byteLength(raw)<=256*1024);
@@ -166,14 +179,15 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo}){
   bag_branch_qualified:accepted.bag!==null,ragdoll_qualified:false,forced_encounter:false,visual_review_required:true}};
  }catch(error){
   const way=directions.at(-1)?.way;
-  const partial={start,target:target?.id,selection,ticks,probes,accepted,last_control:lastControl,last_probe:lastProbe,
+  const partial={start,target:target?.id,selection_radius:selectionRadius,selection,ticks,probes,accepted,last_control:lastControl,last_probe:lastProbe,last_directions:lastDirections,
+   mounted_riders:(s.traffic.cycle_poses??[]).filter(p=>p.rider).slice(0,8).map(p=>({id:p.id,point:[p.x,p.y],velocity:[p.vx,p.vy],level:p.level,courier:p.courier,distance:Math.hypot(p.x-s.game.car.x,p.y-s.game.car.y),approach:riderApproach(s.game.car,p)})),
    nearby_vehicles:[...(s.traffic.poses??[]),...cyclePoses(s),...(s.motion?.poses??[])].map(p=>({id:p.id,point:[p.x,p.y],velocity:[p.vx,p.vy],rider:Boolean(p.rider)})).filter(p=>Math.hypot(p.point[0]-s.game.car.x,p.point[1]-s.game.car.y)<=20).slice(0,8),
    last:{point:[s.game.car.x,s.game.car.y],h:s.game.car.h,
    speed:speed(s),support:s.game.car_support,collisions:s.game.collisions,damage:s.game.car.damage,
    wait:s.physics.r2_consumer_wait,refusal:s.cycles?.contacts?.last_external_refusal},
    directions:directions.map(({sha256,bytes,way})=>({sha256,bytes,revision:way.revision,length:way.length,gap:way.gap})),
    last_route:way?{from:way.from,goal:way.goal,revision:way.revision,points:way.points,stations:way.stations,levels:way.levels}:null};
-  error.message+='\nR2 rider partial '+JSON.stringify(partial);throw error;
+  throw attachRiderPartial(error,partial);
  }
 }
 export function selfTest(){
@@ -184,6 +198,14 @@ export function selfTest(){
  assert.equal(riderApproach(driver,{...candidate,x:-12}),null,'no forced forward U-turn');
  assert.equal(riderApproach(driver,{...candidate,level:-1}),null,'no invented layer connection');
  assert.equal(riderApproach(driver,{...candidate,vx:NaN}),null);
+ const actualCar={x:-4193.709119576981,y:2253.027326130338,h:1.5708772597530192};
+ const actualNorth={x:-4196.05321467962,y:2405.5281773615857,vx:-2.0553033772375784,vy:4.110405687461025,level:0,rider:{}};
+ assert(riderApproach(actualCar,actualNorth)?.distance>150,'actual mapped northbound rider remains selectable');
+ assert.equal(riderApproach(driver,{...candidate,x:201}),null,'selection remains bounded');
+ const failure=new assert.AssertionError({message:'actual route unavailable'}),cached=failure.stack;
+ attachRiderPartial(failure,{target:{slot:26,generation:1},last_directions:{state:'missing'}});
+ assert(failure.stack.startsWith(cached)&&failure.stack.includes('"state":"missing"'));
+ assert(failure.message.includes('"slot":26')&&failure.rider_partial.target.generation===1);
  const car={slot:1,generation:1},person={slot:2,generation:1},look={hex:[1,2,3,4],sleeves:true};
  const old={id:car,kind:'bike',courier:null,rider:{look,seed:104729}};
  const event={car,person,bag:null,source_look:look,external:[7,9]};

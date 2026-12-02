@@ -132,7 +132,7 @@ completing a road-clear route. That failure remains failed; it does not qualify
 the rider runtime. Root's rider-only caller separates the local encounter from
 that western crossing/retirement scope and keeps the normal population.
 
-The encounter now chooses only a genuine level-zero rider within90m and the
+The encounter now chooses only a genuine level-zero rider within200m and the
 Hatch's forward60-degree sector, with measured radial velocity permitting more
 than4m/s closing at an ordinary9m/s target speed. This is observer feasibility,
 not a collision prediction or proof of a clear route. In particular, following
@@ -151,6 +151,26 @@ velocity, actual input, samples and up to eight nearby real actor summaries
 survive an unsuccessful attempt. Ordinary exit/bag-priority/remount behavior
 is unchanged. Focused syntax and selection/receipt self-checks pass; Root owns
 the next same-binary practical run.
+
+The subsequent early-encounter replay `1796187199016-45740` remained stationary
+without a fault or consumer hold. Its mounted riders were152–178m north,
+beyond the former90m observer limit. The limit is now200m; ordinary approach
+still requires the actual current DriveWay (≤500m/256points/64edges), including
+its real level/readiness checks. Both recorded level-zero candidates at
+(-4196.053,2405.528) and(-4148.759,2406.438) are within genuine Home52_61;
+its north boundary is2430.67. Rider3:1 was level1 and stays excluded. A later
+real route entering52_62 must satisfy ordinary sealed support admission; this
+change makes no new neighbor readiness claim.
+
+Failure receipts now append the bounded partial directly to the captured
+error stack as well as message and a structured property. Previously an
+AssertionError's cached stack could omit message-only additions. The receipt
+retains up to eight actual mounted riders and the last genuine directions
+reply before validation (point count and an explicitly marked256-point prefix
+if larger), so a route refusal is preserved instead of hidden behind the
+selection assertion. The actual recorded northbound candidate and cached-stack
+serialization pass the focused observer self-check; no game/build/GPU run was
+made for this script repair.
 
 ## Focused evidence
 
