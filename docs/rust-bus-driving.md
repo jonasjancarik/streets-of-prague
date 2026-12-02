@@ -1,0 +1,17 @@
+# Native scheduled bus takeover
+
+This bounded slice continues the ordinary route176 passenger demo at Švandovo divadlo. F captures the actual active passenger/full vehicle ID, leaves through the Source bus landing, then restricts ordinary entry to that same car. Inspector Decide still blocks F. A private consuming permit releases its existing Traffic agent/BusRun; the actual driver remains until the existing GetIn event or its Source cancel event. The driver uses the same eight-person Crowd, identity allocator, seasonal constructor and knock/flee rules. Carjack is the existing Police crime. No new timetable, fare or reward is created.
+
+The same linear City vehicle and Motion return reservation enter the existing owned four-wheel Rapier controller. Canonical Bus and Minibus specifications, axles, mass and geometry are used; legacy physical state is never cleared or run alongside R2. The generic player whitelist and NPC/ridden admission remain unchanged. After E the actual body becomes loose; no scheduled BusRun is recreated. Return/re-entry preserves private vacancy and full identity. Existing one-owned-slot, support/sweep, person, caption and resource limits remain in force.
+
+The authentic procedural bank/close-page driver anchor and commercial donor bounds supply body/glass/SELF. Existing route/caption leases follow the actual car through entry/driving/return. Source Bus/Minibus cabin remains None; logical front cab doors are not fabricated cabin geometry. X consumes Source StopWaiting queues near actual signs, opens the real paired passenger leaves, boards/retires shared full person IDs and emits shared alighters. Source movement interlock applies until those leaves shut; changing driver closes the same loose body's doors. Audio uses its real existing engine/horn mapping (Petrol fallback).
+
+Owned saves retain the existing Source car object, money, rules and opaque siblings. Capture/restoration uses canonical Bus/Minibus profiles and new genuine leases. Source saves omit route assignment, so a restored bus has blank boards and no fake BusRun. Its bank/SELF readiness is checked before candidate publication or exact auto-write. Actual source startup stock and existing local R2/Police/people consumers remain required; unavailable resources refuse rather than widen admission. Bus damage data survives; complete bus dent/burnt/weather finish and departing-driver rig animation remain required presentation follow-ons. Global R2/city population/all-map playable qualification remains open.
+
+Root owns real native/GPU execution. The combined observer uses the unchanged genuine foot seed and actual service, then F, timed driver release, X and door interlock, read-only actual road directions with ordinary driving controls, same-ID loose return, owned save/menu/fresh resume:
+
+```powershell
+node scripts/rust-bus-passenger-smoke.mjs --rapier-r2 --driving --stop-waiting=true --binary=FROZEN_BINARY --near-traffic-cache=ACTUAL_NEAR_BANK --bus-model-cache=ACTUAL_BUS_BANK --stop-bank-cache=ACTUAL_STOP_V2_DIRECTORY
+```
+
+No lane game/device/release run is required. Core permit/lease lifetime is exercised by the existing focused bus controller test. Focused native ownership and save filters are `native_crowd::bus_driver::tests` and `saves::four_wheel::bus_tests`; use the integration batch's already compiled carrier. Existing failed receipts and passenger/stop evidence remain unchanged.

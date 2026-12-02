@@ -1,0 +1,295 @@
+//! Actual Source evict/spawnAt in the same Crowd and eight-person budget.
+use super::*;
+use sop_core::{city_identity::ActorLease, interaction::Door};
+pub(crate) struct Driver {
+    lease: Option<ActorLease>,
+    parked: Option<crowd::ParkedPerson>,
+    exit: Option<DriverExit>,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct DriverExit {
+    pub point: [f64; 2],
+    pub side: [f64; 2],
+    pub forward: [f64; 2],
+    pub shared: bool,
+    pub pulled: bool,
+}
+impl DriverExit {
+    pub fn source(
+        car: &Car,
+        door: Door,
+        pulled: bool,
+        world: &impl Ground,
+    ) -> Result<Self, NetworkError> {
+        let mut side = [-car.h.sin(), car.h.cos()];
+        let forward = [car.h.cos(), car.h.sin()];
+        let own = car
+            .interaction_geometry
+            .doors
+            .iter()
+            .find(|d| d.n == 1)
+            .copied();
+        let (mut off, mut back) = (1.6, 0.);
+        if let Some(own) = own {
+            off = car.dimensions().width / 2. + if pulled { 1.25 } else { 0.6 };
+            back = (own.front + own.back) / 2. - if pulled { 1.3 } else { 0.25 };
+        }
+        let mut point = [
+            car.x + forward[0] * back + side[0] * off,
+            car.y + forward[1] * back + side[1] * off,
+        ];
+        if !world.ready(point[0], point[1]) {
+            return Err(NetworkError::Invalid(
+                "bus driver actual exit support preparing",
+            ));
+        }
+        if sop_core::play::foot_blocked(world, point[0], point[1]) {
+            side = [-side[0], -side[1]];
+            if own.is_some() {
+                back -= 1.1;
+            }
+            point = [
+                car.x + forward[0] * back + side[0] * off,
+                car.y + forward[1] * back + side[1] * off,
+            ];
+        }
+        if !world.ready(point[0], point[1]) {
+            return Err(NetworkError::Invalid(
+                "bus driver flipped support preparing",
+            ));
+        }
+        let original_side = if side[0] * (-car.h.sin()) + side[1] * car.h.cos() > 0. {
+            1.
+        } else {
+            -1.
+        };
+        Ok(Self {
+            point,
+            side,
+            forward,
+            shared: door.side == original_side,
+            pulled,
+        })
+    }
+}
+impl NativeCrowd {
+    pub(crate) fn reserve_bus_driver(&mut self, graph: &WalkGraph) -> Result<Driver, NetworkError> {
+        if self.driver_reserved || self.pending().is_some() || self.spare_ejections() == 0 {
+            return Err(NetworkError::Limit(
+                "actual bus driver shared person capacity",
+            ));
+        }
+        self.core.preflight_spawn_at(graph, &self.ids)?;
+        let lease = self.ids.allocate()?;
+        self.driver_reserved = true;
+        Ok(Driver {
+            lease: Some(lease),
+            parked: None,
+            exit: None,
+        })
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual shared constructor providers and the existing driver reservation"
+    )]
+    pub(crate) fn prepare_bus_driver(
+        &mut self,
+        d: &mut Driver,
+        exit: DriverExit,
+        graph: &WalkGraph,
+        world: &impl Ground,
+        wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut dyn FnMut(&Person) -> bool,
+    ) -> Result<bool, NetworkError> {
+        if !self.driver_reserved || d.lease.is_none() {
+            return Err(NetworkError::Invalid("bus driver reservation owner"));
+        }
+        if d.parked.is_some() {
+            self.core.restore_parked(&mut d.parked)?;
+        }
+        if self.core.pending().is_none() {
+            let env = NativeEnvironment {
+                ground: world,
+                traffic: None,
+                velocities: &[],
+                foreground: None,
+            };
+            self.core
+                .prepare_spawn_at(graph, &env, exit.point, None, wardrobe, random)?;
+            d.exit = Some(exit);
+        }
+        let p = self
+            .core
+            .pending()
+            .ok_or(NetworkError::Invalid("actual driver constructor absent"))?;
+        let ok = support(world, p)?.is_some() && ready(p);
+        d.parked = self.core.park_pending()?;
+        Ok(ok)
+    }
+    pub(crate) fn publish_bus_driver(
+        &mut self,
+        d: &mut Driver,
+        world: &impl Ground,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<(CityActorId, bool), NetworkError> {
+        let exit = d
+            .exit
+            .ok_or(NetworkError::Invalid("actual driver phase not prepared"))?;
+        self.core.restore_parked(&mut d.parked)?;
+        let support = support(
+            world,
+            self.core
+                .pending()
+                .ok_or(NetworkError::Invalid("actual driver pending absent"))?,
+        )?
+        .ok_or(NetworkError::Invalid("actual driver support changed"))?;
+        let id = self
+            .core
+            .admit_reserved(&self.ids, &mut d.lease, &mut |_| true)?
+            .ok_or(NetworkError::Invalid("actual driver publish absent"))?;
+        if exit.pulled {
+            self.core.knock(
+                id,
+                [
+                    exit.side[0] * 2.2 - exit.forward[0] * 1.6,
+                    exit.side[1] * 2.2 - exit.forward[1] * 1.6,
+                ],
+                0,
+                random,
+            )?;
+            self.core.run_after_getup(
+                id,
+                [
+                    exit.side[0] * 4. - exit.forward[0] * 3.,
+                    exit.side[1] * 4. - exit.forward[1] * 3.,
+                ],
+            )?;
+        } else {
+            self.core
+                .alighter(id, [exit.side[0] * 5., exit.side[1] * 5.], 2.)?;
+        }
+        let i = self
+            .core
+            .people()
+            .iter()
+            .position(|p| p.id() == id)
+            .unwrap();
+        *self.core.people_mut()[i].support_mut() = support;
+        self.held[i] = false;
+        self.driver_reserved = false;
+        self.prepared = false;
+        Ok((id, exit.shared))
+    }
+    pub(crate) fn cancel_bus_driver_reservation(&mut self, driver: Driver) {
+        drop(driver);
+        self.driver_reserved = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Clear;
+    impl Ground for Clear {
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+        fn road_at(&self, _: f64, _: f64) -> Option<bool> {
+            Some(false)
+        }
+    }
+    #[test]
+    fn actual_driver_constructor_waits_once_then_publishes_reserved_identity() {
+        let f: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json"))
+                .unwrap();
+        let mut graph = WalkGraph::default();
+        let _batch = graph
+            .add_batch(
+                serde_json::from_value(f["cases"][0]["definition"]["edges"].clone()).unwrap(),
+            )
+            .unwrap();
+        let ids = CityIds::new(graph.budget(), 16).unwrap();
+        let mut c = NativeCrowd::new_with_capacity(&graph, ids.clone(), 0, 8).unwrap();
+        c.sync_graph(&graph, 1).unwrap();
+        let at = graph.edges()[0].path().at(2.);
+        let mut car = Car::from_profile(
+            sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Bus, None).unwrap(),
+            at.x,
+            at.y,
+            at.ang,
+        )
+        .unwrap();
+        let door = car.interaction_geometry.doors[1];
+        let exit = DriverExit::source(&car, door, false, &Clear).unwrap();
+        let mut d = c.reserve_bus_driver(&graph).unwrap();
+        let id = d.lease.as_ref().unwrap().id();
+        assert_eq!(c.future_actor_obligations(), 1);
+        let mut draws = 0;
+        let mut r = || {
+            draws += 1;
+            0.4
+        };
+        assert!(
+            !c.prepare_bus_driver(
+                &mut d,
+                exit,
+                &graph,
+                &Clear,
+                Wardrobe::default(),
+                &mut r,
+                &mut |_| false
+            )
+            .unwrap()
+        );
+        let before = draws;
+        assert!(c.core.people().is_empty());
+        let mut retry_draws = 0;
+        assert!(
+            c.prepare_bus_driver(
+                &mut d,
+                exit,
+                &graph,
+                &Clear,
+                Wardrobe::default(),
+                &mut || {
+                    retry_draws += 1;
+                    0.4
+                },
+                &mut |_| true
+            )
+            .unwrap()
+        );
+        assert_eq!(retry_draws, 0);
+        assert!(before > 0);
+        let (published, shared) = c
+            .publish_bus_driver(&mut d, &Clear, &mut || {
+                panic!("Source non-pulled flee consumes no knock draw")
+            })
+            .unwrap();
+        assert_eq!(published, id);
+        assert!(!shared);
+        assert_eq!(c.future_actor_obligations(), 0);
+        let p = c
+            .core
+            .people()
+            .iter()
+            .find(|p| p.id() == id)
+            .unwrap()
+            .person();
+        assert_eq!([p.x, p.y], exit.point);
+        assert_eq!(p.state, crowd::State::Flee);
+        assert_eq!(p.time, 2.);
+        assert_eq!([p.vx, p.vy], [exit.side[0] * 5., exit.side[1] * 5.]);
+        assert!(ids.is_live(id));
+        assert!(c.publish_bus_driver(&mut d, &Clear, &mut || 0.4).is_err());
+        assert!(c.retire(id));
+        assert!(!ids.is_live(id));
+        car.passenger_doors(true);
+        assert!(car.door.is_some());
+    }
+}

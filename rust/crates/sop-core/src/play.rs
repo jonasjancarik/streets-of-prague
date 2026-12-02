@@ -245,14 +245,14 @@ impl Game {
     }
     /// Source player's E: doors and approach are played out.
     pub fn interact(&mut self, ground: &impl Ground) -> bool {
-        self.interact_mode(ground, false)
+        self.interact_mode(ground, false, false)
     }
     pub fn interact_with_options(&mut self, ground: &impl Ground, options: PlayOptions) -> bool {
-        !options.car_absent && self.interact_mode(ground, false)
+        !options.car_absent && self.interact_mode(ground, false, false)
     }
     /// Source internal/test enterOrExit(quick=true), explicitly requested by caller.
     pub fn interact_quick(&mut self, ground: &impl Ground) -> bool {
-        self.interact_mode(ground, true)
+        self.interact_mode(ground, true, false)
     }
     /// Source GetIn.cancel shared by genuine scripted transitions.
     pub fn cancel_boarding(&mut self){let previous=self.boarding.door_mask();self.boarding.cancel(&self.car,&mut self.walker);self.sync_boarding_doors(previous);}
@@ -286,7 +286,14 @@ impl Game {
         self.driving = false;
         self.boarding_camera_transition();
     }
-    fn interact_mode(&mut self, ground: &impl Ground, quick: bool) -> bool {
+    /// Host must retain the actual occupied vehicle owner and driver callback.
+    pub fn interact_with_driver(&mut self, ground:&impl Ground)->bool { self.interact_mode(ground,false,true) }
+    pub fn cancel_boarding_with_driver(&mut self, mut evict:impl FnMut(bool)->bool) {
+        let previous=self.boarding.door_mask();
+        if self.boarding.cancel(&self.car,&mut self.walker).evicted.is_some(){evict(false);}
+        self.sync_boarding_doors(previous);
+    }
+    fn interact_mode(&mut self, ground: &impl Ground, quick: bool, driver:bool) -> bool {
         if self.paused || self.walker.flight.is_some() {
             return false;
         }
@@ -309,7 +316,7 @@ impl Game {
             crate::interaction::Plan::Enter { approach, .. } => {
                 if !quick && let Some(approach) = approach {
                     // There is no produced occupant in the foreground hatch yet.
-                    self.boarding.enter(&self.walker, approach.door, false);
+                    self.boarding.enter(&self.walker, approach.door, driver);
                 } else {
                     self.take_seat();
                 }
@@ -495,6 +502,14 @@ impl Game {
         &mut self, ground: &impl Ground, ctl: Controls, dt: f64, options: PlayOptions,
         step_car: impl FnOnce(&mut Car,&mut crate::support::Support,CarStepRequest,f64)->Result<native_car::Step,E>,
     )->Result<bool,E> {
+        self.tick_with_car_step_and_boarding(ground,ctl,dt,options,step_car, |_| false)
+    }
+    /// Same Source Boarding phase; occupied hosts provide the genuine driver.
+    pub fn tick_with_car_step_and_boarding<E>(
+        &mut self,ground:&impl Ground,ctl:Controls,dt:f64,options:PlayOptions,
+        step_car:impl FnOnce(&mut Car,&mut crate::support::Support,CarStepRequest,f64)->Result<native_car::Step,E>,
+        mut evict:impl FnMut(bool)->bool,
+    )->Result<bool,E>{
         self.player_outcomes = Default::default();
         self.native_impacts = Default::default();
         if !self.step_ready_with_options(ground, dt, options) {
@@ -513,8 +528,9 @@ impl Game {
         let ctl = if scripted {
             let previous = self.boarding.door_mask();
             if self.walker.down > 0. {
-                self.boarding.cancel(&self.car, &mut self.walker);
+                if self.boarding.cancel(&self.car, &mut self.walker).evicted.is_some(){evict(false);}
             } else {
+                let mut called=false;
                 let events = self.boarding.update(
                     &mut self.car,
                     &mut self.walker,
@@ -524,8 +540,9 @@ impl Game {
                     } else {
                         1.
                     },
-                    |_| false,
+                    |pulled|{called=true;evict(pulled)},
                 );
+                if !called && let Some(pulled)=events.evicted{evict(pulled);}
                 if let Some(at) = events.left {
                     self.leave_car(ground, at);
                 }

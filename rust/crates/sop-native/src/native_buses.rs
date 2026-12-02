@@ -1,5 +1,6 @@
-//! Complete actual-feed bus owner. Traffic keeps the only car/lease/mover; this
-//! owner keeps source route captions, waiting-board policy and passenger state.
+//! Complete actual-feed bus owner. Scheduled cars stay with Traffic; actual F
+//! transfers the same body to the existing player/Motion owner. This owner keeps
+//! Source Car.line captions, waiting-board policy and passenger state.
 use crate::{
     native_bus_assets::Prepared,
     native_bus_board::Board,
@@ -58,6 +59,7 @@ pub struct State {
     pub alightings: u64,
     pub last_landing: Option<Landing>,
     pub hold: Option<&'static str>,
+    pub(crate) restored:Option<CityActorId>,
     records: Vec<Record>,
     pending: Option<Pending>,
     pub initial_left: usize,
@@ -92,6 +94,7 @@ impl State {
             alightings: 0,
             last_landing: None,
             hold: None,
+            restored:None,
             records: Vec::with_capacity(1024),
             pending: None,
             initial_left: 3,
@@ -287,9 +290,9 @@ impl State {
         self.board.due.clear();
         self.hold = None;
     }
-    pub fn reap(&mut self, t: &NativeTraffic, m: &NativeMotion) {
+    pub fn reap(&mut self, t: &NativeTraffic, m: &NativeMotion, owned:Option<CityActorId>) {
         self.records
-            .retain(|r| t.vehicle(r.id).is_some() || m.vehicle(r.id).is_some());
+            .retain(|r| t.vehicle(r.id).is_some() || m.vehicle(r.id).is_some() || owned==Some(r.id));
     }
     fn source_support(&self, world: &impl Ground) -> bool {
         let Some(p) = &self.pending else {
@@ -617,6 +620,7 @@ impl State {
         detail: bool,
         reach: f64,
         night: bool,
+        owned:Option<(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,bool)>,
     ) -> Result<()> {
         if !r.buses_ready(&self.assets.models) {
             return Ok(());
@@ -625,34 +629,19 @@ impl State {
             [12., 16., 20., 30., 40., 60.].contains(&reach),
             "Source bus detail tier reach"
         );
-        self.reap(t, m);
+        self.reap(t, m,owned.map(|v|v.0));
         self.rows.clear();
         for rec in &mut self.records {
-            let (v, traffic) = if let Some(v) = t.vehicle(rec.id) {
-                (v, true)
-            } else if let Some(v) = m.vehicle(rec.id) {
-                (v, false)
-            } else {
-                continue;
-            };
-            let c = &v.car;
-            let kind = match c.body_key() {
-                "bus" => 0,
-                "minibus" => 1,
-                _ => anyhow::bail!("bus record changed actual body class"),
-            };
-            let transform = if traffic {
-                t.poses()
-                    .iter()
-                    .find(|p| p.id == rec.id)
-                    .map(|p| p.transform)
-            } else {
-                m.loose()
-                    .iter()
-                    .find(|p| p.vehicle().id() == rec.id)
-                    .and_then(|p| p.retained_transform())
-            }
-            .context("bus actual retained body picture")?;
+            let (c, traffic, transform, driver) = if let Some((id,c,pose,driver))=owned.filter(|v|v.0==rec.id) {
+                let _=id;(c,false,pose,driver)
+            }else if let Some(v)=t.vehicle(rec.id){
+                let pose=t.poses().iter().find(|p|p.id==rec.id).map(|p|p.transform).context("bus actual Traffic picture")?;
+                (&v.car,true,pose,true)
+            }else if let Some(v)=m.vehicle(rec.id){
+                let pose=m.loose().iter().find(|p|p.vehicle().id()==rec.id).and_then(|p|p.retained_transform()).context("bus actual loose picture")?;
+                (&v.car,false,pose,false)
+            }else{continue};
+            let kind=match c.body_key(){"bus"=>0,"minibus"=>1,_=>anyhow::bail!("bus record changed actual body class")};
             let model = transform.render_matrix_f64().to_cols_array_2d();
             let close = detail
                 && (c.x - camera.eye[0]).hypot(c.y + camera.eye[2])
@@ -681,7 +670,7 @@ impl State {
             self.rows.push(base);
             if close {
                 self.rows.push(Instance { surface: 2, ..base });
-                if traffic {
+                if driver {
                     self.rows.push(Instance { surface: 3, ..base });
                 }
             }
@@ -690,6 +679,17 @@ impl State {
                     self.rows.push(Instance { surface, ..base });
                 }
             }
+        }
+        // Source saves do not retain Car.line. An actual restored Bus has its
+        // authentic body/driver anchor with blank boards, never a fake BusRun.
+        if let Some(id)=self.restored.filter(|id|!self.records.iter().any(|r|r.id==*id)) {
+            let actual=owned.filter(|v|v.0==id).map(|p|(p.1,p.2,p.3)).or_else(||m.vehicle(id).and_then(|v|m.loose().iter().find(|p|p.vehicle().id()==id).and_then(|p|p.retained_transform()).map(|pose|(&v.car,pose,false))));
+            if let Some((c,pose,driver))=actual{
+                let close=detail&&(c.x-camera.eye[0]).hypot(c.y+camera.eye[2])<reach;
+                let on=night&&(owned.is_some_and(|p|p.0==id)||c.speed()>=0.5);
+                let base=Instance{id:id.encoded(),kind:usize::from(c.body_key()=="minibus") as u32,surface:if close{1}else{0},slot:None,route:0,lamps:u32::from(c.damage_state().map_or(0,|d|d.broken()))+u32::from(on)*16+if c.braking{64}else{u32::from(on)*32},model:pose.render_matrix_f64().to_cols_array_2d(),doors:c.door.map_or([0.;4],|d|d[..4].try_into().unwrap())};
+                self.rows.push(base);if close{self.rows.push(Instance{surface:2,..base});if driver{self.rows.push(Instance{surface:3,..base});}}
+            }else{self.restored=None;}
         }
         ensure!(
             self.rows.len() <= sop_render::bus_service::MAX_INSTANCES,

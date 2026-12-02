@@ -17,10 +17,10 @@ impl NativePlayerVehicle {
         look: Look,
     ) -> Result<(Support, presentation::Transform), Error> {
         self.validate_adoption_state(game, look)?;
-        if !vehicle.has_empty_cabin() {
+        if !(vehicle.has_empty_cabin() || vehicle.empty_source_bus()) {
             return Err(Error::Occupied);
         }
-        if !CityVehicle::supported_player_four_wheel(&vehicle.car) {
+        if !(CityVehicle::supported_player_four_wheel(&vehicle.car) || vehicle.empty_source_bus()) {
             return Err(Error::InvalidGame);
         }
         if self.original_present() && self.retained_transform(Key::Foreground).is_none() {
@@ -39,6 +39,33 @@ impl NativePlayerVehicle {
         Ok((support, pose))
     }
 
+    /// Source F has left the actual passenger ride and released this exact lease.
+    /// Its genuine driver remains until the existing GetIn hook evicts it.
+    #[allow(clippy::result_large_err)]
+    pub fn enter_scheduled_bus(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{
+        let prepared=(|| {
+            self.validate_adoption_state(game,look)?;
+            if !transfer.vehicle().pending_bus_driver(){return Err(Error::Occupied);}
+            if self.original_present() && self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
+            let v=transfer.vehicle();
+            native_car::readiness(&v.car,world,0.05).map_err(|_|Error::Unready)?;
+            let support=super::seat::tracked(&v.car,&v.support,world)?;
+            let pose=presentation::car_transform(&v.car,&support,world).map_err(|_|Error::Unready)?;
+            let plan=game.interaction_plan_for_car(&v.car,&support,world).ok_or(Error::Unreachable)?;
+            if !matches!(plan,sop_core::interaction::Plan::Enter{approach:Some(_),..}){return Err(Error::Unreachable);}
+            Ok((support,pose))
+        })();
+        let (support,pose)=match prepared {Ok(p)=>p,Err(error)=>return Err(RejectedControl{error,transfer})};
+        self.take_control_for_phase(game,transfer,motion,ControlPhase::Entering)?;
+        self.return_motion.source_index=Some(motion.loose().len());
+        self.return_motion.transform=Some(pose);self.self_look=Some(look);game.car_support=support;
+        assert!(game.interact_with_driver(world),"preflighted actual bus approach changed");
+        Ok(())
+    }
+    pub fn retain_bus_refusal(&mut self,rejected:RejectedControl)->Error{let error=rejected.error;self.stranded=Some(rejected.transfer);self.fault=Some(error);error}
+    pub fn bus_driver_released(&mut self,driver:sop_core::traffic::BusDriver)->Result<(),Error>{
+        self.city.as_mut().ok_or(Error::NotControlled)?.release_bus_driver(driver).map_err(|_|Error::InvalidGame)
+    }
     #[allow(
         clippy::result_large_err,
         reason = "Refusal retains the actual body and linear slot permit"

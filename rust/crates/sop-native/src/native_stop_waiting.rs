@@ -125,6 +125,8 @@ struct Pending {
 }
 pub struct State {
     epoch: u32,
+    mine:Option<(CityActorId,bool)>,
+    closing:Option<CityActorId>,
     clock: f64,
     frame: u64,
     serial: u64,
@@ -150,6 +152,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             epoch: 0,
+            mine:None,closing:None,
             clock: 0.,
             frame: 0,
             serial: 0,
@@ -448,6 +451,25 @@ impl State {
             self.overflow += 1
         }
     }
+    fn by_bus(s:&Stop,c:&sop_core::driving::Car)->bool{
+        let dx=s.point[0]-c.x;let dy=s.point[1]-c.y;
+        s.key.kind==Kind::Bus && (c.h-s.angle).cos()>0.7 && (dx*c.h.cos()+dy*c.h.sin()).abs()<c.dimensions().length/2.+8. && (dx*c.h.sin()-dy*c.h.cos()).abs()<8.
+    }
+    pub(crate) fn take_closed_bus(&mut self)->Option<CityActorId>{self.closing.take()}
+    pub(crate) fn driven_doors_open(&self,id:CityActorId)->bool{self.mine==Some((id,false))}
+    pub(crate) fn toggle_driven_doors(&mut self,id:CityActorId,c:&mut sop_core::driving::Car)->bool{
+        if self.mine.is_some_and(|m|m.0==id){self.mine=None;c.passenger_doors(false);return true;}
+        if self.mine.is_some()||c.speed()>0.3||!self.queues.iter().any(|q|Self::by_bus(&q.stop,c)){return false;}
+        self.mine=Some((id,false));c.passenger_doors(true);true
+    }
+    fn driven_standing(&mut self,id:CityActorId,c:&sop_core::driving::Car,reference:&str,destination:&str){
+        let Some(s)=self.queues.iter().find(|q|Self::by_bus(&q.stop,c)).map(|q|&q.stop) else{return};
+        let end=!reference.is_empty()&&s.name==destination;
+        let size=c.dimensions();let out=size.width/2.+0.35;
+        let ds:&[f64]=if size.length<10.{&[size.length/2.-2.75,-size.length/2.+2.6]}else{&[size.length/2.-1.35,0.6,-3.8]};
+        let doors=ds.iter().map(|d|Door{point:[c.x+c.h.cos()*d+c.h.sin()*out,c.y+c.h.sin()*d-c.h.cos()*out],normal:[c.h.sin(),-c.h.cos()]}).collect();
+        self.admit_standing(Standing{key:Vehicle::Bus(id),kind:Kind::Bus,reference:reference.trim().into(),end,doors,point:[c.x,c.y],angle:c.h,length:size.length,station:None});
+    }
     fn standing(
         &mut self,
         traffic: &NativeTraffic,
@@ -723,6 +745,7 @@ impl State {
         traffic: &mut NativeTraffic,
         mut trams: Option<&mut native_tram_service::State>,
         funicular: &native_funicular::State,
+        mut driven:Option<(CityActorId,&mut sop_core::driving::Car,bool,&str,&str)>,
         field: &Footfall,
         wardrobe: Wardrobe,
         protected: usize,
@@ -740,6 +763,13 @@ impl State {
         self.clock += dt;
         self.frame += 1;
         self.standing(traffic, trams.as_deref(), funicular);
+        if let Some((id,c,driving,reference,destination))=driven.as_mut(){
+            if self.mine.is_some_and(|m|m.0!=*id){self.closing=self.mine.take().map(|m|m.0);}
+            if self.mine.is_some_and(|m|m.0==*id){
+                if self.mine.unwrap().1 || !*driving || c.speed()>1.{c.passenger_doors(false);self.mine=None;}
+                else{self.driven_standing(*id,c,reference,destination);}
+            }
+        }else{self.closing=self.mine.take().map(|m|m.0);}
         if let Some(p) = &self.pending
             && let Some(id) = crowd.waiting_spawn(
                 graph, world, p.point, p.normal, wardrobe, protected, r, ready,
@@ -1002,9 +1032,11 @@ impl State {
                     boarding = true;
                     wi += 1;
                 }
+                if self.mine.is_some_and(|m|Some(Vehicle::Bus(m.0))==q.at) && !boarding && q.leaving==0 && self.clock-q.arrived>3.{self.mine.as_mut().unwrap().1=true;}
                 if (boarding || q.leaving > 0) && self.clock - q.arrived < 25. {
                     match a.key {
-                        Vehicle::Bus(id) => traffic.hold_waiting_bus(id)?,
+                        Vehicle::Bus(id) if self.mine.is_none_or(|m|m.0!=id)=>traffic.hold_waiting_bus(id)?,
+                        Vehicle::Bus(_)=>{},
                         Vehicle::Tram(id) => {
                             if let Some(v) =
                                 trams.as_deref_mut().and_then(|t| t.service.actor_mut(id))
@@ -1061,6 +1093,6 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs[w.reference],"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_bus_tram_driving"]})
+        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs[w.reference],"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_tram_driving"]})
     }
 }

@@ -56,6 +56,12 @@ impl Ride {
                 "bus passenger agent is no longer present",
             ))
     }
+    /// Linear authority for Source F: only an actual hired passenger may select
+    /// this exact scheduled body. Leaving the ride does not retarget this permit.
+    pub fn takeover_permit(&self, t: &Traffic) -> Result<Takeover, NetworkError> {
+        let a = self.actual(t)?;
+        Ok(Takeover { owner: self.owner.clone(), id: a.vehicle().id() })
+    }
     pub fn boardable(
         &self,
         t: &Traffic,
@@ -250,5 +256,20 @@ impl Ride {
         self.held = 0.;
         self.waiting = false;
         Ok(())
+    }
+}
+
+/// No Clone/public constructor: a numeric actor key is not a takeover authority.
+pub struct Takeover {
+    owner: DriveGraphIdentity,
+    id: CityActorId,
+}
+impl Takeover {
+    pub fn id(&self) -> CityActorId { self.id }
+    pub fn release(self, t: &mut Traffic) -> Result<(CityVehicle, crate::traffic::BusDriver), NetworkError> {
+        if !t.owns_identity(&self.owner) || t.bus_agent(self.id).is_none_or(|a| a.hired()) {
+            return Err(NetworkError::Invalid("bus takeover requires completed actual passenger leave"));
+        }
+        t.detach_passenger_bus(self.id)
     }
 }

@@ -332,7 +332,7 @@ impl WriteJob {
         let data = if car.is_some_and(|c| {
             matches!(
                 c.type_key,
-                "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi"
+                "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus"
             )
         }) {
             four_wheel::source_optionals(data)?
@@ -399,6 +399,8 @@ impl WriteJob {
                 .map(|d| four_wheel::taxi_capture_baseline(base, d))
                 .transpose()?;
             let base = taxi_baseline.as_ref().unwrap_or(base);
+            let bus_baseline=descriptor.filter(|d|matches!(d.type_key,"bus"|"minibus")&&same_car&&!baseline_on_foot).map(|d|four_wheel::bus_capture_baseline(base,d)).transpose()?;
+            let base=bus_baseline.as_ref().unwrap_or(base);
             let new_vehicle = car_input.filter(|_| baseline_on_foot || !same_car);
             let data = if let Some(car) = new_vehicle {
                 live::capture_new_vehicle(base, &self.index, input, car)?

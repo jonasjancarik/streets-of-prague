@@ -271,7 +271,7 @@ pub enum Command {
     /// Same ordinary tram E/B/W/S/number-key handler; no remote travel.
     Tram { key:TramKey },
     /// Same ordinary Source bus E/B/W/S/number-key handler, no actor injection.
-    Bus { key:TramKey },
+    Bus { key:BusKey },
     Funicular{key:TramKey},
     Photo { #[serde(flatten)] action: PhotoAction },
     /// Input-only native wheel harness, browser positive-down CSS pixels.
@@ -487,3 +487,7 @@ pub enum SavedGamesAction {
 #[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum TramKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next,Previous}
+
+#[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum BusKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next,Previous,Takeover,Doors}

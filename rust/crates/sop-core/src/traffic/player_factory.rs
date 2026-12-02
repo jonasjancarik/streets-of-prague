@@ -50,7 +50,7 @@ impl CityVehicle {
         support: &Support,
         paint: &str,
     ) -> Result<(), NetworkError> {
-        if !Self::supported_player_four_wheel(car)
+        if !(Self::supported_player_four_wheel(car)||Self::supported_bus_body(car))
             || crate::driving::body_contact::validate(car).is_err()
             || car.physical.is_some()
             || car.tree_escape.is_some()
@@ -93,6 +93,7 @@ impl CityVehicle {
                 .four_wheel()
                 .is_some_and(|c| c.class == FourWheelClass::Taxi)
                 && paint != Self::PLAYER_TAXI_PAINT)
+            || (Self::supported_bus_body(car)&&paint!=Self::SOURCE_BUS_PAINT)
         {
             return Err(NetworkError::Invalid(
                 "unsupported restored four-wheel paint",
@@ -122,10 +123,8 @@ impl CityVehicle {
         let identity = ids.allocate()?;
         Ok(Self {
             identity,
-            car,
-            support,
-            paint: Cow::Owned(owned_paint),
-            cabin: CabinProvenance::RestoredPlayer,
+            cabin: if Self::supported_bus_body(&car){CabinProvenance::SourceBusDriverReleased}else{CabinProvenance::RestoredPlayer},
+            car,support,paint:Cow::Owned(owned_paint),
             _allocation: allocation,
         })
     }

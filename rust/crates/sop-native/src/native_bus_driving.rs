@@ -1,0 +1,246 @@
+//! Source F / GetIn over actual scheduled Bus/Minibus ownership.
+use super::*;
+impl App {
+    pub(crate) fn bus_takeover(&mut self) -> Result<bool> {
+        if !self.bus_active() {
+            return Ok(false);
+        }
+        if self
+            .police
+            .inspector
+            .as_ref()
+            .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide)
+        {
+            return Ok(true);
+        }
+        ensure!(
+            self.options.rapier_r2,
+            "bus driving requires the admitted Rapier R2 authority"
+        );
+        ensure!(
+            self.bus_service.driver.is_none() && self.player_vehicle.city_id().is_none(),
+            "actual bus driver owner occupied"
+        );
+        let owner = self.bus_service.owner.as_ref().unwrap();
+        ensure!(
+            self.gpu
+                .as_ref()
+                .is_some_and(|g| owner.pictures_ready(&g.renderer)),
+            "actual bus body/captions preparing"
+        );
+        let permit = owner.ride.takeover_permit(
+            self.city_traffic
+                .as_ref()
+                .context("actual bus Traffic")?
+                .core_traffic(),
+        )?;
+        let id = permit.id();
+        let reservation = self
+            .city_motion
+            .as_ref()
+            .context("actual bus return owner preparing")?
+            .0
+            .reserve_city_control_slot(id)
+            .map_err(|e| anyhow::anyhow!("bus return: {e:?}"))?;
+        // F deliberately leaves even between stops, exactly before ordinary
+        // enterOrExit restricted to this same car. No alternative is selected.
+        self.bus_alight()?;
+        let world = GroundView::new(
+            &self.mvp.as_ref().context("actual bus World")?.world,
+            self.streaming.as_ref(),
+        );
+        let v = self
+            .city_traffic
+            .as_ref()
+            .unwrap()
+            .vehicle(id)
+            .context("actual bus after Source leave")?;
+        if self
+            .game
+            .interaction_plan_for_car(&v.car, &v.support, &world)
+            .is_none()
+        {
+            return Ok(true);
+        }
+        let graph = &self
+            .streaming
+            .as_ref()
+            .context("actual bus walk graph")?
+            .navigation
+            .walk;
+        let driver = self
+            .city_crowd
+            .as_mut()
+            .context("actual driver shared Crowd preparing")?
+            .reserve_bus_driver(graph)?;
+        let (vehicle, authority) = match self
+            .city_traffic
+            .as_mut()
+            .unwrap()
+            .take_passenger_bus(permit)
+        {
+            Ok(v) => v,
+            Err(e) => {
+                self.city_crowd
+                    .as_mut()
+                    .unwrap()
+                    .cancel_bus_driver_reservation(driver);
+                return Err(e.into());
+            }
+        };
+        let motion = &mut self.city_motion.as_mut().unwrap().0;
+        let transfer = reservation.attach(vehicle);
+        self.bus_service.driver = Some((authority, driver));
+        if let Err(r) = self.player_vehicle.enter_scheduled_bus(
+            &mut self.game,
+            transfer,
+            motion,
+            &world,
+            sop_core::crowd::Look::SOURCE_SELF,
+        ) {
+            let error = self.player_vehicle.retain_bus_refusal(r);
+            anyhow::bail!("preflighted bus takeover changed, actual owner retained: {error:?}");
+        }
+        self.controlled_appearance = Some(crate::presentation::ControlledAppearance::from_owner(
+            &self.game,
+            &self.player_vehicle,
+        )?);
+        self.foreground_bodies = None;
+        self.bus_service.takeovers += 1;
+        Ok(true)
+    }
+    pub(crate) fn prepare_bus_eviction(&mut self, dt: f64, cancel: bool) -> Result<bool> {
+        let Some((_, driver)) = &mut self.bus_service.driver else {
+            return Ok(true);
+        };
+        let pulled = if cancel {
+            Some(false)
+        } else {
+            self.game
+                .boarding
+                .eviction_due(&self.game.car, &self.game.walker, dt)
+        };
+        let Some(pulled) = pulled else {
+            return Ok(true);
+        };
+        let door = self
+            .game
+            .boarding
+            .play
+            .context("actual bus driver entry phase absent")?
+            .door();
+        let world = GroundView::new(
+            &self.mvp.as_ref().context("actual driver World")?.world,
+            self.streaming.as_ref(),
+        );
+        let exit = native_crowd::DriverExit::source(&self.game.car, door, pulled, &world)?;
+        let graph = &self
+            .streaming
+            .as_ref()
+            .context("actual driver walk graph")?
+            .navigation
+            .walk;
+        let season = sop_core::season::Season::at(self.progress.season_day)
+            .context("actual driver season")?;
+        let wardrobe = sop_core::crowd::Wardrobe {
+            cold: season.cold,
+            warm: season.shares()[1],
+        };
+        let crowd = self
+            .city_crowd
+            .as_mut()
+            .context("actual driver shared Crowd")?;
+        let visuals = &self.crowd_visuals;
+        crowd
+            .prepare_bus_driver(
+                driver,
+                exit,
+                graph,
+                &world,
+                wardrobe,
+                &mut || self.random.draw(),
+                &mut |p| visuals.as_ref().is_some_and(|v| v.ready_person(p)),
+            )
+            .map_err(Into::into)
+    }
+    pub(crate) fn finish_bus_eviction(&mut self) -> Result<()> {
+        let Some((authority, _)) = self.bus_service.driver.take() else {
+            anyhow::bail!("actual bus eviction authority absent")
+        };
+        self.player_vehicle
+            .bus_driver_released(authority)
+            .map_err(|e| anyhow::anyhow!("bus driver owner: {e:?}"))?;
+        let stream = self
+            .streaming
+            .as_ref()
+            .context("actual carjack navigation")?;
+        let world = GroundView::new(
+            &self.mvp.as_ref().context("actual carjack World")?.world,
+            Some(stream),
+        );
+        let env = native_police_main::Environment {
+            world: &world,
+            stream,
+            signals: self.signal_head_placement.as_ref(),
+            clock: self.progress.clock.t,
+            camera: self.camera.context("actual carjack camera")?,
+            radius: 430.,
+            nearby: self.police.nearby.as_ref(),
+        };
+        let police = self
+            .police
+            .owner
+            .as_mut()
+            .context("actual carjack Police")?;
+        police.crime(
+            sop_core::police::Crime::Carjack,
+            [self.game.car.x, self.game.car.y],
+            None,
+            &env,
+            self.city_traffic.as_mut().unwrap(),
+            &mut self.city_motion.as_mut().unwrap().0,
+            self.city_crowd.as_ref().unwrap(),
+            &stream.navigation,
+            &stream.coverage,
+            self.lighting_state.map_or(0., |s| s.dark),
+            &mut || self.random.draw(),
+        )?;
+        Ok(())
+    }
+    pub(crate) fn bus_cancel_entry(&mut self) -> Result<()> {
+        ensure!(
+            self.prepare_bus_eviction(0., true)?,
+            "actual driver cancellation assets preparing"
+        );
+        let world = GroundView::new(&self.mvp.as_ref().unwrap().world, self.streaming.as_ref());
+        let mut published = None;
+        self.game.cancel_boarding_with_driver(|_| {
+            let d = &mut self.bus_service.driver.as_mut().unwrap().1;
+            match self
+                .city_crowd
+                .as_mut()
+                .unwrap()
+                .publish_bus_driver(d, &world, &mut || self.random.draw())
+            {
+                Ok((id, shared)) => {
+                    published = Some(Ok(id));
+                    shared
+                }
+                Err(e) => {
+                    published = Some(Err(e));
+                    false
+                }
+            }
+        });
+        if let Some(id) = published {
+            self.bus_service.last_driver = Some(id?);
+            self.finish_bus_eviction()?;
+        }
+        self.player_vehicle
+            .reconcile_boarding(&mut self.game, &mut self.city_motion.as_mut().unwrap().0)
+            .map_err(|e| anyhow::anyhow!("bus cancellation: {e:?}"))?;
+        self.controlled_appearance = None;
+        self.foreground_bodies = None;
+        Ok(())
+    }
+}

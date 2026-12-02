@@ -156,6 +156,22 @@ impl Boarding {
             ..Default::default()
         }
     }
+    /// Predict the existing hook so the host can hold unavailable assets before
+    /// advancing this phase or consuming the same constructor twice.
+    pub fn eviction_due(&self, car: &Car, w: &Walker, dt: f64) -> Option<bool> {
+        let Play::In { door, phase, t, driver: true, .. } = self.play? else { return None };
+        if w.down > 0. { return Some(false); }
+        match phase {
+            InPhase::Open if door.n != 1 && t < LATCH && t + dt >= LATCH => Some(false),
+            InPhase::Pull if t + dt >= 0.30 => Some(true),
+            InPhase::Walk if t + dt > 4. => {
+                let [x, y] = car.interaction_vehicle().beside(door, 0.55);
+                let speed = car.speed() * (-5. * dt).exp();
+                (!(distance(x - w.x, y - w.y) < 0.08 && speed < 0.8)).then_some(false)
+            }
+            _ => None,
+        }
+    }
     /// `evict` is the actual actor hook's shared-door answer. The live empty
     /// hatch passes false; future occupied vehicles must supply their real actor.
     pub fn update(

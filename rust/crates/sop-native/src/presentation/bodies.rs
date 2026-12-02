@@ -45,7 +45,7 @@ impl ControlledAppearance {
             rider.look
         } else {
             ensure!(
-                supported_four_wheel(&game.car),
+                (supported_four_wheel(&game.car)||sop_core::traffic::CityVehicle::supported_bus_body(&game.car)),
                 "controlled four-wheel body unsupported"
             );
             let profile = game.car.four_wheel().unwrap();
@@ -125,7 +125,7 @@ impl<'a> BodyContext<'a> {
         if let Some(id) = owner.city_id() {
             ensure!(
                 owner.city_kind() == Some(game.car.kind())
-                    && (game.car.two_wheel().is_some() || supported_four_wheel(&game.car)),
+                    && (game.car.two_wheel().is_some() || (supported_four_wheel(&game.car)||sop_core::traffic::CityVehicle::supported_bus_body(&game.car))),
                 "unsupported controlled body role"
             );
             let a = appearance.context("cold SELF appearance absent")?;
@@ -192,6 +192,7 @@ impl<'a> BodyContext<'a> {
                 hatch: HatchInput::from_game(self.game, night),
                 cycle: None,
                 city_four_wheel: None,
+                bus_seat:None,
             });
         };
         let pose = if self.original_omitted {
@@ -226,6 +227,9 @@ impl<'a> BodyContext<'a> {
         ) }
         .map_err(|e| anyhow::anyhow!("explicit foreground pose: {e:?}"))?;
         let c = &self.game.car;
+        if sop_core::traffic::CityVehicle::supported_bus_body(c) {
+            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night),cycle:None,city_four_wheel:None,bus_seat:None});
+        }
         if supported_four_wheel(c) {
             let role = match self.game.boarding.play {
                 Some(sop_core::boarding::Play::In { .. }) => ControlledRole::Entering,
@@ -238,6 +242,7 @@ impl<'a> BodyContext<'a> {
                 frame,
                 hatch: HatchInput::from_body(self.hatch, false, night),
                 cycle: None,
+                bus_seat:None,
                 city_four_wheel: Some(ControlledFourWheel {
                     external:c.external_motion,
                     id,
@@ -288,6 +293,7 @@ impl<'a> BodyContext<'a> {
             hatch: HatchInput::from_body(self.hatch, false, night),
             cycle: Some(mounted),
             city_four_wheel: None,
+            bus_seat:None,
         })
     }
 }
@@ -387,6 +393,7 @@ pub struct BodyFrame {
     pub hatch: HatchInput,
     pub cycle: Option<MountedSelf>,
     pub city_four_wheel: Option<ControlledFourWheel>,
+    pub bus_seat:Option<sop_world::models::avatar::AvatarSeat>,
 }
 fn supported_four_wheel(c: &Car) -> bool {
     c.four_wheel().is_some_and(|p| {

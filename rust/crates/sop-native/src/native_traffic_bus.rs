@@ -74,6 +74,7 @@ impl NativeTraffic {
         }
         Ok(())
     }
+    pub(crate) fn take_passenger_bus(&mut self,permit:sop_core::buses::Takeover)->Result<(sop_core::traffic::CityVehicle,sop_core::traffic::BusDriver),NetworkError>{permit.release(&mut self.traffic)}
     pub(crate) fn core_traffic(&self) -> &Traffic {
         &self.traffic
     }

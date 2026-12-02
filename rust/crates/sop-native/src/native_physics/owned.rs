@@ -22,7 +22,7 @@ impl Controller {
         match self {Self::FourWheel(v)=>Some(v.class()),Self::Bike(_)=>None}
     }
     pub fn matches(&self,car:&Car)->bool{
-        match self {Self::FourWheel(v)=>v.matches(car)&&sop_core::traffic::CityVehicle::supported_player_four_wheel(car),Self::Bike(v)=>car.kind()==sop_core::driving::VehicleKind::TwoWheel(v.kind())}
+        match self {Self::FourWheel(v)=>v.matches(car)&&(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)),Self::Bike(v)=>car.kind()==sop_core::driving::VehicleKind::TwoWheel(v.kind())}
     }
     pub fn insert(
         b: &mut Backend,

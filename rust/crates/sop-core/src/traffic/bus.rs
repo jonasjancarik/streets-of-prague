@@ -382,11 +382,31 @@ mod tests {
                 .vehicle,
             id
         );
+        let permit = ride.takeover_permit(&t).unwrap();
+        assert_eq!(permit.id(), id);
+        assert!(ride.takeover_permit(&t).unwrap().release(&mut t).is_err());
         ride.leave(&mut t).unwrap();
         assert!(!t.bus_agent(id).unwrap().hired());
         assert_eq!(t.agents().len(), 1);
+        assert!(ride.takeover_permit(&t).is_err());
+        let (vehicle, driver) = permit.release(&mut t).unwrap();
+        assert_eq!(vehicle.id(), id);
+        assert_eq!(driver.id(), id);
+        assert!(t.bus_agent(id).is_none());
+        assert!(vehicle.pending_bus_driver());
+        assert!(!vehicle.has_empty_cabin());
+        assert!(!vehicle.empty_source_bus());
+        let (car, support, mut owner) = vehicle.into_parts();
+        owner.release_bus_driver(driver).unwrap();
+        let vehicle = owner.join(car, support);
+        assert!(vehicle.empty_source_bus());
+        assert_eq!(vehicle.id(), id);
+        assert!(!CityVehicle::supported_player_four_wheel(&vehicle.car));
+        assert_eq!(draws.get(), 4, "ownership did not invent constructor draws");
         drop(ride);
         drop(t);
+        assert!(ids.is_live(id));
+        drop(vehicle);
         assert_eq!(ids.available(), before);
         drop(ids);
         drop(batch);

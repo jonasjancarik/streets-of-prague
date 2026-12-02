@@ -8,7 +8,7 @@ mod detour;
 mod ride;
 mod start;
 pub use detour::Detour;
-pub use ride::{Exit, Ride, Seat};
+pub use ride::{Exit, Ride, Seat, Takeover};
 pub use start::{Start, Starts};
 pub const PLAN_CAP: usize = 4096;
 const OFF: f64 = 12.;

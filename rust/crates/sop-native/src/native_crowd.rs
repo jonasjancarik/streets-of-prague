@@ -192,6 +192,7 @@ pub struct NativeCrowd {
     mission: Option<mission::Reservation>,
     pending_mission: Option<u64>,
     waiting_spawn: Option<waiting::Spawn>,
+    driver_reserved: bool,
 }
 impl NativeCrowd {
     #[cfg(feature="rapier-physics")]
@@ -264,9 +265,10 @@ impl NativeCrowd {
             mission: None,
             pending_mission: None,
             waiting_spawn: None,
+            driver_reserved: false,
         })
     }
-    pub fn future_actor_obligations(&self)->usize{self.waiting_future()+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())}
+    pub fn future_actor_obligations(&self)->usize{usize::from(self.driver_reserved)+self.waiting_future()+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())}
     pub fn spare_ejections(&self) -> usize {
         if self.fault().is_some() || self.core.pending().is_some() {
             return 0;
@@ -278,6 +280,7 @@ impl NativeCrowd {
             .saturating_sub(self.r2_ejection_count())
             .min(self.ids.available())
             .saturating_sub(ambient)
+            .saturating_sub(usize::from(self.driver_reserved))
     }
     #[allow(dead_code, reason = "Additive cycle contact host API")]
     pub(crate) fn preflight_cycle_ejection(&self, graph: &WalkGraph) -> Result<(), NetworkError> {
@@ -948,3 +951,8 @@ mod road_tests {
         }
     }
 }
+
+#[path="native_crowd/bus_driver.rs"]
+mod bus_driver;
+#[allow(unused_imports,reason="Lightweight path-imported Crowd carriers do not install the Main bus owner")]
+pub(crate) use bus_driver::{Driver,DriverExit};

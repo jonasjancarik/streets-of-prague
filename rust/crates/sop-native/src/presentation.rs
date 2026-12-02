@@ -317,7 +317,8 @@ impl ForegroundPoses {
             }
         }
         let a = game.walker.animation;
-        let seat = if game.driving && four_wheel.is_some() {
+        let bus_seat=bodies.and_then(|b|b.bus_seat);
+        let seat = if game.driving && bus_seat.is_some(){bus_seat}else if game.driving && four_wheel.is_some() {
             let picture = city.as_ref().context("actual city cabin picture absent")?;
             picture.packet.seat(
                 picture.source,
@@ -390,7 +391,7 @@ impl ForegroundPoses {
         let forward = (glam::DVec3::from_array(camera.target)
             - glam::DVec3::from_array(camera.eye))
         .normalize();
-        let view = if mounted.is_some() || (four_wheel.is_some() && game.driving) {
+        let view = if mounted.is_some() || ((four_wheel.is_some()||bus_seat.is_some()) && game.driving) {
             game.car_support.view(ground)
         } else {
             game.walker_support.view(ground)

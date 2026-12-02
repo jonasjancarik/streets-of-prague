@@ -174,7 +174,7 @@ impl App {
             // Cold source-restored cars can transfer directly. An already
             // legacy-simulated takeover keeps its existing authority until the
             // explicit hot handoff is implemented; never erase its state.
-            (sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)&&self.game.car.physical.is_none())||matches!(self.game.car.kind(),sop_core::driving::VehicleKind::TwoWheel(_))
+            ((sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)||sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car))&&self.game.car.physical.is_none())||matches!(self.game.car.kind(),sop_core::driving::VehicleKind::TwoWheel(_))
         }));
         if owned_id.is_some()&&self.player_vehicle.city_id().is_some_and(|id|Some(id)!=owned_id){hold!("actual_second_owned_vehicle_unsupported");}
         let owned=if let Some(id)=owned_id{
@@ -614,6 +614,7 @@ pub fn tick(
     options: PlayOptions,
     input: &Inputs,
     epoch: u64,
+    mut evict:impl FnMut(bool)->bool,
 ) -> Result<bool> {
     let player_city=player.city_id();
     let original_present=player.original_present();
@@ -627,12 +628,12 @@ pub fn tick(
             physics.run_r2_without_original(epoch,Some((id,&mut v.car,None)),input,options.road_conditions,&mut borrowed.riders)?;
             v.support.track(world,v.car.x,v.car.y);
         }else{physics.run_r2_without_original(epoch,None,input,options.road_conditions,&mut borrowed.riders)?;}
-        let ran=game.tick_with_car_step(world,ctl,dt,options,|_,_,_,_|->Result<native_car::Step>{anyhow::bail!("absent storage Car reached the physical mover")})?;
+        let ran=game.tick_with_car_step_and_boarding(world,ctl,dt,options,|_,_,_,_|->Result<native_car::Step>{anyhow::bail!("absent storage Car reached the physical mover")}, &mut evict)?;
         ensure!(ran,"R2 no-car Game readiness changed after the sole Scene step");
         for p in borrowed.riders.iter_mut().flatten(){p.vehicle.support.track(world,p.vehicle.car.x,p.vehicle.car.y);}
         return Ok(true);
     }
-    let ran = game.tick_with_car_step(
+    let ran = game.tick_with_car_step_and_boarding(
         world,
         ctl,
         dt,
@@ -669,6 +670,7 @@ pub fn tick(
                 Ok(out)
             }
         },
+        &mut evict,
     )?;
     for p in borrowed.riders.iter_mut().flatten(){p.vehicle.support.track(world,p.vehicle.car.x,p.vehicle.car.y);}
     Ok(ran)

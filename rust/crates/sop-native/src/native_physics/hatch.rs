@@ -46,7 +46,7 @@ impl Hatch {
     /// Same controller, only for exact profiles already admitted by the game.
     /// City lease/role and complete source support are the host's preflight.
     pub(super) fn insert_owned_four_wheel(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
-        if !sop_core::traffic::CityVehicle::supported_player_four_wheel(car){return Err(Error::ForeignSource);}
+        if !(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)){return Err(Error::ForeignSource);}
         let class=car.four_wheel().ok_or(Error::ForeignSource)?.class;
         let mut vehicle=Self::insert_class(backend,car,matrix,class)?;
         // A later-admitted body joins the existing Scene clock, never starts a
@@ -68,7 +68,7 @@ impl Hatch {
     fn insert_class(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass)->Result<Self,Error>{
         let c = car.four_wheel().ok_or(Error::Invalid)?;
         if c.class != class
-            || (class==FourWheelClass::Van&&(c.variant.is_some()||!sop_core::traffic::CityVehicle::supported_player_four_wheel(car)))
+            || (class==FourWheelClass::Van&&(c.variant.is_some()||!(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car))))
             || car.external_motion.is_some()
             || car.physical.is_some()
         {

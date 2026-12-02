@@ -18,7 +18,7 @@ export function currentLanding(s,landing,frames=6){
   assert(Math.hypot(w.x-landing.point[0],w.y-landing.point[1])<=7.5*frames/60+1e-8,'current foot left bounded post-alighting fixed steps');
   assert(s.ground_ready&&!s.blocked&&!s.game.driving&&w.flight===null&&w.down<=0&&Math.abs(w.z)<.05,'current alighted foot lost real supported control');
 }
-export async function observeBus({call,step,mark,shot,recordWalkRoute,pauseResume=async s=>s,onPlatform=async()=>{}}){
+export async function observeBus({call,step,mark,shot,recordWalkRoute,pauseResume=async s=>s,onPlatform=async()=>{},onBoarded=null}){
   let s=await call({op:'status'});bus(s);assert(!s.game.driving&&!s.buses.active);
   // The actual source path puts this stop on the westbound176 lane. Walking
   // targets its real pavement side; placed sign coordinates are then authoritative.
@@ -37,7 +37,7 @@ export async function observeBus({call,step,mark,shot,recordWalkRoute,pauseResum
   }
   const actor=s.buses.runtime.actors.find(a=>encoded(a.id)===s.buses.boardable),id=actor.id,money=s.progress.money;
   s=await call({op:'bus',key:'interact'});assert(s.buses.active,'actual inspector/body admission must finish boarding');s=await step({},1);passenger(s,id);
-  s=await call({op:'bus',key:'ticket'});assert.equal(s.progress.money,money-46);assert.equal(s.buses.pid,null);s=await shot('bus176-boarded-third','third');await shot('bus176-boarded-eye','eye');await shot('bus176-boarded-top','overhead');
+  s=await call({op:'bus',key:'ticket'});assert.equal(s.progress.money,money-46);assert.equal(s.buses.pid,null);if(onBoarded)return onBoarded({id,actor:{...actor,kind:s.buses.runtime.actors.find(a=>same(a.id,id))?.kind??'bus'},money});s=await shot('bus176-boarded-third','third');await shot('bus176-boarded-eye','eye');await shot('bus176-boarded-top','overhead');
   s=await call({op:'bus',key:'next'});const destination=s.buses.runtime.destination;assert.equal(destination,actor.stop+1,'ordinary S selects the first stop beyond the boarding stop');
   s=await pauseResume(s);const heldClock=s.progress.clock,heldMoney=s.progress.money;
   let ticks=0;const world=s.buses.time.world_steps,real=s.buses.time.real_frames;

@@ -256,7 +256,12 @@ enum CabinProvenance {
     SourceContactReleased,
     SourceSharedBike,
     SourceStartupBike,
+    BusDriverPending,
+    SourceBusDriverReleased,
 }
+#[path = "traffic/bus_takeover.rs"]
+mod bus_takeover;
+pub use bus_takeover::BusDriver;
 #[path = "traffic/contact_release.rs"]
 mod contact_release;
 #[path = "traffic/player_factory.rs"]

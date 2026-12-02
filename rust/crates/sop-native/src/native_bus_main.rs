@@ -1,4 +1,4 @@
-//! Live actual-feed bus adapter. Traffic owns movement/leases; the existing
+//! Live actual-feed bus adapter. Traffic owns scheduled movement/leases; the existing
 //! transit real-frame loop owns Clock/Wallet/weather/save time for both modes.
 use crate::*;
 use anyhow::ensure;
@@ -15,6 +15,10 @@ pub struct Completed {
 }
 pub struct State {
     pub owner: Option<native_buses::State>,
+    pub(crate) driver:Option<(sop_core::traffic::BusDriver,native_crowd::Driver)>,
+    pub(crate) last_driver:Option<sop_core::city_identity::CityActorId>,
+    pub(crate) takeovers:u64,
+    pub(crate) restored_bus:Option<sop_core::city_identity::CityActorId>,
     prepared: Option<Arc<native_bus_assets::Prepared>>,
     map: Weak<MapIndex>,
     scope: Arc<()>,
@@ -35,6 +39,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             owner: None,
+            driver:None,last_driver:None,takeovers:0,restored_bus:None,
             prepared: None,
             map: Weak::new(),
             scope: Arc::new(()),
@@ -54,6 +59,7 @@ impl Default for State {
     }
 }
 impl State {
+    pub(crate) fn restore_bank(&self)->Option<&Arc<native_bus_assets::Prepared>>{self.prepared.as_ref()}
     pub fn active(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.active())
     }
@@ -85,6 +91,7 @@ impl State {
         }
         self.caption_jobs.clear();
         self.owner = None;
+        self.driver=None;self.last_driver=None;self.restored_bus=None;
         self.permit = None;
         self.ride_at = None;
         self.wait_scale = 1.;
@@ -124,19 +131,20 @@ impl State {
         traffic: Option<&native_traffic::NativeTraffic>,
         renderer: Option<&Renderer>,
     ) -> serde_json::Value {
-        let actors=traffic.map(|t|t.agents().iter().filter_map(|a|{let b=a.bus()?;Some(serde_json::json!({"id":a.vehicle().id(),"route":self.owner.as_ref().and_then(|o|o.route_of(a.vehicle().id())),"reference":b.line.reference,"to":b.line.destination,"stop":b.stop,"along":b.along,"dwell":b.dwell,"lost":b.lost,"x":a.vehicle().car.x,"y":a.vehicle().car.y,"h":a.vehicle().car.h,"speed":a.speed(),"doors":a.vehicle().car.door,"hired":a.hired()}))}).collect::<Vec<_>>());
+        let actors=traffic.map(|t|t.agents().iter().filter_map(|a|{let b=a.bus()?;let ahead=a.route().lookahead(80.).p;Some(serde_json::json!({"id":a.vehicle().id(),"kind":a.vehicle().car.body_key(),"driving_goal":[ahead.x,ahead.y],"route":self.owner.as_ref().and_then(|o|o.route_of(a.vehicle().id())),"reference":b.line.reference,"to":b.line.destination,"stop":b.stop,"along":b.along,"dwell":b.dwell,"lost":b.lost,"x":a.vehicle().car.x,"y":a.vehicle().car.y,"h":a.vehicle().car.h,"speed":a.speed(),"doors":a.vehicle().car.door,"hired":a.hired()}))}).collect::<Vec<_>>());
         let runtime=self.owner.as_ref().map(|o|{let mut v=serde_json::json!({"epoch":o.epoch,"initial_left":o.initial_left,"hold":o.hold,"vehicle":o.ride.vehicle,"destination":o.ride.destination,"scale":o.ride.scale,"waiting":o.ride.waiting,"held":o.ride.held,"off":o.ride.off,"boardings":o.boardings,"alightings":o.alightings,"last_landing":o.last_landing});v["captions"]=o.pool.status();v["selected_stop"]=o.board.selected.into();v["due"]=serde_json::json!(o.board.due.iter().map(|d|serde_json::json!({"id":d.id,"route":d.route,"eta":d.eta,"here":d.here,"mine":d.mine})).collect::<Vec<_>>());v["metadata_tiles"]=o.metadata_tiles().len().into();v["actors"]=serde_json::json!(actors);v});
-        serde_json::json!({"profile":"native_known_actual_complete_bus_feed","ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"runtime":runtime,"render":renderer.and_then(|r|r.buses_status()),"required_gaps":["complete_ambient_constructor_order","ambient_stop_queues","rapier_bus_proxies","bus_driving_F","bus_dent_burnt_weather_finish"]})
+        serde_json::json!({"profile":"native_known_actual_complete_bus_feed","ready":self.ready(),"preparing":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"active":self.active(),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"runtime":runtime,"render":renderer.and_then(|r|r.buses_status()),"required_gaps":["complete_ambient_constructor_order","ambient_stop_queue_qualification","rapier_bus_proxies","bus_driving_ordinary_gpu_qualification","bus_dent_burnt_weather_finish"]})
     }
     pub fn rows(
         &mut self,
         traffic: &native_traffic::NativeTraffic,
         lang: sop_app::persistence::preferences::Lang,
         balance: f64,
+        driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,
     ) -> Option<&[String]> {
         use std::fmt::Write;
         let o = self.owner.as_ref()?;
-        if !o.active() && o.board.selected.is_none() {
+        if driven.is_none() && !o.active() && o.board.selected.is_none() {
             return None;
         }
         for r in &mut self.rows {
@@ -144,7 +152,12 @@ impl State {
         }
         let cs = lang == sop_app::persistence::preferences::Lang::Cs;
         let _ = write!(self.rows[0], "BUS   {balance:.0} KC");
-        if o.active() {
+        if let Some((id,speed,open))=driven{
+            let _=write!(self.rows[0],"   {:.0} KM/H",speed*3.6);
+            self.rows[1].push_str(if cs{"E VYSTOUPIT  X DVERE"}else{"E GET OUT  X PASSENGER DOORS"});
+            if open{self.rows[2].push_str(if cs{"CEKANI NA CESTUJICI"}else{"WAITING FOR PASSENGERS"});}
+            if let Some(i)=o.route_of(id){let l=&o.assets.service.lines[i];let _=write!(self.rows[3],"{} {}",l.reference,l.destination);}
+        }else if o.active() {
             let a = o.ride.actual(traffic.core_traffic()).ok()?;
             let run = a.bus()?;
             let _ = write!(
@@ -347,6 +360,7 @@ impl App {
             )?);
         }
         let owner = self.bus_service.owner.as_mut().unwrap();
+        owner.restored=self.bus_service.restored_bus;
         self.bus_service
             .caption_jobs
             .retain(|c| Arc::strong_count(c) > 1);
@@ -714,6 +728,13 @@ impl App {
         Ok(())
     }
     pub(super) fn bus_key(&mut self, key: KeyCode) -> Result<bool> {
+        if key==KeyCode::KeyX && self.game.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car){
+            ensure!(self.options.stop_waiting,"bus passenger doors require actual stop queues");
+            let id=self.player_vehicle.city_id().context("actual driven bus identity")?;
+            self.stop_waiting.toggle_driven_doors(id,&mut self.game.car);return Ok(true);
+        }
+        if key==KeyCode::KeyF && self.bus_active(){self.bus_takeover()?;return Ok(true);}
+        if key==KeyCode::KeyE && self.bus_service.driver.is_some() && self.game.boarding.walking(){self.bus_cancel_entry()?;return Ok(true);}
         if !self.bus_active() {
             return Ok(key == KeyCode::Space && self.bus_service.waiting());
         }
@@ -771,7 +792,7 @@ impl App {
         }
         Ok(true)
     }
-    pub(super) fn bus_command(&mut self, key: sop_app::mvp::TramKey) -> Result<()> {
+    pub(super) fn bus_command(&mut self, key: sop_app::mvp::BusKey) -> Result<()> {
         ensure!(
             self.options.buses
                 && !self.game.paused
@@ -789,19 +810,21 @@ impl App {
                 && !self.missions.as_ref().is_some_and(|m| m.dialog_active()),
             "Bus controls are unavailable during another operation"
         );
-        use sop_app::mvp::TramKey;
+        use sop_app::mvp::BusKey;
         let code = match key {
-            TramKey::Interact => KeyCode::KeyE,
-            TramKey::Ticket => KeyCode::KeyB,
-            TramKey::Next => KeyCode::KeyS,
-            TramKey::Previous => KeyCode::KeyW,
-            TramKey::Ticket30 => KeyCode::Digit1,
-            TramKey::Ticket90 => KeyCode::Digit2,
-            TramKey::TicketDay => KeyCode::Digit3,
-            TramKey::TicketThreeDays => KeyCode::Digit4,
+            BusKey::Interact => KeyCode::KeyE,
+            BusKey::Takeover=>KeyCode::KeyF,
+            BusKey::Doors=>KeyCode::KeyX,
+            BusKey::Ticket => KeyCode::KeyB,
+            BusKey::Next => KeyCode::KeyS,
+            BusKey::Previous => KeyCode::KeyW,
+            BusKey::Ticket30 => KeyCode::Digit1,
+            BusKey::Ticket90 => KeyCode::Digit2,
+            BusKey::TicketDay => KeyCode::Digit3,
+            BusKey::TicketThreeDays => KeyCode::Digit4,
         };
-        let handled = if matches!(key, TramKey::Interact) {
-            self.bus_interact()?
+        let handled = if matches!(key, BusKey::Interact) {
+            self.interact_native()?
         } else {
             self.bus_key(code)?
         };
@@ -827,6 +850,9 @@ impl App {
             .zip(self.gpu.as_ref())
             .is_some_and(|(o, g)| o.pictures_ready(&g.renderer))
             .into();
+        status["driver_pending"]=self.bus_service.driver.is_some().into();
+        status["last_driver"]=serde_json::json!(self.bus_service.last_driver);
+        status["takeovers"]=self.bus_service.takeovers.into();
         status["requested"] = self.options.buses.into();
         status["boardable"] = match (&self.bus_service.owner, &self.city_traffic, &self.gpu) {
             (Some(o), Some(t), Some(g)) => o
@@ -840,3 +866,6 @@ impl App {
         status
     }
 }
+
+#[path="native_bus_driving.rs"]
+mod driving;

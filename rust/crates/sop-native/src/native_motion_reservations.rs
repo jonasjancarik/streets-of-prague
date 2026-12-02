@@ -121,6 +121,7 @@ impl NativeMotion {
             id,
         })
     }
+    pub(crate) fn reserve_city_control_slot(&self,id:CityActorId)->Result<ReturnReservation,Error>{self.reserve_slot(id,false)}
     /// Fresh restore candidate already owns its real city lease. Reserve its
     /// eventual loose destination before moving either it or the original hatch.
     #[allow(
