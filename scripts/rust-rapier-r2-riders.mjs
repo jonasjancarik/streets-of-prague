@@ -129,7 +129,12 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
     // the road; pursuit cannot make a forward U-turn inside this narrow lane.
     assert(typeof parkingTurn==='function');
     const before={point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,route_heading:heading};
-    s=await parkingTurn(s);guard(s);validateCycles(s);
+    s=await parkingTurn(s,async(input,count=1)=>{
+     // Keep real one-frame ejection receipts observable during the maneuver's
+     // brake/coast intervals too; the road-clear caller still uses batching.
+     for(let i=0;i<count;i++)await advance(input,1);
+     return s;
+    });guard(s);validateCycles(s);
     initialTurn={before,after:{point:[s.game.car.x,s.game.car.y],heading:s.game.car.h}};
     mark('r2-rider-ordinary-route-alignment',s);
     continue; // Requery from the actual body to the same fixed road point.

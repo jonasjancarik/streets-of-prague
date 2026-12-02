@@ -54,11 +54,14 @@ differences. Rapier is the separately authorized physics modernization: R1
 world colliders/loose bodies first, R2 driving later, one authority per body,
 Physical only. The custom solver is an interim usable baseline.
 
-The current assignments follow this shape: integration qualifies pedestrian
-Courier; the gameplay owner preflights the next independent activity; one R1
-owner takes the returned collision collector through builder/native/streaming/
-pose consumers and a practical observer; the content lane preflights an
-independent visible family. Native TPV leads and browser gates remain separate.
+The current assignments on2December follow this shape: integration has accepted
+pedestrian Courier, ordinary fenced/hedged streets and several complete activity
+lifecycles; gameplay delivers actual one-star police/arrest; physics connects real
+R2 trunk contacts and rider interoperability; world presentation delivers static
+tram rails and declared deck finishes. Compact HUD and observer fixes join the
+next compatible runtime batch. The real weather/bin route exposed unsupported
+mature trunks, so the owner fixes collision rather than moving the test around
+the missing world content. Native TPV leads and browser gates remain separate.
 Claude CLI Opus high remains the requested additional worker where authorized
 and available; existing explicit approval-review restrictions are not bypassed.
 
