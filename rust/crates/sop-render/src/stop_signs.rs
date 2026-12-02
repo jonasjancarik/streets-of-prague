@@ -11,9 +11,31 @@ use sop_world::models::{ModelIdentity, stop_signs::PreparedStopSigns};
 use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
 mod mips;
+mod residency;
 mod shader;
+pub use residency::ResidencyStatus;
 pub use shader::shader;
-pub const MAX_VISIBLE: usize = 8;
+pub const MAX_VISIBLE: usize = sop_world::models::stop_bank::LABEL_SLOTS;
+const LEGACY_VISIBLE: usize = 8;
+fn pose_bytes(s: &PreparedStopSigns) -> usize {
+    64 + 48 * s.visible_capacity()
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Slot {
+    Label(usize),
+    Print(usize),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Binding {
+    pub key: u32,
+    pub label: usize,
+    pub printed: Option<usize>,
+}
+struct Slots {
+    labels: [Option<u32>; MAX_VISIBLE],
+    prints: [Option<u32>; sop_world::models::stop_bank::PRINT_SLOTS],
+    upload: Arc<std::sync::atomic::AtomicBool>,
+}
 #[derive(Clone, Copy)]
 pub struct Instance {
     pub key: u32,
@@ -37,7 +59,7 @@ struct GpuData {
     projection: [[f32; 4]; 4],
     poses: [Packed; MAX_VISIBLE],
 }
-const _: () = assert!(size_of::<GpuData>() == 448);
+const _: () = assert!(size_of::<GpuData>() == 1600);
 impl GpuData {
     fn upload(&self, visible: usize) -> &[u8] {
         if visible == 0 {
@@ -64,12 +86,13 @@ pub struct Status {
     pub visible: usize,
     pub printed: usize,
     pub street: bool,
-    pub keys: [u32; MAX_VISIBLE],
+    pub keys: [u32; LEGACY_VISIBLE],
 }
 struct Frame {
     data: GpuData,
     scratch: Vec<Tagged>,
     printed: [bool; MAX_VISIBLE],
+    printed_keys: [Option<u32>; MAX_VISIBLE],
     camera: crate::CameraUniform,
     wear: f32,
     status: Status,
@@ -80,6 +103,7 @@ impl Frame {
             data: bytemuck::Zeroable::zeroed(),
             scratch: Vec::with_capacity(MAX_VISIBLE),
             printed: [false; MAX_VISIBLE],
+            printed_keys: [None; MAX_VISIBLE],
             camera: bytemuck::Zeroable::zeroed(),
             wear: 1.,
             status: Status::default(),
@@ -168,11 +192,18 @@ impl Frame {
             let index = keys.iter().position(|k| k.key == s.key).unwrap();
             let key = keys[index];
             let p = glam::DVec3::from_array(s.root[3][..3].try_into().unwrap());
-            let radius = if self.printed[index] { 55. } else { 45. };
+            let was = self
+                .printed_keys
+                .iter()
+                .position(|k| *k == Some(s.key))
+                .is_some_and(|n| self.printed[n]);
+            let radius = if was { 55. } else { 45. };
             let near = street && (p.x - eye.x).powi(2) + (p.z - eye.z).powi(2) < radius * radius;
             printed[index] = near;
-            status.printed += usize::from(near);
-            status.keys[i] = s.key;
+            status.printed += usize::from(near && key.printed > 0);
+            if i < LEGACY_VISIBLE {
+                status.keys[i] = s.key;
+            }
             self.scratch.push(Tagged {
                 pose: Packed {
                     world: [p.x as f32, p.y as f32, p.z as f32, 1.],
@@ -193,6 +224,10 @@ impl Frame {
         // Source transparent symbol sorting, stable for equal-depth inputs.
         self.scratch
             .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then(a.order.cmp(&b.order)));
+        self.printed_keys.fill(None);
+        for (i, key) in keys.iter().enumerate() {
+            self.printed_keys[i] = Some(key.key);
+        }
         self.data.projection = relative_projection.to_cols_array_2d();
         for (i, p) in self.scratch.iter().enumerate() {
             self.data.poses[i] = p.pose;
@@ -226,7 +261,7 @@ pub fn plan(source: &PreparedStopSigns, limits: &wgpu::Limits) -> Result<Prepara
             && limits.max_vertex_attributes >= 5
             && limits.max_vertex_buffer_array_stride >= 48
             && limits.max_storage_buffers_per_shader_stage >= 1
-            && limits.max_storage_buffer_binding_size >= size_of::<GpuData>() as u64
+            && limits.max_storage_buffer_binding_size >= pose_bytes(source) as u64
             && limits.max_buffer_size >= source.vertices().len() as u64 * 48
             && limits.max_sampled_textures_per_shader_stage >= 7
             && limits.max_samplers_per_shader_stage >= 3
@@ -234,15 +269,26 @@ pub fn plan(source: &PreparedStopSigns, limits: &wgpu::Limits) -> Result<Prepara
             && limits.max_uniform_buffers_per_shader_stage >= 4
             && limits.max_inter_stage_shader_variables >= 7
             && limits.max_texture_dimension_2d >= 1024
-            && limits.max_texture_array_layers > source.signs().len() as u32,
+            && limits.max_texture_array_layers >= source.array_capacities().map_or(source.signs().len()+1,|c|c[0].max(c[1])) as u32,
         "stop-sign material/array/pose limits unsupported"
     );
     let buffers =
-        (source.vertices().len() * 48 + source.indices().len() * 4 + size_of::<GpuData>() + 32)
+        (source.vertices().len() * 48 + source.indices().len() * 4 + pose_bytes(source) + 32 + 4)
             as u64;
     let textures = source.gpu_texture_bytes();
     ensure!(
-        buffers + textures <= 32 * 1024 * 1024,
+        buffers
+            + textures
+            + if source.residency() {
+                sop_world::models::stop_bank::GPU_UPLOAD_CREDIT
+            } else {
+                0
+            }
+            <= if source.residency() {
+                sop_world::models::stop_bank::GPU_LIMIT
+            } else {
+                32 * 1024 * 1024
+            },
         "stop-sign retained GPU byte bound"
     );
     Ok(PreparationPlan {
@@ -279,6 +325,7 @@ pub struct ReadyStopSigns {
     pipelines: Option<[wgpu::RenderPipeline; 5]>,
     frame: Frame,
     plan: PreparationPlan,
+    slots: Option<Slots>,
 }
 impl ReadyStopSigns {
     pub fn owns(&self, s: &PreparedStopSigns) -> bool {
@@ -453,10 +500,20 @@ impl Renderer {
         } else {
             None
         };
-        let legacy_code = shader(None)?;
+        let legacy_code = shader(None)?.replace(
+            "array<Pose,8>",
+            &format!("array<Pose,{}>", s.visible_capacity()),
+        );
         let source_code = scene
             .as_ref()
-            .map(|s| shader(Some(s.profile)))
+            .map(|scene| {
+                shader(Some(scene.profile)).map(|code| {
+                    code.replace(
+                        "array<Pose,8>",
+                        &format!("array<Pose,{}>", s.visible_capacity()),
+                    )
+                })
+            })
             .transpose()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -482,7 +539,7 @@ impl Renderer {
             });
         let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained stop-sign poses"),
-            size: size_of::<GpuData>() as u64,
+            size: pose_bytes(s) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -503,7 +560,7 @@ impl Renderer {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
-                        min_binding_size: std::num::NonZeroU64::new(size_of::<GpuData>() as u64),
+                        min_binding_size: std::num::NonZeroU64::new(pose_bytes(s) as u64),
                     },
                     count: None,
                 }],
@@ -630,7 +687,7 @@ impl Renderer {
         if let Some(e) = validation.or(oom) {
             anyhow::bail!("complete StopSign GPU preparation: {e}");
         }
-        let keys = s
+        let mut keys: Vec<Key> = s
             .signs()
             .iter()
             .map(|s| Key {
@@ -639,6 +696,9 @@ impl Renderer {
                 label: textures.layers[s.label_texture],
             })
             .collect();
+        if s.residency() {
+            keys.reserve(MAX_VISIBLE);
+        }
         let ready = ReadyStopSigns {
             owner: s.identity(),
             renderer: self.hatch_owner.clone(),
@@ -660,6 +720,18 @@ impl Renderer {
             pipelines,
             frame: Frame::new(),
             plan,
+            slots: s.residency().then(|| {
+                let upload = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                let done = upload.clone();
+                self.queue.on_submitted_work_done(move || {
+                    done.store(false, std::sync::atomic::Ordering::Release)
+                });
+                Slots {
+                    labels: [None; MAX_VISIBLE],
+                    prints: [None; sop_world::models::stop_bank::PRINT_SLOTS],
+                    upload,
+                }
+            }),
         };
         ready.check(self)?;
         Ok(ready)
@@ -689,6 +761,10 @@ impl Renderer {
             .context("stop signs not prepared")?;
         bank.check(self)?;
         ensure!(bank.owns(s), "stop-sign frame model/catalog owner mismatch");
+        ensure!(
+            instances.len() <= s.visible_capacity(),
+            "stop sign actual profile capacity"
+        );
         let bank = self.stop_signs.as_mut().unwrap();
         let (status, printed, camera) = bank
             .frame
@@ -841,7 +917,7 @@ mod tests {
         let n = crate::city_cars::tests::ALLOCS.replace(None).unwrap();
         assert_eq!(n, 0);
         assert_eq!(f.cpu_bytes(), bytes);
-        assert_eq!(f.data.poses[0].world[0], 8.);
+        assert_eq!(f.data.poses[0].world[0], MAX_VISIBLE as f32);
         let old = bytemuck::bytes_of(&f.data).to_vec();
         for edit in 0..4 {
             let mut bad = input[0];
@@ -987,6 +1063,32 @@ mod tests {
     }
     #[test]
     fn complete_family_shaders_storage_and_literal_mip_pass_validate_without_device() {
+        for profile in [
+            None,
+            Some(SourceProfile::BaseLightingNoPost),
+            Some(SourceProfile::BaseLightingAtmosphereNoPost),
+        ] {
+            let code = shader(profile)
+                .unwrap()
+                .replace("array<Pose,8>", "array<Pose,32>");
+            let module = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap();
+            let draw = module
+                .types
+                .iter()
+                .find(|(_, t)| t.name.as_deref() == Some("DrawData"))
+                .unwrap()
+                .1;
+            assert!(matches!(
+                draw.inner,
+                wgpu::naga::TypeInner::Struct { span: 1600, .. }
+            ));
+        }
         for p in [
             None,
             Some(SourceProfile::BaseLightingNoPost),
@@ -1037,7 +1139,7 @@ mod tests {
         }
         assert_eq!(size_of::<Packed>(), 48);
         assert_eq!(std::mem::offset_of!(Packed, printed), 40);
-        assert_eq!(size_of::<GpuData>(), 448);
+        assert_eq!(size_of::<GpuData>(), 1600);
         let frame = Frame::new();
         assert_eq!(frame.data.upload(0).len(), 0);
         assert_eq!(frame.data.upload(1).len(), 112);

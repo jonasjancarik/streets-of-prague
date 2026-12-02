@@ -1,0 +1,661 @@
+//! Bounded complete-map Source stop pictures. Stops/world own placement; fixed
+//! linear label/print leases own only image readiness, never actors or physics.
+use crate::native_departures::Prepared;
+use anyhow::{Context, Result, ensure};
+use sop_core::{Camera, play::Ground};
+use sop_render::{
+    Renderer,
+    stop_signs::{Binding, Instance, Slot},
+};
+use sop_world::{
+    models::stop_bank::{Bank, DECODE_CREDIT, Decoded, LABEL_SLOTS, PRINT_SLOTS},
+    streaming::{Cache, TemporaryCpu},
+    tile_job::PreparedTile,
+};
+use std::{
+    io::{Read, Seek, SeekFrom},
+    path::PathBuf,
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+struct Key {
+    scope: Arc<()>,
+    serial: u64,
+    key: u32,
+    slot: Slot,
+}
+struct Lease(Arc<Key>);
+#[derive(Clone)]
+pub struct Workers(Arc<[AtomicBool; 2]>);
+impl Default for Workers {
+    fn default() -> Self {
+        Self(Arc::new(std::array::from_fn(|_| AtomicBool::new(false))))
+    }
+}
+pub(crate) struct Job {
+    owner: Workers,
+    slot: usize,
+}
+impl Workers {
+    pub fn pending(&self) -> usize {
+        self.0.iter().filter(|v| v.load(Ordering::Acquire)).count()
+    }
+    pub fn reserve(&self) -> Option<Job> {
+        self.0.iter().enumerate().find_map(|(slot, b)| {
+            b.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .ok()
+                .map(|_| Job {
+                    owner: self.clone(),
+                    slot,
+                })
+        })
+    }
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.owner.0[self.slot].store(false, Ordering::Release);
+    }
+}
+struct Cell {
+    key: Weak<Key>,
+    data: Option<Arc<Decoded>>,
+    pending: bool,
+    cancel: Option<Arc<AtomicBool>>,
+}
+impl Cell {
+    fn new() -> Self {
+        Self {
+            key: Weak::new(),
+            data: None,
+            pending: false,
+            cancel: None,
+        }
+    }
+}
+pub struct Work {
+    key: Arc<Key>,
+    bank: Arc<Bank>,
+    path: Arc<PathBuf>,
+    cancel: Arc<AtomicBool>,
+    _cpu: TemporaryCpu,
+    _resident: Arc<TemporaryCpu>,
+    _job: Job,
+}
+pub struct Completed {
+    key: Arc<Key>,
+    result: Result<Decoded, String>,
+    _cpu: TemporaryCpu,
+    _resident: Arc<TemporaryCpu>,
+    _job: Job,
+}
+impl Work {
+    pub fn run(self) -> Completed {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ensure!(!self.cancel.load(Ordering::Acquire), "stop image cancelled");
+            let s = &self.bank.signs[self.key.key as usize];
+            let id = match self.key.slot {
+                Slot::Label(_) => s.label,
+                Slot::Print(_) => s.print,
+            };
+            read_image(&self.bank, &self.path, id, &self.cancel)
+        }))
+        .map_err(|_| "stop image worker panicked".to_owned())
+        .and_then(|r| r.map_err(|e| format!("{e:#}")));
+        Completed {
+            key: self.key,
+            result,
+            _cpu: self._cpu,
+            _resident: self._resident,
+            _job: self._job,
+        }
+    }
+}
+pub fn read_image(
+    bank: &Bank,
+    path: &std::path::Path,
+    id: usize,
+    cancel: &AtomicBool,
+) -> Result<Decoded> {
+    let image = bank.images.get(id).context("actual stop range")?;
+    ensure!(!cancel.load(Ordering::Acquire), "stop range cancelled");
+    let mut file = std::fs::File::open(path)?;
+    ensure!(
+        file.metadata()?.len() == bank.images_bytes,
+        "stop bank range file changed"
+    );
+    file.seek(SeekFrom::Start(image.offset))?;
+    let mut compressed = vec![0; image.bytes];
+    file.read_exact(&mut compressed)?;
+    bank.decode_image(id, &compressed, &|| cancel.load(Ordering::Acquire))
+}
+struct Pool {
+    scope: Arc<()>,
+    serial: u64,
+    labels: [Cell; LABEL_SLOTS],
+    prints: [Cell; PRINT_SLOTS],
+}
+impl Pool {
+    fn new() -> Self {
+        Self {
+            scope: Arc::new(()),
+            serial: 0,
+            labels: std::array::from_fn(|_| Cell::new()),
+            prints: std::array::from_fn(|_| Cell::new()),
+        }
+    }
+    fn cell(&self, slot: Slot) -> &Cell {
+        match slot {
+            Slot::Label(n) => &self.labels[n],
+            Slot::Print(n) => &self.prints[n],
+        }
+    }
+    fn cell_mut(&mut self, slot: Slot) -> &mut Cell {
+        match slot {
+            Slot::Label(n) => &mut self.labels[n],
+            Slot::Print(n) => &mut self.prints[n],
+        }
+    }
+    fn reserve(&mut self, key: u32, print: bool) -> Result<Option<Lease>> {
+        let cells = if print {
+            &mut self.prints[..]
+        } else {
+            &mut self.labels[..]
+        };
+        let Some(n) = cells.iter().position(|c| c.key.strong_count() == 0) else {
+            return Ok(None);
+        };
+        self.serial = self
+            .serial
+            .checked_add(1)
+            .context("stop image lease sequence")?;
+        let owner = Arc::new(Key {
+            scope: self.scope.clone(),
+            serial: self.serial,
+            key,
+            slot: if print {
+                Slot::Print(n)
+            } else {
+                Slot::Label(n)
+            },
+        });
+        cells[n] = Cell {
+            key: Arc::downgrade(&owner),
+            data: None,
+            pending: false,
+            cancel: None,
+        };
+        Ok(Some(Lease(owner)))
+    }
+    fn valid(&self, l: &Lease) -> bool {
+        Arc::ptr_eq(&self.scope, &l.0.scope)
+            && self
+                .cell(l.0.slot)
+                .key
+                .upgrade()
+                .is_some_and(|k| Arc::ptr_eq(&k, &l.0))
+    }
+    fn needs(&self, l: &Lease) -> bool {
+        self.valid(l) && {
+            let c = self.cell(l.0.slot);
+            c.data.is_none() && !c.pending
+        }
+    }
+    fn ready(&self, l: &Lease, r: &Renderer, b: &Bank) -> bool {
+        self.valid(l)
+            && self.cell(l.0.slot).data.is_some()
+            && r.stop_image_ready(b, l.0.key, l.0.slot)
+    }
+    fn pending(&self) -> usize {
+        self.labels
+            .iter()
+            .chain(&self.prints)
+            .filter(|c| c.pending)
+            .count()
+    }
+    fn cancel_retired(&self) {
+        for c in self.labels.iter().chain(&self.prints) {
+            if c.key.strong_count() == 1
+                && c.pending
+                && let Some(flag) = &c.cancel
+            {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+    fn work(
+        &mut self,
+        l: &Lease,
+        bank: Arc<Bank>,
+        path: Arc<PathBuf>,
+        cpu: TemporaryCpu,
+        resident: Arc<TemporaryCpu>,
+        job: Job,
+    ) -> Result<Work> {
+        ensure!(self.needs(l), "actual stop image lease/work owner");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c = self.cell_mut(l.0.slot);
+        c.pending = true;
+        c.cancel = Some(cancel.clone());
+        Ok(Work {
+            key: l.0.clone(),
+            bank,
+            path,
+            cancel,
+            _cpu: cpu,
+            _resident: resident,
+            _job: job,
+        })
+    }
+    fn complete(&mut self, c: Completed) -> Result<bool> {
+        if !Arc::ptr_eq(&self.scope, &c.key.scope)
+            || self
+                .cell(c.key.slot)
+                .key
+                .upgrade()
+                .is_none_or(|k| !Arc::ptr_eq(&k, &c.key))
+        {
+            return Ok(false);
+        }
+        let cell = self.cell_mut(c.key.slot);
+        ensure!(cell.pending, "duplicate stop image completion");
+        cell.pending = false;
+        cell.cancel = None;
+        if Arc::strong_count(&c.key) == 1 {
+            return Ok(false);
+        }
+        cell.data = Some(Arc::new(c.result.map_err(anyhow::Error::msg)?));
+        Ok(true)
+    }
+    fn cpu_bytes(&self) -> usize {
+        self.labels
+            .iter()
+            .chain(&self.prints)
+            .filter_map(|s| s.data.as_ref())
+            .map(|d| d.texture.rgba.capacity())
+            .sum()
+    }
+}
+struct Record {
+    key: u32,
+    label: Lease,
+    print: Option<Lease>,
+}
+#[derive(Default, serde::Serialize)]
+pub struct Status {
+    pub requested: usize,
+    pub expected_visible: usize,
+    pub visible: usize,
+    pub printed: usize,
+    pub missing_labels: usize,
+    pub missing_prints: usize,
+    pub pending_placement: usize,
+    pub pending_support: usize,
+    pub overflow: bool,
+    pub capacity_hold: usize,
+    pub preparing: usize,
+    pub decoded_bytes: usize,
+    pub uploads: u64,
+    pub reconciles: u64,
+}
+pub struct Runtime {
+    pub bank: Arc<Bank>,
+    path: Arc<PathBuf>,
+    pool: Pool,
+    resident: Arc<TemporaryCpu>,
+    workers: Workers,
+    records: Vec<Record>,
+    wanted: Vec<u32>,
+    bindings: Vec<Binding>,
+    instances: Vec<Instance>,
+    until: f64,
+    cell: Option<[i64; 2]>,
+    pub status: Status,
+}
+impl Runtime {
+    pub fn new(
+        bank: Arc<Bank>,
+        path: PathBuf,
+        resident: Arc<TemporaryCpu>,
+        workers: Workers,
+    ) -> Self {
+        Self {
+            bank,
+            path: Arc::new(path),
+            pool: Pool::new(),
+            resident,
+            workers,
+            records: Vec::with_capacity(LABEL_SLOTS),
+            wanted: Vec::with_capacity(LABEL_SLOTS),
+            bindings: Vec::with_capacity(LABEL_SLOTS),
+            instances: Vec::with_capacity(LABEL_SLOTS),
+            until: 0.,
+            cell: None,
+            status: Default::default(),
+        }
+    }
+    pub fn reset(&mut self) {
+        self.records.clear();
+        self.wanted.clear();
+        self.bindings.clear();
+        self.instances.clear();
+        self.status = Status {
+            uploads: self.status.uploads,
+            reconciles: self.status.reconciles,
+            ..Default::default()
+        };
+        self.pool = Pool::new();
+        self.cell = None;
+        self.until = 0.;
+    }
+    pub fn complete(&mut self, c: Completed) -> Result<bool> {
+        self.pool.complete(c)
+    }
+    fn reconcile(&mut self, p: &Prepared, at: [f64; 2], dt: f64) -> Result<()> {
+        self.until -= dt;
+        let cell = [(at[0] / 20.).floor() as i64, (at[1] / 20.).floor() as i64];
+        if self.cell == Some(cell) && self.until > 0. {
+            return Ok(());
+        }
+        self.cell = Some(cell);
+        self.until = 0.25;
+        self.status.reconciles = self
+            .status
+            .reconciles
+            .checked_add(1)
+            .context("stop reconcile sequence")?;
+        self.wanted.clear();
+        self.status.overflow = false;
+        let mut requested = 0;
+        p.stops.near(at[0], at[1], 330., |key, s| {
+            if (s.x - at[0]).abs() < 200. && (s.y - at[1]).abs() < 200. {
+                requested += 1;
+                if self.wanted.len() < LABEL_SLOTS {
+                    self.wanted.push(key as u32);
+                } else {
+                    self.status.overflow = true;
+                }
+            }
+        });
+        self.wanted.sort_unstable();
+        self.status.requested = requested;
+        self.records.retain(|r| self.wanted.contains(&r.key));
+        self.pool.cancel_retired();
+        self.status.capacity_hold = 0;
+        for key in &self.wanted {
+            if self.records.iter().any(|r| r.key == *key) {
+                continue;
+            }
+            if let Some(label) = self.pool.reserve(*key, false)? {
+                self.records.push(Record {
+                    key: *key,
+                    label,
+                    print: None,
+                });
+            } else {
+                self.status.capacity_hold += 1;
+            }
+        }
+        for r in &mut self.records {
+            let s = &p.stops.stops[r.key as usize];
+            let d = (s.x - at[0]).hypot(s.y - at[1]);
+            let want = d < if r.print.is_some() { 100. } else { 80. };
+            if !want {
+                r.print = None;
+            }
+        }
+        self.pool.cancel_retired();
+        for r in &mut self.records {
+            let s = &p.stops.stops[r.key as usize];
+            if r.print.is_none() && (s.x - at[0]).hypot(s.y - at[1]) < 80. {
+                r.print = self.pool.reserve(r.key, true)?;
+                if r.print.is_none() {
+                    self.status.capacity_hold += 1;
+                }
+            }
+        }
+        self.records.sort_unstable_by_key(|r| r.key);
+        Ok(())
+    }
+    pub fn work(&mut self, cache: &Cache<PreparedTile>) -> Result<Option<Work>> {
+        if self.pool.pending() >= 2 {
+            return Ok(None);
+        }
+        let lease = self
+            .records
+            .iter()
+            .find_map(|r| self.pool.needs(&r.label).then_some(&r.label))
+            .or_else(|| {
+                self.records
+                    .iter()
+                    .filter_map(|r| r.print.as_ref())
+                    .find(|l| self.pool.needs(l))
+            });
+        let Some(l) = lease else {
+            return Ok(None);
+        };
+        let Some(job) = self.workers.reserve() else {
+            return Ok(None);
+        };
+        let Some(cpu) = cache.reserve_temporary_cpu(DECODE_CREDIT) else {
+            return Ok(None);
+        };
+        self.pool
+            .work(
+                l,
+                self.bank.clone(),
+                self.path.clone(),
+                cpu,
+                self.resident.clone(),
+                job,
+            )
+            .map(Some)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual stop placement/world owners and Source render camera"
+    )]
+    pub fn refresh(
+        &mut self,
+        p: &Prepared,
+        catalog: [u8; 32],
+        world: &impl Ground,
+        r: &mut Renderer,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        dt: f64,
+    ) -> Result<()> {
+        ensure!(
+            self.bank.catalog == catalog && self.bank.signs.len() == p.stops.stops.len(),
+            "same complete source stop catalog"
+        );
+        self.reconcile(p, [camera.eye[0], -camera.eye[2]], dt)?;
+        self.pool.cancel_retired();
+        self.publish(p, world, r, camera, aspect, street)?;
+        // The retired cohort has already stopped consuming its old slots. Upload a
+        // single image/at most2MiB staging per turn, then republish the same frame.
+        let upload = r
+            .stop_upload_available()
+            .then(|| {
+                self.records
+                    .iter()
+                    .flat_map(|a| std::iter::once(&a.label).chain(a.print.iter()))
+                    .find_map(|l| {
+                        let c = self.pool.cell(l.0.slot);
+                        c.data
+                            .as_ref()
+                            .filter(|_| !r.stop_image_ready(&self.bank, l.0.key, l.0.slot))
+                            .map(|d| (l.0.key, l.0.slot, d.clone()))
+                    })
+            })
+            .flatten();
+        if let Some((key, slot, data)) = upload {
+            r.upload_stop_image(&self.bank, key, slot, &data)?;
+            self.status.uploads += 1;
+            self.publish(p, world, r, camera, aspect, street)?;
+        }
+        self.status.preparing = self.pool.pending();
+        self.status.decoded_bytes = self.pool.cpu_bytes();
+        Ok(())
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One actual retained Source stop publication"
+    )]
+    fn publish(
+        &mut self,
+        p: &Prepared,
+        world: &impl Ground,
+        r: &mut Renderer,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+    ) -> Result<()> {
+        self.bindings.clear();
+        self.instances.clear();
+        self.status.expected_visible = 0;
+        self.status.missing_labels = 0;
+        self.status.missing_prints = 0;
+        self.status.pending_placement = 0;
+        self.status.pending_support = 0;
+        for rec in &self.records {
+            let s = &p.stops.stops[rec.key as usize];
+            if (s.x - camera.eye[0]).abs() >= 150. || (s.y + camera.eye[2]).abs() >= 150. {
+                continue;
+            }
+            self.status.expected_visible += 1;
+            if !s.placed {
+                self.status.pending_placement += 1;
+                continue;
+            }
+            if !world.ready(s.x, s.y) {
+                self.status.pending_support += 1;
+                continue;
+            }
+            if !self.pool.ready(&rec.label, r, &self.bank) {
+                self.status.missing_labels += 1;
+                continue;
+            }
+            let Slot::Label(label) = rec.label.0.slot else {
+                unreachable!()
+            };
+            let printed = rec
+                .print
+                .as_ref()
+                .filter(|l| self.pool.ready(l, r, &self.bank))
+                .map(|l| match l.0.slot {
+                    Slot::Print(n) => n,
+                    _ => unreachable!(),
+                });
+            if street && (s.x - camera.eye[0]).hypot(s.y + camera.eye[2]) < 55. && printed.is_none()
+            {
+                self.status.missing_prints += 1;
+            }
+            let height = world.height(s.x, s.y);
+            ensure!(height.is_finite(), "actual stop support height");
+            self.bindings.push(Binding {
+                key: rec.key,
+                label,
+                printed,
+            });
+            self.instances.push(Instance {
+                key: rec.key,
+                root: [
+                    [1., 0., 0., 0.],
+                    [0., 1., 0., 0.],
+                    [0., 0., 1., 0.],
+                    [s.x, height, -s.y, 1.],
+                ],
+                angle: s.angle,
+            });
+        }
+        r.update_stop_bank(
+            &self.bank,
+            &self.bindings,
+            camera,
+            aspect,
+            street,
+            1.,
+            &self.instances,
+        )?;
+        self.status.visible = self.instances.len();
+        self.status.printed = r.stop_sign_status().map_or(0, |s| s.printed);
+        Ok(())
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"all_map_signs":self.bank.signs.len(),"status":self.status,"ready":self.cell.is_some()&&!self.status.overflow&&self.status.capacity_hold==0&&self.status.expected_visible==self.status.visible&&self.status.missing_prints==0,"records":self.records.iter().map(|r|serde_json::json!({"key":r.key,"label_slot":match r.label.0.slot{Slot::Label(n)=>n,_=>unreachable!()},"print_slot":r.print.as_ref().map(|l|match l.0.slot{Slot::Print(n)=>n,_=>unreachable!()}),"lease":r.label.0.serial})).collect::<Vec<_>>(),"visible_keys":self.instances.iter().map(|r|r.key).collect::<Vec<_>>(),"placements":self.instances.iter().map(|r|serde_json::json!({"key":r.key,"point":[r.root[3][0],-r.root[3][2]],"height":r.root[3][1],"angle":r.angle})).collect::<Vec<_>>()})
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        for c in self.labels.iter().chain(&self.prints) {
+            if let Some(flag) = &c.cancel {
+                flag.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn retired_work_pins_slot_until_ack_and_releases_cancelled_credit() {
+        let cache = Cache::<PreparedTile>::new(Default::default()).unwrap();
+        let mut pool = Pool::new();
+        let lease = pool.reserve(1627, false).unwrap().unwrap();
+        let slot = lease.0.slot;
+        let key = lease.0.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let c = pool.cell_mut(slot);
+            c.pending = true;
+            c.cancel = Some(cancel.clone());
+        }
+        let rest = (1..LABEL_SLOTS)
+            .map(|key| pool.reserve(key as u32, false).unwrap().unwrap())
+            .collect::<Vec<_>>();
+        assert!(pool.reserve(999, false).unwrap().is_none());
+        drop(lease);
+        pool.cancel_retired();
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(pool.reserve(999, false).unwrap().is_none());
+        let completed = Completed {
+            key,
+            result: Err("cancelled actual image".into()),
+            _cpu: cache.reserve_temporary_cpu(DECODE_CREDIT).unwrap(),
+            _resident: Arc::new(cache.reserve_temporary_cpu(1024).unwrap()),
+            _job: Workers::default().reserve().unwrap(),
+        };
+        assert!(!pool.complete(completed).unwrap());
+        let reused = pool.reserve(999, false).unwrap().unwrap();
+        assert!(matches!((slot,reused.0.slot),(Slot::Label(a),Slot::Label(b))if a==b));
+        assert!(pool.valid(&reused));
+        drop(rest);
+    }
+    #[test]
+    fn foreign_scope_cannot_release_another_live_slot() {
+        let mut old = Pool::new();
+        let a = old.reserve(0, true).unwrap().unwrap();
+        let new = Pool::new();
+        assert!(!new.valid(&a));
+        assert!(old.valid(&a));
+        assert!(old.needs(&a));
+    }
+    #[test]
+    fn retired_jobs_remain_globally_bounded_until_completion_drop() {
+        let workers = Workers::default();
+        let a = workers.reserve().unwrap();
+        let b = workers.reserve().unwrap();
+        let new_scene = workers.clone();
+        assert!(new_scene.reserve().is_none());
+        drop(a);
+        let c = new_scene.reserve().unwrap();
+        assert!(workers.reserve().is_none());
+        drop((b, c));
+        assert!(workers.reserve().is_some());
+    }
+}

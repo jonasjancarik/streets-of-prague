@@ -28,6 +28,7 @@ pub mod signal_heads;
 pub mod street_lamps;
 pub mod standing_trees;
 pub mod stop_signs;
+pub mod stop_bank;
 pub mod traffic;
 pub mod headlights;
 pub mod traffic_drivers;

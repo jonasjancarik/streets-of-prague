@@ -66,6 +66,7 @@ struct Bank {
     textures: Vec<Texture>,
     signs: Vec<Sign>,
     provenance: Vec<u8>,
+    residency: bool,
 }
 #[derive(Clone)]
 pub struct PreparedStopSigns(Arc<Bank>);
@@ -418,6 +419,7 @@ impl PreparedStopSigns {
             textures: images,
             signs,
             provenance: raw_meta.to_vec(),
+            residency: false,
         }));
         ensure!(
             result.retained_bytes() + bytes.len() + meta_len * 16 + 256 * 1024 <= MAX_CPU_BYTES,
@@ -427,6 +429,61 @@ impl PreparedStopSigns {
     }
     pub fn vertices(&self) -> &[Vertex] {
         &self.0.vertices
+    }
+    /// Complete-map v2 keeps only the two genuine shared images here. Per-sign
+    /// pictures enter fixed GPU slots separately; no blank all-map RGBA bank.
+    pub(crate) fn residency_template(
+        identity: ModelIdentity,
+        map: String,
+        catalog: [u8; 32],
+        textures: Vec<Texture>,
+    ) -> Result<Self> {
+        ensure!(
+            textures.len() == 2
+                && textures[0].role == TextureRole::BusDistant
+                && textures[1].role == TextureRole::BusIcon,
+            "stop residency shared images"
+        );
+        let (vertices, indices, ranges) = geometry()?;
+        Ok(Self(Arc::new(Bank {
+            identity,
+            map,
+            catalog,
+            vertices,
+            indices,
+            ranges,
+            textures,
+            signs: Vec::new(),
+            provenance: Vec::new(),
+            residency: true,
+        })))
+    }
+    pub fn residency(&self) -> bool {
+        self.0.residency
+    }
+    pub fn visible_capacity(&self) -> usize {
+        if self.residency() {
+            super::stop_bank::LABEL_SLOTS
+        } else {
+            MAX_SIGNS
+        }
+    }
+    pub fn array_capacities(&self) -> Option<[usize; 3]> {
+        self.residency().then_some([
+            super::stop_bank::PRINT_SLOTS + 1,
+            super::stop_bank::LABEL_SLOTS,
+            1,
+        ])
+    }
+    pub(crate) fn source_hashes() -> [[u8; 32]; 3] {
+        [
+            descriptor::SOURCE_0,
+            descriptor::SOURCE_1,
+            descriptor::SOURCE_2,
+        ]
+    }
+    pub(crate) fn geometry_hash() -> [u8; 32] {
+        descriptor::GEOMETRY_HASH
     }
     pub fn indices(&self) -> &[u32] {
         &self.0.indices
@@ -456,6 +513,9 @@ impl PreparedStopSigns {
         Arc::ptr_eq(&self.0.identity.0, &id.0)
     }
     pub fn gpu_texture_bytes(&self) -> u64 {
+        if self.residency() {
+            return super::stop_bank::gpu_texture_bytes();
+        }
         self.0.textures.iter().map(Texture::gpu_bytes).sum()
     }
     pub fn retained_bytes(&self) -> usize {

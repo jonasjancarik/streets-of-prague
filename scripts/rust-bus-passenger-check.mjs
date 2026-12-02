@@ -18,13 +18,13 @@ export function currentLanding(s,landing,frames=6){
   assert(Math.hypot(w.x-landing.point[0],w.y-landing.point[1])<=7.5*frames/60+1e-8,'current foot left bounded post-alighting fixed steps');
   assert(s.ground_ready&&!s.blocked&&!s.game.driving&&w.flight===null&&w.down<=0&&Math.abs(w.z)<.05,'current alighted foot lost real supported control');
 }
-export async function observeBus({call,step,mark,shot,recordWalkRoute,pauseResume=async s=>s}){
+export async function observeBus({call,step,mark,shot,recordWalkRoute,pauseResume=async s=>s,onPlatform=async()=>{}}){
   let s=await call({op:'status'});bus(s);assert(!s.game.driving&&!s.buses.active);
   // The actual source path puts this stop on the westbound176 lane. Walking
   // targets its real pavement side; placed sign coordinates are then authoritative.
   const approach=[-4364.590744043468,2114.220962140086],onObstruction=trafficDetours().onObstruction;
   await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:approach,label:'bus176-platform',endpointGap:9,onObstruction,arrived:s=>s.buses.stop?.name===SOURCE_STOP.name&&s.buses.stop.lines.some(l=>l.route===SOURCE_STOP.route&&l.halt===SOURCE_STOP.halt),guard:s=>{bus(s);assert(!s.buses.active);}});
-  s=await call({op:'status'});assert(s.buses.stop.placed);mark('actual-bus176-platform',s);
+  s=await call({op:'status'});assert(s.buses.stop.placed);mark('actual-bus176-platform',s);await onPlatform(s);s=await call({op:'status'});
   let wait=0;const due=[];
   while(true){
     const b=bus(s),r=b.runtime,a=r.actors.find(a=>encoded(a.id)===b.boardable);

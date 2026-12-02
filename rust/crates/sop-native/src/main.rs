@@ -144,6 +144,8 @@ mod native_signal_view;
 mod native_signals_io;
 mod native_stop_placement;
 mod native_stop_view;
+mod native_stop_bank;
+mod native_stop_bank_io;
 mod native_stream_wires;
 mod native_traffic;
 mod native_traffic_audio;
@@ -274,6 +276,9 @@ struct Options {
     /// Source-generated bounded StopSign cache for that exact bus catalogue.
     #[arg(long, requires_all = ["departures", "source_atmosphere"])]
     stop_sign_cache: Option<PathBuf>,
+    /// Full-map Source StopSign range bank with fixed label/print residency.
+    #[arg(long, requires_all=["departures","source_atmosphere"],conflicts_with="stop_sign_cache")]
+    stop_bank_cache:Option<PathBuf>,
     /// Opt-in source base lighting/HDR grade; incomplete BaseLightingNoPost profile.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_lighting: bool,
@@ -402,6 +407,8 @@ enum Event {
     TramReady(Result<Arc<audio::TramBank>, String>),
     TramServicePrepared(Box<native_tram_main::Completed>),
     BusServicePrepared(Box<native_bus_main::Completed>),
+    StopBankPrepared(Box<native_stop_bank_io::Completed>),
+    StopImagePrepared(Box<native_stop_bank::Completed>),
     BusCaptionPrepared(Box<native_bus_captions::Completed>),
     MenuLoadRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
     MenuLoadWritten(
@@ -731,6 +738,7 @@ struct App {
     departures_hud: Vec<String>,
     departures_hud_revision: Option<u64>,
     stop_sign_source: Option<Arc<sop_world::models::stop_signs::PreparedStopSigns>>,
+    stop_bank:native_stop_bank_io::State,
     city_traffic: Option<native_traffic::NativeTraffic>,
     traffic_signals: native_signals_io::State,
     city_motion: Option<(
@@ -1964,6 +1972,7 @@ impl App {
         }
         self.cycle_error = None;
         self.departures.reset_scene();
+        self.stop_bank.reset_scene();
         if let Some(metro) = &mut self.metro
             && let Err(error) = metro.reset_scene()
         { self.metro_error = Some(format!("{error:#}")); }
@@ -5702,7 +5711,8 @@ impl App {
             "sign_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_stop_sign_buffer_bytes()+g.renderer.retained_stop_sign_texture_bytes()),
             "sign_renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_stop_sign_cpu_bytes()),
             "sign_placements":self.stop_sign_source.as_ref().map(|source|source.signs().iter().filter_map(|sign|self.departures.prepared.as_ref()?.stops.stops.get(sign.key as usize).map(|s|serde_json::json!({"key":sign.key,"placed":s.placed,"x":s.x,"y":s.y,"angle":s.angle}))).collect::<Vec<_>>()),
-            "hud_lines":self.departures_hud,"placement":self.stop_placement.status()})
+            "hud_lines":self.departures_hud,"placement":self.stop_placement.status(),
+            "bank":self.stop_bank.status(self.gpu.as_ref().map(|g|&g.renderer))})
     }
     fn refresh(&mut self, dt: f64) {
         // A CPU view survives recovery; its prior-device base packet does not.
@@ -5715,6 +5725,7 @@ impl App {
         self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();
         if let Err(error)=self.prepare_tram_service(){self.tram_service.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_bus_service(){self.bus_service.error=Some(format!("{error:#}"));}
+        if let Err(error)=self.prepare_stop_bank(){self.stop_bank.error=Some(format!("{error:#}"));}
         self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}
         let pause_snapshot = self.pause_snapshot();
@@ -6237,6 +6248,16 @@ impl App {
                 1.,
                 &[],
             );
+        }
+        if let Some(owner)=&mut self.stop_bank.owner
+            && self.stop_bank.error.is_none() && self.stop_bank.gpu_error.is_none()
+            && gpu.renderer.stop_bank_ready(&owner.bank)
+            && let Some(prepared)=&self.departures.prepared
+            && let Some(catalog)=self.departures_catalog
+        {
+            let result=owner.refresh(prepared,catalog,&world,&mut gpu.renderer,self.camera.expect("actual refreshed camera"),gpu.config.width as f32/gpu.config.height as f32,render_detail,camera_dt);
+            if let Err(error)=result{self.stop_bank.error=Some(format!("stop bank presentation: {error:#}"));}
+            if let Some(stream)=&self.streaming{for _ in 0..2{match owner.work(&stream.cache){Ok(Some(work))=>{let proxy=self.proxy.clone();self.runtime.spawn_blocking(move||{let done=work.run();let _=proxy.send_event(Event::StopImagePrepared(Box::new(done)));});},Ok(None)=>break,Err(e)=>{self.stop_bank.error=Some(format!("stop image reservation: {e:#}"));break;}}}}
         }
         let c = &g.car;
         if self.controls_help.is_open() {
@@ -7129,8 +7150,8 @@ impl App {
                 Err(e) => error = Some(format!("{e:#}")),
             },
             Command::Pause { value } => self.game.paused = value.unwrap_or(!self.game.paused),
-            Command::Place{..} if self.tram_service.active()||self.bus_service.active()=>{error=Some("Get off the tram before replacing the player".into());},
-            Command::Reset if self.tram_service.active()||self.bus_service.active()=>{error=Some("Get off the tram before resetting".into());},
+            Command::Place{..} if self.tram_service.active()||self.bus_service.active()=>{error=Some("Get off public transport before replacing the player".into());},
+            Command::Reset if self.tram_service.active()||self.bus_service.active()=>{error=Some("Get off public transport before resetting".into());},
             Command::Reset => {
                 if let Err(error) = self.stop_missions_for_scene() {
                     return serde_json::json!({"error":format!("reset mission cleanup: {error:#}")});
@@ -7523,6 +7544,8 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             Event::BusServicePrepared(done)=>{self.bus_service.complete(*done,self.streaming.as_ref().map(|s|s.index()),self.scene_epoch);}
+            Event::StopBankPrepared(done)=>{self.stop_bank.complete(*done,self.streaming.as_ref().map(|s|s.index()));}
+            Event::StopImagePrepared(done)=>{self.stop_bank.image_complete(*done);}
             Event::BusCaptionPrepared(done)=>{if let Some(o)=&mut self.bus_service.owner&&let Err(error)=o.caption_complete(*done){self.bus_service.error=Some(format!("{error:#}"));}}
             Event::TramServicePrepared(done)=>{self.tram_service.complete(*done,self.streaming.as_ref().map(|s|s.index()),self.scene_epoch);}
             Event::TramReady(result) => {
@@ -9181,6 +9204,7 @@ fn prepare_app() -> Result<(EventLoop<Event>, Box<App>)> {
         departures_hud: Vec::with_capacity(8),
         departures_hud_revision: None,
         stop_sign_source: None,
+        stop_bank:Default::default(),
         city_traffic: None,
         traffic_signals: Default::default(),
         city_motion: None,
