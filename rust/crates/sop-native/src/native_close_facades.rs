@@ -15,9 +15,15 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 const WALLS: usize = 24;
-const FLIGHTS: usize = 16;
+mod admission;
+const FLIGHTS: usize = admission::FLIGHTS;
 const JOB_BYTES: usize = 64 * 1024 * 1024;
 const METADATA_BYTES: usize = 2 * WALLS * std::mem::size_of::<usize>()
+    // Current and in-flight weak selection-token envelopes; keys never pin
+    // complete geometry outside the actual resident cache owner.
+    + 2 * (std::mem::size_of::<Vec<Key>>() + 2 * std::mem::size_of::<usize>()
+        + WALLS * std::mem::size_of::<Key>())
+    + 49 * std::mem::size_of::<Weak<Vec<Key>>>()
     + 128 * 1024
     + building_close::captions::BOROUGH_BYTES
     + WALLS
@@ -204,12 +210,11 @@ pub struct State {
     backpressure: Option<&'static str>,
     offers_dirty: bool,
     ambiguous: Vec<String>,
+    admission_deferred: usize,
+    shade_waiting: Option<Ticket>,
 }
 fn same(a: &Flight, b: &Flight) -> bool {
-    a.key().ticket.tile == b.key().ticket.tile
-        && a.key().wall == b.key().wall
-        && a.ordinal() == b.ordinal()
-        && a.key().digest == b.key().digest
+    admission::same(a, b)
 }
 fn bounded(error: impl std::fmt::Display) -> String {
     let mut s = format!("{error}");
@@ -342,6 +347,8 @@ impl State {
         mut reserve_job: impl FnMut(&Cache<PreparedTile>, usize) -> Option<Arc<TemporaryCpu>>,
     ) -> Result<()> {
         self.backpressure = None;
+        self.admission_deferred = 0;
+        self.shade_waiting = None;
         self.dirty
             .retain(|t| cache.resident(t.tile).is_some_and(|r| r.ticket == *t));
         self.scene_flights = physics.step_keys().count();
@@ -543,15 +550,10 @@ impl State {
                 shades.reconcile(cache, Some(renderer))?;
             }
         }
-        let mut retained = Vec::new();
+        let mut supported = Vec::new();
         for k in &self.kept {
-            let visible = self.rows.iter().any(|r| {
-                r.wanted
-                    && r.key.ticket.tile == k.flight.key().ticket.tile
-                    && r.key.wall == k.flight.key().wall
-            });
-            if visible || !physics.can_retire_step(epoch, &k.flight, walker)? {
-                retained.push(k.flight.clone());
+            if !physics.can_retire_step(epoch, &k.flight, walker)? {
+                supported.push(k.flight.clone());
             }
         }
         if self.offers_dirty {
@@ -600,7 +602,57 @@ impl State {
                 }
             }
         }
-        // One compatible tile candidate, including any support-held small stairs.
+        // Admit complete clusters in stable actual eye-distance order. A large
+        // prepared tile must not starve every smaller complete wall within it.
+        let candidates = cache
+            .residents()
+            .filter_map(|r| r.payload.as_ref())
+            .flat_map(|p| p.close.iter())
+            .filter(|c| {
+                c.labels
+                    .streets
+                    .iter()
+                    .all(|s| !self.ambiguous.contains(&s.key))
+                    && self
+                        .rows
+                        .iter()
+                        .any(|r| r.key == c.primary.key && r.wanted && r.current(cache))
+            })
+            .map(|c| {
+                let wall = c
+                    .primary
+                    .source
+                    .walls
+                    .iter()
+                    .find(|w| w.id == c.primary.key.wall)
+                    .unwrap();
+                let visible = self
+                    .rows
+                    .iter()
+                    .any(|r| r.key == c.primary.key && r.visible);
+                (
+                    wall.distance(self.last_eye.unwrap_or(eye))
+                        .unwrap_or(f64::INFINITY)
+                        - if visible { 3. } else { 0. },
+                    c.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let (selected, deferred) = admission::select(candidates, &supported);
+        self.admission_deferred = deferred;
+        let mut keys = selected
+            .iter()
+            .map(|c| c.primary.key.clone())
+            .collect::<Vec<_>>();
+        keys.sort_by(|a, b| {
+            a.ticket
+                .cmp(&b.ticket)
+                .then(a.wall.cmp(&b.wall))
+                .then(a.generation.cmp(&b.generation))
+        });
+        shades.select_close(&keys, cache, renderer)?;
+        // One compatible tile replacement. Other still-drawn tile flights stay
+        // authoritative until their own complete page replacement succeeds.
         let tickets = cache
             .residents()
             .filter(|r| {
@@ -630,22 +682,20 @@ impl State {
                 continue;
             };
             let source = source.clone();
-            let complete = p
-                .close
+            let complete = selected
                 .iter()
-                .filter(|c| {
-                    c.labels
-                        .streets
-                        .iter()
-                        .all(|s| !self.ambiguous.contains(&s.key))
-                        && self
-                            .rows
-                            .iter()
-                            .any(|r| r.key == c.primary.key && r.wanted && r.current(cache))
-                })
+                .filter(|c| c.primary.key.ticket == ticket)
                 .cloned()
                 .collect::<Vec<_>>();
             let ready = shades.uploaded_current(ticket, cache);
+            if !ready && !complete.is_empty() {
+                self.shade_waiting = Some(ticket);
+                self.backpressure = Some(if shades.current_error(ticket).is_some() {
+                    "complete source contact shade error (foot_shade.cpu.errors)"
+                } else {
+                    "complete source contact shade readiness"
+                });
+            }
             let proposed = if ready {
                 complete
             } else {
@@ -659,7 +709,16 @@ impl State {
                     .cloned()
                     .collect()
             };
-            let mut flights = retained.clone();
+            let mut flights = self
+                .kept
+                .iter()
+                .filter(|k| {
+                    (k.flight.key().ticket.tile != ticket.tile
+                        && cache.resident(k.flight.key().ticket.tile).is_some())
+                        || supported.iter().any(|f| same(f, &k.flight))
+                })
+                .map(|k| k.flight.clone())
+                .collect::<Vec<_>>();
             for c in &proposed {
                 for f in &c.flights {
                     if let Some(i) = flights.iter().position(|o| same(o, f)) {
@@ -670,7 +729,7 @@ impl State {
                 }
             }
             if flights.len() > FLIGHTS {
-                self.backpressure = Some("complete authored flight bank capacity");
+                self.backpressure = Some("complete other-page flight replacement readiness");
                 continue;
             }
             let held = self
@@ -711,14 +770,8 @@ impl State {
             let old = renderer.close_page_bytes(ticket);
             let changed = self.rows.iter().any(|r| {
                 r.key.ticket == ticket
-                    && r.wanted
-                    && !r.visible
-                    && proposed.iter().any(|c| c.primary.key == r.key)
-            }) || self
-                .rows
-                .iter()
-                .any(|r| r.key.ticket == ticket && !r.wanted && r.visible)
-                || old == 0 && (!groups.is_empty())
+                    && r.visible != proposed.iter().any(|c| c.primary.key == r.key)
+            }) || old == 0 && (!groups.is_empty())
                 || self.dirty.contains(&ticket)
                 || self
                     .kept
@@ -816,7 +869,6 @@ impl State {
                 .retain(|k| flights.iter().any(|f| Arc::ptr_eq(f, &k.flight)));
             self.kept.extend(additions);
             self.scene_flights = physics.step_keys().count();
-            retained = flights;
             for row in &mut self.rows {
                 if row.key.ticket == ticket {
                     row.visible = proposed.iter().any(|c| c.primary.key == row.key);
@@ -905,7 +957,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self, cache: &Cache<PreparedTile>) -> serde_json::Value {
-        serde_json::json!({"high_m":42,"keep_m":50,"high_walls":WALLS,"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"authoritative_flights":self.kept.len(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
+        serde_json::json!({"high_m":42,"keep_m":50,"high_walls":WALLS,"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

@@ -116,11 +116,29 @@ pub fn source_triangles(f: &facade_route::PreparedTile) -> impl Iterator<Item = 
         .iter()
         .flat_map(|g| g.facade.complete().foot_shades())
 }
-pub fn tile_triangles(p:&crate::tile_job::PreparedTile)->impl Iterator<Item=&[[f32;4];3]>{
-    p.facades.iter().flat_map(|f|source_triangles(f)).chain(p.close.iter().flat_map(|f|f.primary.facade.complete().foot_shades()))
+pub fn tile_triangles(p: &crate::tile_job::PreparedTile) -> impl Iterator<Item = &[[f32; 4]; 3]> {
+    selected_triangles(p, None)
 }
-pub fn needed_payload(p:&crate::tile_job::PreparedTile,limits:Limits)->Result<Vec<TileId>>{
-    needed_geometry_work(&p.world.index,tile_triangles(p).copied(),limits).map(|p|p.0)
+fn selected_triangles<'a>(
+    p: &'a crate::tile_job::PreparedTile,
+    keys: Option<&'a [crate::building_close::Key]>,
+) -> impl Iterator<Item = &'a [[f32; 4]; 3]> {
+    p.facades.iter().flat_map(|f| source_triangles(f)).chain(
+        p.close
+            .iter()
+            .filter(move |f| keys.is_none_or(|keys| keys.contains(&f.primary.key)))
+            .flat_map(|f| f.primary.facade.complete().foot_shades()),
+    )
+}
+pub fn needed_payload(p: &crate::tile_job::PreparedTile, limits: Limits) -> Result<Vec<TileId>> {
+    needed_payload_selected(p, limits, None)
+}
+pub fn needed_payload_selected(
+    p: &crate::tile_job::PreparedTile,
+    limits: Limits,
+    keys: Option<&[crate::building_close::Key]>,
+) -> Result<Vec<TileId>> {
+    needed_geometry_work(&p.world.index, selected_triangles(p, keys).copied(), limits).map(|p| p.0)
 }
 /// A bounded copy of only the original auxiliary shade stream. No primary
 /// facade geometry or entire facade bank remains pinned by this worker input.
@@ -129,7 +147,7 @@ pub struct Source {
     needed: Vec<TileId>,
     index: Weak<MapIndex>,
     facade: Weak<facade_route::PreparedTile>,
-    close:Option<Weak<Vec<Arc<crate::building_close::Complete>>>>,
+    close: Option<Weak<Vec<Arc<crate::building_close::Complete>>>>,
     tram: Option<crate::static_tram::Kind>,
     world: Weak<crate::bounded::World>,
     pub ticket: crate::streaming::Ticket,
@@ -144,13 +162,26 @@ impl Source {
         limits: Limits,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self> {
+        Self::from_tile_selected(ticket, p, limits, cancelled, None)
+    }
+    /// The host's exact whole-cluster admission set; raw cached source owners
+    /// remain authoritative and the worker only copies their selected shade.
+    pub fn from_tile_selected(
+        ticket: crate::streaming::Ticket,
+        p: &crate::tile_job::PreparedTile,
+        limits: Limits,
+        cancelled: &dyn Fn() -> bool,
+        keys: Option<&[crate::building_close::Key]>,
+    ) -> Result<Self> {
         limits.validate()?;
         let facade = p.facades.as_ref();
-        if facade.is_none()&&p.close.is_empty(){return Err(Error::MissingGround);}
+        if facade.is_none() && p.close.is_empty() {
+            return Err(Error::MissingGround);
+        }
         let tile = p.world.tiles.first().ok_or(Error::Foreign)?;
         if p.world.tiles.len() != 1
             || (tile.metadata.i, tile.metadata.j) != (ticket.tile.0, ticket.tile.1)
-            || facade.is_some_and(|f|f.provenance().tile != [ticket.tile.0, ticket.tile.1])
+            || facade.is_some_and(|f| f.provenance().tile != [ticket.tile.0, ticket.tile.1])
         {
             return Err(Error::Foreign);
         }
@@ -163,11 +194,12 @@ impl Source {
         if meter.bytes > limits.bytes {
             return Err(Error::Limit);
         }
-        let (needed, cohort_work) = needed_geometry_work(&p.world.index,tile_triangles(p).copied(),limits)?;
+        let (needed, cohort_work) =
+            needed_geometry_work(&p.world.index, selected_triangles(p, keys).copied(), limits)?;
         meter.tick(cohort_work)?;
         meter.bytes += needed.capacity() * size_of::<TileId>();
         let mut count = 0;
-        for t in tile_triangles(p) {
+        for t in selected_triangles(p, keys) {
             meter.tick(1)?;
             count += 1;
             if count > limits.source_triangles {
@@ -181,7 +213,7 @@ impl Source {
         }
         let mut triangles = Vec::new();
         meter.reserve(&mut triangles, count)?;
-        for &t in tile_triangles(p) {
+        for &t in selected_triangles(p, keys) {
             meter.tick(1)?;
             triangles.push(t)
         }
@@ -189,8 +221,8 @@ impl Source {
             triangles,
             needed,
             index: Arc::downgrade(&p.world.index),
-            facade: facade.map_or_else(Weak::new,Arc::downgrade),
-            close:Some(Arc::downgrade(&p.close)),
+            facade: facade.map_or_else(Weak::new, Arc::downgrade),
+            close: Some(Arc::downgrade(&p.close)),
             tram: None,
             world: Arc::downgrade(&p.world),
             ticket,
@@ -246,7 +278,7 @@ impl Source {
             needed,
             index: Arc::downgrade(&p.world.index),
             facade: Weak::new(),
-            close:None,
+            close: None,
             tram: Some(kind),
             world: Arc::downgrade(&p.world),
             ticket,
@@ -274,8 +306,14 @@ impl Source {
                         .is_some_and(|b| b.parts.iter().any(|c| c.level == 0 && c.kind == kind))
                 })
             } else {
-                self.close.as_ref().is_some_and(|c|c.ptr_eq(&Arc::downgrade(&p.close)))
-                && p.facades.as_ref().map_or(self.facade.strong_count()==0,|f|self.facade.ptr_eq(&Arc::downgrade(f)))
+                self.close
+                    .as_ref()
+                    .is_some_and(|c| c.ptr_eq(&Arc::downgrade(&p.close)))
+                    && p.facades
+                        .as_ref()
+                        .map_or(self.facade.strong_count() == 0, |f| {
+                            self.facade.ptr_eq(&Arc::downgrade(f))
+                        })
             }
     }
 }

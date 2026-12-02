@@ -247,6 +247,7 @@ fn cells(
     next: &mut Vec<Cell>,
     input_ulp: f64,
     resolve_crossings: bool,
+    close_quantization: bool,
     meter: &mut Meter<'_>,
 ) -> Result<Slivers> {
     current.clear();
@@ -372,7 +373,12 @@ fn cells(
             && width.is_finite()
             && input_ulp.is_finite()
             && input_ulp > 0.
-            && width <= (2. * input_ulp).min(1e-4)
+            && width
+                <= if close_quantization {
+                    2. * input_ulp
+                } else {
+                    (2. * input_ulp).min(1e-4)
+                }
         {
             skipped.cells += 1;
             skipped.area += area;
@@ -420,6 +426,7 @@ fn project_piece(
     t: [[f64; 4]; 3],
     depth: u32,
     resolve_crossings: bool,
+    combined_quantization: bool,
     source_ulp: f64,
     candidates: &mut Vec<GroundTriangle>,
     current: &mut Vec<Cell>,
@@ -459,6 +466,7 @@ fn project_piece(
                 [t[edge], mid, t[k]],
                 depth + 1,
                 resolve_crossings,
+                combined_quantization,
                 source_ulp,
                 candidates,
                 current,
@@ -474,6 +482,7 @@ fn project_piece(
                 [mid, t[j], t[k]],
                 depth + 1,
                 resolve_crossings,
+                combined_quantization,
                 source_ulp,
                 candidates,
                 current,
@@ -506,6 +515,7 @@ fn project_piece(
         next,
         input_ulp,
         resolve_crossings,
+        combined_quantization,
         meter,
     )?;
     stats.skipped.crossings += skipped.crossings;
@@ -557,12 +567,12 @@ pub fn prepare(
     // Close facade foot shadows share the same genuine intersecting render
     // planes as tram decals. Split at their real equal-height line; retain
     // legacy offline-facade refusal when no actual close bank participates.
-    let resolve_crossings = source.tram.is_some()
-        || source
-            .close
-            .as_ref()
-            .and_then(|b| b.upgrade())
-            .is_some_and(|b| !b.is_empty());
+    let close_projection = source
+        .close
+        .as_ref()
+        .and_then(|b| b.upgrade())
+        .is_some_and(|b| !b.is_empty());
+    let resolve_crossings = source.tram.is_some() || close_projection;
     let mut meter = Meter {
         limits,
         work: source.work,
@@ -616,7 +626,7 @@ pub fn prepare(
     meter.reserve(&mut candidates, limits.local_candidates)?;
     let mut index_limits = limits;
     index_limits.bytes = limits.bytes.checked_sub(meter.bytes).ok_or(Error::Limit)?;
-    let source_bounds = if source.tram.is_some() {
+    let source_bounds = if resolve_crossings {
         let mut b = [
             f32::INFINITY,
             f32::INFINITY,
@@ -678,6 +688,7 @@ pub fn prepare(
             t.map(|p| p.map(f64::from)),
             0,
             resolve_crossings,
+            close_projection,
             t.iter()
                 .flat_map(|p| [p[0], p[2]])
                 .map(ulp)
@@ -756,7 +767,10 @@ mod tests {
         let mut a = Vec::with_capacity(MAX_CELLS);
         let mut b = Vec::with_capacity(MAX_CELLS);
         let planes = [tri(1.), tri(2.)];
-        cells(source, &planes, &mut a, &mut b, 0., false, &mut meter).unwrap();
+        cells(
+            source, &planes, &mut a, &mut b, 0., false, false, &mut meter,
+        )
+        .unwrap();
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].winner, Some(1));
         assert_eq!(a[0].area(), 2.);
@@ -765,7 +779,7 @@ mod tests {
             [[0., 0., 0.4], [2., 0., 0.4], [0., 2., 0.]]
         );
         assert!(matches!(
-            cells(source, &[], &mut a, &mut b, 0., false, &mut meter),
+            cells(source, &[], &mut a, &mut b, 0., false, false, &mut meter),
             Err(Error::Uncovered { .. })
         ));
         let mut crossing = tri(0.);
@@ -778,12 +792,13 @@ mod tests {
                 &mut b,
                 0.,
                 false,
+                false,
                 &mut meter
             ),
             Err(Error::Ambiguous)
         );
         let planes = [tri(1.), crossing];
-        let split = cells(source, &planes, &mut a, &mut b, 0., true, &mut meter).unwrap();
+        let split = cells(source, &planes, &mut a, &mut b, 0., true, false, &mut meter).unwrap();
         assert_eq!(split.crossings, 1);
         assert!((a.iter().map(|c| c.area().abs()).sum::<f64>() - 2.).abs() < 1e-12);
         for c in &a {
@@ -794,7 +809,9 @@ mod tests {
         }
         meter.limits.work = meter.work;
         assert_eq!(
-            cells(source, &planes, &mut a, &mut b, 0., false, &mut meter),
+            cells(
+                source, &planes, &mut a, &mut b, 0., false, false, &mut meter
+            ),
             Err(Error::Limit)
         );
     }

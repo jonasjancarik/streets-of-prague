@@ -250,3 +250,45 @@ Source2 worktree. It is an aggregate actual-data classification, not a new
 precision/reference corpus or a replacement for the preserved Native receipts.
 The next real frontage gap is the authored mapped pavement chalkboard, such as
 Home wall1888, including both lettered faces and its actual on-foot/car impacts.
+
+## R18 coherent whole-cluster admission repair
+
+The preserved R18 Home/Praha failures exposed two live publication blockers.
+Home prepared18 complete walls containing30 authored flights, then proposed the
+entire tile against a16-flight bank and skipped all of it. Praha prepared10
+complete walls/22 flights, while its contact shade indexed the entire two-tile
+ground cohort and exceeded the existing8MiB worker allowance.
+
+Admission now chooses complete clusters in stable actual eye-distance order,
+reserving every flight still needed by real actors. The exact same canonical
+Source key set drives shade source-copy, renderer groups and Scene admission.
+Other still-drawn tiles retain their authoritative flights until their own
+coherent replacement succeeds. A wanted wall excluded by the current bounded
+selection can return to coarse through the same complete page replacement;
+required geometry and supported floors are never silently removed. High24,
+16flights, cache, Scene and family limits remain unchanged. Current/pending key
+vectors and weak-token envelopes are explicitly included in close metadata.
+No strong geometry owner escapes the real cache through the selection keys.
+Replacing the selection invalidates old asynchronous shade results. Status now
+exposes deferred clusters, the waiting shade ticket and actual shade-error/wait
+backpressure, alongside the detailed existing foot-shade errors.
+
+Actual close shade reuses the established conservative Source XY index filter:
+all real ground rows are still scanned/charged, while only triangles capable of
+intersecting the real source extent enter the worker-local index. An actual
+Praha edge also exposed a0.28mm-wide uncovered decal sliver from independently
+rounded Source/ground coordinates. Close-only classification uses the combined
+two-ULP interval instead of the historical absolute0.1mm ceiling. The existing
+total skipped-area guard stays in force. No XY, alpha, ground plane, height,
+collision or support geometry is invented or moved. Legacy offline and tram
+quantization behavior stay unchanged. This is intentional player-visible
+acceptance of an invisible render-decal gap, not a new precision corpus.
+
+The actual failed camera/source banks replay through the production admission
+function. Home admits14 complete walls/16 flights, including OBUV2188, and its
+same-bank shade produces39,105vertices/2,621,640B/work1,600,710. Praha admits7
+complete walls/16 flights, including actual Újezd plate1142. Its two real ground
+owners produce18,930vertices/2,621,640B/work953,949, with4,399 indexed ground
+triangles and3,324,352B of preparation. Original failed Native and intermediate
+CPU results remain separate unchanged receipts. Root owns the coherent Native
+build and affected ordinary routes; no lane GPU/release run qualifies this slice.
