@@ -31,7 +31,8 @@ const families=['stone','display','atlas','shop_sign','paint','metal','finish','
 export function facadeSnapshot(s,proof) {
   if(!proof)return null;
   assert(s.facades?.requested&&s.facades.errors.length===0,'R1 fine cache rejected');
-  const tile=s.physics?.home??[2,1];
+  assert(typeof proof.tile==='string'&&/^\d+_\d+$/.test(proof.tile),'actual authenticated facade tile required');
+  const tile=proof.tile.split('_').map(Number);
   const home=s.facades.tiles.find(t=>t.ticket.tile[0]===tile[0]&&t.ticket.tile[1]===tile[1]);
   assert(home&&['coarse','fine'].includes(home.readiness),'captured Home fine buffers not atomically published');
   assert.equal(home.groups,proof.groups);assert(home.primary_triangles>0&&home.parents>0&&home.facade_chunks>0);
