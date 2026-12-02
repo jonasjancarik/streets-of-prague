@@ -253,3 +253,13 @@ and [prop acceptance](rust-native-rapier-r2-props.md#combined-native-acceptance-
 Recovery/fresh pictures still have exposure preparing, and event delivery is
 `no_device`; ready restored precipitation and audible output are not claimed.
 This extends the first-Hatch opt-in acceptance, not default or complete R2.
+
+For subsequent muted correctness batches, `--fast-control-batch=6` reuses the
+ordinary route's bounded cruise sampler. Native physics remains fixed1/60s;
+eligible straight cruise holds input for at most0.1s, with single-step sharp
+turns, endpoint approaches, bin contact/retreat and interactions. The default
+remains1. The receipt records the chosen limit and count histogram; trajectories
+are intentionally not identical. Proxy-contact samples are only the last step
+of each command and do not qualify unobserved legacy impacts. Existing genuine
+native readiness holds remain authoritative. Parser/controller/readiness checks
+pass; measured throughput belongs to the next combined candidate, not this edit.

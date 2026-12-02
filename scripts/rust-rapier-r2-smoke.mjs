@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 import {main as ownedMain,selfTest as sourceTest} from './rust-rapier-praha-smoke.mjs';
-import {pursuit} from './rust-driving-controls.mjs';
+import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {nearestFrontDoor} from './rust-courier-smoke.mjs';
 import {originalHatch} from './rust-courier-route.mjs';
 import {facadeSnapshot} from './rust-rapier-r1-check.mjs';
@@ -45,9 +45,9 @@ function wheels(s){const p=check(s),pose=s.hatch_pose,r=p.r2.readback;
   assert(Math.abs(a[1]-r.travel[i])<1e-5&&Math.abs(a[2]-r.motion.wheel_steering[i])<1e-5,'renderer wheel travel/steer differs from actual wheel');}
  return{registration:s.hatch_registration,cold_phase:pose.cold_phase,actual:structuredClone(r.motion),upload:structuredClone(pose.external_wheels)};
 }
-export async function observe({call,step,shot,mark,ready,parkingTurn,walkTo,turnTo,saved,menuReload,source,facadeProof,weatherCheck=false,propCheck=false}){
+export async function observe({call,step,shot,mark,ready,parkingTurn,walkTo,turnTo,saved,menuReload,source,facadeProof,weatherCheck=false,propCheck=false,controlBatch=1}){
  let s=await call({op:'status'});originalHatch(s);const before=snapshot(s),start={elapsed:s.game.elapsed,steps:s.physics.scene.steps,collisions:s.game.collisions,damage:s.game.car.damage},registration=s.hatch_registration;
- const phases=[],contacts=[],proxies=new Set();let controlSteps=0,reverseSteps=0,forwardDistance=0,reverseDistance=0,installed=false;
+ const phases=[],contacts=[],proxies=new Set(),cruiseCounts=Array(7).fill(0);let controlSteps=0,reverseSteps=0,forwardDistance=0,reverseDistance=0,installed=false;
  function guard(v){const p=check(v);assert.equal(p.epoch,before.epoch);assert.equal(v.hatch_registration,registration);
   assert.deepEqual(p.r2.body_handle,before.r2.body_handle,'dynamic body replaced across ordinary phases');
   installed ||= p.installed.some(t=>same(t.tile,source.western.tile));
@@ -56,13 +56,15 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,walkTo,turn
   return p;}
  async function advance(input={},count=1,direction=0){const old=s;s=await step(input,count);guard(s);controlSteps+=count;if(direction<0)reverseSteps+=count;
   const d=Math.hypot(s.game.car.x-old.game.car.x,s.game.car.y-old.game.car.y);if(direction<0)reverseDistance+=d;else if(direction>0)forwardDistance+=d;return s;}
- async function drive(points,direction,label){let segment=0,best=Infinity,stalled=0;const at=[s.game.car.x,s.game.car.y],until=Date.now()+120000;
-  for(let n=0;n<24000&&segment<points.length&&Date.now()<until;n++){
+ async function drive(points,direction,label){let segment=0,best=Infinity,stalled=0,n=0;const at=[s.game.car.x,s.game.car.y],until=Date.now()+120000;
+  while(n<24000&&segment<points.length&&Date.now()<until){
    const car=s.game.car,travel=direction<0?{...s,game:{...s.game,car:{...car,h:car.h+Math.PI}}}:s;
    const c=pursuit(travel,segment,at,points,{wheelbase:car.axles.front-car.axles.rear,radius:car.physical_spec.radius,cruise:3.5,turnSpeed:2,arrival:1.2,earlyCornerBrake:true});
    if(c.reached){segment++;best=Infinity;stalled=0;continue;}
-   await advance(direction<0?{throttle:-c.input.throttle,steer:-c.input.steer}:c.input,1,direction);
-   const left=Math.hypot(s.game.car.x-points[segment][0],s.game.car.y-points[segment][1]);if(left<best-.03){best=left;stalled=0;}else stalled++;
+   const count=Math.min(cruiseStepCount(travel,points[segment],c.input,controlBatch),24000-n);
+   cruiseCounts[count]++;n+=count;
+   await advance(direction<0?{throttle:-c.input.throttle,steer:-c.input.steer}:c.input,count,direction);
+   const left=Math.hypot(s.game.car.x-points[segment][0],s.game.car.y-points[segment][1]);if(left<best-.03){best=left;stalled=0;}else stalled+=count;
    assert(stalled<600,`${label}: actual ordinary control is obstructed`);
   }
   assert.equal(segment,points.length,`${label}: real route bounds exhausted`);
@@ -113,13 +115,14 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,walkTo,turn
  assert(Math.abs(total-sceneSteps/60)<1e-6,'Game and SAME Scene were not advanced at one fixed boundary');
  s=await menuReload('r2-new-logical-source-scene');check(s);assert.notEqual(s.physics.epoch,prior.epoch);assert.equal(s.physics.scene.steps,0);assert.equal(s.progress.clock,clock);
  assert(s.physics.r2===null&&!s.game.driving,'logical Source load retained transient backend ownership');await shot('r2-loaded-third','third');
- return{phases,weather,props,forward_distance:forwardDistance,reverse_distance:reverseDistance,reverse_steps:reverseSteps,control_steps:controlSteps,scene_steps:sceneSteps,simulation_seconds:total,
+ return{phases,weather,props,cruise_control:{limit:controlBatch,requested_counts:cruiseCounts,sampling:controlBatch>1?'held cruise input up to0.1s; sharp turns, approaches and interactions keep single-step feedback; trajectory equivalence not claimed':'per-step pursuit feedback',normal_contact_sampling:'last fixed step per command; unobserved legacy impacts are not qualified'},forward_distance:forwardDistance,reverse_distance:reverseDistance,reverse_steps:reverseSteps,control_steps:controlSteps,scene_steps:sceneSteps,simulation_seconds:total,
   reverse_scope:'ordinary reverse along actual mapped Petřínská opposite its one-way; not a legal DriveWay',wheel_capture:wheelCapture,observed_proxy_keys:[...proxies],normal_contacts:contacts,
   legacy_contact_observed:contacts.length>0,source_save_scope:'logical Source only; new Scene reconstructs actual startup stock',
   approximation:'temporary finite kinematic legacy actors, one-dt snapshots, frictionless normal-only receipt; no tangent/momentum parity',
   standing_trunk_contacts:'explicit pre-step unsupported hold; road-clear passage does not qualify tree physics',mapped_bin_detachment_notices_observed:Boolean(props),prop_impact_notifications_scope:props?'selected actual mapped bin; no live moving-prop dent/other-family claim':null,police_contacts_qualified:false,performance_qualified:false,visual_review_required:true};
 }
 const source_paths=['scripts/rust-rapier-r2-smoke.mjs','rust/crates/sop-native/src/native_r2_host.rs','rust/crates/sop-native/src/native_physics/r2.rs','rust/crates/sop-native/src/native_physics/hatch.rs','rust/crates/sop-native/src/native_physics/actors.rs','rust/crates/sop-native/src/native_physics/raycast_vehicle.rs','rust/crates/sop-native/src/native_crowd/rigid_contacts.rs','rust/crates/sop-native/src/native_motion.rs','rust/crates/sop-native/src/native_person_contacts.rs','rust/crates/sop-core/src/play.rs','rust/crates/sop-core/src/driving.rs','rust/crates/sop-render/src/hatch.rs','rust/shaders/hatch.wgsl','rust/crates/sop-native/src/native_motion_bridge.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_player_bodies.rs','rust/crates/sop-native/src/native_physics_main.rs','rust/crates/sop-native/src/native_crowd.rs','rust/crates/sop-native/src/presentation.rs','rust/crates/sop-core/src/native_car.rs','rust/crates/sop-core/src/presentation.rs','rust/crates/sop-render/src/source_scene.rs'];
-export async function main(argv){const weatherCheck=argv.includes('--weather-check'),propCheck=argv.includes('--prop-impact-check');return ownedMain(argv.filter(a=>!['--weather-check','--prop-impact-check'].includes(a)),{profile:'r2',weatherCheck,flags:['--rapier-r2','--traffic','--crowd'],source_paths:[...source_paths,'scripts/rust-rapier-r2-weather.mjs','rust/crates/sop-native/src/native_physics/tires.rs','scripts/rust-rapier-r2-props.mjs','rust/crates/sop-native/src/native_physics/prop_impacts.rs','rust/crates/sop-native/src/native_audio.rs','src/looseFurniture.ts','src/impacts.ts',...(weatherCheck?['scripts/rust-weather-check.mjs']:[])],check,validate,observe:context=>observe({...context,weatherCheck,propCheck})});}
-export async function selfTest(){await sourceTest();tireTest();propTest();assert.throws(()=>validate({physics:{r2_unsupported_trunk:[[52,61],1]}}));assert.throws(()=>validate({physics:{r2_consumer_wait:'missing actual owner'}}));assert.throws(()=>check({physics:{requested:true,compiled:true,profile}}));console.log('R2 observer refusal/source/tire/prop checks passed; no game/device.');}
+function cruiseLimit(argv){const choices=argv.filter(a=>a.startsWith('--fast-control-batch='));assert(choices.length<=1&&!argv.includes('--fast-control-batch'),'one explicit --fast-control-batch=1..6');if(!choices.length)return 1;const raw=choices[0].slice('--fast-control-batch='.length);assert(/^[1-6]$/.test(raw),'--fast-control-batch must be an integer1..6');return Number(raw);}
+export async function main(argv){const weatherCheck=argv.includes('--weather-check'),propCheck=argv.includes('--prop-impact-check'),controlBatch=cruiseLimit(argv);return ownedMain(argv.filter(a=>!['--weather-check','--prop-impact-check'].includes(a)&&!a.startsWith('--fast-control-batch=')),{profile:'r2',weatherCheck,flags:['--rapier-r2','--traffic','--crowd'],source_paths:[...source_paths,'scripts/rust-driving-controls.mjs','scripts/rust-rapier-r2-weather.mjs','rust/crates/sop-native/src/native_physics/tires.rs','scripts/rust-rapier-r2-props.mjs','rust/crates/sop-native/src/native_physics/prop_impacts.rs','rust/crates/sop-native/src/native_audio.rs','src/looseFurniture.ts','src/impacts.ts',...(weatherCheck?['scripts/rust-weather-check.mjs']:[])],check,validate,observe:context=>observe({...context,weatherCheck,propCheck,controlBatch})});}
+export async function selfTest(){await sourceTest();tireTest();propTest();assert.equal(cruiseLimit([]),1);assert.equal(cruiseLimit(['--fast-control-batch=6']),6);for(const args of [['--fast-control-batch'],['--fast-control-batch=0'],['--fast-control-batch=7'],['--fast-control-batch=1.5'],['--fast-control-batch=2','--fast-control-batch=6']])assert.throws(()=>cruiseLimit(args));assert.throws(()=>validate({physics:{r2_unsupported_trunk:[[52,61],1]}}));assert.throws(()=>validate({physics:{r2_consumer_wait:'missing actual owner'}}));assert.throws(()=>check({physics:{requested:true,compiled:true,profile}}));console.log('R2 observer refusal/source/tire/prop/cruise checks passed; no game/device.');}
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test'))await selfTest();else await main(process.argv.slice(2));}
