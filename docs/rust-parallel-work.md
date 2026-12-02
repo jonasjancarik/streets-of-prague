@@ -5,32 +5,26 @@
 Keep all stages4–10 and the secondary browser/platform track in scope. The
 ordered list below governs current work; older assignment notes are historical.
 
-1. Integration owns one combined native candidate: scheduled bus takeover,
-   driving, doors, loose-car/save ownership, close OBUV frontages/doorsteps,
-   authentic street plates, required Scene credit, mature wood and funicular
-   floor/base anchors. R17d passes strict/default builds, 66 physics and11 person
-   checks. Its sole failed crown fixture selected adjacent unsupported young
-   wood; the physics owner corrected the positive setup to actual mature wood
-   without changing the guard or assertions. Reuse those passes and the focused
-   correction. Bus/funicular save checks and release/Wasm pass. Actual police/bus
-   cold restore and close OBUV routes expose shared cache-credit starvation;
-   physics owns one phased worker-credit/bootstrap fix, coordinated with the
-   presentation owner. The street route needs only the bounded existing bypass
-   observer correction. Preserve failed receipts; rerun the affected batch after
-   integrating these fixes and the complete station passage slice.
-2. Transit owns complete authored station passages: real raster, wall cuts,
-   lining, support and rendering together. Next finished behavior is alighting
-   at Petřín and walking out on supported ground under unchanged Source exits.
-   Actual-data CPU preflight passes; Main/material/observer integration remains.
-3. World presentation owns house style4, then remaining functionalist styles,
-   through the existing complete-frontage consumer and ordinary route. Physics
-   independently owns finite police motion handoff, preserving AI/contact/event
-   and arrest behavior with one authority per body. Both return runnable slices.
-4. Integration has connected browser audio through shared Rust events/recipes and
-   real WebGL context restoration; combined ordinary checks pass on both backends.
-   Native state comparison found an old resident-world typed-material upload
-   regression. Its shared retained-page fix compiles; include it in the next native
-   batch, then continue comparison and all required wider browser/platform gates.
+R18 cold restore and the resident native MVP now run; seven actual native/browser
+ordinary checkpoints agree. The first Prague batch remains failed.
+
+1. Physics owns the required fourth-tile admission failure. Audit exact retained
+   static-shape arrays separately from conservative construction pricing, keeping
+   96/94/2MiB limits and all geometry/support. Next behavior: continue real crime
+   and arrest through streamed terrain without a permanent IO hold.
+2. Presentation owns one closest whole-cluster selection for shade, stairs and
+   draws. Preserve support-held floors and old pages until replacement is ready.
+   Next behavior: visible OBUV, houses, functionalist fronts and authentic plates
+   in the same ordinary Home/Prague walks.
+3. Transit's shared civilian/F-driver admission is merged. Next behavior: actual
+   passengers circulate and F takes the real bus without starving driver creation.
+   Then complete authentic R2 funicular proxies, preserving Inspector/expiry and
+   single Source schedule authority, for supported Petřín alighting/walking.
+4. Integration batches these with already merged Source2 frontages once, then
+   runs affected routes on one immutable candidate. Browser sound/context recovery
+   and bounded MVP comparison are accepted; wider browser/platform gates remain.
+   Finite police, compatible neighboring passages and mutable frontage boards
+   continue in isolated end-to-end lanes after their current blockers.
 
 Feature owners deliver their application wiring and practical scenario, rather
 than leaving final adapters to Main. Use focused development checks and batch

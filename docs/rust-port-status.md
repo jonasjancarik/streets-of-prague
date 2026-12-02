@@ -2,6 +2,43 @@
 
 ## Playable integration checkpoint, 2 December
 
+Native candidate `eb73a7e5` (source `e8699cca`) fixes the resident MVP launch.
+Its actual ordinary walk/entry/drive/brake/exit run matches the browser at seven
+checkpoints:19 motion values, boarding/driving state and actual class/spec, within
+1e-6 (largest numeric difference6.66e-15). This is the shared legacy Physical MVP;
+Rapier trajectories, host cameras and full-city feature parity are not claimed.
+The765 fixed steps cover12.75 simulated seconds in19.10ms of command time; cold
+window/asset startup and rendering qualification are separate. The comparison
+receipt is `.codex-attachments/native-browser-comparison-20261202-r18/comparison.json`.
+
+R18 passes affected strict checks after two focused lint corrections, default
+Native, actual canonical49_62 regular/R1 ground agreement over900 samples,
+release and shared/browser Wasm. One frozen binary serves all affected routes.
+All five first Prague receipts remain failed: bus civilian capacity starvation;
+Home whole-tile flight admission; Praha close-shade index/projection limits;
+the police observer's legitimate patrol-to-loose transfer; and the R1 funicular
+profile's existing police/R2 dependency. Cold restore itself now works. The
+strict police identity companion `0767a5bd` follows only a witnessed same-ID Source
+shunt; its smallest retry reaches real one-star crime/arrest approach, then holds
+on `R1 upgrade install: Limit`. Actual retained-shape estimates are95,761,424B
+before the required fourth tile; unchanged geometry would be122,634,832B against
+94MiB. Exact retained-array accounting versus construction estimates is under
+audit; no limits or collision guards have been raised. No Prague lifecycle pass
+is claimed for R18.
+
+Source2 frontages are integrated in `8bce2baa` for the next candidate:48 genuine
+groups prepare, with six authenticated whole-label assets appended and all old
+art preserved. A separate actual Source replay classifies154 modeled-absent
+groups as genuine SourceNone, so coarse is faithful there; old refusals remain
+unchanged. Shared stop/F-driver admission is integrated as `dfe2bcdb`, reserving
+real civilian opportunities before future mounted admission without eviction,
+RNG changes or a cap increase. Coherent shade/flight/render selection is integrated
+as `0d3b6649`; actual Home/Praha CPU admissions pass within the existing16-flight
+and shadow budgets. These slices await live acceptance. Owners finish the
+static-shape invoice repair and authentic R2 funicular proxies with the Inspector
+contract intact. Regular Source-ground passage appearance can be checked on the
+unchanged binary in the coherent legacy Physical profile; R2 remains required.
+
 Browser audio `7be25adf` and real WebGL context recovery `7b132dce` are integrated.
 Trusted input activates the actual door recording and shared Rust event/recipe;
 pause/mute retire voices. WebGPU `1796246006184-12876` and WebGL2
