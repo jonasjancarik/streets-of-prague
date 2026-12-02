@@ -159,10 +159,9 @@ impl App {
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
         let mvp = self.mvp.as_ref().context("R2 actual world absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-        let (original, support) = self
-            .player_vehicle
-            .body(&self.game, Key::Foreground)
-            .context("R2 original body absent")?;
+        let Some((original,support))=self.player_vehicle.body(&self.game,Key::Foreground)else{
+            hold!("source_omitted_original_r2_unsupported");
+        };
         let owned_id=self.physics.r2_owned_id().or_else(||self.player_vehicle.city_id().filter(|_|{
             self.game.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Van)
         }));

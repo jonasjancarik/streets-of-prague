@@ -6,6 +6,10 @@ mod native_bag_placement;
 mod native_crowd;
 #[path = "../src/native_four_wheel_scene.rs"]
 mod native_four_wheel_scene;
+#[path = "../src/native_startup_stock.rs"]
+mod native_startup_stock;
+#[path = "../src/navigation.rs"]
+mod navigation;
 #[path = "../src/native_motion.rs"]
 mod native_motion;
 #[path = "../src/native_motion_bridge.rs"]
@@ -449,4 +453,69 @@ fn cold_refusals_keep_source_auto_old_lease_and_host_budget_unchanged() {
             old_auto
         );
     }
+}
+
+#[test]
+fn actual_praha_startup_stock_requires_real_metadata_and_ready_source_footprint(){
+    use sop_world::{MapIndex,streaming::{Coverage,TileId},tile_job::TileBytes};
+    let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let data=Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&rt.block_on(data.read("index.json")).unwrap()).unwrap());
+    let coverage=Coverage::new(&index);let target=[-4191.7087,2248.0277];
+    let mut nav=navigation::Navigation::default();
+    let before=nav.drive.budget().usage().bytes;
+    let mut stock=native_startup_stock::State::new(&index,&nav,&coverage,7,target).unwrap();
+    assert_eq!(nav.drive.budget().usage().bytes-before,16*1024);
+    struct Missing;impl Ground for Missing{fn height(&self,_:f64,_:f64)->f64{f64::NAN}fn solid(&self,_:f64,_:f64)->bool{true}fn ready(&self,_:f64,_:f64)->bool{false}}
+    assert!(!stock.ready(&index,&nav,7,target,&Missing).unwrap());
+    nav.reconcile_metadata(index.clone(),7,stock.wanted()).unwrap();let mut jobs=0;
+    while let Some(work)=nav.next_metadata_work().unwrap(){
+        let bytes=rt.block_on(data.read(work.path())).unwrap();
+        assert_eq!(nav.complete_metadata(work.prepare(bytes)).unwrap(),navigation::MetadataCompletion::Installed);jobs+=1;
+    }
+    assert_eq!(jobs,16);assert!(nav.metadata_ready());
+    assert!(!stock.ready(&index,&nav,7,target,&Missing).unwrap());
+    assert_eq!(stock.status()["hold"],"support");
+    let sources=Arc::new(rt.block_on(sop_world::tile_sources::TileSources::fetch(&data)).unwrap());
+    let tile=rt.block_on(TileBytes::fetch(&data,&index,TileId(52,61))).unwrap()
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .build_r1(index.clone(),Some(sources),None,||false).unwrap();
+    struct Actual<'a>{world:&'a sop_world::bounded::World,coverage:&'a Coverage}
+    impl Ground for Actual<'_>{
+        fn ready(&self,x:f64,y:f64)->bool{self.coverage.at([x,y])==Some(TileId(52,61))}
+        fn height(&self,x:f64,y:f64)->f64{self.world.ground(x,y)}
+        fn solid(&self,x:f64,y:f64)->bool{self.world.blocked(x,y)}
+        fn base_cell(&self,x:f64,y:f64)->u8{self.world.base_cell(x,y)}
+        fn level_height(&self,x:f64,y:f64,l:i32)->f64{self.world.level_height(x,y,l)}
+    }
+    let world=Actual{world:&tile.world,coverage:&coverage};
+    assert!(stock.ready(&index,&nav,7,target,&world).unwrap());
+    let receipt=stock.status();assert_eq!(receipt["selected"]["edge"],"25674673>25674684>0");
+    assert_eq!(receipt["selected"]["station"],30.);assert_eq!(receipt["selected"]["samples"],5710);
+    let mut game=Game::default();let player=stock.prepare(&index,&nav,7,target,&mut game,&world).unwrap();
+    assert!(player.original_present(),"actual Source footprint must retain this stock");
+    assert!((game.car.x+4198.780735404345).abs()<1e-8&&(game.car.y-2246.6927176275635).abs()<1e-8);
+    assert!(game.car.world_samples().all(|p|world.ready(p[0],p[1])&&world.base_cell(p[0],p[1])==0));
+    assert!(game.car_support.height.is_some_and(f64::is_finite));assert_eq!(game.elapsed,0.);
+    assert!(stock.ready(&index,&nav,8,target,&world).is_err());
+    let foreign=Arc::new(MapIndex::decode(&rt.block_on(data.read("index.json")).unwrap()).unwrap());
+    assert!(!stock.matches(&foreign,&nav,7,target));
+    stock.commit();assert!(stock.wanted().is_empty()&&stock.position().is_none());
+    eprintln!("actual Praha startup source={} pose=({},{},{}) support={:?}",receipt,game.car.x,game.car.y,game.car.h,game.car_support.height);
+}
+
+#[test]
+fn startup_omission_is_exact_known_source_rule_not_missing_support(){
+    struct Known{ready:bool,cell:u8}
+    impl Ground for Known{
+        fn height(&self,_:f64,_:f64)->f64{12.}fn solid(&self,_:f64,_:f64)->bool{self.cell!=0}
+        fn ready(&self,_:f64,_:f64)->bool{self.ready}fn base_cell(&self,_:f64,_:f64)->u8{self.cell}
+    }
+    for (ground,at,present) in [(Known{ready:true,cell:0},[15.,10.],true),(Known{ready:true,cell:0},[14.999,10.],false),(Known{ready:true,cell:255},[30.,10.],false)]{
+        let mut game=Game::default();let owner=native_player_vehicle::NativePlayerVehicle::from_source_startup(&mut game,Car::new(10.,10.,0.),at,&ground).unwrap();
+        assert_eq!(owner.original_present(),present);assert_eq!(owner.body(&game,native_motion::Key::Foreground).is_some(),present);assert_eq!(game.elapsed,0.);
+    }
+    let mut game=Game::default();let old=[game.car.x,game.car.y,game.elapsed];
+    assert!(native_player_vehicle::NativePlayerVehicle::from_source_startup(&mut game,Car::new(10.,10.,0.),[30.,10.],&Known{ready:false,cell:255}).is_err());
+    assert_eq!([game.car.x,game.car.y,game.elapsed],old);
 }

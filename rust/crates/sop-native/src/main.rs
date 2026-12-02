@@ -39,6 +39,8 @@ mod native_departures;
 mod native_departures_io;
 mod native_follow;
 mod native_four_wheel_scene;
+mod native_startup_stock;
+mod native_startup_stock_main;
 mod native_game_hud;
 mod native_minimap;
 mod native_masonry_main;
@@ -537,6 +539,7 @@ struct App {
     exit_write_started: bool,
     exit_previous_pause: bool,
     pending_restore: Option<saves::restore::Resume>,
+    startup_stock: Option<native_startup_stock::State>,
     restore_placed: Option<Result<[f64; 2], String>>,
     poses: Option<presentation::ForegroundPoses>,
     keys: std::collections::HashSet<KeyCode>,
@@ -1519,6 +1522,7 @@ impl App {
         use native_pause_menu::Notice;
         tracing::warn!(%error,"manual menu load failed; current scene retained");
         self.pending_restore = None;
+        self.startup_stock = None;
         self.restore_placed = None;
         self.menu_candidate = None;
         self.menu_loading = false;
@@ -1562,6 +1566,11 @@ impl App {
                 game.walker.h,
             );
         }
+        let startup_player=if resume.is_cycle()||resume.is_owned_four_wheel(){
+            let stream=self.streaming.as_ref().context("geographic startup metadata absent")?;
+            self.startup_stock.as_mut().context("geographic startup candidate absent")?.prepare(
+                stream.index(),&stream.navigation,u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target,&mut game,&world)?
+        }else{Default::default()};
         let now = self.civil_clock.now()?;
         let progress = sop_app::progress::Progress::new(now.time, f64::from(now.season_day))?;
         let epoch = self
@@ -1600,7 +1609,7 @@ impl App {
                 .near_traffic_source
                 .as_ref()
                 .context("Sedan near source absent; supply --near-traffic-cache")?;
-            let candidate = native_four_wheel_scene::prepare(
+            let candidate = native_four_wheel_scene::prepare_with_original(
                 resume,
                 game,
                 progress,
@@ -1609,11 +1618,12 @@ impl App {
                     mvp,
                     near,
                     ground: &world,
-                    original_ground: &mvp.world,
+                    original_ground: &world,
                     ready: native_four_wheel_scene::Ready::from_renderer(&gpu.renderer, near)?,
                 },
                 graph,
                 &ids,
+                startup_player,
             )?;
             anyhow::ensure!(
                 Arc::ptr_eq(&candidate.near_source, near),
@@ -1627,7 +1637,7 @@ impl App {
                 Some((candidate.motion, candidate.bridge)),
                 Some(candidate.appearance),
                 Some(candidate.bodies),
-                Some(candidate.original_transform),
+                candidate.original_transform,
                 Some(key),
                 Some(candidate.controlled_motion),
                 Some(candidate.traffic),
@@ -1646,7 +1656,7 @@ impl App {
             self.city_ids = Some(ids.clone());
             let gpu = self.gpu.as_ref().context("cycle renderer absent")?;
             let view = self.cycle_visuals.as_ref().context("cycle assets absent")?;
-            let candidate = native_cycle_scene::prepare(
+            let candidate = native_cycle_scene::prepare_with_original(
                 resume,
                 game,
                 progress,
@@ -1655,11 +1665,12 @@ impl App {
                     mvp,
                     cycles: &view.assets,
                     ground: &world,
-                    original_ground: &mvp.world,
+                    original_ground: &world,
                     ready: native_cycle_scene::Ready::from_renderer(&gpu.renderer),
                 },
                 budget,
                 &ids,
+                startup_player,
             )?;
             let key = candidate.car_key();
             (
@@ -1669,7 +1680,7 @@ impl App {
                 Some((candidate.motion, candidate.bridge)),
                 Some(candidate.appearance),
                 Some(candidate.bodies),
-                Some(candidate.original_transform),
+                candidate.original_transform,
                 Some(key),
                 None,
                 None,
@@ -1854,6 +1865,7 @@ impl App {
         self.poses = Some(poses);
         self.photo.reset_on_commit();
         self.scene_epoch = epoch;
+        if let Some(stock)=&mut self.startup_stock{stock.commit();}
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;
@@ -3406,6 +3418,11 @@ impl App {
             && self.recovery.pending.is_none()
     }
     fn maybe_prepare_restore(&mut self) {
+        match self.startup_stock_ready(){
+            Ok(false)=>return,Ok(true)=>{},Err(error)=>{
+                if let Some(resume)=&mut self.pending_restore && !resume.placing {resume.placing=true;let _=self.proxy.send_event(Event::RestorePlaced(Err(format!("startup stock: {error:#}"))));}return;
+            }
+        }
         if self.restore_resources_pending() {
             return;
         }
@@ -4585,6 +4602,7 @@ impl App {
         record["mission_places"] = self.mission_places_status();
         record["taxi_mission"] = self.mission_status();
         record["route_navigation"] = self.streaming.as_ref().map(Streaming::navigation_route_status).into();
+        record["startup_stock"] = self.startup_stock.as_ref().map(|s|s.status()).into();
         record["near_traffic"] = self.near_traffic_status();
         record["cycles"] = self.cycle_status();
         record["departures"] = self.departures_status();
@@ -6377,6 +6395,7 @@ impl App {
             value["extra_people"] = self.people_status();
             value["taxi_mission"] = self.mission_status();
             value["route_navigation"] = self.streaming.as_ref().map(Streaming::navigation_route_status).into();
+            value["startup_stock"] = self.startup_stock.as_ref().map(|s|s.status()).into();
             value["graphics"] = serde_json::json!({
                 "generation": self.generation,
                 "ready": self.gpu.is_some(),
@@ -7128,6 +7147,7 @@ impl ApplicationHandler<Event> for App {
                 let _ = reply.send(value);
             }
             Event::RestorePlaced(result) => {
+                let result=if result.is_ok(){match self.startup_stock_ready(){Ok(false)=>{self.restore_placed=Some(result);return;},Ok(true)=>result,Err(error)=>Err(format!("startup stock: {error:#}"))}}else{result};
                 // The placement worker may complete during device retirement.
                 // Keep its genuine result and source document until the same
                 // renderer resources are restored; this is not Unsupported.
@@ -7925,6 +7945,7 @@ impl ApplicationHandler<Event> for App {
                     // from full render/physics packets. Reserved cook headroom
                     // must not make an otherwise supported nearby car lose its
                     // genuine streets just because optional scenery is queued.
+                    let mut startup_overflow=false;
                     let extra=(||->anyhow::Result<([sop_world::streaming::TileId;128],usize)>{
                         let mut tiles=[sop_world::streaming::TileId(0,0);128];let mut len=0;
                         for &tile in police {
@@ -7942,9 +7963,15 @@ impl ApplicationHandler<Event> for App {
                                 tiles[len]=tile;len+=1;
                             }
                         }
+                        for &tile in self.startup_stock.iter().flat_map(|s|s.wanted()){
+                            if tiles[..len].contains(&tile){continue;}
+                            if len==tiles.len(){startup_overflow=true;anyhow::bail!("startup metadata union exceeds128 actual tiles");}
+                            tiles[len]=tile;len+=1;
+                        }
                         Ok((tiles,len))
                     })();
                     let (extra,len)=match extra{Ok(value)=>value,Err(error)=>{
+                        if startup_overflow&&self.menu_loading{self.menu_load_failed(saves::load::Kind::Unsupported,error);return;}
                         self.fail(event_loop,format!("city metadata interest: {error:#}"));return;
                     }};
                     stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.missions.as_ref().and_then(|m|m.target()),&extra[..len],&self.runtime,&self.proxy);
@@ -8001,6 +8028,7 @@ impl ApplicationHandler<Event> for App {
                                     .filter_map(|c| c.pending())
                                     .map(|p| ([p.x, p.y], [p.x, p.y])),
                             )
+                            .chain(self.startup_stock.iter().filter_map(|s|s.position()).map(|p|(p,p)))
                             .chain(self.player_vehicle.parked().map(|p| {
                                 let c = &p.car;
                                 ([c.x, c.y], [c.x + c.vx * 3., c.y + c.vy * 3.])
@@ -8771,6 +8799,7 @@ fn main() -> Result<()> {
         exit_write_started: false,
         exit_previous_pause: false,
         pending_restore: None,
+        startup_stock: None,
         restore_placed: None,
         poses: None,
         keys: std::collections::HashSet::new(),

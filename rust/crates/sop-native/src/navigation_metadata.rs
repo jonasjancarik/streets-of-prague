@@ -320,6 +320,16 @@ impl Navigation {
     }
     /// Complete current demand, not merely an empty worker slot. A World
     /// publication can satisfy the same actual receipt without another job.
+    /// Cold startup requires every genuine metadata receipt in its Source cohort.
+    pub fn startup_scope_ready(&self,index:&Arc<MapIndex>,tiles:&[TileId])->Result<bool>{
+        ensure!(tiles.len()<=MAX_TILES,"startup metadata tile bound");
+        for tile in tiles{
+            if let Some(error)=self.metadata.errors.get(tile){anyhow::bail!("startup metadata {tile:?}: {error}");}
+            let Some(receipt)=self.tiles.get(tile)else{return Ok(false);};
+            ensure!(Arc::ptr_eq(index,&receipt.index),"foreign startup metadata map");
+        }
+        Ok(true)
+    }
     pub fn metadata_ready(&self) -> bool {
         self.metadata
             .wanted

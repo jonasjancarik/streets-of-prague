@@ -83,7 +83,7 @@ pub struct Candidate {
     pub appearance: ControlledAppearance,
     pub poses: ForegroundPoses,
     pub bodies: BodyFrame,
-    pub original_transform: Transform,
+    pub original_transform: Option<Transform>,
     pub city_id: CityActorId,
     pub controlled_motion: ControlledMotion,
     pub near_source: Arc<PreparedNearTraffic>,
@@ -95,7 +95,12 @@ impl Candidate {
 }
 /// Fresh Game retains its real original Hatch. The supplied graph and IDs are
 /// actual host owners; Traffic and the restored body use this SAME graph budget.
-pub fn prepare<G: Ground, H: Ground>(
+#[allow(dead_code,reason="Standalone actual-source scene carriers retain the default-original entry point")]
+pub fn prepare<G: Ground,H: Ground>(resume:Resume,game:Game,progress:Progress,foot:[f64;2],input:Inputs<'_,G,H>,graph: &DriveGraph,ids:&CityIds)->Result<Candidate>{
+    prepare_with_original(resume,game,progress,foot,input,graph,ids,NativePlayerVehicle::default())
+}
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_with_original<G: Ground, H: Ground>(
     resume: Resume,
     mut game: Game,
     progress: Progress,
@@ -103,6 +108,7 @@ pub fn prepare<G: Ground, H: Ground>(
     input: Inputs<'_, G, H>,
     graph: &DriveGraph,
     ids: &CityIds,
+    mut player:NativePlayerVehicle,
 ) -> Result<Candidate> {
     input.ready.check(input.near)?;
     let requested_class = resume
@@ -127,7 +133,7 @@ pub fn prepare<G: Ground, H: Ground>(
         "owned four-wheel load requires fresh on-foot Game"
     );
     ensure!(
-        native_car::ready(&game.car, input.original_ground, 0.),
+        !player.original_present() || native_car::ready(&game.car, input.original_ground, 0.),
         "original Hatch support is not ready"
     );
     ensure!(
@@ -148,12 +154,11 @@ pub fn prepare<G: Ground, H: Ground>(
         .driver_seats
         .as_ref()
         .context("actual source driver donor bounds absent")?;
-    let mut player = NativePlayerVehicle::default();
     player
         .prepare_original(&mut game, input.original_ground)
         .map_err(|e| anyhow::anyhow!("original Hatch pose: {e:?}"))?;
-    let original_transform = car_transform(&game.car, &game.car_support, input.original_ground)
-        .map_err(|e| anyhow::anyhow!("original Hatch transform: {e:?}"))?;
+    let original_transform = if player.original_present(){Some(car_transform(&game.car, &game.car_support, input.original_ground)
+        .map_err(|e| anyhow::anyhow!("original Hatch transform: {e:?}"))?)}else{None};
     let load::OwnedFourWheelPrepared {
         mut prepared,
         vehicle,
@@ -246,7 +251,7 @@ pub fn prepare<G: Ground, H: Ground>(
         &prepared.game,
         &player,
         Some(appearance),
-        Some((Key::Foreground, original_transform)),
+        original_transform.map(|t|(Key::Foreground,t)),
     )?
     .extract(input.ground, prepared.progress.clock.night())?;
     ensure!(

@@ -225,7 +225,7 @@ fn both_source_cycles_prepare_one_reserved_owned_candidate_before_exact_auto_wri
                 .retained_transform()
                 .unwrap()
                 .origin,
-            candidate.original_transform.origin
+            candidate.original_transform.unwrap().origin
         );
         assert_eq!(candidate.motion.reserved_returns(), 1);
         assert!(candidate.motion.loose().is_empty());

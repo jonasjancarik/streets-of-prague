@@ -61,7 +61,7 @@ pub struct Candidate {
     pub appearance: ControlledAppearance,
     pub poses: ForegroundPoses,
     pub bodies: BodyFrame,
-    pub original_transform: Transform,
+    pub original_transform: Option<Transform>,
     pub city_id: CityActorId,
 }
 impl Candidate {
@@ -72,7 +72,12 @@ impl Candidate {
 /// Caller supplies fresh state, a real destination/seed world and the SAME host
 /// graph budget/CityIds used for city ownership. Every failure drops only this
 /// unpublished candidate. The original source document remains authoritative.
-pub fn prepare<G: Ground, H: Ground>(
+#[allow(dead_code,reason="Standalone actual-source scene carriers retain the default-original entry point")]
+pub fn prepare<G: Ground,H: Ground>(resume:Resume,game:Game,progress:Progress,foot:[f64;2],input:Inputs<'_,G,H>,budget: &GraphBudget,ids:&CityIds)->Result<Candidate>{
+    prepare_with_original(resume,game,progress,foot,input,budget,ids,NativePlayerVehicle::default())
+}
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_with_original<G: Ground, H: Ground>(
     resume: Resume,
     mut game: Game,
     progress: Progress,
@@ -80,6 +85,7 @@ pub fn prepare<G: Ground, H: Ground>(
     input: Inputs<'_, G, H>,
     budget: &GraphBudget,
     ids: &CityIds,
+    mut player:NativePlayerVehicle,
 ) -> Result<Candidate> {
     input.ready.check()?;
     ensure!(
@@ -92,7 +98,7 @@ pub fn prepare<G: Ground, H: Ground>(
         "cycle load requires caller-owned fresh on-foot Game"
     );
     ensure!(
-        native_car::ready(&game.car, input.original_ground, 0.),
+        !player.original_present() || native_car::ready(&game.car, input.original_ground, 0.),
         "original hatch support is not ready"
     );
     ensure!(
@@ -112,12 +118,11 @@ pub fn prepare<G: Ground, H: Ground>(
         detailed.clips.owns(&detailed.source),
         "SELF clips belong to another rig"
     );
-    let mut player = NativePlayerVehicle::default();
     player
         .prepare_original(&mut game, input.original_ground)
         .map_err(|e| anyhow::anyhow!("original hatch pose: {e:?}"))?;
-    let original_transform = car_transform(&game.car, &game.car_support, input.original_ground)
-        .map_err(|e| anyhow::anyhow!("original hatch transform: {e:?}"))?;
+    let original_transform = if player.original_present(){Some(car_transform(&game.car, &game.car_support, input.original_ground)
+        .map_err(|e| anyhow::anyhow!("original hatch transform: {e:?}"))?)}else{None};
     let load::CyclePrepared {
         mut prepared,
         cycle,
@@ -200,7 +205,7 @@ pub fn prepare<G: Ground, H: Ground>(
         &prepared.game,
         &player,
         Some(appearance),
-        Some((Key::Foreground, original_transform)),
+        original_transform.map(|t|(Key::Foreground,t)),
     )?
     .extract(input.ground, prepared.progress.clock.night())?;
     let mounted = bodies.cycle.context("adopted SELF cycle packet absent")?;

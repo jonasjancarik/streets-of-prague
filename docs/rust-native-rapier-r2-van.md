@@ -80,10 +80,12 @@ returned lease/picture and both published source positions. It records full
 physics status in the existing trace. TPV, on-foot Eye and normal overhead views
 need Root's visual review; no per-ID GPU visibility counter is invented.
 
-The first runnable scope requires genuine Ujezd startup-stock geography. The
-native owned restore currently keeps the real default Original there; full-Praha
-owned startup must first use Source's actual geographic startup-stock placement.
-Clamped far support or moving the Original for test convenience is not admitted.
+The initial runnable scope used genuine Ujezd stock geography. The later
+[geographic startup correction](rust-native-geographic-startup-stock.md) prepares
+Source's actual street/kerb stock before fresh owned/cycle adoption and adds an
+explicit full-Praha observer proof. Its CPU source/support checks do not constitute
+a live full-Praha Van qualification. Clamped far support or moving a live Original
+for test convenience is not admitted.
 Other owned classes/variants, additional dynamic City bodies, full police/officer
 interoperability, upper wood/falling trees and high-speed/rollover qualification
 remain required follow-ons. No native performance/audio-output claim is made.
