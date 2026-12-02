@@ -300,10 +300,13 @@ export function selfTest(){
   assert(reverse.throttle<0&&Math.abs(reverse.steer)<1e-12);
   assert(separated({...s,game:{car:{x:5,y:0,interaction_geometry:{length:3.9,width:1.75}}},
     physics:{...s.physics,poses:s.physics.poses.map(p=>({...p,detached:true}))}}));
-  const proof={groups:15},fine={facades:{requested:true,errors:[],tiles:[{ticket:{tile:[2,1],generation:1},readiness:'coarse',groups:15,
+  const proof={tile:'2_1',groups:15},fine={facades:{requested:true,errors:[],tiles:[{ticket:{tile:[2,1],generation:1},readiness:'coarse',groups:15,
     parents:4,primary_triangles:10,facade_chunks:2,tile_cpu_bytes:64*1024*1024,prepared_cpu_bytes:22*1024*1024}]},
     capture_draw:Object.fromEntries(families.flatMap(f=>[[`world_${f}_draws`,0],[`world_${f}_fallback_draws`,0]]))};
   checkFacadeCapture(fine,'overhead','normal-top',proof);
+  const restored={...fine,physics:{home:[2,0]}};
+  assert.equal(facadeSnapshot(restored,proof).groups,15,'restored Scene home cannot retarget an authenticated cache proof');
+  assert.throws(()=>facadeSnapshot(restored,{...proof,tile:'2_0'}));
   fine.capture_draw.world_stone_draws=1;checkFacadeCapture(fine,'eye','r1-facade-walking-eye',proof);
   const bad=structuredClone(fine);bad.facades.tiles[0].tile_cpu_bytes=97*1024*1024;
   assert.throws(()=>facadeSnapshot(bad,proof));
