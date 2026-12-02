@@ -13,14 +13,26 @@ Source opening remains. These bounded capabilities do not close a stage.
 
 The shared Native/Render strict, six HUD tests, release and shared Wasm build
 passes once for this combined candidate. R2 rider runtime is integrated but not
-yet live-qualified: the early encounter observer needs ordinary alignment with
-its real one-way route. The weather/bin replay `1796187561800-41108` reaches the
+yet live-qualified: ordinary one-way alignment now works, but its original
+faraway target moves onto an unsupported layered contact route. The observer
+now follows a fixed real level-zero corridor and selects an actual nearby
+contact; that correction awaits the next compatible candidate. The weather/bin
+replay `1796187561800-41108` reaches the
 real bin hit, then truthfully stops at unsupported mapped mature trunk row5;
 row36 shares that corridor. Complete trunk collision is now the physics lane's
 next runnable slice. No world actors are removed and failed receipts remain
 failed. Native police/arrest and complete static tram rails/deck finishes advance
 in their independent worktrees. Ready precipitation after recovery/fresh remains
 open because this replay did not reach those stages.
+
+The ordinary [HUD](rust-native-hud.md#compact-ordinary-picture) is now compacted
+around three essential rows, with contextual notices retained and detailed
+controls on F1. Its six existing release HUD checks pass, including the actual
+compact display and zero allocations for1000 equivalent frames. Picture review
+joins the next larger compatible build, rather than a separate lifecycle.
+The secondary [browser/XR API assessment](rust-browser-xr-feasibility.md) has
+returned from Claude Opus high and Root pinned-source review; no browser/device
+implementation or acceptance is claimed.
 
 The active goal covers every remaining stage of [plan 042](../plans/042-rust-engine-port.md),
 including B1 and browser parity. **Physical is the only handling mode**, per the

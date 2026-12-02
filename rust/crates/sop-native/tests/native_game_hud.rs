@@ -193,12 +193,18 @@ fn bounded_text_and_repeated_or_display_equivalent_frames_have_no_heap_work() {
         },
         ..input()
     };
-    hud.rows(i);
+    let rows = hud.picture_rows(i);
+    assert!(rows.len() < ROWS);
+    assert!(rows[0].contains("10000 Kč") && rows[0].contains("31 KM/H"));
+    assert!(rows[1].contains("F1 NÁPOVĚDA"));
+    assert!(rows[2].contains("F5 ULOŽIT"));
+    assert!(rows.iter().any(|row| row.contains("NAČÍTÁNÍ")));
+    assert_eq!(hud.visible_rows(), 4);
     let revision = hud.revision();
     ALLOCS.with(|v| v.set(Some(0)));
     for _ in 0..1000 {
         i.speed_kmh = 31.1;
-        std::hint::black_box(hud.rows(i));
+        std::hint::black_box(hud.picture_rows(i));
     }
     let allocations = ALLOCS.with(|v| v.replace(None).unwrap());
     assert_eq!(allocations, 0);

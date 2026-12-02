@@ -1,5 +1,24 @@
 # Native bitmap HUD
 
+## Compact ordinary picture
+
+The ordinary game HUD now uses three essential rows: actual clock/wallet/health
+and vehicle speed, contextual interaction/pause/F1, and save/map/jobs controls.
+It appends actual pause/recovery state, lane assist, rental/radio notices and
+audio problems only when relevant. The full keyboard guide remains on F1.
+This frees street-view space previously occupied by the eight-row MVP legend.
+Mission/dialog/menu panels retain their existing priority. Weather preparation
+can append a row when the compact card has no empty slot, preserving its notice.
+
+Both detailed text and compact picture are cached against the existing rounded
+display key, with bounded retained strings and no repeated-frame allocation.
+All six existing HUD checks pass in release mode, including the actual compact
+money/speed/help/save/station content and zero allocations for1000 equivalent
+frames. Native picture review joins the next compatible feature batch; no
+standalone release, full lifecycle or performance gain is claimed.
+
+## Glyphs and retained rendering
+
 `Renderer::hud(&[String], width, height)` accepts the existing ASCII glyphs and
 precomposed Czech ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ, including their lowercase forms. Lowercase
 letters use the corresponding uppercase bitmap. Acute/caron accents occupy two

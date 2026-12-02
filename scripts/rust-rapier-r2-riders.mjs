@@ -95,14 +95,17 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
   else await advance({handbrake:true});
  }
  assert(target,'no naturally admitted feasible front/approaching rider within bounded current graph');
- const targetId=target.id;
- // Genuine current DriveWay only. Local final steering aims at the live actor,
- // and is recorded as ordinary controls, never an invented routing certificate.
- for(let query=0;query<8&&!accepted;query++){
-  target=(s.traffic.cycle_poses??[]).find(p=>same(p.id,targetId)&&p.rider);
-  assert(target,'chosen genuine rider retired before this encounter; no replacement/reroll');
-  if(Math.hypot(target.x-s.game.car.x,target.y-s.game.car.y)<=16)break;
-  const goal=[target.x,target.y],clock=s.progress.clock;
+ const approachTarget=target.id,approachGoal=[target.x,target.y];
+ let localTarget=null;
+ const closeRider=radius=>(s.traffic.cycle_poses??[]).map(p=>({p,approach:riderApproach(s.game.car,p)}))
+  .filter(p=>p.approach&&p.approach.distance<=radius)
+  .sort((a,b)=>Number(b.p.courier!==null)-Number(a.p.courier!==null)||a.approach.distance-b.approach.distance)[0]?.p??null;
+ // Use the initial real observation to choose a FIXED road corridor, rather
+ // than chase a faraway rider as it changes roads/levels. Its genuine DriveWay
+ // remains ordinary-input guidance; actual collision/support decides each step.
+ // The contact candidate is selected by full ID only when actually nearby.
+ for(let query=0;query<2&&!accepted;query++){
+  const goal=approachGoal,clock=s.progress.clock;
   s=await call({op:'drive_route',x:goal[0],y:goal[1]});guard(s);assert.equal(s.progress.clock,clock);
   const rawWay=s.drive_route;
   lastDirections=rawWay?{state:rawWay.state,reached:rawWay.reached,gap:rawWay.gap,length:rawWay.length,
@@ -122,23 +125,26 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
     s=await parkingTurn(s);guard(s);validateCycles(s);
     initialTurn={before,after:{point:[s.game.car.x,s.game.car.y],heading:s.game.car.h}};
     mark('r2-rider-ordinary-route-alignment',s);
-    continue; // Requery from the actual body to the same live target.
+    continue; // Requery from the actual body to the same fixed road point.
    }
   }
   const raw=JSON.stringify(way);assert(Buffer.byteLength(raw)<=256*1024);
   directions.push({sha256:createHash('sha256').update(raw).digest('hex'),bytes:Buffer.byteLength(raw),way});
   let segment=1;
-  for(let n=0;n<900&&segment<way.points.length&&!accepted;n++){
-   target=(s.traffic.cycle_poses??[]).find(p=>same(p.id,targetId)&&p.rider);assert(target,'actual rider retired during road approach');
-   if(Math.hypot(target.x-s.game.car.x,target.y-s.game.car.y)<=16||s.navigation.revision!==way.revision)break;
+  for(let n=0;n<10000&&segment<way.points.length&&!accepted;n++){
+   target=closeRider(16);
+   if(target){localTarget=target.id;break;}
    const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{wheelbase:s.game.car.axles.front-s.game.car.axles.rear,
     radius:s.game.car.physical_spec.radius,cruise:9,turnSpeed:2,arrival:1.2,earlyCornerBrake:true});
    if(control.reached){segment++;continue;}await clearForward('actual-drive-way');await advance(control.input);
   }
+  assert(accepted||localTarget||segment===way.points.length,'ordinary fixed encounter corridor did not finish');
+  break;
  }
  let localStart=null;
  for(let n=0;n<1800&&!accepted;n++){
-  target=(s.traffic.cycle_poses??[]).find(p=>same(p.id,targetId)&&p.rider);assert(target,'actual target retired; no fabricated rider');
+  if(!localTarget){target=closeRider(16);if(!target){await advance({handbrake:true});continue;}localTarget=target.id;}
+  target=(s.traffic.cycle_poses??[]).find(p=>same(p.id,localTarget)&&p.rider);assert(target,'actual nearby target retired; no fabricated rider');
   const car=s.game.car,dist=Math.hypot(target.x-car.x,target.y-car.y);
   assert(dist<=28,'local contact attempt left bounded genuine encounter region');
   if(!localStart)localStart={point:[car.x,car.y],target:structuredClone(target)};
@@ -188,7 +194,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++){s=await step({handbrake:true},1);ticks++;guard(s);validateCycles(s);}
  assert(s.game.driving&&!s.game.boarding.play);
  mark('r2-rider-original-remounted',s);
- return{status:s,receipt:{start,target:targetId,selection,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,captures,
+ return{status:s,receipt:{start,target:accepted.event.car,approach_target:approachTarget,approach_goal:approachGoal,selection,initial_turn:initialTurn,accepted,local_start:localStart,directions,steps:ticks,surface_queries:probes,captures,
   observed_full_ids:[...observed.keys()],collision_count:s.game.collisions,damage:s.game.car.damage,
   temporary_source_profile_kinematic_geometry:true,finite_count_only_reservation:true,
   bag_branch_qualified:accepted.bag!==null,ragdoll_qualified:false,forced_encounter:false,visual_review_required:true}};

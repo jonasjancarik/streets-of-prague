@@ -185,6 +185,9 @@ pub struct State {
     key: Option<Key>,
     lines: [String; ROWS],
     revision: u64,
+    picture: [String; ROWS],
+    picture_revision: u64,
+    picture_count: usize,
 }
 impl Default for State {
     fn default() -> Self {
@@ -192,12 +195,89 @@ impl Default for State {
             key: None,
             lines: std::array::from_fn(|_| String::with_capacity(WIDTH * 4)),
             revision: 0,
+            picture: std::array::from_fn(|_| String::with_capacity(WIDTH * 4)),
+            picture_revision: u64::MAX,
+            picture_count: 0,
         }
     }
 }
 impl State {
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+    pub fn visible_rows(&self) -> usize {
+        self.picture_count
+    }
+    /// Keep essential state and contextual notices in the ordinary picture.
+    /// Detailed keyboard instructions are available through the installed F1 card.
+    pub fn picture_rows(&mut self, input: Input<'_>) -> &[String] {
+        self.rows(input);
+        if self.picture_revision == self.revision {
+            return &self.picture[..self.picture_count];
+        }
+        self.picture_revision = self.revision;
+        let k = self.key.unwrap();
+        let cs = k.lang == Lang::Cs;
+        let t = |en, cz| if cs { cz } else { en };
+        for line in &mut self.picture {
+            line.clear();
+        }
+        self.picture[0].push_str(&self.lines[5]);
+        if k.actor != Actor::Foot {
+            write!(self.picture[0], "   {} KM/H", k.speed).unwrap();
+        }
+        if k.flight.is_some() {
+            self.picture[1].push_str(&self.lines[1]);
+        } else {
+            self.picture[1].push_str(match k.actor {
+                Actor::Foot => t("E INTERACT", "E AKCE"),
+                Actor::Car => t("E EXIT CAR", "E VYSTOUPIT"),
+                Actor::Bike | Actor::Moto => t("E DISMOUNT", "E SESEDNOUT"),
+            });
+        }
+        self.picture[1].push_str(t("   P PAUSE   F1 HELP", "   P PAUZA   F1 NÁPOVĚDA"));
+        self.picture[2].push_str(&self.lines[6]);
+        let mut count = 3;
+        if k.phase != Phase::Active {
+            self.picture[count].push_str(match k.phase {
+                Phase::Loading => t("LOADING", "NAČÍTÁNÍ"),
+                Phase::Hospital => t("HOSPITAL", "NEMOCNICE"),
+                Phase::Paused => t("PAUSED", "POZASTAVENO"),
+                Phase::Wasted => t("WASTED", "ZABIT"),
+                Phase::Active => unreachable!(),
+            });
+            count += 1;
+        }
+        if k.lane_assist.is_some() && k.actor == Actor::Car && k.streaming {
+            self.picture[count].push_str(&self.lines[1]);
+            count += 1;
+        }
+        if !self.lines[7].is_empty() {
+            self.picture[count].push_str(&self.lines[7]);
+            count += 1;
+        }
+        if k.streaming && k.audio != Audio::Ready {
+            self.picture[count].push_str(match k.audio {
+                Audio::Muted => t("M SOUND MUTED", "M ZVUK VYPNUTÝ"),
+                Audio::Loading => t("SOUND LOADING", "ZVUK SE NAČÍTÁ"),
+                Audio::AwaitingGesture => t("CLICK TO START SOUND", "KLIKNI PRO ZVUK"),
+                Audio::Unavailable => t(
+                    "SOUND UNAVAILABLE   F10 AUDIO",
+                    "ZVUK NEDOSTUPNÝ   F10 ZVUK",
+                ),
+                Audio::Ready => unreachable!(),
+            });
+            count += 1;
+        }
+        for line in &mut self.picture[..count] {
+            if let Some((byte, _)) = line.char_indices().nth(WIDTH) {
+                let byte = line[..byte].char_indices().last().unwrap().0;
+                line.truncate(byte);
+                line.push('.');
+            }
+        }
+        self.picture_count = count;
+        &self.picture[..count]
     }
     pub fn rows(&mut self, input: Input<'_>) -> &[String] {
         let k = Key {

@@ -232,19 +232,24 @@ impl State {
         if !self.pending || source.len() > self.hud.len() {
             return source;
         }
-        let Some(at) = source.iter().position(String::is_empty) else {
+        let at = source
+            .iter()
+            .position(String::is_empty)
+            .unwrap_or(source.len());
+        if at == self.hud.len() {
             return source;
-        };
+        }
         for (out, input) in self.hud.iter_mut().zip(source) {
             out.clear();
             out.push_str(input);
         }
+        self.hud[at].clear();
         self.hud[at].push_str(if lang == Lang::Cs {
             "SRÁŽKY: PŘIPRAVUJE SE OCHRANA"
         } else {
             "PRECIPITATION: EXPOSURE PREPARING"
         });
-        &self.hud[..source.len()]
+        &self.hud[..source.len().max(at + 1)]
     }
 }
 #[cfg(test)]
@@ -282,6 +287,12 @@ mod tests {
                 .all(|r| r.chars().count() <= 48)
         );
         assert!(s.rows(Lang::Cs, Kind::Rain)[0].contains("POČASÍ"));
+        s.pending = true;
+        let compact = ["CLOCK AND MONEY".into(), "CONTROLS".into(), "SAVE".into()];
+        let rows = s.hud(&compact, Lang::Cs);
+        assert_eq!(&rows[..3], &compact);
+        assert_eq!(rows.len(), 4);
+        assert!(rows[3].contains("SRÁŽKY"));
         s.advance(0.).unwrap();
         assert_eq!(s.time, 0.);
         s.advance(1. / 60.).unwrap();

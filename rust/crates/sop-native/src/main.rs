@@ -4719,7 +4719,7 @@ impl App {
     }
     fn game_hud_status(&self) -> serde_json::Value {
         serde_json::json!({"language":self.pause_menu.status().language,
-            "revision":self.game_hud.revision(),"rows":native_game_hud::ROWS,"columns":native_game_hud::WIDTH,
+            "revision":self.game_hud.revision(),"rows":native_game_hud::ROWS,"visible_rows":self.game_hud.visible_rows(),"columns":native_game_hud::WIDTH,
             "visible":self.mvp.is_some() && !self.controls_help.is_open() && !self.audio_settings.is_open() && !self.first_person_settings.is_open() && !self.saved_games.is_open()
                 && !self.pause_menu.is_open() && self.departures_hud.is_empty()})
     }
@@ -6065,7 +6065,7 @@ impl App {
                 Ok(line)=>line,
                 Err(error)=>{self.shared_bikes_error=Some(format!("shared-bike notice: {error:?}"));None}
             };
-            let rows = self.game_hud.rows(Input {
+            let rows = self.game_hud.picture_rows(Input {
                 lang: self.pause_menu.status().language,
                 area: &mvp.world.index.area,
                 phase,

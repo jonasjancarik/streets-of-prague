@@ -103,8 +103,9 @@ Use the existing runner with the genuine existing Praha foot save and source
 data, adding `--rider-contact-check`. The flag adds the real `--cycles` resources.
 It preserves the existing default behavior and accepts the parent's optional
 `--fast-control-batch=6`; the actual encounter itself always uses fixed single
-steps. It can join `--controls-help-check --weather-check --prop-impact-check` in
-one Root qualification rather than creating another lifecycle corpus.
+steps. It can join `--controls-help-check`; weather/prop flags use their separate
+road-clear profile on the same immutable binary. The populated rider profile
+cannot claim that profile's westward reverse/retirement acceptance.
 
 Within the selected local encounter scope, it selects a naturally admitted
 nearby real rider without rerolling. It requests bounded genuine DriveWays, then records
@@ -137,8 +138,8 @@ Hatch's forward60-degree sector, with measured radial velocity permitting more
 than4m/s closing at an ordinary9m/s target speed. This is observer feasibility,
 not a collision prediction or proof of a clear route. In particular, following
 a departing6.75m/s bike at the former5.5m/s target could never catch it. The
-chosen full ID stays fixed; retirement, unsupported ground, trunk refusal and
-other real obstruction still fail without choosing a replacement.
+nearby contact candidate retains its full ID; unsupported ground, trunk refusal
+and other real obstruction still fail.
 
 Genuine DriveWay pursuit uses9m/s straight cruise and2m/s turns; the bounded
 local approach uses9/3m/s. Every movement input first checks three actual
@@ -171,6 +172,25 @@ if larger), so a route refusal is preserved instead of hidden behind the
 selection assertion. The actual recorded northbound candidate and cached-stack
 serialization pass the focused observer self-check; no game/build/GPU run was
 made for this script repair.
+
+The subsequent `1796187789583-12696` exposes an ordinary-control alignment
+problem: the actual one-way DriveWay heads south from a north-facing parked
+Hatch. Reusing the existing genuine three-point maneuver fixes that alignment.
+Receipt `1796187959501-47676` then drives the real south/east/north approach with
+zero collisions/damage, but its faraway selected rider moves onto level1 before
+the Hatch arrives. The first ejection consumer explicitly supports level-zero
+Walker support, so following that new layered route is not an honest extension.
+
+The observer now uses the initial real observation to choose a fixed, genuine
+level-zero road corridor. It selects a contact candidate by actual full ID only
+within16m of the moving Hatch, retaining that ID during final local steering.
+Any naturally encountered same-step ejection must still have its actual
+pre-step rider, solved normal and real Source transfer; no actor is spawned,
+rerolled or placed. Global navigation revisions do not redirect this ordinary
+input path toward a faraway changing target. Surface, physics and source
+readiness remain authoritative at every step. This corridor correction passes
+the existing observer self-check; live rider acceptance remains open and joins
+the next compatible physics candidate.
 
 ## Focused evidence
 
