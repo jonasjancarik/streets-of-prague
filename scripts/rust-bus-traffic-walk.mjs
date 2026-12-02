@@ -18,7 +18,8 @@ export function alternatives(from,previous,next){
   }
   return out;
 }
-export function trafficDetours(){
+export function trafficDetours({controlBatch=1}={}){
+  assert(Number.isInteger(controlBatch)&&controlBatch>=1&&controlBatch<=6,'bounded ordinary bypass control sampling');
   const receipts=[];
   async function onObstruction({call,advance,status,check,mark,way,index}){
     const s=status(),w=s.game.walker,level=s.game.walker_support.level,
@@ -27,7 +28,7 @@ export function trafficDetours(){
     assert(receipts.length<4,'bounded bus local-car detour count exhausted');
     const from=[w.x,w.y],previous=index?way.points[index-1]:[way.from.x,way.from.y],next=way.points[index],
       receipt={kind:'ordinary local walking; not a WalkingWay/access certificate',push:structuredClone(push),from,level,
-        source_way:{revision:way.revision,index,previous,next},candidates:[],selected:null,surface_queries:0,steps:0};
+        source_way:{revision:way.revision,index,previous,next},control_batch_max:controlBatch,candidates:[],selected:null,surface_queries:0,steps:0};
     receipts.push(receipt);const until=Date.now()+30000;
     try{
       for(const candidate of alternatives(from,previous,next)){
@@ -55,7 +56,7 @@ export function trafficDetours(){
           assert(s.game.walker_support.level===level&&w.down<=0&&w.flight===null&&w.perch<.05&&Math.abs(w.z)<.05,'car bypass lost grounded source level');
           assert(Date.now()<until&&receipt.steps<1200,'bounded ordinary car bypass exhausted');
           await call({op:'orbit',yaw:wrap(Math.atan2(target[1]-w.y,target[0]-w.x)-w.h),pitch:0});
-          const count=d>.5?3:1;assert(receipt.steps+count<=1200,'bounded ordinary car bypass exhausted');
+          const count=d>.5?controlBatch:1;assert(receipt.steps+count<=1200,'bounded ordinary car bypass exhausted');
           const input={throttle:Math.min(.4,d*1.5/3.6)},after=await advance(input,count);receipt.steps+=count;
           receipt.last_control={target,input,count,before:[w.x,w.y],after:[after.game.walker.x,after.game.walker.y]};
           if(d<best-.02){best=d;stalled=0;}else stalled+=count;assert(stalled<180,'ordinary car bypass remains obstructed');

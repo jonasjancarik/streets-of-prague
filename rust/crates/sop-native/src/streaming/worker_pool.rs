@@ -46,6 +46,7 @@ impl SourceWorkerPool {
             self.idle = cache.reserve_temporary_cpu(PHYSICS_BYTES).map(Arc::new);
         }
     }
+    #[cfg(any(feature = "rapier-physics", test))]
     pub(crate) fn credit(&self) -> Option<&Arc<TemporaryCpu>> {
         self.idle.as_ref()
     }
