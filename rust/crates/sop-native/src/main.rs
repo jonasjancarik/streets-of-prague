@@ -5820,9 +5820,10 @@ impl App {
         } else {
             g.walker_support.level
         };
-        gpu.renderer.world_view(
+        gpu.renderer.world_view_with_ground_picture(
             render_detail,
             level.is_some_and(|l| l < 0),
+            render_life_size,
         );
         let progress_hud = self.progress.hud();
         let clock = &self.progress.clock;

@@ -73,6 +73,13 @@ impl Renderer {
     }
     pub fn world_view(&mut self, street: bool, underground: bool) {
         self.world_view = (street, underground);
+        self.ground_picture_street = false;
+    }
+    /// Existing visibility detail and actual street picture are distinct in Photo.
+    /// Old callers retain the original culling policy until explicitly opted in.
+    pub fn world_view_with_ground_picture(&mut self, detail: bool, underground: bool, street: bool) {
+        self.world_view(detail, underground);
+        self.ground_picture_street = street;
     }
     pub fn world_stone_chunks(&self) -> usize {
         self.pages

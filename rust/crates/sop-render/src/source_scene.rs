@@ -1469,7 +1469,7 @@ impl Renderer {
                                 stats.world_culled += 1;
                                 continue;
                             }
-                            let double=ground_base_double(chunk.role,chunk.double_sided,self.world_view);
+                            let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
                             kit.bind_base(&mut pass, double);
                             if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
                             pass.set_vertex_buffer(0, chunk.vertices.slice(..));
@@ -1501,7 +1501,7 @@ impl Renderer {
                             stats.world_culled += 1;
                             continue;
                         }
-                        let double=ground_base_double(chunk.role,chunk.double_sided,self.world_view);
+                        let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
                         let state = (chunk.material, double);
                         if state != material_state {
                             if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,double);}

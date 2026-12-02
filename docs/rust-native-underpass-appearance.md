@@ -69,9 +69,14 @@ zero. The returned receipt explicitly keeps central closure unqualified. Root
 must review the left slope and existing top view on the next compatible binary;
 no standalone release, pixel-identity or performance claim is made.
 
-The existing Main `Renderer::world_view(render_detail, actual_support_level<0)`
-call supplies this policy in capture and live output; no new Main adapter is
-required. The counter serializes through the existing DrawStats capture path.
+The additive Main call is
+`Renderer::world_view_with_ground_picture(render_detail, actual_support_level<0,
+render_life_size)`, shared by capture and live output. Actual street picture is
+separate from detail: tilted Photo may request detailed assets, but its actual
+`render_life_size` is false and cannot activate this override. The old two-argument
+`world_view` API preserves its previous culling behavior. Existing bore visibility
+continues using its existing detail input. The counter serializes through the
+existing DrawStats capture path.
 Focused policy test, affected Render library strict Clippy and the existing R1
 observer CPU self-test pass. The actual probe logs remain local working evidence;
 no new committed numeric fixture corpus is introduced.
