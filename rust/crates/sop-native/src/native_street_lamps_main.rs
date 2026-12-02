@@ -118,6 +118,16 @@ impl App {
                 height: 120. + c.vx.hypot(c.vy) * 3.4,
                 lead: 0.7,
             }
+        } else if let Some(owner)=self.tram_service.owner.as_ref().filter(|o|o.active()) {
+            // Source passenger camera: seat() publishes the actual tram
+            // velocity onto Walker; the ride's scale controls overhead reach.
+            let w=&self.game.walker;
+            Actor {
+                point:[w.x,w.y],
+                velocity:[w.vx,w.vy],
+                height:125.+(owner.ride.scale-1.)*12.,
+                lead:0.5,
+            }
         } else {
             let w = &self.game.walker;
             Actor {

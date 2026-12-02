@@ -98,8 +98,9 @@ Rapier lamp contacts are separate required work.
 CPU source model inventory/material/bounds/tamper and actual survey order/budget
 retirement checks passed. New model/pool Naga and existing stone/display/windows
 prefix/finish/fog checks passed during development. Native rapier-feature host
-composition passed. The final actual Home packet/lifetime carrier and narrow
-strict are in flight at initial handoff; Root owns the final merged strict,
+composition passed. The actual Home packet/lifetime carrier now passes both
+cases (0.12s); its initial stale-build failure stays preserved. Narrow strict
+is pending at integration; Root owns the final merged strict,
 release/shared-Wasm and all real GPU qualification. No lane GPU/audio/performance
 claim is made. Local logs remain under `.codex-attachments/lamps`.
 
@@ -126,3 +127,8 @@ install_atmosphere, update after actual camera/lighting, capture with dt0, packe
 opt-in and status/capture diagnostics. Keep newer Foot/starter, tram whole-frame
 camera, SourceOverlays/Metro/Satnav and credit/Streaming lifecycle code. No Page,
 TileJob, Streaming, source geometry or physics edits are part of this slice.
+
+Root's compatible tram integration uses actual seated Walker position/velocity,
+the passenger lead0.5 and `125 + (ride.scale - 1) * 12` overhead reach. The
+existing outer camera dt advances the private view origin once per real frame;
+GPU capture uses dt0. It adds no gameplay movement or simulation clock.
