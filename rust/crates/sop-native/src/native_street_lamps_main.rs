@@ -373,7 +373,8 @@ impl App {
             if let Some(b) = self.foreground_bodies.as_ref() {
                 let c = &self.game.car;
                 if c.two_wheel().is_some() {
-                    if let Some(cycle) = b.cycle.filter(|_| gpu.renderer.city_cycles_ready()) {
+                    let picture = gpu.renderer.cycle_light_picture(id)?;
+                    if let Some(cycle) = b.cycle.filter(|_| picture) {
                         light_body(
                             &env,
                             lights,
@@ -475,7 +476,7 @@ impl App {
                 if !near(c) {
                     continue;
                 }
-                if !gpu.renderer.city_cycles_ready() || [c.x, c.y, c.h] != [p.x, p.y, p.h] {
+                if !gpu.renderer.cycle_light_picture(p.id)? || [c.x, c.y, c.h] != [p.x, p.y, p.h] {
                     lights.pending();
                     continue;
                 }

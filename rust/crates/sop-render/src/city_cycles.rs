@@ -890,6 +890,12 @@ impl Renderer {
     }
     pub fn city_ridden_wheels_ready(&self,source:&PreparedCycles)->bool{self.city_cycles.as_ref().is_some_and(|c|c.ridden_wheels.as_ref().is_some_and(|w|w.owns(source))&&c.owns(source)&&c.check(self).is_ok())}
     pub fn city_bike_wheels_ready(&self,source:&PreparedCycles)->bool{self.city_cycles.as_ref().is_some_and(|c|c.external_bike&&c.owns(source)&&c.check(self).is_ok())}
+    /// A ready model bank alone does not prove this body is in the accepted picture.
+    pub fn cycle_light_picture(&self, id: CityActorId) -> Result<bool> {
+        let Some(bank) = &self.city_cycles else { return Ok(false) };
+        bank.check(self)?;
+        Ok(bank.frame.ids.binary_search(&id.encoded()).is_ok())
+    }
     pub fn city_cycles_ready(&self) -> bool {
         self.city_cycles
             .as_ref()
