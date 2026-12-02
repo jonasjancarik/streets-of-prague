@@ -8669,7 +8669,10 @@ impl ApplicationHandler<Event> for App {
         }
     }
 }
-fn main() -> Result<()> {
+// App construction contains large fixed owner records. Finish and unwind that
+// frame before entering callbacks on Windows' actual 1 MiB main-thread stack.
+#[inline(never)]
+fn prepare_app() -> Result<(EventLoop<Event>, Box<App>)> {
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(
@@ -9221,7 +9224,11 @@ fn main() -> Result<()> {
         app.install_mission_seed(Ok(saves::mission::Seed::fresh()),u64::from(app.scene_epoch))
             .context("mission startup")?;
     }
-    event_loop.run_app(&mut app)?;
+    Ok((event_loop, Box::new(app)))
+}
+fn main() -> Result<()> {
+    let (event_loop, mut app) = prepare_app()?;
+    event_loop.run_app(app.as_mut())?;
     if let Some(path) = &app.options.metrics_out {
         if let Some(gpu) = &app.gpu {
             let _ = gpu.renderer.device.poll(wgpu::PollType::Wait {
@@ -9286,6 +9293,14 @@ fn main() -> Result<()> {
 mod startup_tests {
     use super::{Options, startup_position};
     use clap::Parser;
+
+    #[test]
+    fn production_state_layout() {
+        use std::mem::size_of;
+        eprintln!("Native production App={} Event={} Gpu={} physicsState={}",size_of::<super::App>(),size_of::<super::Event>(),size_of::<super::Gpu>(),size_of::<super::native_physics_main::State>());
+        #[cfg(feature="rapier-physics")]
+        eprintln!("Native production physicsScene={} R2Contact={} propBatch={} npcPropBatch={}",size_of::<super::native_physics::Scene>(),size_of::<Option<super::native_physics::actors::Contact>>(),size_of::<super::native_physics::prop_impacts::Batch>(),size_of::<super::native_physics::npc_prop_impacts::Batch>());
+    }
 
     #[test]
     fn actual_saved_foot_seed_requires_neighbor_for_provisional_hatch_but_never_invents_pose() {

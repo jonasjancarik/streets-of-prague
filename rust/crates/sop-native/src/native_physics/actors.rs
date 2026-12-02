@@ -214,7 +214,9 @@ pub struct Contact {
 }
 pub(super) struct Proxies {
     slots: [Option<Slot>; CAPACITY],
-    contacts: [Option<Contact>; CONTACT_CAPACITY],
+    // Keep the fixed pair bank off the event thread's stack, including its
+    // constructor temporary. Box::new([None; N]) would still build it inline.
+    contacts: Box<[Option<Contact>; CONTACT_CAPACITY]>,
     len: usize,
     pending: bool,
 }
@@ -222,13 +224,19 @@ impl Default for Proxies {
     fn default() -> Self {
         Self {
             slots: [None; CAPACITY],
-            contacts: [None; CONTACT_CAPACITY],
+            contacts: vec![None; CONTACT_CAPACITY]
+                .into_boxed_slice()
+                .try_into()
+                .expect("fixed R2 contact bank length"),
             len: 0,
             pending: false,
         }
     }
 }
 impl Proxies {
+    pub(super) const fn heap_capacity_bytes() -> usize {
+        CONTACT_CAPACITY * std::mem::size_of::<Option<Contact>>()
+    }
     /// Cold synchronization only. A changed identity/primitive requires a new
     /// shape; the caller must complete this before admission of the fixed tick.
     pub fn prepare(&mut self, b: &mut Backend, input: &Inputs) -> Result<(), Error> {

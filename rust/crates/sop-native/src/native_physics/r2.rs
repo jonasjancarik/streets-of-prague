@@ -34,6 +34,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     let bodies = limits.props + 1 + actors::CAPACITY + 2;
     let colliders = limits.colliders + bodies;
     size_of::<R2>()
+        + Proxies::heap_capacity_bytes()
         + size_of::<Inputs>()
         + 2*size_of::<super::ridden::Inputs<'static>>() // prepared + mutable lease tables
         + 2*actors::CAPACITY*80 // retained and candidate native full-ID/AI plan
@@ -854,6 +855,7 @@ mod tests {
     #[test]
     fn full_proxy_capacity_and_real_western_headroom_stay_inside_existing_scene() {
         let records = records_capacity_bytes(Limits::default());
+        eprintln!("R2 production inline={} proxies_inline={} contact={} contact_heap={} scene_inline={}",size_of::<R2>(),size_of::<Proxies>(),size_of::<Option<actors::Contact>>(),Proxies::heap_capacity_bytes(),size_of::<Scene>());
         let bike = size_of::<super::super::bike::Bike>();
         let four = size_of::<super::super::hatch::Hatch>();
         let controller = size_of::<super::super::owned::Controller>();
