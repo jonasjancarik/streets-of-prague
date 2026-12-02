@@ -29,12 +29,18 @@ pub struct Hatch {
 }
 impl Hatch {
     /// Cold actual-profile preparation. No generic prototype test tuning.
+    #[cfg(test)]
     pub(super) fn insert(
         backend: &mut Backend,
         car: &Car,
         matrix: [[f64; 4]; 4],
     ) -> Result<Self, Error> {
-        Self::insert_class(backend,car,matrix,FourWheelClass::Hatch)
+        Self::insert_at_scene_step(backend,car,matrix,0)
+    }
+    pub(super) fn insert_at_scene_step(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        let mut vehicle=Self::insert_class(backend,car,matrix,FourWheelClass::Hatch)?;
+        vehicle.sequence=sequence;
+        Ok(vehicle)
     }
     /// Same four-wheel owner/math, admitted only for the actual default Van.
     /// City lease/role and complete source support are the host's preflight.

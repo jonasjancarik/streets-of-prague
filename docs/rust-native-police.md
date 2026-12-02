@@ -180,3 +180,21 @@ stops immediately on a real catch; a repeated trap fails instead of waiting
 another idle 180 seconds. This is a proposed ordinary-control correction, not
 live acceptance. Syntax and the focused actual-trap/foreign-ID/moving/held
 observer checks pass; no game/GPU run was made in the worker lane.
+
+## Connected arrest and custody, 2 December
+
+Frozen `6276c103`, receipt `1796204631753-19112`, passes the actual crime,
+officer, door/out/hands/cuff/lead/seat/back, paused GPU recovery and supported
+cell arrival. The real occupied Original is confiscated; the same-lifetime
+Crowd continues without it. Wallet remains 10000 Kč, Source saves stay on foot,
+and menu/fresh reload creates the genuine new startup stock. Two native
+children exit cleanly. The encounter did not need the new reposition fallback;
+that branch remains unqualified and the previous trapped encounter remains failed.
+
+The officer TPV picture is reviewed and readable. Cell Eye/overhead captures
+were taken during the real 0.8 s presentation fade and cannot qualify cell
+appearance; fresh Eye faces the nearby wall at night. Night lighting/lamp and
+broader responder presentation remain open. No full lifecycle replay is needed
+solely to correct capture settling. 7621 fixed steps complete 124.62 simulation
+seconds in 55.26 command seconds; 12 readiness yields are retained. This is
+functional correctness, not audible-output or performance qualification.

@@ -1,3 +1,4 @@
+import {sceneBudget} from './rust-physics-scene-budget.mjs';
 // Bounded ordinary-input R1 observer, hosted by rust-route-smoke's owned child.
 // It does not launch a game, mutate physics or generate placements by itself.
 import assert from 'node:assert/strict';
@@ -52,7 +53,7 @@ export function check(s) {
   assert(p?.requested&&p.compiled&&p.profile==='rapier_r1_mapped_bins_legacy_hatch_proxy','actual R1 owner missing');
   assert.equal(p.error,null);assert(p.ready&&!p.scene?.fault,'required real Source colliders unavailable');
   const rows=p.home_rows??[905,906],home=p.home??[2,1];
-  assert(rows.length<=32&&new Set(rows).size===rows.length&&p.scene.props===rows.length&&p.scene.chunks>0&&p.reservation_bytes===64*1024*1024);
+  assert(rows.length<=32&&new Set(rows).size===rows.length&&p.scene.props===rows.length&&p.scene.chunks>0);sceneBudget(p);
   assert.deepEqual(p.poses.map(x=>x.row),rows);
   assert(p.required.some(t=>t[0]===home[0]&&t[1]===home[1]),'standing/sleeping support pin missing');
   assert(p.poses.every(x=>x.model.flat().every(Number.isFinite)));
@@ -85,7 +86,7 @@ export function neighborStatus(s) {
   const p=s.physics,u=p?.io?.upgrade;
   assert(p?.requested&&p.compiled&&p.epoch>0&&!p.error&&!p.scene?.fault,'neighbor CPU scene failed');
   assert(u&&u.error===null,`captured neighbor refused: ${JSON.stringify(u)}`);
-  assert(p.scene.shape_reservation_bytes<=63*1024*1024,'combined actual shapes exceed scene bound');
+  sceneBudget(p);
   assert(p.io.cache_cpu_bytes_including_temporary<=768*1024*1024,'inclusive captured-neighbor CPU bound');
   assert(Array.isArray(p.installed)&&p.installed.some(t=>sameTile(t,p.home??[2,1])),'Home collider/pin was lost');
   assert(p.poses.filter(x=>x.detached).every(x=>x.sleeping&&!x.proxy_contact),'sleeping Home prop changed while crossing');
@@ -160,7 +161,7 @@ async function observeNeighbor({call,step,shot,mark}) {
   assert.deepEqual(s.physics.poses,sleeping,'crossing changed sleeping Home prop owner/pose');
   await shot('r1-neighbor-returned-third','third');
   return {samples,preparation_observed_step_requests:held,reverse_steps:reverseSteps,reverse_distance:reverseDistance,
-    combined_shape_limit:63*1024*1024,neighbor_retired:true,
+    combined_shape_limit:sceneBudget(s.physics),neighbor_retired:true,
     optional_residency_scope:'distant optional tiles may retire for bounded cooking; camera/gameplay/support remain protected',
     movement:{outbound:outboundReverse?'reverse':'forward',return:outboundReverse?'forward':'reverse',
       path:'mapped street, same traversed street on return; actual post-contact heading retained'}};
@@ -289,7 +290,7 @@ export async function observe({call,step,shot,mark,ready,parkingTurn,inspectBins
 }
 export function selfTest(){
   const s={physics:{requested:true,compiled:true,profile:'rapier_r1_mapped_bins_legacy_hatch_proxy',error:null,ready:true,
-    scene:{props:2,chunks:7,fault:false},reservation_bytes:64*1024*1024,required:[[2,1]],poses:[905,906].map(row=>({row,model:Array.from({length:4},()=>[0,0,0,1]),linear_velocity:[0,0,0],angular_velocity:[0,0,0],proxy_contact:false}))},
+    scene:{props:2,chunks:7,fault:false,owned_bytes:40000,shape_reservation_bytes:10000000},reservation_bytes:64*1024*1024,required:[[2,1]],poses:[905,906].map(row=>({row,model:Array.from({length:4},()=>[0,0,0,1]),linear_velocity:[0,0,0],angular_velocity:[0,0,0],proxy_contact:false}))},
     bins:{gpu:{ready:true},source_error:null,view_error:null}};
   check(s);for(const mutate of [s=>s.physics.error='missing source',s=>s.physics.scene.fault=true,s=>s.physics.poses[1].row=826,s=>s.physics.required=[]]) {
     const bad=structuredClone(s);mutate(bad);assert.throws(()=>check(bad));

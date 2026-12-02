@@ -1,3 +1,4 @@
+import {sceneBudget} from './rust-physics-scene-budget.mjs';
 // Owned real Praha runner; this file never creates a solver, pose or fake route.
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
@@ -29,7 +30,7 @@ export function validate(s){
 export function check(s){
  validate(s);const p=s.physics;
  assert(p?.requested&&p.compiled&&p.r2_requested&&p.profile===profile&&p.ready&&p.r2_ready&&!p.error&&!p.scene?.fault,'real R2 owner/readiness unavailable');
- assert.equal(p.reservation_bytes,64*1024*1024);assert(p.scene.owned_bytes<=1024*1024&&p.scene.shape_reservation_bytes<=63*1024*1024);
+ sceneBudget(p);
  assert(p.home_rows.length<=32&&p.scene.props===p.home_rows.length&&p.poses.length===p.home_rows.length);
  assert.deepEqual(p.poses.map(x=>x.row),p.home_rows);assert(p.required.some(t=>same(t,p.home)),'same Scene lost genuine source support');
  if(!p.scene.steps){assert(p.r2===null||p.r2.active);return p;}

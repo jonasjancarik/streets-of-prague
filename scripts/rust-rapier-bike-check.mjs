@@ -1,3 +1,4 @@
+import {sceneBudget} from './rust-physics-scene-budget.mjs';
 // Read-only receipts for the actual owned Default Bike and Original Scene pair.
 import assert from 'node:assert/strict';
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
@@ -12,7 +13,7 @@ export function validateBikeR2(s,{requireLoose=false}={}){
  const p=s.physics;
  assert(p?.requested&&p.compiled&&p.r2_requested&&p.ready&&!p.error,'actual opt-in Bike R2 owner unavailable');
  assert(p.r2_ready&&!p.r2_consumer_wait&&!p.r2_unsupported_trunk,'actual R2 support/consumer hold');
- assert(p.scene.owned_bytes<=1024*1024&&p.scene.shape_reservation_bytes<=63*1024*1024,'existing Scene limits exceeded');
+ sceneBudget(p);
  if(!p.r2){assert.equal(p.scene.steps,0);return null;}
  const r=p.r2,b=r.owned_bike;assert(b?.id&&!r.owned_van,'actual Default Bike controller absent');
  assert(!r.proxies.some(a=>a.key?.Car&&same(a.key.Car,b.id)),'Bike also admitted as a kinematic peer');
@@ -41,7 +42,7 @@ export function validateBikeR2(s,{requireLoose=false}={}){
 export function selfTest(){
  const id={slot:3,generation:1},m=count=>({owner:2,sequence:4,wheel_count:count,wheel_rotation:count===2?[1,2,0,0]:[1,2,3,4],wheel_steering:[.1,0,0,0],suspension_length:count===2?[.04,.04,0,0]:[.2,.2,.3,.3],wheel_contact:count===2?[true,true,false,false]:[true,true,true,true]});
  const body=(point,count)=>({model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[...point,0,1]],motion:m(count),position:point});
- const s={physics:{requested:true,compiled:true,r2_requested:true,ready:true,r2_ready:true,error:null,r2_consumer_wait:null,r2_unsupported_trunk:null,epoch:2,scene:{steps:4,owned_bytes:400000,shape_reservation_bytes:33000000},r2:{proxies:[],readback:body([1,2],4),owned_bike:{id,readback:body([3,4],2)}}},game:{elapsed:4/60,car:{two:'bike',x:3,y:4}},player_vehicle:{id,parked:{car:{class:'hatch',x:1,y:2}}}};
+ const s={physics:{reservation_bytes:64*1024*1024,requested:true,compiled:true,r2_requested:true,ready:true,r2_ready:true,error:null,r2_consumer_wait:null,r2_unsupported_trunk:null,epoch:2,scene:{steps:4,owned_bytes:400000,shape_reservation_bytes:33000000},r2:{proxies:[],readback:body([1,2],4),owned_bike:{id,readback:body([3,4],2)}}},game:{elapsed:4/60,car:{two:'bike',x:3,y:4}},player_vehicle:{id,parked:{car:{class:'hatch',x:1,y:2}}}};
  validateBikeR2(s);
  const wait={physics:{epoch:2,r2_consumer_wait:'actual_car_graph'},batch:{completed:0,reason:'preparing'},navigation:{metadata:{pending_jobs:1,pending:{epoch:2}}}};
  validateBikePreparation(wait);assert.throws(()=>validateBikePreparation({...wait,navigation:{}}));

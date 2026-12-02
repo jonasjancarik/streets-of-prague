@@ -1,5 +1,27 @@
 # Opt-in first Hatch Rapier slice
 
+## Native Scene partition, 2 December
+
+The real northern rider encounter on frozen `6276c103` cooks its required
+`52_62` source, but Scene installation refuses. An actual-data reproduction
+confirms Home `52_61` needs 32,441,888 B and northern `52_62` 35,695,568 B:
+68,137,456 B total, already above the old 63 MiB shape allowance before R2
+primitive capacity. The old failed receipt and CPU reproduction are preserved.
+
+The next candidate reserves 96 MiB for the native Scene, including its existing
+1 MiB owner-record allowance, from the **unchanged inclusive 768 MiB cache**.
+This changes that cache's partition; optional scenery has correspondingly less
+room. Exact source triangles/support and existing per-tile cook, worker, GPU,
+collider-count and ownership bounds are retained. Direct source cooks clamp
+their available allowance to the existing per-tile limit. Observers accept only
+the explicit historical 64 MiB or new 96 MiB charged partitions and validate
+actual shapes against the selected share.
+
+This solves a measured required-pair capacity problem, not an FPS optimization
+or a full-city residency proof. Longer routes, multiple retained support owners
+and more spatially local collider preparation remain required qualification.
+The new installation/accounting checks and connected replay remain pending.
+
 The additive [rider consumer](rust-native-rapier-r2-riders.md) connects actual
 count-reserved Source ejection to the same contact pass. Its ordinary encounter
 observer is prepared; live rider acceptance remains separate from the dry,

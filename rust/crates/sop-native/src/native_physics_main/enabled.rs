@@ -22,7 +22,10 @@ mod tests;
 
 #[cfg(test)]
 const HOME: TileId = TileId(2, 1);
-const SCENE_RESERVATION: usize = 64 * 1024 * 1024;
+// The real Home/northern boundary alone retains 68,137,456 shape bytes.
+// Reserve this native Scene share from the existing 768 MiB cache before
+// optional scenery; do not lower collider fidelity or increase that cache.
+const SCENE_RESERVATION: usize = 96 * 1024 * 1024;
 const SHAPES: usize = SCENE_RESERVATION - 1024 * 1024;
 // Final shape topology plus bounded host records. Sealed-worker conversion
 // overlap is separately charged beside its escaping source pin. Backend opaque
@@ -605,7 +608,7 @@ impl State {
                     .unwrap()
                     .status()
                     .shape_reservation_bytes,
-            );
+            ).min(CookLimits::default().reservation_bytes);
             self.pending = Some(Pending {
                 key,
                 cancel: cancel.clone(),

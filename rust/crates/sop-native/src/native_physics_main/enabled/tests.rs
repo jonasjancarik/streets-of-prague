@@ -11,6 +11,35 @@ use std::{
 struct Files(PathBuf);
 
 #[test]
+fn actual_northern_rider_boundary_install_budget() {
+    let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let mut cooked = Vec::new();
+    for id in [TileId(52, 61), TileId(52, 62)] {
+        let tile = ready(TileBytes::fetch(&files, &index, id)).unwrap()
+            .build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap();
+        let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let result = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+        eprintln!("actual northern boundary {id:?}: {:?}", result.stats());
+        cooked.push((id, result));
+    }
+    let assets = Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(PreparedBins::prepare().unwrap())).unwrap());
+    let shape_sum = cooked.iter().map(|(_, c)| c.stats().shape_reservation_bytes).sum::<usize>();
+    assert_eq!(shape_sum, 68_137_456);
+    assert!(shape_sum > 63 * 1024 * 1024);
+    assert!(shape_sum <= SHAPES);
+    let mut scene = Scene::new(1, index, assets, crate::native_physics::Limits { shape_bytes: SHAPES, ..Default::default() }).unwrap();
+    for (tile, cooked) in cooked {
+        let ticket = Ticket { tile, generation: 1 };
+        scene.expect(1, ticket).unwrap();
+        eprintln!("before {tile:?}: {:?}; candidate {:?}", scene.status(), cooked.stats());
+        scene.install(1, ticket, cooked).unwrap();
+    }
+    assert!(scene.status().shape_reservation_bytes <= SHAPES);
+}
+
+#[test]
 fn actual_western_pair_reports_shape_fit_but_current_conversion_refusal() {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
@@ -562,7 +591,7 @@ fn actual_source_owner_cooks_once_pins_support_and_steps_at_the_real_game_bounda
         .with_render_poses(1, |p| assert_eq!(p.len(), 2))
         .unwrap();
     assert!(cache.counts().cpu_bytes >= SCENE_RESERVATION);
-    assert_eq!(SCENE_RESERVATION, 64 * 1024 * 1024);
+    assert_eq!(SCENE_RESERVATION, 96 * 1024 * 1024);
 }
 #[test]
 fn retired_cook_retains_charged_source_and_cannot_install_a_stale_ticket() {

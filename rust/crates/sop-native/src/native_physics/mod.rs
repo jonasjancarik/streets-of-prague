@@ -302,7 +302,7 @@ impl Scene {
             || limits.colliders == 0
             || limits.colliders > 64
             || limits.shape_bytes == 0
-            || limits.shape_bytes > 64 * 1024 * 1024
+            || limits.shape_bytes > 96 * 1024 * 1024
         {
             return Err(Error::Limit);
         }

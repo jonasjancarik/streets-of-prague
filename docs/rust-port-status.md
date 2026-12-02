@@ -1,5 +1,42 @@
 # Rust engine port: remaining-stage ledger
 
+The next compatible candidate integrates owned Bike R2 `8727e4fa` and the real
+RWD Van rear-handbrake correction `b8632279`. Actual northern collider cooking
+now proves its pair needs 68,137,456 B, exceeding the old 63 MiB share. The new
+96 MiB native Scene partition is charged inside the unchanged 768 MiB cache;
+source fidelity, per-tile cook and other bounds remain intact. Its first
+41-case check passes the northern install but exposes an existing late
+Original admission clock error: after R1 already stepped, Hatch started its
+readback sequence at zero. The correction joins the actual Scene sequence,
+with the failing result preserved for the affected rerun.
+
+Frozen `6276c103` additionally passes ordinary B fare payment
+`1796204409533-27364` and actual police arrest/custody
+`1796204631753-19112`, including real confiscation/absence, Wallet and
+F5/menu/fresh/GPU. The police reposition fallback was not needed and remains
+unqualified. Officer appearance is reviewed; cell captures during the real
+presentation fade do not qualify night/cell appearance. No additional full
+lifecycle replay is required solely for those pictures.
+
+Frozen `6276c103` is the larger r5 candidate (source `c6fa329a`): affected
+Native/World/Render all-target strict, release and shared Wasm pass in one
+batch. Detailed inspector receipt `1796204151442-20396` now passes natural
+journeys/chase/fine and save/menu/fresh/GPU, with reviewed Eye/TPV/overhead
+showing the actual canonical character. B payment/escalation remain separate.
+
+Water receipt `1796203433214-25844` passes its ordinary route/lifecycle but
+fails visual acceptance: Base triangles cover pool and river. Its owner is
+fixing the actual Source depth/pass relationship for ordinary water and weirs
+together; terrain/support and existing resource bounds remain unchanged.
+Full-Praha Van startup selects the exact Source geographic Original correctly.
+Its observer first waited on optional distant budget-refused tiles, then
+validated a returned picture before the ordinary cancellation tick; those
+observer corrections preserve required support/ownership checks and reuse the
+same binary. Police receipt `1796203893320-17856` reaches a real officer that
+cannot approach the stopped body closely enough; that actual encounter is
+under investigation. Existing failed receipts remain failed. Moving trams,
+owned Bike R2 and complete water continue as independent end-to-end lanes.
+
 Metro inspection now has a functional pass on frozen`f9dccb44`, receipt
 `1796199662858-9496`: two genuine no-ticket journeys, natural15% inspection,
 street chase/catch,1200Kč fine and8800Kč preserved through save/menu/fresh/GPU.

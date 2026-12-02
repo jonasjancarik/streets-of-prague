@@ -241,7 +241,7 @@ impl Scene {
             {
                 return Err(Error::Limit);
             }
-            let hatch = Hatch::insert(&mut self.backend, car, matrix)?;
+            let hatch = Hatch::insert_at_scene_step(&mut self.backend, car, matrix, self.steps)?;
             self.r2 = Some(Box::new(R2 {
                 hatch,
                 owned: None,

@@ -219,6 +219,7 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     let mut accepted=None;
     for _ in 0..60{
         scene.run_r2(1,&mut car,Some(sop_core::driving::Controls{handbrake:accepted.is_some(),..Default::default()}),&input,Default::default()).unwrap();
+        assert_eq!(car.external_motion.unwrap().sequence,scene.steps(),"later R2 admission joins the existing R1 Scene clock");
         assert!(scene.acknowledge_r2(1).is_err(),"unconsumed prop batch must not disappear");
         assert!(scene.take_r2_prop_impacts(2).is_err(),"foreign epoch must not drain actual source");
         let batch=scene.take_r2_prop_impacts(1).unwrap();

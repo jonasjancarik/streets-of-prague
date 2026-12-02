@@ -1,3 +1,4 @@
+import {sceneBudget} from './rust-physics-scene-budget.mjs';
 // Actual canonical mature-stem contacts during the existing bin encounter.
 // No extra route, body, placement, movement, solver or event command.
 import assert from'node:assert/strict';
@@ -8,7 +9,7 @@ export function trunkReceipt(s,{required=false}={}){
  const p=s.physics,t=p?.trunks;
  assert(t?.profile==='canonical_mature_broadleaf_lower_stems'&&!t.wait,'actual mature-trunk bank unavailable');
  assert.equal(t.capacity,2);assert(t.active.length<=2&&t.shape_bytes===t.active.length*22640);
- assert(t.records_bytes<16*1024&&p.scene.owned_bytes<=1024*1024&&p.scene.shape_reservation_bytes<=63*1024*1024);
+ assert(t.records_bytes<16*1024);sceneBudget(p);
  assert.equal(t.shared_model_counted_by,'App.standing_source');
  assert.equal(t.shared_model_bytes,s.standing_trees.model_cpu_bytes,'actual shared canonical model changed');
  const r=t.last_wall;
@@ -111,7 +112,7 @@ export function selfTest(){
  assert(plan.road_fraction>0&&plan.road_fraction<1);assert.equal(plan.road_point[1],plan.tree[1]+7);assert(plan.road_point[0]<plan.tree[0]-6);
  const ticket={tile:[52,61],generation:1};
  const r={epoch:2,sequence:4,ticket,ordinal:5,source_digest:Array(32).fill(7),point:[1,2,-3],normal:[1,0,0],impulse:[900,0,0],closing_speed:4.5,damage:1.275};
- const s={physics:{epoch:2,installed:[ticket],scene:{steps:5,owned_bytes:300000,shape_reservation_bytes:32492544},trunks:{profile:'canonical_mature_broadleaf_lower_stems',wait:null,capacity:2,active:[{ticket,ordinal:5}],shape_bytes:22640,records_bytes:5000,shared_model_counted_by:'App.standing_source',shared_model_bytes:700420,last_wall:r}},
+ const s={physics:{reservation_bytes:64*1024*1024,epoch:2,installed:[ticket],scene:{steps:5,owned_bytes:300000,shape_reservation_bytes:32492544},trunks:{profile:'canonical_mature_broadleaf_lower_stems',wait:null,capacity:2,active:[{ticket,ordinal:5}],shape_bytes:22640,records_bytes:5000,shared_model_counted_by:'App.standing_source',shared_model_bytes:700420,last_wall:r}},
   standing_trees:{model_cpu_bytes:700420},game:{car:{damage:1.275,physical_spec:{mass:1100}},view:'third'},
   capture_draw:{standing_tree_instances:1,standing_tree_draws:1},audio:{car_key:2,crashes:{recent:[{epoch:2,kind:'wall',a:2,b:null,point:[1,3],speed:4.5,mass:1100}]}}};
  trunkCapture(s);

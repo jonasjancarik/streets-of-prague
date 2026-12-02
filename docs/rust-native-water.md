@@ -167,3 +167,18 @@ The first two strict attempts found only new collapsible-if style warnings;
 those failed logs are preserved separately. Three existing focused packaging
 closure/tamper cases and observer syntax/actual-source self-check also pass.
 Root owns the final merged release/Wasm and device/visual qualification.
+
+## First connected route, 2 December: visual defect remains
+
+Frozen `6276c103`, receipt `1796203433214-25844`, passes the actual pool and
+Legií river walk, Clear/Rain UI, cold/noon-save/resume, GPU recreation and route
+return with two clean native exits. 318.07 simulated seconds complete in
+32.75 command seconds (about 9.71×); no performance or audible-output claim.
+
+Visual acceptance fails. Reviewed `quiet-pool-eye.png` and `vltava-top.png`
+show large Base triangles covering the water; river Eye/TPV were also reviewed.
+The complete water bank is installed, but the Source Base/depth relationship
+is missing. The owner is extending the exact paired Base/kept-boundary fix to
+ordinary pools and river as well as weirs. Original Page fallback, actual
+building/bridge depth, unchanged terrain/support IR and existing budgets must
+remain intact. Runtime PASS is preserved separately from this visible failure.

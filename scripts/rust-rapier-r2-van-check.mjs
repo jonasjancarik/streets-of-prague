@@ -1,3 +1,4 @@
+import {sceneBudget} from './rust-physics-scene-budget.mjs';
 // Genuine keyed dual-body receipts; this helper does not move/spawn anything.
 import assert from'node:assert/strict';
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
@@ -5,7 +6,7 @@ export function validateVanR2(s){
  const p=s.physics;
  assert(p?.requested&&p.compiled&&p.r2_requested&&p.ready&&!p.error,'actual opt-in R2 owner unavailable');
  assert(p.r2_ready&&!p.r2_consumer_wait&&!p.r2_unsupported_trunk,'actual R2 consumer/support hold');
- assert(p.scene.owned_bytes<=1024*1024&&p.scene.shape_reservation_bytes<=63*1024*1024);
+ sceneBudget(p);
  // Cold whole-load is allowed before the ordinary first tick admits controllers.
  if(!p.r2){assert.equal(p.scene.steps,0);return null;}
  const r=p.r2,v=r.owned_van;
@@ -39,7 +40,7 @@ export function selfTest(){
  const m={owner:2,sequence:4,wheel_rotation:[1,2,3,4],wheel_steering:[.1,.2,0,0],suspension_length:[.2,.2,.3,.3],wheel_contact:[true,true,true,true]};
  const b=point=>({model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[...point,0,1]],motion:m,position:point});
  const id={slot:3,generation:1};
- const s={physics:{requested:true,compiled:true,r2_requested:true,ready:true,r2_ready:true,error:null,r2_consumer_wait:null,r2_unsupported_trunk:null,epoch:2,scene:{steps:4,owned_bytes:400000,shape_reservation_bytes:33000000},r2:{proxy_slots:41,proxies:[],readback:b([1,2]),owned_van:{id,readback:b([3,4])}}},game:{elapsed:4/60,car:{class:'van',body_style:'default',physical_spec:{mass:2200,weather:1.1},x:3,y:4}},player_vehicle:{id,parked:{car:{class:'hatch',x:1,y:2}}}};
+ const s={physics:{reservation_bytes:64*1024*1024,requested:true,compiled:true,r2_requested:true,ready:true,r2_ready:true,error:null,r2_consumer_wait:null,r2_unsupported_trunk:null,epoch:2,scene:{steps:4,owned_bytes:400000,shape_reservation_bytes:33000000},r2:{proxy_slots:41,proxies:[],readback:b([1,2]),owned_van:{id,readback:b([3,4])}}},game:{elapsed:4/60,car:{class:'van',body_style:'default',physical_spec:{mass:2200,weather:1.1},x:3,y:4}},player_vehicle:{id,parked:{car:{class:'hatch',x:1,y:2}}}};
  validateVanR2(s);
  for(const mutate of[s=>s.physics.r2.owned_van.readback.motion={...m,sequence:3},s=>s.game.car.class='sedan',s=>s.physics.scene.steps++,s=>s.physics.r2.proxies=[{key:{Car:id}}]]){const bad=structuredClone(s);mutate(bad);assert.throws(()=>validateVanR2(bad));}
 }

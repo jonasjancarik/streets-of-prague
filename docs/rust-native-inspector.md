@@ -58,3 +58,30 @@ status copy. Direct RGB skin/hair recolouring is not invented.
 The focused identity/Look/uniform/pause/owner/budget test and strict affected
 native binary/carrier Clippy pass. Observer syntax/self-check passes; the next
 Root build must still review the actual close pictures.
+
+## Connected detailed inspector, 2 December
+
+Frozen `6276c103` (source `c6fa329a`) passes receipt
+`1796204151442-20396`: two genuine no-ticket journeys, natural inspection,
+same-ID street chase/catch, 1200 Kč fine, Wallet 8800, pause/GPU recovery,
+F5/menu/fresh reload and two clean native exits. The observer reads the actual
+`pause_menu.state.open`; the earlier `1796203997390-21244` stopped on its
+incorrect flat DTO assertion and remains failed.
+
+The actor's Eye, TPV and normal overhead pictures were reviewed. The detailed
+canonical civilian is present, animated and clothed without the pause menu
+covering it. The same full actor ID is asserted in the actual detailed GPU
+cohort. This closes the earlier coarse-figure defect for this bounded branch;
+the full avatar roster and all inspection/escalation branches remain open.
+Surrounding water shows the separately recorded Base/water intersection defect.
+
+958 unchanged fixed steps complete 13.97 simulation seconds in 4.33 command
+seconds (about 3.22×), with no readiness yields. This is correctness evidence,
+not an FPS or audible-output measurement. Shared strict/release/Wasm checks
+are reused from the one combined r5 build.
+
+The separate ordinary B-payment branch also passes on the same frozen binary,
+receipt `1796204409533-27364`: natural trips/chance, Source payment and Wallet,
+pause/GPU and F5/menu/fresh reload, two clean native exits. 889 fixed steps
+complete 12.82 simulation seconds in 3.74 command seconds. This does not
+qualify refusing the fine, calling police, owed credit or resulting arrest.
