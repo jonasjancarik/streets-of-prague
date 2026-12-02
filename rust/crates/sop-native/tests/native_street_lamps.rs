@@ -2,6 +2,9 @@
 #[path = "../src/native_generated_lamps.rs"]
 mod native_generated_lamps;
 #[allow(dead_code)]
+#[path = "../src/native_lamp_cables.rs"]
+mod native_lamp_cables;
+#[allow(dead_code)]
 #[path = "../src/native_street_lamps.rs"]
 mod native_street_lamps;
 #[allow(dead_code)]
@@ -143,6 +146,10 @@ async fn actual_home_packet_has_real_height_known_street_and_retained_owner() ->
     assert!(sample.known);
     assert_eq!(sample.z, env.terrain(sample.point).unwrap());
     assert!(state.status.models > 0 && state.status.pools > 0 && state.status.glows > 0);
+    assert!(state.cable_state.status.contributions > 0 && state.cable_state.status.ready > 0);
+    assert!(!state.cables.is_empty() && state.cables.len().is_multiple_of(2));
+    let cable_capacity = state.cables.capacity();
+    let cable_snapshot = state.cables.clone();
     let gathers = state.status.gathers;
     let capacity = (
         state.models.capacity(),
@@ -151,6 +158,8 @@ async fn actual_home_packet_has_real_height_known_street_and_retained_owner() ->
     );
     state.prepare(&source, &env, view, 1, owners, 10., true, 1., 79201.)?;
     assert_eq!(gathers, state.status.gathers);
+    assert_eq!(cable_capacity, state.cables.capacity());
+    assert_eq!(cable_snapshot, state.cables);
     assert_eq!(
         capacity,
         (
@@ -166,6 +175,9 @@ async fn actual_home_packet_has_real_height_known_street_and_retained_owner() ->
     );
     let owners2 = state.sync_owners(Some(std::iter::empty()))?;
     assert_ne!(owners2, owners);
+    state.prepare(&source, &env, view, 1, owners2, 20., true, 1., 79201.)?;
+    assert!(state.cables.is_empty());
+    assert_eq!(state.cable_state.status.contributions, 0);
     eprintln!(
         "Lamp Home source={} models={} state={} near={} modelsN={} pools={} pending={} work={} GPU-geometry={}",
         source.survey.retained_bytes(),
@@ -444,6 +456,8 @@ async fn actual_generated_fill_uses_real_inputs_and_retires_last_owner() -> anyh
         state.status.cpu_bytes
     );
     let generated = state.generated.status.lamps;
+    let mapped_cable_contributions = state.cable_state.status.contributions;
+    assert!(mapped_cable_contributions > 0);
     assert!(generated > 0);
     assert_eq!(generated, 2);
     assert_eq!(state.generated.status.paths, 2);
@@ -456,6 +470,10 @@ async fn actual_generated_fill_uses_real_inputs_and_retires_last_owner() -> anyh
     state.prepare(&source, &env, view, 1, owners, 10., true, 1., 79200.)?;
     assert_eq!(generated, state.generated.status.lamps);
     assert!(state.generated.status.shared > 0);
+    assert_eq!(
+        state.cable_state.status.contributions,
+        mapped_cable_contributions * 2
+    );
     let owners = state.sync_owners(Some(std::iter::once(&b.world)))?;
     state.prepare(&source, &env, view, 1, owners, 20., true, 1., 79200.)?;
     assert_eq!(generated, state.generated.status.lamps);
@@ -463,6 +481,7 @@ async fn actual_generated_fill_uses_real_inputs_and_retires_last_owner() -> anyh
     state.prepare(&source, &env, view, 1, owners, 30., true, 1., 79200.)?;
     assert_eq!(state.generated.status.lamps, 0);
     assert!(state.generated.status.retired >= generated);
+    assert_eq!(state.cable_state.status.contributions, 0);
     let owners = state.sync_owners(Some(std::iter::once(&a.world)))?;
     state.prepare(&source, &env, view, 1, owners, 40., true, 1., 79200.)?;
     assert_eq!(generated, state.generated.status.lamps);
@@ -543,11 +562,104 @@ async fn actual_generated_street_fill_connects_source_heads_to_existing_frame() 
     );
     assert!(state.status.generated_ready > 0 && state.status.models > 0 && state.status.pools > 0);
     assert_eq!(state.generated.status.truncated, 0);
+    assert!(state.cable_state.status.ready > 0 && state.cable_state.status.segments >= 10);
+    assert!(state.cables.iter().flatten().all(|v| v.is_finite()));
+    assert!(state.cables.len() <= sop_render::street_lamps::MAX_CABLE_VERTICES);
+    eprintln!(
+        "Cable real street {} runtime-kit={}",
+        serde_json::to_string(&state.cable_state.status)?,
+        state.status.cpu_bytes
+    );
     eprintln!(
         "Generated real street {} frame-ready={} samples={}",
         serde_json::to_string(&state.generated.status)?,
         state.status.generated_ready,
         serde_json::to_string(&samples)?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "actual local Prague paired Source cable heads/support; CPU only"]
+async fn actual_paired_cables_keep_three_spans_and_single_leader() -> anyhow::Result<()> {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&files.read("index.json").await?)?);
+    let source = Loaded::prepare(
+        files.read("lamps.bin.gz").await?,
+        Ok(Some(files.read("lit.bin.gz").await?)),
+        index.clone(),
+    )
+    .await?;
+    use sop_world::street_lamps::CablePartner;
+    assert_eq!(
+        source.survey.cable_partner(137296),
+        CablePartner::Leader(137297)
+    );
+    assert_eq!(source.survey.cable_partner(137297), CablePartner::Follower);
+    let inputs = Arc::new(sop_world::tile_sources::TileSources::fetch(&files).await?);
+    let tile = TileBytes::fetch(&files, &index, TileId(52, 59))
+        .await?
+        .build_with_sources(index, Some(inputs))?;
+    let mut state = State::new()?;
+    let point = source.survey.rows()[137296].point;
+    let view = state.view(
+        1,
+        Actor {
+            point,
+            velocity: [0.; 2],
+            height: 100.,
+            lead: 0.3,
+        },
+        1.,
+        None,
+        true,
+        55.,
+        1.5,
+        0.,
+    )?;
+    let owners = state.sync_owners(Some(std::iter::once(&tile.world)))?;
+    state.prepare(
+        &source,
+        &Env(&tile.world),
+        view,
+        1,
+        owners,
+        0.,
+        true,
+        1.,
+        79200.,
+    )?;
+    let sample = state
+        .cable_state
+        .samples()
+        .into_iter()
+        .flatten()
+        .find(|p| p.id == 137296)
+        .expect("actual paired leader cable");
+    assert_eq!(sample.partner, Some(137297));
+    assert_eq!(sample.vertices[1] - sample.vertices[0], 30);
+    assert_eq!(sample.owners, 1);
+    assert!(
+        state
+            .cable_state
+            .samples()
+            .into_iter()
+            .flatten()
+            .all(|p| p.id != 137297)
+    );
+    assert_eq!(state.cable_state.status.paired, 2);
+    assert_eq!(state.cable_state.status.clipped, 0);
+    assert!(state.cables.iter().flatten().all(|v| v.is_finite()));
+    assert_eq!(
+        state.cables[sample.vertices[0]][0],
+        sample.anchors[0][0] as f32
+    );
+    eprintln!(
+        "Actual paired cable {} sample={} source-peak={}",
+        serde_json::to_string(&state.cable_state.status)?,
+        serde_json::to_string(&sample)?,
+        source.survey_lit_peak_bytes
     );
     Ok(())
 }

@@ -216,6 +216,8 @@ pub struct Status {
 }
 pub struct State {
     pub generated: crate::native_generated_lamps::State,
+    pub cable_state: crate::native_lamp_cables::State,
+    pub cables: Vec<[f32; 3]>,
     pub vehicles: crate::native_vehicle_lights::State,
     pub trams: crate::native_tram_lights::State,
     owners: Vec<Weak<sop_world::bounded::World>>,
@@ -320,6 +322,8 @@ impl State {
         }
         Ok(Self {
             generated: Default::default(),
+            cable_state: Default::default(),
+            cables: Vec::new(),
             vehicles: crate::native_vehicle_lights::State::default(),
             trams: crate::native_tram_lights::State::default(),
             owners: Vec::new(),
@@ -354,6 +358,8 @@ impl State {
         }
         let mut s = Self {
             generated: crate::native_generated_lamps::State::new()?,
+            cable_state: crate::native_lamp_cables::State::new()?,
+            cables: reserve(crate::native_lamp_cables::VERTICES)?,
             vehicles: crate::native_vehicle_lights::State::new(true)?,
             trams: crate::native_tram_lights::State::new(true)?,
             owners: reserve(64)?,
@@ -383,6 +389,9 @@ impl State {
             + size_of::<Self>()
             + s.generated.status.bytes
             - size_of::<crate::native_generated_lamps::State>()
+            + s.cable_state.status.bytes
+            - size_of::<crate::native_lamp_cables::State>()
+            + s.cables.capacity() * size_of::<[f32; 3]>()
             + s.vehicles.status.cpu_bytes
             - size_of::<crate::native_vehicle_lights::State>()
             + s.trams.status.cpu_bytes
@@ -508,6 +517,8 @@ impl State {
             self.position_serial = 0;
             self.positions_initialized = false;
             self.generated.clear();
+            self.cable_state.clear();
+            self.cables.clear();
         }
         let v = self
             .origin
@@ -551,6 +562,9 @@ impl State {
             } else {
                 self.generated.clear();
             }
+            self.cable_state
+                .sync(&source.survey, &self.owners, view.point)?;
+            self.cables.clear();
             self.near.clear();
             self.placed.clear();
             for p in &mut self.parts {
@@ -682,6 +696,18 @@ impl State {
                 } else {
                     ground - below
                 };
+                self.cable_state.append(
+                    &source.survey,
+                    *row,
+                    self.generated
+                        .lamp(row.id)
+                        .filter(|l| l.row.kind == 7)
+                        .map(|l| (l.anchors, l.owner_count())),
+                    ground,
+                    k.head,
+                    env,
+                    &mut self.cables,
+                )?;
                 let known = env.facing(row.point, &mut work)?;
                 let placed = Placed {
                     row: *row,

@@ -18,9 +18,20 @@ fn main() -> anyhow::Result<()> {
     });
     let survey = Source::decode(&owner, &std::fs::read(root.join("lamps.bin.gz"))?, &budget)?;
     let lit = Index::decode(&owner, std::fs::read(root.join("lit.bin.gz"))?, &budget)?;
+    let pairs = survey
+        .rows()
+        .iter()
+        .filter(|r| {
+            matches!(
+                survey.cable_partner(r.id),
+                sop_world::street_lamps::CablePartner::Leader(_)
+            )
+        })
+        .count();
+    assert_eq!(pairs, if owner.area == "praha" { 2 } else { 0 });
     println!(
         "{}",
-        serde_json::json!({"map":root,"survey_rows":survey.rows().len(),"survey_bytes":survey.retained_bytes(),"survey_preparation":survey.preparation_bytes(),"lit_segments":lit.segments(),"lit_refs":lit.references(),"lit_retained":lit.retained_bytes(),"lit_preparation":lit.preparation_bytes(),"combined_retained":budget.usage().bytes,"combined_load_overlap_bound":lit.preparation_bytes()+survey.retained_bytes(),"lit_work":lit.work(),"full_source":true})
+        serde_json::json!({"map":root,"survey_rows":survey.rows().len(),"pair_leaders":pairs,"survey_bytes":survey.retained_bytes(),"survey_preparation":survey.preparation_bytes(),"lit_segments":lit.segments(),"lit_refs":lit.references(),"lit_retained":lit.retained_bytes(),"lit_preparation":lit.preparation_bytes(),"combined_retained":budget.usage().bytes,"combined_load_overlap_bound":lit.preparation_bytes()+survey.retained_bytes(),"lit_work":lit.work(),"full_source":true})
     );
     drop(survey);
     drop(lit);

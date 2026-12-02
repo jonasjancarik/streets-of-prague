@@ -35,6 +35,14 @@ pub struct Position {
 struct Entry {
     cell: i64,
     row: u32,
+    pair: u32,
+}
+const _: () = assert!(size_of::<Entry>() == 16);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CablePartner {
+    Single,
+    Leader(u32),
+    Follower,
 }
 pub struct Source {
     index: Weak<MapIndex>,
@@ -91,11 +99,21 @@ impl Source {
         let mut placement_work = 0;
         let mut relocated = 0;
         let mut suppressed = 0;
+        let mut paired_follower = false;
         for id in 0..n {
             let at = 4 + id * 8;
             let x = f32::from_le_bytes(raw[at..at + 4].try_into()?) as f64;
             let y = f32::from_le_bytes(raw[at + 4..at + 8].try_into()?) as f64;
             let kind = raw[4 + n * 8 + id];
+            let pair = if paired_follower {
+                paired_follower = false;
+                u32::MAX
+            } else if kind == 9 && id + 1 < n && raw[4 + n * 8 + id + 1] == 9 {
+                paired_follower = true;
+                id as u32 + 2
+            } else {
+                0
+            };
             ensure!(
                 [x, y]
                     .into_iter()
@@ -132,6 +150,7 @@ impl Source {
                 cells.push(Entry {
                     cell: cell(point[0], point[1]),
                     row: id as u32,
+                    pair,
                 });
             }
         }
@@ -176,6 +195,37 @@ impl Source {
     }
     pub fn source_hash(&self) -> [u8; 32] {
         self.hash
+    }
+    pub fn cell_rows(&self, x: i64, y: i64) -> Result<impl Iterator<Item = Row> + '_> {
+        ensure!(
+            self.index.strong_count() > 0
+                && (-2048..2048).contains(&x)
+                && (-2048..2048).contains(&y),
+            "lamp current source cell owner/bounds"
+        );
+        let key = (x + 2048) * 4096 + y + 2048;
+        let first = self.cells.partition_point(|e| e.cell < key);
+        Ok(self.cells[first..]
+            .iter()
+            .take_while(move |e| e.cell == key)
+            .map(|e| self.rows[e.row as usize]))
+    }
+    pub fn cable_partner(&self, id: u32) -> CablePartner {
+        let Some(row) = self.rows.get(id as usize) else {
+            return CablePartner::Single;
+        };
+        let key = cell(row.point[0], row.point[1]);
+        let first = self.cells.partition_point(|e| e.cell < key);
+        let pair = self.cells[first..]
+            .iter()
+            .take_while(|e| e.cell == key)
+            .find(|e| e.row == id)
+            .map_or(0, |e| e.pair);
+        match pair {
+            0 => CablePartner::Single,
+            u32::MAX => CablePartner::Follower,
+            n => CablePartner::Leader(n - 1),
+        }
     }
     /// Source lampWithin uses the complete nearby survey, independently of
     /// the5600 draw-list truncation. Return its first strict-circle match.

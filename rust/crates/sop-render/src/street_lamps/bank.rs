@@ -7,6 +7,7 @@ use wgpu::util::DeviceExt;
 pub const MAX_MODELS: usize = 7 * 4000 + 4 * 20;
 pub const MAX_POOLS: usize = 6000;
 pub const MAX_GLOWS: usize = 8000;
+pub const MAX_CABLE_VERTICES: usize = 800 * 2 * 5 * 2;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Model {
@@ -27,6 +28,7 @@ pub struct Glow {
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
+    pub cable_vertices: usize,
     pub models: usize,
     pub close: usize,
     pub pools: usize,
@@ -56,6 +58,8 @@ pub(crate) struct Ready {
     models: wgpu::Buffer,
     pools: wgpu::Buffer,
     glows: wgpu::Buffer,
+    cables: wgpu::Buffer,
+    cable_pipeline: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
     pool_binds: [wgpu::BindGroup; 2],
     opaque: wgpu::RenderPipeline,
@@ -141,7 +145,7 @@ fn pipeline(
                 targets: &[Some(wgpu::ColorTargetState {
                     format: SCENE_FORMAT,
                     blend: match mode {
-                        1 => Some(wgpu::BlendState::ALPHA_BLENDING),
+                        1 | 3 => Some(wgpu::BlendState::ALPHA_BLENDING),
                         2 => Some(wgpu::BlendState {
                             color: wgpu::BlendComponent {
                                 src_factor: wgpu::BlendFactor::One,
@@ -160,12 +164,17 @@ fn pipeline(
                 })],
             }),
             primitive: wgpu::PrimitiveState {
+                topology: if mode == 3 {
+                    wgpu::PrimitiveTopology::LineList
+                } else {
+                    wgpu::PrimitiveTopology::TriangleList
+                },
                 cull_mode: Some(wgpu::Face::Back),
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(mode == 0),
+                depth_write_enabled: Some(mode == 0 || mode == 3),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -256,6 +265,13 @@ impl Ready {
             stats.street_lamp_models += self.status.models as u64;
             stats.street_lamp_close += self.status.close as u64;
         }
+        if transparent && self.status.cable_vertices > 0 {
+            p.set_pipeline(&self.cable_pipeline);
+            p.set_vertex_buffer(0, self.cables.slice(..));
+            p.draw(0..self.status.cable_vertices as u32, 0..1);
+            stats.street_lamp_draws += 1;
+            stats.street_lamp_cable_segments += (self.status.cable_vertices / 2) as u64;
+        }
         if transparent && self.status.on > 0.005 && self.status.glows > 0 {
             p.set_pipeline(&self.glow);
             p.draw(0..6, 0..self.status.glows as u32);
@@ -281,7 +297,8 @@ impl Renderer {
             .shared_atmosphere
             .as_ref()
             .context("lamp actual atmosphere missing")?;
-        let bytes = (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32) as u64;
+        let bytes =
+            (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32 + MAX_CABLE_VERTICES * 12) as u64;
         ensure!(
             bytes + source.gpu_bytes() as u64 + 32 <= 8 * 1024 * 1024,
             "lamp shared geometry/buffer envelope"
@@ -307,6 +324,12 @@ impl Renderer {
         let models = buffer("Source lamp matrices fixed", (MAX_MODELS * 64) as u64);
         let pools = buffer("Source lamp pools fixed", (MAX_POOLS * 48) as u64);
         let glows = buffer("Source lamp glows fixed", (MAX_GLOWS * 32) as u64);
+        let cables = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Source hung cable lines fixed"),
+            size: (MAX_CABLE_VERTICES * 12) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -368,6 +391,17 @@ impl Renderer {
             self, &module, &pl, "vs_close", "fs_panes", 44, &C, 1, samples,
         );
         let glow = pipeline(self, &module, &pl, "vs_glow", "fs_glow", 0, &[], 2, samples);
+        let cable_pipeline = pipeline(
+            self,
+            &module,
+            &pl,
+            "vs_cable",
+            "fs_cable",
+            12,
+            &wgpu::vertex_attr_array![0=>Float32x3],
+            3,
+            samples,
+        );
         let pool_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -488,6 +522,8 @@ impl Renderer {
             models,
             pools,
             glows,
+            cables,
+            cable_pipeline,
             bind,
             pool_binds,
             opaque,
@@ -514,6 +550,7 @@ impl Renderer {
         counts: [u32; 11],
         pools: &[Pool],
         glows: &[Glow],
+        cables: &[[f32; 3]],
         input: Input,
         gather: u64,
     ) -> Result<()> {
@@ -527,6 +564,8 @@ impl Renderer {
                 && models.len() <= MAX_MODELS
                 && pools.len() <= MAX_POOLS
                 && glows.len() <= MAX_GLOWS
+                && cables.len() <= MAX_CABLE_VERTICES
+                && cables.len().is_multiple_of(2)
                 && counts.iter().map(|&n| n as usize).sum::<usize>() == models.len(),
             "lamp whole source packet/caps"
         );
@@ -551,6 +590,7 @@ impl Renderer {
                 .iter()
                 .chain(bytemuck::cast_slice::<Pool, f32>(pools))
                 .chain(bytemuck::cast_slice::<Glow, f32>(glows))
+                .chain(cables.iter().flatten())
                 .all(|v| v.is_finite()),
             "lamp finite packet"
         );
@@ -599,6 +639,7 @@ impl Renderer {
             (&s.models, bytemuck::cast_slice(models)),
             (&s.pools, bytemuck::cast_slice(pools)),
             (&s.glows, bytemuck::cast_slice(glows)),
+            (&s.cables, bytemuck::cast_slice(cables)),
         ] {
             if !data.is_empty() && (geometry_changed || std::ptr::eq(buffer, &s.pools)) {
                 self.queue.write_buffer(buffer, 0, data);
@@ -606,6 +647,7 @@ impl Renderer {
             }
         }
         s.status = Status {
+            cable_vertices: cables.len(),
             models: models.len(),
             close: source
                 .meshes()
@@ -749,7 +791,8 @@ impl Renderer {
     pub fn street_lamp_gpu_bytes(&self) -> u64 {
         self.street_lamps.as_ref().map_or(0, |s| {
             s.source.gpu_bytes() as u64
-                + (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32 + 32) as u64
+                + (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32 + MAX_CABLE_VERTICES * 12 + 32)
+                    as u64
         })
     }
     pub fn street_lamp_cpu_bytes(&self) -> usize {

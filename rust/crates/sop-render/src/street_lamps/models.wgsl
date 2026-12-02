@@ -1,5 +1,8 @@
 struct Camera {view_projection:mat4x4<f32>,eye:vec4<f32>};
+struct CableOut{@builtin(position)clip:vec4<f32>,@location(0)depth:f32};
 @group(0) @binding(0) var<uniform> camera:Camera;
+@vertex fn vs_cable(@location(0)p:vec3<f32>)->CableOut{var o:CableOut;o.clip=camera.view_projection*vec4(p,1.);o.depth=o.clip.w;return o;}
+@fragment fn fs_cable(i:CableOut)->@location(0)vec4<f32>{return source_apply_fog(vec4(eotf(vec3(29./255.,31./255.,32./255.)),.85),i.depth);}
 struct Model {matrix:mat4x4<f32>};struct Glow{at:vec4<f32>,colour:vec4<f32>};
 @group(1) @binding(0) var<storage,read> models:array<Model>;
 @group(1) @binding(1) var<storage,read> glows:array<Glow>;

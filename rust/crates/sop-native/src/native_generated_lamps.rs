@@ -21,6 +21,11 @@ pub struct Lamp {
     owners: u64,
     serial: u64,
 }
+impl Lamp {
+    pub(crate) fn owner_count(&self) -> u32 {
+        self.owners.count_ones()
+    }
+}
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct Status {
     pub lamps: usize,
@@ -454,7 +459,7 @@ impl State {
         }
     }
 }
-fn cast(
+pub(crate) fn cast(
     walls: &[sop_world::bounded::Building],
     p: [f64; 2],
     d: [f64; 2],

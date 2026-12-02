@@ -13,7 +13,7 @@ export function auditGenerated(){
  for(let w=raw.readUInt32LE(0);w>0;w--){assert(at+11<=raw.length);const n=raw.readUInt16LE(at+1);assert(n>=2);segments+=n-1;at+=11+(n-1)*4;}
  assert.equal(at,raw.length);assert.equal(segments,4003);assert.equal(JSON.parse(files[1]).area,'ujezd');
  assert(tile.drive.length&&tile.walk.length&&tile.buildings.length);
- return{scope:'Source generated street/path fill in existing native shared maps and canonical models, ordinary Foot approach plus Eye/TPV/top pictures. Existing save/GPU lifecycle evidence reused; generated/survey cables, banners, close shadows and post physics remain separate work',tile,segments,files:Object.fromEntries(paths.map((p,i)=>[p,{bytes:files[i].length,sha256:createHash('sha256').update(files[i]).digest('hex')}]))};
+ return{scope:'Source generated street/path fill in existing native shared maps and canonical models, ordinary Foot approach plus Eye/TPV/top pictures. Existing save/GPU lifecycle evidence reused; cables use a separate short framing extension; banners, close shadows and post physics remain separate work',tile,segments,files:Object.fromEntries(paths.map((p,i)=>[p,{bytes:files[i].length,sha256:createHash('sha256').update(files[i]).digest('hex')}]))};
 }
 export function generatedPicture(s,id,view){
  const l=s.street_lamps,g=l?.generated,r=l?.render,p=l?.generated_samples?.find(p=>p.id===id);
