@@ -17,7 +17,7 @@ impl CityVehicle {
         ) && self.car.four_wheel().is_some()
     }
     /// Exact profile admission shared by live ownership and cold restore. Sedan
-    /// None is an explicit NativeProfile; Van None is its genuine source base
+    /// admits every genuine default/named SourceCatalogue profile; Van None is its source base
     /// (the source has no VARIANTS.van). SUV/Estate require exact named id=suv /
     /// id=estate profiles; Coupe/Pickup require their actual named flat6/v8. Unknown names
     /// never repair to a base profile.
@@ -28,7 +28,7 @@ impl CityVehicle {
         if car.burnt == Some(true)
             || c.body_style != BodyStyle::Default
             || !match c.class {
-                FourWheelClass::Sedan => c.variant.as_ref().is_none_or(|v| v.id == "sedan"),
+                FourWheelClass::Sedan => true,
                 FourWheelClass::Van => c.variant.is_none(),
                 FourWheelClass::Suv => c.variant.as_ref().is_some_and(|v| v.id == "suv"),
                 FourWheelClass::Estate => c.variant.as_ref().is_some_and(|v| v.id == "estate"),
@@ -43,16 +43,7 @@ impl CityVehicle {
         {
             return false;
         }
-        let Some(p) = vehicle::profile(c.class, c.variant.as_ref().map(|v| v.name.as_str())) else {
-            return false;
-        };
-        c.physical_spec == p.spec
-            && c.axles == p.axles
-            && c.toughness == p.toughness
-            && c.variant == p.variant
-            && car.interaction_geometry.length == p.geometry.length
-            && car.interaction_geometry.width == p.geometry.width
-            && car.interaction_geometry.doors == p.geometry.doors
+        vehicle::matches_car(car)
     }
     pub fn validate_restored_four_wheel(
         car: &Car,
@@ -272,7 +263,7 @@ mod tests {
         for p in vehicle::profiles() {
             let allowed = p.body_style == BodyStyle::Default
                 && match p.class {
-                    FourWheelClass::Sedan => p.variant.as_ref().is_none_or(|v| v.id == "sedan"),
+                    FourWheelClass::Sedan => true,
                     FourWheelClass::Van => p.variant.is_none(),
                     FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
                     FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
@@ -393,8 +384,7 @@ mod tests {
             assert_eq!(budget.usage().bytes, before);
         }
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Sedan) {
-            let allowed = p.body_style == BodyStyle::Default
-                && p.variant.as_ref().is_none_or(|v| v.id == "sedan");
+            let allowed = p.body_style == BodyStyle::Default;
             let c = Car::from_profile(p, 0., 0., 0.).unwrap();
             assert_eq!(
                 CityVehicle::validate_restored_four_wheel(&c, &Support::default(), "#123456")

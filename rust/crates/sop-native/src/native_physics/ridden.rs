@@ -1,6 +1,6 @@
-//! Retained actual Source Bike/Motos in the SAME world; Source AI supplies intent.
+//! Retained Source Bike/Motos and Sedans in the SAME world; Source AI supplies intent.
 //! No actor constructor, lease owner, second step, pose servo or velocity clamp.
-use super::{bike::Bike, *};
+use super::{owned::Controller, *};
 use sop_core::{
     city_identity::CityActorId,
     driving::{Car, Controls},
@@ -24,7 +24,7 @@ pub type PreparedInputs<'a> = [Option<Prepared<'a>>; CAPACITY];
 pub type Inputs<'a> = [Option<Input<'a>>; CAPACITY];
 pub(super) struct Rider {
     pub id: CityActorId,
-    pub bike: Bike,
+    pub bike: Controller,
 }
 pub(super) struct Riders {
     pub slots: [Option<Rider>; CAPACITY],
@@ -54,7 +54,7 @@ impl Riders {
             )
         })
     }
-    pub fn take(&mut self, id: CityActorId) -> Option<Bike> {
+    pub fn take(&mut self, id: CityActorId) -> Option<Controller> {
         let i = self
             .slots
             .iter()
@@ -73,23 +73,23 @@ impl Riders {
             if let Some(p) = p {
                 let id = p.vehicle.id();
                 RigidPose::from_matrix(p.matrix)?;
-                if p.vehicle.car.two_wheel().is_none()
+                if !admitted(&p.vehicle.car)
                     || input[..i].iter().flatten().any(|q| q.vehicle.id() == id)
                 {
                     return Err(Error::ForeignSource);
                 }
                 if let Some(old)=self.slots.iter().flatten().find(|r|r.id==id) {
-                    if p.vehicle.car.kind()!=sop_core::driving::VehicleKind::TwoWheel(old.bike.kind()){return Err(Error::ForeignSource);}
+                    if !old.bike.matches(&p.vehicle.car){return Err(Error::ForeignSource);}
                     if p.vehicle.car.external_motion.is_none_or(|m| {
                         m.owner != epoch
                             || m.sequence != sequence
-                            || m.wheel_count != 2
+                            || m.wheel_count != old.bike.wheel_count()
                             || !m.valid_wheels()
                     }) {
                         return Err(Error::ForeignSource);
                     }
                 } else if p.vehicle.car.external_motion.is_some()
-                    || p.vehicle.car.cycle_rider().is_none()
+                    || (p.vehicle.car.two_wheel().is_some() && p.vehicle.car.cycle_rider().is_none())
                 {
                     return Err(Error::ForeignSource);
                 }
@@ -123,7 +123,7 @@ impl Riders {
                 .iter()
                 .position(Option::is_none)
                 .ok_or(Error::Limit)?;
-            let mut bike = Bike::insert_ridden(backend, &p.vehicle.car, p.matrix, sequence)?;
+            let mut bike = Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?;
             let body = Body {
                 body: bike.body(),
                 collider: bike.collider(),
@@ -162,7 +162,7 @@ impl Riders {
                 backend,
                 ctl,
                 tires,
-                p.vehicle.car.two_wheel().and_then(|s| s.tipped),
+                &p.vehicle.car,
             )?;
         }
         Ok(())
@@ -186,11 +186,11 @@ impl Riders {
 }
 /// Ordinary normalized pedals/steering. Speed error affects bounded drive/brake
 /// forces through the existing controller; it never replaces solver velocity.
-fn controls(car: &Car, intent: Option<MotionIntent>) -> Result<Option<Controls>, Error> {
+pub(super) fn controls(car: &Car, intent: Option<MotionIntent>) -> Result<Option<Controls>, Error> {
     let Some(i) = intent else {
         return Ok(None);
     };
-    if car.cycle_rider().is_none() {
+    if car.two_wheel().is_some() && car.cycle_rider().is_none() {
         return Ok(None);
     }
     if !i
@@ -212,16 +212,16 @@ fn controls(car: &Car, intent: Option<MotionIntent>) -> Result<Option<Controls>,
         i.heading
     };
     let error = (heading - car.h).sin().atan2((heading - car.h).cos());
-    let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind()else{return Err(Error::ForeignSource)};
-    let profile=sop_core::two_wheel::profile(kind);
-    let geometry=sop_world::models::cycles::wheel_geometry(kind);
-    let ride = profile.ride();
-    let wheelbase = geometry.front-geometry.rear;
-    let limit = (wheelbase
-        / profile.spec()
-            .radius)
-        .atan()
-        .min((wheelbase * 9.81 * ride.lean.tan() / (car.speed().powi(2) + 1.)).atan());
+    let (wheelbase,limit)=if let Some(c)=car.four_wheel(){
+        let wb=c.axles.front-c.axles.rear;
+        (wb,(wb/c.physical_spec.radius).atan().min(0.065+(wb*12./(car.speed().powi(2)+1.)).atan()))
+    }else{
+        let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind()else{return Err(Error::ForeignSource)};
+        let profile=sop_core::two_wheel::profile(kind);
+        let geometry=sop_world::models::cycles::wheel_geometry(kind);
+        let wb=geometry.front-geometry.rear;
+        (wb,(wb/profile.spec().radius).atan().min((wb*9.81*profile.ride().lean.tan()/(car.speed().powi(2)+1.)).atan()))
+    };
     if !limit.is_finite() || limit <= 0. {
         return Err(Error::Invalid);
     }
@@ -233,4 +233,31 @@ fn controls(car: &Car, intent: Option<MotionIntent>) -> Result<Option<Controls>,
         handbrake: i.speed <= 0.05,
         ..Default::default()
     }))
+}
+pub(super) fn admitted(car:&Car)->bool{
+    car.physical.is_none() && match car.kind(){
+        sop_core::driving::VehicleKind::TwoWheel(_)=>true,
+        sop_core::driving::VehicleKind::FourWheel(sop_core::vehicle::FourWheelClass::Sedan)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
+        _=>false,
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    struct Flat;
+    impl sop_core::play::Ground for Flat{
+        fn height(&self,_:f64,_:f64)->f64{0.}
+        fn solid(&self,_:f64,_:f64)->bool{false}
+    }
+    #[test]
+    fn sedan_admission_never_erases_a_live_legacy_solver(){
+        let mut car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Sedan,None).unwrap(),0.,0.,0.).unwrap();
+        car.physical=Some(Box::new(sop_core::physical::Physics::new(&mut car,&Flat).unwrap()));
+        let original=std::ptr::from_ref(car.physical.as_deref().unwrap());
+        let mut backend=Backend::new();assert!(!admitted(&car));
+        assert!(matches!(Controller::insert_near(&mut backend,&car,glam::DMat4::IDENTITY.to_cols_array_2d(),0),Err(Error::ForeignSource)));
+        assert_eq!(std::ptr::from_ref(car.physical.as_deref().unwrap()),original);
+        assert_eq!(backend.world.bodies.len(),0);assert_eq!(backend.world.colliders.len(),0);
+    }
 }

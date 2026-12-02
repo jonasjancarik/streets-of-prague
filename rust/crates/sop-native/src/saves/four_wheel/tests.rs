@@ -210,14 +210,7 @@ fn unsupported_profiles_boxes_and_ground_refuse_without_rewriting_source() {
     let exact = persistence::encode(&data).unwrap();
     store.set_item(&persistence::key("auto"), &exact).unwrap();
     for patch in [
-        SavePatch::set(
-            &["car", "variant"],
-            serde_json::json!("Schade|Avanta|1.9 D"),
-        ),
-        SavePatch::set(
-            &["car", "variant"],
-            serde_json::json!("Voltar|Axion|Elektro"),
-        ),
+        SavePatch::set(&["car", "variant"],serde_json::json!("unknown Sedan")),
         SavePatch::set(&["car", "box"], serde_json::json!("#d70f64")),
         SavePatch::set(&["car", "ram"], serde_json::json!(true)),
         SavePatch::set(&["car", "paint"], serde_json::json!("red")),
@@ -274,6 +267,25 @@ fn unsupported_profiles_boxes_and_ground_refuse_without_rewriting_source() {
                 paint: "#12AbEF"
             }
         )
-        .is_err()
+        .is_ok()
     );
+}
+
+#[test]
+fn all_source_sedan_profiles_roundtrip_exact_variant_and_keep_other_save_fields(){
+    let root=root();let mut store=FileStorage::open(&root).unwrap();
+    let mut count=0;
+    for p in vehicle::profiles().filter(|p|p.class==FourWheelClass::Sedan){
+        let mut g=game();g.car=Car::from_profile(p.clone(),1.,-179.,0.7).unwrap();g.car.damage=8.5;
+        let saved=capture(&g,None).patched([SavePatch::from_raw(&["car","opaque"],r#"{"future":"\ud800"}"#)]).unwrap();
+        let raw=persistence::encode(&saved).unwrap();store.set_item(&persistence::key("hand:1"),&raw).unwrap();
+        let resume=load::read(&root,"hand:1",&index(),"#a03f3f").unwrap();
+        let target=resume.target;
+        let loaded=load::prepare_owned_four_wheel(resume,Game::default(),progress(),target,&Floor(true)).unwrap();
+        assert_eq!(loaded.vehicle.car.four_wheel().unwrap().variant,p.variant);
+        assert_eq!(loaded.vehicle.car.four_wheel().unwrap().physical_spec,p.spec);
+        assert_eq!(store.get_item(&persistence::key("hand:1")).unwrap().unwrap(),raw);
+        count+=1;
+    }
+    assert_eq!(count,15);
 }

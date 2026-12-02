@@ -453,12 +453,17 @@ impl Events {
             self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
         }
         }
-        if let Some(npcs)=npcs {for event in npcs.events(){
+        if let Some(npcs)=npcs {
+        // Same full-ID body, landing before prop notices and the selected wall.
+        for event in npcs.intrinsic(){self.crashes(sop_core::play::native_car::Impacts::from_records([event.records[0],None]).map_err(|_|"R2 NPC landing event")?,event.body.encoded(),listener,sound.as_deref_mut())?;}
+        for event in npcs.events(){
             let r=&event.contact;let Some(n)=r.notice else{continue};let body_key=r.body.unwrap().encoded();
             let input=audio::CrashInput{a:if n.by_prop{npcs.prop_key(r.row)}else{body_key},b:n.by_prop.then_some(body_key),kind:if matches!(r.rule,crate::native_physics::prop_impacts::Rule::StandingWall){audio::CrashKind::Wall}else{audio::CrashKind::Bin},speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
             self.sequence+=1;self.crash_total+=1;let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
             let result=sound.as_deref_mut().map(|s|s.crash(input,ears));if self.crashes.len()==HISTORY{self.crashes.pop_front();}self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
-        }}
+        }
+        for event in npcs.intrinsic(){self.crashes(sop_core::play::native_car::Impacts::from_records([event.records[1],None]).map_err(|_|"R2 NPC wall event")?,event.body.encoded(),listener,sound.as_deref_mut())?;}
+        }
         self.prop_sequence=Some(batch.sequence());Ok(())
     }
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
@@ -570,6 +575,19 @@ mod tests {
             }),
             right: Some(EarRight { x: 1., z: 0. }),
         }
+    }
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn r2_npc_intrinsic_receiver_keeps_full_id_landing_wall_order_and_single_drain(){
+        use crate::native_physics::{npc_prop_impacts::intrinsic_audio_fixture,prop_impacts::audio_fixture};
+        let ids=sop_core::city_identity::CityIds::new(&sop_core::network::GraphBudget::new(Default::default()),1).unwrap();let lease=ids.allocate().unwrap();
+        let mut events=Events::default();let game=Game::default();let original=events.car_key();
+        events.crashes_with_r2_props_and_npcs(Default::default(),original,audio_fixture(1,1,false),Some(intrinsic_audio_fixture(1,1,lease.id())),crash_listener(original,&game),None).unwrap();
+        let intrinsic:Vec<_>=events.crashes.iter().filter(|e|e.input.a==lease.id().encoded()).map(|e|(e.input.kind,e.input.mass)).collect();
+        assert_eq!(intrinsic,[(audio::CrashKind::Car,1450.),(audio::CrashKind::Wall,1450.)]);
+        let before=events.crash_total;
+        assert!(events.crashes_with_r2_props_and_npcs(Default::default(),original,audio_fixture(1,1,false),Some(intrinsic_audio_fixture(1,1,lease.id())),crash_listener(original,&game),None).is_err());
+        assert_eq!(events.crash_total,before);
     }
     #[cfg(feature="rapier-physics")]
     #[test]

@@ -401,7 +401,7 @@ impl App {
             }
             }
         }
-        if ridden_plan.len()>0&&self.cycle_visuals.as_ref().is_none_or(|v|self.gpu.as_ref().is_none_or(|g|!g.renderer.city_ridden_wheels_ready(&v.assets.bodies))){hold!("actual_ridden_wheel_picture");}
+        if ridden_plan.ids().any(|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).is_some_and(|v|v.car.two_wheel().is_some()))&&self.cycle_visuals.as_ref().is_none_or(|v|self.gpu.as_ref().is_none_or(|g|!g.renderer.city_ridden_wheels_ready(&v.assets.bodies))){hold!("actual_ridden_wheel_picture");}
         if rider_count>0 {
             let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
             let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};

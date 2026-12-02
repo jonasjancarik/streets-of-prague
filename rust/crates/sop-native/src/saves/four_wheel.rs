@@ -68,7 +68,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
     ensure!(
         p.body_style == BodyStyle::Default
             && match class {
-                FourWheelClass::Sedan => p.variant.as_ref().is_none_or(|v| v.id == "sedan"),
+                FourWheelClass::Sedan => true,
                 FourWheelClass::Van => p.variant.is_none(),
                 FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
                 FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),

@@ -393,7 +393,7 @@ fn supported_four_wheel(c: &Car) -> bool {
         p.body_style == sop_core::vehicle::BodyStyle::Default
             && match p.class {
                 sop_core::vehicle::FourWheelClass::Sedan => {
-                    p.variant.as_ref().is_none_or(|v| v.id == "sedan")
+                    sop_core::traffic::CityVehicle::supported_player_four_wheel(c)
                 }
                 // TYPES.van has no VARIANTS entry: its genuine source identity is None.
                 sop_core::vehicle::FourWheelClass::Van => p.variant.is_none(),
@@ -481,7 +481,7 @@ mod tests {
             Some("Schade|Avanta|1.4 T")
         )));
         assert!(supported_four_wheel(&car(FourWheelClass::Sedan, None)));
-        assert!(!supported_four_wheel(&car(
+        assert!(supported_four_wheel(&car(
             FourWheelClass::Sedan,
             Some("Schade|Avanta|1.9 D")
         )));

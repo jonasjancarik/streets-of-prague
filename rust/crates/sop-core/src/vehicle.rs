@@ -211,6 +211,23 @@ pub fn profile_with_style(
 pub fn profiles() -> impl Iterator<Item = Profile> {
     CATALOG.iter().map(Record::owned)
 }
+/// Authenticate an existing borrowed body without constructing an owned profile.
+/// Live physics/presentation admission must not allocate variant or door storage.
+pub fn matches_car(car: &crate::driving::Car) -> bool {
+    let Some(c) = car.four_wheel() else { return false };
+    CATALOG.iter().any(|r| {
+        r.class == c.class
+            && r.body_style == c.body_style
+            && r.variant.map(|v| v.0) == c.variant.as_ref().map(|v| v.id.as_str())
+            && r.variant.map(|v| v.1) == c.variant.as_ref().map(|v| v.name.as_str())
+            && r.spec == c.physical_spec
+            && r.axles == c.axles
+            && r.toughness == c.toughness
+            && r.length == car.interaction_geometry.length
+            && r.width == car.interaction_geometry.width
+            && r.doors == car.interaction_geometry.doors
+    })
+}
 /// Actual source weather input, supplied explicitly by a host with that state.
 /// A parked/loose car has driven=false; no weather producer is inferred here.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]

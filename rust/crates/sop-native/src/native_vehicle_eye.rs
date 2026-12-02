@@ -66,7 +66,7 @@ pub fn frame(game: &Game, cabin: Cabin<'_>, body: Transform) -> Result<Frame, Er
     if chassis.body_style != BodyStyle::Default
         || !matches!(chassis.class, FourWheelClass::Hatch | FourWheelClass::Sedan)
         || (chassis.class == FourWheelClass::Sedan
-            && chassis.variant.as_ref().is_some_and(|v| v.id != "sedan"))
+            && !sop_core::traffic::CityVehicle::supported_player_four_wheel(&game.car))
     {
         return Err(Error::UnsupportedBody);
     }

@@ -7,7 +7,14 @@ use super::{
 use sop_core::{city_identity::CityActorId, driving::Car};
 pub const ACTORS: usize = 32;
 pub const SEMANTIC: usize = 2 * PROP_CAPACITY;
-pub const AUDIO_CAPACITY: usize = SEMANTIC + ACTORS;
+pub const AUDIO_CAPACITY: usize = SEMANTIC + 3 * ACTORS;
+#[derive(Clone, Copy)]
+pub struct Intrinsic {
+    pub body: CityActorId,
+    pub records: [Option<sop_core::driving::motion::Impact>; 2],
+    pub(super) damage_before: f64,
+    pub(super) damage_after: f64,
+}
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct Event {
     pub contact: Receipt,
@@ -21,8 +28,10 @@ pub struct Batch {
     outcomes: [Option<Event>; SEMANTIC],
     len: usize,
     walls: [Option<Event>; ACTORS],
+    intrinsic: [Option<Intrinsic>; ACTORS],
 }
 impl Batch {
+    pub fn intrinsic(&self)->impl Iterator<Item=&Intrinsic>{self.intrinsic.iter().flatten()}
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -43,6 +52,7 @@ pub(super) struct Effects {
     outcomes: [Option<Event>; SEMANTIC],
     len: usize,
     walls: [Option<Event>; ACTORS],
+    intrinsic: [Option<Intrinsic>; ACTORS],
     last: Option<Event>,
     pending: bool,
     current: (u64, u64),
@@ -58,6 +68,7 @@ impl Default for Effects {
             outcomes: [None; SEMANTIC],
             len: 0,
             walls: [None; ACTORS],
+            intrinsic: [None; ACTORS],
             last: None,
             pending: false,
             current: (0, 0),
@@ -78,17 +89,17 @@ impl Effects {
             || !speed.is_finite()
             || speed < 0.
             || !car.damage.is_finite()
-            || !(car.damage + speed * 2. * (PROP_CAPACITY + 1) as f64).is_finite()
-            || !(self.damage + speed * 2. * (PROP_CAPACITY * ACTORS + ACTORS) as f64).is_finite()
+            || !(car.damage + speed * 2. * (PROP_CAPACITY + 3) as f64).is_finite()
+            || !(self.damage + speed * 2. * (PROP_CAPACITY * ACTORS + 3*ACTORS) as f64).is_finite()
             || [self.contacts, self.notices, self.quiet]
                 .into_iter()
                 .any(|n| {
-                    n.checked_add((PROP_CAPACITY * ACTORS + ACTORS) as u64)
+                    n.checked_add((PROP_CAPACITY * ACTORS + 3*ACTORS) as u64)
                         .is_none()
                 })
             || car.damage_state().is_some_and(|s| {
                 s.version()
-                    .checked_add((PROP_CAPACITY + 1) as u64)
+                    .checked_add((PROP_CAPACITY + 3) as u64)
                     .is_none()
             })
         {
@@ -100,13 +111,14 @@ impl Effects {
         self.current = (epoch, sequence);
         self.outcomes.fill(None);
         self.walls.fill(None);
+        self.intrinsic.fill(None);
         self.len = 0;
     }
     pub fn finish(&mut self) {
         self.pending = true;
     }
     pub fn acknowledge_empty(&mut self) -> Result<(), Error> {
-        if self.len != 0 || self.walls.iter().any(Option::is_some) {
+        if self.len != 0 || self.walls.iter().any(Option::is_some) || self.intrinsic.iter().any(Option::is_some) {
             return Err(Error::ForeignSource);
         }
         self.pending = false;
@@ -126,7 +138,15 @@ impl Effects {
             outcomes: self.outcomes,
             len: self.len,
             walls: self.walls,
+            intrinsic: self.intrinsic,
         })
+    }
+    pub fn intrinsic(&mut self,slot:usize,body:CityActorId,records:[Option<sop_core::driving::motion::Impact>;2],damage_before:f64,damage_after:f64)->Result<(),Error>{
+        if slot>=ACTORS||self.intrinsic[slot].is_some()||self.intrinsic.iter().flatten().any(|e|e.body==body){return Err(Error::ForeignSource);}
+        sop_core::play::native_car::Impacts::from_records(records).map_err(|_|Error::Invalid)?;
+        if records.iter().all(Option::is_none){return Ok(());}
+        self.damage+=damage_after-damage_before;self.notices+=records.iter().flatten().count() as u64;
+        self.intrinsic[slot]=Some(Intrinsic{body,records,damage_before,damage_after});Ok(())
     }
     #[allow(clippy::too_many_arguments)]
     pub fn contact(
@@ -215,7 +235,7 @@ impl Effects {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_npc_bin_rules_same_scene","pending":self.pending,"contacts":self.contacts,"notices":self.notices,"quiet":self.quiet,"damage":self.damage,"last":self.last,"last_semantic":self.last_semantic.map(|(epoch,sequence,event)|serde_json::json!({"epoch":epoch,"sequence":sequence,"event":event})),"semantic":self.outcomes[..self.len].iter().chain(self.walls.iter()).flatten().collect::<Vec<_>>(),"semantic_capacity":AUDIO_CAPACITY,"source_bike_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike).spec().toughness,"source_moto_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Moto).spec().toughness,"quiet_policy":"applied_to_real_car_counted_and_last_only"})
+        serde_json::json!({"profile":"source_npc_bin_rules_same_scene","pending":self.pending,"contacts":self.contacts,"notices":self.notices,"quiet":self.quiet,"damage":self.damage,"last":self.last,"last_semantic":self.last_semantic.map(|(epoch,sequence,event)|serde_json::json!({"epoch":epoch,"sequence":sequence,"event":event})),"semantic":self.outcomes[..self.len].iter().chain(self.walls.iter()).flatten().collect::<Vec<_>>(),"intrinsic":self.intrinsic.iter().flatten().map(|e|serde_json::json!({"body":e.body,"damage_before":e.damage_before,"damage_after":e.damage_after,"records":e.records.iter().flatten().map(|r|serde_json::json!({"kind":format!("{:?}",r.kind),"speed":r.speed,"point":[r.x,r.y],"mass":r.mass})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"intrinsic_capacity":ACTORS,"semantic_capacity":AUDIO_CAPACITY,"source_bike_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike).spec().toughness,"source_moto_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Moto).spec().toughness,"quiet_policy":"applied_to_real_car_counted_and_last_only"})
     }
 }
 #[cfg(test)]
@@ -223,7 +243,7 @@ pub(super) fn capacity_bytes() -> usize {
     std::mem::size_of::<Effects>() + drained_capacity_bytes()
 }
 pub(super) fn drained_capacity_bytes() -> usize {
-    2 * std::mem::size_of::<Batch>() + std::mem::size_of::<Event>()
+    2 * std::mem::size_of::<Batch>() + std::mem::size_of::<Event>() + std::mem::size_of::<Intrinsic>()
 }
 /// Existing actual Home/cooker case calls this with the SAME complete Source
 /// receipt. Initial velocity/placement are explicit CPU fixture inputs, not an
@@ -464,5 +484,13 @@ mod tests {
         assert!(prior + extra > 1024 * 1024);
         assert!(prior + extra < 2 * 1024 * 1024);
     }
+}
+
+#[cfg(test)]
+pub(crate) fn intrinsic_audio_fixture(epoch:u64,sequence:u64,id:CityActorId)->Batch{
+    use sop_core::driving::motion::{Impact,ImpactKind};
+    let mut effects=Effects::default();effects.begin(epoch,sequence);
+    effects.intrinsic(0,id,[Some(Impact{kind:ImpactKind::Car,speed:5.,x:1.,y:2.,mass:1450.}),Some(Impact{kind:ImpactKind::Wall,speed:4.,x:2.,y:3.,mass:1450.})],0.,4.).unwrap();
+    effects.finish();effects.take(epoch,sequence).unwrap()
 }
 

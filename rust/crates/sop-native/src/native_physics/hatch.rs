@@ -55,6 +55,13 @@ impl Hatch {
         Ok(vehicle)
     }
     pub(super) fn class(&self)->FourWheelClass{self.class}
+    pub(super) fn observation(&self,backend:&Backend,epoch:u64)->serde_json::Value{
+        self.vehicle.snapshot_after_step(&backend.world).map_or(serde_json::Value::Null,|s|{
+            let q=glam::DQuat::from_array(s.pose.rotation.to_array());let t=glam::DVec3::from_array(s.pose.translation.to_array());
+            let b=&backend.world.bodies[self.body()];let v=b.velocity_at_point(s.pose.translation);
+            serde_json::json!({"owner":epoch,"sequence":self.sequence,"kind":self.class.body_key(),"wheel_count":s.wheel_count,"mass":b.mass(),"model":glam::DMat4::from_rotation_translation(q,t).to_cols_array_2d(),"linear_velocity":[v.x,-v.z,v.y],"angular_velocity":[s.angvel.x,-s.angvel.z,s.angvel.y],"wheel_rotation":s.wheels.map(|w|w.rotation),"wheel_steering":s.wheels.map(|w|w.steering),"wheel_contact":s.wheels.map(|w|w.in_contact),"suspension_length":s.wheels.map(|w|w.suspension_length),"sleeping":b.is_sleeping()})
+        })
+    }
     pub(super) fn matches(&self,car:&Car)->bool{
         car.four_wheel().is_some_and(|c|c.class==self.class&&c.physical_spec==self.spec&&c.axles==self.axles)
     }
@@ -439,6 +446,25 @@ mod tests {
         h.update(b, ctl, tires).unwrap();
         b.step();
         h.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn all_fifteen_source_sedan_profiles_keep_actual_mass_drive_and_wheels(){
+        let mut count=0;
+        for p in sop_core::vehicle::profiles().filter(|p|p.class==FourWheelClass::Sedan){
+            let c=Car::from_profile(p.clone(),0.,0.,0.).unwrap();
+            let(mut b,mut h,mut c)=fixture_car(c);
+            assert!((b.world.bodies[h.body()].mass()-p.spec.mass).abs()<1e-8);
+            for _ in 0..120{step(&mut b,&mut h,&mut c,None);}
+            for _ in 0..120{step(&mut b,&mut h,&mut c,Some(Controls{throttle:0.35,..Default::default()}));}
+            assert!(c.speed()>0.5,"actual Sedan {:?} drive failed",p.variant);
+            assert_eq!(c.four_wheel().unwrap().variant,p.variant);
+            assert_eq!(c.external_motion.unwrap().wheel_count,4);
+            let wheels=h.vehicle.snapshot_after_step(&b.world).unwrap().wheels;
+            assert_eq!(wheels[0].engine_force>0.,p.spec.drive!=Drive::Rwd);
+            assert_eq!(wheels[2].engine_force>0.,p.spec.drive!=Drive::Fwd);
+            count+=1;
+        }
+        assert_eq!(count,15);
     }
     #[test]
     fn admitted_four_wheel_profiles_drive_steer_and_stop(){

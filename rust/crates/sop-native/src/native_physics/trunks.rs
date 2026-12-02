@@ -565,8 +565,8 @@ impl Scene {
             let c=&p.vehicle.car;let d=c.dimensions();let m=DMat4::from_cols_array_2d(&p.matrix);
             RigidPose::from_matrix(p.matrix)?;
             let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
-            let sop_core::driving::VehicleKind::TwoWheel(kind)=c.kind()else{return Err(Error::ForeignSource)};
-            let accel=sop_core::two_wheel::profile(kind).spec().accel.abs();
+            if !super::ridden::admitted(c){return Err(Error::ForeignSource);}
+            let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
             let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
             if !extra.is_finite()||extra>5.{return Err(Error::Limit);}
             bodies[next]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{

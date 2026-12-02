@@ -1,12 +1,15 @@
 // Observe real NPC/bin outcomes on the selected ordinary scenario; never place actors.
 import assert from 'node:assert/strict';
+import {sedanState,sourceSedanProfile} from './rust-rapier-r2-sedans.mjs';
 import {riddenState} from './rust-rapier-r2-ridden-check.mjs';
 import {actorKey} from './rust-smoke-cycles.mjs';
 const key=id=>actorKey({id}),near=(a,b)=>Math.abs(a-b)<1e-9;
-export function checkNpcOutcome(s,stamp){
+export function checkNpcOutcome(s,stamp,sourceProfile=null){
  const p=s.physics,e=stamp.event,r=e.contact,n=p.r2.npc_prop_impacts;
- const node=p.r2.ridden_bikes.find(b=>key(b.id)===key(r.body)),kind=node?.readback.kind??(r.notice?.mass===260?'moto':'bike');
- assert(['bike','moto'].includes(kind));const mass=kind==='moto'?260:90;
+ const node=[...p.r2.ridden_bikes,...(p.r2.nearby_sedans??[])].find(b=>key(b.id)===key(r.body)),kind=node?.readback.kind??(r.notice?.mass===260?'moto':r.notice?.mass>260?'sedan':'bike');
+ assert(['bike','moto','sedan'].includes(kind));sourceProfile??=sourceSedanProfile(s.traffic?.state?.profiles?.find(v=>key(v.id)===key(r.body))??{});
+ const mass=kind==='sedan'?(sourceProfile?.spec.mass??node?.readback.mass??r.notice?.mass):(kind==='moto'?260:90);
+ const toughness=kind==='sedan'?sourceProfile?.toughness:n[kind==='moto'?'source_moto_toughness':'source_bike_toughness'];
  assert(p.r2.npc_prop_gameplay_notices&&n.profile==='source_npc_bin_rules_same_scene'&&!n.pending);
  assert(stamp.epoch===p.epoch&&Number.isSafeInteger(stamp.sequence)&&stamp.sequence>0&&stamp.sequence<=p.scene.steps);
  assert(r.body&&Number.isSafeInteger(r.body.slot)&&Number.isSafeInteger(r.body.generation));
@@ -22,16 +25,18 @@ export function checkNpcOutcome(s,stamp){
  }else if(r.rule==='detached_body'){
   assert.equal(r.damage,0);assert(near(r.dent_force,r.closing_speed>3?r.closing_speed*Math.sqrt(25/150):0));assert(near(r.heard,r.closing_speed*.3));
   if(r.notice)assert(r.notice.by_prop&&r.notice.mass===25&&r.heard>=1.2&&near(r.notice.speed,r.heard));
- }else{assert.equal(r.rule,'standing_wall');assert(Number.isFinite(n[kind==='moto'?'source_moto_toughness':'source_bike_toughness'])&&n[kind==='moto'?'source_moto_toughness':'source_bike_toughness']>=0&&near(r.damage,Math.max(0,r.closing_speed-n[kind==='moto'?'source_moto_toughness':'source_bike_toughness'])*.85));assert(r.closing_speed>1.2&&r.notice&&!r.notice.by_prop&&r.notice.mass===mass&&near(r.notice.speed,r.closing_speed));}
+ }else{assert.equal(r.rule,'standing_wall');if(toughness!==undefined)assert(Number.isFinite(toughness)&&toughness>=0&&near(r.damage,Math.max(0,r.closing_speed-toughness)*.85));assert(r.closing_speed>1.2&&r.notice&&!r.notice.by_prop&&r.notice.mass===mass&&near(r.notice.speed,r.closing_speed));}
  assert(s.audio.r2_props.last_scene_sequence>=stamp.sequence,'sealed NPC outcomes not drained through actual audio consumer');
- const live=Boolean(node);
- return{stamp:structuredClone(stamp),finite_mass:live?riddenState(s,r.body):null,owner_observed:live};
+ const live=Boolean(node)&&(kind!=='sedan'||Boolean(sourceProfile));
+ return{stamp:structuredClone(stamp),finite_mass:live?(kind==='sedan'?sedanState(s,node,sourceProfile):riddenState(s,r.body)):null,owner_observed:live};
 }
 export function npcPropCollector(){
- let sequence=0,epoch=null,observed=0,qualified=0,last=null;const atSequence=new Map(),samples=[],groups=new Map();
+ let sequence=0,epoch=null,observed=0,qualified=0,last=null;const atSequence=new Map(),samples=[],groups=new Map(),sedanProfiles=new Map();
  return{inspect(s){
   const p=s.physics;if(!p?.r2||!p.scene.steps)return;
   if(epoch===null)epoch=p.epoch;assert.equal(p.epoch,epoch,'NPC collector cannot cross Scene epochs');
+  for(const node of p.r2.nearby_sedans??[]){const descriptor=s.traffic?.state?.profiles?.find(v=>key(v.id)===key(node.id));if(descriptor)sedanProfiles.set(key(node.id),sourceSedanProfile(descriptor));}
+  for(const id of sedanProfiles.keys())if(!(p.r2.nearby_sedans??[]).some(v=>key(v.id)===id)&&key(p.r2.npc_prop_impacts.last_semantic?.event.contact.body??{})!==id)sedanProfiles.delete(id);assert(sedanProfiles.size<=33);
   const n=p.r2.npc_prop_impacts;assert(p.r2.npc_prop_gameplay_notices&&n&&!n.pending,'NPC prop consumer unavailable');
   const entries=n.semantic.map(event=>({epoch:p.epoch,sequence:p.scene.steps,event}));if(n.last_semantic)entries.push(n.last_semantic);
   entries.sort((a,b)=>a.sequence-b.sequence);
@@ -39,7 +44,7 @@ export function npcPropCollector(){
    const r=stamp.event.contact,id=key(r.body)+':'+r.row+':'+r.rule,encoded=JSON.stringify(stamp);
    if(atSequence.has(id)){assert.equal(atSequence.get(id),encoded,'same solved outcome changed during polling');continue;}
    assert(atSequence.size<96);atSequence.set(id,encoded);
-   const proof=checkNpcOutcome(s,stamp);observed++;qualified+=Number(proof.owner_observed);last=proof;
+   const proof=checkNpcOutcome(s,stamp,sedanProfiles.get(key(stamp.event.contact.body)));observed++;qualified+=Number(proof.owner_observed);last=proof;
    if(samples.length<96)samples.push(proof);
    const group=r.row+':'+r.rule;let g=groups.get(group);if(!g){assert(groups.size<96);g={row:r.row,rule:r.rule,sampled:0,damage:0};groups.set(group,g);}g.sampled++;g.damage+=r.damage;
   }

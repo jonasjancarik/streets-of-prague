@@ -454,6 +454,13 @@ fn real_home_ridden_bike_replaces_proxy_solves_finite_mass_and_keeps_body_on_tak
 #[test]
 fn real_home_ridden_moto_replaces_proxy_solves_finite_mass_and_keeps_body_on_takeover(){ridden_two_wheel_home(sop_core::two_wheel::Kind::Moto);}
 fn ridden_two_wheel_home(kind:sop_core::two_wheel::Kind){
+    ridden_vehicle_home(Car::from_two_wheel(kind,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap());
+}
+#[test]
+fn real_home_nearby_sedan_keeps_finite_body_through_contact_and_takeover(){
+    ridden_vehicle_home(Car::from_profile(vehicle::profile(FourWheelClass::Sedan,Some("Schade|Avanta|1.9 D")).unwrap(),1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap());
+}
+fn ridden_vehicle_home(car:Car){
     let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
@@ -465,8 +472,9 @@ fn ridden_two_wheel_home(kind:sop_core::two_wheel::Kind){
     let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,4).unwrap();
     let mut hatch=Car::new(1.,-179.,std::f64::consts::FRAC_PI_2);let mut hs=Support::default();hs.track(&*tile.world,hatch.x,hatch.y);
     let mut bs=Support::default();bs.track(&*tile.world,1.8,-184.);
-    let mut bike=CityVehicle::from_restored_cycle(&budget,&ids,Car::from_two_wheel(kind,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap(),bs,"#12AbEF").unwrap();
-    bike.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();bike.car.vy=4.;
+    let wheel_count=if car.two_wheel().is_some(){2}else{4};let mass=car.mass();
+    let mut bike=if wheel_count==2{let mut v=CityVehicle::from_restored_cycle(&budget,&ids,car,bs,"#12AbEF").unwrap();v.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();v}else{CityVehicle::from_restored_four_wheel(&budget,&ids,car,bs,"#12AbEF").unwrap()};
+    bike.car.vy=4.;
     let id=bike.id();let input=Inputs::default();let trees=Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());let mut solved=false;let mut handle=None;
     for _ in 0..120 {
         let hm=pose(&hatch,&hs,&tile.world);let bm=pose(&bike.car,&bike.support,&tile.world);
@@ -475,14 +483,14 @@ fn ridden_two_wheel_home(kind:sop_core::two_wheel::Kind){
         scene.set_r2_ridden_footprints(&prepared).unwrap();assert_eq!(scene.prepare_r2_trunks_ridden(1,Some(&trees),&hatch,hm,&input,None,&prepared).unwrap(),None);scene.prepare_r2(1,&hatch,hm,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
         let h=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().next().unwrap().bike.body();
         if let Some(old)=handle{assert_eq!(h,old);}handle=Some(h);
-        assert!((scene.backend.world.bodies[h].mass()-sop_core::two_wheel::profile(kind).spec().mass).abs()<1e-10);
+        assert!((scene.backend.world.bodies[h].mass()-mass).abs()<1e-10);
         assert!(!scene.r2.as_ref().unwrap().proxies.snapshots().any(|p|p.key==actors::Key::Car(Some(id))));
         let mut bodies=std::array::from_fn(|_|None);bodies[0]=Some(super::super::ridden::Input{vehicle:&mut bike,matrix:bm,intent});
         let before=scene.steps();scene.run_r2_pair_ridden(1,&mut hatch,None,None,&input,Default::default(),&mut bodies).unwrap();assert_eq!(scene.steps(),before+1);
         solved|=scene.r2_contacts().any(|c|c.already_solved&&c.key==actors::Key::Car(Some(id))&&c.closing_speed>1.);
         assert!(bike.car.speed()<20.,"finite90kg Bike exploded: {}",bike.car.speed());
-        let m=bike.car.external_motion.unwrap();assert_eq!((m.owner,m.sequence,m.wheel_count),(1,scene.steps(),2));assert!(m.valid_wheels());
-        assert!(ids.is_live(id));scene.take_r2_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
+        let m=bike.car.external_motion.unwrap();assert_eq!((m.owner,m.sequence,m.wheel_count),(1,scene.steps(),wheel_count));assert!(m.valid_wheels());
+        assert!(ids.is_live(id));scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
         hs.track(&*tile.world,hatch.x,hatch.y);bike.support.track(&*tile.world,bike.car.x,bike.car.y);
     }
     assert!(solved,"genuine floor approach must exercise solved finite pair");
@@ -501,4 +509,56 @@ fn ridden_two_wheel_home(kind:sop_core::two_wheel::Kind){
     let before=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len());scene.set_r2_ridden_footprints(&pending).unwrap();
     assert!(matches!(scene.prepare_r2_support(&hatch,hm,Some((&bike.car,bm))),Err(Error::Support(TileId(2,2)))));
     assert!(scene.support_demands().any(|d|d.tile==TileId(2,2)&&d.required));assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len()),before);assert!(ids.is_live(next.id()));
+}
+
+#[test]
+fn actual_sedan_mature_trunk_uses_same_world_scan_and_one_source_wall_notice(){sedan_intrinsic_on_actual_world(false);}
+#[test]
+fn actual_sedan_landing_reaches_full_id_batch_once(){sedan_intrinsic_on_actual_world(true);}
+fn sedan_intrinsic_on_actual_world(drop:bool){
+    let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if drop{"../../../public/data/ujezd_now"}else{"../../../public/data/praha_now"}));
+    let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let world_tile=if drop{TileId(2,1)}else{TileId(52,61)};
+    let tile=ready(TileBytes::fetch(&files,&map,world_tile)).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested).build_r1(map.clone(),Some(context),None,||false).unwrap();
+    let trees=Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());
+    let tree=tile.world.standing.as_ref().unwrap().instances.matrices[5];
+    let(x,y)=if drop{(8.7,-184.)}else{(f64::from(tree[12]),-f64::from(tree[14]))};
+    let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=Scene::new(1,map,assets,Limits{shape_bytes:63*1024*1024,..Default::default()}).unwrap();
+    let ticket=Ticket{tile:world_tile,generation:1};scene.expect(1,ticket).unwrap();
+    scene.install(1,ticket,Cooked::prepare(tile.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();
+    let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,1).unwrap();
+    let mut hatch=Car::new(x-12.,y,0.);let mut hs=Support::default();hs.track(&*tile.world,hatch.x,hatch.y);
+    let mut support=Support::default();let sx=if drop{x-6.}else{x-3.1};support.track(&*tile.world,sx,y);
+    let car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,Some("Schade|Avanta|1.9 D")).unwrap(),sx,y,0.).unwrap();
+    let mut sedan=CityVehicle::from_restored_four_wheel(&budget,&ids,car,support,"#12AbEF").unwrap();let id=sedan.id();
+    if !drop{sedan.car.vx=4.8;}
+    let input=Inputs::default();let mut observed=false;
+    for _ in 0..120{
+        let hm=pose(&hatch,&hs,&tile.world);let mut sm=pose(&sedan.car,&sedan.support,&tile.world);
+        // Controlled CPU drop above the real prepared street, not an ordinary-control receipt.
+        if drop&&scene.steps()==0{sm[3][1]+=2.;}
+        let mut prepared=std::array::from_fn(|_|None);prepared[0]=Some(super::super::ridden::Prepared{vehicle:&sedan,matrix:sm,intent:None});
+        scene.set_r2_ridden_footprints(&prepared).unwrap();
+        assert_eq!(scene.prepare_r2_trunks_ridden(1,Some(&trees),&hatch,hm,&input,None,&prepared).unwrap(),None);
+        scene.prepare_r2(1,&hatch,hm,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
+        let mut bodies=std::array::from_fn(|_|None);bodies[0]=Some(super::super::ridden::Input{vehicle:&mut sedan,matrix:sm,intent:None});
+        scene.run_r2_pair_ridden(1,&mut hatch,None,None,&input,Default::default(),&mut bodies).unwrap();
+        let status=scene.r2_status();let events=status["npc_prop_impacts"]["intrinsic"].as_array().unwrap();
+        if !events.is_empty(){assert!(scene.acknowledge_r2(1).is_err());}
+        scene.take_r2_prop_impacts(1).unwrap();let batch=scene.take_r2_npc_prop_impacts(1).unwrap();
+        assert!(batch.events().next().is_none(),"world/trunk notices cannot masquerade as props");
+        for e in batch.intrinsic(){assert_eq!(e.body,id);let hit=e.records[usize::from(!drop)];
+            if let Some(hit)=hit{observed=true;assert_eq!(hit.kind,if drop{motion::ImpactKind::Car}else{motion::ImpactKind::Wall});assert!(hit.speed>if drop{0.8*2.2}else{1.2});assert_eq!(hit.mass,1450.);
+                let expected=e.records[0].map_or(0.,|h|h.speed/2.2*2.*0.85)+e.records[1].map_or(0.,|h|(h.speed-4.).max(0.)*0.85);
+                assert!((e.damage_after-e.damage_before-expected).abs()<1e-10);
+            }
+        }
+        assert!(scene.take_r2_npc_prop_impacts(1).is_err());scene.acknowledge_r2(1).unwrap();
+        hs.track(&*tile.world,hatch.x,hatch.y);sedan.support.track(&*tile.world,sedan.car.x,sedan.car.y);
+    }
+    assert!(observed,"actual Source geometry must produce the requested Sedan intrinsic outcome; drop={drop} damage={}",sedan.car.damage);
+    if !drop{let bank=scene.r2_trunk_status();assert_eq!(bank["last_wall"]["ordinal"],5);assert!(bank["last_wall"]["damage"].as_f64().unwrap()>0.);}
+    assert!(ids.is_live(id));assert!(scene.status().owned_bytes<super::super::OWNER_RECORD_BYTES);
 }

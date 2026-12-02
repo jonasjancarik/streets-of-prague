@@ -7,12 +7,22 @@ pub(super) enum Controller {
     Bike(Bike),
 }
 impl Controller {
+    pub fn insert_near(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        match c.kind(){
+            sop_core::driving::VehicleKind::TwoWheel(_)=>Ok(Self::Bike(Bike::insert_ridden(b,c,m,sequence)?)),
+            sop_core::driving::VehicleKind::FourWheel(sop_core::vehicle::FourWheelClass::Sedan)=>Ok(Self::FourWheel(Hatch::insert_owned_four_wheel(b,c,m,sequence)?)),
+            _=>Err(Error::ForeignSource),
+        }
+    }
+    pub fn fallen(&self)->bool{matches!(self,Self::Bike(v) if v.fallen())}
+    pub fn player_adopted(&mut self){if let Self::Bike(v)=self{v.player_adopted();}}
+    pub fn observation(&self,b:&Backend,epoch:u64)->serde_json::Value{match self{Self::Bike(v)=>v.observation(b,epoch),Self::FourWheel(v)=>v.observation(b,epoch)}}
     pub fn two_wheel_kind(&self)->Option<sop_core::two_wheel::Kind>{match self{Self::Bike(v)=>Some(v.kind()),Self::FourWheel(_)=>None}}
     pub fn four_wheel_class(&self)->Option<sop_core::vehicle::FourWheelClass>{
         match self {Self::FourWheel(v)=>Some(v.class()),Self::Bike(_)=>None}
     }
     pub fn matches(&self,car:&Car)->bool{
-        match self {Self::FourWheel(v)=>v.matches(car),Self::Bike(v)=>car.kind()==sop_core::driving::VehicleKind::TwoWheel(v.kind())}
+        match self {Self::FourWheel(v)=>v.matches(car)&&sop_core::traffic::CityVehicle::supported_player_four_wheel(car),Self::Bike(v)=>car.kind()==sop_core::driving::VehicleKind::TwoWheel(v.kind())}
     }
     pub fn insert(
         b: &mut Backend,

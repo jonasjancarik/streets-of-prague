@@ -121,7 +121,7 @@ impl Scene {
     pub fn r2_status(&self) -> serde_json::Value {
         self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"pending_contacts":r.pending,"readback":r.last,
             "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"tires":r.hatch.tires_status(),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.body().into_raw_parts(),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
-            "ridden_bikes":r.riders.slots.iter().flatten().map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"npc_prop_gameplay_notices":true,"npc_prop_impacts":r.npc_prop_effects.status(),"prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_lower_stems_with_explicit_remaining_guards","tree_fall":false}))
+            "nearby_sedans":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class().is_some()).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"ridden_bikes":r.riders.slots.iter().flatten().filter(|p|p.bike.two_wheel_kind().is_some()).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"npc_prop_gameplay_notices":true,"npc_prop_impacts":r.npc_prop_effects.status(),"prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_lower_stems_with_explicit_remaining_guards","tree_fall":false}))
     }
     /// NativeKnown standing trunks have a genuine 2D disk but no authored rigid
     /// height. Do not invent a cylinder: first-profile admission holds before a
@@ -194,6 +194,93 @@ impl Scene {
         }
         Ok(None)
     }
+    /// One actual solved-world/manifold scan shared by player, owned and NPC bodies.
+    /// Returns Source thresholds only; callers apply one selected wall outcome.
+    #[allow(clippy::too_many_arguments)]
+    fn solved_world_impacts(&mut self,car:&Car,chassis:Body,velocity:Vector,omega:Vector,vehicle_landing:Option<sop_core::physical::Landing>,mut wall:Option<motion::Impact>)->Result<(Option<motion::Impact>,Option<motion::Impact>),Error>{
+        let collider=chassis.collider;
+        let mut landing = vehicle_landing.map(|l| motion::Impact {
+            speed: l.speed,
+            kind: motion::ImpactKind::Car,
+            x: l.x,
+            y: l.y,
+            mass: car.mass(),
+        });
+        let trunk_handles = self
+            .trunks
+            .as_ref()
+            .map_or([None; super::trunks::CAPACITY], |t| t.handles());
+        // The same solver response and existing Source Wall notification path
+        // owns mature fixed-stem impacts; no second shove or timber snap event.
+        for other in self
+            .chunks
+            .iter()
+            .flat_map(|c| c.colliders.iter().copied())
+            .chain(trunk_handles.into_iter().flatten())
+        {
+            let Some(pair) = self
+                .backend
+                .world
+                .narrow_phase
+                .contact_pair(collider, other)
+            else {
+                continue;
+            };
+            let first = pair.collider1 == collider;
+            for m in pair.solver_manifolds() {
+                let sign = if first { 1. } else { -1. };
+                let normal = m.data.normal * sign;
+                for sc in &m.data.solver_contacts {
+                    let i = (sc.contact_id[0] & 0x7fff_ffff) as usize;
+                    let Some(p) = m.points.get(i) else {
+                        self.fault = true;
+                        return Err(Error::Backend);
+                    };
+                    if p.data.impulse <= 0. {
+                        continue;
+                    }
+                    let (local, lever) = if first {
+                        (p.local_p1, p.data.solver_dp1)
+                    } else {
+                        (p.local_p2, p.data.solver_dp2)
+                    };
+                    let point = self.backend.world.colliders[collider]
+                        .position()
+                        .transform_point(local);
+                    let speed = (velocity + omega.cross(lever)).dot(normal).max(0.);
+                    if let Some(trunks) = self.trunks.as_mut() {
+                        trunks.contact(
+                            (self.epoch, self.steps),
+                            other,
+                            point.to_array(),
+                            normal.to_array(),
+                            (normal * p.data.impulse).to_array(),
+                            speed,
+                        );
+                    }
+                    let vertical = normal.y.abs() > 0.7;
+                    let hit = motion::Impact {
+                        speed,
+                        kind: if vertical {
+                            motion::ImpactKind::Car
+                        } else {
+                            motion::ImpactKind::Wall
+                        },
+                        x: point.x,
+                        y: -point.z,
+                        mass: car.mass(),
+                    };
+                    let slot = if vertical { &mut landing } else { &mut wall };
+                    if speed > if vertical { 0.8 } else { 1.2 }
+                        && slot.is_none_or(|old| speed > old.speed)
+                    {
+                        *slot = Some(hit);
+                    }
+                }
+            }
+        }
+        Ok((wall,landing))
+    }
     pub fn r2_contacts_stamp(&self) -> Result<(u64, u64), Error> {
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
         let m = r.last.ok_or(Error::ForeignSource)?.motion;
@@ -221,7 +308,7 @@ impl Scene {
         self.check_epoch(epoch)?;
         // A returned owned body keeps its dynamic owner through LEFT/Rise/loose.
         // Reject contradictory proxy input before support pins or backend mutation.
-        if self.r2_owned_id().is_some_and(|id| input.iter().any(|p|p.key==actors::Key::Car(Some(id)))) {
+        if self.r2.as_ref().is_some_and(|r|input.iter().any(|p|matches!(p.key,actors::Key::Car(Some(id)) if r.owned.as_ref().is_some_and(|v|v.id==id)||r.riders.contains(id)))) {
             return Err(Error::ForeignSource);
         }
         if epoch > u64::from(u32::MAX) {
@@ -332,7 +419,7 @@ impl Scene {
         if r.pending {
             return Err(Error::ForeignSource);
         }
-        if r.riders.contains(id)&&(car.two_wheel().is_none()||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=2||!m.valid_wheels())){return Err(Error::ForeignSource);}
+        if let Some(v)=r.riders.slots.iter().flatten().find(|v|v.id==id) && (!v.bike.matches(car)||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=v.bike.wheel_count()||!m.valid_wheels())){return Err(Error::ForeignSource);}
         if let Some(v) = &r.owned
             && (v.id != id
                 || !v.hatch.matches(car)
@@ -364,7 +451,7 @@ impl Scene {
         )?;
         if self.r2.as_ref().unwrap().owned.is_some(){return Ok(());}
         RigidPose::from_matrix(matrix)?;
-        let mut hatch = if let Some(mut bike)=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();super::owned::Controller::Bike(bike)}else{super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?};
+        let mut hatch = if let Some(mut bike)=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();bike}else{super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?};
         // Both actual chassis must be query-visible on their very first frame,
         // before any controller ray or sole pipeline step. Use body×local pose,
         // never the potentially stale cached collider transform.
@@ -453,7 +540,7 @@ impl Scene {
                     .external_motion
                     .is_some_and(|s| s.owner != epoch || s.sequence != self.steps)
                 || r.owned.as_ref().map(|v| v.id) != owned.as_ref().map(|v| v.0)
-                || r.owned.as_ref().is_some_and(|v|input.iter().any(|p|p.key==actors::Key::Car(Some(v.id))))
+                || input.iter().any(|p|matches!(p.key,actors::Key::Car(Some(id)) if r.owned.as_ref().is_some_and(|v|v.id==id)||r.riders.contains(id)))
             {
                 return Err(Error::ForeignSource);
             }
@@ -622,9 +709,20 @@ impl Scene {
             };
             for (slot,p) in ridden.iter_mut().flatten().enumerate(){
                 let id=p.vehicle.id();let (_,body,am,_)=dynamic[..n].iter().flatten().find(|v|v.0==Some(id)).copied().ok_or(Error::ForeignSource)?;
-                let mut wall=None;
-                for(i,prop)in self.props.iter_mut().enumerate(){if let Some(k)=r.npc_prop_effects.contact(&mut self.backend,prop,id,&mut p.vehicle.car,body,am,props[i],self.steps,&mut wall)?{self.knocks.push(k);}}
-                r.npc_prop_effects.finish_car(slot,&mut p.vehicle.car,wall)?;
+                let mut prop_wall=None;
+                for(i,prop)in self.props.iter_mut().enumerate(){if let Some(k)=r.npc_prop_effects.contact(&mut self.backend,prop,id,&mut p.vehicle.car,body,am,props[i],self.steps,&mut prop_wall)?{self.knocks.push(k);}}
+                let landing=r.riders.slots.iter_mut().flatten().find(|v|v.id==id).ok_or(Error::ForeignSource)?.bike.take_landing();
+                let(v,w)=am.components();
+                let(world_wall,landing)=self.solved_world_impacts(&p.vehicle.car,body,v,w,landing,None)?;
+                let prop_wins=prop_wall.is_some_and(|p|world_wall.is_none_or(|w|p.contact.closing_speed>=w.speed));
+                let world_wall=if prop_wins{r.npc_prop_effects.finish_car(slot,&mut p.vehicle.car,prop_wall)?;None}else{world_wall};
+                let car=&mut p.vehicle.car;let before=car.damage;
+                let tough=match car.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>car.four_wheel().ok_or(Error::Invalid)?.toughness,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().toughness};
+                let damage=world_wall.map_or(0.,|w|(w.speed-tough).max(0.)*0.85);
+                if let Some(t)=self.trunks.as_mut(){t.finish(world_wall,true,damage);}
+                if let Some(hit)=world_wall{car.damage+=damage;car.knock_dent(hit.x,hit.y,hit.speed,None).map_err(|_|Error::Invalid)?;}
+                if let Some(hit)=landing{car.damage+=hit.speed*2.*0.85;}
+                r.npc_prop_effects.intrinsic(slot,id,[landing.map(|mut hit|{hit.speed*=2.2;hit}),world_wall],before,car.damage)?;
             }
             r.npc_prop_effects.finish();
             r.prop_effects.finish();
@@ -654,7 +752,6 @@ impl Scene {
         velocity: Vector,
         omega: Vector,
     ) -> Result<native_car::Step, Error> {
-        let collider = chassis.collider;
         let mut wall: Option<motion::Impact> = None;
         for (i, prop) in self.props.iter_mut().enumerate() {
             let (hit, knock) = effects.contact_owned(
@@ -676,86 +773,7 @@ impl Scene {
                 wall = Some(hit);
             }
         }
-        let mut landing = vehicle_landing.map(|l| motion::Impact {
-            speed: l.speed,
-            kind: motion::ImpactKind::Car,
-            x: l.x,
-            y: l.y,
-            mass: car.mass(),
-        });
-        let trunk_handles = self
-            .trunks
-            .as_ref()
-            .map_or([None; super::trunks::CAPACITY], |t| t.handles());
-        // The same solver response and existing Source Wall notification path
-        // owns mature fixed-stem impacts; no second shove or timber snap event.
-        for other in self
-            .chunks
-            .iter()
-            .flat_map(|c| c.colliders.iter().copied())
-            .chain(trunk_handles.into_iter().flatten())
-        {
-            let Some(pair) = self
-                .backend
-                .world
-                .narrow_phase
-                .contact_pair(collider, other)
-            else {
-                continue;
-            };
-            let first = pair.collider1 == collider;
-            for m in pair.solver_manifolds() {
-                let sign = if first { 1. } else { -1. };
-                let normal = m.data.normal * sign;
-                for sc in &m.data.solver_contacts {
-                    let i = (sc.contact_id[0] & 0x7fff_ffff) as usize;
-                    let Some(p) = m.points.get(i) else {
-                        self.fault = true;
-                        return Err(Error::Backend);
-                    };
-                    if p.data.impulse <= 0. {
-                        continue;
-                    }
-                    let (local, lever) = if first {
-                        (p.local_p1, p.data.solver_dp1)
-                    } else {
-                        (p.local_p2, p.data.solver_dp2)
-                    };
-                    let point = self.backend.world.colliders[collider]
-                        .position()
-                        .transform_point(local);
-                    let speed = (velocity + omega.cross(lever)).dot(normal).max(0.);
-                    if let Some(trunks) = self.trunks.as_mut() {
-                        trunks.contact(
-                            (self.epoch, self.steps),
-                            other,
-                            point.to_array(),
-                            normal.to_array(),
-                            (normal * p.data.impulse).to_array(),
-                            speed,
-                        );
-                    }
-                    let vertical = normal.y.abs() > 0.7;
-                    let hit = motion::Impact {
-                        speed,
-                        kind: if vertical {
-                            motion::ImpactKind::Car
-                        } else {
-                            motion::ImpactKind::Wall
-                        },
-                        x: point.x,
-                        y: -point.z,
-                        mass: car.mass(),
-                    };
-                    let slot = if vertical { &mut landing } else { &mut wall };
-                    if speed > if vertical { 0.8 } else { 1.2 }
-                        && slot.is_none_or(|old| speed > old.speed)
-                    {
-                        *slot = Some(hit);
-                    }
-                }
-            }
-        }
+        let (wall,landing)=self.solved_world_impacts(car,chassis,velocity,omega,vehicle_landing,wall)?;
         let toughness = match car.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>car.four_wheel().ok_or(Error::Invalid)?.toughness,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().toughness};
         let wall_damage = wall.map_or(0., |hit| (hit.speed - toughness).max(0.) * 0.85);
         if let Some(trunks) = self.trunks.as_mut() {
@@ -836,6 +854,11 @@ mod tests {
     #[test]
     fn full_proxy_capacity_and_real_western_headroom_stay_inside_existing_scene() {
         let records = records_capacity_bytes(Limits::default());
+        let bike = size_of::<super::super::bike::Bike>();
+        let four = size_of::<super::super::hatch::Hatch>();
+        let controller = size_of::<super::super::owned::Controller>();
+        let roster_delta = actors::CAPACITY * controller.saturating_sub(bike);
+        eprintln!("Sedan final BikeInline={bike} FourWheelInline={four} ControllerInline={controller} charged_records={records} inline_roster_delta={roster_delta} intrinsic_record={}",size_of::<super::super::npc_prop_impacts::Intrinsic>());
         let npc_controller = size_of::<super::super::bike::Bike>() + 4*size_of::<rapier3d_f64::control::Wheel>() + 8*size_of::<rapier3d_f64::math::Vector>();
         let actor_pairs=(actors::CAPACITY+2)*(actors::CAPACITY+1)/2;
         let proposed=records;
