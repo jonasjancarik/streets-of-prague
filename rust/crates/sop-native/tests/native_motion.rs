@@ -1,4 +1,5 @@
 #[path = "../src/native_motion.rs"]
+#[allow(dead_code, reason = "Focused movement carrier; responder retirement APIs are exercised by the combined bridge/police carriers")]
 mod native_motion;
 use native_motion::*;
 use sop_core::{
