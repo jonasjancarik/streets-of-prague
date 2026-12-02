@@ -6,8 +6,9 @@ import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {resolve,join} from 'node:path';
 import {checkIn} from './game-lock.mjs';
+import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--webgl2'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||/^--(?:assets|port)=.+$/.test(a)));
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
 assert(Number.isInteger(port)&&port>0&&port<65536);
@@ -44,9 +45,12 @@ try{
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
  const driven=record('driven',await page.evaluate(()=>__rust.step(120,{throttle:.4})));assert(driven.game.distance_driven>entered.game.distance_driven+1);
  const braked=record('braked',await page.evaluate(()=>__rust.step(180,{brake:true})));assert(Math.hypot(braked.game.car.vx,braked.game.car.vy)<.5);
+ const carSave=args.includes('--source-saves')?await saveOccupied(page):null;
  assert(await page.evaluate(()=>__rust.interact()));const exited=record('exited',await page.evaluate(()=>__rust.step(180)));assert(!exited.game.driving&&!exited.game.boarding.play);
+ if(carSave){result.source_saves=await observeSourceSaves(page,carSave,braked,exited);result.source_saves_connected=true;}
  for(const view of ['eye','third','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},view);await page.screenshot({path:join(out,view+'.png')});}
  const before=await page.evaluate(()=>{__rust.pause(true);return __rust.status();});const after=record('paused-held',await page.evaluate(()=>__rust.step(120,{throttle:1})));assert.deepEqual(after.game,before.game);
+ assert.deepEqual(after.progress,before.progress,'pause changed Source clock/wallet/health');
  await page.setViewportSize({width:760,height:600});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());assert.equal(resized.width,760);assert.equal(resized.height,600);
  for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);
  assert(!result.errors.length,result.errors.join('\n'));result.passed=true;result.server_log=log;

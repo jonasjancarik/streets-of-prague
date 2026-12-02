@@ -2,6 +2,8 @@
 #[cfg(target_arch = "wasm32")]
 mod host;
 #[cfg(target_arch = "wasm32")]
+mod session;
+#[cfg(target_arch = "wasm32")]
 mod browser {
     use anyhow::{Result, anyhow, ensure};
     use sop_world::{AssetSource, MAX_ASSET_BYTES, validate_path};

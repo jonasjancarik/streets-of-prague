@@ -24,7 +24,8 @@ selects the same renderer's GL backend; default is WebGPU. A successful Wasm
 build alone establishes neither backend's actual browser acceptance.
 
 Controls: WASD/arrows, Shift to run, Space handbrake, E enter/exit,
-V camera, drag to orbit, P/Escape pause. Blur and hidden visibility pause and
+V camera, drag to orbit, P/Escape pause. F5 or the Save button writes a new
+canonical Source manual slot; Load resumes the most recent slot. Blur and hidden visibility pause and
 discard scheduling debt. RAF feeds bounded fixed1/60s Core steps; a read-only
 status and bounded ordinary-input control seam permit actual browser scenarios.
 There is no position mutation or JavaScript physics mirror.
@@ -45,8 +46,26 @@ Reproduce the existing ordinary lifecycle with
 `--assets=C:/path/to/project/public`. It uses the shared exclusive game lock,
 pins the bundle inputs and records the actual adapter, without claiming FPS.
 
+The next browser slice connects actual Prague civil time and the existing shared
+lossless Source save adapters. `--source-saves` extends the same ordinary smoke
+with foot and occupied-Hatch geographical/progression round-trips, Source-v1
+upgrade, actual Source TypeScript validation, opaque-field preservation, refused
+newer/other-area imports and protected corrupt slots. WebGPU receipt
+`1796238859351-3152` and WebGL2 receipt `1796238714827-20608` pass; both include
+the real Save/Load buttons. The final WebGPU case also checks dynamic-weather
+refusal; prior fixed-clear WebGL2 inputs are unchanged. Same-origin keys are `save:hand:<millis>`.
+Quota/permission failures propagate without deleting prior data; no incompatible
+private Game JSON is written. Slot mutations commit the raw baseline only after
+the storage write succeeds. Explicit import/export methods use Source documents.
+
+This bounded host admits fixed clear weather, no police heat, on-foot and the
+canonical matching empty-variant Hatch without wider vehicle/dent/box state.
+Unsupported saved content is refused before live or stored state changes.
+Wider source-save consumers, menus, autosave/settings and quota/device matrices
+remain required browser parity; the original documents stay intact.
+
 Still required for B1: native input/state
-comparison, source-format storage round-trip, audio activation, device recovery,
+comparison, audio activation, device recovery,
 startup/size/memory and mobile results. This initial host intentionally writes
 no private Game JSON as an incompatible Source save. Wider native features,
 controllers/touch/accessibility, WebGL2 alternatives and actual headset XR

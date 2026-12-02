@@ -1,0 +1,220 @@
+//! Bounded browser MVP session using the existing lossless Source save adapters.
+use anyhow::{Context, Result, ensure};
+use serde_json::{
+    json,
+    value::{RawValue, to_raw_value},
+};
+use sop_app::{
+    mvp::Mvp,
+    persistence::{self, SaveData, live},
+    progress::Progress,
+};
+use sop_core::{clock::PragueTime, play::Game};
+
+pub(super) struct Session {
+    pub progress: Progress,
+    pub baseline: Option<SaveData>,
+}
+impl Session {
+    pub fn new(day: i32, seconds: f64, season: f64) -> Result<Self> {
+        Ok(Self {
+            progress: Progress::new(PragueTime { day, seconds }, season)?,
+            baseline: None,
+        })
+    }
+    pub fn advance(&mut self, dt: f64) {
+        self.progress.clock.advance(dt);
+        self.progress.wallet.update(dt);
+    }
+    pub fn capture(&self, mvp: &Mvp, game: &Game, at: f64) -> Result<SaveData> {
+        ensure!(
+            game.boarding.play.is_none(),
+            "finish entering or leaving before saving"
+        );
+        ensure!(
+            game.step_ready(mvp.world.as_ref(), 1. / 60.),
+            "save awaits actual collision support"
+        );
+        let p = &self.progress;
+        let pose = if game.driving {
+            live::LocalPose {
+                east: game.car.x,
+                north: game.car.y,
+                heading: game.car.h,
+            }
+        } else {
+            live::LocalPose {
+                east: game.walker.x,
+                north: game.walker.y,
+                heading: game.walker.h,
+            }
+        };
+        let descriptor = live::QualifiedCarDescriptor {
+            type_key: "hatch",
+            paint: &mvp.car_paint,
+            model: None,
+        };
+        let raw_car = to_raw_value(
+            &json!({"type":"hatch","paint":mvp.car_paint,"variant":null,"damage":game.car.damage}),
+        )?;
+        let car = live::QualifiedCarInput {
+            descriptor,
+            raw: &raw_car,
+        };
+        if let Some(base) = &self.baseline {
+            let baseline_foot = base
+                .field_raw(&["car"])?
+                .is_some_and(|r| r.get().trim() == "null");
+            let input = live::CaptureInput {
+                at,
+                pose,
+                clock: &p.clock,
+                wallet: &p.wallet,
+                health: &p.health,
+                ticket: p.ticket_capture,
+                car: if game.driving {
+                    live::CarCapture::Occupied {
+                        descriptor,
+                        damage: game.car.damage,
+                    }
+                } else if baseline_foot {
+                    live::CarCapture::StillOnFoot
+                } else {
+                    live::CarCapture::Exited
+                },
+            };
+            return Ok(if game.driving && baseline_foot {
+                live::capture_new_vehicle(base, &mvp.world.index, input, car)?
+            } else {
+                live::capture_existing(base, &mvp.world.index, input)?
+            });
+        }
+        // Same explicit fresh-session fields as the native MVP. Imported opaque
+        // weather/jobs/reputation/street siblings are never replaced with these.
+        let street = RawValue::from_string("null".into())?;
+        let weather = to_raw_value(&json!({"kind":p.weather.kind(),"fixed":p.weather.fixed}))?;
+        let jobs = RawValue::from_string(r#"{"done":{},"failed":0,"earned":0}"#.into())?;
+        let rep = RawValue::from_string("{}".into())?;
+        Ok(live::capture_fresh(
+            &mvp.world.index,
+            live::FreshCaptureInput {
+                at,
+                pose,
+                clock: &p.clock,
+                wallet: &p.wallet,
+                health: &p.health,
+                street: &street,
+                heat: 0.,
+                season: Some(p.season_day),
+                weather: &weather,
+                jobs: &jobs,
+                rep: &rep,
+                car: if game.driving {
+                    live::FreshCar::Occupied(car)
+                } else {
+                    live::FreshCar::OnFoot
+                },
+                ticket: if p.wallet.held().is_some() {
+                    live::FreshTicket::Purchased
+                } else {
+                    live::FreshTicket::Absent
+                },
+            },
+        )?)
+    }
+    /// Validate every admitted consumer before mutating live state or storage.
+    pub fn restore(&mut self, mvp: &Mvp, game: &mut Game, raw: &str) -> Result<()> {
+        let data = match persistence::check(raw, &mvp.world.index.area) {
+            persistence::Check::Ok(data) => data,
+            persistence::Check::OtherArea => {
+                anyhow::bail!("save belongs to another map area; original retained")
+            }
+            persistence::Check::Unreadable => {
+                anyhow::bail!("save is corrupt or newer than this host; original retained")
+            }
+        };
+        let plan = live::prepare_restore(&data, &mvp.world.index)?;
+        ensure!(
+            plan.vitals.heat == 0.,
+            "saved police state requires the wider browser profile; original retained"
+        );
+        ensure!(
+            data.field_value(&["weather", "kind"])?
+                .is_some_and(|v| v == "clear"),
+            "saved weather requires the wider browser profile; original retained"
+        );
+        ensure!(
+            data.field_value(&["weather", "fixed"])?
+                .and_then(|v| v.as_bool())
+                == Some(true),
+            "dynamic weather requires the wider browser profile; original retained"
+        );
+        let season = data
+            .field_value(&["season"])?
+            .and_then(|v| v.as_f64())
+            .unwrap_or(self.progress.season_day);
+        let mut progress = Progress::new(
+            PragueTime {
+                day: 0,
+                seconds: 0.,
+            },
+            season,
+        )?;
+        progress.clock.t = plan.clock_t;
+        progress
+            .weather
+            .begin(sop_core::weather::Kind::Clear, plan.clock_t, false, 0.)?;
+        progress.weather.fixed = data
+            .field_value(&["weather", "fixed"])?
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        progress.wallet.balance = plan.vitals.money;
+        progress.wallet.set_held(plan.held_ticket);
+        progress.health.resume_value(plan.vitals.health);
+        let mut next = Game::default();
+        next.paused = game.paused;
+        ensure!(
+            mvp.world.ready(plan.target[0], plan.target[1]),
+            "saved position is outside this bounded browser map; original retained"
+        );
+        if let Some(car) = &plan.car {
+            let d = car
+                .descriptor
+                .as_ref()
+                .context("saved vehicle identity is not representable")?;
+            ensure!(
+                d.type_key == "hatch" && d.paint == mvp.car_paint && d.model.is_none(),
+                "saved vehicle is not prepared by this browser profile; original retained"
+            );
+            for field in ["box", "blows", "broken", "ram"] {
+                ensure!(
+                    data.field_raw(&["car", field])?.is_none(),
+                    "saved vehicle {field} requires the wider browser profile; original retained"
+                );
+            }
+            next.car =
+                sop_core::driving::Car::new(plan.target[0], plan.target[1], plan.car_heading);
+            next.car.damage = car.damage;
+            next.refresh_support(mvp.world.as_ref());
+            next.take_seat();
+        } else {
+            next.walker.x = plan.target[0];
+            next.walker.y = plan.target[1];
+            next.walker.h = game.walker.h; // Source on-foot resume ignores saved heading.
+            next.refresh_support(mvp.world.as_ref());
+            ensure!(
+                !sop_core::play::foot_blocked(mvp.world.as_ref(), next.walker.x, next.walker.y),
+                "saved foot position has no supported placement; original retained"
+            );
+        }
+        ensure!(
+            next.step_ready(mvp.world.as_ref(), 1. / 60.),
+            "saved vehicle support is not ready; original retained"
+        );
+        *game = next;
+        self.progress = progress;
+        self.baseline = Some(data);
+        Ok(())
+    }
+}
+use sop_core::play::Ground;

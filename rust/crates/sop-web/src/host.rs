@@ -15,8 +15,8 @@ fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
 }
 
-/// Initial B1 host. Source-format persistence and wider native presentation are
-/// independent remaining gates; this host never writes an incompatible save.
+/// Initial B1 host with bounded Source-format persistence. Wider native content
+/// and browser release gates remain separate; no private Game saves are written.
 #[wasm_bindgen]
 pub struct WebGame {
     surface: wgpu::Surface<'static>,
@@ -32,6 +32,7 @@ pub struct WebGame {
     steps: u64,
     backend: String,
     unavailable_frames: u8,
+    session: crate::session::Session,
 }
 
 #[wasm_bindgen]
@@ -43,8 +44,12 @@ impl WebGame {
         data: String,
         assets: String,
         backend: String,
+        day: i32,
+        seconds: f64,
+        season: f64,
     ) -> Result<WebGame, JsValue> {
-        Self::prepare(canvas, data, assets, backend)
+        let session = crate::session::Session::new(day, seconds, season).map_err(js_error)?;
+        Self::prepare(canvas, data, assets, backend, session)
             .await
             .map_err(js_error)
     }
@@ -101,6 +106,69 @@ impl WebGame {
     pub fn status(&self) -> Result<String, JsValue> {
         self.snapshot().map_err(js_error)
     }
+
+    pub fn export_source(&self, at: f64) -> Result<String, JsValue> {
+        self.session
+            .capture(&self.mvp, &self.game, at)
+            .and_then(|d| Ok(sop_app::persistence::encode(&d)?))
+            .map_err(js_error)
+    }
+    pub fn import_source(&mut self, raw: &str) -> Result<(), JsValue> {
+        self.session
+            .restore(&self.mvp, &mut self.game, raw)
+            .map_err(js_error)?;
+        self.accumulator = 0.;
+        Ok(())
+    }
+    pub fn save_slot(&mut self, slot: &str, at: f64) -> Result<String, JsValue> {
+        slot_key(slot).map_err(js_error)?;
+        let store = storage().map_err(js_error)?;
+        let key = sop_app::persistence::key(slot);
+        if let Some(old) = store.get_item(&key)?
+            && !matches!(
+                sop_app::persistence::check(&old, &self.mvp.world.index.area),
+                sop_app::persistence::Check::Ok(_)
+            )
+        {
+            return Err(js_error(
+                "existing slot is unreadable or belongs to another area; original retained",
+            ));
+        }
+        let data = self
+            .session
+            .capture(&self.mvp, &self.game, at)
+            .map_err(js_error)?;
+        let raw = sop_app::persistence::encode(&data).map_err(js_error)?;
+        store.set_item(&key, &raw)?; // Quota/permission errors leave the old value intact.
+        self.session.baseline = Some(data);
+        Ok(raw)
+    }
+    pub fn load_slot(&mut self, slot: &str) -> Result<(), JsValue> {
+        slot_key(slot).map_err(js_error)?;
+        let raw = storage()
+            .map_err(js_error)?
+            .get_item(&sop_app::persistence::key(slot))?
+            .ok_or_else(|| js_error("save slot not found"))?;
+        self.import_source(&raw)
+    }
+}
+
+fn slot_key(slot: &str) -> Result<()> {
+    ensure!(
+        slot == "auto"
+            || slot.strip_prefix("hand:").is_some_and(|s| !s.is_empty()
+                && s.len() <= 20
+                && s.bytes().all(|c| c.is_ascii_digit())),
+        "invalid Source slot"
+    );
+    Ok(())
+}
+fn storage() -> Result<web_sys::Storage> {
+    web_sys::window()
+        .context("no browser window")?
+        .local_storage()
+        .map_err(|e| anyhow::anyhow!("browser storage: {e:?}"))?
+        .context("browser storage unavailable")
 }
 
 impl WebGame {
@@ -109,6 +177,7 @@ impl WebGame {
         data: String,
         assets: String,
         backend: String,
+        session: crate::session::Session,
     ) -> Result<Self> {
         let backends = match backend.as_str() {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
@@ -191,6 +260,7 @@ impl WebGame {
             steps: 0,
             backend,
             unavailable_frames: 0,
+            session,
         })
     }
 
@@ -247,6 +317,7 @@ impl WebGame {
                     },
                     1. / 60.,
                 );
+                self.session.advance(1. / 60.);
                 self.accumulator = (self.accumulator - 1. / 60.).max(0.);
                 self.steps += 1;
             }
@@ -305,7 +376,7 @@ impl WebGame {
             &[
                 "STREETS OF PRAGUE".into(),
                 "WASD MOVE  SHIFT RUN  E ENTER/EXIT".into(),
-                "P PAUSE  V CAMERA  DRAG TO ORBIT".into(),
+                "P PAUSE  V CAMERA  F5 SAVE".into(),
                 "PHYSICAL".into(),
             ],
             self.config.width,
@@ -353,7 +424,7 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"frames":self.frames,"fixed_steps":self.steps,
             "width":self.config.width,"height":self.config.height,
-            "area":self.mvp.world.index.area,"source_saves_connected":false}),
+            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot()}),
         )?)
     }
 }
