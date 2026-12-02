@@ -1,5 +1,16 @@
 # Mapped street lamps and night lighting
 
+## Connected Újezd night acceptance, 2 December
+
+Frozen `738727dd`, receipt `1796217716488-21276`, passes the genuine clock-only
+night setup, actual pole1085/hung1272 footway walk, pause, GPU recreation, manual
+save and fresh process. Root reviewed all six pole TPV/Eye, pooled-light top,
+hung Eye, recreated TPV and fresh-top views. Models, warm mapped pools,
+up-facing glows and shared material illumination remain visible; the earlier
+cold-Foot collision failure remains preserved. This qualifies the bounded
+Újezd shadow-level0 slice. The genuine Charles street-view observer and broader
+model/lighting tiers, headlights, audio output and performance remain open.
+
 This opt-in `--stream --source-atmosphere` slice prepares the actual map's
 `lamps.bin.gz` survey and genuine Source lampmodels.ts geometry. It adds mapped
 pole, wall, gas, globe, hung and parapet model resources, source low/high light

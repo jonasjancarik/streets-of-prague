@@ -2,6 +2,32 @@
 
 ## Playable integration checkpoint, 2 December
 
+Mapped Újezd night lamps now pass connected receipt `1796217716488-21276`
+on frozen `738727dd`: real pole/hung-head footway walk, pause, GPU recreation,
+manual save and fresh load, with all six Eye/TPV/normal-overhead views reviewed.
+Warm mapped light pools, the authentic models and up-facing glows remain
+present. Full-Praha Charles placement is integrated and its real three-tile
+query/replacement/lifetime carrier passes; its new bounded street-view observer
+is ready but not yet run. Headlights, generated fill and higher shadow tiers
+remain separate open work.
+
+The larger city batch includes all37 real tram route records and the finite-mass
+nearby-Bike owner. All48 shared physics cases pass; frozen `738727dd` passes
+combined strict/default/release/shared-Wasm. The next frozen `7fe95b8f`
+(source `31d12928`) additionally passes that build gate with the common genuine
+startup-omission repair. The latter preserves actual retirement guards and
+never queries support for a nonexistent Original; real Bike/Van omission and
+retirement carriers pass. Its ordinary save/menu replay remains pending.
+
+Two current observer failures stay explicit. `1796216888595-13552` chose a
+dwelling T3's far logical part: its28.71m authenticated approach took11.72s
+against7.72s dwell, and the tram naturally departed. The scripts-only correction
+selects the nearest genuine part and records/retries real departures without
+widening Source boarding ranges. The rider replay stops before contact because
+its69.67m Euclidean candidate needs a516.42m legal road route, exceeding the
+bounded local profile. Reachable-candidate preflight is being corrected; this
+does not qualify the new solver encounter. No actor, clock or RNG is patched.
+
 Combined frozen `d03aa490` (native source `ebd5a402`) passes five-crate
 all-target Rapier strict, default Native strict, release and shared Wasm in
 one compatible batch. Full-Praha Van receipt `1796213089078-6180` now passes
