@@ -630,7 +630,7 @@ impl Game {
         ctl
     }
 }
-fn foot_blocked(g: &impl Ground, x: f64, y: f64) -> bool {
+pub fn foot_blocked(g: &impl Ground, x: f64, y: f64) -> bool {
     [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
         .iter()
         .any(|p| g.solid(x + p[0], y + p[1]))

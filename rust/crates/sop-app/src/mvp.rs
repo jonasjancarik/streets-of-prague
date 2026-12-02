@@ -272,6 +272,7 @@ pub enum Command {
     Tram { key:TramKey },
     /// Same ordinary Source bus E/B/W/S/number-key handler, no actor injection.
     Bus { key:TramKey },
+    Funicular{key:TramKey},
     Photo { #[serde(flatten)] action: PhotoAction },
     /// Input-only native wheel harness, browser positive-down CSS pixels.
     Wheel { delta_y: f64 },

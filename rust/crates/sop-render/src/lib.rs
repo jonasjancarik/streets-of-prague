@@ -52,6 +52,7 @@ pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_service;
 pub mod bus_service;
+pub mod funicular;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::police as police_cars;
@@ -174,6 +175,7 @@ pub struct Renderer {
     metro_markers: Option<metro_markers::ReadyMetroMarkers>,
     metro_ride: Option<metro_ride::ReadyMetroRide>,
     tram_service: Option<tram_service::ReadyTrams>,
+    funicular:Option<funicular::Ready>,
     bus_service:Option<bus_service::ReadyBuses>,
     native_wires: Option<native_wires::ReadyNativeWires>,
 }
@@ -378,6 +380,7 @@ impl Renderer {
             metro_markers: None,
             metro_ride: None,
             tram_service: None,
+            funicular:None,
             bus_service:None,
             native_wires: None,
             lighting_owner,

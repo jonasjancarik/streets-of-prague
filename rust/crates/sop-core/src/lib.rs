@@ -12,6 +12,7 @@ pub mod flight;
 pub mod follow_camera;
 pub mod foot_courier;
 pub mod footfall;
+pub mod funicular;
 pub mod health;
 pub mod interaction;
 pub mod lane_assist;

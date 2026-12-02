@@ -138,6 +138,10 @@ impl Inspector {
         self.last_roll = Some(roll);
         Ok(())
     }
+    pub fn start_funicular(&mut self,permit:&NoTicketPermit,epoch:u64,point:Point,roll:f64)->Result<(),NetworkError>{
+        if !self.owns_permit(permit,epoch)||!point.into_iter().all(f64::is_finite)||!(0. ..1.).contains(&roll)||self.checks==u64::MAX{return Err(NetworkError::Invalid("funicular inspector admission"));}
+        self.core.start(inspector::Where::Funicular,point)?;self.reconcile();self.checks+=1;self.last_roll=Some(roll);Ok(())
+    }
     pub fn cancel_trip(&mut self) {
         self.trip_reserved = false;
         if self.core.phase != Phase::Decide {
@@ -307,7 +311,7 @@ impl Inspector {
     ) -> Result<(), NetworkError> {
         self.update_with_transit(
             epoch, dt, host, police, traffic, crowd, nav, coverage, env, dim, wardrobe, model,
-            figures, random, wallet, pay, false, false,
+            figures, random, wallet, pay, false, false, false,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -330,6 +334,7 @@ impl Inspector {
         wallet: &mut Wallet,
         pay: bool,
         riding: bool,
+        suppress_foot:bool,
         run_now: bool,
     ) -> Result<(), NetworkError> {
         if self
@@ -418,7 +423,7 @@ impl Inspector {
                     dt,
                     point,
                     heading,
-                    !game.driving && !riding,
+                    !game.driving && !suppress_foot,
                     game.driving,
                     wallet,
                     &mut frame,
