@@ -183,13 +183,12 @@ impl Environment for CharlesEnv<'_> {
         let mut best = 1.6 * 1.6;
         let mut foot = None;
         for t in self.0 {
-            if let Some(r) = t.lamp_rails.as_ref().map_err(|e| anyhow::anyhow!("{e}"))? {
-                if let Some(at) = r.nearest(&t.world, t.source_digest, p)? {
-                    let d = (at[0] - p[0]).powi(2) + (at[1] - p[1]).powi(2);
-                    if d < best {
-                        best = d;
-                        foot = Some(at);
-                    }
+            if let Some(r) = t.lamp_rails.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?
+                && let Some(at) = r.nearest(&t.world, t.source_digest, p)? {
+                let d = (at[0] - p[0]).powi(2) + (at[1] - p[1]).powi(2);
+                if d < best {
+                    best = d;
+                    foot = Some(at);
                 }
             }
         }
