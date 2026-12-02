@@ -251,13 +251,13 @@ pub struct NativePersonContacts {
     fault: Option<NetworkError>,
     last_sequence: Option<u64>,
     bus_passenger: Option<CityActorId>,
-    funicular_passenger:Option<crate::native_funicular::Passenger>,
+    funicular_passenger:Option<crate::native_funicular_passenger::Passenger>,
     query_stamp: u64,
     last: Receipt,
 }
 impl NativePersonContacts {
     pub(crate) fn set_bus_passenger(&mut self,id:Option<CityActorId>){self.bus_passenger=id;}
-    pub(crate)fn set_funicular_passenger(&mut self,p:Option<crate::native_funicular::Passenger>,epoch:u32)->Result<(),NetworkError>{if p.as_ref().is_some_and(|p|!p.current(epoch)){return Err(NetworkError::Invalid("funicular passenger epoch"));}self.funicular_passenger=p;Ok(())}
+    pub(crate)fn set_funicular_passenger(&mut self,p:Option<crate::native_funicular_passenger::Passenger>,epoch:u32)->Result<(),NetworkError>{if p.as_ref().is_some_and(|p|!p.current(epoch)){return Err(NetworkError::Invalid("funicular passenger epoch"));}self.funicular_passenger=p;Ok(())}
     pub fn new(limits: Limits) -> Result<Self, NetworkError> {
         if limits.cars == 0
             || limits.cars > 1025

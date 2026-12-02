@@ -147,6 +147,7 @@ mod native_stop_view;
 mod native_stop_bank;
 mod native_stop_bank_io;
 mod native_funicular;
+mod native_funicular_passenger;
 mod native_stream_wires;
 mod native_traffic;
 mod native_traffic_audio;

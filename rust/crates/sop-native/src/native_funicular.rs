@@ -16,16 +16,7 @@ pub struct Completed {
     index: Arc<MapIndex>,
     result: Result<(Arc<Prepared>, TemporaryCpu), String>,
 }
-pub struct Passenger {
-    _scope: Arc<()>,
-    epoch: u32,
-    car: usize,
-}
-impl Passenger {
-    pub fn current(&self, epoch: u32) -> bool {
-        self.epoch == epoch && self.car < 3
-    }
-}
+pub use crate::native_funicular_passenger::Passenger;
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct Landing {
     pub car: usize,
@@ -87,13 +78,8 @@ impl Drop for State {
 }
 impl State {
     pub fn passenger(&self) -> Option<Passenger> {
-        let car = self.owner.rider?;
         self.prepared.as_ref()?;
-        Some(Passenger {
-            _scope: self.scope.clone(),
-            epoch: self.epoch,
-            car,
-        })
+        Passenger::for_active_car(self.scope.clone(), self.epoch, self.owner.rider)
     }
     pub fn active(&self) -> bool {
         self.owner.rider.is_some()
@@ -676,7 +662,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn authentic_material_shader_layout_and_rider_epoch() {
+    fn authentic_material_shader_layout() {
         let code = sop_render::funicular::shader().unwrap();
         let module = wgpu::naga::front::wgsl::parse_str(&code)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&code)));
@@ -696,12 +682,5 @@ mod tests {
             pose.inner,
             wgpu::naga::TypeInner::Struct { span: 144, .. }
         ));
-        let p = super::Passenger {
-            _scope: std::sync::Arc::new(()),
-            epoch: 4,
-            car: 1,
-        };
-        assert!(p.current(4));
-        assert!(!p.current(5));
     }
 }

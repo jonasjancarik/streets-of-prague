@@ -10,6 +10,9 @@ mod native_motion;
 #[path = "../src/native_motion_bridge.rs"]
 mod native_motion_bridge;
 #[allow(dead_code)]
+#[path = "../src/native_funicular_passenger.rs"]
+mod native_funicular_passenger;
+#[allow(dead_code)]
 #[path = "../src/native_person_contacts.rs"]
 mod native_person_contacts;
 #[allow(dead_code)]

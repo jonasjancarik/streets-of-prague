@@ -28,6 +28,9 @@ mod native_traffic;
 mod navigation;
 
 #[allow(dead_code)]
+#[path = "../src/native_funicular_passenger.rs"]
+mod native_funicular_passenger;
+#[allow(dead_code)]
 #[path = "../src/native_person_contacts.rs"]
 mod native_person_contacts;
 
