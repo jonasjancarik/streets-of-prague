@@ -29,7 +29,7 @@ pub struct Pins {
 }
 impl Pins {
     pub fn new(map: Arc<MapIndex>, limit: usize, bodies: usize) -> Result<Self, Error> {
-        if limit == 0 || limit > 64 || bodies == 0 || bodies > 78 {
+        if limit == 0 || limit > 64 || bodies == 0 || bodies > super::actors::contact_capacity::FOOTPRINTS {
             return Err(Error::Limit);
         }
         let count = (map.cols as usize)

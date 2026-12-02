@@ -2,6 +2,25 @@
 //! clock. Paused/hidden/unready debt is discarded, never played back later.
 use anyhow::{Result, ensure};
 pub const DT: f64 = 1. / 60.;
+/// Scheduling remainder only. Game/Scene still advance together once per DT;
+/// Wallet and other real-frame consumers keep the Source real_dt unchanged.
+#[derive(Default)]
+pub struct TransitClock { left:f64 }
+impl TransitClock {
+    pub fn discard(&mut self){self.left=0.;}
+    pub fn remainder(&self)->f64{self.left}
+    pub fn steps(&mut self,source:sop_core::trams::WorldSteps)->Result<sop_core::trams::WorldSteps>{
+        if source.count==0{self.discard();return Ok(source);}
+        FixedClock::scripted(source.real_dt)?;
+        ensure!(source.dt.is_finite()&&source.dt>0.&&source.count<=12&&(1. ..=12.).contains(&source.scale),"R2 transit Source frame bounds");
+        let total=self.left+source.dt*source.count as f64;
+        let count=((total+1e-12)/DT).floor() as usize;
+        ensure!(count<=12,"R2 transit fixed substep bound");
+        self.left=(total-count as f64*DT).max(0.);
+        ensure!(self.left<DT,"R2 transit fractional scheduling remainder");
+        Ok(sop_core::trams::WorldSteps{count,dt:if count>0{DT}else{0.},..source})
+    }
+}
 #[derive(Default)]
 pub struct FixedClock {
     left: f64,
@@ -59,6 +78,13 @@ impl FixedClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transit_scaling_keeps_one_fixed_world_and_unscaled_frame_consumers()->Result<()>{
+        let mut clock=TransitClock::default();let mut expected=0.;let mut simulated=0.;
+        for n in 0..200{let scale=if n%2==0{1.125}else{3.5};let source=sop_core::trams::WorldSteps::new(DT,scale,false)?;expected+=DT*scale;let fixed=clock.steps(source)?;assert_eq!(fixed.real_dt,DT);assert_eq!(fixed.scale,scale);FixedClock::scripted(fixed.dt)?;simulated+=fixed.dt*fixed.count as f64;assert!((simulated+clock.remainder()-expected).abs()<1e-10);}
+        let held=clock.steps(sop_core::trams::WorldSteps::new(DT,12.,true)?)?;assert_eq!(held.count,0);assert_eq!(held.real_dt,0.);assert_eq!(clock.remainder(),0.);
+        let next=clock.steps(sop_core::trams::WorldSteps::new(DT,1.,false)?)?;assert_eq!(next.count,1);assert_eq!(next.dt,DT);Ok(())
+    }
     #[test]
     fn fixed_clock_has_no_pause_debt_or_script_double_accumulation() -> Result<()> {
         let mut c = FixedClock::default();

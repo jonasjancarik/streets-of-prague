@@ -139,20 +139,29 @@ impl State {
     #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
     pub fn prepare_r2_pair_ridden(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,
         owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,ridden:&crate::native_physics::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<bool>{
+        self.prepare_r2_original(epoch,Some((car,matrix)),matrix,None,input,trees,owned,ridden,retired)
+    }
+    #[allow(clippy::too_many_arguments,reason="Actual optional body and Walker support stay separate from the sole Scene step")]
+    pub fn prepare_r2_original(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,anchor:[[f64;4];4],walker:Option<([f64;2],[f64;2])>,input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,ridden:&crate::native_physics::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<bool>{
         ensure!(self.r2_requested&&self.ready()&&epoch==self.epoch,"R2 source/epoch not ready");
         let scene=self.scene.as_mut().context("R2 Scene absent")?;
+        scene.set_r2_walker_support(walker).map_err(|e|anyhow::anyhow!("R2 Walker support footprint: {e:?}"))?;
         scene.set_r2_ridden_footprints(ridden).map_err(|e|anyhow::anyhow!("R2 ridden support pins: {e:?}"))?;
-        match scene.prepare_r2_support(car,matrix,owned.map(|(_,c,m)|(c,m))){
+        match scene.prepare_r2_support_original(original,owned.map(|(_,c,m)|(c,m))){
             Ok(())=>{},
-            Err(crate::native_physics::Error::Support(_))=>{self.refresh_demands(matrix)?;self.hold_support();return Ok(false);},
+            Err(crate::native_physics::Error::Support(_))=>{self.refresh_demands(anchor)?;self.hold_support();return Ok(false);},
             Err(e)=>anyhow::bail!("R2 actual complete support admission: {e:?}"),
         }
-        self.r2_hold=scene.prepare_r2_trunks_ridden(epoch,trees,car,matrix,input,owned.map(|(_,c,m)|(c,m)),ridden).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
+        self.r2_hold=scene.prepare_r2_trunks_original(epoch,trees,original,input,owned.map(|(_,c,m)|(c,m)),ridden).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
         if self.r2_hold.is_some(){self.discard_wall_debt();return Ok(false);}
-        scene.prepare_r2(epoch,car,matrix,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
-        if let Some((id,c,m))=owned{scene.prepare_r2_owned(epoch,id,c,m,car,matrix).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
+        scene.prepare_r2_original(epoch,original,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
+        if let Some((id,c,m))=owned{scene.prepare_r2_owned_original(epoch,id,c,m,original).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
         scene.prepare_r2_ridden(epoch,ridden,retired).map_err(|e|anyhow::anyhow!("R2 actual ridden admission: {e:?}"))?;
         Ok(true)
+    }
+    pub fn retire_r2_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>)->Result<()>{
+        ensure!(self.r2_requested&&epoch==self.epoch,"R2 actual retirement epoch");
+        self.scene.as_mut().context("R2 retirement Scene absent")?.retire_r2_car(epoch,id).map_err(|e|anyhow::anyhow!("R2 exact body retirement: {e:?}"))
     }
     #[allow(dead_code,reason="Legacy single-body CPU carrier compatibility")]
     pub fn run_r2(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions)->Result<sop_core::play::native_car::Step> {
@@ -167,6 +176,10 @@ impl State {
     pub fn run_r2_pair_ridden(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<sop_core::driving::Controls>)>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut crate::native_physics::ridden::Inputs<'_>)->Result<(sop_core::play::native_car::Step,Option<sop_core::play::native_car::Step>)>{
         ensure!(self.r2_requested&&self.before.is_some()&&epoch==self.epoch,"R2 fixed boundary absent");
         self.scene.as_mut().context("R2 Scene absent")?.run_r2_pair_ridden(epoch,car,controls,owned,input,road,ridden).map_err(|e|anyhow::anyhow!("R2 one keyed world step: {e:?}"))
+    }
+    pub fn run_r2_without_original(&mut self,epoch:u64,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<sop_core::driving::Controls>)>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut crate::native_physics::ridden::Inputs<'_>)->Result<Option<sop_core::play::native_car::Step>>{
+        ensure!(self.r2_requested&&self.before.is_some()&&epoch==self.epoch,"R2 no-Original fixed boundary absent");
+        self.scene.as_mut().context("R2 Scene absent")?.run_r2_without_original(epoch,owned,input,road,ridden).map_err(|e|anyhow::anyhow!("R2 actual body world step: {e:?}"))
     }
     pub fn r2_weather_supported(&self)->bool{self.r2_requested}
     pub fn r2_trunks_active(&self)->bool{self.scene.as_ref().is_some_and(Scene::r2_trunks_active)}
@@ -308,6 +321,13 @@ impl State {
         role: LegacyHatchRole,
         cache: &Cache<PreparedTile>,
     ) -> Result<()> {
+        self.configure_at(epoch,scope,model,[car.x,car.y],Some((car,role)),cache)
+    }
+    pub fn configure_without_original(&mut self,epoch:u64,scope:Arc<MapScope>,model:Arc<PreparedBins>,point:[f64;2],cache:&Cache<PreparedTile>)->Result<()>{
+        ensure!(self.r2_requested,"no-car physics requires the actual R2 world");
+        self.configure_at(epoch,scope,model,point,None,cache)
+    }
+    fn configure_at(&mut self,epoch:u64,scope:Arc<MapScope>,model:Arc<PreparedBins>,point:[f64;2],legacy:Option<(&Car,LegacyHatchRole)>,cache:&Cache<PreparedTile>)->Result<()>{
         if !self.requested {
             return Ok(());
         }
@@ -331,8 +351,8 @@ impl State {
         }
         let home = scope
             .coverage()
-            .at([car.x, car.y])
-            .context("R1 supported original Hatch outside actual map")?;
+            .at(point)
+            .context("actual physics support anchor outside map")?;
         let resident = cache
             .resident(home)
             .context("R1 actual Home is not resident")?;
@@ -373,6 +393,7 @@ impl State {
             .and_then(|n| n.checked_add(128 * 1024))
             .context("R1 owner-record bound overflow")?;
         ensure!(records <= crate::native_physics::OWNER_RECORD_BYTES, "R1 owner-record reservation limit");
+        ensure!(records.checked_add(if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}).is_some_and(|n|n<=crate::native_physics::OWNER_RECORD_BYTES),"R2 full local Scene/host record reservation limit");
         let charge = cache
             .reserve_temporary_cpu(SCENE_RESERVATION)
             .context("R1 shared CPU reservation unavailable")?;
@@ -390,7 +411,7 @@ impl State {
             },
         )
         .map_err(|e| anyhow::anyhow!("R1 scene: {e:?}"))?;
-        if !self.r2_requested { scene
+        if !self.r2_requested {let (car,role)=legacy.context("R1 requires its actual original body")?; scene
             .prepare_legacy_hatch(epoch, car, role)
             .map_err(|e| anyhow::anyhow!("R1 original Hatch: {e:?}"))?; }
         let nearby = NearbyTiles::new(64)?;
@@ -742,6 +763,7 @@ impl State {
         if !self.requested {
             return Ok(true);
         }
+        if self.r2_requested{return self.begin_r2_anchor(epoch,dt,hatch,cache);}
         FixedClock::scripted(dt)?;
         ensure!(epoch == self.epoch, "R1 stale step epoch");
         self.before = None;
@@ -751,7 +773,6 @@ impl State {
             self.clock.discard();
             return Ok(false);
         }
-        if self.r2_requested {self.before=Some(hatch);return Ok(true);}
         let proxy = HatchProxy::from_legacy_car(epoch, car, role, hatch, hatch)
             .map_err(|e| anyhow::anyhow!("R1 actual Hatch: {e:?}"))?;
         self.scene
@@ -761,6 +782,12 @@ impl State {
             .map_err(|e| anyhow::anyhow!("R1 step support: {e:?}"))?;
         self.before = Some(hatch);
         Ok(true)
+    }
+    pub fn begin_r2_anchor(&mut self,epoch:u64,dt:f64,anchor:[[f64;4];4],cache:&Cache<PreparedTile>)->Result<bool>{
+        FixedClock::scripted(dt)?;ensure!(self.r2_requested&&epoch==self.epoch,"R2 support-anchor epoch");
+        self.before=None;self.refresh_demands(anchor)?;self.synchronize(cache)?;
+        if !self.ready{self.clock.discard();return Ok(false);}
+        self.before=Some(anchor);Ok(true)
     }
     pub fn finish_fixed(
         &mut self,
@@ -773,18 +800,12 @@ impl State {
         if !self.requested {
             return Ok(false);
         }
+        if self.r2_requested{return self.finish_r2_anchor(epoch,dt,hatch);}
         FixedClock::scripted(dt)?;
         ensure!(epoch == self.epoch, "R1 stale contact epoch");
         let Some(before) = self.before.take() else {
             return Ok(false);
         };
-        if self.r2_requested {
-            let scene=self.scene.as_mut().context("R2 CPU owner absent")?;
-            scene.acknowledge_r2(epoch).map_err(|e|anyhow::anyhow!("R2 contact receipt: {e:?}"))?;
-            self.knocks=self.knocks.checked_add(scene.knocks().len() as u64).context("R2 knock sequence exhausted")?;
-            if !scene.knocks().is_empty(){self.last_knocks.clear();self.last_knocks.extend_from_slice(scene.knocks());}
-            self.refresh_demands(hatch)?;return Ok(true);
-        }
         let proxy = HatchProxy::from_legacy_car(epoch, car, role, before, hatch)
             .map_err(|e| anyhow::anyhow!("R1 actual contact snapshot: {e:?}"))?;
         let scene = self.scene.as_mut().context("R1 CPU owner absent")?;
@@ -803,6 +824,15 @@ impl State {
         }
         self.refresh_demands(hatch)?;
         Ok(true)
+    }
+    pub fn finish_r2_anchor(&mut self,epoch:u64,dt:f64,anchor:[[f64;4];4])->Result<bool>{
+        FixedClock::scripted(dt)?;ensure!(self.r2_requested&&epoch==self.epoch,"R2 contact-anchor epoch");
+        if self.before.take().is_none(){return Ok(false);}
+        let scene=self.scene.as_mut().context("R2 CPU owner absent")?;
+        scene.acknowledge_r2(epoch).map_err(|e|anyhow::anyhow!("R2 contact receipt: {e:?}"))?;
+        self.knocks=self.knocks.checked_add(scene.knocks().len() as u64).context("R2 knock sequence exhausted")?;
+        if !scene.knocks().is_empty(){self.last_knocks.clear();self.last_knocks.extend_from_slice(scene.knocks());}
+        self.refresh_demands(anchor)?;Ok(true)
     }
     pub fn with_render_poses<T>(
         &self,
@@ -840,6 +870,6 @@ impl State {
         !self.requested || (self.ready && !self.support_unready)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"owner_record_reservation_bytes":crate::native_physics::OWNER_RECORD_BYTES,"shape_reservation_limit_bytes":SHAPES,"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"owner_record_reservation_bytes":crate::native_physics::OWNER_RECORD_BYTES,"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+64*1024+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}),"shape_reservation_limit_bytes":SHAPES,"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

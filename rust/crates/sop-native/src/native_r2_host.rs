@@ -13,6 +13,15 @@ use sop_core::{
     presentation::car_transform,
 };
 
+/// A Source arrest/recovery prefix already consumed for this one fixed step.
+/// Streaming retries retain its controls without replaying timers or actions.
+#[derive(Clone, Copy)]
+pub(super) struct Prefix {
+    pub epoch: u32,
+    pub dt: f64,
+    pub controls: Controls,
+}
+
 /// Whole actual playable tile owners, not sparse probes pretending to certify
 /// an unready interior. Cold Source side preparation queries only these boxes.
 fn ready_region(world:&GroundView<'_>,bounds:[[f64;2];2])->bool{
@@ -38,7 +47,7 @@ fn ready_region(world:&GroundView<'_>,bounds:[[f64;2];2])->bool{
     }
 }
 
-fn car_snapshot(key: Key, car: &Car, matrix: [[f64; 4]; 4], held: bool) -> Snapshot {
+pub(super) fn car_snapshot(key: Key, car: &Car, matrix: [[f64; 4]; 4], held: bool) -> Snapshot {
     let d = car.dimensions();
     Snapshot {
         key: ActorKey::Car(match key {
@@ -129,7 +138,7 @@ impl PeoplePrimitives {
             fallen: Primitive::Box { half, offset },
         })
     }
-    fn primitive(&self, down: bool, animation: sop_core::player::AnimationState) -> Primitive {
+    pub(super) fn primitive(&self, down: bool, animation: sop_core::player::AnimationState) -> Primitive {
         if down
             || matches!(
                 animation.name,
@@ -160,9 +169,7 @@ impl App {
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
         let mvp = self.mvp.as_ref().context("R2 actual world absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-        let Some((original,support))=self.player_vehicle.body(&self.game,Key::Foreground)else{
-            hold!("source_omitted_original_r2_unsupported");
-        };
+        let original_body=self.player_vehicle.body(&self.game,Key::Foreground);
         let owned_id=self.physics.r2_owned_id().or_else(||self.player_vehicle.city_id().filter(|_|{
             // Cold source-restored cars can transfer directly. An already
             // legacy-simulated takeover keeps its existing authority until the
@@ -182,12 +189,13 @@ impl App {
             };
             Some((id,car,pose))
         }else{None};
-        let at = [original.x, original.y];
-        let matrix = match car_transform(original, support, &world) {
+        let original=if let Some((car,support))=original_body{Some((car,match car_transform(car,support,&world){
             Ok(p) => p.render_matrix_f64().to_cols_array_2d(),
             Err(sop_core::presentation::ExtractError::Unready) => hold!("actual_actor_support"),
             Err(e) => anyhow::bail!("R2 original pose: {e:?}"),
-        };
+        }))}else{None};
+        let matrix=if let Some((_,m))=original{m}else{match crate::native_physics_host::without_original_anchor(&self.player_vehicle,&self.game,&world)?{Some(m)=>m,None=>hold!("actual_walker_support")}};
+        let at=[matrix[3][0],-matrix[3][2]];
         // The ordinary first Traffic phase cold-creates this owner after Game.
         // With no admitted cycle yet there is no effect consumer to require.
         // Every actual mounted proxy below still requires the complete owner.
@@ -205,7 +213,7 @@ impl App {
         };
         // Source throws use the OTHER presolve contact-point velocity. Include
         // actual admitted peer/profile/angular bounds, not only Bike.vmax.
-        let peer_speed=std::iter::once(original).chain(owned.map(|(_,c,_)|c))
+        let peer_speed=original.into_iter().map(|(c,_)|c).chain(owned.map(|(_,c,_)|c))
             .chain(self.city_traffic.iter().flat_map(|t|t.agents()).map(|a|&a.vehicle().car).filter(|c|near(c.x,c.y,c.speed())))
             .chain(self.city_motion.iter().flat_map(|m|m.0.loose()).map(|v|&v.vehicle().car).filter(|c|near(c.x,c.y,c.speed())))
             .map(|c|{let spin=c.external_motion.map_or(c.w.abs(),|m|glam::DVec3::from_array(m.angular_velocity).length());c.speed().max(c.vmax())+spin*c.dimensions().length}).fold(0.,f64::max);
@@ -298,6 +306,9 @@ impl App {
             self.r2_people = Some(PeoplePrimitives::prepare(&mvp.avatar)?);
         }
         let people = self.r2_people.as_ref().unwrap();
+        let road_peers=input.iter().filter(|p|matches!(p.key,ActorKey::Car(_))).count()+ridden_plan.len();
+        ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS,"R2 local road peer envelope");
+        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer))?{hold!(reason);}
         if let Some(crowd) = &self.city_crowd {
             for (id, p, held) in crowd.contact_people() {
                 if near(p.x, p.y, p.vx.hypot(p.vy)) {
@@ -326,6 +337,7 @@ impl App {
         }
         if !self.game.driving
             && !self.game.boarding.active()
+            && !self.play_options().external_walker_motion
             && near(
                 self.game.walker.x,
                 self.game.walker.y,
@@ -355,9 +367,9 @@ impl App {
             .iter()
             .filter(|p| matches!(p.key, ActorKey::Car(_)))
             .count();
-        ensure!(cars+ridden_plan.len()<=32&&input.iter().count()+ridden_plan.len()<=41,"R2 combined actual actor capacity");
-        let dynamic=1+usize::from(owned.is_some())+ridden_plan.len();
-        let possible_pairs=cars*dynamic+dynamic*(dynamic-1)/2;
+        ensure!(cars+ridden_plan.len()<=crate::native_physics::actors::contact_capacity::CARS&&input.iter().count()+ridden_plan.len()<=crate::native_physics::actors::CAPACITY,"R2 local combined actual actor envelope");
+        let dynamic=usize::from(original.is_some())+usize::from(owned.is_some())+ridden_plan.len();
+        let possible_pairs=cars*dynamic+dynamic*dynamic.saturating_sub(1)/2;
 
         if possible_pairs > 0 {
             let Some((motion, bridge)) = &self.city_motion else {
@@ -432,11 +444,13 @@ impl App {
             hold!("actual_trunk_model_picture_owner");
         }
         let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),&world)?;
-        if !self.physics.prepare_r2_pair_ridden(u64::from(self.scene_epoch),original,matrix,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired)?
+        let walker=original.is_none().then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
+        if !self.physics.prepare_r2_original(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired)?
         {
             if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){contacts.cancel_external(crowd)?;}
             return Ok(false);
         }
+        crate::native_r2_police::begin(&mut self.police,&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;
         if let Some(crowd) = self.city_crowd.as_mut() {
             let mut ids = [None; 8];
             let mut n = 0;
@@ -502,22 +516,16 @@ pub fn finish_fallback(app: &mut App) -> Result<()> {
 pub fn queue_car_contacts(
     physics: &State,
     motion: Option<&mut crate::native_motion::NativeMotion>,
-    original: &Car,
 ) -> Result<()> {
-    let m = original
-        .external_motion
-        .context("R2 actual readback absent")?;
-    let mut records = [None; crate::native_motion::EXTERNAL_CONTACT_CAPACITY];
-    let mut len = 0;
-    for c in physics.r2_contacts() {
+    let (owner,sequence)=physics.r2_contacts_stamp()?;
+    let records=physics.r2_contacts().filter_map(|c| {
         if let ActorKey::Car(Some(id)) = c.key {
-            ensure!(len < records.len(), "R2 car contact receipt bound");
-            records[len] = Some(crate::native_motion::ExternalContact {
+            Some(Some(crate::native_motion::ExternalContact {
                 source:c.source.map_or(Key::Foreground,Key::City),
                 other: Key::City(id),
                 response:if c.already_solved{crate::native_motion::ExternalResponse::AlreadySolved}else{crate::native_motion::ExternalResponse::LegacyRelay},
-                owner: m.owner,
-                sequence: m.sequence,
+                owner,
+                sequence,
                 contact: sop_core::driving::body_contact::Contact {
                     hit: c.closing_speed,
                     point: [c.point[0], -c.point[2]],
@@ -527,17 +535,16 @@ pub fn queue_car_contacts(
                 impulse: [c.impulse[0], -c.impulse[2]],
                 incoming_velocity:[c.hatch_velocity[0],-c.hatch_velocity[2]],
                 other_velocity:[c.other_velocity[0],-c.other_velocity[2]],
-            });
-            len += 1;
-        }
-    }
+            }))
+        }else{None}
+    });
     if let Some(motion) = motion {
         motion
-            .queue_external_contacts(m.owner, m.sequence, &records[..len])
+            .queue_external_contacts_iter(owner, sequence, records)
             .map_err(|e| anyhow::anyhow!("R2 solved car receipt: {e:?}"))?;
-        motion.queue_external_falls(m.owner,m.sequence,physics.r2_ridden_falls()).map_err(|e|anyhow::anyhow!("R2 real Bike fall: {e:?}"))?;
+        motion.queue_external_falls(owner,sequence,physics.r2_ridden_falls()).map_err(|e|anyhow::anyhow!("R2 real Bike fall: {e:?}"))?;
     } else {
-        ensure!(len == 0, "R2 solved actor without real legacy owner");
+        ensure!(records.count() == 0, "R2 solved actor without real legacy owner");
     }
     Ok(())
 }
@@ -609,16 +616,38 @@ pub fn tick(
     epoch: u64,
 ) -> Result<bool> {
     let player_city=player.city_id();
+    let original_present=player.original_present();
     let original_in_game = player_city.is_none();
     let owned_id=physics.r2_owned_id();
     let mut borrowed=crate::native_ridden_host::borrow(plan,traffic,motion,world,if original_in_game{owned_id}else{None})?;
+    if !original_present&&options.car_absent{
+        if !game.step_ready_with_options(world,dt,options){return Ok(false);}
+        if let Some(id)=owned_id{
+            let v=borrowed.loose_owned.as_deref_mut().context("R2 actual remaining loose owned body absent")?;
+            physics.run_r2_without_original(epoch,Some((id,&mut v.car,None)),input,options.road_conditions,&mut borrowed.riders)?;
+            v.support.track(world,v.car.x,v.car.y);
+        }else{physics.run_r2_without_original(epoch,None,input,options.road_conditions,&mut borrowed.riders)?;}
+        let ran=game.tick_with_car_step(world,ctl,dt,options,|_,_,_,_|->Result<native_car::Step>{anyhow::bail!("absent storage Car reached the physical mover")})?;
+        ensure!(ran,"R2 no-car Game readiness changed after the sole Scene step");
+        for p in borrowed.riders.iter_mut().flatten(){p.vehicle.support.track(world,p.vehicle.car.x,p.vehicle.car.y);}
+        return Ok(true);
+    }
     let ran = game.tick_with_car_step(
         world,
         ctl,
         dt,
         options,
         |car, support, request, dt| -> Result<native_car::Step> {
-            if original_in_game {
+            if !original_present{
+                let out=if let Some(id)=owned_id{
+                    ensure!(player_city==Some(id),"R2 actual no-Original current key");
+                    physics.run_r2_without_original(epoch,Some((id,car,request.controls)),input,options.road_conditions,&mut borrowed.riders)?.context("R2 actual owned readback absent")?
+                }else{
+                    let out=request.advance_legacy(car,support,world,dt,options).map_err(|e|anyhow::anyhow!("R2 actual other current body: {e:?}"))?;
+                    physics.run_r2_without_original(epoch,None,input,options.road_conditions,&mut borrowed.riders)?;out
+                };
+                support.track(world,car.x,car.y);Ok(out)
+            }else if original_in_game {
                 let step=if let Some(id)=owned_id{
                     let v=borrowed.loose_owned.as_deref_mut().context("R2 loose vehicle owner absent")?;
                     let(step,_)=physics.run_r2_pair_ridden(epoch,car,request.controls,Some((id,&mut v.car,None)),input,options.road_conditions,&mut borrowed.riders)?;

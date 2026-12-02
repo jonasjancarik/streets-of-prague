@@ -27,6 +27,8 @@ pub struct Inspector {
     epoch: u64,
     credit: Option<ActorCapacity>,
     lease: Option<ActorLease>,
+    #[cfg(feature="rapier-physics")]
+    pub(crate) r2_people: crate::native_crowd::rigid_contacts::Frame,
     look: Option<Look>,
     model: Option<ModelIdentity>,
     pub support: Support,
@@ -59,6 +61,8 @@ impl Inspector {
             epoch,
             credit: None,
             lease: None,
+            #[cfg(feature="rapier-physics")]
+            r2_people: Default::default(),
             look: None,
             model: None,
             support: Default::default(),
@@ -188,6 +192,8 @@ impl Inspector {
     }
     pub fn reset_for_teleport(&mut self) {
         self.core.reset();
+        #[cfg(feature="rapier-physics")]
+        if let Some(id)=self.id(){self.r2_people.retired(id);}
         self.lease = None;
         self.look = None;
         if !self.trip_reserved {
@@ -219,6 +225,8 @@ impl Inspector {
     }
     fn reconcile(&mut self) {
         if self.core.person.is_none() {
+            #[cfg(feature="rapier-physics")]
+            if let Some(id)=self.id(){self.r2_people.retired(id);}
             self.lease = None;
             self.look = None;
         }

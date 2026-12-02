@@ -20,6 +20,14 @@ use sop_core::{
     reason = "Exact pure native record layout without linking the Main host into the standalone physics carrier"
 )]
 mod rider_capacity;
+#[allow(clippy::duplicate_mod,reason="Exact actual officer skin-cache layout, without linking the Main host")]
+#[allow(dead_code,reason="Budget-only copy; the real police owner calls the skin-cache adapter")]
+#[path="../native_police_r2_bounds.rs"]
+mod officer_bounds;
+#[allow(clippy::duplicate_mod,reason="Exact source-owned external person retirement witness layout")]
+#[allow(dead_code,reason="Budget-only copy; the real external-person owners consume these witnesses")]
+#[path="../native_crowd/rigid_contacts.rs"]
+mod person_witness;
 /// Conservative logical reservation, not allocator/RSS measurement. Every
 /// actual new primitive is <=128B including its shared-shape Arc header; the
 /// fixed full capacity remains charged even with fewer live peer slots.
@@ -47,20 +55,23 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + bodies * 4 * size_of::<ColliderHandle>()
         + (8 + 4*actors::CAPACITY) * size_of::<Wheel>()
         + (16+8*actors::CAPACITY) * size_of::<Vector>()
-        + 2 * actors::contact_capacity::PAIRS * 256 // retained and temporary keyed host normal receipts
+        + 2 * actors::contact_capacity::PAIRS * actors::contact_capacity::HOST_CONTACT_RECORD_BYTES
         + 2 * std::mem::size_of::<super::prop_impacts::Batch>()
         + super::npc_prop_impacts::drained_capacity_bytes()
         + 32 * std::mem::size_of::<super::prop_impacts::Motion>()
         + std::mem::size_of::<Option<u64>>() // fixed original prop audio sequence guard
         + rider_capacity::retained_capacity_bytes()
+        + actors::contact_capacity::OFFICERS * size_of::<officer_bounds::Cache>()
+        + 2 * size_of::<person_witness::Frame>()
 }
 pub(super) struct R2 {
-    hatch: Hatch,
+    hatch: Option<Hatch>,
     owned: Option<OwnedVehicle>,
     riders:super::ridden::Riders,
     proxies: Proxies,
     pub(super) pending: bool,
     last: Option<Readback>,
+    last_step: Option<u64>,
     prop_effects: super::prop_impacts::Effects,
     npc_prop_effects: super::npc_prop_impacts::Effects,
 }
@@ -92,13 +103,38 @@ fn readback(car: &Car) -> Result<Readback, Error> {
     })
 }
 impl Scene {
+    pub fn r2_record_capacity_bytes(limits:Limits)->usize{records_capacity_bytes(limits)}
+    /// Called only by the actual consumed Source vehicle-retirement transition.
+    /// Backend removal retires the real body/collider, not merely its rendering.
+    pub fn retire_r2_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>)->Result<(),Error>{
+        self.check_epoch(epoch)?;let r=self.r2.as_mut().ok_or(Error::ForeignSource)?;
+        let mut removed=r.proxies.retire_car(&mut self.backend,id);
+        if let Some(id)=id{
+            if r.owned.as_ref().is_some_and(|v|v.id==id){let v=r.owned.take().unwrap();self.backend.remove(Body{body:v.hatch.body(),collider:v.hatch.collider()});removed+=1;}
+            if let Some(v)=r.riders.take(id){self.backend.remove(Body{body:v.body(),collider:v.collider()});removed+=1;}
+        }else{
+            let h=r.hatch.take().ok_or(Error::ForeignSource)?;self.backend.remove(Body{body:h.body(),collider:h.collider()});r.last=None;removed+=1;
+        }
+        if removed>1{return Err(Error::ForeignSource);}Ok(())
+    }
+    pub fn set_r2_walker_support(&mut self,point:Option<([f64;2],[f64;2])>)->Result<(),Error>{
+        self.r2_walker_support=point.map(|(p,v)|{
+            if !p.into_iter().chain(v).all(f64::is_finite){return Err(Error::Invalid);}
+            let r=0.5+v[0].hypot(v[1])*DT;
+            if r>8.{return Err(Error::Limit);}
+            Ok(pins::Footprint{bounds:[p[0]-r,p[1]-r,p[0]+r,p[1]+r]})
+        }).transpose()?;Ok(())
+    }
     pub fn prepare_r2_support(&mut self,car:&Car,matrix:[[f64;4];4],owned:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
+        self.prepare_r2_support_original(Some((car,matrix)),owned)
+    }
+    pub fn prepare_r2_support_original(&mut self,original:Option<(&Car,[[f64;4];4])>,owned:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
         let footprint=|c:&Car,m:[[f64;4];4]|->Result<pins::Footprint,Error>{
             RigidPose::from_matrix(m)?;let d=c.dimensions();let r=(d.length*d.length+d.width*d.width+d.height*d.height).sqrt()/2.+1.+c.speed()*DT;
             if !r.is_finite()||r>8.{return Err(Error::Limit);}
             Ok(pins::Footprint{bounds:[m[3][0]-r,-m[3][2]-r,m[3][0]+r,-m[3][2]+r]})
         };
-        self.prepare_pins_pair(None,None,Some(footprint(car,matrix)?),owned.map(|(c,m)|footprint(c,m)).transpose()?)
+        self.prepare_pins_pair(None,None,original.map(|(c,m)|footprint(c,m)).transpose()?,owned.map(|(c,m)|footprint(c,m)).transpose()?)
     }
     pub fn r2_ridden_falls(&self)->impl Iterator<Item=(sop_core::city_identity::CityActorId,[f64;2])>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.fallen()).map(|r|{let v=self.backend.velocity(Body{body:r.bike.body(),collider:r.bike.collider()});(r.id,[v[0],-v[2]])})}
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.ids())}
@@ -108,20 +144,20 @@ impl Scene {
     }
     pub fn prepare_r2_ridden(&mut self,epoch:u64,input:&super::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<(),Error>{
         self.check_epoch(epoch)?;let r=self.r2.as_mut().ok_or(Error::ForeignSource)?;
-        if r.pending||input.iter().flatten().any(|p|r.proxies.snapshots().any(|s|s.key==actors::Key::Car(Some(p.vehicle.id()))))||input.iter().flatten().count()+r.proxies.snapshots().count()>actors::CAPACITY||input.iter().flatten().count()+r.proxies.snapshots().filter(|s|matches!(s.key,actors::Key::Car(_))).count()>32{return Err(Error::ForeignSource);}
+        if r.pending||input.iter().flatten().any(|p|r.proxies.snapshots().any(|s|s.key==actors::Key::Car(Some(p.vehicle.id()))))||input.iter().flatten().count()+r.proxies.snapshots().count()>actors::CAPACITY||input.iter().flatten().count()+r.proxies.snapshots().filter(|s|matches!(s.key,actors::Key::Car(_))).count()>actors::contact_capacity::CARS{return Err(Error::ForeignSource);}
         r.riders.prepare(&mut self.backend,input,epoch,self.steps,retired)
     }
 
 
     pub(super) fn r2_body(&self) -> Option<Body> {
-        self.r2.as_ref().map(|r| Body {
-            body: r.hatch.body(),
-            collider: r.hatch.collider(),
+        self.r2.as_ref().and_then(|r| r.hatch.as_ref()).map(|h| Body {
+            body: h.body(),
+            collider: h.collider(),
         })
     }
     pub fn r2_status(&self) -> serde_json::Value {
-        self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"pending_contacts":r.pending,"readback":r.last,
-            "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"tires":r.hatch.tires_status(),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.body().into_raw_parts(),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
+        self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"local_envelope":actors::contact_capacity::status(),"pending_contacts":r.pending,"readback":r.last,
+            "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"original_present":r.hatch.is_some(),"tires":r.hatch.as_ref().map(|h|h.tires_status()),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.as_ref().map(|h|h.body().into_raw_parts()),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
             "nearby_four_wheel":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class().is_some()).map(|p|serde_json::json!({"id":p.id,"class":p.bike.four_wheel_class(),"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"nearby_sedans":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Sedan)).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"ridden_bikes":r.riders.slots.iter().flatten().filter(|p|p.bike.two_wheel_kind().is_some()).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"npc_prop_gameplay_notices":true,"npc_prop_impacts":r.npc_prop_effects.status(),"prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_lower_stems_with_explicit_remaining_guards","tree_fall":false}))
     }
     /// NativeKnown standing trunks have a genuine 2D disk but no authored rigid
@@ -284,15 +320,11 @@ impl Scene {
     }
     pub fn r2_contacts_stamp(&self) -> Result<(u64, u64), Error> {
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
-        let m = r.last.ok_or(Error::ForeignSource)?.motion;
-        Ok((m.owner, m.sequence))
+        Ok((self.epoch,r.last_step.ok_or(Error::ForeignSource)?))
     }
     pub fn r2_next_sequence(&self) -> Result<u64, Error> {
-        self.r2
-            .as_ref()
-            .ok_or(Error::ForeignSource)?
-            .hatch
-            .next_sequence()
+        self.r2.as_ref().ok_or(Error::ForeignSource)?;
+        self.steps.checked_add(1).ok_or(Error::Limit)
     }
     pub fn r2_active(&self) -> bool {
         self.r2.is_some()
@@ -306,6 +338,9 @@ impl Scene {
         matrix: [[f64; 4]; 4],
         input: &Inputs,
     ) -> Result<(), Error> {
+        self.prepare_r2_original(epoch,Some((car,matrix)),input)
+    }
+    pub fn prepare_r2_original(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,input:&Inputs)->Result<(),Error>{
         self.check_epoch(epoch)?;
         // A returned owned body keeps its dynamic owner through LEFT/Rise/loose.
         // Reject contradictory proxy input before support pins or backend mutation.
@@ -318,29 +353,22 @@ impl Scene {
         if self.fault {
             return Err(Error::Backend);
         }
-        RigidPose::from_matrix(matrix)?;
-        if self.r2.as_ref().is_some_and(|r| r.pending) {
+        if let Some((_,matrix))=original {RigidPose::from_matrix(matrix)?;}
+        if self.r2.as_ref().is_some_and(|r| r.pending || r.hatch.is_some()!=original.is_some()) {
             return Err(Error::ForeignSource);
         }
         // Existing bins + dynamic Hatch use the actual whole-world support
         // receipts. These are source-owned pins, never wheel-ray fake floors.
-        let half = legacy_hatch_half(car, LegacyHatchRole::NullControl)?;
-        let r = DVec3::from_array(half).length() + 1.;
-        let pos = [matrix[3][0], -matrix[3][2]];
-        let speed = car.external_motion.map_or(car.speed(), |m| {
-            DVec3::from_array(m.linear_velocity).length()
-        });
-        let pad = r + speed * DT;
-        self.prepare_pins_with_footprint(
-            None,
-            None,
-            Some(pins::Footprint {
-                bounds: [pos[0] - pad, pos[1] - pad, pos[0] + pad, pos[1] + pad],
-            }),
-        )?;
-        if r > 8. {
-            return Err(Error::Limit);
+        if let Some((car,matrix))=original {
+            let half=legacy_hatch_half(car,LegacyHatchRole::NullControl)?;
+            let r=DVec3::from_array(half).length()+1.;
+            let pos=[matrix[3][0],-matrix[3][2]];
+            let speed=car.external_motion.map_or(car.speed(),|m|DVec3::from_array(m.linear_velocity).length());
+            let pad=r+speed*DT;
+            self.prepare_pins_with_footprint(None,None,Some(pins::Footprint{bounds:[pos[0]-pad,pos[1]-pad,pos[0]+pad,pos[1]+pad]}))?;
+            if r>8.{return Err(Error::Limit);}
         }
+        let prepare_static=self.r2.is_none()||self.r2.as_ref().and_then(|r|r.hatch.as_ref()).is_some_and(|h|!h.queries_prepared());
         if self.r2.is_none() {
             // All direct native records, canonical wheel arrays and conservative
             // public body/collider arena capacities stay inside the existing
@@ -358,7 +386,7 @@ impl Scene {
             {
                 return Err(Error::Limit);
             }
-            let hatch = Hatch::insert_at_scene_step(&mut self.backend, car, matrix, self.steps)?;
+            let hatch=original.map(|(car,matrix)|Hatch::insert_at_scene_step(&mut self.backend,car,matrix,self.steps)).transpose()?;
             self.r2 = Some(Box::new(R2 {
                 hatch,
                 owned: None,
@@ -366,6 +394,7 @@ impl Scene {
                 proxies: Proxies::default(),
                 pending: false,
                 last: None,
+                last_step: None,
                 prop_effects: Default::default(),
                 npc_prop_effects: Default::default(),
             }));
@@ -381,7 +410,7 @@ impl Scene {
         // Register actual cooked static AABBs for first wheel queries without
         // running CollisionPipeline or consuming island modified-body flags.
         // PhysicsPipeline remains the sole simulation/island owner.
-        if !self.r2.as_ref().unwrap().hatch.queries_prepared() {
+        if prepare_static {
             for chunk in &self.chunks {
                 for &handle in &chunk.colliders {
                     let aabb = self.backend.world.colliders[handle].compute_aabb();
@@ -392,11 +421,7 @@ impl Scene {
                     );
                 }
             }
-            self.r2
-                .as_mut()
-                .unwrap()
-                .hatch
-                .prepare_queries(&mut self.backend)?;
+            if let Some(h)=self.r2.as_mut().unwrap().hatch.as_mut(){h.prepare_queries(&mut self.backend)?;}
         }
         Ok(())
     }
@@ -414,6 +439,9 @@ impl Scene {
         original: &Car,
         original_matrix: [[f64; 4]; 4],
     ) -> Result<(), Error> {
+        self.prepare_r2_owned_original(epoch,id,car,matrix,Some((original,original_matrix)))
+    }
+    pub fn prepare_r2_owned_original(&mut self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&Car,matrix:[[f64;4];4],original:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
         self.check_epoch(epoch)?;
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
         if r.proxies.snapshots().any(|p|p.key==actors::Key::Car(Some(id))) {return Err(Error::ForeignSource);}
@@ -430,7 +458,7 @@ impl Scene {
             {
                 return Err(Error::ForeignSource);
             }
-        let original_body=Body{body:r.hatch.body(),collider:r.hatch.collider()};
+        let original_body=r.hatch.as_ref().map(|h|Body{body:h.body(),collider:h.collider()});
         let footprint = |c: &Car, m: [[f64; 4]; 4]| -> Result<pins::Footprint, Error> {
             RigidPose::from_matrix(m)?;
             let d = c.dimensions();
@@ -447,7 +475,7 @@ impl Scene {
         self.prepare_pins_pair(
             None,
             None,
-            Some(footprint(original, original_matrix)?),
+            original.map(|(c,m)|footprint(c,m)).transpose()?,
             Some(footprint(car, matrix)?),
         )?;
         if self.r2.as_ref().unwrap().owned.is_some(){return Ok(());}
@@ -456,13 +484,10 @@ impl Scene {
         // Both actual chassis must be query-visible on their very first frame,
         // before any controller ray or sole pipeline step. Use body×local pose,
         // never the potentially stale cached collider transform.
-        for body in [
-            original_body,
-            Body {
+        for body in original_body.into_iter().chain(std::iter::once(Body {
                 body: hatch.body(),
                 collider: hatch.collider(),
-            },
-        ] {
+            })) {
             let pose = *self.backend.world.bodies[body.body].position();
             let c = &mut self.backend.world.colliders[body.collider];
             c.set_position(pose * *c.position_wrt_parent().ok_or(Error::Backend)?);
@@ -520,7 +545,7 @@ impl Scene {
         epoch: u64,
         car: &mut Car,
         controls: Option<Controls>,
-        mut owned: Option<(
+        owned: Option<(
             sop_core::city_identity::CityActorId,
             &mut Car,
             Option<Controls>,
@@ -529,6 +554,14 @@ impl Scene {
         road: sop_core::vehicle::RoadConditions,
         ridden:&mut super::ridden::Inputs<'_>,
     ) -> Result<(native_car::Step, Option<native_car::Step>), Error> {
+        let(a,b)=self.run_r2_frame(epoch,Some((car,controls)),owned,input,road,ridden)?;
+        Ok((a.ok_or(Error::ForeignSource)?,b))
+    }
+    pub fn run_r2_without_original(&mut self,epoch:u64,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<Controls>)>,input:&Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut super::ridden::Inputs<'_>)->Result<Option<native_car::Step>,Error>{
+        self.run_r2_frame(epoch,None,owned,input,road,ridden).map(|p|p.1)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn run_r2_frame(&mut self,epoch:u64,mut original:Option<(&mut Car,Option<Controls>)>,mut owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<Controls>)>,input:&Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut super::ridden::Inputs<'_>)->Result<(Option<native_car::Step>,Option<native_car::Step>),Error>{
         self.check_epoch(epoch)?;
         if self.fault || self.steps == u64::MAX {
             return Err(Error::Backend);
@@ -537,15 +570,14 @@ impl Scene {
         let mut r = self.r2.take().ok_or(Error::ForeignSource)?;
         let result = (|| {
             if r.pending
-                || car
-                    .external_motion
-                    .is_some_and(|s| s.owner != epoch || s.sequence != self.steps)
+                || r.hatch.is_some()!=original.is_some()
+                || original.as_ref().is_some_and(|(car,_)|car.external_motion.is_some_and(|s|s.owner!=epoch||s.sequence!=self.steps))
                 || r.owned.as_ref().map(|v| v.id) != owned.as_ref().map(|v| v.0)
                 || input.iter().any(|p|matches!(p.key,actors::Key::Car(Some(id)) if r.owned.as_ref().is_some_and(|v|v.id==id)||r.riders.contains(id)))
             {
                 return Err(Error::ForeignSource);
             }
-            let tires = r.hatch.tire_targets(road, controls.is_some())?;
+            let tires=original.as_ref().map(|(_,ctl)|r.hatch.as_ref().unwrap().tire_targets(road,ctl.is_some())).transpose()?;
             let other_tires = owned
                 .as_ref()
                 .map(|(_, _, ctl)| {
@@ -556,17 +588,14 @@ impl Scene {
                         .tire_targets(road, ctl.is_some())
                 })
                 .transpose()?;
-            let chassis = Body {
-                body: r.hatch.body(),
-                collider: r.hatch.collider(),
-            };
+            let chassis=r.hatch.as_ref().map(|h|Body{body:h.body(),collider:h.collider()});
             let peer = r.owned.as_ref().map(|v| Body {
                 body: v.hatch.body(),
                 collider: v.hatch.collider(),
             });
             let mut props =
                 [super::prop_impacts::Motion::default(); super::prop_impacts::PROP_CAPACITY];
-            let mut bound = super::prop_impacts::Motion::sample(&self.backend, chassis)?.bound(8.);
+            let mut bound=chassis.map(|c|super::prop_impacts::Motion::sample(&self.backend,c).map(|m|m.bound(8.))).transpose()?.unwrap_or(8.);
             if let Some(p) = peer {
                 bound = bound.max(super::prop_impacts::Motion::sample(&self.backend, p)?.bound(8.));
             }
@@ -575,11 +604,7 @@ impl Scene {
                 bound = bound.max(props[i].bound(8.));
             }
             for p in ridden.iter().flatten(){let body=r.riders.bodies().find(|(id,_)|*id==p.vehicle.id()).ok_or(Error::ForeignSource)?.1;bound=bound.max(super::prop_impacts::Motion::sample(&self.backend,body)?.bound(8.));}
-            r.prop_effects.preflight(
-                car,
-                self.props.len() * if owned.is_some() { 2 } else { 1 },
-                bound * 2.,
-            )?;
+            if let Some((car,_))=original.as_ref(){r.prop_effects.preflight(car,self.props.len()*if owned.is_some(){2}else{1},bound*2.)?;}
             if let Some((_, c, _)) = owned.as_ref() {
                 r.prop_effects
                     .preflight(c, self.props.len() * 2, bound * 2.)?;
@@ -587,9 +612,9 @@ impl Scene {
             for p in ridden.iter().flatten(){r.npc_prop_effects.preflight(&p.vehicle.car,self.props.len(),bound*2.)?;}
             if ridden.iter().flatten().count()>super::npc_prop_impacts::ACTORS{return Err(Error::Limit);}
             r.proxies.before(&mut self.backend, input)?;
-            let before = [car.x, car.y];
+            let before=original.as_ref().map(|(car,_)|[car.x,car.y]);
             let peer_before = owned.as_ref().map(|(_, c, _)| [c.x, c.y]);
-            r.hatch.update(&mut self.backend, controls, tires)?;
+            if let Some(h)=r.hatch.as_mut(){h.update(&mut self.backend,original.as_ref().unwrap().1,tires.unwrap())?;}
             if let Some((_, source, ctl)) = owned.as_ref() {
                 r.owned.as_mut().unwrap().hatch.update(
                     &mut self.backend,
@@ -599,19 +624,18 @@ impl Scene {
                 )?;
             }
             r.riders.update(&mut self.backend,ridden,road)?;
-            let am = super::prop_impacts::Motion::sample(&self.backend, chassis)?;
+            let am=chassis.map(|c|super::prop_impacts::Motion::sample(&self.backend,c)).transpose()?;
             let bm = peer
                 .map(|p| super::prop_impacts::Motion::sample(&self.backend, p))
                 .transpose()?;
-            let a_velocity = self.backend.world.bodies[chassis.body].linvel();
-            let a_omega = self.backend.world.bodies[chassis.body].angvel();
+            let a_motion=chassis.map(|c|{let b=&self.backend.world.bodies[c.body];(b.linvel(),b.angvel())});
             let peer_motion = peer.map(|p| {
                 let b = &self.backend.world.bodies[p.body];
                 (b.linvel(), b.angvel())
             });
             let mut dynamic=[None;actors::CAPACITY+2];
-            dynamic[0]=Some((None,chassis,am,car.mass()));
-            let mut n=1;
+            let mut n=0;
+            if let Some((car,_))=original.as_ref(){dynamic[n]=Some((None,chassis.unwrap(),am.unwrap(),car.mass()));n+=1;}
             if let Some((id,c,_))=owned.as_ref(){dynamic[n]=Some((Some(*id),peer.unwrap(),bm.unwrap(),c.mass()));n+=1;}
             for (id,body) in r.riders.bodies(){dynamic[n]=Some((Some(id),body,super::prop_impacts::Motion::sample(&self.backend,body)?,ridden.iter().flatten().find(|p|p.vehicle.id()==id).ok_or(Error::ForeignSource)?.vehicle.car.mass()));n+=1;}
             dynamic[..n].sort_unstable_by_key(|v|v.as_ref().unwrap().0.map_or(0,|id|id.encoded()));
@@ -669,27 +693,18 @@ impl Scene {
                 v.hatch.publish(&self.backend, epoch, c)?;
                 v.last = Some(readback(c)?);
             }
-            r.hatch.publish(&self.backend, epoch, car)?;
-            r.last = Some(readback(car)?);
+            if let Some((car,_))=original.as_mut(){r.hatch.as_mut().unwrap().publish(&self.backend,epoch,car)?;r.last=Some(readback(car)?);}
+            r.last_step=Some(self.steps);
             r.pending = true;
             r.prop_effects.begin();
             r.npc_prop_effects.begin(epoch,self.steps);
             if let Some(t) = self.trunks.as_mut() {
                 t.begin();
             }
-            let a = self.finish_r2_body(
-                r.hatch.take_landing(),
-                &mut r.prop_effects,
-                None,
-                car,
-                controls,
-                before,
-                chassis,
-                am,
-                &props,
-                a_velocity,
-                a_omega,
-            )?;
+            let a=if let Some((car,controls))=original.as_mut(){
+                let(v,w)=a_motion.unwrap();
+                Some(self.finish_r2_body(r.hatch.as_mut().unwrap().take_landing(),&mut r.prop_effects,None,car,*controls,before.unwrap(),chassis.unwrap(),am.unwrap(),&props,v,w)?)
+            }else{None};
             let other = if let Some((id, c, ctl)) = owned.as_mut() {
                 let (v, w) = peer_motion.unwrap();
                 Some(self.finish_r2_body(

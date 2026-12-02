@@ -12,7 +12,9 @@ export function validateOwnedCarR2(s,vehicle='van'){
  if(!p.r2){assert.equal(p.scene.steps,0);return null;}
  const r=p.r2,v=r.owned_four_wheel??r.owned_van;
  if(r.owned_four_wheel)assert.equal(v.class,vehicle);else assert.equal(vehicle,'van');
- assert(v?.id&&r.proxy_slots===41,'actual owned Van controller absent');
+ assert(v?.id,'actual owned Van controller absent');
+ if(r.local_envelope){assert.equal(r.local_envelope.scope,'local_road_police_inspector');assert.equal(r.local_envelope.actors,66);assert.equal(r.proxy_slots,r.local_envelope.actors);}
+ else assert.equal(r.proxy_slots,41,'immutable historical roster');
  assert(!r.proxies.some(a=>a.key?.Car&&same(a.key.Car,v.id)),'Van also admitted as a kinematic peer');
  if(!r.readback||!v.readback){assert.equal(p.scene.steps,0);return null;}
  for(const b of[r.readback,v.readback]){
@@ -45,6 +47,7 @@ export function selfTest(){
  const id={slot:3,generation:1};
  const s={physics:{reservation_bytes:64*1024*1024,requested:true,compiled:true,r2_requested:true,ready:true,r2_ready:true,error:null,r2_consumer_wait:null,r2_unsupported_trunk:null,epoch:2,scene:{steps:4,owned_bytes:400000,shape_reservation_bytes:33000000},r2:{proxy_slots:41,proxies:[],readback:b([1,2]),owned_van:{id,readback:b([3,4])}}},game:{elapsed:4/60,car:{class:'van',body_style:'default',physical_spec:{mass:2200,weather:1.1},x:3,y:4}},player_vehicle:{id,parked:{car:{class:'hatch',x:1,y:2}}}};
  validateVanR2(s);
+ const local=structuredClone(s);Object.assign(local.physics,{reservation_bytes:96*1024*1024,owner_record_reservation_bytes:2*1024*1024,shape_reservation_limit_bytes:94*1024*1024,aggregate_owner_record_reservation_bytes:2067756});Object.assign(local.physics.r2,{active:true,proxy_slots:66,known_record_capacity_bytes:1856553,primitive_shape_capacity_bytes:8704,local_envelope:{scope:'local_road_police_inspector',road_peers:32,chase_peers:16,people:17,actors:66,pair_records:2278,host_record_bytes:192,footprint_inputs:103,global_city_union:'required_open'}});validateVanR2(local);local.physics.r2.local_envelope.actors=65;assert.throws(()=>validateVanR2(local));
  const modern=structuredClone(s);modern.physics.r2.owned_four_wheel={...modern.physics.r2.owned_van,class:'van'};validateOwnedCarR2(modern,'van');modern.physics.r2.owned_four_wheel.class='sedan';assert.throws(()=>validateOwnedCarR2(modern,'van'));
  for(const mutate of[s=>s.physics.r2.owned_van.readback.motion={...m,sequence:3},s=>s.game.car.class='sedan',s=>s.physics.scene.steps++,s=>s.physics.r2.proxies=[{key:{Car:id}}]]){const bad=structuredClone(s);mutate(bad);assert.throws(()=>validateVanR2(bad));}
 }

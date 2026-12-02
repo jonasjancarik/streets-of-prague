@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 // Both immutable historical 64 MiB candidates and the measured native 96 MiB
 // partition are supported. Neither permits an uncharged/unbounded Scene.
 export function sceneBudget(p){
@@ -8,6 +9,7 @@ export function sceneBudget(p){
   const records=p.owner_record_reservation_bytes??1024*1024;
   assert(records===1024*1024 || (p.reservation_bytes===96*1024*1024 && records===2*1024*1024),'unknown physics owner partition');
   assert(p.scene.owned_bytes<=records,'physics owner records exceed charged partition');
+  if(p.r2?.local_envelope)checkLocalR2({physics:p});
   const shapes=p.reservation_bytes-records;
   assert(p.shape_reservation_limit_bytes===undefined || p.shape_reservation_limit_bytes===shapes,'physics shape partition mismatch');
   assert(p.scene.shape_reservation_bytes<=shapes,'actual shapes exceed charged Scene share');

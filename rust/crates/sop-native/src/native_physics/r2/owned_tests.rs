@@ -249,6 +249,53 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
         scene.steps(),
         id
     );
+    // The real arrest transition can retire Original while this exact leased
+    // vehicle and the same physics world continue. Logical Car storage is
+    // deliberately retained here and must never become another collider.
+    let original_handle=scene.r2_body().unwrap().body;
+    let owned_handle=scene.r2.as_ref().unwrap().owned.as_ref().unwrap().hatch.body();
+    let storage=(hatch.x,hatch.y,hatch.external_motion);
+    let steps=scene.steps();
+    scene.retire_r2_car(1,None).unwrap();
+    assert!(scene.r2_body().is_none());
+    assert!(!scene.backend.world.bodies.contains(original_handle));
+    assert!(scene.retire_r2_car(1,None).is_err(),"Original retirement is once only");
+    scene.set_r2_walker_support(Some(([van.car.x,van.car.y],[0.,0.]))).unwrap();
+    let vm=pose(&van.car,&van.support,&tile.world);
+    scene.prepare_r2_support_original(None,Some((&van.car,vm))).unwrap();
+    assert_eq!(scene.prepare_r2_trunks_original(1,Some(&trees),None,&input,Some((&van.car,vm)),&std::array::from_fn(|_|None)).unwrap(),None);
+    scene.prepare_r2_original(1,None,&input).unwrap();
+    scene.prepare_r2_owned_original(1,id,&van.car,vm,None).unwrap();
+    scene.run_r2_without_original(1,Some((id,&mut van.car,None)),&input,Default::default(),&mut std::array::from_fn(|_|None)).unwrap();
+    scene.take_r2_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
+    assert_eq!(scene.steps(),steps+1);
+    assert_eq!(scene.r2_contacts_stamp().unwrap(),(1,steps+1));
+    assert_eq!(scene.r2.as_ref().unwrap().owned.as_ref().unwrap().hatch.body(),owned_handle);
+    assert_eq!((hatch.x,hatch.y,hatch.external_motion),storage);
+    assert!(!scene.r2_status()["original_present"].as_bool().unwrap());
+    // Removing the other real chassis leaves the SAME World stepping rather
+    // than resurrecting the retired Original from its logical storage.
+    scene.retire_r2_car(1,Some(id)).unwrap();
+    scene.prepare_r2_original(1,None,&input).unwrap();
+    scene.run_r2_without_original(1,None,&input,Default::default(),&mut std::array::from_fn(|_|None)).unwrap();
+    scene.take_r2_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
+    assert_eq!(scene.steps(),steps+2);
+    assert!(scene.r2_body().is_none()&&scene.r2_owned_id().is_none());
+    if class==FourWheelClass::Van {
+        let mut cold=Scene::new(1,scene.map.clone(),scene.assets.clone(),Limits{shape_bytes:63*1024*1024,..Default::default()}).unwrap();
+        cold.expect(1,ticket).unwrap();
+        cold.install(1,ticket,Cooked::prepare(tile.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();
+        cold.set_r2_walker_support(Some(([1.,-179.],[0.,0.]))).unwrap();
+        cold.prepare_r2_support_original(None,None).unwrap();
+        cold.prepare_r2_original(1,None,&input).unwrap();
+        assert!(cold.r2_body().is_none());
+        let bodies=cold.backend.world.bodies.len();
+        cold.run_r2_without_original(1,None,&input,Default::default(),&mut std::array::from_fn(|_|None)).unwrap();
+        cold.take_r2_prop_impacts(1).unwrap();cold.acknowledge_r2(1).unwrap();
+        assert_eq!((cold.steps(),cold.backend.world.bodies.len()),(1,bodies));
+        assert!(cold.r2_body().is_none());
+        assert_eq!((hatch.x,hatch.y,hatch.external_motion),storage);
+    }
 }
 
 #[test]

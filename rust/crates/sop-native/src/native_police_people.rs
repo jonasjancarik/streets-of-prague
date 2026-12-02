@@ -13,6 +13,19 @@ pub struct ContactOwner<'a, 'b, H: HostBodies, E: Environment> {
     pub dim: f64,
 }
 impl<H: HostBodies, E: Environment> ContactOwner<'_, '_, H, E> {
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn r2_key(&self,id:CityActorId)->Option<ExternalKey>{
+        if self.inspector.as_deref().is_some_and(|i|i.r2_people.contains(id)){Some(ExternalKey{id,owner:ExternalOwner::Inspector})}
+        else if self.bodies.police.as_deref().is_some_and(|p|p.r2_people.contains(id)){Some(ExternalKey{id,owner:ExternalOwner::Officer})}
+        else{None}
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn consume_r2(&mut self,stamp:(u64,u64),key:ExternalKey,live:bool)->Result<crate::native_crowd::rigid_contacts::Outcome,NetworkError>{
+        match key.owner{
+            ExternalOwner::Inspector=>self.inspector.as_deref_mut().ok_or(NetworkError::Invalid("R2 Inspector witness absent"))?.r2_people.consume(stamp,key.id,live),
+            ExternalOwner::Officer=>self.bodies.police.as_deref_mut().ok_or(NetworkError::Invalid("R2 officer witness absent"))?.r2_people.consume(stamp,key.id,live),
+        }
+    }
     fn index(&self, key: ExternalKey) -> Result<usize, NetworkError> {
         if key.owner != ExternalOwner::Officer {
             return Err(NetworkError::Invalid("foreign external person owner"));

@@ -483,13 +483,16 @@ impl Scene {
         car:&sop_core::driving::Car,matrix:[[f64;4];4],input:&actors::Inputs,
         owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,ridden:&super::ridden::PreparedInputs<'_>,
     )->Result<Option<(TileId,usize)>,Error>{
+        self.prepare_r2_trunks_original(epoch,source,Some((car,matrix)),input,owned,ridden)
+    }
+    pub fn prepare_r2_trunks_original(&mut self,epoch:u64,source:Option<&Arc<PreparedTrees>>,original:Option<(&sop_core::driving::Car,[[f64;4];4])>,input:&actors::Inputs,owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,ridden:&super::ridden::PreparedInputs<'_>)->Result<Option<(TileId,usize)>,Error>{
         self.check_epoch(epoch)?;
-        RigidPose::from_matrix(matrix)?;
+        if let Some((_,matrix))=original{RigidPose::from_matrix(matrix)?;}
         if self.r2.as_ref().is_some_and(|r| r.pending) {
             return Err(Error::ForeignSource);
         }
         let Some(source) = source else {
-            if let Some(hit)=self.r2_standing_contact(car,matrix,input)?{return Ok(Some(hit));}
+            if let Some((car,matrix))=original&&let Some(hit)=self.r2_standing_contact(car,matrix,input)?{return Ok(Some(hit));}
             if let Some((c,m))=owned&&let Some(hit)=self.r2_standing_contact(c,m,input)?{return Ok(Some(hit));}
             for p in ridden.iter().flatten(){if let Some(hit)=self.r2_standing_contact(&p.vehicle.car,p.matrix,input)?{return Ok(Some(hit));}}
             return Ok(None);
@@ -519,37 +522,17 @@ impl Scene {
             None
         };
         let bank = self.trunks.as_ref().or(cold.as_ref()).unwrap();
-        let d = car.dimensions();
-        let m = DMat4::from_cols_array_2d(&matrix);
-        let peer = input
-            .iter()
-            .map(|p| DVec3::from_array(p.velocity).length())
-            .fold(0., f64::max);
-        let spin = car.external_motion.map_or(car.w.abs(), |v| {
-            DVec3::from_array(v.angular_velocity).length()
-        });
-        let accel = car
-            .four_wheel()
-            .ok_or(Error::Invalid)?
-            .physical_spec
-            .accel
-            .abs();
-        let margin =
-            (car.speed() + 2.5 * peer + spin * d.length) * DT + 2. * accel * DT * DT + 0.05;
-        if !margin.is_finite() || margin > 5. {
-            return Err(Error::Limit);
+        let peer=input.iter().map(|p|DVec3::from_array(p.velocity).length()).fold(0.,f64::max);
+        let primary_speed=original.map_or_else(||owned.map_or(0.,|(c,_)|c.speed()).max(ridden.iter().flatten().map(|p|p.vehicle.car.speed()).fold(0.,f64::max)),|(c,_)|c.speed());
+        let mut bodies=[None;34+super::ridden::CAPACITY];
+        if let Some((car,matrix))=original{
+            let d=car.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
+            let spin=car.external_motion.map_or(car.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
+            let accel=car.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel.abs();
+            let margin=(car.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
+            if !margin.is_finite()||margin>5.{return Err(Error::Limit);}
+            bodies[0]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|[0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z)))))).expand(margin));
         }
-        let mut bodies = [None; 34+super::ridden::CAPACITY];
-        bodies[0] = Some(
-            Bounds::points([-d.length / 2., d.length / 2.].into_iter().flat_map(|x| {
-                [0., d.height].into_iter().flat_map(move |y| {
-                    [-d.width / 2., d.width / 2.]
-                        .into_iter()
-                        .map(move |z| m.transform_point3(DVec3::new(x, y, z)))
-                })
-            }))
-            .expand(margin),
-        );
         if let Some((c,matrix))=owned{
             let d=c.dimensions();let m=DMat4::from_cols_array_2d(&matrix);
             let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
@@ -583,7 +566,7 @@ impl Scene {
             let aabb = c.shape().compute_aabb(&at);
             let velocity = DVec3::from_array(self.backend.velocity(p.body)).length();
             let omega = DVec3::from_array(self.backend.angular_velocity(p.body)).length();
-            let extra = (velocity + omega * 2. + car.speed() * 2.5) * DT + 0.25;
+            let extra = (velocity + omega * 2. + primary_speed * 2.5) * DT + 0.25;
             if !extra.is_finite() || extra > 5. {
                 return Err(Error::Limit);
             }

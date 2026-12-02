@@ -12,14 +12,18 @@ use rapier3d_f64::{
 use sop_core::city_identity::CityActorId;
 #[allow(clippy::duplicate_mod,reason="Exact bounded actor-pair layout shared with standalone native carriers")]
 #[path="../native_contact_capacity.rs"]
-pub(super) mod contact_capacity;
+pub(crate) mod contact_capacity;
 pub const CAPACITY:usize=contact_capacity::ACTORS;
 const CONTACT_CAPACITY:usize=contact_capacity::PAIRS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Key {
     Car(Option<CityActorId>),
     Person(CityActorId),
+    ExternalPerson(CityActorId),
     Walker,
+}
+impl Key {
+    fn city_id(self)->Option<CityActorId>{match self{Self::Car(id)=>id,Self::Person(id)|Self::ExternalPerson(id)=>Some(id),Self::Walker=>None}}
 }
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub enum Primitive {
@@ -168,7 +172,7 @@ impl Inputs {
         if self.values[..self.len]
             .iter()
             .flatten()
-            .any(|v| v.key == s.key)
+            .any(|v| v.key == s.key || s.key.city_id().is_some_and(|id|v.key.city_id()==Some(id)))
         {
             return Err(Error::ForeignSource);
         }
@@ -176,8 +180,8 @@ impl Inputs {
             return Err(Error::Limit);
         }
         let cars = self.cars + usize::from(matches!(s.key, Key::Car(_)));
-        let people = self.people + usize::from(matches!(s.key, Key::Person(_)));
-        if cars > 32 || people > 8 {
+        let people = self.people + usize::from(matches!(s.key, Key::Person(_)|Key::ExternalPerson(_)));
+        if cars > contact_capacity::CARS || people > contact_capacity::PEOPLE {
             return Err(Error::Limit);
         }
         self.values[self.len] = Some(s);
@@ -236,6 +240,13 @@ impl Default for Proxies {
 impl Proxies {
     pub(super) const fn heap_capacity_bytes() -> usize {
         CONTACT_CAPACITY * std::mem::size_of::<Option<Contact>>()
+    }
+    pub(super) fn retire_car(&mut self,b:&mut Backend,id:Option<CityActorId>)->usize{
+        let key=Key::Car(id);let mut removed=0;
+        for s in &mut self.slots{if s.is_some_and(|s|s.source.key==key){b.remove(s.take().unwrap().body);removed+=1;}}
+        let mut n=0;
+        for i in 0..self.len{if let Some(c)=self.contacts[i]&&c.source!=id&&c.key!=key{self.contacts[n]=Some(c);n+=1;}}
+        self.contacts[n..self.len].fill(None);self.len=n;removed
     }
     /// Cold synchronization only. A changed identity/primitive requires a new
     /// shape; the caller must complete this before admission of the fixed tick.

@@ -283,6 +283,7 @@ pub struct Scene {
     proxy: Option<(Body, [f64; 3])>,
     r2: Option<Box<r2::R2>>,
     r2_ridden_footprints:[Option<pins::Footprint>;actors::CAPACITY],
+    r2_walker_support:Option<pins::Footprint>,
     trunks: Option<Box<trunks::Trunks>>,
     pins: pins::Pins,
     poses: Vec<Pose>,
@@ -311,8 +312,8 @@ impl Scene {
         {
             return Err(Error::Limit);
         }
-        // Props + legacy/physical Hatch + two source-owner trunk pins fit the
-        // existing hard40-footprint envelope; no new residency limit.
+        // Local actors, props and explicit support owners share the named
+        // footprint envelope; distinct resident tile pins remain capped at64.
         let pins = pins::Pins::new(map.clone(), limits.chunks, limits.props + 5 + actors::CAPACITY)
             .map_err(|_| Error::Limit)?;
         Ok(Self {
@@ -328,6 +329,7 @@ impl Scene {
             proxy: None,
             r2: None,
             r2_ridden_footprints:[None;actors::CAPACITY],
+            r2_walker_support:None,
             trunks: None,
             pins,
             poses: Vec::with_capacity(limits.props),
@@ -647,7 +649,7 @@ impl Scene {
         });
         let trunks=self.trunks.iter().flat_map(|t|t.pins(&self.map));
         self.pins
-            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().flatten().copied()))
+            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().flatten().copied()).chain(self.r2_walker_support))
             .map_err(|e| match e {
                 pins::Error::ForeignMap => Error::ForeignMap,
                 pins::Error::Limit => Error::Limit,

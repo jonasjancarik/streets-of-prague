@@ -15,6 +15,8 @@ pub(crate) struct Frame {
     delivered: [bool; 8],
 }
 impl Frame {
+    pub fn prepared(&self)->bool{self.stamp.is_some()}
+    pub fn contains(&self,id:CityActorId)->bool{self.ids.contains(&Some(id))}
     pub fn begin(
         &mut self,
         stamp: (u64, u64),

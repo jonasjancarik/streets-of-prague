@@ -942,6 +942,9 @@ fn external_normal_receipt_keeps_hatch_authority_and_same_legacy_lease_once() {
     motion.preflight_external_contacts(1).unwrap();
     let mut records=[None;32];records[0]=Some(ExternalContact{source:Key::Foreground,response:ExternalResponse::LegacyRelay,other:Key::City(id),owner:7,sequence:1,
         contact:sop_core::driving::body_contact::Contact{hit:4.,point:[1.,0.3],normal:[1.,0.],impulse:true},impulse:[1800.,0.],incoming_velocity:[4.,0.],other_velocity:[0.;2]});
+    assert_eq!(motion.queue_external_contacts_iter(7,1,[records[0],records[0]].into_iter()),Err(Error::Invalid));
+    assert!(!motion.has_external_contacts(),"failed streamed validation must not publish a prefix");
+    assert!(ids.is_live(id));assert!(motion.loose().is_empty());
     motion.queue_external_contacts(7,1,&records).unwrap();
     assert_eq!(motion.queue_external_contacts(7,1,&records),Err(Error::Sequence));
     // The genuine legacy actor can move later in its normal phase. Identity,

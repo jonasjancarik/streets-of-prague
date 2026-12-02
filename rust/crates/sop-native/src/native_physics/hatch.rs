@@ -206,9 +206,6 @@ impl Hatch {
     pub(super) fn take_landing(&mut self) -> Option<sop_core::physical::Landing> {
         self.landing.take()
     }
-    pub(super) fn next_sequence(&self) -> Result<u64, Error> {
-        self.sequence.checked_add(1).ok_or(Error::Limit)
-    }
     pub(super) fn body(&self) -> rapier3d_f64::dynamics::RigidBodyHandle {
         self.vehicle.chassis_handle()
     }

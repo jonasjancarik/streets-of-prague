@@ -16,8 +16,10 @@ use sop_core::{
 };
 #[allow(clippy::duplicate_mod,reason="Exact bounded actor-pair layout shared with standalone native carriers")]
 #[path="native_contact_capacity.rs"]
+#[allow(dead_code,reason="Same exact local envelope also serves Scene and police CPU carriers")]
 mod contact_capacity;
 pub const EXTERNAL_CONTACT_CAPACITY:usize=contact_capacity::PAIRS;
+const _:()=assert!(std::mem::size_of::<Option<ExternalContact>>()<=contact_capacity::HOST_CONTACT_RECORD_BYTES);
 const _:()=assert!(std::mem::size_of::<Option<(CityActorId,[f64;2])>>()<=32);
 use std::sync::{
     Arc,
@@ -317,6 +319,7 @@ pub struct Counters {
 }
 pub struct NativeMotion {
     external_contacts:Vec<Option<ExternalContact>>,
+    external_scratch:Vec<Option<ExternalContact>>,
     external_falls:[Option<(CityActorId,[f64;2])>;contact_capacity::ACTORS],
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
     last_external:Option<(u64,u64)>,
@@ -367,6 +370,7 @@ impl NativeMotion {
         seen.resize(limits.slots, None);
         Ok(Self {
             external_contacts:vec![None;32],
+            external_scratch:vec![None;32],
             external_falls:[None;contact_capacity::ACTORS],
             last_external:None,
             loose,
@@ -517,6 +521,13 @@ impl NativeMotion {
     }
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
     pub fn has_external_contacts(&self)->bool{self.external_contacts.iter().any(Option::is_some)||self.external_falls.iter().any(Option::is_some)}
+    /// Only the actual Source retirement consumer calls this. Unrelated solved
+    /// pairs retain their exact order and can still be delivered in this phase.
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Actual Source body retirement is an R2 consumer"))]
+    pub fn retire_external_body(&mut self,key:Key){
+        for c in &mut self.external_contacts{if c.is_some_and(|c|c.source==key||c.other==key){*c=None;self.counters.external_retired_before_effects+=1;}}
+        if let Key::City(id)=key{for f in &mut self.external_falls{if f.is_some_and(|(i,_)|i==id){*f=None;self.counters.external_retired_before_effects+=1;}}}
+    }
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
     pub fn preflight_external_contacts(&self,n:usize)->Result<(),Error>{
         if self.fatal.is_some()||self.has_external_contacts()||self.advanced{return Err(Error::Sequence);}
@@ -527,6 +538,8 @@ impl NativeMotion {
         if self.has_external_contacts(){return Err(Error::Sequence);}
         if self.external_contacts.capacity()<EXTERNAL_CONTACT_CAPACITY{self.external_contacts.try_reserve_exact(EXTERNAL_CONTACT_CAPACITY-self.external_contacts.len()).map_err(|_|Error::Limit)?;}
         if self.external_contacts.capacity()>EXTERNAL_CONTACT_CAPACITY{return Err(Error::Limit);}
+        if self.external_scratch.capacity()<EXTERNAL_CONTACT_CAPACITY{self.external_scratch.try_reserve_exact(EXTERNAL_CONTACT_CAPACITY-self.external_scratch.len()).map_err(|_|Error::Limit)?;}
+        if self.external_scratch.capacity()>EXTERNAL_CONTACT_CAPACITY{return Err(Error::Limit);}
         Ok(())
     }
     pub fn initial_external_ready(&self)->bool{
@@ -556,16 +569,22 @@ impl NativeMotion {
         Ok(())
     }
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
+    #[allow(dead_code,reason="Slice-based existing CPU carriers; live R2 streams the identical checked records")]
     pub fn queue_external_contacts(&mut self,owner:u64,sequence:u64,records:&[Option<ExternalContact>])->Result<(),Error>{
+        self.queue_external_contacts_iter(owner,sequence,records.iter().copied())
+    }
+    pub fn queue_external_contacts_iter(&mut self,owner:u64,sequence:u64,records:impl Iterator<Item=Option<ExternalContact>>)->Result<(),Error>{
         if owner==0||sequence==0||self.external_contacts.iter().any(Option::is_some)
             ||self.last_external.is_some_and(|(o,s)|o==owner&&s>=sequence){return Err(Error::Sequence);}
-        for (i,c) in records.iter().enumerate(){if let Some(c)=c
+        self.external_scratch.clear();
+        for c in records{if let Some(c)=c
             && (c.owner!=owner||c.sequence!=sequence||c.other==c.source
                 ||!c.impulse.into_iter().chain(c.incoming_velocity).chain(c.other_velocity).chain(c.contact.point).chain(c.contact.normal).chain([c.contact.hit]).all(f64::is_finite)
-                ||records[..i].iter().flatten().any(|r|(r.source==c.source&&r.other==c.other)||(r.source==c.other&&r.other==c.source))){return Err(Error::Invalid);}
+                ||self.external_scratch.iter().flatten().any(|r|(r.source==c.source&&r.other==c.other)||(r.source==c.other&&r.other==c.source))){return Err(Error::Invalid);}
+            if self.external_scratch.len()==self.external_scratch.capacity()||self.external_scratch.len()==self.external_contacts.capacity(){return Err(Error::Limit);}
+            self.external_scratch.push(c);
         }
-        if records.len()>self.external_contacts.capacity(){return Err(Error::Limit);}
-        self.external_contacts.clear();self.external_contacts.extend_from_slice(records);self.last_external=Some((owner,sequence));Ok(())
+        self.external_contacts.clear();self.external_contacts.extend_from_slice(&self.external_scratch);self.last_external=Some((owner,sequence));Ok(())
     }
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Same-Scene native Bike fall delivery"))]
     pub fn queue_external_falls(&mut self,owner:u64,sequence:u64,falls:impl Iterator<Item=(CityActorId,[f64;2])>)->Result<(),Error>{
@@ -585,7 +604,7 @@ impl NativeMotion {
         self.counters
     }
     pub fn scratch_bytes(&self) -> usize {
-        64 + self.external_contacts.capacity()*std::mem::size_of::<Option<ExternalContact>>()
+        64 + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<ExternalContact>>()
             + self.loose.capacity() * std::mem::size_of::<LooseVehicle>()
             + self.indices.capacity() * std::mem::size_of::<Option<usize>>()
             + (self.done.capacity() + self.seen.capacity())

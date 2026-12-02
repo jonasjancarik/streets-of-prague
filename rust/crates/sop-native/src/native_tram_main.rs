@@ -90,6 +90,8 @@ pub struct State {
     completed_frames: u64,
     completed_world_steps: u64,
     completed_world_time: f64,
+    #[cfg(feature="rapier-physics")]
+    fixed_clock: crate::native_physics_main::clock::TransitClock,
     prepared: Option<Arc<crate::native_tram_assets::Prepared>>,
     cpu: Option<TemporaryCpu>,
     cpu_compact: bool,
@@ -116,6 +118,8 @@ impl Default for State {
             completed_frames: 0,
             completed_world_steps: 0,
             completed_world_time: 0.,
+            #[cfg(feature="rapier-physics")]
+            fixed_clock: Default::default(),
             prepared: None,
             cpu: None,
             cpu_compact: false,
@@ -161,6 +165,8 @@ impl State {
         self.permit = None;
         self.ride_at = None;
         self.frame = None;
+        #[cfg(feature="rapier-physics")]
+        self.fixed_clock.discard();
         self.world_step = false;
         self.epoch = epoch;
         self.hold = None;
@@ -362,13 +368,17 @@ impl State {
         Some(&self.rows)
     }
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["F_driving","ambient_stop_queues","rapier_tram_proxies"]})
+        #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
+        #[cfg(not(feature="rapier-physics"))] let fixed_remainder:Option<f64>=None;
+        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["F_driving","ambient_stop_queues","rapier_tram_proxies"]})
     }
 }
 impl App {
     /// One actual real-frame credit; partial readiness retains its remaining
     /// world prefix and controls without replaying Wallet/PID/input edges.
     pub(super) fn tick_tram_frame(&mut self, real_dt: f64) -> Result<bool> {
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2&&self.game.paused{self.tram_service.fixed_clock.discard();}
         if let Some(error) = &self.tram_service.error {
             anyhow::bail!("tram service: {error}")
         }
@@ -442,6 +452,8 @@ impl App {
             let bus_steps=self.bus_begin_frame(real_dt,tram_priority)?;
             let steps=if tram_priority{tram_steps}else{bus_steps.unwrap_or(tram_steps)};
             let steps=self.funicular_frame_steps(real_dt,steps)?;
+            #[cfg(feature="rapier-physics")]
+            let steps=if self.options.rapier_r2{self.tram_service.fixed_clock.steps(steps)?}else{steps};
             // Source main.ts3306-3308: unscaled Wallet and PID before simulation.
             self.progress.wallet.update(steps.real_dt);
             if let Some(owner)=&mut self.tram_service.owner{owner.begin_real_frame(steps.real_dt)?;}

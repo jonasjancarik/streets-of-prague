@@ -28,6 +28,20 @@ fn actual_support_pose(
         Err(error) => anyhow::bail!("R1 actual support pose: {error:?}"),
     }
 }
+#[cfg(feature="rapier-physics")]
+pub(super) fn walker_anchor(game:&Game,ground:&impl Ground)->Result<Option<[[f64;4];4]>>{
+    let w=&game.walker;
+    if !ground.ready(w.x,w.y){return Ok(None);}
+    let mut support=game.walker_support.clone();support.track(ground,w.x,w.y);
+    let Some(z)=support.height else{return Ok(None);};
+    anyhow::ensure!([w.x,w.y,w.h,w.z,z].into_iter().all(f64::is_finite),"R2 actual Walker anchor");
+    Ok(Some(glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(w.h),glam::DVec3::new(w.x,z+w.z,-w.y)).to_cols_array_2d()))
+}
+#[cfg(feature="rapier-physics")]
+pub(super) fn without_original_anchor(player:&crate::native_player_vehicle::NativePlayerVehicle,game:&Game,ground:&impl Ground)->Result<Option<[[f64;4];4]>>{
+    if let Some(id)=player.city_id()&&let Some((car,support))=player.body(game,Key::City(id)){return actual_support_pose(car,support,ground);}
+    walker_anchor(game,ground)
+}
 pub fn initialize_driven_original(
     player: &crate::native_player_vehicle::NativePlayerVehicle,
     game: &mut Game,
@@ -56,6 +70,11 @@ pub fn finish(
     if !physics.requested() {
         return Ok(());
     }
+    #[cfg(feature="rapier-physics")]
+    if player.body(game,Key::Foreground).is_none(){
+        let matrix=without_original_anchor(player,game,ground)?.context("R2 actual no-Original contact anchor unready")?;
+        physics.finish_r2_anchor(epoch,native_physics_main::DT,matrix)?;return Ok(());
+    }
     let (car, support) = player
         .body(game, Key::Foreground)
         .context("R1 original Hatch owner absent")?;
@@ -80,6 +99,11 @@ pub fn finish_owned(
     if !physics.requested() {
         return Ok(());
     }
+    #[cfg(feature="rapier-physics")]
+    if host.body(Key::Foreground).is_none(){
+        let matrix=if let Some(b)=host.body(host.controlled_key()){actual_support_pose(b.car,b.support,ground)?}else{walker_anchor(host.game(),ground)?}.context("R2 no-Original owned contact anchor unready")?;
+        physics.finish_r2_anchor(epoch,native_physics_main::DT,matrix)?;return Ok(());
+    }
     let b = host
         .body(Key::Foreground)
         .context("R1 original Hatch contact owner absent")?;
@@ -98,9 +122,12 @@ pub fn finish_owned(
 impl App {
     pub(super) fn physics_status(&self)->serde_json::Value {
         let mut status=self.physics.status();
+        status["actor_anchor"]=serde_json::json!(if self.player_vehicle.original_present(){"original_vehicle"}else if self.player_vehicle.city_id().is_some(){"owned_city_vehicle"}else{"walker"});
+        #[cfg(feature="rapier-physics")]
+        {status["held_source_prefix"]=self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch).into();}
         status["io"]=self.streaming.as_ref().map(|s|s.physics_io_status()).into();
         #[cfg(feature="rapier-physics")]
-        if self.options.rapier_r2{status["r2_people"]=self.city_crowd.as_ref().map(|c|c.rigid_contacts.status()).into();}
+        if self.options.rapier_r2{status["r2_people"]=self.city_crowd.as_ref().map(|c|c.rigid_contacts.status()).into();status["r2_external_people"]=serde_json::json!({"officers":self.police.owner.as_ref().map(|p|p.r2_people.status()),"inspector":self.police.inspector.as_ref().map(|i|i.r2_people.status())});}
         status
     }
     pub(super) fn advance_r1_frame(&mut self, elapsed: f64) -> Result<()> {
@@ -135,6 +162,12 @@ impl App {
             return Ok(());
         };
         let ground = GroundView::new(&mvp.world, Some(stream));
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2&&self.player_vehicle.body(&self.game,Key::Foreground).is_none(){
+            let Some(matrix)=without_original_anchor(&self.player_vehicle,&self.game,&ground)? else{self.physics.hold_support();return Ok(());};
+            self.physics.configure_without_original(u64::from(self.scene_epoch),stream.physics_map_scope().context("R2 actual map scope absent")?.clone(),assets.model.clone(),[matrix[3][0],-matrix[3][2]],&stream.cache)?;
+            self.physics.refresh_demands(matrix)?;return self.physics.synchronize(&stream.cache);
+        }
         if !self.options.rapier_r2 && self.player_vehicle.controls(&self.game, Key::Foreground)
             && self.game.car.physical.is_none()
         {
@@ -194,6 +227,11 @@ impl App {
             "R1 actual bin renderer owner unavailable"
         );
         let ground = GroundView::new(&mvp.world, Some(stream));
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2&&self.player_vehicle.body(&self.game,Key::Foreground).is_none(){
+            let Some(matrix)=without_original_anchor(&self.player_vehicle,&self.game,&ground)? else{self.physics.hold_support();return Ok(false);};
+            return self.physics.begin_r2_anchor(u64::from(self.scene_epoch),dt,matrix,&stream.cache);
+        }
         let controlled = self.player_vehicle.controls(&self.game, Key::Foreground);
         // Source creates Physical on a genuine driven transition. A parked
         // null-control car is never repeatedly initialized after planting.
@@ -224,12 +262,6 @@ impl App {
             matrix,
             &stream.cache,
         )?;
-        if admitted && self.options.rapier_r2 {
-            #[cfg(feature="rapier-physics")]
-            {if !self.prepare_r2_tick()?{self.physics.discard_wall_debt();return Ok(false);}}
-            #[cfg(not(feature="rapier-physics"))]
-            anyhow::bail!("R2 requires rapier-physics");
-        }
         Ok(admitted)
     }
     pub(super) fn finish_r1_after_contacts(&mut self) -> Result<()> {

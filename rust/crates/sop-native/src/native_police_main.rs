@@ -380,6 +380,14 @@ impl native_police::arrest::Transitions for Transitions<'_> {
             }
             Retired::None => {}
         }
+        #[cfg(feature="rapier-physics")]
+        if police.r2_people.prepared(){
+            let key=match actual{Retired::Original(_)=>Some(native_motion::Key::Foreground),Retired::City(p)=>Some(native_motion::Key::City(p.vehicle().id())),Retired::None=>None};
+            if let Some(key)=key{
+                if police.r2_retired.contains(&Some(key)){return Err(NetworkError::Invalid("duplicate R2 retirement proof"));}
+                let slot=police.r2_retired.iter_mut().find(|s|s.is_none()).ok_or(NetworkError::Limit("R2 actual retirement notice"))?;*slot=Some(key);
+            }
+        }
         if let Some(contacts) = self.contacts.as_deref_mut() {
             contacts.reset();
         }
@@ -443,7 +451,7 @@ impl App {
             GroundView::new(&mvp.world, self.streaming.as_ref()).ready(target[0], target[1])
         })
     }
-    pub(super) fn step_police_arrest(&mut self, dt: f64) -> Result<()> {
+    pub(super) fn step_police_arrest(&mut self, dt: f64, resume_arrival_only: bool) -> Result<()> {
         if self.game.paused || !self.police.active() {
             return Ok(());
         }
@@ -498,7 +506,7 @@ impl App {
             epoch: self.scene_epoch,
         };
         let mut bodies = self.player_vehicle.bodies(&mut self.game);
-        scene.step(
+        if !resume_arrival_only { scene.step(
             owner,
             &mut bodies,
             traffic,
@@ -509,7 +517,7 @@ impl App {
             dt,
             &mut transition,
             &mut || self.random.draw(),
-        )?;
+        )?; }
         self.police
             .fade
             .target(scene.fade, self.launched.elapsed().as_secs_f64());

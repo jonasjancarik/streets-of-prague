@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+// Test API acceptance only. This is the explicitly bounded local milestone.
+export function checkLocalR2(s,{ready=false}={}){
+  const p=s.physics;assert(p?.compiled&&p.requested&&p.r2_requested,'actual R2 backend required');
+  assert(!p.error&&!p.scene?.fault&&!p.io?.upgrade?.error,'actual R2 fault');
+  if(p.aggregate_owner_record_reservation_bytes!==null)assert(p.aggregate_owner_record_reservation_bytes<=2*1024*1024,'actual aggregate local record reservation');
+  if(ready)assert(p.ready&&p.r2_ready&&!p.r2_consumer_wait&&!p.r2_unsupported_trunk,'actual R2 capture readiness');
+  if(p.r2?.active){const r=p.r2,e=r.local_envelope;assert.equal(e?.scope,'local_road_police_inspector');
+    assert.deepEqual([e.road_peers,e.chase_peers,e.people,e.actors,e.pair_records,e.host_record_bytes,e.footprint_inputs],[32,16,17,66,2278,192,103]);
+    assert.equal(e.global_city_union,'required_open');assert.equal(r.proxy_slots,e.actors);assert(r.known_record_capacity_bytes<2*1024*1024);assert.equal(r.primitive_shape_capacity_bytes,68*128);assert(p.scene.owned_bytes<2*1024*1024);
+    if(s.police?.body_presence)assert.equal(r.original_present,s.police.body_presence.original,'Source retirement and real chassis disagree');}
+  return s;
+}
+export function localR2Evidence(s){const p=s.physics;return p?.r2_requested?{epoch:p.epoch,ready:p.ready,r2_ready:p.r2_ready,steps:p.scene?.steps,anchor:p.actor_anchor,original_present:p.r2?.original_present,held_source_prefix:p.held_source_prefix,external_people:p.r2_external_people,local_envelope:p.r2?.local_envelope,known_record_capacity_bytes:p.r2?.known_record_capacity_bytes,aggregate_owner_record_reservation_bytes:p.aggregate_owner_record_reservation_bytes,scene_owned_bytes:p.scene?.owned_bytes,shape_bytes:p.scene?.shape_reservation_bytes,consumer_wait:p.r2_consumer_wait}:null;}

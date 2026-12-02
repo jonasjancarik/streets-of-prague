@@ -99,6 +99,16 @@ pub struct ExternalPerson {
     pub down: f64,
     pub held: bool,
 }
+/// Genuine same-Scene contact, delivered in this existing Source person phase.
+#[cfg(feature="rapier-physics")]
+pub struct RigidExternalContact {
+    pub person:ExternalKey,
+    pub car:Key,
+    pub velocity:[f64;2],
+    pub normal:[f64;2],
+    pub speed:f64,
+    pub capsule:Capsule,
+}
 /// Source police/inspector people remain in their actual owners. No lease or
 /// mutable Person escapes; foreign/stale effects must refuse without mutation.
 pub trait ExternalPeople {
@@ -222,7 +232,10 @@ struct Body {
     key: Key,
     capsule: Capsule,
     role: Role,
+    external: bool,
 }
+// The external tag fits the existing role/alignment word of each source body.
+const _:()=assert!(std::mem::size_of::<Body>()<=std::mem::size_of::<Key>()+std::mem::size_of::<Capsule>()+8);
 #[derive(Clone, Copy)]
 struct Carrier {
     key: Key,
@@ -336,6 +349,29 @@ impl NativePersonContacts {
         self.last.work += 1;
         Ok(())
     }
+    #[cfg(feature="rapier-physics")]
+    pub fn rigid_external(&mut self,owner:&mut impl PeopleHost,crowd:&NativeCrowd,ground:&impl Ground,hit:RigidExternalContact,random:&mut dyn FnMut()->f64)->Result<(),NetworkError>{
+        self.charge()?;
+        if !hit.velocity.into_iter().chain(hit.normal).chain([hit.speed,hit.capsule.mass]).all(f64::is_finite)||hit.speed<0.{return Err(NetworkError::Invalid("R2 external person values"));}
+        let p=owner.person(hit.person).ok_or(NetworkError::Invalid("R2 live external person disappeared"))?;
+        if p.held{return Err(NetworkError::Invalid("R2 external person held after preflight"));}
+        if self.events.len()+self.mutations.len()+3>self.limits.records{return Err(NetworkError::Limit("R2 external person records"));}
+        self.last.hits+=1;
+        if hit.speed>3.&&p.down<=0.{
+            let velocity=[hit.velocity[0]*0.9+hit.normal[0]*2.,hit.velocity[1]*0.9+hit.normal[1]*2.];
+            owner.knock(hit.person,velocity)?;
+            self.mutation(Mutation::ExternalKnock{person:hit.person,car:hit.car,velocity})?;
+            self.event(Event::PersonCrash{car:hit.car,point:p.point,speed:hit.speed,mass:hit.capsule.mass})?;
+            if owner.host().controls(hit.car){owner.hit_by_player(hit.person,p.point,crowd,random)?;}
+        }
+        // Rapier already supplied the physical response. Only the established
+        // Source person correction is applied, using the actual car capsule.
+        if let Some(c)=hit.capsule.hit(p.point,Some(p.height),0.3)?&&self.free(ground,c.target)?{
+            owner.push(hit.person,c.target)?;
+            self.mutation(Mutation::ExternalPush{person:hit.person,car:hit.car,from:p.point,to:c.target})?;
+        }
+        Ok(())
+    }
     fn record(&self) -> Result<(), NetworkError> {
         if self.events.len() + self.mutations.len() >= self.limits.records {
             Err(NetworkError::Limit("native person contact records"))
@@ -369,6 +405,7 @@ impl NativePersonContacts {
             key,
             capsule: Capsule::from_car(car, height)?,
             role,
+            external: car.external_motion.is_some(),
         });
         Ok(())
     }
@@ -397,6 +434,7 @@ impl NativePersonContacts {
             if self.external_bodies.contains(&Some(key)) {
                 return Ok(());
             }
+            if self.body(key)?.external{return Ok(());}
             let i = index(key)?;
             if self.marks[i] == Some((key, stamp)) {
                 return Ok(());

@@ -22,6 +22,8 @@ mod native_physics_host;
 #[cfg(feature="rapier-physics")]
 mod native_r2_host;
 #[cfg(feature="rapier-physics")]
+mod native_r2_police;
+#[cfg(feature="rapier-physics")]
 mod native_ridden_host;
 mod native_physics_io;
 mod native_gpu_retirement;
@@ -255,13 +257,13 @@ struct Options {
     #[arg(long, requires_all = ["crowd", "source_atmosphere"])]
     cycles: bool,
     /// Bounded one-star real patrol/officer/arrest profile; higher responses open.
-    #[arg(long, requires_all=["cycles","near_traffic_cache"],conflicts_with_all=["rapier_r1","rapier_r2"])]
+    #[arg(long, requires_all=["cycles","near_traffic_cache"])]
     police: bool,
     /// NativeKnown real scheduled line15 passenger service.
     #[arg(long,requires_all=["police","tram_model_cache"],conflicts_with_all=["rapier_r1","rapier_r2"])]
     trams:bool,
     /// NativeKnown actual complete-feed Bus/Minibus passenger service.
-    #[arg(long,requires_all=["police","departures","bus_model_cache"],conflicts_with_all=["rapier_r1","rapier_r2"])]
+    #[arg(long,requires_all=["police","departures","bus_model_cache"])]
     buses:bool,
     /// Existing authentic two-body and complete compressed route-caption bank.
     #[arg(long,requires="buses")]
@@ -349,6 +351,7 @@ impl Options {
                     && (self.at.is_empty() || self.stream)),
             "--resume with --at requires streamed play; foundation and benchmarks are separate"
         );
+        anyhow::ensure!(!self.rapier_r1||!self.police||self.rapier_r2,"Rapier police/bus contacts require --rapier-r2");
         Ok(())
     }
 }
@@ -682,6 +685,8 @@ struct App {
     physics: native_physics_main::State,
     #[cfg(feature="rapier-physics")]
     r2_input: Option<native_physics::actors::Inputs>,
+    #[cfg(feature="rapier-physics")]
+    r2_prefix: Option<native_r2_host::Prefix>,
     #[cfg(feature="rapier-physics")]
     r2_people: Option<native_r2_host::PeoplePrimitives>,
     #[cfg(feature="rapier-physics")]
@@ -1962,6 +1967,8 @@ impl App {
         self.bus_service.replace_scene(epoch);
         self.tram_service.publish_candidate(trams);
         self.scene_epoch = epoch;
+        #[cfg(feature="rapier-physics")]
+        {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();
@@ -2061,6 +2068,8 @@ impl App {
         self.tram_service.rebind(next_epoch);
         self.bus_service.rebind(next_epoch);
         self.scene_epoch = next_epoch;
+        #[cfg(feature="rapier-physics")]
+        {self.r2_prefix=None;}
         self.metro_trip.rebind(next_epoch);self.police.rebind_presentation(next_epoch);
         self.lane_assist.reset();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;
@@ -2575,7 +2584,9 @@ impl App {
             && self.city_motion.as_ref().is_some_and(|m|m.0.loose().iter().any(|b|b.vehicle().is_source_startup_bike())){
             self.update_city_traffic_initial(dt)?;
         }
-        if !self.begin_r1_fixed(dt)? {return Ok(false);}
+        // R2 preparation follows the real Source arrest transition below.
+        // R1 retains its existing pre-step boundary.
+        if !self.options.rapier_r2 && !self.begin_r1_fixed(dt)? {return Ok(false);}
         if let Some(error) = &self.cycle_error {
             anyhow::bail!("native cycle view: {error}");
         }
@@ -2617,9 +2628,30 @@ impl App {
             "native weather presentation/ambient randomness profile is not ready"
         );
         let dt = if self.game.paused{0.}else{dt.min(0.05)};
-        let ctl=self.recovery.before_arrest(&mut self.progress,self.input,dt);
-        self.step_police_arrest(dt)?;
-        let ctl=self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?;
+        #[cfg(feature="rapier-physics")]
+        let retained=self.r2_prefix.filter(|p|p.epoch==self.scene_epoch);
+        #[cfg(not(feature="rapier-physics"))]
+        let retained:Option<()> = None;
+        #[cfg(feature="rapier-physics")]
+        let ctl=if let Some(prefix)=retained {
+            anyhow::ensure!(self.options.rapier_r2&&prefix.dt==dt,"R2 retained fixed prefix mismatch");
+            self.step_police_arrest(dt,true)?;
+            prefix.controls
+        }else{
+            let ctl=self.recovery.before_arrest(&mut self.progress,self.input,dt);
+            self.step_police_arrest(dt,false)?;
+            let ctl=self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?;
+            if self.options.rapier_r2 {self.r2_prefix=Some(native_r2_host::Prefix{epoch:self.scene_epoch,dt,controls:ctl});}
+            ctl
+        };
+        #[cfg(not(feature="rapier-physics"))]
+        let ctl={let _=retained;let ctl=self.recovery.before_arrest(&mut self.progress,self.input,dt);self.step_police_arrest(dt,false)?;self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?};
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2 {
+            if let(Some(police),Some((motion,_)))=(&mut self.police.owner,&mut self.city_motion){native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}
+            if self.police.arrest.as_ref().is_some_and(|s|s.arrival.is_some()){self.physics.r2_consumer_wait(Some("actual_arrest_arrival"));self.physics.discard_wall_debt();return Ok(false);}
+            if !self.begin_r1_fixed(dt)?||!self.prepare_r2_tick()?{self.physics.discard_wall_debt();return Ok(false);}
+        }
         let world=GroundView::new(&mvp.world,self.streaming.as_ref());
         let play_options=self.play_options();
         let foot_view = self.game.view == View::Eye
@@ -2644,13 +2676,14 @@ impl App {
             #[cfg(not(feature="rapier-physics"))]
             anyhow::bail!("R2 requires rapier-physics");
         }else{self.game.tick_with_options(&world, ctl, dt, play_options);}
+        #[cfg(feature="rapier-physics")]
+        {self.r2_prefix=None;}
         if self.options.rapier_r1 && !self.options.rapier_r2 {native_physics_host::initialize_driven_original(&self.player_vehicle,&mut self.game,&world)?;}
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 {
             let stamp=self.physics.r2_contacts_stamp()?;
             if let Some(t)=self.city_traffic.as_mut(){t.install_r2_movers(stamp.0,stamp.1,self.r2_ridden_plan.ids()).map_err(|e|anyhow::anyhow!("R2 Traffic readback: {e:?}"))?;}
-            let original=self.player_vehicle.body(&self.game,native_motion::Key::Foreground).context("R2 original Hatch owner absent")?.0;
-            native_r2_host::queue_car_contacts(&self.physics,self.city_motion.as_mut().map(|p|&mut p.0),original)?;
+            native_r2_host::queue_car_contacts(&self.physics,self.city_motion.as_mut().map(|p|&mut p.0))?;
         }
         // Bind genuine notifications to the occupied actor before a fall/exit
         // returns that same body to loose ownership and restores the hatch.
@@ -3013,6 +3046,8 @@ impl App {
                         self.bus_service.pid.leave();self.funicular.owner.leave();self.funicular.pid.leave();self.funicular.permit=None;
                     }result
                 })?;
+                #[cfg(feature="rapier-physics")]
+                if self.options.rapier_r2 {native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}
         }
         if initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
             let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
@@ -3301,11 +3336,11 @@ impl App {
         }
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 {
-            let state=self.player_vehicle.body(&self.game,native_motion::Key::Foreground).and_then(|b|b.0.external_motion).context("R2 person receipt owner absent")?;
-            if self.r2_person_stamp!=Some((state.owner,state.sequence)){
+            let stamp=self.physics.r2_contacts_stamp()?;
+            if self.r2_person_stamp!=Some(stamp){
                 let mut random=||self.random.draw();
                 let hurt=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),&mut self.game,&mut random)?;
-                self.r2_person_stamp=Some((state.owner,state.sequence));
+                self.r2_person_stamp=Some(stamp);
                 if hurt>0.{self.recovery.hurt(&mut self.game,&mut self.progress,&mut self.random,hurt)?;}
             }
         }
@@ -3316,9 +3351,10 @@ impl App {
         {
             contacts.set_bus_passenger(self.bus_service.owner.as_ref().and_then(|o|o.ride.vehicle));
             contacts.set_funicular_passenger(self.funicular.passenger(),self.scene_epoch)?;
+            let mut person_owner=native_police::ContactOwner{inspector:self.police.inspector.as_mut(),bodies:&mut bodies,environment:&police_environment,traffic,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark)};
             contacts.step_owner_with_trams(
                 crowd,
-                &mut native_police::ContactOwner{inspector:self.police.inspector.as_mut(),bodies:&mut bodies,environment:&police_environment,traffic,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark)},
+                &mut person_owner,
                 traffic,
                 motion,
                 &world,
@@ -3327,6 +3363,8 @@ impl App {
                 &mut random,
                 self.tram_service.owner.as_ref().map(|t|t.contact_frame()),
             )?;
+            #[cfg(feature="rapier-physics")]
+            if self.options.rapier_r2 {native_r2_police::effects(&self.physics,&mut person_owner,contacts,crowd,motion,&world,&mut random)?;}
             for event in contacts.events() {
                 match *event {
                     native_person_contacts::Event::PlayerHurt { points } => {
@@ -9166,6 +9204,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         #[cfg(feature="rapier-physics")]
         r2_input: None,
         #[cfg(feature="rapier-physics")]
+        r2_prefix: None,
+        #[cfg(feature="rapier-physics")]
         r2_people: None,
         #[cfg(feature="rapier-physics")]
         r2_ridden_plan:Default::default(),
@@ -9348,6 +9388,16 @@ mod startup_tests {
         eprintln!("Native production App={} Event={} Gpu={} physicsState={}",size_of::<super::App>(),size_of::<super::Event>(),size_of::<super::Gpu>(),size_of::<super::native_physics_main::State>());
         #[cfg(feature="rapier-physics")]
         eprintln!("Native production physicsScene={} R2Contact={} propBatch={} npcPropBatch={}",size_of::<super::native_physics::Scene>(),size_of::<Option<super::native_physics::actors::Contact>>(),size_of::<super::native_physics::prop_impacts::Batch>(),size_of::<super::native_physics::npc_prop_impacts::Batch>());
+    }
+
+    #[test]
+    fn local_police_and_bus_rapier_requires_complete_r2_consumers(){
+        let args=["sop-native","--stream","--traffic","--crowd","--cycles","--source-atmosphere","--near-traffic-cache","cars.bin","--police","--departures","data","--bus-model-cache","buses.bin","--buses","--rapier-r1"];
+        assert!(Options::try_parse_from(args).unwrap().validate_resume().is_err());
+        let mut complete=args.to_vec();complete.push("--rapier-r2");
+        assert!(Options::try_parse_from(complete.clone()).unwrap().validate_resume().is_ok());
+        complete.extend(["--trams","--tram-model-cache","trams.bin"]);
+        assert!(Options::try_parse_from(complete).is_err(),"real rail bank remains required");
     }
 
     #[test]

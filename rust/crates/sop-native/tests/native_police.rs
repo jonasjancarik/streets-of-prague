@@ -87,3 +87,18 @@ fn inspector_canonical_picture_keeps_full_identity_look_and_retained_owner(){
  drop(view);assert_eq!(budget.usage().bytes,before);
  let blocked=GraphBudget::new(GraphLimits{bytes:1,..Default::default()});assert!(View::prepare(source,&blocked).is_err());assert_eq!(blocked.usage().bytes,0);
 }
+
+#[cfg(feature="rapier-physics")]
+#[test]
+fn actual_officer_skin_bounds_reuse_the_same_source_pose(){
+ let runtime=tokio::runtime::Runtime::new().unwrap();
+ let input=assets::Assets::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public").to_str().unwrap()).unwrap();
+ let prepared=runtime.block_on(native_police_assets::Assets::prepare(&input)).unwrap();
+ let controller=prepared.officer.civilian_controller(1,0).unwrap();
+ let mut cache=None;
+ let bounds=native_police::r2_bounds::bounds(&mut cache,&prepared.officer,&controller).unwrap();
+ assert_eq!(cache.as_ref().unwrap().vertices,2285,"actual Source uniform geometry changed");
+ assert!(bounds[1][1]-bounds[0][1]>1.&&bounds[1][1]-bounds[0][1]<3.);
+ assert_eq!(native_police::r2_bounds::bounds(&mut cache,&prepared.officer,&controller).unwrap(),bounds);
+ assert_eq!(cache.as_ref().unwrap().scans,1,"unchanged retained palette must not reskin");
+}
