@@ -75,13 +75,14 @@ pub struct NativePlayerVehicle {
 impl NativePlayerVehicle {
     /// Fresh unpublished Source startup stock only. Known blocking samples or
     /// owned-resume overlap omit this body; unavailable support is a refusal.
-    pub fn from_source_startup(game:&mut Game,car:Car,owned_at:[f64;2],world:&impl sop_core::play::Ground)->Result<Self,Error>{
-        if game.elapsed!=0.||game.driving||game.boarding.active()||game.car.external_motion.is_some()||game.car.physical.is_some()||owned_at.into_iter().any(|v|!v.is_finite())
+    pub fn from_source_startup(game:&mut Game,car:Car,owned_at:[f64;2],world:&impl sop_core::play::Ground)->Result<Self,Error>{Self::from_source_startup_with_owned_at(game,car,Some(owned_at),world)}
+    pub fn from_source_startup_with_owned_at(game:&mut Game,car:Car,owned_at:Option<[f64;2]>,world:&impl sop_core::play::Ground)->Result<Self,Error>{
+        if game.elapsed!=0.||game.driving||game.boarding.active()||game.car.external_motion.is_some()||game.car.physical.is_some()||owned_at.into_iter().flatten().any(|v|!v.is_finite())
             ||!car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Hatch&&c.variant.is_none()) {return Err(Error::InvalidGame);}
         sop_core::play::native_car::readiness(&car,world,0.).map_err(|e|match e{sop_core::play::native_car::Error::Unready=>Error::Unready,_=>Error::InvalidGame})?;
         let mut blocked=false;
         for p in car.world_samples(){if !world.ready(p[0],p[1]){return Err(Error::Unready);}blocked|=world.base_cell(p[0],p[1])!=0;}
-        let absent=blocked||(car.x-owned_at[0]).hypot(car.y-owned_at[1])<5.;
+        let absent=blocked||owned_at.is_some_and(|p|(car.x-p[0]).hypot(car.y-p[1])<5.);
         let mut player=Self{original_absent:absent,..Self::default()};
         game.car=car;game.car_support=Support::default();
         player.prepare_original(game,world)?;Ok(player)

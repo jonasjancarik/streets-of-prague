@@ -20,9 +20,17 @@ impl NativeMotion {
         vehicle: CityVehicle,
         world: &impl Ground,
     ) -> Result<(), RejectedVehicle> {
+        self.insert_source_bike(vehicle, world, false)
+    }
+    #[allow(clippy::result_large_err, reason = "Refusal retains the actual startup body and lease")]
+    pub fn insert_startup_bike(&mut self, vehicle: CityVehicle, world: &impl Ground) -> Result<(), RejectedVehicle> {
+        self.insert_source_bike(vehicle, world, true)
+    }
+    #[allow(clippy::result_large_err, reason = "Refusal retains the actual body and lease")]
+    fn insert_source_bike(&mut self, vehicle: CityVehicle, world: &impl Ground, startup: bool) -> Result<(), RejectedVehicle> {
         let result = (|| {
             self.stock_room()?;
-            if !vehicle.is_source_shared_bike()
+            if !(if startup {vehicle.is_source_startup_bike()} else {vehicle.is_source_shared_bike()})
                 || self
                     .indices
                     .get(vehicle.id().slot() as usize)

@@ -11,6 +11,13 @@ use sop_world::{
     streaming::{Coverage, NearbyTiles, TileId},
 };
 use std::sync::{Arc, Weak};
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Owned,
+    FreshFoot,
+    SavedFoot,
+}
 const OWNER_BYTES: usize = 16 * 1024;
 const MAX_EDGES: usize = 65_536;
 const MAX_SAMPLES: usize = 1_000_000;
@@ -20,9 +27,19 @@ struct Selection {
     station: f64,
     score: f64,
     pose: [f64; 3],
+    foot_target: [f64; 2],
     samples: usize,
 }
 pub struct State {
+    kind: Kind,
+    foot: Option<[f64; 2]>,
+    bike: Option<[f64; 3]>,
+    bike_omitted: Option<&'static str>,
+    needed: Option<[f64; 2]>,
+    foot_queries: usize,
+    starter_id: Option<sop_core::city_identity::CityActorId>,
+    starter_paint: Option<[u8; 7]>,
+    constructor_draws: Option<[u64; 2]>,
     index: Weak<MapIndex>,
     graph: DriveGraphIdentity,
     epoch: u64,
@@ -37,12 +54,26 @@ pub struct State {
     _memory: GraphMemory,
 }
 impl State {
+    #[allow(
+        dead_code,
+        reason = "Actual-source carriers preserve the owned-context constructor"
+    )]
     pub fn new(
         index: &Arc<MapIndex>,
         nav: &Navigation,
         coverage: &Coverage,
         epoch: u64,
         target: [f64; 2],
+    ) -> Result<Self> {
+        Self::with_kind(index, nav, coverage, epoch, target, Kind::Owned)
+    }
+    pub fn with_kind(
+        index: &Arc<MapIndex>,
+        nav: &Navigation,
+        coverage: &Coverage,
+        epoch: u64,
+        target: [f64; 2],
+        kind: Kind,
     ) -> Result<Self> {
         ensure!(
             epoch > 0 && target.into_iter().all(f64::is_finite),
@@ -62,6 +93,15 @@ impl State {
             *out = *tile;
         }
         Ok(Self {
+            kind,
+            foot: None,
+            bike: None,
+            bike_omitted: None,
+            needed: None,
+            foot_queries: 0,
+            starter_id: None,
+            starter_paint: None,
+            constructor_draws: None,
             index: Arc::downgrade(index),
             graph: nav.drive.identity(),
             epoch,
@@ -87,6 +127,24 @@ impl State {
             && self.target == target
             && self.index.ptr_eq(&Arc::downgrade(index))
             && nav.drive.owns_identity(&self.graph)
+    }
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+    pub fn foot(&self) -> Option<[f64; 2]> {
+        self.foot
+    }
+    pub fn heading(&self) -> Option<f64> {
+        self.selected.as_ref().map(|s| s.pose[2])
+    }
+    pub fn starter_pose(&self) -> Option<[f64; 3]> {
+        self.bike
+    }
+    pub fn starter_kept(&self) -> bool {
+        self.bike.is_some() && self.bike_omitted.is_none() && self.hold.is_none()
+    }
+    pub fn needed_position(&self) -> Option<[f64; 2]> {
+        if self.committed { None } else { self.needed }
     }
     pub fn wanted(&self) -> &[TileId] {
         if self.committed {
@@ -175,6 +233,7 @@ impl State {
                             station: d,
                             score,
                             pose,
+                            foot_target: [q.x + q.ang.sin() * side, q.y - q.ang.cos() * side],
                             samples: 0,
                         });
                     }
@@ -187,26 +246,78 @@ impl State {
         }
         let s = self.selected.as_ref().unwrap();
         let car = Car::new(s.pose[0], s.pose[1], s.pose[2]);
-        match native_car::readiness(&car, world, 0.) {
-            Err(native_car::Error::Unready) => {
-                self.hold = Some("support");
-                return Ok(false);
-            }
-            Err(e) => anyhow::bail!("startup stock support: {e:?}"),
-            Ok(()) => {}
+        self.needed = None;
+        if !stock_ready(&car, world, &mut self.needed)? {
+            self.hold = Some("support");
+            return Ok(false);
         }
-        // Missing is not blocked. Inspect the complete footprint before accepting omission.
-        let mut blocked = false;
-        for p in car.world_samples() {
-            if !world.ready(p[0], p[1]) {
-                self.hold = Some("support");
-                return Ok(false);
-            }
-            blocked |= world.base_cell(p[0], p[1]) != 0;
-        }
+        let blocked = car
+            .world_samples()
+            .any(|p| world.base_cell(p[0], p[1]) != 0);
         self.omitted = if blocked {
             Some("source_world_samples_blocked")
-        } else if (car.x - target[0]).hypot(car.y - target[1]) < 5. {
+        } else if self.kind == Kind::Owned && (car.x - target[0]).hypot(car.y - target[1]) < 5. {
+            Some("source_owned_overlap")
+        } else {
+            None
+        };
+        let mut queries = 0usize;
+        let mut needed = None;
+        let foot = sop_world::placement::nearest_walkable(
+            |x, y| {
+                queries += 1;
+                ensure!(queries <= 60_000, "startup foot query bound");
+                if !world.ready(x, y) {
+                    needed = Some([x, y]);
+                    anyhow::bail!("startup foot support unavailable");
+                }
+                let cell = world.base_cell(x, y);
+                if cell == 0 {
+                    ensure!(
+                        world.height(x, y).is_finite(),
+                        "invalid startup foot height"
+                    );
+                }
+                Ok(cell)
+            },
+            s.foot_target[0],
+            s.foot_target[1],
+            60.,
+        );
+        self.foot_queries = queries;
+        let foot = match foot {
+            Ok(p) => p,
+            Err(_) if needed.is_some() => {
+                self.needed = needed;
+                self.hold = Some("foot_support");
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        };
+        ensure!(
+            world.base_cell(foot[0], foot[1]) == 0,
+            "Source startup foot search returned blocked fallback"
+        );
+        self.foot = Some(foot);
+        let pose = [
+            foot[0] + s.pose[2].cos() * 3.,
+            foot[1] + s.pose[2].sin() * 3.,
+            s.pose[2],
+        ];
+        let bike = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, pose[0], pose[1], pose[2])
+            .context("invalid startup Bike pose")?;
+        if !stock_ready(&bike, world, &mut self.needed)? {
+            self.hold = Some("bike_support");
+            return Ok(false);
+        }
+        let blocked = bike
+            .world_samples()
+            .any(|p| world.base_cell(p[0], p[1]) != 0);
+        self.bike = Some(pose);
+        self.bike_omitted = if blocked {
+            Some("source_world_samples_blocked")
+        } else if self.kind == Kind::Owned && (pose[0] - target[0]).hypot(pose[1] - target[1]) < 5.
+        {
             Some("source_owned_overlap")
         } else {
             None
@@ -228,10 +339,10 @@ impl State {
             "startup stock is not ready"
         );
         let s = self.selected.as_ref().unwrap();
-        let player = NativePlayerVehicle::from_source_startup(
+        let player = NativePlayerVehicle::from_source_startup_with_owned_at(
             game,
             Car::new(s.pose[0], s.pose[1], s.pose[2]),
-            target,
+            (self.kind == Kind::Owned).then_some(target),
             world,
         )
         .map_err(|e| anyhow::anyhow!("startup stock owner: {e:?}"))?;
@@ -241,10 +352,55 @@ impl State {
         );
         Ok(player)
     }
+    pub fn record_starter(
+        &mut self,
+        bike: Option<&sop_core::traffic::CityVehicle>,
+        draws: [u64; 2],
+    ) {
+        self.starter_id = bike.map(|b| b.id());
+        self.starter_paint = bike.map(|b| {
+            b.paint()
+                .as_bytes()
+                .try_into()
+                .expect("validated Source Bike paint")
+        });
+        self.constructor_draws = Some(draws);
+    }
     pub fn commit(&mut self) {
         self.committed = true;
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_stand_at_start","epoch":self.epoch,"target":self.target,"metadata_tiles":self.len,"hold":self.hold,"omitted":self.omitted,"committed":self.committed,"byte_reservation":OWNER_BYTES,"selected":self.selected.as_ref().map(|s|serde_json::json!({"edge":s.edge.raw().id,"station":s.station,"score":s.score,"pose":s.pose,"samples":s.samples,"revision":s.revision}))})
+        serde_json::json!({"profile":"source_stand_at_start","context":self.kind,"foot":self.foot,"foot_queries":self.foot_queries,"starter":{"pose":self.bike,"omitted":self.bike_omitted,"id":self.starter_id,"paint":self.starter_paint.as_ref().map(|p|std::str::from_utf8(p).expect("Source paint")),"constructor_draws":self.constructor_draws},"epoch":self.epoch,"target":self.target,"metadata_tiles":self.len,"hold":self.hold,"omitted":self.omitted,"committed":self.committed,"byte_reservation":OWNER_BYTES,"selected":self.selected.as_ref().map(|s|serde_json::json!({"edge":s.edge.raw().id,"station":s.station,"score":s.score,"pose":s.pose,"samples":s.samples,"revision":s.revision}))})
     }
+}
+
+fn stock_ready(car: &Car, world: &impl Ground, needed: &mut Option<[f64; 2]>) -> Result<bool> {
+    match native_car::readiness(car, world, 0.) {
+        Err(native_car::Error::Unready) => {
+            let d = car.dimensions();
+            let r = (d.length / 2. + d.width / 2. + 2.5).max(8.);
+            *needed = [-r, 0., r]
+                .into_iter()
+                .flat_map(|dx| {
+                    [-r, 0., r]
+                        .into_iter()
+                        .map(move |dy| [car.x + dx, car.y + dy])
+                })
+                .find(|p| !world.ready(p[0], p[1]));
+            return Ok(false);
+        }
+        Err(e) => anyhow::bail!("startup stock support: {e:?}"),
+        Ok(()) => {}
+    }
+    for p in car.world_samples() {
+        if !world.ready(p[0], p[1]) {
+            *needed = Some(p);
+            return Ok(false);
+        }
+        ensure!(
+            world.height(p[0], p[1]).is_finite(),
+            "invalid startup stock height"
+        );
+    }
+    Ok(true)
 }

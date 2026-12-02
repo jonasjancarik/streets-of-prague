@@ -1,36 +1,198 @@
 //! Cold startup-stock and existing metadata-union adapters. No tick or live mover.
 use crate::*;
+
+pub(super) fn prepare_starter(
+    stock: &mut native_startup_stock::State,
+    nav: &navigation::Navigation,
+    ids: &sop_core::city_identity::CityIds,
+    world: &impl sop_core::play::Ground,
+    random: &mut sop_core::random::SessionRandom,
+) -> Result<Option<sop_core::traffic::CityVehicle>> {
+    let p = stock
+        .starter_pose()
+        .context("Source startup Bike pose absent")?;
+    let car =
+        sop_core::driving::Car::from_two_wheel(sop_core::two_wheel::Kind::Bike, p[0], p[1], p[2])
+            .context("Source startup Bike profile")?;
+    let mut support = sop_core::support::Support::default();
+    support.place(world, p[0], p[1], 0);
+    let prepared = sop_core::traffic::StartupBike::prepare(
+        nav.drive.budget(),
+        ids,
+        car,
+        support,
+        stock.starter_kept(),
+    )?;
+    let before = random.draws();
+    let bike = prepared.construct(ids, &mut || random.draw())?;
+    stock.record_starter(bike.as_ref(), [before, random.draws()]);
+    Ok(bike)
+}
+
+pub(super) fn attach_starter(
+    motion: &mut Option<(
+        native_motion::NativeMotion,
+        native_motion_bridge::NativeMotionBridge,
+    )>,
+    starter: Option<sop_core::traffic::CityVehicle>,
+    world: &impl sop_core::play::Ground,
+) -> Result<()> {
+    if motion.is_none() {
+        *motion = Some((
+            native_motion::NativeMotion::new(Default::default())
+                .map_err(|e| anyhow::anyhow!("startup Motion: {e:?}"))?,
+            native_motion_bridge::NativeMotionBridge::new()
+                .map_err(|e| anyhow::anyhow!("startup Bridge: {e:?}"))?,
+        ));
+    }
+    if let Some(bike) = starter {
+        motion
+            .as_mut()
+            .unwrap()
+            .0
+            .insert_startup_bike(bike, world)
+            .map_err(|r| anyhow::anyhow!("startup Bike admission: {:?}", r.error))?;
+    }
+    Ok(())
+}
+
 impl App {
-    pub(super) fn startup_stock_ready(&mut self) -> Result<bool> {
-        let Some(resume) = self
-            .pending_restore
+    pub(super) fn cycle_consumers_requested(&self) -> bool {
+        self.options.cycles || self.options.stream && !self.options.foundation
+    }
+    pub(super) fn startup_pending(&self) -> bool {
+        self.cold_startup.is_some() || self.pending_restore.is_some()
+    }
+    /// Publish only a complete fresh, unpublished Source scene. No synthetic
+    /// Resume, save document, world tick or population constructor is involved.
+    pub(super) fn maybe_commit_cold_startup(&mut self) -> Result<()> {
+        let Some(target) = self.cold_startup else {
+            return Ok(());
+        };
+        if !self.startup_stock_ready()? || !self.cycle_resources_ready() {
+            return Ok(());
+        }
+        let stream = self
+            .streaming
             .as_ref()
-            .filter(|r| r.is_cycle() || r.is_owned_four_wheel())
-        else {
+            .context("startup streaming absent")?;
+        let mvp = self.mvp.as_ref().context("startup World absent")?;
+        let world = GroundView::new(&mvp.world, Some(stream));
+        let ids = match &self.city_ids {
+            Some(ids) => ids.clone(),
+            None => sop_core::city_identity::CityIds::new(stream.navigation.drive.budget(), 1024)?,
+        };
+        let mut game = Game::default();
+        game.view = self.game.view;
+        let stock = self
+            .startup_stock
+            .as_mut()
+            .context("startup selection absent")?;
+        let mut player = stock.prepare(
+            stream.index(),
+            &stream.navigation,
+            u64::from(self.scene_epoch),
+            target,
+            &mut game,
+            &world,
+        )?;
+        let foot = stock.foot().context("Source startup foot absent")?;
+        game.walker.x = foot[0];
+        game.walker.y = foot[1];
+        game.walker.h = stock.heading().context("Source startup heading absent")?;
+        game.refresh_support(&world);
+        let people = native_person_contacts::NativePersonContacts::new(Default::default())?;
+        let mut random = self.random;
+        let starter = prepare_starter(stock, &stream.navigation, &ids, &world, &mut random)?;
+        let mut motion = None;
+        attach_starter(&mut motion, starter, &world)?;
+        let mut traffic = native_traffic::NativeTraffic::new(
+            &stream.navigation.drive,
+            ids.clone(),
+            Default::default(),
+        )?;
+        let mut contacts = native_motion_bridge::cycles::NativeCycleContacts::new(
+            stream.navigation.drive.budget(),
+        )?;
+        let crowd = native_crowd::NativeCrowd::new_with_capacity(
+            &stream.navigation.walk,
+            ids.clone(),
+            usize::from(self.options.crowd),
+            8,
+        )?;
+        {
+            let (body, bridge) = motion.as_mut().unwrap();
+            bridge
+                .refresh_poses_owned_with_cycles(
+                    body,
+                    &mut traffic,
+                    &mut player.bodies(&mut game),
+                    &world,
+                    &mut contacts,
+                )
+                .map_err(|e| anyhow::anyhow!("startup poses: {e:?}"))?;
+        }
+        let poses = presentation::ForegroundPoses::new(
+            mvp,
+            presentation::HatchInput::from_game(&game, self.progress.clock.night()),
+        )?;
+        let _ = poses.avatar_packet(mvp)?;
+        self.game = game;
+        self.player_vehicle = player;
+        self.city_ids = Some(ids);
+        self.city_traffic = Some(traffic);
+        self.city_motion = motion;
+        self.city_crowd = Some(crowd);
+        self.cycle_contacts = Some(contacts);
+        self.person_contacts = Some(people);
+        self.random = random;
+        self.poses = Some(poses);
+        self.startup_stock.as_mut().unwrap().commit();
+        self.cold_startup = None;
+        Ok(())
+    }
+    pub(super) fn startup_stock_ready(&mut self) -> Result<bool> {
+        if !self.options.stream || self.options.foundation {
+            return Ok(true);
+        }
+        let (target, kind, epoch) = if let Some(resume) = &self.pending_restore {
+            (
+                resume.target,
+                if resume.is_cycle() || resume.is_owned_four_wheel() {
+                    native_startup_stock::Kind::Owned
+                } else {
+                    native_startup_stock::Kind::SavedFoot
+                },
+                u64::from(
+                    self.scene_epoch
+                        .checked_add(1)
+                        .context("startup scene lifetime exhausted")?,
+                ),
+            )
+        } else if let Some(target) = self.cold_startup {
+            (
+                target,
+                native_startup_stock::Kind::FreshFoot,
+                u64::from(self.scene_epoch),
+            )
+        } else {
             return Ok(true);
         };
-        let target = resume.target;
-        let epoch = u64::from(
-            self.scene_epoch
-                .checked_add(1)
-                .context("startup scene lifetime exhausted")?,
-        );
         let stream = self
             .streaming
             .as_ref()
             .context("geographic startup stock requires streaming")?;
         let mvp = self.mvp.as_ref().context("startup stock World absent")?;
-        if self
-            .startup_stock
-            .as_ref()
-            .is_none_or(|s| !s.matches(stream.index(), &stream.navigation, epoch, target))
-        {
-            self.startup_stock = Some(native_startup_stock::State::new(
+        if self.startup_stock.as_ref().is_none_or(|s| {
+            s.kind() != kind || !s.matches(stream.index(), &stream.navigation, epoch, target)
+        }) {
+            self.startup_stock = Some(native_startup_stock::State::with_kind(
                 stream.index(),
                 &stream.navigation,
                 &stream.coverage,
                 epoch,
                 target,
+                kind,
             )?);
         }
         self.startup_stock.as_mut().unwrap().ready(

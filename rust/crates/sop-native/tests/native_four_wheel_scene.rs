@@ -492,6 +492,36 @@ fn actual_praha_startup_stock_requires_real_metadata_and_ready_source_footprint(
     assert!(stock.ready(&index,&nav,7,target,&world).unwrap());
     let receipt=stock.status();assert_eq!(receipt["selected"]["edge"],"25674673>25674684>0");
     assert_eq!(receipt["selected"]["station"],30.);assert_eq!(receipt["selected"]["samples"],5710);
+    for kind in [native_startup_stock::Kind::FreshFoot,native_startup_stock::Kind::SavedFoot]{
+        let mut foot=native_startup_stock::State::with_kind(&index,&nav,&coverage,7,target,kind).unwrap();
+        assert!(foot.ready(&index,&nav,7,target,&world).unwrap());
+        let p=foot.foot().unwrap();let b=foot.starter_pose().unwrap();let h=foot.heading().unwrap();
+        assert_eq!(b,[p[0]+h.cos()*3.,p[1]+h.sin()*3.,h]);
+        assert_eq!(world.base_cell(p[0],p[1]),0);assert!(world.height(p[0],p[1]).is_finite());
+        eprintln!("actual Praha default startup kind={kind:?} source={}",foot.status());
+        let mut g=Game::default();let player=foot.prepare(&index,&nav,7,target,&mut g,&world).unwrap();assert!(player.original_present());
+        assert_eq!(g.elapsed,0.);g.walker.x=p[0];g.walker.y=p[1];g.walker.h=h;g.refresh_support(&world);
+        let ids=CityIds::new(nav.drive.budget(),32).unwrap();
+        let p=foot.starter_pose().unwrap();let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,p[0],p[1],p[2]).unwrap();
+        let mut support=sop_core::support::Support::default();support.place(&world,p[0],p[1],0);
+        let mut rng=sop_core::random::SessionRandom::default();
+        let bike=sop_core::traffic::StartupBike::prepare(nav.drive.budget(),&ids,car,support,foot.starter_kept()).unwrap().construct(&ids,&mut||rng.draw()).unwrap().unwrap();
+        let id=bike.id();assert_eq!(rng.draws(),1);assert!(bike.is_source_startup_bike());
+        let mut motion=native_motion::NativeMotion::new(Default::default()).unwrap();motion.insert_startup_bike(bike,&world).unwrap();
+        let mut traffic=native_traffic::NativeTraffic::new(&nav.drive,ids.clone(),Default::default()).unwrap();
+        let mut crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids,0,8).unwrap();
+        let wardrobe=sop_core::crowd::Wardrobe{cold:0.,warm:0.};
+        assert!(!crowd.prepare_first(&nav.walk,&world,target,wardrobe,&mut||panic!("zero ambient must not sample appearance")).unwrap());
+        let mut nearby=sop_world::streaming::NearbyTiles::new(128).unwrap();
+        let edges=nav.traffic_edges(&coverage,target,&mut nearby).unwrap();
+        let receipt=traffic.initialize_vehicles(&nav.drive,&world,&mut native_traffic::Frame{game:&g,dt:1./60.,clock:43200.,density:native_traffic::Density{graphics:0.,country:1.,quiet:false},edges:native_traffic::Candidates::Ready(&edges),offscreen:&mut|_,_|false,profile:native_traffic::Profile::NativeKnownActors},&mut||panic!("zero population must not draw RNG"),native_traffic::VehicleAdmission{wardrobe,spare_ejections:crowd.spare_ejections().min(7)},&mut|_|panic!("zero population must not construct NPC")).unwrap();
+        assert!(traffic.initialized());assert!(traffic.poses().is_empty()&&traffic.cycle_poses().is_empty());
+        let mut bridge=native_motion_bridge::NativeMotionBridge::new().unwrap();
+        let mut player=player;bridge.refresh_poses_owned(&motion,&mut traffic,&mut player.bodies(&mut g),&world).unwrap();
+        assert_eq!(bridge.loose_cycle_poses().len(),1);assert_eq!(bridge.loose_cycle_poses()[0].id,id);
+        assert_eq!(rng.draws(),1);assert_eq!(g.elapsed,0.);let _=receipt;
+
+    }
     let mut game=Game::default();let player=stock.prepare(&index,&nav,7,target,&mut game,&world).unwrap();
     assert!(player.original_present(),"actual Source footprint must retain this stock");
     assert!((game.car.x+4198.780735404345).abs()<1e-8&&(game.car.y-2246.6927176275635).abs()<1e-8);
@@ -515,6 +545,7 @@ fn startup_omission_is_exact_known_source_rule_not_missing_support(){
         let mut game=Game::default();let owner=native_player_vehicle::NativePlayerVehicle::from_source_startup(&mut game,Car::new(10.,10.,0.),at,&ground).unwrap();
         assert_eq!(owner.original_present(),present);assert_eq!(owner.body(&game,native_motion::Key::Foreground).is_some(),present);assert_eq!(game.elapsed,0.);
     }
+    let mut foot=Game::default();let player=native_player_vehicle::NativePlayerVehicle::from_source_startup_with_owned_at(&mut foot,Car::new(10.,10.,0.),None,&Known{ready:true,cell:0}).unwrap();assert!(player.original_present(),"ordinary Foot has no Source owned-car cleanup");
     let mut game=Game::default();let old=[game.car.x,game.car.y,game.elapsed];
     assert!(native_player_vehicle::NativePlayerVehicle::from_source_startup(&mut game,Car::new(10.,10.,0.),[30.,10.],&Known{ready:false,cell:255}).is_err());
     assert_eq!([game.car.x,game.car.y,game.elapsed],old);

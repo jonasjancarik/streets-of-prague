@@ -253,6 +253,7 @@ enum CabinProvenance {
     ContactReleasePending,
     SourceContactReleased,
     SourceSharedBike,
+    SourceStartupBike,
 }
 #[path = "traffic/contact_release.rs"]
 mod contact_release;
@@ -260,6 +261,9 @@ mod contact_release;
 mod player_factory;
 #[path = "traffic/shared_bike_factory.rs"]
 mod shared_bike_factory;
+#[path = "traffic/startup_bike_factory.rs"]
+mod startup_bike_factory;
+pub use startup_bike_factory::StartupBike;
 #[path = "traffic/police_factory.rs"]
 mod police_factory;
 pub use police_factory::{PoliceConstructor,PoliceReturnError};

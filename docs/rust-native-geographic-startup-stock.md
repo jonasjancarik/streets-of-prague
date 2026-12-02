@@ -43,8 +43,8 @@ logical save schema remain the existing native behavior.
 The metadata and support gates run before the asynchronous existing foot placement
 and are rechecked when its result returns, including GPU reupload waits. The final
 cold player/pose transaction feeds existing body, near-bank, original Hatch and
-R2 consumers. No Game/Scene tick, bag aging, RNG or actor-ID allocation is used to
-prepare the stock. Successful publication releases its extra metadata/terrain
+R2 consumers. No Game/Scene tick, bag aging, RNG or actor-ID allocation is used by
+the selection/support preflight. Successful publication releases its extra metadata/terrain
 interest; actual parked-body/support ownership continues normally.
 
 ## Actual input and practical observer
@@ -79,5 +79,81 @@ Native all-target feature Clippy and default Native bin Clippy then pass; the
 rebased union preserves the separately checked returned-Van authority fix.
 Root owns merged build/device acceptance and pedestrian-eye/TPV/top review. Full
 Prague startup, native performance and appearance are not claimed from CPU checks.
-Fresh ordinary foot startup's older placement, starter Bike stock generation,
-other owned R2 classes and standalone absent-original R2 motion remain follow-ons.
+The original owned-only checkpoint above is historical. The following extension now supplies ordinary Foot and starter-Bike construction; device acceptance remains Root-owned.
+
+
+## Ordinary Foot and starter Bike extension
+
+The SAME selected edge now serves explicit FreshFoot, SavedFoot and Owned contexts.
+The raw pavement point is q + [sin(h),-cos(h)] * side, followed by the actual
+Source nearestWalkable ring order (radius0..60, five cell probes per candidate).
+Fresh Foot starts there with the selected heading. Saved Foot first creates that
+stock, then uses the existing real saved-foot placement and preserves q.heading;
+it does not apply the saved heading. The Bike is at foot +3*[cos(h),sin(h)].
+Every actual World sample is ready and base-cell0 before a surviving loose body
+is admitted. Known blocking omits a body; unavailable support holds and requests
+the actual missing point. Only Owned applies strict<5m cleanup. No second stock
+picker, live teleport, synthetic Resume/save document, warm-up Game tick, fake
+far support or new save field is introduced.
+
+The native Original still uses its existing Default Hatch/paint. Its Source
+random variant/paint constructor and a Source random STARTS picker are explicit
+remaining presentation/start-selection parity gaps. They are not silently
+randomized here. This change applies standAtStart to the actual selected native
+fresh/saved geographic target. Same-lifetime explicit confiscation proofs and
+non-streamed behavior remain separate from car:null; a successful whole-scene
+candidate owns new stock, and a failed candidate retains the old live scene.
+
+A genuine StartupBike constructor reserves count capacity without issuing an ID,
+prepares its existing8192-byte GraphBudget body owner, and uses one actual session
+paint draw from the Source9-colour Bike list. Even a Source-omitted Bike consumes
+that constructor draw but issues no speculative City ID. Candidate construction
+uses a copy of the actual RNG cursor; publication checks that cursor and commits
+it once. Stock status records the real full ID, paint and before/after draw count.
+No NPC rider, bag, share association or fabricated controlled history is created.
+The actual loose Motion owner publishes it before the first Game tick. E uses the
+normal shared bag/vehicle selector and actual lease transfer; exit/remount reuse
+that same body and ID.
+
+Every ordinary streamed player profile cold-prepares the existing cycle banks,
+SELF resources, Traffic, Motion, Crowd, Bags/CycleContacts and person-contact
+consumer. These are capabilities, independent of NPC flags. Without --traffic,
+Traffic graphics density is0; without --crowd, Crowd ambient target is0 while
+its existing8-slot contact capacity stays bounded. No spawn/appearance RNG is
+consumed by those zero populations. The NPC cycle sampler still requires
+--cycles. Vehicle admission advertises at most the existing7 renderable rider
+slots even when the zero-ambient Crowd has8 spare contacts. The same normal
+Traffic/contact/finish_owned/life pipeline runs once; Bags are not aged twice.
+Cold and restore holds precede physics Scene configuration. GPU replacement
+reuses CPU stock and requires real bank readiness before candidate publication.
+
+The actual Praha16-tile/5710-sample check now proves FreshFoot and SavedFoot:
+foot[-4201.079280157701,2246.610912879416], starter
+[-4200.972578312291,2243.6128110272125,-1.5352215417640833]. It constructs the actual
+starter ID, publishes its real loose pose through the normal Bridge, and
+initializes real zero-population Traffic/Crowd with panic-on-RNG/constructor
+callbacks. Neither RNG nor Game elapsed changes beyond the one Bike paint draw.
+Core checks cover omitted/foreign constructor capacity, identity and RNG order.
+
+The complete existing cycle observer now accepts --starter-check and --data=DIR.
+It uses an unchanged genuine Foot seed, starts a fresh ordinary Foot scene at its
+actual geographic target, captures Eye, F5-saves Foot, menu-loads it, follows a
+real read-only Core WalkRoute toward the genuine starter, and presses ordinary E.
+It then reuses drive/steer/brake, same-ID exit/remount, TPV/Eye/top, pause,
+F5/menu/fresh and genuine GPU-destroy/recreate checks. No extra lifecycle or actor
+write API is added. Real route/support/selection obstruction remains a failure.
+
+Root commands (one serialized run per flag profile):
+
+~~~text
+node scripts/rust-cycle-mount-smoke.mjs --starter-check --no-npc-population --seed-profile=GENUINE_FOOT_PROFILE --seed-slot=hand:1 --binary=FROZEN
+node scripts/rust-cycle-mount-smoke.mjs --starter-check --data=public/data/praha_now --seed-profile=docs/evidence/rust-map-seed/1796120036036-47364/profile --seed-slot=hand:1796120040582 --binary=FROZEN
+~~~
+
+The first command launches plain --stream without --cycles/--traffic/--crowd;
+the second retains all three real population flags. There is no game/GPU run,
+visual acceptance, audio-output or performance claim from lane CPU checks.
+
+R2 stock bootstrap uses the SAME initialization-only Traffic/Crowd preamble before begin_fixed when a genuine loose startup Bike exists. It preserves actual NPC flags, initial candidate order, real resources and the shared RNG, then returns before movement, Bags aging, contact/Scene step, missions, audio or life/refill. This prevents a genuine legacy-proxy consumer from waiting for an initialization phase that would otherwise only run after the blocked Scene step; it does not weaken the full legacy-consumer gate.
+
+Focused extension validation: the actual Praha empty-owner case passes (0.29s); two Source constructor identity/RNG checks pass; Native all-target rapier-feature strict passes after initial-only bootstrap, default Native-bin strict passes, Core lib/tests strict passes, and both Node syntax/CPU self-tests pass. The first empty-owner run refused spare_ejections=8 under the existing7-rider consumer bound; clamping the advertised admission to7 fixes it without reducing ambient population or raising capacity. No device executable was built or run by this lane.

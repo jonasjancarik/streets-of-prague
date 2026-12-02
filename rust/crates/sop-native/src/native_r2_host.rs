@@ -190,7 +190,7 @@ impl App {
         // The ordinary first Traffic phase cold-creates this owner after Game.
         // With no admitted cycle yet there is no effect consumer to require.
         // Every actual mounted proxy below still requires the complete owner.
-        if self.options.cycles && self.cycle_contacts.as_ref().is_some_and(|c|c.fault().is_some()
+        if self.cycle_consumers_requested() && self.cycle_contacts.as_ref().is_some_and(|c|c.fault().is_some()
             ||c.bags().iter().any(|b|!world.ready(b.x,b.y)||!world.height(b.x,b.y).is_finite())){
             hold!("actual_cycle_effect_frame_unavailable");
         }
@@ -206,7 +206,7 @@ impl App {
                 let v = a.vehicle();
                 if Some(v.id())!=owned_id&&near(v.car.x, v.car.y, v.car.speed()) {
                     let held=traffic.actor_held(v.id());
-                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.options.cycles).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
+                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
                     if !held && let Some(rider)=v.car.cycle_rider(){
                         if v.support.level!=Some(0)||v.support.height.is_none(){hold!("actual_rider_level_support");}
                         if rider_count==riders.len(){hold!("actual_rider_capacity");}
@@ -265,7 +265,7 @@ impl App {
         }
         if let Some(id) = self.player_vehicle.city_id()
             && Some(id)!=owned_id && near(self.game.car.x, self.game.car.y, self.game.car.speed()) {
-                if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&self.game.car,self.game.car_held,&world,self.options.cycles).map_err(|e|anyhow::anyhow!("R2 hosted consumer: {e:?}"))?{hold!(reason);}
+                if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&self.game.car,self.game.car_held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 hosted consumer: {e:?}"))?{hold!(reason);}
                 let pose = car_transform(&self.game.car, &self.game.car_support, &world)
                     .map_err(|e| anyhow::anyhow!("R2 hosted primitive: {e:?}"))?;
                 input

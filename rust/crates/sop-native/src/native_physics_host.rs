@@ -107,7 +107,7 @@ impl App {
         let held = self.game.paused
             || self.suspended
             || self.occluded
-            || self.pending_restore.is_some()
+            || self.startup_pending()
             || self.menu_loading
             || self.mvp.is_none()
             || !self.physics.ready()
@@ -126,7 +126,7 @@ impl App {
         Ok(())
     }
     pub(super) fn synchronize_r1(&mut self) -> Result<()> {
-        if !self.physics.requested() || self.pending_restore.is_some() || self.menu_loading {
+        if !self.physics.requested() || self.startup_pending() || self.menu_loading {
             return Ok(());
         }
         let (Some(mvp), Some(stream), Some(assets)) =
@@ -173,7 +173,7 @@ impl App {
             return Ok(true);
         }
         native_physics_main::clock::FixedClock::scripted(dt)?;
-        if self.game.paused || self.pending_restore.is_some() || self.menu_loading {
+        if self.game.paused || self.startup_pending() || self.menu_loading {
             self.physics.discard_wall_debt();
             return Ok(false);
         }
