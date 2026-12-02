@@ -142,7 +142,8 @@ fn after_bags_hook_failure_skips_both_passes_and_cannot_replay_the_partial_step(
 }
 #[cfg_attr(not(feature="rapier-physics"),allow(unused_variables,reason="External receiver case is feature gated"))]
 fn cycle_contact_order(fail_hook:bool,external:bool){cycle_contact_mode(fail_hook,external,0);}
-fn cycle_contact_mode(fail_hook: bool,external:bool,mode:u8) {
+fn cycle_contact_mode(fail_hook: bool,external:bool,mode:u8){cycle_contact_kind(fail_hook,external,mode,"bike");}
+fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
     let f: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/cycle_admission.json"
     ))
@@ -152,7 +153,7 @@ fn cycle_contact_mode(fail_hook: bool,external:bool,mode:u8) {
         .unwrap()
         .iter()
         .find(|c| {
-            c["kind"] == "bike"
+            c["kind"] == kind
                 && c["box"] == true
                 && c["wardrobe"]["cold"] == 0
                 && c["wardrobe"]["warm"] == 0.4
@@ -200,6 +201,7 @@ fn cycle_contact_mode(fail_hook: bool,external:bool,mode:u8) {
         )
         .unwrap();
     let original = traffic.cycle_poses()[0];
+    assert_eq!(original.kind,if kind=="moto"{sop_core::two_wheel::Kind::Moto}else{sop_core::two_wheel::Kind::Bike});
     let id = original.id;
     assert_eq!(original.rider.unwrap().seed, None);
     let before =
@@ -614,3 +616,7 @@ fn r2_count_reservation_reaches_the_same_contact_step_once(){cycle_contact_order
 #[cfg(feature="rapier-physics")]
 #[test]
 fn r2_solved_rider_both_pair_orders_and_natural_fall_use_one_credit_and_no_impulse_relay(){for mode in 1..=3{cycle_contact_mode(false,true,mode);}}
+
+#[cfg(feature="rapier-physics")]
+#[test]
+fn r2_solved_moto_both_pair_orders_and_natural_fall_preserve_source_rider_and_box(){for mode in 1..=3{cycle_contact_kind(false,true,mode,"moto");}}

@@ -215,7 +215,7 @@ impl Effects {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_npc_bin_rules_same_scene","pending":self.pending,"contacts":self.contacts,"notices":self.notices,"quiet":self.quiet,"damage":self.damage,"last":self.last,"last_semantic":self.last_semantic.map(|(epoch,sequence,event)|serde_json::json!({"epoch":epoch,"sequence":sequence,"event":event})),"semantic":self.outcomes[..self.len].iter().chain(self.walls.iter()).flatten().collect::<Vec<_>>(),"semantic_capacity":AUDIO_CAPACITY,"source_bike_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike).spec().toughness,"quiet_policy":"applied_to_real_car_counted_and_last_only"})
+        serde_json::json!({"profile":"source_npc_bin_rules_same_scene","pending":self.pending,"contacts":self.contacts,"notices":self.notices,"quiet":self.quiet,"damage":self.damage,"last":self.last,"last_semantic":self.last_semantic.map(|(epoch,sequence,event)|serde_json::json!({"epoch":epoch,"sequence":sequence,"event":event})),"semantic":self.outcomes[..self.len].iter().chain(self.walls.iter()).flatten().collect::<Vec<_>>(),"semantic_capacity":AUDIO_CAPACITY,"source_bike_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike).spec().toughness,"source_moto_toughness":sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Moto).spec().toughness,"quiet_policy":"applied_to_real_car_counted_and_last_only"})
     }
 }
 #[cfg(test)]

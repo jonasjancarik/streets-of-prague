@@ -50,6 +50,7 @@ export function riderReceipt(s,old,event){
  assert(same(old.id,event.car)&&event.external?.[0]===s.physics.epoch
   &&event.external[1]===s.physics.scene.steps,'throw is not this same Scene frame');
  const dynamic=riddenContact(s,event.car),solved=dynamic.solved;
+ assert.equal(dynamic.body.readback.kind??'bike',old.kind,'same full ID changed its actual Source cycle kind');
  assert(solved?.closing_speed>3.5&&Math.hypot(...solved.impulse)>0,'actual solved cycle normal receipt absent');
  const impact=s.motion.events.find(e=>(e.detached&&same(e.detached,event.car)||e.detached_source&&same(e.detached_source,event.car))
   &&(e.a==='Foreground'||e.b==='Foreground'));

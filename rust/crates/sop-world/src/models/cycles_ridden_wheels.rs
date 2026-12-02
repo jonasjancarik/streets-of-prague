@@ -1,11 +1,11 @@
-//! Cold partitions over all eight unchanged authentic Bike frame/box arrays.
+//! Cold partitions over all sixteen unchanged authentic Bike/Moto frame/box arrays.
 use super::*;
-#[path = "cycles_ridden_wheels_descriptor.rs"]
+#[path = "cycles_ridden_wheels_v3_descriptor.rs"]
 mod descriptor;
-const ENCODED: &[u8] = include_bytes!("../../../../assets/bike-wheels-v2.bin.gz");
+const ENCODED: &[u8] = include_bytes!("../../../../assets/cycle-wheels-v3.bin.gz");
 pub struct RiddenWheels {
     source: PreparedCycles,
-    parts: wheels::Wheels<8>,
+    parts: wheels::Wheels<16>,
 }
 impl RiddenWheels {
     pub fn prepare(source: &PreparedCycles) -> Result<Self, Error> {
@@ -17,7 +17,7 @@ impl RiddenWheels {
             descriptor::ENCODED_SHA256,
             descriptor::DECODED_SHA256,
             &descriptor::GEOMETRY_SHA256,
-            b"SOPCYW02",
+            b"SOPCYW03",
             64 * 1024,
         )?;
         Ok(Self {
@@ -29,9 +29,11 @@ impl RiddenWheels {
         Arc::ptr_eq(&self.source.0, &source.0)
     }
     pub fn indices(&self, key: Key, part: usize) -> Option<&[u32]> {
-        (key.kind == Kind::Bike && part < 3).then(|| self.parts.slot_indices(key.slot(), part))
+        (part < 3).then(|| self.parts.slot_indices(key.slot(), part))
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.parts.bytes()
     }
 }
+
+pub(super) fn geometry(kind:Kind)->[f64;3]{descriptor::WHEEL_GEOMETRY[usize::from(kind==Kind::Moto)]}

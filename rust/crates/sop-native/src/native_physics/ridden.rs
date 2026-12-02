@@ -1,4 +1,4 @@
-//! Retained actual Source Bikes in the SAME world; Source AI supplies intent.
+//! Retained actual Source Bike/Motos in the SAME world; Source AI supplies intent.
 //! No actor constructor, lease owner, second step, pose servo or velocity clamp.
 use super::{bike::Bike, *};
 use sop_core::{
@@ -73,13 +73,13 @@ impl Riders {
             if let Some(p) = p {
                 let id = p.vehicle.id();
                 RigidPose::from_matrix(p.matrix)?;
-                if p.vehicle.car.kind()
-                    != sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)
+                if p.vehicle.car.two_wheel().is_none()
                     || input[..i].iter().flatten().any(|q| q.vehicle.id() == id)
                 {
                     return Err(Error::ForeignSource);
                 }
-                if self.contains(id) {
+                if let Some(old)=self.slots.iter().flatten().find(|r|r.id==id) {
+                    if p.vehicle.car.kind()!=sop_core::driving::VehicleKind::TwoWheel(old.bike.kind()){return Err(Error::ForeignSource);}
                     if p.vehicle.car.external_motion.is_none_or(|m| {
                         m.owner != epoch
                             || m.sequence != sequence
@@ -212,11 +212,13 @@ fn controls(car: &Car, intent: Option<MotionIntent>) -> Result<Option<Controls>,
         i.heading
     };
     let error = (heading - car.h).sin().atan2((heading - car.h).cos());
-    let ride = sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike).ride();
-    let wheelbase = super::bike::FRONT - super::bike::REAR;
+    let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind()else{return Err(Error::ForeignSource)};
+    let profile=sop_core::two_wheel::profile(kind);
+    let geometry=sop_world::models::cycles::wheel_geometry(kind);
+    let ride = profile.ride();
+    let wheelbase = geometry.front-geometry.rear;
     let limit = (wheelbase
-        / sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike)
-            .spec()
+        / profile.spec()
             .radius)
         .atan()
         .min((wheelbase * 9.81 * ride.lean.tan() / (car.speed().powi(2) + 1.)).atan());

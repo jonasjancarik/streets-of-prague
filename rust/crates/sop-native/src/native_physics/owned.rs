@@ -1,4 +1,4 @@
-//! Only the admitted source-admitted four-wheel cars and Default Bike share the existing second slot.
+//! Only the admitted source-admitted four-wheel cars and Source Bike/Moto share the existing second slot.
 //! Each keeps its actual City lease/key in R2; this enum never steps the Scene.
 use super::{Error, backend::Backend, bike::Bike, hatch::Hatch, tires::Targets};
 use sop_core::driving::{Car, Controls};
@@ -7,11 +7,12 @@ pub(super) enum Controller {
     Bike(Bike),
 }
 impl Controller {
+    pub fn two_wheel_kind(&self)->Option<sop_core::two_wheel::Kind>{match self{Self::Bike(v)=>Some(v.kind()),Self::FourWheel(_)=>None}}
     pub fn four_wheel_class(&self)->Option<sop_core::vehicle::FourWheelClass>{
         match self {Self::FourWheel(v)=>Some(v.class()),Self::Bike(_)=>None}
     }
     pub fn matches(&self,car:&Car)->bool{
-        match self {Self::FourWheel(v)=>v.matches(car),Self::Bike(_)=>car.kind()==sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)}
+        match self {Self::FourWheel(v)=>v.matches(car),Self::Bike(v)=>car.kind()==sop_core::driving::VehicleKind::TwoWheel(v.kind())}
     }
     pub fn insert(
         b: &mut Backend,
@@ -23,10 +24,9 @@ impl Controller {
             sop_core::driving::VehicleKind::FourWheel(_) => {
                 Ok(Self::FourWheel(Hatch::insert_owned_four_wheel(b, c, m, sequence)?))
             }
-            sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike) => {
+            sop_core::driving::VehicleKind::TwoWheel(_) => {
                 Ok(Self::Bike(Bike::insert(b, c, m, sequence)?))
             }
-            _ => Err(Error::ForeignSource),
         }
     }
     pub fn wheel_count(&self) -> u8 {

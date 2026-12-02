@@ -534,7 +534,7 @@ impl NativeMotion {
     }
     /// The ordinary first Traffic phase initializes its population, without a
     /// legacy movement/contact phase. Consume only actual already-solved hosted
-    /// four-wheel pairs here. No dt, query, constructor, RNG or cycle aging.
+    /// car/two-wheel pairs here. No dt, query, constructor, RNG or cycle aging.
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Initial migrated-pair consumer is opt-in R2"))]
     pub fn finish_initial_external_owned(&mut self,host:&mut impl HostBodies,world:&impl Ground)->Result<(),Error>{
         if !self.initial_external_ready()||!self.has_external_contacts(){return Err(Error::Sequence);}
@@ -543,7 +543,7 @@ impl NativeMotion {
             for key in [hit.source,hit.other]{
                 if !host.keys().contains(&Some(key)){return Err(Error::Provider);}
                 let c=host.body(key).ok_or(Error::MissingBody)?.car;
-                if (c.four_wheel().is_none()&&c.kind()!=sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike))||c.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence||!m.valid_wheels()){return Err(Error::Sequence);}
+                if c.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence||m.wheel_count!=if c.two_wheel().is_some(){2}else{4}||!m.valid_wheels()){return Err(Error::Sequence);}
                 body_contact::validate(c).map_err(Error::Contact)?;
                 if !native_car::ready(c,world,1./60.){return Err(Error::Unready);}
             }

@@ -30,6 +30,10 @@ const SOURCE_FILES: [&str; 6] = [
 /// Original source geometry units. Source street rendering additionally scales
 /// by FIGURE_SIZE / 1.35; do not bake another life-size conversion into vertices.
 pub const SOURCE_SCALE: f64 = 1.35;
+/// Actual twoWheelerStreet producer coordinates, captured by the semantic exporter.
+#[derive(Clone,Copy,Debug)]
+pub struct WheelGeometry{pub front:f64,pub rear:f64,pub radius:f64}
+pub fn wheel_geometry(kind:Kind)->WheelGeometry{let [front,rear,radius]=ridden_wheels::geometry(kind);WheelGeometry{front,rear,radius}}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Detail {
     Overhead,

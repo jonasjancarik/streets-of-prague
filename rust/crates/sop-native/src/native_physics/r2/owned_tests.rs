@@ -252,7 +252,10 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
 }
 
 #[test]
-fn real_home_bike_and_original_share_one_step_lease_and_two_actual_wheels() {
+fn real_home_bike_and_original_share_one_step_lease_and_two_actual_wheels(){owned_two_wheel_home(sop_core::two_wheel::Kind::Bike);}
+#[test]
+fn real_home_moto_and_original_share_one_step_lease_and_two_actual_wheels(){owned_two_wheel_home(sop_core::two_wheel::Kind::Moto);}
+fn owned_two_wheel_home(kind:sop_core::two_wheel::Kind) {
     let files = Files(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
     );
@@ -303,7 +306,7 @@ fn real_home_bike_and_original_share_one_step_lease_and_two_actual_wheels() {
     hs.track(&*tile.world, hatch.x, hatch.y);
     let mut vs = Support::default();
     vs.track(&*tile.world, 1.8, -184.);
-    let bike = Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap();
+    let bike = Car::from_two_wheel(kind,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap();
     let mut bike = CityVehicle::from_restored_cycle(&budget, &ids, bike, vs, "#12AbEF").unwrap();
     let id = bike.id();
     bike.car.vy = 4.;
@@ -447,7 +450,10 @@ fn real_home_bike_and_original_share_one_step_lease_and_two_actual_wheels() {
 }
 
 #[test]
-fn real_home_ridden_bike_replaces_proxy_solves_finite_mass_and_keeps_body_on_takeover(){
+fn real_home_ridden_bike_replaces_proxy_solves_finite_mass_and_keeps_body_on_takeover(){ridden_two_wheel_home(sop_core::two_wheel::Kind::Bike);}
+#[test]
+fn real_home_ridden_moto_replaces_proxy_solves_finite_mass_and_keeps_body_on_takeover(){ridden_two_wheel_home(sop_core::two_wheel::Kind::Moto);}
+fn ridden_two_wheel_home(kind:sop_core::two_wheel::Kind){
     let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
@@ -459,7 +465,7 @@ fn real_home_ridden_bike_replaces_proxy_solves_finite_mass_and_keeps_body_on_tak
     let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,4).unwrap();
     let mut hatch=Car::new(1.,-179.,std::f64::consts::FRAC_PI_2);let mut hs=Support::default();hs.track(&*tile.world,hatch.x,hatch.y);
     let mut bs=Support::default();bs.track(&*tile.world,1.8,-184.);
-    let mut bike=CityVehicle::from_restored_cycle(&budget,&ids,Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap(),bs,"#12AbEF").unwrap();
+    let mut bike=CityVehicle::from_restored_cycle(&budget,&ids,Car::from_two_wheel(kind,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap(),bs,"#12AbEF").unwrap();
     bike.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();bike.car.vy=4.;
     let id=bike.id();let input=Inputs::default();let trees=Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());let mut solved=false;let mut handle=None;
     for _ in 0..120 {
@@ -469,7 +475,7 @@ fn real_home_ridden_bike_replaces_proxy_solves_finite_mass_and_keeps_body_on_tak
         scene.set_r2_ridden_footprints(&prepared).unwrap();assert_eq!(scene.prepare_r2_trunks_ridden(1,Some(&trees),&hatch,hm,&input,None,&prepared).unwrap(),None);scene.prepare_r2(1,&hatch,hm,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
         let h=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().next().unwrap().bike.body();
         if let Some(old)=handle{assert_eq!(h,old);}handle=Some(h);
-        assert!((scene.backend.world.bodies[h].mass()-90.).abs()<1e-10);
+        assert!((scene.backend.world.bodies[h].mass()-sop_core::two_wheel::profile(kind).spec().mass).abs()<1e-10);
         assert!(!scene.r2.as_ref().unwrap().proxies.snapshots().any(|p|p.key==actors::Key::Car(Some(id))));
         let mut bodies=std::array::from_fn(|_|None);bodies[0]=Some(super::super::ridden::Input{vehicle:&mut bike,matrix:bm,intent});
         let before=scene.steps();scene.run_r2_pair_ridden(1,&mut hatch,None,None,&input,Default::default(),&mut bodies).unwrap();assert_eq!(scene.steps(),before+1);

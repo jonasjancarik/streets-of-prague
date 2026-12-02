@@ -1,4 +1,4 @@
-//! First owned Default Bike in the existing Scene. Two real rays; no world step.
+//! Source Bike/Moto in the existing Scene. Two real rays; no world step.
 //! Source supplies mass, gameplay dimensions/RIDE and exact street wheel centres.
 //! COM, uniform-box inertia, compliance and finite roll torque are native tuning.
 use super::{Error, backend::Backend, raycast_vehicle::*};
@@ -10,9 +10,6 @@ use sop_core::{
     driving::{Car, Controls, ExternalMotion},
     two_wheel::{Fall, Kind, Profile},
 };
-pub(super) const FRONT: f64 = 0.53;
-pub(super) const REAR: f64 = -0.52;
-pub(super) const RADIUS: f64 = 0.334;
 const COM_Y: f64 = 0.70;
 const REST: f64 = 0.045;
 const TRAVEL: f64 = 0.02;
@@ -49,8 +46,8 @@ impl Bike {
         Self::insert_policy(backend,car,matrix,sequence,true)
     }
     fn insert_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64,npc:bool)->Result<Self,Error>{
-        if car.kind() != sop_core::driving::VehicleKind::TwoWheel(Kind::Bike)
-            || car.courier.is_some() && !npc
+        let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind() else{return Err(Error::ForeignSource);};
+        if car.courier.is_some() && !npc
             || car.external_motion.is_some()
             || car.physical.is_some()
             || car
@@ -59,7 +56,8 @@ impl Bike {
         {
             return Err(Error::ForeignSource);
         }
-        let profile = sop_core::two_wheel::profile(Kind::Bike);
+        let profile = sop_core::two_wheel::profile(kind);
+        let geometry=sop_world::models::cycles::wheel_geometry(kind);
         let spec = profile.spec();
         let mass = spec.mass;
         let d = car.dimensions();
@@ -71,9 +69,9 @@ impl Bike {
         );
         let tuning = std::array::from_fn(|i| {
             let load = if i == 0 {
-                -REAR / (FRONT - REAR)
+                -geometry.rear / (geometry.front - geometry.rear)
             } else {
-                FRONT / (FRONT - REAR)
+                geometry.front / (geometry.front - geometry.rear)
             };
             let stiffness = load * (2. * std::f64::consts::PI * HZ).powi(2);
             let critical = 2. * (stiffness * load).sqrt();
@@ -89,7 +87,7 @@ impl Bike {
         });
         let neutral = std::array::from_fn(|i| {
             if i < 2 {
-                REST - (if i == 0 { -REAR } else { FRONT }) / (FRONT - REAR) * 9.81
+                REST - (if i == 0 { -geometry.rear } else { geometry.front }) / (geometry.front - geometry.rear) * 9.81
                     / tuning[i].suspension_stiffness
             } else {
                 0.
@@ -110,7 +108,7 @@ impl Bike {
             ),
             hardpoints_cs: std::array::from_fn(|i| {
                 if i < 2 {
-                    Vector::new(if i == 0 { FRONT } else { REAR }, RADIUS + neutral[i], 0.)
+                    Vector::new(if i == 0 { geometry.front } else { geometry.rear }, geometry.radius + neutral[i], 0.)
                 } else {
                     Vector::ZERO
                 }
@@ -118,7 +116,7 @@ impl Bike {
             suspension_direction_cs: Vector::NEG_Y,
             axle_cs: Vector::Z,
             suspension_rest_length: REST,
-            wheel_radius: RADIUS,
+            wheel_radius: geometry.radius,
             tuning,
         };
         let tires = super::tires::Tires::new_count(&tuning, 2)?;
@@ -154,9 +152,10 @@ impl Bike {
         self.vehicle.snapshot_after_step(&backend.world).map_or(serde_json::Value::Null,|s|{
             let q=glam::DQuat::from_array(s.pose.rotation.to_array());let t=glam::DVec3::from_array(s.pose.translation.to_array());
             let b=&backend.world.bodies[self.body()];let v=b.velocity_at_point(s.pose.translation);
-            serde_json::json!({"owner":epoch,"sequence":self.sequence,"wheel_count":s.wheel_count,"mass":b.mass(),"model":glam::DMat4::from_rotation_translation(q,t).to_cols_array_2d(),"linear_velocity":[v.x,-v.z,v.y],"angular_velocity":[s.angvel.x,-s.angvel.z,s.angvel.y],"wheel_rotation":s.wheels.map(|w|w.rotation),"wheel_steering":s.wheels.map(|w|w.steering),"wheel_contact":s.wheels.map(|w|w.in_contact),"suspension_length":s.wheels.map(|w|w.suspension_length),"sleeping":b.is_sleeping()})
+            serde_json::json!({"owner":epoch,"sequence":self.sequence,"kind":self.profile.kind(),"wheel_count":s.wheel_count,"mass":b.mass(),"model":glam::DMat4::from_rotation_translation(q,t).to_cols_array_2d(),"linear_velocity":[v.x,-v.z,v.y],"angular_velocity":[s.angvel.x,-s.angvel.z,s.angvel.y],"wheel_rotation":s.wheels.map(|w|w.rotation),"wheel_steering":s.wheels.map(|w|w.steering),"wheel_contact":s.wheels.map(|w|w.in_contact),"suspension_length":s.wheels.map(|w|w.suspension_length),"sleeping":b.is_sleeping()})
         })
     }
+    pub fn kind(&self)->Kind{self.profile.kind()}
     pub fn fallen(&self)->bool{self.fall.is_some()}
     pub fn player_adopted(&mut self){self.was_driven=false;}
     pub fn body(&self) -> rapier3d_f64::dynamics::RigidBodyHandle {
@@ -183,7 +182,7 @@ impl Bike {
             .targets_weather(self.profile.spec().weather, road, driven)
     }
     pub fn tires_status(&self) -> serde_json::Value {
-        serde_json::json!({"tires":self.tires.status(),"roll_target":self.roll_target,"roll_torque_impulse":self.roll_impulse,"balance":"finite_contact_torque_native_tuning","fallen":self.fall,"recovery_steps_remaining":self.recovering})
+        serde_json::json!({"kind":self.profile.kind(),"spec":self.profile.spec(),"wheel_geometry":{"front":sop_world::models::cycles::wheel_geometry(self.profile.kind()).front,"rear":sop_world::models::cycles::wheel_geometry(self.profile.kind()).rear,"radius":sop_world::models::cycles::wheel_geometry(self.profile.kind()).radius},"tires":self.tires.status(),"roll_target":self.roll_target,"roll_torque_impulse":self.roll_impulse,"balance":"finite_contact_torque_native_tuning","fallen":self.fall,"recovery_steps_remaining":self.recovering})
     }
     pub fn take_landing(&mut self) -> Option<sop_core::physical::Landing> {
         self.landing.take()
@@ -219,10 +218,11 @@ impl Bike {
         }
         self.was_driven = controls.is_some();
         let spec = self.profile.spec();
+        let geometry=sop_world::models::cycles::wheel_geometry(self.profile.kind());
         let ride = self.profile.ride();
-        let max_steer = ((FRONT - REAR) / spec.radius)
+        let max_steer = ((geometry.front - geometry.rear) / spec.radius)
             .atan()
-            .min(((FRONT - REAR) * 9.81 * ride.lean.tan() / (speed * speed + 1.)).atan());
+            .min(((geometry.front - geometry.rear) * 9.81 * ride.lean.tan() / (speed * speed + 1.)).atan());
         let wanted = ctl.steer.clamp(-1., 1.) * max_steer;
         self.steer += (wanted - self.steer) * (1. - (-ride.rate * 3. * FIXED_DT).exp());
         let input = ctl.throttle.clamp(-1., 1.);
@@ -410,7 +410,7 @@ impl Bike {
 mod tests {
     use super::*;
     use rapier3d_f64::prelude::ColliderBuilder;
-    fn fixture() -> (Backend, Bike, Car) {
+    fn fixture(kind:Kind) -> (Backend, Bike, Car) {
         let mut b = Backend::new();
         let h = b.insert_static(
             ColliderBuilder::cuboid(200., 0.1, 200.)
@@ -421,7 +421,7 @@ mod tests {
         b.world
             .broad_phase
             .set_aabb(&b.world.integration_parameters, h, a);
-        let c = Car::from_two_wheel(Kind::Bike, 0., 0., 0.).unwrap();
+        let c = Car::from_two_wheel(kind, 0., 0., 0.).unwrap();
         let mut bike =
             Bike::insert(&mut b, &c, glam::DMat4::IDENTITY.to_cols_array_2d(), 0).unwrap();
         bike.prepare_queries(&mut b).unwrap();
@@ -434,13 +434,16 @@ mod tests {
         v.publish(b, 7, c).unwrap();
     }
     #[test]
-    fn actual_bike_two_rays_drive_balance_and_park_on_the_same_body() {
-        let (mut b, mut v, mut c) = fixture();
+    fn actual_bike_two_rays_drive_balance_and_park_on_the_same_body(){cycle_drive_balance_park(Kind::Bike);}
+    #[test]
+    fn actual_moto_two_rays_drive_balance_and_park_on_the_same_body(){cycle_drive_balance_park(Kind::Moto);}
+    fn cycle_drive_balance_park(kind:Kind) {
+        let (mut b, mut v, mut c) = fixture(kind);
         let body = v.body();
         let before = v.vehicle.snapshot_after_step(&b.world).unwrap();
         assert_eq!(v.vehicle.controller().wheels().len(), 2);
         assert_eq!(before.pose, Pose::IDENTITY);
-        assert_eq!(b.world.bodies[body].mass(), 90.);
+        assert_eq!(b.world.bodies[body].mass(), if kind==Kind::Moto{260.}else{90.});
         let t = v.tire_targets(Default::default(), false).unwrap();
         v.update(&mut b, None, t, None).unwrap();
         assert!(
@@ -527,7 +530,7 @@ mod tests {
     }
     #[test]
     fn real_supported_fall_exits_and_remount_rights_by_torque_without_replacing_body() {
-        let (mut b, mut v, mut c) = fixture();
+        let (mut b, mut v, mut c) = fixture(Kind::Bike);
         c.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
         let owner = v.body();
         for _ in 0..120 {
@@ -574,7 +577,7 @@ mod tests {
     }
     #[test]
     fn bike_weather_targets_and_invalid_tail_are_atomic() {
-        let (b, mut v, _) = fixture();
+        let (b, mut v, _) = fixture(Kind::Bike);
         let dry = v.tire_targets(Default::default(), true).unwrap();
         assert_eq!(dry.wheel_count, 2);
         assert_eq!(dry.friction_slip, [0.85, 0.85, 0., 0.]);

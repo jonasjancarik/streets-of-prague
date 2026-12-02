@@ -5,6 +5,8 @@ import {actorKey} from './rust-smoke-cycles.mjs';
 const key=id=>actorKey({id}),near=(a,b)=>Math.abs(a-b)<1e-9;
 export function checkNpcOutcome(s,stamp){
  const p=s.physics,e=stamp.event,r=e.contact,n=p.r2.npc_prop_impacts;
+ const node=p.r2.ridden_bikes.find(b=>key(b.id)===key(r.body)),kind=node?.readback.kind??(r.notice?.mass===260?'moto':'bike');
+ assert(['bike','moto'].includes(kind));const mass=kind==='moto'?260:90;
  assert(p.r2.npc_prop_gameplay_notices&&n.profile==='source_npc_bin_rules_same_scene'&&!n.pending);
  assert(stamp.epoch===p.epoch&&Number.isSafeInteger(stamp.sequence)&&stamp.sequence>0&&stamp.sequence<=p.scene.steps);
  assert(r.body&&Number.isSafeInteger(r.body.slot)&&Number.isSafeInteger(r.body.generation));
@@ -16,13 +18,13 @@ export function checkNpcOutcome(s,stamp){
  if(r.rule==='detachment'){
   assert(r.fixing_speed>2.5&&near(r.damage,r.fixing_speed*.05*.5*.85)&&near(r.dent_force,r.fixing_speed*.05));
   assert(near(r.heard,r.fixing_speed*.3));assert.equal(Boolean(r.notice),r.heard>=1.2);
-  if(r.notice)assert(!r.notice.by_prop&&r.notice.mass===90&&near(r.notice.speed,r.heard));
+  if(r.notice)assert(!r.notice.by_prop&&r.notice.mass===mass&&near(r.notice.speed,r.heard));
  }else if(r.rule==='detached_body'){
   assert.equal(r.damage,0);assert(near(r.dent_force,r.closing_speed>3?r.closing_speed*Math.sqrt(25/150):0));assert(near(r.heard,r.closing_speed*.3));
   if(r.notice)assert(r.notice.by_prop&&r.notice.mass===25&&r.heard>=1.2&&near(r.notice.speed,r.heard));
- }else{assert.equal(r.rule,'standing_wall');assert(Number.isFinite(n.source_bike_toughness)&&n.source_bike_toughness>=0&&near(r.damage,Math.max(0,r.closing_speed-n.source_bike_toughness)*.85));assert(r.closing_speed>1.2&&r.notice&&!r.notice.by_prop&&r.notice.mass===90&&near(r.notice.speed,r.closing_speed));}
+ }else{assert.equal(r.rule,'standing_wall');assert(Number.isFinite(n[kind==='moto'?'source_moto_toughness':'source_bike_toughness'])&&n[kind==='moto'?'source_moto_toughness':'source_bike_toughness']>=0&&near(r.damage,Math.max(0,r.closing_speed-n[kind==='moto'?'source_moto_toughness':'source_bike_toughness'])*.85));assert(r.closing_speed>1.2&&r.notice&&!r.notice.by_prop&&r.notice.mass===mass&&near(r.notice.speed,r.closing_speed));}
  assert(s.audio.r2_props.last_scene_sequence>=stamp.sequence,'sealed NPC outcomes not drained through actual audio consumer');
- const live=p.r2.ridden_bikes.some(b=>key(b.id)===key(r.body));
+ const live=Boolean(node);
  return{stamp:structuredClone(stamp),finite_mass:live?riddenState(s,r.body):null,owner_observed:live};
 }
 export function npcPropCollector(){

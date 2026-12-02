@@ -167,7 +167,7 @@ impl App {
             // Cold source-restored cars can transfer directly. An already
             // legacy-simulated takeover keeps its existing authority until the
             // explicit hot handoff is implemented; never erase its state.
-            (sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)&&self.game.car.physical.is_none())||self.game.car.kind()==sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)
+            (sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)&&self.game.car.physical.is_none())||matches!(self.game.car.kind(),sop_core::driving::VehicleKind::TwoWheel(_))
         }));
         if owned_id.is_some()&&self.player_vehicle.city_id().is_some_and(|id|Some(id)!=owned_id){hold!("actual_second_owned_vehicle_unsupported");}
         let owned=if let Some(id)=owned_id{
@@ -368,7 +368,7 @@ impl App {
                 .map_err(|e| anyhow::anyhow!("R2 car receipt capacity: {e:?}"))?;
             ensure!(bridge.fault().is_none(), "R2 car bridge fault");
             if let Some((_,car,_))=owned{
-                let ready=self.gpu.as_ref().is_some_and(|g|if car.two_wheel().is_some(){self.cycle_visuals.as_ref().is_some_and(|s|s.assets.owns(&mvp.avatar)&&g.renderer.city_bike_wheels_ready(&s.assets.bodies))}else{self.near_traffic_source.as_ref().is_some_and(|s|g.renderer.check_near_city_source(s).is_ok())});
+                let ready=self.gpu.as_ref().is_some_and(|g|if let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind(){self.cycle_visuals.as_ref().is_some_and(|s|s.assets.owns(&mvp.avatar)&&g.renderer.city_two_wheel_wheels_ready(&s.assets.bodies,kind))}else{self.near_traffic_source.as_ref().is_some_and(|s|g.renderer.check_near_city_source(s).is_ok())});
                 if !ready{hold!("actual_owned_vehicle_picture");}
             }
             if cars==0 {

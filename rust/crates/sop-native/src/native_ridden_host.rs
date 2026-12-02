@@ -67,8 +67,8 @@ impl Plan {
                 if !kept && !(near && v.car.cycle_rider().is_some()) {
                     return Ok(());
                 }
-                if v.car.kind() != VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike) {
-                    return Err("actual_ridden_moto_physics_unavailable");
+                if !matches!(v.car.kind(),VehicleKind::TwoWheel(_)) {
+                    return Err("actual_ridden_profile_physics_unavailable");
                 }
                 if !crate::native_traffic::traffic_footprint_ready(world, &v.car)
                     || !native_car::ready(&v.car, world, 1. / 60.)
