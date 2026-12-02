@@ -140,3 +140,12 @@ orbit does not rotate a walker. The observer now selects Eye before ordinary
 body turning; no Rust rebuild or pose change was needed. No audible output,
 hardware input, broad scene appearance, Changing/Storm/Mist or full Stage8
 acceptance is claimed by this bounded pass.
+
+The newer combined `8bff9076` run `1796191678905-39476` passes actual bin
+detachment and admits both real mature stems, then fails a preparing-exposure
+capture; it remains failed. Status can still describe the previous camera's
+complete mask until capture resolves the new camera. The observer now pauses
+that street picture, retains any explicitly preparing frame under a distinct
+name and waits for its actual mask, with four bounded attempts and prior-pause
+restoration. It never accepts a pending mask or overwrites the failed receipt.
+This is an observer-only correction on the same frozen binary, awaiting replay.

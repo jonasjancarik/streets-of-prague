@@ -11,8 +11,14 @@ The [short underpass diagnostic](rust-native-underpass-appearance.md#connected-l
 also passes with two reviewed views: the left slope is fixed, while the central
 Source opening remains. These bounded capabilities do not close a stage.
 
-The shared Native/Render strict, six HUD tests, release and shared Wasm build
-passes once for this combined candidate. R2 rider runtime is integrated but not
+The next combined candidate, frozen `8bff9076` (Rust `d5cce80b`), integrates
+mature-trunk contacts, one-star police/arrest, static tram rails/decks and compact
+HUD. Five-crate all-target strict, release, affected weather/HUD and shared Wasm
+pass. Its [tram street/bridge route](rust-native-static-tram.md#connected-native-route-2-december)
+passes `1796192565829-26644`, with six reviewed views and about9.42× command-time
+fixed-step speed. Below-deck sidedness and broader presentation remain open.
+
+R2 rider runtime is integrated but not
 yet live-qualified: ordinary one-way alignment now works, but its original
 faraway target moves onto an unsupported layered contact route. The observer
 now follows a fixed real level-zero corridor and selects an actual nearby
@@ -21,11 +27,12 @@ replay `1796187561800-41108` reaches the
 real bin hit, then truthfully stops at unsupported mapped mature trunk row5;
 row36 shares that corridor. The complete bounded mature-stem consumer is now
 integrated, together with the complete opt-in one-star police/arrest feature,
-for one shared runtime build and affected practical scenarios. No world actors
-are removed and failed receipts remain failed. Static tram rails/deck finishes
-continue independently, including measured projection admission. Ready
-precipitation after recovery/fresh remains
-open because this replay did not reach those stages.
+in that shared binary. The first new weather/bin run admits both stems but stops
+at a capture-readiness race; the first police run rejects a genuine11.24m route
+gap using an overly strict10m boarding criterion. Both observer corrections use
+the same binary and retain actual exposure/crime requirements. No world actors
+are removed and failed receipts remain failed. Ready precipitation after
+recovery/fresh and complete live police/rider/trunk acceptance remain open.
 
 The ordinary [HUD](rust-native-hud.md#compact-ordinary-picture) is now compacted
 around three essential rows, with contextual notices retained and detailed

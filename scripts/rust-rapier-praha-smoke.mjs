@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync,writeFileSync,mkdirSync,statSync,existsSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,statSync,existsSync,renameSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -110,7 +110,7 @@ export async function main(argv,scenario=null){
   const sourceHashes=Object.fromEntries(['rust/Cargo.lock','rust/crates/sop-native/src/main.rs','rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-native/src/native_physics/backend.rs','rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/map_scope.rs','rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-world/src/native_bins.rs','rust/crates/sop-world/src/tin.rs','rust/crates/sop-world/src/tin/capture.rs','rust/crates/sop-world/src/tin/delaunay.rs','rust/crates/sop-world/src/bounded/tunnels.rs','rust/crates/sop-world/src/tunnel_interior.rs','rust/crates/sop-world/src/tunnel_earth.rs','rust/crates/sop-native/src/native_physics/cook.rs','rust/crates/sop-world/src/tile_job.rs','src/looseFurniture.ts','scripts/rust-rapier-praha-smoke.mjs','scripts/rust-rapier-r1-check.mjs','scripts/rust-rapier-underpass-check.mjs','scripts/rust-courier-walk.mjs','scripts/rust-rapier-underpass-tree-walk.mjs','scripts/rust-driving-controls.mjs','scripts/rust-fixed-steps.mjs','scripts/game-lock.mjs','public/data/ujezd_now/index.json',...(scenario?.source_paths??[])].map(p=>[p,hash(read(join(root,p),4*1024*1024))]));
   const out=join(root,scenario?'docs/evidence/rust-rapier-r2-smoke':'docs/evidence/rust-rapier-praha-smoke',Date.now()+'-'+process.pid);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(slotPath(profile,seedSlot),seedRaw,{flag:'wx'});
   if(helpCheck)for(const p of ['scripts/rust-controls-help-check.mjs','rust/crates/sop-native/src/native_controls_help.rs','rust/crates/sop-native/src/native_game_hud.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
-  const trace=[],runs=[],walkDirections=[];let active,last,error,result,passed=false,savedRaw,deadline;
+  const trace=[],runs=[],walkDirections=[],preparingCaptures=[];let active,last,error,result,passed=false,savedRaw,deadline;
   const signals=['SIGINT','SIGTERM','SIGHUP'],prior=new Map(signals.map(s=>[s,process.listeners(s)]));let interrupted=false;
   const lease=await checkIn('bench','Exclusive real Praha R1 contact correctness, no timing claim');
   for(const signal of signals)for(const listener of process.listeners(signal))if(!prior.get(signal).includes(listener))process.removeListener(signal,listener);
@@ -138,11 +138,27 @@ export async function main(argv,scenario=null){
     const r={index:i,file,stored:file!==null,bytes,sha256:hash(raw),state:way.state,revision:way.revision,gap:way.gap,length:way.length,start_access:way.start_access,start_gap:way.start_gap};walkDirections.push(r);return r;}
   async function stop(){const a=active;await call({op:'shutdown'});await Promise.race([a.done,sleep(15000)]);assert(a.exited&&a.exit?.code===0,a.log);assert(!/panicked|uncaptured GPU error/i.test(a.log));a.cleanup={exited:true,exit:a.exit};clearTimeout(a.timer);active=null;}
   async function shot(label,view){if(last.controls_help?.open)assert.equal(last.game.view,view,'help capture must retain its actual view');else await call({op:'view',view});await step({handbrake:last.game.driving},24);
-    let weatherKind=null;
-    if(scenario?.weatherCheck){weatherKind=(await call({op:'status'})).weather_fx.kind;if(view!=='overhead')await waitWeather({call},weatherKind);}
-    const status=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});checkFacadeCapture(captured,view,label==='r1-cold-third'?'cold-third':label,facadeProof);
-    if(weatherKind!==null)weatherCapture(captured,weatherKind,view);
-    return captured;}
+    let weatherKind=null,resume=false;
+    if(scenario?.weatherCheck){const s=await call({op:'status'});weatherKind=s.weather_fx.kind;if(view!=='overhead'&&!s.game.paused){await call({op:'pause',value:true});resume=true;}}
+    try{for(let attempt=0;attempt<4;attempt++){
+      if(weatherKind!==null&&view!=='overhead')await waitWeather({call},weatherKind);
+      const status=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});
+      const w=captured.weather_fx,particles=w&&(w.conditions.rain>.01||w.conditions.snow>.01);
+      if(weatherKind!==null&&view!=='overhead'&&particles&&(w.pending||w.cover[3]!==1)){
+        // Capture resolves the actual camera; a previous status can still name
+        // its old exposure window. Retain the preparing frame, then wait for
+        // this real frozen camera instead of accepting a stale roof mask.
+        assert(attempt<3&&preparingCaptures.length<32,'actual capture exposure did not converge');
+        const name=label+'-preparing-'+attempt;
+        for(const extension of['.png','.json']){const target=join(out,name+extension);assert(!existsSync(target));renameSync(join(out,label+extension),target);}
+        preparingCaptures.push({label,attempt,picture:name+'.png',status:name+'.json',camera:captured.camera,cover:w.cover,generation:w.cover_generation});
+        continue;
+      }
+      checkFacadeCapture(captured,view,label==='r1-cold-third'?'cold-third':label,facadeProof);
+      if(weatherKind!==null)weatherCapture(captured,weatherKind,view);
+      return captured;
+    }}finally{if(resume)await call({op:'pause',value:false});}
+  }
   async function walkTo(point,label){let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play);
     if(label==='r1-actual-supported-pedestrian'){
       const candidates=parkedReviewCandidates(s,point),level=s.game.walker_support.level,car=structuredClone(s.game.car);let queries=0,chosen=null;
@@ -187,7 +203,7 @@ export async function main(argv,scenario=null){
     const savedSnapshot=validator.upgrade(JSON.parse(savedRaw));s=await start('hand:1');assert.equal(s.progress.clock,savedSnapshot.clock);assert(s.physics.poses.every(p=>!p.detached));await shot('r1-fresh-third','third');await stop();passed=true;
   }catch(e){error=e;}finally{try{for(const a of runs)clearTimeout(a.timer);if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);assert(active.exited,'owned child failed bounded cleanup');}}
     try{assert.equal(hash(read(slotPath(seedProfile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(slotPath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),2*1024*1024)),b.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),4*1024*1024)),h);}catch(e){error??=e;passed=false;}
-    for(const [i,a]of runs.entries())writeFileSync(join(out,'native-'+i+'.log'),a.log);json(join(out,'last.json'),{last,trace});json(join(out,'result.json'),{passed:passed&&!error,correctness_only:true,performance_qualified:false,audio_contact_qualified:false,visual_review_required:true,binary,binary_sha256:binaryHash,data,inputs,index_sha256:hash(indexRaw),source_hashes:sourceHashes,save_validator_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],source,facades:facadeProof,profile:observerProfile,[observerProfile]:result,walk_directions:walkDirections,fixed_steps:fixed.stats,runs:runs.map(a=>({pid:a.child.pid,args:a.args,cleanup:a.cleanup??{exited:a.exited,exit:a.exit}})),error:error?.stack??null});}finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}}
+    for(const [i,a]of runs.entries())writeFileSync(join(out,'native-'+i+'.log'),a.log);json(join(out,'last.json'),{last,trace});json(join(out,'result.json'),{passed:passed&&!error,correctness_only:true,performance_qualified:false,audio_contact_qualified:false,visual_review_required:true,binary,binary_sha256:binaryHash,data,inputs,index_sha256:hash(indexRaw),source_hashes:sourceHashes,save_validator_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],source,facades:facadeProof,profile:observerProfile,[observerProfile]:result,walk_directions:walkDirections,preparing_captures:preparingCaptures,weather_capture_pauses:scenario?.weatherCheck??false,fixed_steps:fixed.stats,runs:runs.map(a=>({pid:a.child.pid,args:a.args,cleanup:a.cleanup??{exited:a.exited,exit:a.exit}})),error:error?.stack??null});}finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}}
   if(error)throw error;assert(passed);console.log('Passed real Praha '+observerProfile+' correctness: '+out);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test'))await selfTest();else await main(process.argv.slice(2));}

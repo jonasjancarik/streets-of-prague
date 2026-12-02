@@ -17,6 +17,11 @@ money/speed/help/save/station content and zero allocations for1000 equivalent
 frames. Native picture review joins the next compatible feature batch; no
 standalone release, full lifecycle or performance gain is claimed.
 
+The combined `8bff9076` tram route `1796192565829-26644` now supplies the actual
+picture review: all six English Eye/TPV/normal-overhead views are readable at
+960×640, with clock/wallet, interaction/F1, save/map and actual mute status.
+Czech compact pictures, alerts and complete accessibility remain separate.
+
 ## Glyphs and retained rendering
 
 `Renderer::hud(&[String], width, height)` accepts the existing ASCII glyphs and

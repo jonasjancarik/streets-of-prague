@@ -146,3 +146,20 @@ real normal/mixed-cohort projection and retirement/reset/stale completion,
 both complete shader-module Naga validations, World/Render all-target strict
 Clippy, Native bin/new carrier strict Clippy, and Node source audit/syntax.
 Shared union Wasm/build and all device/visual qualification remain parent-owned.
+
+## Connected native route, 2 December
+
+Frozen `8bff9076` (Rust `d5cce80b`) passes ordinary receipt
+`1796192565829-26644`: genuine street and level1 bridge walking, return, streamed
+Physical driving, GPU recovery, settings and Source save/menu/fresh reload.
+Root reviewed all six new Eye/TPV/normal-overhead pictures. Metallic rails and
+grooves are visible on both street and declared deck; the bridge joins remain
+present. The compact English HUD is readable and leaves more street space.
+Commands cover358.90 simulated seconds in38.10 command seconds (about9.42×),
+with fixed physics steps. This is not a native frame-time or audible-output result.
+
+The shared five-crate all-target strict, release, affected weather/HUD and Wasm
+checks pass once for this candidate; unchanged lane geometry/resource/Naga cases
+are reused. Below-deck DoubleSide/topOnly fidelity, general non-tram finishes,
+paint, moving-tram behavior, railway/station finishes and full Stage4/8 remain
+open. The subsequent general-deck slice owns that known sidedness correction.
