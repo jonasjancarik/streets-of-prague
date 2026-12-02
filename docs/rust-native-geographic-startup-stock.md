@@ -157,3 +157,27 @@ visual acceptance, audio-output or performance claim from lane CPU checks.
 R2 stock bootstrap uses the SAME initialization-only Traffic/Crowd preamble before begin_fixed when a genuine loose startup Bike exists. It preserves actual NPC flags, initial candidate order, real resources and the shared RNG, then returns before movement, Bags aging, contact/Scene step, missions, audio or life/refill. This prevents a genuine legacy-proxy consumer from waiting for an initialization phase that would otherwise only run after the blocked Scene step; it does not weaken the full legacy-consumer gate.
 
 Focused extension validation: the actual Praha empty-owner case passes (0.29s); two Source constructor identity/RNG checks pass; Native all-target rapier-feature strict passes after initial-only bootstrap, default Native-bin strict passes, Core lib/tests strict passes, and both Node syntax/CPU self-tests pass. The first empty-owner run refused spare_ejections=8 under the existing7-rider consumer bound; clamping the advertised admission to7 fixes it without reducing ambient population or raising capacity. No device executable was built or run by this lane.
+
+
+## Cold Foot restore transaction correction
+
+Actual night receipt1796213497410-28920 on immutable d03aa490 failed its first
+neutral step with a genuine collision. The diagnostic stock selection was
+correct, but committed:false/starter constructor_draws:null showed that cold
+Foot had bypassed the prepared candidate entirely. Event::Loaded's unpublished
+legacy relative Hatch placeholder remained. Resume.apply's Foot branch did not
+overwrite a prepared Source Original; the initial overwrite diagnosis was wrong.
+
+Event::RestorePlaced now sends streamed nonfoundation car:null cold Foot through
+the SAME prepared stock/starter candidate as menu loads. Existing cycle/owned
+branches and occupied legacy Original Hatch restores retain their admission.
+The candidate constructs only genuine Source-selected stock/support, preserves
+actual omission and publishes atomically after resources/persistence. It neither
+copies test coordinates nor clears collision counts or mutates a live body.
+
+The existing genuine Praha carrier now captures an actual Foot source save and
+runs typed Resume -> authenticated stock preparation -> load preparation. Actual
+Original pose/support, zero elapsed and zero collisions remain intact (PASS1,
+0.30s). This is not an event-loop or GPU acceptance claim. Root must replay the
+failed ordinary cold night/starter path with the next coherent executable; the
+original failed receipt remains failed.

@@ -7293,7 +7293,10 @@ impl ApplicationHandler<Event> for App {
                 let Some(resume) = self.pending_restore.take() else {
                     return;
                 };
-                if self.menu_loading || resume.is_cycle() || resume.is_owned_four_wheel() {
+                // Cold Foot must publish the same geographic stock/starter
+                // transaction; Loaded only installed an unpublished placeholder.
+                if self.menu_loading || resume.is_cycle() || resume.is_owned_four_wheel()
+                    || self.options.stream && !self.options.foundation && resume.plan.car.is_none() {
                     let startup = !self.menu_loading;
                     let result = result
                         .map_err(anyhow::Error::msg)

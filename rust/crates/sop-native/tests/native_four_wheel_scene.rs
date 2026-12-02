@@ -532,6 +532,20 @@ fn actual_praha_startup_stock_requires_real_metadata_and_ready_source_footprint(
     assert!(!stock.matches(&foreign,&nav,7,target));
     stock.commit();assert!(stock.wanted().is_empty()&&stock.position().is_none());
     eprintln!("actual Praha startup source={} pose=({},{},{}) support={:?}",receipt,game.car.x,game.car.y,game.car.h,game.car_support.height);
+    // Real Foot capture -> typed Resume -> candidate stock -> load preparation.
+    // Main event dispatch remains a separate ordinary live acceptance gate.
+    let foot_point=stock.foot().unwrap();game.walker.x=foot_point[0];game.walker.y=foot_point[1];game.walker.h=stock.heading().unwrap();game.refresh_support(&world);
+    let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.codex-attachments").join(format!("actual-praha-foot-resume-{}",std::process::id()));
+    let mut session=saves::Session::new(Some(root));
+    let source_save=session.begin(index.clone(),saves::Session::snapshot(1.,&game,&progress(),"#a03f3f",2).unwrap(),Some("hand:1".into())).unwrap().run().result.unwrap();
+    let resume=saves::restore::Resume::from_data(source_save,&index).unwrap();assert!(resume.plan.car.is_none()&&!resume.is_cycle()&&!resume.is_owned_four_wheel());
+    let target_saved=resume.target;let mut saved=native_startup_stock::State::with_kind(&index,&nav,&coverage,8,target_saved,native_startup_stock::Kind::SavedFoot).unwrap();
+    nav.reconcile_metadata(index.clone(),8,saved.wanted()).unwrap();
+    while let Some(work)=nav.next_metadata_work().unwrap(){let bytes=rt.block_on(data.read(work.path())).unwrap();nav.complete_metadata(work.prepare(bytes)).unwrap();}
+    assert!(saved.ready(&index,&nav,8,target_saved,&world).unwrap());let mut candidate=Game::default();candidate.walker.h=saved.heading().unwrap();
+    let saved_player=saved.prepare(&index,&nav,8,target_saved,&mut candidate,&world).unwrap();let original=[candidate.car.x,candidate.car.y,candidate.car.h];let support=serde_json::to_value(&candidate.car_support).unwrap();
+    let prepared=saves::load::prepare(resume,candidate,progress(),target_saved,&world).unwrap();assert!(!prepared.had_car&&saved_player.original_present());
+    assert_eq!([prepared.game.car.x,prepared.game.car.y,prepared.game.car.h],original);assert_eq!(serde_json::to_value(prepared.game.car_support).unwrap(),support);assert_eq!(prepared.game.elapsed,0.);assert_eq!(prepared.game.collisions,0);
 }
 
 #[test]
