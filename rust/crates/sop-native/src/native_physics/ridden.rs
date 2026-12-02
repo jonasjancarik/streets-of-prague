@@ -5,21 +5,25 @@ use super::{owned::Controller, *};
 use sop_core::{
     city_identity::CityActorId,
     driving::{Car, Controls},
-    traffic::{CityVehicle, MotionIntent},
+    traffic::CityVehicle,
 };
 
-pub const CAPACITY: usize = actors::CAPACITY;
+use super::driver::Intent;
+
+// Only the Source32 road +16 police slots can own vehicle controllers.
+// The17 people and Walker retain their existing proxy/person slots separately.
+pub const CAPACITY: usize = actors::contact_capacity::CARS;
 /// Genuine mutable leases borrowed once across the sole Scene step. Fields are
 /// native-only; the test API never supplies an actor ID, pose or intent here.
 pub struct Input<'a> {
     pub vehicle: &'a mut CityVehicle,
     pub matrix: [[f64; 4]; 4],
-    pub intent: Option<MotionIntent>,
+    pub intent: Option<Intent>,
 }
 pub struct Prepared<'a> {
     pub vehicle: &'a CityVehicle,
     pub matrix: [[f64; 4]; 4],
-    pub intent: Option<MotionIntent>,
+    pub intent: Option<Intent>,
 }
 pub type PreparedInputs<'a> = [Option<Prepared<'a>>; CAPACITY];
 pub type Inputs<'a> = [Option<Input<'a>>; CAPACITY];
@@ -81,7 +85,9 @@ impl Riders {
                 }
                 if let Some(old)=self.slots.iter().flatten().find(|r|r.id==id) {
                     if !old.bike.matches(&p.vehicle.car){return Err(Error::ForeignSource);}
-                    if p.vehicle.car.external_motion.is_none_or(|m| {
+                    if old.bike.legacy_import_pending() {
+                        old.bike.validate_import(backend,&p.vehicle.car)?;
+                    } else if p.vehicle.car.external_motion.is_none_or(|m| {
                         m.owner != epoch
                             || m.sequence != sequence
                             || m.wheel_count != old.bike.wheel_count()
@@ -148,15 +154,16 @@ impl Riders {
     pub fn update(
         &mut self,
         backend: &mut Backend,
-        input: &Inputs<'_>,
+        input: &mut Inputs<'_>,
         road: sop_core::vehicle::RoadConditions,
     ) -> Result<(), Error> {
         for r in self.slots.iter_mut().flatten() {
             let p = input
-                .iter()
+                .iter_mut()
                 .flatten()
                 .find(|p| p.vehicle.id() == r.id)
                 .ok_or(Error::ForeignSource)?;
+            r.bike.commit_import(backend,&mut p.vehicle.car)?;
             let ctl = controls(&p.vehicle.car, p.intent)?;
             let tires = r.bike.tire_targets(road, ctl.is_some())?;
             r.bike.update(
@@ -187,10 +194,12 @@ impl Riders {
 }
 /// Ordinary normalized pedals/steering. Speed error affects bounded drive/brake
 /// forces through the existing controller; it never replaces solver velocity.
-pub(super) fn controls(car: &Car, intent: Option<MotionIntent>) -> Result<Option<Controls>, Error> {
-    let Some(i) = intent else {
-        return Ok(None);
-    };
+pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Controls>, Error> {
+    let i = match intent {None=>return Ok(None),Some(Intent::Police(controls))=>{
+        if !police_profile(car){return Err(Error::ForeignSource);}
+        if controls.is_some_and(|c|![c.throttle,c.steer].into_iter().chain(c.cap).chain(c.aim.into_iter().flat_map(|a|[a.h,a.mag])).all(f64::is_finite)){return Err(Error::Invalid);}
+        return Ok(controls);
+    },Some(Intent::Traffic(i))=>i};
     if car.two_wheel().is_some() && car.cycle_rider().is_none() {
         return Ok(None);
     }
@@ -236,10 +245,16 @@ pub(super) fn controls(car: &Car, intent: Option<MotionIntent>) -> Result<Option
     }))
 }
 pub(crate) fn admitted(car:&Car)->bool{
-    car.physical.is_none() && match car.kind(){
+    police_profile(car) || (car.physical.is_none() && match car.kind(){
         sop_core::driving::VehicleKind::TwoWheel(_)=>true,
         sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
-    }
+    })
+}
+
+/// Exact Source responder profiles only; player/Bus admission is unchanged.
+pub(crate) fn police_profile(car:&Car)->bool {
+    car.burnt!=Some(true)&&car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Police&&c.variant.is_none()
+        &&matches!(c.body_style,sop_core::vehicle::BodyStyle::Default|sop_core::vehicle::BodyStyle::PoliceCity))&&sop_core::vehicle::matches_car(car)
 }
 
 #[cfg(test)]

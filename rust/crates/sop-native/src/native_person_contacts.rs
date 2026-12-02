@@ -366,7 +366,7 @@ impl NativePersonContacts {
         }
         // Rapier already supplied the physical response. Only the established
         // Source person correction is applied, using the actual car capsule.
-        if let Some(c)=hit.capsule.hit(p.point,Some(p.height),0.3)?&&self.free(ground,c.target)?{
+        if let Some(c)=hit.capsule.hit(p.point,Some(p.height),0.3)?&&self.external_free(ground,hit.person,c.target)?{
             owner.push(hit.person,c.target)?;
             self.mutation(Mutation::ExternalPush{person:hit.person,car:hit.car,from:p.point,to:c.target})?;
         }
@@ -452,6 +452,26 @@ impl NativePersonContacts {
     fn free(&mut self, ground: &impl Ground, point: [f64; 2]) -> Result<bool, NetworkError> {
         self.charge()?;
         Ok(ground.ready(point[0], point[1]) && ground.base_cell(point[0], point[1]) == 0)
+    }
+    // Source's car projection can put a centre in a free cell while the
+    // officer's real radius intersects a wall, trapping the next axis walk.
+    // Use the SAME five Source probes as native_police::blocked before commit.
+    fn external_free(
+        &mut self,
+        ground: &impl Ground,
+        person: ExternalKey,
+        point: [f64; 2],
+    ) -> Result<bool, NetworkError> {
+        if person.owner != ExternalOwner::Officer {
+            return self.free(ground, point);
+        }
+        for [x, y] in sop_core::police::foot_samples(point) {
+            self.charge()?;
+            if !ground.ready(x, y) || ground.base_cell(x, y) != 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
     fn walker_free(
         &mut self,
@@ -789,7 +809,7 @@ impl NativePersonContacts {
                     self.charge()?;if(t.point[0]-origin[0]).abs()>=150.||(t.point[1]-origin[1]).abs()>=150.{continue}
                     let p=owner.person(key).ok_or(NetworkError::Invalid("tram external owner"))?;
                     if(p.point[0]-t.point[0]).abs()>=18.||(p.point[1]-t.point[1]).abs()>=18.{continue}
-                    if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,p.point,Some(p.height),0.3)?&&self.free(ground,hit.target)?{self.record()?;owner.push(key,hit.target)?;self.mutation(Mutation::TramExternalPush{person:key,tram:t.key.id(),from:p.point,to:hit.target})?;}
+                    if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,p.point,Some(p.height),0.3)?&&self.external_free(ground,key,hit.target)?{self.record()?;owner.push(key,hit.target)?;self.mutation(Mutation::TramExternalPush{person:key,tram:t.key.id(),from:p.point,to:hit.target})?;}
                 }
                 let p=owner.person(key).ok_or(NetworkError::Invalid("tram external remained owned"))?;
                 self.query(traffic, p.point)?;
@@ -829,7 +849,7 @@ impl NativePersonContacts {
                             owner.hit_by_player(key, p.point, crowd, random)?;
                         }
                     }
-                    if self.free(ground, hit.target)? {
+                    if self.external_free(ground, key, hit.target)? {
                         owner.push(key, hit.target)?;
                         self.mutation(Mutation::ExternalPush {
                             person: key,
@@ -1024,5 +1044,146 @@ fn key(key: Key) -> u64 {
     match key {
         Key::Foreground => 2,
         Key::City(id) => id.encoded(),
+    }
+}
+#[cfg(test)]
+mod officer_projection_tests {
+    use super::*;
+    use sop_world::{AssetSource, MapIndex, streaming::TileId, tile_job::TileBytes};
+    use std::{
+        future::Future,
+        path::PathBuf,
+        sync::Arc,
+        task::{Context, Poll, Waker},
+    };
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+    }
+    fn ready<F: Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(v) => v,
+            _ => panic!("immediate actual Source"),
+        }
+    }
+    #[test]
+    fn actual_police_corner_projection_preserves_the_same_walkable_radius() {
+        let input =
+            Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index = Arc::new(MapIndex::decode(&ready(input.read("index.json")).unwrap()).unwrap());
+        let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&input)).unwrap());
+        let tile = ready(TileBytes::fetch(&input, &index, TileId(52, 60)))
+            .unwrap()
+            .build_r1(index, Some(context), None, || false)
+            .unwrap();
+        let world = &*tile.world;
+        let stalled = [-4144.752617768639, 1935.9573485526412];
+        assert_eq!(
+            world.height(stalled[0], stalled[1]),
+            11.392946325689024,
+            "same real R19 support"
+        );
+        let free = |p: [f64; 2]| {
+            sop_core::police::foot_samples(p)
+                .into_iter()
+                .all(|[x, y]| world.ready(x, y) && world.base_cell(x, y) == 0)
+        };
+        assert_eq!(world.base_cell(stalled[0], stalled[1]), 0);
+        assert!(!free(stalled));
+        let graph = sop_core::network::DriveGraph::default();
+        let ids = sop_core::city_identity::CityIds::new(graph.budget(), 1).unwrap();
+        let lease = ids.allocate().unwrap();
+        let officer = ExternalKey {
+            id: lease.id(),
+            owner: ExternalOwner::Officer,
+        };
+        let inspector = ExternalKey {
+            owner: ExternalOwner::Inspector,
+            ..officer
+        };
+        let cop = Car::from_profile(
+            sop_core::vehicle::profile_with_style(
+                sop_core::vehicle::FourWheelClass::Police,
+                sop_core::vehicle::BodyStyle::PoliceCity,
+                None,
+            )
+            .unwrap(),
+            -4145.81859104006,
+            1938.0327645839411,
+            -1.5567842086122812,
+        )
+        .unwrap();
+        let capsule = Capsule::from_car(&cop, Some(11.24100594658091)).unwrap();
+        let mut contacts = NativePersonContacts::new(Default::default()).unwrap();
+        assert!(!contacts.external_free(world, officer, stalled).unwrap());
+        assert!(
+            contacts.external_free(world, inspector, stalled).unwrap(),
+            "unrelated Inspector policy remains unchanged"
+        );
+        let initial = [-4144.603281072336, 1935.995196376585];
+        let velocity = [-3.1146324297104373, -5.590980667807399];
+        let mut original = initial;
+        let mut bad = None;
+        for _ in 0..120 {
+            let next = [
+                original[0] + velocity[0] / 60.,
+                original[1] + velocity[1] / 60.,
+            ];
+            if free([next[0], original[1]]) {
+                original[0] = next[0];
+            }
+            if free([original[0], next[1]]) {
+                original[1] = next[1];
+            }
+            if let Some(hit) = capsule
+                .hit(original, Some(world.height(original[0], original[1])), 0.3)
+                .unwrap()
+                && world.base_cell(hit.target[0], hit.target[1]) == 0
+            {
+                original = hit.target;
+            }
+            if !free(original) {
+                bad = Some(original);
+                break;
+            }
+        }
+        let bad = bad.expect("the preserved centre-only correction reproduces R19");
+        assert!((bad[0] - stalled[0]).hypot(bad[1] - stalled[1]) < 0.002);
+        let mut actual = initial;
+        let mut rejected = 0;
+        for _ in 0..120 {
+            let next = [actual[0] + velocity[0] / 60., actual[1] + velocity[1] / 60.];
+            if free([next[0], actual[1]]) {
+                actual[0] = next[0];
+            }
+            if free([actual[0], next[1]]) {
+                actual[1] = next[1];
+            }
+            if let Some(hit) = capsule
+                .hit(actual, Some(world.height(actual[0], actual[1])), 0.3)
+                .unwrap()
+            {
+                if contacts.external_free(world, officer, hit.target).unwrap() {
+                    actual = hit.target;
+                } else {
+                    rejected += 1;
+                }
+            }
+            assert!(
+                free(actual),
+                "a car correction may not invalidate the officer's next real walk"
+            );
+        }
+        assert!(rejected > 0);
+        assert!((actual[0] - initial[0]).hypot(actual[1] - initial[1]) > 6.);
+        assert!(contacts.mutations.is_empty() && contacts.events.is_empty());
+        assert!(ids.is_live(lease.id()));
+        eprintln!(
+            "R19 actual police corner: historical push={bad:?}; real radius-safe continuation={actual:?}, rejected={rejected}, bounded work={}",
+            contacts.last.work
+        );
     }
 }

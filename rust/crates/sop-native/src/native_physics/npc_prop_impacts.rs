@@ -5,7 +5,7 @@ use super::{
     prop_impacts::{self, PROP_CAPACITY, Receipt, Rule},
 };
 use sop_core::{city_identity::CityActorId, driving::Car};
-pub const ACTORS: usize = 32;
+pub const ACTORS: usize = super::actors::contact_capacity::CARS;
 pub const SEMANTIC: usize = 2 * PROP_CAPACITY;
 pub const AUDIO_CAPACITY: usize = SEMANTIC + 3 * ACTORS;
 #[derive(Clone, Copy)]
@@ -325,12 +325,12 @@ pub(super) fn exercise_scene_fixture(
         };
         let hm = pose(&hatch, &hs);
         let bm = pose(&vehicle.car, &vehicle.support);
-        let intent = Some(sop_core::traffic::MotionIntent {
+        let intent = Some(super::driver::Intent::Traffic(sop_core::traffic::MotionIntent {
             target: [vehicle.car.x, vehicle.car.y+4.],
             heading: std::f64::consts::FRAC_PI_2,
             speed: if detachment.is_none() { 6. } else { 0. },
             braking: detachment.is_some(),
-        });
+        }));
         let mut prepared = std::array::from_fn(|_| None);
         prepared[0] = Some(ridden::Prepared {
             vehicle: &vehicle,

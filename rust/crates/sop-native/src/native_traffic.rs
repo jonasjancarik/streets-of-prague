@@ -699,10 +699,15 @@ impl NativeTraffic {
     pub fn install_r2_movers(&mut self,epoch:u64,sequence:u64,ids:impl IntoIterator<Item=CityActorId>)->Result<(),NetworkError>{
         if epoch==0||sequence==0||self.fault.is_some(){return Err(NetworkError::Invalid("external Traffic frame"));}
         let mut keys=[None;41];
-        for (len,id) in ids.into_iter().enumerate(){if len==keys.len(){return Err(NetworkError::Limit("external Traffic bodies"));}
+        let mut len=0;
+        for id in ids {
+            // The one Scene roster also contains loose/chase police bodies.
+            // Only the actual Traffic owner suppresses its own Source mover.
+            let Some(v)=self.vehicle(id) else {continue;};
+            if len==keys.len(){return Err(NetworkError::Limit("external Traffic bodies"));}
             if keys[..len].contains(&Some(id)){return Err(NetworkError::Invalid("duplicate external Traffic ID"));}
-            if let Some(v)=self.vehicle(id)&&v.car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=sequence||!m.valid_wheels()){return Err(NetworkError::Invalid("external Traffic readback"));}
-            keys[len]=Some(id);
+            if v.car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=sequence||!m.valid_wheels()){return Err(NetworkError::Invalid("external Traffic readback"));}
+            keys[len]=Some(id);len+=1;
         }self.r2_movers=Some((epoch,sequence,keys));Ok(())
     }
     /// Optional Source rail snapshot storage is reserved before service RNG/admission.

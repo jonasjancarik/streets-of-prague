@@ -17,3 +17,12 @@ pub const FOOTPRINTS: usize = 32 + 5 + ACTORS;
 pub fn status() -> serde_json::Value {
     serde_json::json!({"scope":"local_road_police_inspector","road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"people":PEOPLE,"actors":ACTORS,"pair_records":PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
 }
+
+// Actual production Source police phase records, also covered by its existing
+// Graph reservation. Charge them conservatively in the R2 owner invoice too.
+pub type PoliceMoverStamp =
+    Option<(u64, u64, [Option<sop_core::city_identity::CityActorId>; POLICE_CARS])>;
+pub type PoliceControls = Option<sop_core::driving::Controls>;
+pub const fn police_phase_bytes() -> usize {
+    std::mem::size_of::<PoliceMoverStamp>() + POLICE_CARS * std::mem::size_of::<PoliceControls>()
+}

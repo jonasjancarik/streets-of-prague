@@ -136,6 +136,11 @@ impl State {
         self.prepare_r2_pair(epoch,car,matrix,input,trees,None)
     }
     pub fn r2_ridden_falls(&self)->impl Iterator<Item=(sop_core::city_identity::CityActorId,[f64;2])>+'_ {self.scene.iter().flat_map(|s|s.r2_ridden_falls())}
+    pub fn r2_police_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.scene.iter().flat_map(|s|s.r2_police_ids())}
+    pub fn return_r2_police(&mut self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&mut Car,ground:&impl sop_core::play::Ground)->Result<bool>{
+        ensure!(self.r2_requested&&epoch==self.epoch,"R2 police return source/epoch");
+        self.scene.as_mut().context("R2 police return Scene absent")?.return_police_to_legacy(epoch,id,car,ground).map_err(|e|anyhow::anyhow!("R2 police genuine return: {e:?}"))
+    }
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.scene.iter().flat_map(|s|s.r2_ridden_ids())}
     pub fn r2_owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.scene.as_ref().and_then(Scene::r2_owned_id)}
     pub fn prepare_r2_pair(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,

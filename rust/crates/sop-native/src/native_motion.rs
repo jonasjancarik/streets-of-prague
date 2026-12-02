@@ -1168,13 +1168,13 @@ impl NativeMotion {
         effects.begin_external_contacts(self.last_external)?;
         for i in 0..self.external_contacts.len(){
             if let Some(hit)=self.external_contacts[i].take(){
-                if [hit.source,hit.other].into_iter().any(|key|matches!(key,Key::City(id) if game.body(key).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&traffic.retired_before_contacts(id))){self.counters.external_retired_before_effects+=1;continue;}
+                if [hit.source,hit.other].into_iter().any(|key|matches!(key,Key::City(id) if game.body(key).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&(traffic.retired_before_contacts(id)||game.retired_before_contacts(id)))){self.counters.external_retired_before_effects+=1;continue;}
                 let car=self.actual_body(game,traffic,hit.source)?.car;
                 if car.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence){return Err(Error::Sequence);}
                 if matches!(hit.response,ExternalResponse::AlreadySolved)
                     && self.actual_body(game,traffic,hit.other)?.car.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence){return Err(Error::Sequence);}
                 if let Key::City(id)=hit.other
-                    && game.body(hit.other).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&traffic.retired_before_contacts(id){
+                    && game.body(hit.other).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&(traffic.retired_before_contacts(id)||game.retired_before_contacts(id)){
                     self.counters.external_retired_before_effects+=1;continue;
                 }
                 let mut detached_source=None;
@@ -1202,7 +1202,7 @@ impl NativeMotion {
         // fall releases its SAME lease/rider once without inventing a crash hit.
         for i in 0..self.external_falls.len(){if let Some((id,velocity))=self.external_falls[i].take(){
             let key=Key::City(id);
-            let body=match self.actual_body(game,traffic,key){Ok(v)=>v,Err(_)if traffic.retired_before_contacts(id)=>{self.counters.external_retired_before_effects+=1;continue;},Err(e)=>return Err(e)};
+            let body=match self.actual_body(game,traffic,key){Ok(v)=>v,Err(_)if (traffic.retired_before_contacts(id)||game.retired_before_contacts(id))=>{self.counters.external_retired_before_effects+=1;continue;},Err(e)=>return Err(e)};
             if body.car.cycle_rider().is_none(){continue;}
             if body.car.two_wheel().is_none_or(|s|s.fell.is_none())||body.car.external_motion.is_none_or(|m|Some((m.owner,m.sequence))!=self.last_external){return Err(Error::Sequence);}
             effects.preflight(key,body.car)?;

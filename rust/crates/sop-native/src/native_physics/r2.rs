@@ -45,7 +45,9 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + Proxies::heap_capacity_bytes()
         + size_of::<Inputs>()
         + 2*size_of::<super::ridden::Inputs<'static>>() // prepared + mutable lease tables
-        + 2*actors::CAPACITY*80 // retained and candidate native full-ID/AI plan
+        + 2*size_of::<super::driver::Plan>() // exact retained/candidate local48 full-ID/AI plans
+        + size_of::<[Option<[f64;2]>;super::driver::CAPACITY]>() // actual read-only peer centres
+        + actors::contact_capacity::police_phase_bytes() // actual Source AI next-controls/readback table
         + 2*actors::CAPACITY*32 // retained and transactional native fall queue
         + actors::CAPACITY*64 // additional cold swept trunk bounds
         + (actors::CAPACITY+2)*128 // presolve dynamic pair motion table
@@ -137,6 +139,7 @@ impl Scene {
         self.prepare_pins_pair(None,None,original.map(|(c,m)|footprint(c,m)).transpose()?,owned.map(|(c,m)|footprint(c,m)).transpose()?)
     }
     pub fn r2_ridden_falls(&self)->impl Iterator<Item=(sop_core::city_identity::CityActorId,[f64;2])>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.fallen()).map(|r|{let v=self.backend.velocity(Body{body:r.bike.body(),collider:r.bike.collider()});(r.id,[v[0],-v[2]])})}
+    pub fn r2_police_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Police)).map(|r|r.id)}
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.ids())}
     pub fn set_r2_ridden_footprints(&mut self,input:&super::ridden::PreparedInputs<'_>)->Result<(),Error>{
         let mut next=[None;actors::CAPACITY];for(i,p)in input.iter().enumerate(){if let Some(p)=p{RigidPose::from_matrix(p.matrix)?;let c=&p.vehicle.car;let r=8.+c.speed()*DT;if !r.is_finite()||r>16.{return Err(Error::Limit);}next[i]=Some(pins::Footprint{bounds:[c.x-r,c.y-r,c.x+r,c.y+r]});}}
@@ -867,6 +870,61 @@ impl Scene {
     }
 }
 
+impl Scene {
+    /// Return one real far local body to the existing Source solver. Unsupported
+    /// prop/tree/step/roof support retains the finite body and its actual pins.
+    pub fn return_police_to_legacy(
+        &mut self,
+        epoch: u64,
+        id: sop_core::city_identity::CityActorId,
+        car: &mut Car,
+        ground: &impl sop_core::play::Ground,
+    ) -> Result<bool, Error> {
+        self.check_epoch(epoch)?;
+        let Some(r) = &self.r2 else {
+            return Ok(false);
+        };
+        if r.pending {
+            return Err(Error::ForeignSource);
+        }
+        let Some(slot) = r.riders.slots.iter().flatten().find(|r| r.id == id) else {
+            return Ok(false);
+        };
+        let super::owned::Controller::FourWheel(h) = &slot.bike else {
+            return Err(Error::ForeignSource);
+        };
+        if h.import_pending() {
+            return Ok(false);
+        }
+        if car.external_motion.is_none_or(|m| {
+            m.owner != epoch || m.sequence != self.steps || m.wheel_count != 4 || !m.valid_wheels()
+        }) {
+            return Err(Error::ForeignSource);
+        }
+        let Some(mut prepared) = h.prepare_legacy_return(&self.backend, car, ground, |handle| {
+            self.chunks.iter().any(|c| c.colliders.contains(&handle))
+        })?
+        else {
+            return Ok(false);
+        };
+        let old = self
+            .r2
+            .as_mut()
+            .unwrap()
+            .riders
+            .take(id)
+            .ok_or(Error::ForeignSource)?;
+        self.backend.remove(Body {
+            body: old.body(),
+            collider: old.collider(),
+        });
+        car.external_motion = None;
+        prepared.publish_handoff(car);
+        car.physical = Some(prepared);
+        Ok(true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -877,7 +935,7 @@ mod tests {
         let bike = size_of::<super::super::bike::Bike>();
         let four = size_of::<super::super::hatch::Hatch>();
         let controller = size_of::<super::super::owned::Controller>();
-        let roster_delta = actors::CAPACITY * controller.saturating_sub(bike);
+        let roster_delta = super::super::ridden::CAPACITY * controller.saturating_sub(bike);
         eprintln!("Sedan final BikeInline={bike} FourWheelInline={four} ControllerInline={controller} charged_records={records} inline_roster_delta={roster_delta} intrinsic_record={}",size_of::<super::super::npc_prop_impacts::Intrinsic>());
         let npc_controller = size_of::<super::super::bike::Bike>() + 4*size_of::<rapier3d_f64::control::Wheel>() + 8*size_of::<rapier3d_f64::math::Vector>();
         let actor_pairs=(actors::CAPACITY+2)*(actors::CAPACITY+1)/2;

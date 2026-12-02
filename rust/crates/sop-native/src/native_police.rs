@@ -76,6 +76,8 @@ pub struct Frame<'a, E: Environment, H: HostBodies> {
 }
 pub struct Chase {
     pub vehicle: CityVehicle,
+    #[cfg(feature="rapier-physics")]
+    pub(crate) r2_controls:contact_capacity::PoliceControls,
     pub follower: Follower,
     path: Option<Way>,
     look: Option<police::Look>,
@@ -161,6 +163,8 @@ pub struct State {
     pub(crate) r2_people: crate::native_crowd::rigid_contacts::Frame,
     #[cfg(feature="rapier-physics")]
     pub(crate) r2_retired:[Option<native_motion::Key>;2],
+    #[cfg(feature="rapier-physics")]
+    r2_movers:contact_capacity::PoliceMoverStamp,
     crew: Vec<Crew>,
     controllers: Vec<AvatarController>,
     pending: Option<SpawnCandidate>,
@@ -207,8 +211,7 @@ fn distance(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 fn blocked(world: &impl Ground, point: Point) -> Result<bool, NetworkError> {
-    for [dx, dy] in [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]] {
-        let [x, y] = [point[0] + dx, point[1] + dy];
+    for [x, y] in sop_core::police::foot_samples(point) {
         if !world.ready(x, y) {
             return Err(NetworkError::Invalid(
                 "officer collision support unavailable",
@@ -278,6 +281,7 @@ impl State {
             .iter()
             .map(AvatarController::retained_bytes)
             .sum::<usize>()
+            + std::mem::size_of::<Self>()
             + MAX_CARS * std::mem::size_of::<Chase>()
             + MAX_OFFICERS * (std::mem::size_of::<Officer>() + std::mem::size_of::<Crew>())
             + 1024
@@ -303,6 +307,8 @@ impl State {
             r2_people: Default::default(),
             #[cfg(feature="rapier-physics")]
             r2_retired:[None;2],
+            #[cfg(feature="rapier-physics")]
+            r2_movers:None,
             crew: Vec::with_capacity(MAX_OFFICERS),
             controllers,
             pending: None,
@@ -324,8 +330,50 @@ impl State {
         #[allow(unused_mut,reason="Actual R2 diagnostics are appended only in the opt-in build")]
         let mut status=serde_json::json!({"profile":"native_known_one_star_police","last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}})).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["higher_star_response","police_car_theft","armed_police","PIT","helicopters","roadblocks","R2_external_police"]});
         #[cfg(feature="rapier-physics")]
-        {status["r2_contacts"]=serde_json::json!({"witness":self.r2_people.status(),"pending_retirements":self.r2_retired,"skin_source_vertex_limit":16384,"skin_actor_limit":MAX_OFFICERS,"skin":self.officers.iter().filter_map(|o|o.r2_bounds.as_ref().map(|b|serde_json::json!({"id":o.id(),"scans":b.scans,"vertices":b.vertices}))).collect::<Vec<_>>()});if self.r2_people.prepared(){status["missing"].as_array_mut().unwrap().retain(|v|v!="R2_external_police");}}
+        {status["r2_motion"]=self.r2_movers.map(|(owner,sequence,ids)|serde_json::json!({"owner":owner,"sequence":sequence,"ids":ids,"next_controls":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"controls":c.r2_controls,"legacy_solver":c.vehicle.car.physical.is_some()})).collect::<Vec<_>>()})).unwrap_or(serde_json::Value::Null);status["r2_contacts"]=serde_json::json!({"witness":self.r2_people.status(),"pending_retirements":self.r2_retired,"skin_source_vertex_limit":16384,"skin_actor_limit":MAX_OFFICERS,"skin":self.officers.iter().filter_map(|o|o.r2_bounds.as_ref().map(|b|serde_json::json!({"id":o.id(),"scans":b.scans,"vertices":b.vertices}))).collect::<Vec<_>>()});if self.r2_people.prepared(){status["missing"].as_array_mut().unwrap().retain(|v|v!="R2_external_police");}}
         status
+    }
+    /// Existing Source retirement event, retained through the contact phase.
+    pub(crate) fn retired_before_contacts(&self, id: CityActorId) -> bool {
+        self.events
+            .iter()
+            .any(|e| matches!(e,Event::Retired{car} if *car==id))
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn install_r2_movers(
+        &mut self,
+        epoch: u64,
+        sequence: u64,
+        ids: impl Iterator<Item = CityActorId>,
+    ) -> Result<(), NetworkError> {
+        if epoch == 0 || sequence == 0 {
+            return Err(NetworkError::Invalid("police R2 motion stamp"));
+        }
+        let mut keys = [None; MAX_CARS];
+        for (i, id) in ids.enumerate() {
+            if i == keys.len() || keys[..i].contains(&Some(id)) {
+                return Err(NetworkError::Limit("actual local police R2 full-ID set"));
+            }
+            keys[i] = Some(id);
+        }
+        for c in &mut self.cars {
+            if let Some(m) = c.vehicle.car.external_motion {
+                if !keys.contains(&Some(c.vehicle.id()))
+                    || m.owner != epoch
+                    || m.sequence != sequence
+                    || m.wheel_count != 4
+                    || !m.valid_wheels()
+                {
+                    return Err(NetworkError::Invalid("police R2 actual readback"));
+                }
+                c.transform = Transform {
+                    origin: c.vehicle.car.origin,
+                    axes: c.vehicle.car.axes,
+                };
+            }
+        }
+        self.r2_movers = Some((epoch, sequence, keys));
+        Ok(())
     }
     pub fn cars(&self) -> &[Chase] {
         &self.cars
@@ -484,6 +532,8 @@ impl State {
         let car = vehicle.id();
         self.cars.push(Chase {
             vehicle,
+            #[cfg(feature="rapier-physics")]
+            r2_controls:Some(Controls::default()),
             follower: Follower::default(),
             path: None,
             look: None,
@@ -511,7 +561,7 @@ impl State {
         let Some(at) = self.crew.iter().position(|c| c.car == car.id()) else {
             return Ok(());
         };
-        if car.car.rollover().is_some() {
+        if car.car.rollover().is_some()||car.car.overturned() {
             return Ok(());
         }
         if self.officers.len() == MAX_OFFICERS
@@ -727,6 +777,8 @@ impl State {
         frame.target.validate()?;
         self.target = Some(frame.target);
         self.events.clear();
+        #[cfg(feature="rapier-physics")]
+        for c in &mut self.cars{c.r2_controls=Some(Controls{handbrake:true,..Default::default()});}
         self.hold = None;
         if frame.dt == 0. {
             return Ok(());
@@ -839,6 +891,8 @@ impl State {
                     .ok_or(NetworkError::Invalid("police patrol transfer"))?;
                 self.cars.push(Chase {
                     vehicle,
+                    #[cfg(feature="rapier-physics")]
+                    r2_controls:Some(Controls::default()),
                     follower: Default::default(),
                     path: None,
                     look: None,
@@ -925,7 +979,7 @@ impl State {
                 }
             }
             let c = &mut self.cars[index];
-            c.wrecked |= c.vehicle.car.damage > 90. || c.vehicle.car.rollover().is_some();
+            c.wrecked |= c.vehicle.car.damage > 90. || c.vehicle.car.rollover().is_some() || c.vehicle.car.overturned();
             if !native_car::ready(&c.vehicle.car, frame.environment.world(), frame.dt) {
                 c.held = true;
                 continue;
@@ -961,6 +1015,16 @@ impl State {
                     Err(error) => return Err(error),
                 }
             };
+            #[cfg(feature="rapier-physics")]
+            let finite=if let Some(m)=c.vehicle.car.external_motion {
+                if self.r2_movers.as_ref().is_none_or(|(epoch,seq,keys)|*epoch!=m.owner||*seq!=m.sequence||!keys.contains(&Some(c.vehicle.id()))||m.wheel_count!=4||!m.valid_wheels()) {return Err(NetworkError::Invalid("police sole finite mover"));}
+                true
+            }else{false};
+            #[cfg(not(feature="rapier-physics"))]
+            let finite=false;
+            #[cfg(feature="rapier-physics")]
+            {c.r2_controls=controls;}
+            if finite {c.vehicle.support.track(frame.environment.world(),c.vehicle.car.x,c.vehicle.car.y);}else{
             native_car::advance_on(
                 &mut c.vehicle.car,
                 &mut c.vehicle.support,
@@ -971,6 +1035,7 @@ impl State {
                 Default::default(),
             )
             .map_err(motion_error)?;
+            }
             c.transform = presentation::car_transform(
                 &c.vehicle.car,
                 &c.vehicle.support,
@@ -1002,7 +1067,7 @@ impl State {
             if halted {
                 c.halt = false;
             }
-            if out || (halted && c.crew && c.vehicle.car.rollover().is_none()) {
+            if out || (halted && c.crew && c.vehicle.car.rollover().is_none()&&!c.vehicle.car.overturned()) {
                 self.get_out_owned(index, traffic, frame.environment)?;
             }
         }
@@ -1383,7 +1448,7 @@ impl State {
         car: &Car,
         environment: &impl Environment,
     ) -> Result<(), NetworkError> {
-        if !self.crew.iter().any(|c| c.car == id) || car.rollover().is_some() {
+        if !self.crew.iter().any(|c| c.car == id) || car.rollover().is_some() || car.overturned() {
             return Ok(());
         }
         if self.officers.len() == MAX_OFFICERS
@@ -1429,7 +1494,7 @@ impl State {
             {
                 if let Some(v) = traffic.vehicle(id) {
                     self.preflight_hit_cop(id, &v.car, environment)?;
-                    if v.car.rollover().is_none() {
+                    if v.car.rollover().is_none()&&!v.car.overturned() {
                         if self.cars.len() == MAX_CARS {
                             return Err(NetworkError::Limit("police crime chase capacity"));
                         }
@@ -1442,7 +1507,7 @@ impl State {
                     }
                 }
                 if let Some(index) = self.cars.iter().position(|c| c.vehicle.id() == id) {
-                    if self.cars[index].vehicle.car.rollover().is_none() {
+                    if self.cars[index].vehicle.car.rollover().is_none()&&!self.cars[index].vehicle.car.overturned() {
                         if self.cars[index].vehicle.car.speed() > 1. {
                             self.cars[index].halt = true;
                         } else {

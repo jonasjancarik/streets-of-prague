@@ -540,7 +540,7 @@ fn ridden_vehicle_home(car:Car){
     let id=bike.id();let input=Inputs::default();let trees=Arc::new(sop_world::models::standing_trees::PreparedTrees::prepare().unwrap());let mut solved=false;let mut handle=None;
     for _ in 0..120 {
         let hm=pose(&hatch,&hs,&tile.world);let bm=pose(&bike.car,&bike.support,&tile.world);
-        let intent=Some(sop_core::traffic::MotionIntent{target:[bike.car.x,bike.car.y+4.],heading:std::f64::consts::FRAC_PI_2,speed:4.,braking:false});
+        let intent=Some(crate::native_physics::driver::Intent::Traffic(sop_core::traffic::MotionIntent{target:[bike.car.x,bike.car.y+4.],heading:std::f64::consts::FRAC_PI_2,speed:4.,braking:false}));
         let mut prepared=std::array::from_fn(|_|None);prepared[0]=Some(super::super::ridden::Prepared{vehicle:&bike,matrix:bm,intent});
         scene.set_r2_ridden_footprints(&prepared).unwrap();assert_eq!(scene.prepare_r2_trunks_ridden(1,Some(&trees),&hatch,hm,&input,None,&prepared).unwrap(),None);scene.prepare_r2(1,&hatch,hm,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
         let h=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().next().unwrap().bike.body();
@@ -624,4 +624,317 @@ fn sedan_intrinsic_on_actual_world(drop:bool){
     assert!(observed,"actual Source geometry must produce the requested Sedan intrinsic outcome; drop={drop} damage={}",sedan.car.damage);
     if !drop{let bank=scene.r2_trunk_status();assert_eq!(bank["last_wall"]["ordinal"],5);assert!(bank["last_wall"]["damage"].as_f64().unwrap()>0.);}
     assert!(ids.is_live(id));assert!(scene.status().owned_bytes<super::super::OWNER_RECORD_BYTES);
+}
+#[test]
+fn actual_police_source_handoff_keeps_3d_motion_one_body_contacts_and_safe_return() {
+    use sop_core::{network::DriveGraph, play::native_car, traffic::PoliceConstructor};
+    let files = Files(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"),
+    );
+    let map = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &map, TileId(2, 1)))
+        .unwrap()
+        .build_r1(map.clone(), Some(sources), None, || false)
+        .unwrap();
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(
+        1,
+        map,
+        assets,
+        Limits {
+            shape_bytes: 63 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ticket = Ticket {
+        tile: TileId(2, 1),
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene
+        .install(
+            1,
+            ticket,
+            Cooked::prepare(
+                tile.physics.as_ref().unwrap().as_ref().unwrap(),
+                CookLimits::default(),
+                || false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut graph = DriveGraph::with_budget(GraphBudget::new(Default::default()));
+    let batch = graph
+        .add_batch(tile.navigation.as_ref().unwrap().drive.clone())
+        .unwrap();
+    let edge = batch
+        .edges()
+        .iter()
+        .filter(|e| !e.raw().bridge && !e.raw().tunnel && e.path().length() > 12.)
+        .min_by(|a, b| {
+            let d = |e: &sop_core::network::DriveEdge| {
+                let p = e.path().at(e.path().length() / 2.);
+                (p.x - 1.8).hypot(p.y + 184.)
+            };
+            d(a).total_cmp(&d(b))
+        })
+        .unwrap();
+    let constructor =
+        PoliceConstructor::on_source_edge(&graph, edge, edge.path().length() / 2., &mut || 0.8)
+            .unwrap();
+    let mut support = Support::default();
+    support.track(&*tile.world, constructor.car().x, constructor.car().y);
+    let ids = CityIds::new(graph.budget(), 4).unwrap();
+    let mut police = constructor.adopt(&graph, &ids, support).unwrap();
+    let id = police.id();
+    assert_eq!(
+        police.car.four_wheel().unwrap().body_style,
+        sop_core::vehicle::BodyStyle::PoliceCity
+    );
+    assert_eq!(police.car.mass(), 1500.);
+    // Explicit CPU initial speed, then the genuine Source solver on actual ground.
+    police.car.vx = police.car.h.cos() * 4.;
+    police.car.vy = police.car.h.sin() * 4.;
+    native_car::advance_on(
+        &mut police.car,
+        &mut police.support,
+        &*tile.world,
+        Some(Controls::default()),
+        DT,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let old = std::ptr::from_ref(police.car.physical.as_deref().unwrap());
+    let handoff = police
+        .car
+        .physical
+        .as_ref()
+        .unwrap()
+        .handoff(&police.car)
+        .unwrap();
+    let pm = sop_core::presentation::Transform {
+        origin: handoff.origin,
+        axes: handoff.axes,
+    }
+    .render_matrix_f64()
+    .to_cols_array_2d();
+    let f = [police.car.h.cos(), police.car.h.sin()];
+    let mut hatch = Car::new(
+        police.car.x + f[0] * 9.,
+        police.car.y + f[1] * 9.,
+        police.car.h,
+    );
+    let mut hs = Support::default();
+    hs.track(&*tile.world, hatch.x, hatch.y);
+    let input = Inputs::default();
+    scene
+        .prepare_r2(1, &hatch, pose(&hatch, &hs, &tile.world), &input)
+        .unwrap();
+    let intent = Some(super::super::driver::Intent::Police(Some(Controls {
+        throttle: 1.,
+        cap: Some(5.),
+        ..Default::default()
+    })));
+    {
+        let mut prepared = std::array::from_fn(|_| None);
+        prepared[0] = Some(super::super::ridden::Prepared {
+            vehicle: &police,
+            matrix: pm,
+            intent,
+        });
+        scene.set_r2_ridden_footprints(&prepared).unwrap();
+        scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
+        scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
+    }
+    assert_eq!(scene.steps(), 0);
+    assert_eq!(
+        std::ptr::from_ref(police.car.physical.as_deref().unwrap()),
+        old
+    );
+    assert!(police.car.external_motion.is_none());
+    let controller = &scene
+        .r2
+        .as_ref()
+        .unwrap()
+        .riders
+        .slots
+        .iter()
+        .flatten()
+        .next()
+        .unwrap()
+        .bike;
+    let handle = controller.body();
+    controller
+        .validate_import(&scene.backend, &police.car)
+        .unwrap();
+    assert_eq!(scene.r2_police_ids().collect::<Vec<_>>(), [id]);
+    assert!(
+        !scene
+            .r2
+            .as_ref()
+            .unwrap()
+            .proxies
+            .snapshots()
+            .any(|p| p.key == actors::Key::Car(Some(id)))
+    );
+    let mut contact = false;
+    let mut returned = false;
+    for _ in 0..240 {
+        let hm = pose(&hatch, &hs, &tile.world);
+        let pm = sop_core::presentation::Transform {
+            origin: police.car.origin,
+            axes: police.car.axes,
+        }
+        .render_matrix_f64()
+        .to_cols_array_2d();
+        let pm = if let Some(source) = &police.car.physical {
+            let h = source.handoff(&police.car).unwrap();
+            sop_core::presentation::Transform {
+                origin: h.origin,
+                axes: h.axes,
+            }
+            .render_matrix_f64()
+            .to_cols_array_2d()
+        } else {
+            pm
+        };
+        let mut prepared = std::array::from_fn(|_| None);
+        prepared[0] = Some(super::super::ridden::Prepared {
+            vehicle: &police,
+            matrix: pm,
+            intent,
+        });
+        scene.set_r2_ridden_footprints(&prepared).unwrap();
+        scene.prepare_r2(1, &hatch, hm, &input).unwrap();
+        scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
+        let mut leased = std::array::from_fn(|_| None);
+        leased[0] = Some(super::super::ridden::Input {
+            vehicle: &mut police,
+            matrix: pm,
+            intent,
+        });
+        scene
+            .run_r2_pair_ridden(
+                1,
+                &mut hatch,
+                None,
+                None,
+                &input,
+                Default::default(),
+                &mut leased,
+            )
+            .unwrap();
+        assert!(police.car.physical.is_none());
+        let m = police.car.external_motion.unwrap();
+        assert_eq!((m.owner, m.sequence, m.wheel_count), (1, scene.steps(), 4));
+        assert!(m.valid_wheels());
+        if !returned {
+            assert_eq!(
+                scene
+                    .r2
+                    .as_ref()
+                    .unwrap()
+                    .riders
+                    .slots
+                    .iter()
+                    .flatten()
+                    .next()
+                    .unwrap()
+                    .bike
+                    .body(),
+                handle
+            );
+        }
+        contact |= scene.r2_contacts().any(|c| {
+            c.already_solved && c.key == actors::Key::Car(Some(id)) && c.closing_speed > 1.
+        });
+        assert!(
+            scene
+                .return_police_to_legacy(1, id, &mut police.car, &*tile.world)
+                .is_err(),
+            "pending contact owner cannot be removed"
+        );
+        scene.take_r2_prop_impacts(1).unwrap();
+        scene.take_r2_npc_prop_impacts(1).unwrap();
+        scene.acknowledge_r2(1).unwrap();
+        hs.track(&*tile.world, hatch.x, hatch.y);
+        police
+            .support
+            .track(&*tile.world, police.car.x, police.car.y);
+        if !returned && scene.steps() >= 10 {
+            let super::super::owned::Controller::FourWheel(h) = &scene
+                .r2
+                .as_ref()
+                .unwrap()
+                .riders
+                .slots
+                .iter()
+                .flatten()
+                .next()
+                .unwrap()
+                .bike
+            else {
+                panic!("actual four-wheel police")
+            };
+            let before = h.legacy_frame(&scene.backend, &police.car).unwrap();
+            if scene
+                .return_police_to_legacy(1, id, &mut police.car, &*tile.world)
+                .unwrap()
+            {
+                assert!(!scene.backend.world.bodies.contains(handle));
+                assert!(police.car.external_motion.is_none());
+                let after = police
+                    .car
+                    .physical
+                    .as_ref()
+                    .unwrap()
+                    .handoff(&police.car)
+                    .unwrap();
+                for (a, b) in before
+                    .origin
+                    .into_iter()
+                    .chain(before.axes.into_iter().flatten())
+                    .chain(before.linear_velocity)
+                    .chain(before.angular_velocity)
+                    .zip(
+                        after
+                            .origin
+                            .into_iter()
+                            .chain(after.axes.into_iter().flatten())
+                            .chain(after.linear_velocity)
+                            .chain(after.angular_velocity),
+                    )
+                {
+                    assert!((a - b).abs() < 1e-8);
+                }
+                returned = true;
+            }
+        }
+        if returned && contact {
+            break;
+        }
+    }
+    assert!(
+        returned,
+        "only actual Source-compatible wheel support permits the far return"
+    );
+    assert!(
+        contact,
+        "actual Source PoliceCity must solve finite contact in the same world"
+    );
+    assert!(ids.is_live(id));
+    assert!(!scene.status().fault);
+    assert!(scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES);
+    eprintln!(
+        "actual PoliceCity1500kg Source->R2 retry/commit, genuine static-support return, reimport and finite contact PASS; records={}",
+        scene.status().owned_bytes
+    );
 }

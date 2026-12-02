@@ -5,40 +5,14 @@ use sop_core::{
     driving::{Car, VehicleKind},
     play::{Ground, native_car},
     presentation::car_transform,
-    traffic::{CityVehicle, MotionIntent},
+    traffic::CityVehicle,
 };
-pub const CAPACITY: usize = 41;
-#[derive(Clone, Copy)]
-pub struct Planned {
-    pub id: CityActorId,
-    pub intent: Option<MotionIntent>,
-}
-pub struct Plan {
-    pub values: [Option<Planned>; CAPACITY],
-    pub retired: [Option<CityActorId>; CAPACITY],
-}
-const _:()=assert!(std::mem::size_of::<Plan>()<=CAPACITY*80);
-impl Default for Plan {
-    fn default() -> Self {
-        Self {
-            values: [None; CAPACITY],
-            retired: [None; CAPACITY],
-        }
-    }
-}
+pub use crate::native_physics::driver::{CAPACITY,Intent,Plan,Planned};
 impl Plan {
-    pub fn contains(&self, id: CityActorId) -> bool {
-        self.values.iter().flatten().any(|p| p.id == id)
-    }
-    pub fn ids(&self) -> impl Iterator<Item = CityActorId> + '_ {
-        self.values.iter().flatten().map(|p| p.id)
-    }
-    pub fn len(&self) -> usize {
-        self.values.iter().flatten().count()
-    }
     pub fn prepare(
         traffic: Option<&NativeTraffic>,
         motion: Option<&NativeMotion>,
+        police: Option<&crate::native_police::State>,
         retained: impl Iterator<Item = CityActorId>,
         owned: Option<CityActorId>,
         centres: [[f64; 2]; 2],
@@ -53,8 +27,9 @@ impl Plan {
         }
         let mut out = Self::default();
         let mut len = 0;
+        let mut road_count=0;let mut police_count=0;
         let mut consider =
-            |v: &CityVehicle, intent: Option<MotionIntent>| -> Result<(), &'static str> {
+            |v: &CityVehicle, intent: Option<Intent>| -> Result<(), &'static str> {
                 let id = v.id();
                 if Some(id) == owned {
                     return Ok(());
@@ -65,7 +40,9 @@ impl Plan {
                 });
                 let kept = old.contains(&Some(id));
                 let road=v.car.four_wheel().is_some() && crate::native_physics::ridden::admitted(&v.car);
-                if !kept && !(near && (v.car.cycle_rider().is_some() || (road && intent.is_some()))) {
+                let cop=crate::native_physics::ridden::police_profile(&v.car);
+                if cop&&!kept&&v.car.physical.as_ref().is_some_and(|p|p.handoff(&v.car).is_err()){return Ok(()); }
+                if !kept && !(near && (v.car.cycle_rider().is_some() || cop || (road && intent.is_some()))) {
                     return Ok(());
                 }
                 if !(matches!(v.car.kind(),VehicleKind::TwoWheel(_)) || road) {
@@ -81,6 +58,8 @@ impl Plan {
                 }
                 car_transform(&v.car, &v.support, world)
                     .map_err(|_| "actual_ridden_vehicle_support")?;
+                if cop {police_count+=1;} else {road_count+=1;}
+                if road_count>crate::native_physics::actors::contact_capacity::ROAD_PEERS||police_count>crate::native_physics::actors::contact_capacity::POLICE_CARS{return Err("actual_local_road_police_capacity");}
                 if len == CAPACITY {
                     return Err("actual_ridden_physics_capacity");
                 }
@@ -97,7 +76,7 @@ impl Plan {
             };
         if let Some(t) = traffic {
             for a in t.agents() {
-                consider(a.vehicle(), Some(a.motion_intent()))?;
+                consider(a.vehicle(), Some(Intent::Traffic(a.motion_intent())))?;
             }
         }
         if let Some(m) = motion {
@@ -105,12 +84,13 @@ impl Plan {
                 consider(v.vehicle(), None)?;
             }
         }
+        if let Some(p)=police{for c in p.cars(){consider(&c.vehicle,Some(Intent::Police(c.r2_controls)))?;}}
         let mut n = 0;
         for id in old.into_iter().flatten() {
             if Some(id) == owned || out.contains(id) {
                 continue;
             }
-            if !traffic.is_some_and(|t| t.retired_before_contacts(id)) {
+            if !traffic.is_some_and(|t| t.retired_before_contacts(id))&&!police.is_some_and(|p|p.retired_before_contacts(id)) {
                 return Err("actual_ridden_owner_disappeared");
             }
             out.retired[n] = Some(id);
@@ -122,11 +102,13 @@ impl Plan {
         &'a self,
         traffic: Option<&'a NativeTraffic>,
         motion: Option<&'a NativeMotion>,
+        police: Option<&'a crate::native_police::State>,
     ) -> impl Iterator<Item = [f64; 2]> + 'a {
         self.ids().filter_map(move |id| {
             traffic
                 .and_then(|t| t.vehicle(id))
                 .or_else(|| motion.and_then(|m| m.vehicle(id)))
+                .or_else(||police.and_then(|p|p.vehicle(id)))
                 .map(|v| [v.car.x, v.car.y])
         })
     }
@@ -136,6 +118,10 @@ pub fn matrix(
     support: &sop_core::support::Support,
     world: &impl Ground,
 ) -> anyhow::Result<[[f64; 4]; 4]> {
+    if crate::native_physics::ridden::police_profile(car)&&let Some(physical)=&car.physical {
+        let frame=physical.handoff(car).map_err(|e|anyhow::anyhow!("R2 police Source handoff: {e:?}"))?;
+        return Ok(sop_core::presentation::Transform{origin:frame.origin,axes:frame.axes}.render_matrix_f64().to_cols_array_2d());
+    }
     Ok(car_transform(car, support, world)
         .map_err(|e| anyhow::anyhow!("R2 ridden pose: {e:?}"))?
         .render_matrix_f64()
@@ -150,6 +136,7 @@ pub fn borrow<'a>(
     plan: &Plan,
     traffic: Option<&'a mut NativeTraffic>,
     motion: Option<&'a mut NativeMotion>,
+    police: Option<&'a mut crate::native_police::State>,
     world: &impl Ground,
     owned: Option<CityActorId>,
 ) -> anyhow::Result<Borrowed<'a>> {
@@ -189,6 +176,7 @@ pub fn borrow<'a>(
             insert(v)?;
         }
     }
+    if let Some(p)=police{for c in p.cars_mut(){insert(&mut c.vehicle)?;}}
     anyhow::ensure!(
         out.riders.iter().flatten().count() == plan.len(),
         "actual ridden lease disappeared before Scene"
@@ -200,6 +188,7 @@ pub fn prepared<'a>(
     plan: &Plan,
     traffic: Option<&'a NativeTraffic>,
     motion: Option<&'a NativeMotion>,
+    police: Option<&'a crate::native_police::State>,
     world: &impl Ground,
 ) -> anyhow::Result<crate::native_physics::ridden::PreparedInputs<'a>> {
     let mut out = std::array::from_fn(|_| None);
@@ -208,6 +197,7 @@ pub fn prepared<'a>(
             let v = traffic
                 .and_then(|t| t.vehicle(p.id))
                 .or_else(|| motion.and_then(|m| m.vehicle(p.id)))
+                .or_else(||police.and_then(|owner|owner.vehicle(p.id)))
                 .ok_or_else(|| anyhow::anyhow!("R2 prepared lease absent"))?;
             out[i] = Some(crate::native_physics::ridden::Prepared {
                 vehicle: v,

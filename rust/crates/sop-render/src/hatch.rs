@@ -148,6 +148,7 @@ impl HatchMotion {
                 .all(|v| v.is_finite()),
             "hatch wheel output overflow"
         );
+        self.external_offset=None;
         self.position = position;
         self.angle = angle;
         Ok(result)
@@ -171,7 +172,7 @@ impl ExternalWheels {
         ensure!(rotation.into_iter().chain(travel).chain(steering).all(f64::is_finite),"nonfinite external wheel state");
         let out=Self{values:std::array::from_fn(|i|[(-rotation[i]).rem_euclid(TAU)as f32,travel[i]as f32,steering[i]as f32,1.])};out.validate()?;Ok(out)
     }
-    fn validate(&self)->Result<()>{ensure!(self.values.iter().flatten().all(|v|v.is_finite())&&self.values.iter().all(|v|v[3]==0.||v[3]==1.),"invalid external wheel upload");Ok(())}
+    pub(crate) fn validate(&self)->Result<()>{ensure!(self.values.iter().flatten().all(|v|v.is_finite())&&self.values.iter().all(|v|v[3]==0.||v[3]==1.),"invalid external wheel upload");Ok(())}
 }
 /// Original uniform and near per-instance adapters share these actual-wheel
 /// expressions while preserving the Source compact pose stride.
@@ -749,6 +750,10 @@ impl Renderer {
   let first=history.external([3.,-184.],0.1,0.4).unwrap();let held=history.external([3.,-184.],0.1,0.4).unwrap();
   assert_eq!(first.roll,held.roll);assert_eq!(plate,history.registration());
   assert!((history.external_offset().unwrap()-((2.7-184.)%TAU)).abs()<1e-12);
+  let before=history.external_offset();
+  assert!(history.update([f64::NAN,-184.],0.,0.,[0.;4]).is_err());assert_eq!(history.external_offset(),before,"refused extraction cannot change authority history");
+  let legacy=history.update([3.,-184.],0.,0.1,[0.;4]).unwrap();assert_eq!(history.external_offset(),None);
+  let imported=history.external([3.,-184.],0.1,0.).unwrap();assert_eq!(legacy.roll,imported.roll);assert_eq!(plate,history.registration());
   assert_eq!(std::mem::size_of::<HatchPose>(),144);assert_eq!(std::mem::size_of::<ExternalWheels>(),64);
   let actual=ExternalWheels::from_readback([1.,2.,3.,4.],[0.01,-0.02,0.03,-0.04],[0.2,0.3,0.,0.]).unwrap();
   assert_eq!(actual.values[0][2],0.2);assert_ne!(actual.values[0][0],actual.values[1][0]);

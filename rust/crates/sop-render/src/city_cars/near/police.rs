@@ -11,14 +11,19 @@ pub struct Instance {
     pub key: BodyKey,
     pub pose: HatchPose,
     pub occupied: bool,
+    pub external:Option<crate::hatch::ExternalWheels>,
 }
+#[derive(Clone,Copy,Debug,serde::Serialize)]
+pub struct Plate {pub id:CityActorId,pub registration:u32,pub external:bool}
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
     pub visible: usize,
     pub bodies: [usize; 4],
+    pub plates:[Option<Plate>;MAX_INSTANCES],
 }
 struct PoliceFrame {
     packed: Vec<HatchPose>,
+    external:Vec<crate::hatch::ExternalWheels>,
     ranges: [Range<u32>; 4],
     status: Status,
     camera: Option<CameraUniform>,
@@ -29,6 +34,7 @@ impl PoliceFrame {
     fn new() -> Self {
         Self {
             packed: Vec::with_capacity(MAX_INSTANCES),
+            external:Vec::with_capacity(MAX_INSTANCES),
             ranges: std::array::from_fn(|_| 0..0),
             status: Status::default(),
             camera: None,
@@ -58,6 +64,7 @@ impl PoliceFrame {
                 !input[..n].iter().any(|j| j.id == i.id),
                 "duplicate police body identity"
             );
+            i.external.unwrap_or_default().validate()?;
             let p = i.pose;
             let mut validated = p;
             validated.roll[3] = -p.roll[3].abs();
@@ -89,16 +96,19 @@ impl PoliceFrame {
             ensure!(p.paint[..3] == colour, "police body livery ownership");
         }
         self.packed.clear();
+        self.external.clear();
         self.inputs.clear();
         self.inputs.extend_from_slice(input);
         let mut status = Status {
             visible: input.len(),
+            plates:std::array::from_fn(|n|input.get(n).map(|i|Plate{id:i.id,registration:i.pose.roll[3].abs()as u32,external:i.external.is_some()})),
             ..Default::default()
         };
         for key in BodyKey::ALL {
             let start = self.packed.len() as u32;
             for i in input.iter().filter(|i| i.key == key) {
                 self.packed.push(i.pose);
+                self.external.push(i.external.unwrap_or_default());
             }
             self.ranges[key.slot()] = start..self.packed.len() as u32;
             status.bodies[key.slot()] = self.ranges[key.slot()].len();
@@ -157,6 +167,7 @@ impl ReadyPoliceCars {
         size_of::<Self>()
             + self.bodies.capacity() * size_of::<Body>()
             + self.frame.packed.capacity() * size_of::<HatchPose>()
+            + self.frame.external.capacity()*size_of::<crate::hatch::ExternalWheels>()
             + self.frame.inputs.capacity() * size_of::<Instance>()
             + self.cabins.iter().map(|c| c.capacity() * 8).sum::<usize>()
     }
@@ -325,12 +336,12 @@ impl Renderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        // All flags remain zero: these ordinary police wheels keep their
-        // existing compact Source pose, with no external physics wheel owner.
+        // Ordinary Source poses keep zero flags; actual finite R2 poses upload
+        // their already allocated per-wheel readback into this same bank.
         let external_wheels=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("police retained ordinary wheel defaults"),
+            label: Some("police retained actual wheel readback"),
             contents: &[0u8;EXTERNAL_WHEEL_BYTES],
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one police pose binding"),
@@ -472,10 +483,12 @@ impl Renderer {
         if !ready.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&ready.frame.packed);
             self.queue.write_buffer(&ready.instances, 0, bytes);
+            let external=bytemuck::cast_slice(&ready.frame.external);
+            self.queue.write_buffer(&ready.external_wheels,0,external);
             if self.profiling {
                 let mut uploads = self.uploads.lock().unwrap();
-                uploads.0 += bytes.len() as u64;
-                uploads.1 += 1;
+                uploads.0 += (bytes.len()+external.len()) as u64;
+                uploads.1 += 2;
             }
         }
         Ok(())

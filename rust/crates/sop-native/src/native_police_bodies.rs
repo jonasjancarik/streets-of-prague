@@ -45,6 +45,7 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
     }
 }
 impl<H: HostBodies> HostBodies for Bodies<'_, H> {
+    fn retired_before_contacts(&self,id:CityActorId)->bool{self.base.retired_before_contacts(id)||self.police.as_ref().is_some_and(|p|p.retired_before_contacts(id))}
     fn game(&self) -> &Game {
         self.base.game()
     }
@@ -81,7 +82,7 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
     }
     fn external_active(&self, key: Key) -> bool {
         self.index(key)
-            .map_or_else(|| self.base.external_active(key), |i| !self.cars()[i].held)
+            .map_or_else(|| self.base.external_active(key), |i| !self.cars()[i].held || self.cars()[i].vehicle.car.external_motion.is_some())
     }
     fn external_emergency(&self, key: Key) -> bool {
         self.index(key).map_or_else(
@@ -98,7 +99,7 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
             Some(Body {
                 car: &c.vehicle.car,
                 support: &c.vehicle.support,
-                held: c.held,
+                held: c.held && c.vehicle.car.external_motion.is_none(),
                 transform: Some(c.transform),
             })
         } else {

@@ -7,6 +7,8 @@ mod cook;
 pub mod hatch;
 mod bike;
 pub mod ridden;
+#[path="../native_r2_driver.rs"]
+pub mod driver;
 mod owned;
 mod r2;
 mod trunks;

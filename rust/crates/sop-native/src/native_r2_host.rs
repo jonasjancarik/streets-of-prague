@@ -169,6 +169,9 @@ impl App {
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
         let mvp = self.mvp.as_ref().context("R2 actual world absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let source_at=self.player_vehicle.body(&self.game,Key::Foreground).map_or([self.game.walker.x,self.game.walker.y],|(c,_)|[c.x,c.y]);
+        let source_owned=self.player_vehicle.city_id().and_then(|id|self.player_vehicle.body(&self.game,Key::City(id))).map_or(source_at,|(c,_)|[c.x,c.y]);
+        crate::native_r2_police::return_far(&mut self.physics,self.police.owner.as_mut(),self.city_motion.as_mut().map(|m|&mut m.0),[source_at,source_owned],&world,u64::from(self.scene_epoch))?;
         let original_body=self.player_vehicle.body(&self.game,Key::Foreground);
         let owned_id=self.physics.r2_owned_id().or_else(||self.player_vehicle.city_id().filter(|_|{
             // Cold source-restored cars can transfer directly. An already
@@ -203,12 +206,14 @@ impl App {
             ||c.bags().iter().any(|b|!world.ready(b.x,b.y)||!world.height(b.x,b.y).is_finite())){
             hold!("actual_cycle_effect_frame_unavailable");
         }
-        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.physics.r2_ridden_ids(),owned_id,[at,owned.map_or(at,|(_,c,_)|[c.x,c.y])],&world){Ok(p)=>p,Err(reason)=>hold!(reason)};
+        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.physics.r2_ridden_ids(),owned_id,[at,owned.map_or(at,|(_,c,_)|[c.x,c.y])],&world){Ok(p)=>p,Err(reason)=>hold!(reason)};
         let mut riders=[None;8];
         let mut rider_count=0;
         let mut input = Inputs::default();
+        let mut peer_centres=[None;crate::native_ridden_host::CAPACITY];
+        for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref()).enumerate(){peer_centres[i]=Some(p);}
         let near = |x: f64, y: f64, v: f64| -> bool {
-            [at,owned.map_or(at,|(_,c,_)|[c.x,c.y])].into_iter().chain(ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0))).any(|at|
+            [at,owned.map_or(at,|(_,c,_)|[c.x,c.y])].into_iter().chain(peer_centres.into_iter().flatten()).any(|at|
                 (x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt())
         };
         // Source throws use the OTHER presolve contact-point velocity. Include
@@ -306,9 +311,14 @@ impl App {
             self.r2_people = Some(PeoplePrimitives::prepare(&mvp.avatar)?);
         }
         let people = self.r2_people.as_ref().unwrap();
-        let road_peers=input.iter().filter(|p|matches!(p.key,ActorKey::Car(_))).count()+ridden_plan.len();
-        ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS,"R2 local road peer envelope");
-        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer))?{hold!(reason);}
+        let mut road_peers=0;let mut police_peers=0;
+        let vehicle=|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id)));
+        for id in input.iter().filter_map(|p|match p.key{ActorKey::Car(Some(id))=>Some(id),_=>None}).chain(ridden_plan.ids()) {
+            let car=&vehicle(id).context("R2 local vehicle owner absent")?.car;
+            if crate::native_physics::ridden::police_profile(car){police_peers+=1;}else{road_peers+=1;}
+        }
+        ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=crate::native_physics::actors::contact_capacity::POLICE_CARS,"R2 local road/police peer envelope");
+        if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),&ridden_plan)?{hold!(reason);}
         if let Some(crowd) = &self.city_crowd {
             for (id, p, held) in crowd.contact_people() {
                 if near(p.x, p.y, p.vx.hypot(p.vy)) {
@@ -443,7 +453,7 @@ impl App {
             && self.gpu.as_ref().is_none_or(|g|!g.renderer.standing_tree_owns(source)){
             hold!("actual_trunk_model_picture_owner");
         }
-        let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),&world)?;
+        let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),&world)?;
         let walker=original.is_none().then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
         if !self.physics.prepare_r2_original(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired)?
         {
@@ -606,6 +616,7 @@ pub fn tick(
     player: &mut NativePlayerVehicle,
     motion:Option<&mut crate::native_motion::NativeMotion>,
     traffic:Option<&mut crate::native_traffic::NativeTraffic>,
+    police:Option<&mut crate::native_police::State>,
     plan:&crate::native_ridden_host::Plan,
     game: &mut Game,
     world: &impl Ground,
@@ -620,7 +631,7 @@ pub fn tick(
     let original_present=player.original_present();
     let original_in_game = player_city.is_none();
     let owned_id=physics.r2_owned_id();
-    let mut borrowed=crate::native_ridden_host::borrow(plan,traffic,motion,world,if original_in_game{owned_id}else{None})?;
+    let mut borrowed=crate::native_ridden_host::borrow(plan,traffic,motion,police,world,if original_in_game{owned_id}else{None})?;
     if !original_present&&options.car_absent{
         if !game.step_ready_with_options(world,dt,options){return Ok(false);}
         if let Some(id)=owned_id{

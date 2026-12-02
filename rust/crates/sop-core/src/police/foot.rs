@@ -22,6 +22,10 @@ fn valid(p: Point) -> Result<(), NetworkError> {
         Err(NetworkError::Invalid("officer foot point"))
     }
 }
+/// Actual Source officer radius probes, shared by walking and host correction.
+pub fn foot_samples(at: Point) -> [Point; 5] {
+    [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]].map(|d| [at[0] + d[0], at[1] + d[1]])
+}
 pub fn walkable(
     from: Point,
     to: Point,

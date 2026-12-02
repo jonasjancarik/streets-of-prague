@@ -10,6 +10,9 @@ use glam::{DMat3, DQuat, DVec3 as V};
 mod rims;
 use rims::Queries;
 pub use rims::{LiveRimInput, LiveRims, Rim, RimError, RimFault, RimInput, RimLimits, Rims};
+#[path = "physical_handoff.rs"]
+mod handoff;
+pub use handoff::{Handoff, HandoffError};
 const G: f64 = 9.81;
 /// Actual hardest source body/ground contact, before lift and integration.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -60,6 +63,7 @@ pub struct Physics {
     omega: V,
     r: DMat3,
     cg: V,
+    reference_up: f64,
     inertia: V,
     wheels: [Wheel; 4],
     springs: [Spring; 2],
@@ -251,6 +255,11 @@ impl Physics {
         Ok(())
     }
     pub fn new(car: &mut Car, g: &impl Ground) -> Result<Self, crate::driving::RequiresFourWheel> {
+        let mut this=Self::unplaced(car)?;
+        this.place(car,g);
+        Ok(this)
+    }
+    fn unplaced(car:&Car)->Result<Self,crate::driving::RequiresFourWheel>{
         let chassis = car.four_wheel().ok_or(crate::driving::RequiresFourWheel)?;
         let spec = chassis.physical_spec;
         let axles = chassis.axles;
@@ -368,7 +377,7 @@ impl Physics {
                 around.push(V::new(-long, y, z));
             }
         }
-        let mut this = Self {
+        let this = Self {
             mass: m,
             spec,
             axles,
@@ -383,6 +392,7 @@ impl Physics {
             omega: V::ZERO,
             r: DMat3::IDENTITY,
             cg,
+            reference_up: cg.z,
             inertia,
             wheels,
             springs,
@@ -400,7 +410,6 @@ impl Physics {
             still: 0.,
             fatal_rim: None,
         };
-        this.place(car, g);
         Ok(this)
     }
     fn point(&self, p: V) -> V {
@@ -434,6 +443,10 @@ impl Physics {
             car.y + self.r.x_axis.y * self.cg.x,
             zmid + self.r.z_axis.z * self.cg.z + self.r.x_axis.z * self.cg.x,
         );
+        if self.reference_up!=self.cg.z{
+            self.p.x+=self.r.z_axis.x*(self.cg.z-self.reference_up);
+            self.p.y+=self.r.z_axis.y*(self.cg.z-self.reference_up);
+        }
         self.v = V::new(car.vx, car.vy, 0.);
         self.omega = V::new(0., 0., car.w);
         for wheel in &mut self.wheels {
@@ -444,7 +457,8 @@ impl Physics {
         self.publish(car, 0., car.x, car.y);
     }
     fn centre(&self) -> V {
-        self.p - self.r.x_axis * self.cg.x
+        if self.reference_up==self.cg.z{self.p-self.r.x_axis*self.cg.x}
+        else{self.p-self.r*self.cg+self.r.z_axis*self.reference_up}
     }
     fn angular(&self, t: V) -> V {
         self.r * ((self.r.transpose() * t) / self.inertia)
@@ -478,34 +492,8 @@ impl Physics {
         -vn
     }
     fn absorb(&mut self, car: &mut Car, g: &impl Ground) {
-        let (dx, dy) = (car.x - self.wrote[0], car.y - self.wrote[1]);
-        if crate::interaction::distance(dx, dy) > 4.
-            || !(self.p.x + self.v.x + self.q.w).is_finite()
-        {
-            self.place(car, g);
-            return;
-        }
-        self.p.x += dx;
-        self.p.y += dy;
-        let dh = (car.h - self.wrote[2])
-            .sin()
-            .atan2((car.h - self.wrote[2]).cos());
-        if dh.abs() > 1e-7 {
-            let centre = self.centre();
-            let turn = rotation(V::Z, dh);
-            self.q = normalise(mul(turn, self.q));
-            let d = self.p - centre;
-            let (c, s) = (dh.cos(), dh.sin());
-            self.p.x = centre.x + c * d.x - s * d.y;
-            self.p.y = centre.y + s * d.x + c * d.y;
-            self.r = matrix(self.q);
-        }
-        let (dvx, dvy) = (car.vx - self.wrote[3], car.vy - self.wrote[4]);
-        if dvx * dvx + dvy * dvy > 1e-8 {
-            let r = self.r * V::new(-self.cg.x, 0., self.cg.z.min(0.5) - self.cg.z);
-            self.impulse(V::new(dvx * self.mass, dvy * self.mass, 0.), r);
-        }
-        self.omega.z += car.w - self.wrote[5];
+        if let Some(s)=self.absorbed_motion(car){self.p=s.p;self.v=s.v;self.q=s.q;self.omega=s.omega;self.r=s.r;}
+        else{self.place(car,g);}
     }
     fn publish(&mut self, car: &mut Car, dt: f64, x0: f64, y0: f64) {
         self.r = matrix(self.q);
@@ -522,7 +510,8 @@ impl Physics {
         } else {
             car.x = centre.x;
             car.y = centre.y;
-            let v = velocity_at(self.v, self.omega, -f * self.cg.x);
+            let at = if self.reference_up == self.cg.z { -f * self.cg.x } else { centre - self.p };
+            let v = velocity_at(self.v, self.omega, at);
             car.vx = v.x;
             car.vy = v.y;
         }

@@ -10,8 +10,12 @@ use sop_core::{
     vehicle::{Drive, FourWheelClass},
 };
 
+#[path="police_handoff.rs"]
+mod police_handoff;
 pub struct Hatch {
     class: FourWheelClass,
+    reference_up: f64,
+    importing: bool,
     vehicle: RaycastVehicle,
     spec: sop_core::vehicle::PhysicalSpec,
     tires: super::tires::Tires,
@@ -39,7 +43,7 @@ impl Hatch {
         Self::insert_at_scene_step(backend,car,matrix,0)
     }
     pub(super) fn insert_at_scene_step(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
-        let mut vehicle=Self::insert_class(backend,car,matrix,FourWheelClass::Hatch)?;
+        let mut vehicle=Self::insert_class(backend,car,matrix,FourWheelClass::Hatch,false)?;
         vehicle.sequence=sequence;
         Ok(vehicle)
     }
@@ -48,7 +52,7 @@ impl Hatch {
     pub(super) fn insert_owned_four_wheel(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
         if !(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)){return Err(Error::ForeignSource);}
         let class=car.four_wheel().ok_or(Error::ForeignSource)?.class;
-        let mut vehicle=Self::insert_class(backend,car,matrix,class)?;
+        let mut vehicle=Self::insert_class(backend,car,matrix,class,false)?;
         // A later-admitted body joins the existing Scene clock, never starts a
         // second simulation sequence or advances a legacy owner to catch up.
         vehicle.sequence=sequence;
@@ -65,12 +69,12 @@ impl Hatch {
     pub(super) fn matches(&self,car:&Car)->bool{
         car.four_wheel().is_some_and(|c|c.class==self.class&&c.physical_spec==self.spec&&c.axles==self.axles)
     }
-    fn insert_class(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass)->Result<Self,Error>{
+    fn insert_class(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass,importing:bool)->Result<Self,Error>{
         let c = car.four_wheel().ok_or(Error::Invalid)?;
         if c.class != class
             || (class==FourWheelClass::Van&&(c.variant.is_some()||!(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car))))
             || car.external_motion.is_some()
-            || car.physical.is_some()
+            || (car.physical.is_some() && !importing)
         {
             return Err(Error::ForeignSource);
         }
@@ -174,6 +178,8 @@ impl Hatch {
         body.set_angvel(omega, false);
         Ok(Self {
             class,
+            reference_up: 0.,
+            importing,
             vehicle,
             spec,
             tires,
@@ -384,17 +390,19 @@ impl Hatch {
             return Err(Error::Backend);
         }
         self.sequence = self.sequence.checked_add(1).ok_or(Error::Limit)?;
-        car.physical = None;
+        if car.physical.is_some() || self.importing { return Err(Error::ForeignSource); }
         car.origin = pose.origin;
         car.axes = pose.axes;
-        car.x = t.x;
-        car.y = -t.z;
+        let reference=t+q*glam::DVec3::Y*self.reference_up;
+        let reference_velocity=body.velocity_at_point(Vector::from_array(reference.to_array()));
+        car.x = reference.x;
+        car.y = -reference.z;
         let f = q * glam::DVec3::X;
         if f.x.hypot(f.z) > 0.15 {
             car.h = (-f.z).atan2(f.x);
         }
-        car.vx = v.x;
-        car.vy = -v.z;
+        car.vx = reference_velocity.x;
+        car.vy = -reference_velocity.z;
         car.w = s.angvel.y;
         car.steer = self.steer;
         car.braking = self.braking;

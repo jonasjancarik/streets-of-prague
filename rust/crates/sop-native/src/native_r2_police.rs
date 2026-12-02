@@ -30,6 +30,39 @@ pub(super) fn retirements(
     }
     Ok(())
 }
+pub(super) fn return_far(
+    physics: &mut crate::native_physics_main::State,
+    police: Option<&mut crate::native_police::State>,
+    motion: Option<&mut crate::native_motion::NativeMotion>,
+    centres: [[f64; 2]; 2],
+    world: &impl Ground,
+    epoch: u64,
+) -> Result<()> {
+    let mut consider = |v: &mut sop_core::traffic::CityVehicle| -> Result<()> {
+        if crate::native_physics::ridden::police_profile(&v.car)
+            && v.car.external_motion.is_some()
+            && centres.into_iter().all(|p| {
+                (v.car.x - p[0]).abs() > 32. + v.car.speed() / 60.
+                    || (v.car.y - p[1]).abs() > 32. + v.car.speed() / 60.
+            })
+            && crate::native_traffic::traffic_footprint_ready(world, &v.car)
+        {
+            physics.return_r2_police(epoch, v.id(), &mut v.car, &v.support.view(world))?;
+        }
+        Ok(())
+    };
+    if let Some(p) = police {
+        for c in p.cars_mut() {
+            consider(&mut c.vehicle)?;
+        }
+    }
+    if let Some(m) = motion {
+        for v in m.vehicles_mut() {
+            consider(v)?;
+        }
+    }
+    Ok(())
+}
 pub(super) fn append(
     police: &mut native_police_main::State,
     world: &GroundView<'_>,
@@ -37,6 +70,7 @@ pub(super) fn append(
     near: &impl Fn(f64, f64, f64) -> bool,
     people: &PeoplePrimitives,
     renderer: Option<&sop_render::Renderer>,
+    finite: &crate::native_ridden_host::Plan,
 ) -> Result<Option<&'static str>> {
     if let Some(owner) = police.owner.as_mut() {
         if (owner
@@ -60,7 +94,7 @@ pub(super) fn append(
         }
         for chase in owner.cars() {
             let v = &chase.vehicle;
-            if !near(v.car.x, v.car.y, v.car.speed()) {
+            if finite.contains(v.id()) || !near(v.car.x, v.car.y, v.car.speed()) {
                 continue;
             }
             if let Some(reason) =
@@ -239,7 +273,7 @@ pub(super) fn effects<H: crate::native_motion::HostBodies, E: crate::native_poli
         }
         let car = c.source.map_or(CarKey::Foreground, CarKey::City);
         let body = owner.host().body(car).map(|b| (b.car, b.support.height));
-        let (actual, height) = body
+        let actual = body
             .or_else(|| match car {
                 CarKey::City(id) => owner
                     .traffic
@@ -247,8 +281,11 @@ pub(super) fn effects<H: crate::native_motion::HostBodies, E: crate::native_poli
                     .or_else(|| motion.vehicle(id))
                     .map(|v| (&v.car, v.support.height)),
                 _ => None,
-            })
-            .ok_or_else(|| anyhow::anyhow!("R2 external-person actual car owner absent"))?;
+            });
+        let Some((actual,height))=actual else {
+            if matches!(car,CarKey::City(id) if owner.host().retired_before_contacts(id)||owner.traffic.retired_before_contacts(id)){continue;}
+            anyhow::bail!("R2 external-person actual car owner absent");
+        };
         let mut capsule = sop_core::person_contact::Capsule::from_car(actual, height)?;
         capsule.velocity = [c.hatch_velocity[0], -c.hatch_velocity[2]];
         capsule.speed = c.closing_speed;

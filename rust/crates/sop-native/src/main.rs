@@ -2723,7 +2723,7 @@ impl App {
         let mut bus_evicted:Option<anyhow::Result<(sop_core::city_identity::CityActorId,bool)>>=None;
         if self.options.rapier_r2 {
             #[cfg(feature="rapier-physics")]
-            if !native_r2_host::tick(&mut self.physics,&mut self.player_vehicle,self.city_motion.as_mut().map(|m|&mut m.0),self.city_traffic.as_mut(),&self.r2_ridden_plan,&mut self.game,&world,ctl,dt,play_options,self.r2_input.as_ref().context("R2 admitted actor input absent")?,u64::from(self.scene_epoch), |_|{
+            if !native_r2_host::tick(&mut self.physics,&mut self.player_vehicle,self.city_motion.as_mut().map(|m|&mut m.0),self.city_traffic.as_mut(),self.police.owner.as_mut(),&self.r2_ridden_plan,&mut self.game,&world,ctl,dt,play_options,self.r2_input.as_ref().context("R2 admitted actor input absent")?,u64::from(self.scene_epoch), |_|{
                 let result=(||{
                     let driver=&mut self.bus_service.driver.as_mut().context("actual bus eviction authority")?.1;
                     self.city_crowd.as_mut().context("actual bus eviction Crowd")?.publish_bus_driver(driver,&world,&mut ||self.random.draw()).map_err(anyhow::Error::from)
@@ -2742,6 +2742,7 @@ impl App {
         if self.options.rapier_r2 {
             let stamp=self.physics.r2_contacts_stamp()?;
             if let Some(t)=self.city_traffic.as_mut(){t.install_r2_movers(stamp.0,stamp.1,self.r2_ridden_plan.ids()).map_err(|e|anyhow::anyhow!("R2 Traffic readback: {e:?}"))?;}
+            if let Some(p)=self.police.owner.as_mut(){p.install_r2_movers(stamp.0,stamp.1,self.physics.r2_police_ids()).map_err(|e|anyhow::anyhow!("R2 Police readback: {e:?}"))?;}
             native_r2_host::queue_car_contacts(&self.physics,self.city_motion.as_mut().map(|p|&mut p.0))?;
         }
         // Bind genuine notifications to the occupied actor before a fall/exit

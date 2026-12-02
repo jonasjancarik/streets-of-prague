@@ -100,7 +100,7 @@ impl View {
             self.wheels.len() - 1
         };
         let car = &v.car;
-        let physical = car.physical.is_some();
+        let physical = car.physical.is_some() || car.external_motion.is_some();
         let steer = if physical {
             car.steer
         } else {
@@ -116,12 +116,22 @@ impl View {
                 0.
             }
         };
-        let mut wheels = self.wheels[index].motion.update(
+        let (mut wheels,external)=if let Some(e)=car.external_motion {
+            ensure!(e.wheel_count==4&&e.valid_wheels(),"actual police four-wheel readback");
+            let motion=&mut self.wheels[index].motion;
+            let wheels=motion.external([car.x,car.y],car.steer,e.wheel_rotation[0])?;
+            let offset=motion.external_offset().unwrap();
+            let actual=sop_render::hatch::ExternalWheels::from_readback(e.wheel_rotation.map(|r|r-offset),car.travel,e.wheel_steering)?;
+            (wheels,Some(actual))
+        }else{
+            let wheels = self.wheels[index].motion.update(
             [car.x, car.y],
             car.h,
             if steer.is_finite() { steer } else { 0. },
             if physical { car.travel } else { [0.; 4] },
         )?;
+            (wheels,None)
+        };
         if !physical {
             wheels.roll[3] = wheels.roll[3].abs();
         }
@@ -144,6 +154,7 @@ impl View {
                 wheels,
             )?,
             occupied,
+            external,
         });
         Ok(())
     }

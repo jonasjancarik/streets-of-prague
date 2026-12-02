@@ -1,0 +1,283 @@
+//! Bounded instantaneous motion bridge for an explicitly transferred body.
+//! No time step, terrain substitute, actor lease or logical-save state.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HandoffError {
+    Invalid,
+    RequiresFourWheel,
+    Unreconciled,
+    BentWheels,
+}
+
+/// Map axes [east,north,up]. Velocity belongs to the actual MODEL ORIGIN;
+/// each destination solver derives its own COM velocity without losing spin.
+#[derive(Clone, Copy, Debug)]
+pub struct Handoff {
+    pub origin: [f64; 3],
+    pub axes: [[f64; 3]; 3],
+    pub linear_velocity: [f64; 3],
+    pub angular_velocity: [f64; 3],
+    /// Logical Car.x/y reference above the model origin in body-local up.
+    pub reference_up: f64,
+    pub steer: f64,
+    pub pedal: f64,
+    pub gear: f64,
+    pub reverse_wait: f64,
+    pub travel: [f64; 4],
+    pub rates: [f64; 4],
+    pub contact: [bool; 4],
+}
+const _: () = assert!(std::mem::size_of::<Handoff>() <= 512);
+impl Handoff {
+    pub fn validate(&self, car: &Car) -> Result<(), HandoffError> {
+        let shape = car.dimensions();
+        let r = DMat3::from_cols_array_2d(&self.axes);
+        let finite = self
+            .origin
+            .into_iter()
+            .chain(self.axes.into_iter().flatten())
+            .chain(self.linear_velocity)
+            .chain(self.angular_velocity)
+            .chain([
+                self.reference_up,
+                self.steer,
+                self.pedal,
+                self.gear,
+                self.reverse_wait,
+            ])
+            .chain(self.travel)
+            .chain(self.rates)
+            .all(f64::is_finite);
+        if !finite
+            || self.origin.into_iter().any(|v| v.abs() > 1.0e6)
+            || !(0. ..=shape.height).contains(&self.reference_up)
+            || self.steer.abs() > std::f64::consts::FRAC_PI_2
+            || self.pedal.abs() > 1.
+            || ![-1., 1.].contains(&self.gear)
+            || self.reverse_wait < 0.
+            || (r.determinant() - 1.).abs() > 1.0e-6
+            || (r.transpose() * r - DMat3::IDENTITY)
+                .to_cols_array()
+                .into_iter()
+                .any(|v| v.abs() > 1.0e-6)
+        {
+            return Err(HandoffError::Invalid);
+        }
+        Ok(())
+    }
+}
+pub(super) struct Motion {
+    pub p: V,
+    pub v: V,
+    pub q: DQuat,
+    pub omega: V,
+    pub r: DMat3,
+}
+impl Physics {
+    /// Apply already committed Source contact/heading deltas to temporary
+    /// scalars, without touching the old owner, allocating or integrating.
+    pub(super) fn absorbed_motion(&self, car: &Car) -> Option<Motion> {
+        let (dx, dy) = (car.x - self.wrote[0], car.y - self.wrote[1]);
+        if crate::interaction::distance(dx, dy) > 4.
+            || !(self.p.x + self.v.x + self.q.w).is_finite()
+        {
+            return None;
+        }
+        let (mut p, mut v, mut q, mut omega, mut r) = (self.p, self.v, self.q, self.omega, self.r);
+        p.x += dx;
+        p.y += dy;
+        let dh = (car.h - self.wrote[2])
+            .sin()
+            .atan2((car.h - self.wrote[2]).cos());
+        if dh.abs() > 1.0e-7 {
+            let centre = if self.reference_up == self.cg.z {
+                p - r.x_axis * self.cg.x
+            } else {
+                p - r * self.cg + r.z_axis * self.reference_up
+            };
+            q = normalise(mul(rotation(V::Z, dh), q));
+            let d = p - centre;
+            let (c, s) = (dh.cos(), dh.sin());
+            p.x = centre.x + c * d.x - s * d.y;
+            p.y = centre.y + s * d.x + c * d.y;
+            r = matrix(q);
+        }
+        let (dvx, dvy) = (car.vx - self.wrote[3], car.vy - self.wrote[4]);
+        if dvx * dvx + dvy * dvy > 1.0e-8 {
+            let at = r * V::new(-self.cg.x, 0., self.cg.z.min(0.5) - self.cg.z);
+            let j = V::new(dvx * self.mass, dvy * self.mass, 0.);
+            v += j / self.mass;
+            omega += r * ((r.transpose() * at.cross(j)) / self.inertia);
+        }
+        omega.z += car.w - self.wrote[5];
+        Some(Motion { p, v, q, omega, r })
+    }
+    pub fn handoff(&self, car: &Car) -> Result<Handoff, HandoffError> {
+        let c = car.four_wheel().ok_or(HandoffError::RequiresFourWheel)?;
+        if c.physical_spec != self.spec || c.axles != self.axles {
+            return Err(HandoffError::Invalid);
+        }
+        // Native ordinary police currently supplies no live rim-deformation
+        // callback. A zero-deformation cache stamp is not bent geometry. Genuine
+        // nonzero Source wheel deformation remains an explicit transfer gate.
+        if self
+            .wheels
+            .iter()
+            .any(|w| w.toe != 0. || w.grip != 1. || w.scrub != 0.)
+        {
+            return Err(HandoffError::BentWheels);
+        }
+        let s = self
+            .absorbed_motion(car)
+            .ok_or(HandoffError::Unreconciled)?;
+        let out = Handoff {
+            origin: (s.p - s.r * self.cg).to_array(),
+            axes: [
+                s.r.x_axis.to_array(),
+                s.r.y_axis.to_array(),
+                s.r.z_axis.to_array(),
+            ],
+            linear_velocity: velocity_at(s.v, s.omega, -s.r * self.cg).to_array(),
+            angular_velocity: s.omega.to_array(),
+            reference_up: self.reference_up,
+            steer: self.steer,
+            pedal: self.pedal,
+            gear: self.gear,
+            reverse_wait: self.reverse_wait,
+            travel: std::array::from_fn(|i| self.wheels[i].x),
+            rates: std::array::from_fn(|i| self.wheels[i].rate),
+            contact: std::array::from_fn(|i| self.wheels[i].contact),
+        };
+        out.validate(car)?;
+        Ok(out)
+    }
+    /// Allocate the normal Source body representation without planting it on
+    /// terrain. The caller retains the old authority until this returns ready.
+    pub fn from_handoff(car: &Car, frame: &Handoff) -> Result<Self, HandoffError> {
+        frame.validate(car)?;
+        let mut p = Self::unplaced(car).map_err(|_| HandoffError::RequiresFourWheel)?;
+        p.r = DMat3::from_cols_array_2d(&frame.axes);
+        p.q = DQuat::from_mat3(&p.r);
+        p.p = V::from_array(frame.origin) + p.r * p.cg;
+        p.omega = V::from_array(frame.angular_velocity);
+        p.v = V::from_array(frame.linear_velocity) + p.omega.cross(p.r * p.cg);
+        p.reference_up = frame.reference_up;
+        p.steer = frame.steer;
+        p.pedal = frame.pedal;
+        p.gear = frame.gear;
+        p.reverse_wait = frame.reverse_wait;
+        for (i, w) in p.wheels.iter_mut().enumerate() {
+            w.x = frame.travel[i];
+            w.rate = frame.rates[i];
+            w.contact = frame.contact[i];
+        }
+        let at = V::from_array(frame.origin) + p.r.z_axis * p.reference_up;
+        let velocity = velocity_at(p.v, p.omega, at - p.p);
+        let heading = p.r.x_axis.y.atan2(p.r.x_axis.x);
+        p.wrote = [at.x, at.y, heading, velocity.x, velocity.y, p.omega.z];
+        Ok(p)
+    }
+    /// Commit only after the external host has released its exact old body.
+    /// This writes the already validated pose; it does not advance physics.
+    pub fn publish_handoff(&mut self, car: &mut Car) {
+        let (x, y) = (car.x, car.y);
+        self.publish(car, 0., x, y);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Flat;
+    impl Ground for Flat {
+        fn height(&self, _x: f64, _y: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _x: f64, _y: f64) -> bool {
+            false
+        }
+    }
+    #[test]
+    fn genuine_police_body_handoff_preserves_spin_origin_velocity_and_committed_contacts() {
+        use crate::vehicle::{BodyStyle, FourWheelClass};
+        for style in [BodyStyle::Default, BodyStyle::PoliceCity] {
+            let profile =
+                crate::vehicle::profile_with_style(FourWheelClass::Police, style, None).unwrap();
+            let mut car = Car::from_profile(profile, 11., 17., 0.4).unwrap();
+            let mut old = Physics::new(&mut car, &Flat).unwrap();
+            old.q = DQuat::from_euler(glam::EulerRot::ZYX, 0.4, 0.13, -0.17);
+            old.r = matrix(old.q);
+            old.p = V::new(11., 17., 2.);
+            old.v = V::new(8., -3., 2.5);
+            old.omega = V::new(0.3, -0.4, 0.7);
+            old.steer = 0.1;
+            old.pedal = 0.4;
+            old.gear = -1.;
+            old.reverse_wait = 0.07;
+            let (x, y) = (car.x, car.y);
+            old.publish(&mut car, 0., x, y);
+            car.x += 0.12;
+            car.y -= 0.07;
+            car.vx += 1.3;
+            car.vy -= 0.2;
+            car.w += 0.03;
+            old.bend([[0.; 3]; 4], 0).unwrap();
+            let before = (old.p, old.v, old.q, old.omega, old.wrote);
+            let frame = old.handoff(&car).unwrap();
+            assert_eq!(
+                before,
+                (old.p, old.v, old.q, old.omega, old.wrote),
+                "preflight cannot move the still-live Source owner"
+            );
+            assert_eq!(old.mass, 1500.);
+            assert_eq!(old.spec.drive, crate::vehicle::Drive::Rwd);
+            let mut returned = Physics::from_handoff(&car, &frame).unwrap();
+            car.external_motion = None;
+            returned.publish_handoff(&mut car);
+            let next = returned.handoff(&car).unwrap();
+            for (a, b) in frame.origin.into_iter().zip(next.origin) {
+                assert!((a - b).abs() < 1e-10);
+            }
+            for (a, b) in frame
+                .axes
+                .into_iter()
+                .flatten()
+                .zip(next.axes.into_iter().flatten())
+            {
+                assert!((a - b).abs() < 1e-10);
+            }
+            for (a, b) in frame.linear_velocity.into_iter().zip(next.linear_velocity) {
+                assert!((a - b).abs() < 1e-10);
+            }
+            for (a, b) in frame
+                .angular_velocity
+                .into_iter()
+                .zip(next.angular_velocity)
+            {
+                assert!((a - b).abs() < 1e-10);
+            }
+            assert_eq!(
+                (next.steer, next.pedal, next.gear, next.reverse_wait),
+                (0.1, 0.4, -1., 0.07)
+            );
+            assert!(
+                (car.x - (frame.origin[0] + frame.axes[2][0] * frame.reference_up)).abs() < 1e-10
+            );
+            assert!(
+                (car.y - (frame.origin[1] + frame.axes[2][1] * frame.reference_up)).abs() < 1e-10
+            );
+            let mut foreign = frame;
+            foreign.axes[0][0] = f64::NAN;
+            assert!(Physics::from_handoff(&car, &foreign).is_err());
+            old.bend([[0.02, 0., 0.]; 4], 1).unwrap();
+            assert_eq!(old.handoff(&car).unwrap_err(), HandoffError::BentWheels);
+            eprintln!(
+                "police hot handoff {style:?}: Physics={} Handoff={} Controls={}",
+                std::mem::size_of::<Physics>(),
+                std::mem::size_of::<Handoff>(),
+                std::mem::size_of::<Controls>()
+            );
+        }
+    }
+}

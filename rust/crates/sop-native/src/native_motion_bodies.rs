@@ -10,6 +10,7 @@ pub struct Body<'a> {
     pub transform: Option<Transform>,
 }
 pub trait HostBodies {
+    fn retired_before_contacts(&self,_id:CityActorId)->bool{false}
     fn game(&self) -> &Game;
     fn game_mut(&mut self) -> &mut Game;
     fn controlled_key(&self) -> Key;
