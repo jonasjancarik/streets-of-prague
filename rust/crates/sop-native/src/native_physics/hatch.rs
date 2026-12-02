@@ -300,7 +300,12 @@ impl Hatch {
         let command = VehicleCommand {
             steering: [self.steer, self.steer, 0., 0.],
             engine_force: std::array::from_fn(|i| {
-                pull * if i < 2 { front / 2. } else { (1. - front) / 2. }
+                // Rapier chooses engine_force INSTEAD OF brake when nonzero.
+                // Logical pedal smoothing stays intact; the real rear handbrake
+                // must still reach its wheels, including the RWD Van axle.
+                if ctl.handbrake && i >= 2 {0.}else{
+                    pull * if i < 2 { front / 2. } else { (1. - front) / 2. }
+                }
             }),
             brake: std::array::from_fn(|i| {
                 ((braking + engine) / 4.
@@ -398,7 +403,8 @@ impl Hatch {
 mod tests {
     use super::*;
     use rapier3d_f64::prelude::ColliderBuilder;
-    fn fixture() -> (Backend, Hatch, Car) {
+    fn fixture() -> (Backend, Hatch, Car) {fixture_car(Car::new(0.,0.,0.))}
+    fn fixture_car(c:Car) -> (Backend, Hatch, Car) {
         let mut b = Backend::new();
         // Explicit primitive controller/unit fixture, never a Prague receipt.
         let floor = b.insert_static(
@@ -410,8 +416,7 @@ mod tests {
         b.world
             .broad_phase
             .set_aabb(&b.world.integration_parameters, floor, aabb);
-        let c = Car::new(0., 0., 0.);
-        let mut h = Hatch::insert(&mut b, &c, glam::DMat4::IDENTITY.to_cols_array_2d()).unwrap();
+        let mut h = if c.four_wheel().unwrap().class==FourWheelClass::Van{Hatch::insert_owned_van(&mut b,&c,glam::DMat4::IDENTITY.to_cols_array_2d(),0).unwrap()}else{Hatch::insert(&mut b, &c, glam::DMat4::IDENTITY.to_cols_array_2d()).unwrap()};
         h.prepare_queries(&mut b).unwrap();
         (b, h, c)
     }
@@ -420,6 +425,30 @@ mod tests {
         h.update(b, ctl, tires).unwrap();
         b.step();
         h.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn actual_rwd_van_handbrake_stops_same_body_after_real_drive(){
+        let c=Car::from_profile(sop_core::vehicle::profile(FourWheelClass::Van,None).unwrap(),0.,0.,0.).unwrap();
+        let(mut b,mut h,mut c)=fixture_car(c);let body=h.body();
+        assert_eq!(h.spec.mass,2200.);assert_eq!(h.spec.drive,Drive::Rwd);
+        for _ in 0..180{step(&mut b,&mut h,&mut c,None);}
+        for _ in 0..120{step(&mut b,&mut h,&mut c,Some(Controls{throttle:0.65,..Default::default()}));}
+        assert!(c.speed()>2.&&c.x>2.,"actual RWD drive speed={} x={}",c.speed(),c.x);
+        let speed=c.speed();let wheel=h.vehicle.snapshot_after_step(&b.world).unwrap();
+        assert!(wheel.wheels[2..].iter().all(|w|w.engine_force>0.));
+        step(&mut b,&mut h,&mut c,Some(Controls{handbrake:true,..Default::default()}));
+        let first=h.vehicle.snapshot_after_step(&b.world).unwrap();
+        eprintln!("Van brake first speed={} smoothed_pedal={} rear_engine={:?} rear_brake={:?}",c.speed(),h.pedal,[first.wheels[2].engine_force,first.wheels[3].engine_force],[first.wheels[2].brake,first.wheels[3].brake]);
+        assert!(h.pedal>0.,"logical Source pedal smoothing must remain intact");
+        for _ in 1..204{step(&mut b,&mut h,&mut c,Some(Controls{handbrake:true,..Default::default()}));}
+        assert_eq!(body,h.body());assert!(c.external_motion.unwrap().wheel_contact.into_iter().all(|v|v));
+        assert!(c.speed()<0.05,"actual RWD Van handbrake speed={} after204steps; initial={speed}",c.speed());
+        assert!(first.wheels[2..].iter().all(|w|w.engine_force==0.&&w.brake>0.));
+        let(mut f,mut h,_)=fixture();let t=h.tire_targets(Default::default(),true).unwrap();
+        h.update(&mut f,Some(Controls{throttle:0.65,handbrake:true,..Default::default()}),t).unwrap();
+        let driven=h.vehicle.snapshot_after_step(&f.world).unwrap();
+        assert!(driven.wheels[..2].iter().all(|w|w.engine_force>0.),"FWD front drive must remain available");
+        assert!(driven.wheels[2..].iter().all(|w|w.engine_force==0.&&w.brake>0.));
     }
     #[test]
     fn weather_source_targets_restore_baseline_without_changing_wheel_or_body_state() {

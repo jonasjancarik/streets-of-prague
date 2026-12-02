@@ -157,3 +157,26 @@ coast, wheel reset, replacement lease or second physical controller. That receiv
 is an ownership check; it does not pretend to run another physics world. Root
 owns the immutable ordinary lifecycle retry; the original failed receipt stays
 failed.
+
+## Actual RWD handbrake receiver correction
+
+The full-Praha receipt1796204356481-8628 on frozen6276 remains failed: after
+ordinary exit/cancel/remount and a real drive, Van stayed at2.454m/s with all four
+wheel contacts, braking=true and no Scene/support fault. The QA stop helper at
+that revision issued204 ordinary handbrake ticks (24+180).
+
+The exact pinned Rapier0.36.1 controller chooses nonzero engine_force instead of
+brake on each wheel. Source pedal smoothing decays asymptotically, leaving tiny
+positive rear engine commands on the RWD Van and suppressing its real rear
+handbrake. This was not a mass, gravity, world-contact or observer-distance issue.
+The command adapter now sends exactzero engine force ONLY to wheels under the
+actual rear handbrake. Logical pedal smoothing and actual front drive remain
+unchanged. No body velocity, braking coefficient, solver step or budget changes.
+
+The actual DefaultVan controller fixture failed first:4.397559m/s after204 brake
+ticks, initial4.856942m/s; first rear engines1794.529603N each despite positive
+203.303789Ns brakes. With the correction, the SAME dynamic body stops below.05m/s;
+first rear engines are exactlyzero with unchanged brake commands and positive
+logical smoothed pedal. The same focused check preserves FWD front power during
+a rear-handbrake request. All six affected Hatch/Van controller checks pass.
+This CPU receiver proof does not replace Root's real-Praha lifecycle replay.
