@@ -190,6 +190,8 @@ impl Renderer {
             + s.indices.len() * 4
             + ROWS * size_of::<Packed>()) as u64;
         ensure!(bytes <= GPU_LIMIT, "fixed funicular GPU byte bound");
+        let code=shader()?;
+        let atmosphere=&self.shared_atmosphere.as_ref().context("funicular atmosphere")?.layout;
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let vertices = self
@@ -256,13 +258,7 @@ impl Renderer {
                     Some(&self.camera_layout),
                     Some(&frame_layout),
                     Some(&empty_layout),
-                    Some(
-                        &self
-                            .shared_atmosphere
-                            .as_ref()
-                            .context("funicular atmosphere")?
-                            .layout,
-                    ),
+                    Some(atmosphere),
                 ],
                 immediate_size: 0,
             });
@@ -270,12 +266,13 @@ impl Renderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("authentic funicular materials"),
-                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+                source: wgpu::ShaderSource::Wgsl(code.into()),
             });
         let opaque = pipeline(self, &module, &layout, scene.sample_count(), false);
         let glass = pipeline(self, &module, &layout, scene.sample_count(), true);
-        let validation = validation.pop();
+        // wgpu scopes are a LIFO stack; create both pop futures before waiting.
         let oom = oom.pop();
+        let validation = validation.pop();
         let submitted = self.queue.submit([]);
         self.device.poll(wgpu::PollType::Wait {
             submission_index: Some(submitted),
