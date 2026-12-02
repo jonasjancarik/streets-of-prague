@@ -207,3 +207,38 @@ A bounded ordinary local detour and fresh route query are being prepared;
 neither an invented WalkingWay nor a position patch can qualify traversal.
 The failed receipt stays preserved. No western return/retirement acceptance is
 claimed from this partial run.
+
+## Connected western traversal, 2 December
+
+Frozen `f9711f89` (Rust source `5d45b0f2`) now passes the complete functional
+western scenario `docs/evidence/rust-rapier-praha-smoke/1796178892534-11028`.
+It uses the genuine unchanged foot seed, row16071 contact at3.649m/s, reverse
+clearance/natural prop sleep, two actual GPU-loss callbacks with CPU ownership
+retained, western car travel/exit, ordinary grove walking, natural level−1 entry,
+underpass traversal and return, upper exit, remount/home drive, unused western
+collider retirement, final pedestrian view and Source F5/menu/fresh reload. Both
+processes exit zero, and no Scene fault occurs. The intentional contact route
+records2 collisions and0.4562 damage; this is not a zero-impact driving receipt.
+
+Three bounded real local detours preserve trees855/442/440 and all support.
+Actual level−1 samples are recorded inside the bore; upper terrain remains.
+Five selected underpass Eye/normal overhead, final pedestrian Eye, loaded and
+fresh TPV images were reviewed. Those views expose open portal/cut-edge and
+surrounding-geometry/vegetation defects. Functional support/traversal acceptance
+does not qualify faithful underpass appearance or close Stage4.
+
+The immediately preceding same-binary run `1796178296826-28032` remains failed:
+it finished the underpass/return/retirement but its final straight review walk
+targeted the other side of the actual parked Hatch. Observer-only `f5ba66e0`
+derives ordinary local corners from that real body's pose, dimensions and doors,
+checks240 actual ready same-level surface samples, walks around it and then
+reaches the unchanged review point. No pose, tree, collision, clock or geometry
+is patched; these corners are not a WalkingWay. No Rust rebuild was needed.
+
+The complete pass covers591.08 simulated seconds in86.31 command-wall seconds
+(about6.8×), fixed1/60s and real ordinary controls. No audible/frame-time or
+hardware-input qualification is claimed. The typed capacity repair is installed
+and no sticky failure occurs, but this pass records0 capacity-retry attempts;
+its reservation/ownership paths retain the focused CPU evidence. All earlier
+failed receipts remain unchanged. Broader physics/content/appearance and R2
+migration remain required work.

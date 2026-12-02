@@ -19,6 +19,17 @@ money, identity, boarding/jobs and logical Source-format saves stay compatible.
 Collider readiness/retirement and GPU recovery require their own evidence.
 No Rapier performance or browser-readiness gain is claimed.
 
+The [complete western R1 functional route](rust-native-rapier-r1-praha.md#connected-western-traversal-2-december)
+also passes on the same frozen `f9711f89`: receipt `1796178892534-11028` covers
+real prop contact/sleep, both genuine GPU callbacks, three ordinary grove
+detours, natural level−1 underpass traversal/return, remount/home drive, western
+collider retirement and Source save/menu/fresh. Five selected views were reviewed;
+both processes exit zero. The intentional contact route records2 collisions and
+0.4562 damage. Visible portal/cut-edge/surrounding-geometry defects remain open;
+this functional acceptance does not close Stage4 or qualify appearance. The old
+final-walk-through-car failure remains preserved; its observer-only correction
+needed no Rust rebuild. Actual capacity-retry attempts were0 in the passing run.
+
 The [first Rapier Hatch route](rust-native-rapier-r2-hatch.md#connected-native-route-2-december)
 now passes on frozen `f9711f89`/source `5d45b0f2`, receipt
 `1796178165435-42920`: genuine foot entry,214.10m forward/167.38m reverse travel,
