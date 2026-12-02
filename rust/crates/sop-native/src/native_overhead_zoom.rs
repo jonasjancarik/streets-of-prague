@@ -77,6 +77,18 @@ impl State {
         camera.eye[1] = camera.target[1] + self.height();
         Ok(camera)
     }
+    /// Source passenger overhead height follows the actual shared ride scale.
+    /// Validate the genuine Core100m frame before applying that transit height;
+    /// feeding a125m+ frame to `frame` would retain the previous street camera.
+    #[cfg_attr(test, allow(dead_code, reason = "Other standalone carriers exclude the live passenger host"))]
+    pub fn tram_frame(&self, camera: Camera, scale: f64) -> Result<Camera, Error> {
+        if !scale.is_finite() || !(1. ..=12.).contains(&scale) {
+            return Err(Error::Input);
+        }
+        let mut camera = self.frame(camera)?;
+        camera.eye[1] = camera.target[1] + (125. + (scale - 1.) * 12.) * self.factor;
+        Ok(camera)
+    }
     /// Existing NativeKnown Source offscreen radius, now using its actual
     /// overhead input height rather than a stale100m literal. No world demand.
     pub fn offscreen_radius(&self, fov: f64, aspect: f64) -> Result<f64, Error> {

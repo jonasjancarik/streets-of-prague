@@ -5765,11 +5765,14 @@ impl App {
             self.native_follow.rest();
             let mut camera = self.game.camera(&world, camera_dt);
             if self.tram_service.active()&&self.game.view==View::Overhead {
-                let ride=&self.tram_service.owner.as_ref().unwrap().ride;let w=&self.game.walker;let floor=self.game.walker_support.view(&world).height(w.x,w.y);let x=w.x+w.vx*0.5;let y=w.y+w.vy*0.5;
-                camera.eye=[x,floor+125.+(ride.scale-1.)*12.,-y+0.001];camera.target=[x,floor,-y];
+                let w=&self.game.walker;let floor=self.game.walker_support.view(&world).height(w.x,w.y);let x=w.x+w.vx*0.5;let y=w.y+w.vy*0.5;
+                camera.eye=[x,floor+100.,-y+0.001];camera.target=[x,floor,-y];
             }
             self.camera = if self.game.view == View::Overhead {
-                match self.overhead_zoom.frame(camera) {
+                let zoomed = if self.tram_service.active() {
+                    self.overhead_zoom.tram_frame(camera,self.tram_service.owner.as_ref().unwrap().ride.scale)
+                } else { self.overhead_zoom.frame(camera) };
+                match zoomed {
                     Ok(camera) => { self.overhead_zoom_error = None; Some(camera) },
                     Err(error) => { self.overhead_zoom_error = Some(error); self.camera = previous_camera; return; }
                 }

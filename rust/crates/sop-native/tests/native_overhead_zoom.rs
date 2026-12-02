@@ -103,3 +103,25 @@ fn actual_native_line_pixel_dpr_mapping_and_existing_source_pad_are_not_new_came
     );
     assert_eq!(neutral.zoom, 1.);
 }
+
+#[test]
+fn genuine_tram_scale_zooms_the_current_passenger_target_after_core_validation() {
+    let mut zoom = State::default();
+    let mut base = camera();
+    base.eye[0] = -4094.;
+    base.target[0] = -4094.;
+    for scale in [1., 6., 12.] {
+        let frame = zoom.tram_frame(base, scale).unwrap();
+        assert_eq!(frame.target, base.target);
+        assert_eq!(frame.eye[0], base.eye[0]);
+        assert_eq!(frame.eye[1] - frame.target[1], 125. + (scale - 1.) * 12.);
+    }
+    zoom.pad(2.).unwrap();
+    assert_eq!(zoom.tram_frame(base, 6.).unwrap().eye[1] - base.target[1], 370.);
+    let mut wrong = base;
+    wrong.eye[1] += 25.;
+    assert!(zoom.tram_frame(wrong, 6.).is_err());
+    for scale in [f64::NAN, 0., 13.] {
+        assert!(zoom.tram_frame(base, scale).is_err());
+    }
+}
