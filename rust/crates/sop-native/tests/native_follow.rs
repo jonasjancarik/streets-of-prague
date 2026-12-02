@@ -9,8 +9,11 @@ use sop_core::{
 
 #[test]
 fn overhead_eye_uses_real_prepared_vertical_clearance_and_refuses_unknown() {
-    let mut c = Camera::default();
-    c.eye = [-4800.569217461394, 203.7583269770223, -2509.1519817668864];
+    let mut c = Camera {
+        eye: [-4800.569217461394, 203.7583269770223, -2509.1519817668864],
+        target: [-4800.569217461394, 103.7583269770223, -2509.1519817668864],
+        up: [0., 0., -1.], fov: 50., near: 0.1,
+    };
     assert!(!native_follow::overhead_eye_blocked(c, Some(119.)));
     assert!(native_follow::overhead_eye_blocked(c, Some(210.)));
     assert!(native_follow::overhead_eye_blocked(c, None));
