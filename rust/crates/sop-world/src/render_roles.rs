@@ -9,11 +9,12 @@ pub enum Role {
     GroundOverlay,
     GroundKerb,
     GroundTread,
+    MappedFence,
 }
 impl Role {
     /// Only actual level-zero ground producers mint these roles.
     pub fn ground_level(self) -> Option<i32> {
-        (self != Self::Opaque).then_some(0)
+        matches!(self,Self::GroundBase|Self::GroundOverlay|Self::GroundKerb|Self::GroundTread).then_some(0)
     }
 }
 #[derive(Debug)]

@@ -42,6 +42,8 @@ pub struct Barrier {
     pub kind: String,
     #[serde(default)]
     pub h: Option<f64>,
+    #[serde(default)]
+    pub look: Option<f64>,
 }
 pub struct Tile {
     pub metadata: TileMetadata,
@@ -58,6 +60,7 @@ pub struct World {
     pub index: Arc<MapIndex>,
     pub standing_request:crate::standing_trees::Request,
     pub land_use_request:crate::land_use::Request,
+    pub mapped_fences_request:crate::mapped_fences::Request,
     pub standing:Option<crate::standing_trees::Prepared>,
     pub standing_error:Option<String>,
     pub tiles: Vec<Tile>,
@@ -348,7 +351,7 @@ impl World {
             step_triangles: 0,
             structure_triangles: 0,
             bounds,
-            standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),
+            standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),
             cells: vec![0; width * height],
             width,
             height,
@@ -540,6 +543,7 @@ impl World {
                 .chain(&tile.metadata.fences)
                 .enumerate()
             {
+                let first_panel=barriers.vertices.len();
                 let h = if i < tile.metadata.walls.len() {
                     barrier.h.unwrap_or(1.5).clamp(0.3, 5.)
                 } else {
@@ -596,6 +600,9 @@ impl World {
                     for indices in [[0, 1, 2], [0, 2, 3], [2, 1, 0], [3, 2, 0]] {
                         barriers.triangle(indices.map(|i| ps[i]), c);
                     }
+                }
+                if i>=tile.metadata.walls.len() && barriers.vertices.len()>first_panel {
+                    barriers.render_roles.push(crate::render_roles::Range{vertices:first_panel..barriers.vertices.len(),role:crate::render_roles::Role::MappedFence});
                 }
             }
         }
@@ -1017,6 +1024,11 @@ impl World {
             emit(positions)?;
         }
         Ok(())
+    }
+    /// Same actual retained Source sampler used by captured barriers, including
+    /// genuine tile-edge lattice fallback. Cold mapped-picture preparation only.
+    pub(crate) fn mapped_fence_height(&self, x:f64, y:f64)->f64 {
+        self.capture_height(x,y)
     }
     pub fn ground(&self, x: f64, y: f64) -> f64 {
         self.ground_on(x, y, None)

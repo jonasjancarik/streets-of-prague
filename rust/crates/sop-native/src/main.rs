@@ -48,6 +48,7 @@ mod native_asphalt_main;
 mod native_pavement_main;
 mod native_setts_main;
 mod native_land_use_main;
+mod native_mapped_fences;
 mod native_standing_trees;
 mod native_foot_shade;
 mod native_foot_shade_main;
@@ -401,6 +402,7 @@ struct Gpu {
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
+    mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
     standing_source:Option<Arc<sop_world::models::standing_trees::PreparedTrees>>,
@@ -414,6 +416,7 @@ struct Gpu {
     pavement_error:Option<String>,
     setts_error:Option<String>,
     land_use_error:Option<String>,
+    mapped_fences_error:Option<String>,
     standing_error:Option<String>,
     foot_shade_error:Option<String>,
     paint_error: Option<String>,
@@ -669,6 +672,7 @@ struct App {
     facade_atlas_source: Option<Arc<sop_render::facade_atlas::CanonicalFacadeAtlas>>,
     masonry_source: Option<Arc<sop_render::masonry_mask::CanonicalMasonryMask>>,
     asphalt_source:Option<Arc<sop_render::native_asphalt::assets::Prepared>>,
+    mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
     standing_source:Option<Arc<sop_world::models::standing_trees::PreparedTrees>>,
@@ -3621,6 +3625,7 @@ impl App {
         let cached_facade_atlas = self.facade_atlas_source.clone();
         let cached_masonry = self.masonry_source.clone();
         let cached_asphalt=self.asphalt_source.clone();
+        let cached_fences=self.mapped_fences_source.clone();
         let cached_pavement=self.pavement_source.clone();
         let cached_setts=self.setts_source.clone();
         let cached_standing=self.standing_source.clone();let cached_tree_pixels=self.standing_pixels.clone();
@@ -3743,6 +3748,7 @@ impl App {
                 let mut facade_atlas_source = cached_facade_atlas;
                 let mut masonry_source = cached_masonry;
                 let mut asphalt_source=cached_asphalt;
+                let mut mapped_fences_source=cached_fences;let mut mapped_fences_error=None;
                 let mut pavement_source=cached_pavement;
                 let mut setts_source=cached_setts;
                 let mut setts_error=None;let mut land_use_error=None;
@@ -3900,6 +3906,7 @@ impl App {
                         if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,4).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(4).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
                         if prepare_asphalt{renderer.prepare_precipitation(4).await.context("required precipitation picture bank")?;}
+                        if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,4).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
                         if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,4).await.context("required standing tree picture bank")?;}
                         SourceProfile::BaseLightingAtmosphereNoPost
                     } else {
@@ -4073,7 +4080,7 @@ impl App {
                     asphalt_source,
                     pavement_source,
                     setts_source,
-                    setts_error,land_use_error,
+                    setts_error,land_use_error,mapped_fences_source,mapped_fences_error,
                     standing_source,standing_pixels,standing_error,
                     pavement_error,
                     asphalt_error,
@@ -4366,6 +4373,7 @@ impl App {
                 )?
             };
             let packet=self.land_use_packet(packet)?;
+            let packet=self.mapped_fence_packet(packet)?;
             let packet=self.weather_packet(packet,extent)?;
             let packet=packet.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
@@ -4526,6 +4534,7 @@ impl App {
         record["pavement_material"] = self.pavement_status();
         record["paved_material"] = self.setts_status();
         record["land_use_material"]=self.land_use_status();
+        record["mapped_fences"]=self.mapped_fence_status();
         record["weather_fx"]=self.weather_status();
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
@@ -6344,6 +6353,7 @@ impl App {
             value["pavement_material"] = self.pavement_status();
             value["paved_material"] = self.setts_status();
             value["land_use_material"]=self.land_use_status();
+            value["mapped_fences"]=self.mapped_fence_status();
             value["weather_fx"]=self.weather_status();
             value["standing_trees"]=self.standing_tree_status();
             value["foot_shade"] = self.foot_shade_status();
@@ -7487,6 +7497,7 @@ impl ApplicationHandler<Event> for App {
                 if self.standing_source.is_none(){self.standing_source=gpu.standing_source.clone();}
                 if self.standing_pixels.is_none(){self.standing_pixels=gpu.standing_pixels.clone();}
                 if self.asphalt_source.is_none(){self.asphalt_source=gpu.asphalt_source.clone();}
+                if self.mapped_fences_source.is_none(){self.mapped_fences_source=gpu.mapped_fences_source.clone();}
                 if self.masonry_source.is_none() {
                     self.masonry_source = gpu.masonry_source.clone();
                 }
@@ -8005,7 +8016,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -8788,7 +8799,7 @@ fn main() -> Result<()> {
         display_source: None,
         facade_atlas_source: None,
         masonry_source: None,
-        asphalt_source:None,
+        asphalt_source:None,mapped_fences_source:None,
         pavement_source:None,
         setts_source:None,
         standing_source:None,standing_pixels:None,standing_view_error:None,

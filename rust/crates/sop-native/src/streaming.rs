@@ -52,6 +52,7 @@ pub struct Streaming {
     source: Arc<TrackedAssets>,
     standing_request:sop_world::standing_trees::Request,
     land_use_request:sop_world::land_use::Request,
+    mapped_fences_request:sop_world::mapped_fences::Request,
     facades: Option<Arc<TrackedAssets>>,
     uploads: BTreeMap<Ticket, usize>,
     last_demand: Option<Instant>,
@@ -337,7 +338,7 @@ impl Streaming {
     pub fn new_with_physics(
         seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,
     )->Result<Self> {
-        let standing_request=seed.world.standing_request;let land_use_request=seed.world.land_use_request;
+        let standing_request=seed.world.standing_request;let land_use_request=seed.world.land_use_request;let mapped_fences_request=seed.world.mapped_fences_request;
         let index = seed.world.index.clone();
         let sources = seed.source_context.clone();
         let bin_catalogue = seed.bin_catalogue().cloned();
@@ -380,7 +381,7 @@ impl Streaming {
         let mut wires = crate::native_stream_wires::State::new()?;
         wires.reconcile(&cache)?;
         Ok(Self {
-            standing_request,land_use_request,
+            standing_request,land_use_request,mapped_fences_request,
             cache,
             coverage,
             navigation,
@@ -599,7 +600,7 @@ impl Streaming {
         for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
-            let standing_request=self.standing_request;let land_use_request=self.land_use_request;
+            let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
             let map_scope=self.map_scope.clone();
@@ -612,7 +613,7 @@ impl Streaming {
             runtime.spawn(async move {
                 let result=async {
                     let mut bytes=if capture {TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
-                    bytes=bytes.with_standing_request(standing_request).with_land_use_request(land_use_request);
+                    bytes=bytes.with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request);
                     if let Some(cache)=facades {bytes.fetch_facades(&*cache,&*source).await;}
                     let trace=source.trace.clone();
                     let build_scope=map_scope.clone();
@@ -646,7 +647,7 @@ impl Streaming {
                 .as_ref()
                 .unwrap();
             let total = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
-                + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes());
+                + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes());
             if !self.cache.reserve_upload(ticket, total) {
                 continue;
             }
@@ -660,14 +661,17 @@ impl Streaming {
             let at = self.uploads.entry(ticket).or_default();
             let land=tile.land_use.as_ref().ok().and_then(Option::as_ref);
             renderer.expect_tile_land_use(ticket,land)?;
+            let fences=tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready());
+            renderer.expect_tile_mapped_fences(ticket,fences)?;
             let normal=tile.chunks.len();let typed=tile.facade_chunks.len();
-            let count = normal+typed+land.map_or(0,|p|p.parts.len());
+            let land_end=normal+typed+land.map_or(0,|p|p.parts.len());
+            let count=land_end+fences.map_or(0,|p|p.upload_parts());
             while *at < count {
                 let bytes = if *at < tile.chunks.len() {
                     tile.chunks[*at].bytes()
                 } else if *at<normal+typed {
                     tile.facade_chunks[*at - normal].bytes()
-                }else{land.unwrap().parts[*at-normal-typed].gpu_bytes()};
+                }else if *at<land_end{land.unwrap().parts[*at-normal-typed].gpu_bytes()}else{fences.unwrap().upload_part(*at-land_end)?.bytes()};
                 if bytes > bytes_left {
                     break;
                 }
@@ -675,7 +679,7 @@ impl Streaming {
                     renderer.upload_chunk(ticket, &tile.chunks[*at])?;
                 } else if *at<normal+typed {
                     renderer.upload_facade_chunk(ticket,&tile.facade_chunks[*at-normal])?;
-                }else{renderer.upload_land_use_part(ticket,land.unwrap(),*at-normal-typed)?;}
+                }else if *at<land_end{renderer.upload_land_use_part(ticket,land.unwrap(),*at-normal-typed)?;}else{renderer.upload_mapped_fence_part(ticket,fences.unwrap(),*at-land_end)?;}
                 bytes_left -= bytes;
                 *at += 1;
             }

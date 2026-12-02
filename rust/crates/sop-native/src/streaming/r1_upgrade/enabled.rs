@@ -17,6 +17,7 @@ struct Key {
     replacement: Replacement,
     digest: [u8; 32],
     land_admitted:bool,
+    fences_admitted:bool,
     world: Weak<World>,
     chunks: Weak<Vec<Chunk>>,
     index: Weak<MapIndex>,
@@ -140,12 +141,14 @@ impl Work {
                 self.key.index.as_ptr() == Arc::as_ptr(&index),
                 "R1 upgrade map owner changed"
             );
-            let (standing,standing_admitted,land)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some(),old.land_use_request)};
-            let tile = bytes.with_standing_request(standing).with_land_use_request(land).build_r1(index, sources, catalogue, || {
+            let (standing,standing_admitted,land,fences)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some(),old.land_use_request,old.mapped_fences_request)};
+            let tile = bytes.with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).build_r1(index, sources, catalogue, || {
                 self.cancel.load(Ordering::Acquire)
             })?;
+            ensure!(!self.key.fences_admitted||tile.mapped_fences.as_ref().is_ok_and(|p|p.is_some()),"R1 mapped fence candidate refused; retaining old family");
             ensure!(!self.key.land_admitted||tile.land_use.as_ref().is_ok_and(|p|p.is_some()),"R1 land candidate refused; retaining old family");
             ensure!(tile.world.land_use_request==land,"R1 land-use request lost");
+            ensure!(tile.world.mapped_fences_request==fences,"R1 mapped fences request lost");
             ensure!(tile.world.standing_request==standing,"R1 standing request lost");
             ensure!(!standing_admitted||tile.world.standing.is_some(),"R1 standing candidate refused; retaining old family");
             ensure!(
@@ -261,8 +264,9 @@ impl Streaming {
             {
                 return Ok(true);
             }
-            let candidate = pending.candidate.as_ref().unwrap();
+            let candidate = pending.candidate.as_mut().unwrap();
             if !pending.charged {
+                candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes());
                 if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
                     return Ok(true);
                 }
@@ -274,13 +278,16 @@ impl Streaming {
             let typed = candidate.tile.facade_chunks.len();
             let land=candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref);
             renderer.expect_tile_land_use(next,land)?;
-            while pending.uploaded < normal + typed+land.map_or(0,|p|p.parts.len()) {
+            let fences=candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready());
+            renderer.expect_tile_mapped_fences(next,fences)?;
+            let land_end=normal+typed+land.map_or(0,|p|p.parts.len());
+            while pending.uploaded < land_end+fences.map_or(0,|p|p.upload_parts()) {
                 let at = pending.uploaded;
                 let bytes = if at < normal {
                     candidate.tile.chunks[at].bytes()
                 } else if at<normal+typed {
                     candidate.tile.facade_chunks[at-normal].bytes()
-                }else{land.unwrap().parts[at-normal-typed].gpu_bytes()};
+                }else if at<land_end{land.unwrap().parts[at-normal-typed].gpu_bytes()}else{fences.unwrap().upload_part(at-land_end)?.bytes()};
                 ensure!(
                     bytes <= 4 * 1024 * 1024,
                     "R1 primary upload exceeds frame bound"
@@ -292,7 +299,7 @@ impl Streaming {
                     renderer.upload_chunk(next, &candidate.tile.chunks[at])?;
                 } else if at<normal+typed {
                     renderer.upload_facade_chunk(next,&candidate.tile.facade_chunks[at-normal])?;
-                }else{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}
+                }else if at<land_end{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}else{renderer.upload_mapped_fence_part(next,fences.unwrap(),at-land_end)?;}
                 pending.uploaded += 1;
                 *bytes_left -= bytes;
             }
@@ -496,6 +503,7 @@ impl Streaming {
             epoch: physics.epoch(),
             replacement,
             digest,
+            fences_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.mapped_fences.as_ref().is_ok_and(|p|p.is_some())),
             land_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.land_use.as_ref().is_ok_and(|p|p.is_some())),
             world,
             chunks,

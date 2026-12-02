@@ -101,6 +101,7 @@ pub struct SourceFramePacket {
     native_pavement:bool,
     native_setts:bool,
     land_use:Option<crate::land_use::Input>,
+    mapped_fences:Option<crate::mapped_fences::Input>,
     precipitation:Option<crate::precipitation::Input>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
@@ -133,6 +134,7 @@ impl SourceFramePacket {
         Ok(self)
     }
     pub fn with_precipitation(mut self,input:crate::precipitation::Input)->Result<Self>{ensure!(self.atmosphere.is_some(),"precipitation requires same Source atmosphere");self.precipitation=Some(input);Ok(self)}
+    pub fn with_mapped_fences(mut self,input:crate::mapped_fences::Input)->Self{self.mapped_fences=Some(input);self}
     pub fn with_land_use(mut self,input:crate::land_use::Input)->Result<Self>{ensure!(self.native_asphalt.is_some(),"land requires same actual ground-weather frame");self.land_use=Some(input);Ok(self)}
     pub fn with_native_setts(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"setts requires actual shared ground-weather frame");self.native_setts=true;Ok(self)}
     pub fn with_native_pavement(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"pavement requires same actual ground-weather frame");self.native_pavement=true;Ok(self)}
@@ -165,7 +167,7 @@ impl SourceFramePacket {
             navigation_map:false,
             native_asphalt: None,
             native_pavement:false,
-            native_setts:false,land_use:None,precipitation:None,
+            native_setts:false,land_use:None,mapped_fences:None,precipitation:None,
         })
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
@@ -1351,6 +1353,8 @@ impl Renderer {
         }else{None};
         let pavement=if packet.native_pavement&&asphalt.is_some(){if let Some(kit)=&self.native_pavement{let shared=self.shared_atmosphere.as_ref().context("pavement atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
         let setts=if packet.native_setts&&asphalt.is_some(){if let Some(kit)=&self.native_setts{let shared=self.shared_atmosphere.as_ref().context("setts atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
+        let fences=packet.mapped_fences.and(self.mapped_fences.as_ref());
+        if let Some(kit)=fences{kit.check(self)?;}
         let land_use=if packet.land_use.is_some()&&asphalt.is_some(){self.land_use.as_ref()}else{None};
         if let Some(kit)=land_use{kit.check(self)?;}
         if let Some(input)=packet.precipitation {input.check(&camera,target.extent)?;self.precipitation.as_ref().context("precipitation requested without GPU bank")?.check(self)?;}
@@ -1364,6 +1368,7 @@ impl Renderer {
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
+        if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
         if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=192;stats.upload_calls+=1;}
         self.queue
@@ -1485,9 +1490,14 @@ impl Renderer {
                     pass.set_bind_group(1, &source.empty, &[]);
                     pass.set_bind_group(2, &source.empty, &[]);
                 }
+                if let (Some(kit),Some(input))=(fences,packet.mapped_fences){
+                    kit.draw(&mut pass,&self.pages,camera,input,&mut stats);
+                    pass.set_pipeline(&source.world[0]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+                }
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
                 for page in self.pages.values().filter(|p| p.ready) {
                     for chunk in &page.chunks {
+                        if fences.is_some()&&page.fence_source&&chunk.role==sop_world::render_roles::Role::MappedFence{continue;}
                         if land_use.is_some()&&page.land_source&&chunk.role==sop_world::render_roles::Role::GroundBase{continue;}
                         stats.world_chunks += 1;
                         if !chunk
@@ -1526,6 +1536,7 @@ impl Renderer {
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
                         if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
+                        if chunk.role==sop_world::render_roles::Role::MappedFence{stats.mapped_fence_fallback_draws+=1;}
                         if matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt){if asphalt.is_some(){stats.world_asphalt_draws+=1;}else{stats.world_asphalt_fallback_draws+=1;}}
                         if chunk.material==sop_world::MaterialFamily::Pavement{if pavement.is_some(){stats.world_pavement_draws+=1;}else{stats.world_pavement_fallback_draws+=1;}}
                         if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts){if setts.is_some(){stats.world_setts_draws+=1;}else{stats.world_setts_fallback_draws+=1;}}

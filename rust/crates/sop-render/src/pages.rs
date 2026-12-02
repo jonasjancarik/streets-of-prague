@@ -10,6 +10,10 @@ pub(super) struct Page {
     pub land:Vec<crate::land_use::GpuPart>,
     pub land_expected:Option<usize>,
     pub land_source:bool,
+    pub fences:Vec<crate::mapped_fences::GpuPart>,
+    pub fence_expected:Option<usize>,
+    pub fence_source:bool,
+    pub fence_identity:Option<sop_world::mapped_fences::Identity>,
 }
 pub(super) struct GpuChunk {
     pub vertices: wgpu::Buffer,
@@ -43,6 +47,7 @@ impl Page {
             .sum::<u64>()
             + self.stone.iter().map(|c| c.bytes()).sum::<u64>()
             + self.land.iter().map(crate::land_use::GpuPart::bytes).sum::<u64>()
+            + self.fences.iter().map(crate::mapped_fences::GpuPart::bytes).sum::<u64>()
     }
     fn commit(&mut self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
         self.check_commit(normal_chunks, stone_chunks)?;
@@ -50,6 +55,7 @@ impl Page {
         Ok(())
     }
     fn check_commit(&self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
+        anyhow::ensure!(self.fence_expected.is_none_or(|n|self.fences.len()==n),"incomplete Source fence page");
         anyhow::ensure!(self.land_expected.is_none_or(|n|self.land.len()==n),"incomplete Source land page");
         anyhow::ensure!(
             !self.ready && self.chunks.len() == normal_chunks && self.stone.len() == stone_chunks,
@@ -218,7 +224,7 @@ impl Renderer {
         self.poll_device_loss()?;
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
-            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,
+            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,
             ready: false,
         });
         page.chunks.push(GpuChunk {
@@ -343,7 +349,7 @@ impl Renderer {
             .entry(ticket)
             .or_insert(Page {
                 chunks: Vec::new(),
-                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,
+                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,
                 ready: false,
             })
             .stone
@@ -366,7 +372,7 @@ impl Renderer {
         if normal_chunks == 0 && stone_chunks == 0 {
             self.pages.entry(ticket).or_insert(Page {
                 chunks: Vec::new(),
-                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,
+                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,
                 ready: false,
             });
         }
@@ -392,7 +398,7 @@ mod tests {
     fn missing_either_primary_stream_cannot_commit_page() {
         let mut p = Page {
             chunks: Vec::new(),
-            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,
+            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,
             ready: false,
         };
         assert!(p.commit(1, 0).is_err());

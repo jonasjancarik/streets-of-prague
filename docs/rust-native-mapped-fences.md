@@ -1,8 +1,9 @@
 # Native static mapped fences and hedges
 
-The complete picture family is in preparation. This first prerequisite corrects
-the shared visible fallback/captured Barrier height to actual Source rules;
-it does not yet install a detailed renderer, breakable ownership or new solver.
+The bounded static picture family now has a complete native CPU/retained-render
+path and ordinary observer. Live eye/third-person/overhead acceptance is pending.
+The shared visible fallback/captured Barrier height follows actual Source rules.
+This does not install breakable ownership, a full Source registry or a new solver.
 
 ## Source authority and demonstrated correction
 
@@ -90,3 +91,102 @@ No runtime browser, texture synthesis, network request or new packaging flag is
 needed for these small original procedural maps. Actual photographed close
 fence/hedge textures remain separate genuine runtime assets in the full feature.
 This CPU atlas prerequisite is not yet a picture/placement/GPU readiness claim.
+
+
+## Retained native feature and admission
+
+`World` holds only a typed request. A boxed immutable `PreparedTile.mapped_fences`
+bank borrows its exact completed World through Weak identity plus source digest;
+it cannot keep retired terrain/MapIndex alive. Its real part/section/skin/card
+capacities and allocation headers enter the existing final CPU total. Page host
+metadata is additionally reserved there (128B header +256B per uploaded part;
+Renderer asserts its actual types fit and checks actual Vec capacity). Captured
+R1 packets use the actual remaining96MiB, ordinary packets retain the existing
+768MiB cache policy. Both use the actual remaining384MiB worker allowance and
+at most32MiB optional preparation. The optional Source kernels have a separate
+10M counted-work refusal; this is not advertised as a shared terrain-work meter.
+
+The complete original rows are prepared without truncation. Source panel atlas
+rows/repeats, leaned two-face normals, rounded hedge growth/mitres, guard rail,
+modelled railing and chain geometry are retained. The close hedge uses Source's
+20m insertion-order patches, endpoint counts, patch-local cosmetic seed, skin
+and leaf-card topology. Native prepares these bounded immutable patches cold,
+rather than allocating one patch during a live frame. It never uses gameplay RNG.
+
+Page readiness includes all expected fence parts. Only then is the original
+mapped-fence panel fallback suppressed; walls retain their ordinary path.
+CPU/input/shared-kit refusal keeps actual old visible panels and explicit
+status errors. Geometry uploads are each bounded to4MiB and share the existing
+Page GPU admission. Normal startup/neighbor, captured replacement and common
+cold-load producers preserve the request. An already admitted bank cannot be
+silently removed by a failed captured replacement. Exact nonowning World/digest
+stamps, current Renderer/shared-atmosphere owner checks and Page retirement/reset
+prevent stale payloads from being reused. No new retirement clock or ledger.
+
+The8 original maps together occupy15,335,416B of complete SRGB mip payload and
+176B shared uniforms, counted in Renderer totals. The3 photographs are explicit
+runtime packaging entries; the5 small Canvas maps remain embedded. Decode/mips
+happen cold, with fixed source hashes/dimensions and no per-frame I/O/allocation.
+The ordinary Source Lambert/fog and canonical shared noise are reused. The real
+season, wet/snow, sway time and storm-derived wind are read from current state.
+The close hedge retains Source ranges/rank thinning and snow/wet color rules.
+
+`fenceCamera` uses Source's `furnitureCamera(fromStreet)` presentation choice:
+close photographed panels/.19 alpha-test/alpha-to-coverage in detailed views,
+procedural atlas/.5 alpha-test in normal overhead. It is not keyed to avatar
+life-size; tilted detailed Photo also gets this Source detail path. Close hedge
+skins/cards follow actual detail separately. All view changes update retained
+bindings only. Source fences/hedges are NOT CUTAWAY-tagged: no invented Metro
+radius/clip is applied; actual scene depth/earth passes remain authoritative.
+
+## Final actual packet check
+
+Same actual source data, requested standing+land+fences and directed-cache input:
+
+| Tile/profile | Complete final CPU | New geometry GPU |
+|---|---:|---:|
+|Home2_1 R1|96,387,558B|75,264B|
+|Neighbor2_2 R1|100,051,431B|36,864B|
+|Dense1_1 R1(no fine-cache source there)|21,687,133B|508,536B|
+|Home ordinary|123,155,480B|75,264B|
+|Neighbor ordinary|126,528,965B|36,864B|
+
+These totals include the real new bank/header capacities and conservative Page
+metadata reservation. Original positions/triangles/support/IR are unchanged
+apart from the separately documented, authorized fence-height correction.
+Source geometry counts remain196/96/242 sections. Dense1_1 exactly reproduces
+2patches,816skin vertices,5,340card vertices and8,010indices. Its optional kernel
+work is16,321 and temporary peak587,272B. Caps, cancellation, foreign/retired
+World/source refusal and actual off-edge heights are checked. Small-map data has
+no railing/chain rows, so no live mapped picture claim for those two kinds.
+
+Affected checks: actual normal+captured packets;2Render checks (all shader entry
+points with Naga +authentic photo/atlas decode/tamper); Native+Render all-target
+strict with rapier-physics; shared App+Render Wasm; Node syntax/source audit.
+No device/game/GPU/performance run was made in this lane. Earlier refused
+checkpoints and Source height evidence remain local evidence.
+
+## Ordinary qualification command
+
+```
+node scripts/rust-route-smoke.mjs --binary=FROZEN_EXE --fast --fast-control-batch=6 --mapped-fences-check --device-loss --seed-profile=GENUINE_NOON_PROFILE --facade-cache=.codex-attachments/cache/facade-directed-route
+```
+
+The source audit is also runnable without a binary/device:
+`node scripts/rust-route-smoke.mjs --self-test-mapped-fences`.
+The complete observer uses real WalkingWay and ordinary controls to1_1's nearby
+panel/hedge, then returns to the exact start/heading before the existing driving,
+save/menu/fresh/GPU lifecycle. This replaces the early32m panel proposal: that
+Home panel has no close WalkingWay endpoint (nearest actual edge21m away).
+Actual panel row0 midpoint`[-192.545,-77.305]` has a real footway goal
+`[-190.5545776,-76.3536815]`2.21m away; hedge row59 has goal
+`[-184.6613803,-66.8540034]`1.64m away. The latter is the approved roughly193m
+approach. Both use real map hash/edge provenance and actual supported arrival.
+Six close/TPV/normal100m top pictures plus common recovery/fresh captures carry
+source audit +observer SHA in result/failure records. Counters prove submission,
+not per-ID raster coverage; Root must review readable images. No teleport, height
+patch, hidden HUD, forced owner or pixel-identity claim.
+
+Remaining: Source loose/down/repair/TreeEscape registry and full hedge-volume
+contact; Source dynamic shadow/lamp-map completeness; live mapped railing/chain
+views outside the supplied small map; actual visual/GPU/performance acceptance.

@@ -14,6 +14,270 @@ pub fn source_height(kind: &str, authored: Option<f64>) -> f64 {
     }
 }
 
+mod close;
+mod geometry;
+use crate::{bounded::World, streaming::TileId};
+use anyhow::{Context, Result, ensure};
+pub use close::{Leaf, Patch, Skin};
+pub use geometry::{KINDS, Kind, Section, Vertex};
+use std::{
+    mem::size_of,
+    sync::{Arc, Weak},
+};
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+    #[default]
+    Unrequested,
+    Requested,
+}
+pub const PREPARATION_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_VERTICES: usize = 32768;
+pub const MAX_SECTIONS: usize = 4096;
+pub const WORK: u64 = 10_000_000;
+/// Cross-crate retained Page descriptor reservations. Renderer asserts its real
+/// host types fit these slots; they share the SAME normal/R1 resident CPU charge.
+pub const PAGE_PART_BYTES: usize = 256;
+pub const PAGE_HEADER_BYTES: usize = 128;
+#[derive(Clone, Copy)]
+pub struct Budget {
+    pub preparation_bytes: usize,
+    pub retained_bytes: usize,
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct Stats {
+    pub lines: usize,
+    pub sections: usize,
+    pub vertices: [usize; 5],
+    pub height_queries: u64,
+    pub work: u64,
+    pub heap_bytes: usize,
+    pub preparation_peak: usize,
+    pub hedge_patches: usize,
+    pub hedge_skin_vertices: usize,
+    pub hedge_leaf_vertices: usize,
+    pub hedge_indices: usize,
+}
+pub struct Prepared {
+    world: Weak<World>,
+    pub tile: TileId,
+    pub source_digest: [u8; 32],
+    parts: [Vec<Vertex>; 5],
+    sections: Vec<Section>,
+    close: close::Prepared,
+    pub stats: Stats,
+}
+/// Non-owning immutable publication stamp; never extends a World lifetime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    world: usize,
+    digest: [u8; 32],
+    tile: TileId,
+}
+pub enum Part<'a> {
+    Base(Kind, &'a [Vertex]),
+    Skin(Patch, &'a [Skin]),
+    Leaves(Patch, &'a [Leaf], &'a [u32], u32),
+}
+impl Part<'_> {
+    pub fn bytes(&self) -> usize {
+        match self {
+            Self::Base(_, v) => v.len() * 32,
+            Self::Skin(_, v) => v.len() * 36,
+            Self::Leaves(_, v, i, _) => v.len() * 60 + i.len() * 4,
+        }
+    }
+}
+impl Prepared {
+    pub fn identity(&self) -> Identity {
+        Identity {
+            world: self.world.as_ptr() as usize,
+            digest: self.source_digest,
+            tile: self.tile,
+        }
+    }
+    pub fn is_live(&self) -> bool {
+        self.world.strong_count() > 0
+    }
+
+    pub fn upload_parts(&self) -> usize {
+        self.parts.iter().filter(|v| !v.is_empty()).count() + self.close.patches.len() * 2
+    }
+    pub fn upload_part(&self, mut at: usize) -> Result<Part<'_>> {
+        for kind in KINDS {
+            let v = self.part(kind);
+            if !v.is_empty() {
+                if at == 0 {
+                    return Ok(Part::Base(kind, v));
+                }
+                at -= 1;
+            }
+        }
+        let patch = *self
+            .close
+            .patches
+            .get(at / 2)
+            .context("mapped fence upload part")?;
+        if at.is_multiple_of(2) {
+            let [first, count] = patch.skin;
+            Ok(Part::Skin(
+                patch,
+                &self.close.skin[first as usize..(first + count) as usize],
+            ))
+        } else {
+            let [first, count] = patch.indices;
+            let indices = &self.close.indices[first as usize..(first + count) as usize];
+            let base = *indices.first().context("empty hedge patch")?;
+            let end = indices.iter().copied().max().context("empty hedge patch")? + 1;
+            Ok(Part::Leaves(
+                patch,
+                &self.close.leaves[base as usize..end as usize],
+                indices,
+                base,
+            ))
+        }
+    }
+    pub fn check(&self, world: &Arc<World>, digest: [u8; 32]) -> Result<()> {
+        ensure!(
+            self.world.ptr_eq(&Arc::downgrade(world)) && digest == self.source_digest,
+            "mapped fences actual World/source identity"
+        );
+        ensure!(self.world.strong_count() > 0, "mapped fences retired World");
+        Ok(())
+    }
+    pub fn part(&self, kind: Kind) -> &[Vertex] {
+        &self.parts[kind as usize]
+    }
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+    pub fn hedge_skin(&self) -> &[Skin] {
+        &self.close.skin
+    }
+    pub fn hedge_leaves(&self) -> &[Leaf] {
+        &self.close.leaves
+    }
+    pub fn hedge_indices(&self) -> &[u32] {
+        &self.close.indices
+    }
+    pub fn hedge_patches(&self) -> &[Patch] {
+        &self.close.patches
+    }
+    pub fn heap_bytes(&self) -> usize {
+        size_of::<Self>()+size_of::<World>()
+            + 2 * size_of::<usize>()
+            + self.parts.iter().map(|p| p.capacity() * 32).sum::<usize>()
+            + self.sections.capacity() * size_of::<Section>()
+            + self.close.heap_bytes()
+    }
+    pub fn gpu_bytes(&self) -> usize {
+        self.parts.iter().map(|p| p.len() * 32).sum::<usize>() + self.close.gpu_bytes()
+    }
+    pub fn page_cpu_bytes(&self) -> usize {
+        PAGE_HEADER_BYTES + self.upload_parts() * PAGE_PART_BYTES
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.heap_bytes() + self.page_cpu_bytes()
+    }
+}
+pub fn prepare(
+    world: &Arc<World>,
+    digest: [u8; 32],
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Prepared> {
+    ensure!(!cancel(), "mapped fences cancelled");
+    ensure!(world.tiles.len() == 1, "mapped fence source World owner");
+    let phase = budget.preparation_bytes.min(PREPARATION_BYTES);
+    let metadata = &world.tiles[0].metadata;
+    let tile = TileId(metadata.i, metadata.j);
+    let rows = &metadata.fences;
+    ensure!(rows.len() <= 4096, "mapped fence line cap");
+    // These are already owned by the exact completed World, not a second JSON
+    // parse or an unverified look/height sidecar. The caller charges that World.
+    let points = rows
+        .iter()
+        .try_fold(0usize, |n, r| n.checked_add(r.pts.len()))
+        .context("mapped fence point overflow")?;
+    ensure!(points <= 32768, "mapped fence point cap");
+    let owner = size_of::<Prepared>()+size_of::<World>() + 2 * size_of::<usize>();
+    let retained = budget
+        .retained_bytes
+        .checked_sub(owner)
+        .context("mapped fence remaining packet")?;
+    let bytes = phase.min(retained);
+    let mut height = |x, y| {
+        let h = world.mapped_fence_height(x, y);
+        ensure!(h.is_finite(), "mapped fence actual Source ground");
+        Ok(h)
+    };
+    let g = geometry::build(
+        rows,
+        &mut height,
+        geometry::Limits {
+            bytes,
+            vertices: MAX_VERTICES,
+            sections: MAX_SECTIONS,
+            work: WORK,
+        },
+        cancel,
+    )?;
+    let vertices = std::array::from_fn(|i| g.parts[i].len());
+    let gs = g.stats;
+    let base = g.heap_bytes();
+    let close = close::build(
+        &g.sections,
+        bytes
+            .checked_sub(base)
+            .context("close hedge remaining phase")?,
+        WORK.checked_sub(gs.work)
+            .context("close hedge remaining work")?,
+        cancel,
+    )?;
+    let close_stats = (
+        close.patches.len(),
+        close.skin.len(),
+        close.leaves.len(),
+        close.indices.len(),
+        close.work,
+        close.peak,
+    );
+    let mut p = Prepared {
+        world: Arc::downgrade(world),
+        tile,
+        source_digest: digest,
+        parts: g.parts,
+        sections: g.sections,
+        close,
+        stats: Stats {
+            lines: rows.len(),
+            sections: gs.sections,
+            vertices,
+            height_queries: gs.height_queries,
+            work: gs.work + close_stats.4,
+            heap_bytes: 0,
+            preparation_peak: gs.peak_bytes.max(base + close_stats.5),
+            hedge_patches: close_stats.0,
+            hedge_skin_vertices: close_stats.1,
+            hedge_leaf_vertices: close_stats.2,
+            hedge_indices: close_stats.3,
+        },
+    };
+    p.stats.heap_bytes = p.heap_bytes();
+    for at in 0..p.upload_parts() {
+        ensure!(
+            p.upload_part(at)?.bytes() <= 4 * 1024 * 1024,
+            "mapped fences part upload bound"
+        );
+    }
+    ensure!(
+        p.retained_bytes() <= budget.retained_bytes && p.stats.preparation_peak <= phase,
+        "mapped fence final byte admission"
+    );
+    ensure!(!cancel(), "mapped fences cancelled");
+    Ok(p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +363,162 @@ mod tests {
                 (hi - lo - 0.75).abs() < 1e-8,
                 "actual guard rail IR height {lo}..{hi}"
             );
+        }
+    }
+    #[test]
+    #[ignore = "requires explicit local SOP_R1_FACADE_CACHE and actual Ujezd data; CPU only"]
+    fn actual_static_fence_banks_preserve_source_counts_ground_and_headroom() {
+        use crate::{AssetSource, MapIndex, tile_job::TileBytes};
+        use std::{
+            future::Future,
+            path::PathBuf,
+            task::{Context, Poll, Waker},
+        };
+        struct Files(PathBuf);
+        impl AssetSource for Files {
+            async fn read(&self, p: &str) -> Result<Vec<u8>> {
+                Ok(std::fs::read(self.0.join(p))?)
+            }
+            async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+                match std::fs::read(self.0.join(p)) {
+                    Ok(v) => Ok(Some(v)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(e) => Err(e.into()),
+                }
+            }
+        }
+        fn ready<F: Future>(f: F) -> F::Output {
+            let mut f = std::pin::pin!(f);
+            match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(v) => v,
+                _ => panic!("immediate actual source"),
+            }
+        }
+        let data =
+            Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        let cache = Files(
+            std::env::var_os("SOP_R1_FACADE_CACHE")
+                .expect("explicit genuine cache")
+                .into(),
+        );
+        let index = Arc::new(MapIndex::decode(&ready(data.read("index.json")).unwrap()).unwrap());
+        let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&data)).unwrap());
+        let catalogue = Arc::new(
+            crate::native_bins::Catalogue::decode(
+                index.clone(),
+                &ready(data.read("street-furniture.json")).unwrap(),
+                &ready(data.read("lamps.bin.gz")).unwrap(),
+            )
+            .unwrap(),
+        );
+        let mut previous: Option<Box<Prepared>> = None;
+        for (id, capture, sections, counts) in [
+            (TileId(2, 1), true, 196, [2352, 0, 0, 0, 0]),
+            (TileId(2, 2), true, 96, [1152, 0, 0, 0, 0]),
+            (TileId(1, 1), true, 242, [2808, 1152, 0, 0, 0]),
+            (TileId(2, 1), false, 196, [2352, 0, 0, 0, 0]),
+            (TileId(2, 2), false, 96, [1152, 0, 0, 0, 0]),
+        ] {
+            let mut input = ready(TileBytes::fetch(&data, &index, id))
+                .unwrap()
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .with_land_use_request(crate::land_use::Request::Requested)
+                .with_mapped_fences_request(Request::Requested);
+            if id != TileId(1, 1) {
+                ready(input.fetch_facades(&cache, &data));
+            }
+            let mut tile = if capture {
+                input.build_r1(
+                    index.clone(),
+                    Some(sources.clone()),
+                    Some(catalogue.clone()),
+                    || false,
+                )
+            } else {
+                input.build_with_sources_and_coverage_and_bins(
+                    index.clone(),
+                    Some(sources.clone()),
+                    &[],
+                    Some(catalogue.clone()),
+                    || false,
+                )
+            }
+            .unwrap();
+            assert!(tile.facade_error.is_none());
+            assert!(tile.land_use.is_ok());
+            if let Some(old) = previous.take() {
+                assert_eq!(old.world.strong_count(), 0);
+                assert!(old.check(&tile.world, tile.source_digest).is_err());
+            }
+            let p = std::mem::replace(&mut tile.mapped_fences, Ok(None))
+                .unwrap()
+                .unwrap();
+            let budget = Budget {
+                preparation_bytes: PREPARATION_BYTES,
+                retained_bytes: if capture {
+                    crate::tile_job::physics_budget::RETAINED_BYTES - tile.cpu_budget_bytes
+                        + p.retained_bytes()
+                } else {
+                    PREPARATION_BYTES
+                },
+            };
+            p.check(&tile.world, tile.source_digest).unwrap();
+            let mut wrong = tile.source_digest;
+            wrong[0] ^= 1;
+            assert!(p.check(&tile.world, wrong).is_err());
+            assert_eq!(p.sections().len(), sections);
+            assert_eq!(p.stats.vertices, counts);
+            assert!(p.parts.iter().flatten().all(|v| {
+                v.position
+                    .into_iter()
+                    .chain(v.normal)
+                    .chain(v.uv)
+                    .all(f32::is_finite)
+            }));
+            assert!(
+                !capture
+                    || tile.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES
+            );
+            assert!(
+                prepare(
+                    &tile.world,
+                    tile.source_digest,
+                    Budget {
+                        preparation_bytes: 1,
+                        retained_bytes: 1
+                    },
+                    &|| false
+                )
+                .is_err()
+            );
+            assert!(prepare(&tile.world, tile.source_digest, budget, &|| true).is_err());
+            if id == TileId(1, 1) {
+                assert_eq!(p.stats.hedge_patches, 2);
+                assert_eq!(
+                    p.stats.hedge_skin_vertices + p.stats.hedge_leaf_vertices,
+                    6156
+                );
+                assert_eq!(p.stats.hedge_indices, 8010);
+                let first = p
+                    .sections()
+                    .iter()
+                    .find(|s| s.kind == Kind::Hedge as u32)
+                    .unwrap();
+                assert_eq!([first.endpoints[0], first.endpoints[1]], [-187., -56.1]);
+                assert!(first.ground > 10.);
+                assert_eq!(tile.world.ground(-187., -56.1), 0.);
+            }
+            eprintln!(
+                "Mapped fences actual{:?} capture={}: baseCPU={} extra={} total={} GPU={} stats={:?}",
+                id,
+                capture,
+                tile.cpu_budget_bytes - p.retained_bytes(),
+                p.heap_bytes(),
+                tile.cpu_budget_bytes,
+                p.gpu_bytes(),
+                p.stats
+            );
+            previous = Some(p);
         }
     }
 }
