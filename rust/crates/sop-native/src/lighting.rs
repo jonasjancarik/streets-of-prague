@@ -160,6 +160,6 @@ pub fn sky_frame_with_surfaces(
     paint:Option<sop_render::native_paint::NativePaintInput>,
     asphalt:Option<sop_render::native_asphalt::Input>,
 )->Result<sop_render::source_scene::SourceFramePacket>{
-    let packet=sky_frame_with_paint(state,camera,extent,wet,paint)?;
+    let packet=sky_frame_with_paint(state,camera,extent,wet,paint)?.with_native_passages()?;
     match asphalt {Some(input)=>packet.with_native_asphalt(input)?.with_native_pavement()?.with_native_setts(),None=>Ok(packet)}
 }

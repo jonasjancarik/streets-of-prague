@@ -1,0 +1,85 @@
+# Authored passages and the Petřín platform
+
+Native R1 can now consume the actual `Tile.passages` producer as one coherent
+walking raster, IPR opening, passage interior and f64 static-physics result.
+Missing, stale, refused or incompatible banks retain the coarse blocked scope.
+The first actual dataset qualified on CPU is Praha `49_62`, including Horní
+stanice lanovky. Root owns ordinary gameplay and GPU appearance acceptance.
+
+The production tool runs the actual Source `reachPassages`, `openPassages` and
+`passageLining` functions. It observes original-parent clipping weights and
+numeric vertices before display Float32 conversion. Its real home/neighbor
+ground comes from the actual TIN/labelled terrain and the Source kerb caller in
+GPU-disabled CPU Canvas. Required neighbors are bounded to 3×3 and never replaced
+by zero. Input and producer hashes accompany the bank. This is asset preparation,
+not an additional reference corpus.
+
+```powershell
+node scripts/rust-prepare-passages.mjs --data C:/Users/janca/projects/streets-of-prague/public/data/praha_now --tile 49_62 --out .codex-attachments/cache/passages --write-descriptor
+```
+
+`--tile` is repeatable; `--all` enumerates the actual index. Unsupported producers
+or bounds fail explicitly. OSM-only building openings still need their native
+building producer; they are not silently admitted as empty IPR. The first bank is
+`tiles/49_62.passages.json.gz`: 7 paths, 15 sections, 16 original parents, 110 cut
+triangles, 1,920 lining triangles, 98 portal triangles and 900 support samples.
+Its 84,669 encoded bytes have SHA-256
+`4dc61098ad57efa169e029c28555069351b111faf7b613d0a9646707f248f4eb`.
+After Root review, publish matching derived files alongside the same actual data.
+No additional runtime flag or alternate handling mode is introduced.
+
+For this bank, the compiled producer digest is
+`1a79e60a0b144d2fbb39a52668c45dabd99da229a3ba41355acb7ac94bb156a3`.
+Its manifest authenticates the unchanged `index.json` and tile `49_62` JSON, IPR,
+height and TIN inputs. Copy only the prepared `tiles/49_62.passages.json.gz` into
+that matching dataset after integration review; a different dataset or producer
+requires regeneration and its matching compiled descriptor. The existing public
+`passage-finishes.webp` and `shop-displays.webp` are authenticated separately by
+the material loader. The bank does not replace those assets or raw tile files.
+
+The tile worker authenticates every dependency, source version, map frame and
+original triangle mapping. Actual effective ground must agree before the bank
+becomes usable. Source raster strokes run after buildings and before later
+barriers/steps/trunks. Building SourceIR is emitted before earth, preserving the
+existing phase order, from f64 source faces and weighted cuts. The drawn floor's
+0.045 m overlay does not add a competing terrain collider. Original IPR parent
+IDs remain stable; affected attributed close groups are excluded wholly, with
+unaffected groups and their links retained. Raw affected walls are hidden once
+and replaced in every view. Source close/context hashes remain separate from the
+world digest, which includes the prepared passage artifact.
+
+The actual lining has its own bounded material family: unlit vertex colour,
+`passage-finishes.webp` in Source NoColorSpace, `shop-displays.webp` in sRGB,
+their respective filtering, DoubleSide and street visibility. Portals use the
+shared Source lighting. Camera/fog, device ownership, sample count and FramePacket
+are shared. Tile upload refuses a missing complete material kit; no bare lining
+is published as finished. Atlases retain 8 MiB CPU and 11,184,968 GPU bytes including
+mips/finish uniforms; the 32 MiB preparation credit includes upload staging and
+temporary mip uniforms. Existing R1, cache and state caps remain unchanged.
+
+The actual CPU consumer is:
+
+```powershell
+cargo run -p sop-world --example passages_cpu -- DATA PASSAGE_BANK_DIRECTORY
+```
+
+Both unchanged Source ±2.8 m side exits are open on the real 145 m platform.
+Thirteen samples along the actual south platform path are open in the same World
+and have zero Building/lining SourceIR intersections in the Walker volume.
+The original down-bank fallback and failed appearance receipts remain preserved.
+No teleport, camera turn, arbitrary lift or footprint erasure fixes this route.
+
+Root's existing ordinary funicular scenario adds `--rapier-r1 --station-passages`:
+walk to Újezd, board the real cable car, ride, alight using the original E policy,
+then walk through the actual south passage to the public footway. Material and
+tile ownership are asserted before the walk-out views. Existing save/pause/reload
+checks remain the same scenario. This does not qualify missing R2 rail proxies.
+
+Required ordered follow-ons remain the shared regular Source ground producer
+with IR emission optional, actual compatible neighboring-ground coverage for
+cross-tile banks (currently held), OSM-only building openings and map-wide asset
+preparation/ordinary coverage. The tool resolves neighbor dependencies; the native
+consumer does not claim their effective-ground readiness without their owner.
+The regular noncapture ground profile must not become a permanent feature cut.
+No Stage 4/7, global population, audible/device/performance or full-port gate closes
+from this bounded slice alone.

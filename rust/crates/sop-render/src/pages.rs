@@ -85,15 +85,15 @@ impl Renderer {
         else {anyhow::ensure!(!page.ready&&page.chunks.is_empty(),"water owner must precede GPU chunks");page.water_chunks=Some(weak);}
         Ok(())
     }
-    pub fn world_material_chunks(&self) -> [usize; 10] {
-        let mut counts = [0; 10];
+    pub fn world_material_chunks(&self) -> [usize; 20] {
+        let mut counts = [0; 20];
         for c in self
             .pages
             .values()
             .filter(|p| p.ready)
             .flat_map(|p| &p.chunks)
         {
-            counts[c.material as usize] += 1;
+            counts[c.material.index()] += 1;
         }
         counts
     }
@@ -242,9 +242,10 @@ impl Renderer {
             "normal upload into committed tile"
         );
         anyhow::ensure!(
-            matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) || self.tunnel_materials.is_some(),
+            matches!(chunk.material,sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit|sop_world::MaterialFamily::Passage(_)) || self.tunnel_materials.is_some(),
             "prepare tunnel texture bindings before accepting textured chunks"
         );
+        if let sop_world::MaterialFamily::Passage(finish)=chunk.material{anyhow::ensure!(finish<10&&self.native_passages_ready(),"complete passage material kit must be ready before tile publication");}
         let vertices = crate::buffer_upload::create(&self.device,"spatial world vertices",bytemuck::cast_slice(&chunk.vertices),wgpu::BufferUsages::VERTEX)?;
         let indices = crate::buffer_upload::create(&self.device,"spatial world indices",bytemuck::cast_slice(&chunk.indices),wgpu::BufferUsages::INDEX)?;
         self.poll_device_loss()?;

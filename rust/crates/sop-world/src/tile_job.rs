@@ -13,6 +13,7 @@ pub mod physics_budget;
 mod r1_facades;
 
 pub struct TileBytes {
+    passages:crate::passages::State,
     shell:Result<Option<crate::building_shell::Inputs>,String>,
     shell_requested:bool,
     pub id: TileId,
@@ -184,7 +185,11 @@ impl TileBytes {
             tin.as_ref().map_or(0, Vec::len),
             levels.as_ref().map_or(0, Vec::len),
         ])?;
+        let declared_passages:serde_json::Value=serde_json::from_slice(&crate::unpack(&metadata)?)?;
+        let declared=declared_passages.get("passages").and_then(serde_json::Value::as_array).map_or(0,Vec::len);
+        let passages=crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared);
         Ok(Self {
+            passages,
             shell:Ok(None),shell_requested:false,
             standing_request:Default::default(),land_use_request:Default::default(),mapped_fences_request:Default::default(),static_tram_request:Default::default(),
             id,
@@ -260,7 +265,8 @@ impl TileBytes {
                 slot.copy_from_slice(&crate::asset_hash::sha256(bytes));
             }
         }
-        crate::asset_hash::sha256(&identity)
+        let base=crate::asset_hash::sha256(&identity);
+        if let Some(p)=&self.passages.prepared{let mut full=[0u8;65];full[0]=1;full[1..33].copy_from_slice(&base);full[33..].copy_from_slice(&p.artifact());crate::asset_hash::sha256(&full)}else{base}
     }
     /// A bounded optional fine job over the EXISTING immutable native World.
     /// Home/neighbor snapshots pin only source owners, never copy coarse chunks.
@@ -295,6 +301,7 @@ impl TileBytes {
             self.tin.as_ref().map_or(0, Vec::capacity),
             self.levels.as_ref().map_or(0, Vec::capacity),
             self.facade_staging_bytes,
+            self.passages.retained_bytes(),
         ])
         .map_err(|_| Error::Limit)?;
         let decoded_bound = if self.metadata.starts_with(&[0x1f, 0x8b, 8]) {
@@ -388,7 +395,7 @@ impl TileBytes {
             .len()
             .checked_mul(16)
             .context("metadata budget overflow")?;
-        metadata_budget=checked_bytes([metadata_budget,self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes))])?;
+        metadata_budget=checked_bytes([metadata_budget,self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes))])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
         let mut capture = (|| -> Result<_> {
             if !capture_physics {
@@ -565,16 +572,13 @@ impl TileBytes {
         let mut captured_ipr = None;
         if let Some(counts) = &tile.ipr {
             let bytes = unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?;
-            if let Ok(Some(c)) = &mut capture {
-                c.pristine_ipr(&bytes, counts)?;
-            }
             let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
             roofs = crate::roof_surface::RoofSurface::ipr(&ipr, &bytes)?;
             building_triangles = ipr.vertices.len() / 3;
-            if capture_physics || self.shell_requested {
+            if capture_physics || self.shell_requested || self.passages.prepared.is_some() {
                 // Keep the genuine raw IPR and coarse render input until ALL
                 // source capture/clip scratch is gone. No facade copies yet.
-                captured_ipr = Some(bytes);
+                captured_ipr = Some(Arc::new(bytes));
             } else if let Ok(Some(cache)) = &self.facades {
                 let result = (|| -> Result<_> {
                     let prepared = crate::facade_route::prepare(cache, &index, &tile, &bytes)?;
@@ -635,8 +639,11 @@ impl TileBytes {
             facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024,
         ]);
         let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if matches!(&capture,Ok(Some(_))){(336usize*1024*1024).checked_add(self.facade_staging_bytes).ok_or(crate::pavement_laying::Error::Limit)?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base})});
+        let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
             pavement_budget:Some(pavement_budget),
+            ipr_source:captured_ipr.clone(),
+            passages:std::mem::take(&mut self.passages),
             tin,
             levels,
             roofs: Some(roofs),
@@ -653,7 +660,7 @@ impl TileBytes {
             )
             .with_context(|| format!("R1 World source capture at {:?}", c.observed_stats()))?;
             (world, Some(span), Some(parts))
-        } else if self.shell_requested {
+        } else if self.shell_requested || has_passages {
             let(w,start)=World::streamed_tile_with_shell_span(index,tile,mesh,building_triangles,surfaces)?;
             shell_start=Some(start);(w,None,None)
         } else {
@@ -671,12 +678,13 @@ impl TileBytes {
             )
         };
         world.install_carriageway(carriageway);
+        let passage_start=if world.passages.prepared.is_some(){if let Some(span)=ipr_span{Some(span.shell_start(&world.mesh)?)}else{shell_start}}else{None};
         // Authenticate the ordinary append before any fine policy mutation.
         // R1 already supplies the same captured-source render span.
-        let shell_span=if self.shell_requested&&world.tiles[0].metadata.ipr.is_some(){
+        let shell_span=if (self.shell_requested||has_passages)&&world.tiles[0].metadata.ipr.is_some(){
             if let Some(span)=ipr_span{Some(span)}else{Some(crate::bounded::IprSpan::shell_from(&world.mesh,shell_start.context("shell span absent")?,captured_ipr.as_deref().context("shell actual IPR absent")?,&world.tiles[0].metadata)?)}
         }else{None};
-        if capture_physics || self.shell_requested {
+        if capture_physics || self.shell_requested || has_passages {
             if let (Ok(Some(_)), Some(ipr)) =
                 (&self.facades, captured_ipr.as_deref())
             {
@@ -685,7 +693,7 @@ impl TileBytes {
                     &mut world,
                     span,
                     ipr,
-                    captured_ipr.as_ref().map_or(0, Vec::capacity),
+                    captured_ipr.as_ref().map_or(0, |b|b.capacity()),
                     metadata_budget
                         + navigation_bytes
                         + parking_bytes
@@ -715,7 +723,7 @@ impl TileBytes {
             let Some(input)=self.shell.as_ref().map_err(|e|anyhow::anyhow!("{e}"))? else{anyhow::bail!("shell requested input unavailable")};
             let raw=captured_ipr.as_deref().context("shell actual IPR absent")?;
             let start=shell_span.context("shell authenticated span absent")?.shell_start(&world.mesh)?;
-            let mut excluded=facades.as_ref().map_or_else(Vec::new,|f|f.replacement_parents().collect::<Vec<_>>());excluded.sort_unstable();
+            let mut excluded=facades.as_ref().map_or_else(Vec::new,|f|f.replacement_parents().collect::<Vec<_>>());if let Some(p)=&world.passages.prepared{excluded.extend(p.edits.iter().map(|e|e.parent));}excluded.sort_unstable();excluded.dedup();
             let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
                 capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
                 self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
@@ -727,6 +735,17 @@ impl TileBytes {
         })().map_err(|e|format!("{e:#}"));
         self.shell=Ok(None);
         let shell_context_bytes=shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_deref().map_or(0,crate::building_shell::Receipt::retained_context_bytes));
+        if let Some(p)=world.passages.prepared.clone(){
+            let live=checked_bytes([world.retained_bytes()?,metadata_budget,shell_context_bytes,navigation_bytes,parking_bytes,sound_bytes,
+                render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
+                capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
+                self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),
+                self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
+                facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),
+                facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),64*1024])?;
+            ensure!(checked_bytes([live,p.render_preparation_bound(&world.mesh)?])?<=physics_budget::WORKER_BYTES,"passage same actual worker envelope");
+            p.apply_render(&mut world.mesh,passage_start.context("passage original IPR append location")?).context("Source passage coherent visual publication")?;
+        }
         drop(captured_ipr);
         let chunks = if let Some(parts) = render_parts {
             // Actual live owners stay charged through final normal partition.

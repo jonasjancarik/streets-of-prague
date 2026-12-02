@@ -1,0 +1,116 @@
+//! Authenticated actual Tile.passages production bank. All publication is cold;
+//! this module owns no actor, clock, moving collider or alternate ground.
+use crate::{AssetSource,MapIndex,asset_hash::sha256,bounded::World,streaming::TileId};
+use anyhow::{Context,Result,ensure};
+use serde::Deserialize;
+use std::{collections::BTreeMap,io::Read,mem::size_of,sync::Arc};
+mod descriptor;
+mod render;
+pub const ENCODED_LIMIT:usize=2*1024*1024;
+pub const DECODED_LIMIT:usize=8*1024*1024;
+pub const RETAINED_LIMIT:usize=16*1024*1024;
+#[derive(Deserialize)]
+pub struct Path {pub pts:Vec<[f64;2]>,pub w:f64}
+#[derive(Deserialize)]
+pub struct Edit {pub parent:u32,pub vertices:Vec<[f64;5]>}
+#[derive(Deserialize)]
+pub struct Lining {
+    pub position:Vec<f64>,pub color:Vec<f64>,pub uv:Vec<f64>,pub finish:Vec<f64>,
+    #[serde(rename="portalPosition")]pub portal_position:Vec<f64>,
+    #[serde(rename="portalColor")]pub portal_color:Vec<f64>,
+}
+#[derive(Deserialize)]
+pub struct Prepared {
+    #[serde(skip)]artifact:[u8;32],
+    format:String,source_digest:String,pub tile:[u32;2],pub r#box:[f64;4],
+    index_sha256:String,pub input_hashes:BTreeMap<String,String>,
+    pub ipr_triangles:usize,pub raw_passages:Vec<Path>,pub edits:Vec<Edit>,
+    pub ground_samples:Vec<[f64;3]>,pub lining:Option<Lining>,
+}
+#[derive(Default)]
+pub struct State {pub prepared:Option<Arc<Prepared>>,pub error:Option<String>,pub declared:usize}
+impl State {
+    pub fn from_fetch(result:Result<Option<Arc<Prepared>>>,declared:usize)->Self{match result{Ok(prepared)=>Self{prepared,error:None,declared},Err(e)=>Self{prepared:None,error:Some(format!("{e:#}")),declared}}}
+    pub fn retained_bytes(&self)->usize{self.prepared.as_ref().map_or(0,|p|p.retained_bytes()+2*size_of::<usize>())+self.error.as_ref().map_or(0,String::capacity)}
+    pub fn status(&self)->serde_json::Value{serde_json::json!({"declared":self.declared,"ready":self.declared==0||self.prepared.is_some(),"scope":if self.prepared.is_some(){"actual_source_passages"}else{"coarse_blocked"},"error":self.error,"parents":self.prepared.as_ref().map_or(0,|p|p.edits.len()),"lining_triangles":self.prepared.as_ref().and_then(|p|p.lining.as_ref()).map_or(0,|l|l.position.len()/9),"bytes":self.retained_bytes()})}
+    pub(crate) fn verify(&mut self,world:&World,raw:Option<&[u8]>){
+        if let Some(p)=self.prepared.take(){
+            let result=(||->Result<()>{p.verify_ground(world)?;let raw=raw.context("passage original IPR source required")?;ensure!(raw.len()>=8+18*p.ipr_triangles,"passage raw source count");
+                for e in &p.edits{let t=e.parent as usize;let points=std::array::from_fn(|v|{let at=8+t*18+v*6;let word=|i|f64::from(i16::from_le_bytes([raw[at+i],raw[at+i+1]]))/100.;[p.r#box[0]+word(0),p.r#box[1]+word(4),word(2)]});p.cut(e.parent,points,|_|Ok(()))?;}Ok(())})();
+            match result{Ok(())=>self.prepared=Some(p),Err(e)=>self.error=Some(format!("{e:#}"))}
+        }
+    }
+}
+fn hex(bytes:&[u8])->String{sha256(bytes).iter().map(|b|format!("{b:02x}")).collect()}
+impl Prepared {
+    pub fn decode(encoded:&[u8],index:&MapIndex,id:TileId)->Result<Arc<Self>>{
+        ensure!(encoded.len()<=ENCODED_LIMIT,"passage encoded credit");
+        let mut bytes=Vec::new();flate2::read::GzDecoder::new(encoded).take((DECODED_LIMIT+1)as u64).read_to_end(&mut bytes)?;
+        ensure!(bytes.len()<=DECODED_LIMIT,"passage decoded credit");
+        let mut result:Self=serde_json::from_slice(&bytes)?;result.artifact=sha256(encoded);
+        ensure!(result.format=="source_passages_v1"&&result.source_digest==descriptor::SOURCE_DIGEST&&result.tile==[id.0,id.1],"actual passage producer/tile");
+        let x=f64::from(id.0)*index.tile-index.origin[0];let y=f64::from(id.1)*index.tile-index.origin[1];
+        ensure!(result.r#box.into_iter().zip([x,y,(x+index.tile).min(index.size[0]-index.origin[0]),(y+index.tile).min(index.size[1]-index.origin[1])]).all(|(a,b)|(a-b).abs()<0.02),"passage map frame");
+        ensure!(result.input_hashes.len()<=64&&result.input_hashes.get("index.json")==Some(&result.index_sha256)&&result.ipr_triangles<=262144,"passage input category bound");
+        ensure!(result.raw_passages.len()<=4096&&result.raw_passages.iter().map(|p|p.pts.len()).sum::<usize>()<=131072,"passage path bound");
+        for p in &result.raw_passages{ensure!(p.w.is_finite()&&p.w>0.5&&p.w<=16.&&p.pts.iter().flatten().all(|n|n.is_finite()&&n.abs()<1e6),"finite Source passage strip");}
+        let mut previous=None;let mut cut=0;
+        for e in &result.edits{
+            ensure!((e.parent as usize)<result.ipr_triangles&&previous.is_none_or(|p|p<e.parent)&&e.vertices.len().is_multiple_of(3),"stable original passage parent");
+            previous=Some(e.parent);cut+=e.vertices.len()/3;
+            ensure!(cut<=262144&&e.vertices.iter().flatten().all(|n|n.is_finite()&&n.abs()<1e6),"passage cut geometry bound");
+            for v in &e.vertices{ensure!(v[3]>=-1e-6&&v[4]>=-1e-6&&v[3]+v[4]<=1.+1e-6,"passage original triangle weights");}
+        }
+        ensure!(result.ground_samples.len()<=65536&&result.ground_samples.iter().flatten().all(|n|n.is_finite()&&n.abs()<1e6),"passage actual support samples");
+        if let Some(l)=&result.lining{
+            let n=l.position.len()/3;ensure!(l.position.len().is_multiple_of(9)&&n<=262144*3&&l.color.len()==n*3&&l.uv.len()==n*2&&l.finish.len()==n&&l.portal_position.len().is_multiple_of(9)&&l.portal_position.len()<=262144*9&&l.portal_color.len()==l.portal_position.len(),"actual lining attributes");
+            ensure!(l.position.iter().chain(&l.color).chain(&l.uv).chain(&l.finish).chain(&l.portal_position).chain(&l.portal_color).all(|n|n.is_finite()&&n.abs()<1e6),"finite passage lining");
+            ensure!(l.finish.iter().all(|n|n.fract()==0.&&(0. ..=8.).contains(n)),"Source lining finish");
+            for f in l.finish.as_chunks::<3>().0{ensure!(f.iter().all(|v|*v==f[0]),"one actual lining finish per triangle");}
+        }
+        ensure!(result.retained_bytes()<=RETAINED_LIMIT,"passage retained credit");Ok(Arc::new(result))
+    }
+    pub fn retained_bytes(&self)->usize{
+        size_of::<Self>()+self.format.capacity()+self.source_digest.capacity()+self.index_sha256.capacity()+self.input_hashes.iter().map(|(k,v)|k.capacity()+v.capacity()+128).sum::<usize>()+
+        self.raw_passages.capacity()*size_of::<Path>()+self.raw_passages.iter().map(|p|p.pts.capacity()*16).sum::<usize>()+self.edits.capacity()*size_of::<Edit>()+self.edits.iter().map(|e|e.vertices.capacity()*40).sum::<usize>()+self.ground_samples.capacity()*24+
+        self.lining.as_ref().map_or(0,|l|(l.position.capacity()+l.color.capacity()+l.uv.capacity()+l.finish.capacity()+l.portal_position.capacity()+l.portal_color.capacity())*8)
+    }
+    pub fn artifact(&self)->[u8;32]{self.artifact}
+    pub fn affects(&self,parent:u32)->bool{self.edits.binary_search_by_key(&parent,|e|e.parent).is_ok()}
+    /// Validate the f64 Source result against the original SOURCE triangle,
+    /// before any Float32 display conversion. This never reads a display Mesh.
+    pub fn cut(&self,parent:u32,points:[[f64;3];3],mut emit:impl FnMut([[f64;3];3])->Result<()>)->Result<()>{
+        let Ok(at)=self.edits.binary_search_by_key(&parent,|e|e.parent)else{return emit(points);};
+        for tri in self.edits[at].vertices.as_chunks::<3>().0{
+            let mut out=[[0.;3];3];for(v,p)in tri.iter().zip(&mut out){for k in 0..3{p[k]=points[0][k]+v[3]*(points[1][k]-points[0][k])+v[4]*(points[2][k]-points[0][k]);ensure!((p[k]-v[k]).abs()<1e-6,"passage source parent/weighted point mismatch");}}
+            emit(out)?;
+        }Ok(())
+    }
+    pub fn verify_ground(&self,world:&World)->Result<()>{
+        ensure!(world.tiles.len()==1&&[world.tiles[0].metadata.i,world.tiles[0].metadata.j]==self.tile,"passage support world owner");
+        for &[x,y,h]in &self.ground_samples{
+            // Neighbor inputs are authenticated during fetch. Cross-tile banks
+            // remain held until the actual compatible ground owner is supplied.
+            ensure!(x>=self.r#box[0]&&x<=self.r#box[2]&&y>=self.r#box[1]&&y<=self.r#box[3],"passage requires actual compatible neighboring ground coverage before publication");
+            {ensure!((world.ground(x,y)-h).abs()<0.001,"effective passage ground/profile differs at [{x},{y}]: actual={} prepared={h}",world.ground(x,y));}
+        }Ok(())
+    }
+}
+/// Same actual AssetSource/map scope as the tile. Missing assets are an explicit
+/// blocked/coarse scope; failures never publish only the raster half.
+pub async fn fetch(source:&impl AssetSource,index:&MapIndex,id:TileId,metadata:&[u8])->Result<Option<Arc<Prepared>>>{
+    #[derive(Deserialize)]struct Declared{#[serde(default)]passages:Vec<serde::de::IgnoredAny>}
+    let declared:Declared=serde_json::from_slice(&crate::unpack(metadata)?)?;
+    ensure!(declared.passages.len()<=4096,"actual passage count bound");
+    if declared.passages.is_empty(){return Ok(None);}
+    let key=format!("tiles/{}_{}.passages.json.gz",id.0,id.1);
+    let Some(encoded)=source.read_optional(&key).await?else{return Ok(None);};
+    let prepared=Prepared::decode(&encoded,index,id)?;let mut total=0usize;
+    for(path,expected)in &prepared.input_hashes{
+        ensure!(path=="index.json"||(path.starts_with("tiles/")&&!path.contains("..")&&path.bytes().all(|b|b.is_ascii_alphanumeric()||b"/_-.".contains(&b))),"passage source path scope");
+        let bytes=if path==&format!("tiles/{}_{}.json",id.0,id.1){metadata.to_vec()}else{source.read(path).await.with_context(||format!("passage dependency {path}"))?};
+        total=total.checked_add(bytes.len()).context("passage dependency byte overflow")?;ensure!(total<=64*1024*1024,"passage dependency read credit");
+        ensure!(hex(&bytes)==*expected,"actual passage dependency hash mismatch: {path}");
+        if path=="index.json"{let a=MapIndex::decode(&bytes)?;ensure!(a.format==index.format&&a.area==index.area&&a.built==index.built&&a.size==index.size&&a.origin==index.origin&&a.bbox_wgs84==index.bbox_wgs84&&a.tile==index.tile&&a.cols==index.cols&&a.rows==index.rows&&a.tiles==index.tiles&&a.ipr_ref==index.ipr_ref&&a.gzip==index.gzip&&a.terrain.n==index.terrain.n&&a.terrain.step==index.terrain.step&&a.terrain.unit==index.terrain.unit&&a.terrain.structures==index.terrain.structures&&match(&a.tin,&index.tin){(None,None)=>true,(Some(a),Some(b))=>a.format==b.format&&a.tiles==b.tiles,_=>false},"passage source index differs from actual map owner");}
+    }Ok(Some(prepared))
+}

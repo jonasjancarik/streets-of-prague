@@ -76,6 +76,7 @@ pub mod foot_shade;
 pub mod native_asphalt;
 pub mod pavement_assets;
 pub mod native_pavement;
+pub mod native_passages;
 pub mod native_setts;
 pub mod standing_trees;
 pub mod land_use;
@@ -152,6 +153,7 @@ pub struct Renderer {
     foot_shade: Option<foot_shade::Ready>,
     native_asphalt: Option<native_asphalt::Ready>,
     native_pavement:Option<native_pavement::Ready>,
+    native_passages:Option<native_passages::Ready>,
     native_setts:Option<native_setts::Ready>,
     standing_trees:Option<standing_trees::Ready>,
     land_use:Option<land_use::Ready>,
@@ -400,6 +402,7 @@ impl Renderer {
             foot_shade: None,
             native_asphalt: None,
             native_pavement:None,
+            native_passages:None,
             native_setts:None,
             standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,
             native_paint: None,
@@ -1026,6 +1029,7 @@ impl Renderer {
             + self.retained_native_asphalt_texture_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_TEXTURE_BYTES)
             + self.retained_native_pavement_gpu_bytes()
+            + self.retained_native_passage_gpu_bytes()
             + self.retained_native_setts_gpu_bytes()
             + self.retained_standing_tree_texture_bytes()
             + self.mapped_fence_texture_bytes()+self.mapped_water_texture_bytes()

@@ -54,6 +54,7 @@ mod native_metals_main;
 mod native_finish_main;
 mod native_asphalt_main;
 mod native_pavement_main;
+mod native_passages_main;
 mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
@@ -497,6 +498,7 @@ struct Gpu {
     water_source:Option<Arc<sop_render::mapped_water::assets::Prepared>>,
     mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
+    passage_source:Option<Arc<sop_render::native_passages::assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
     standing_source:Option<Arc<sop_world::models::standing_trees::PreparedTrees>>,
     standing_pixels:Option<Arc<sop_render::standing_trees::assets::Prepared>>,
@@ -507,6 +509,7 @@ struct Gpu {
     finish_error: Option<String>,
     asphalt_error:Option<String>,
     pavement_error:Option<String>,
+    passage_error:Option<String>,
     setts_error:Option<String>,
     land_use_error:Option<String>,
     mapped_fences_error:Option<String>,
@@ -785,6 +788,7 @@ struct App {
     water_source:Option<Arc<sop_render::mapped_water::assets::Prepared>>,
     mapped_fences_source:Option<Arc<sop_render::mapped_fences::assets::Prepared>>,
     pavement_source:Option<Arc<sop_render::pavement_assets::Prepared>>,
+    passage_source:Option<Arc<sop_render::native_passages::assets::Prepared>>,
     setts_source:Option<Arc<sop_render::native_setts::assets::Prepared>>,
     standing_source:Option<Arc<sop_world::models::standing_trees::PreparedTrees>>,
     standing_pixels:Option<Arc<sop_render::standing_trees::assets::Prepared>>,
@@ -3993,6 +3997,7 @@ impl App {
         let cached_water=self.water_source.clone();
         let cached_fences=self.mapped_fences_source.clone();
         let cached_pavement=self.pavement_source.clone();
+        let cached_passages=self.passage_source.clone();
         let cached_setts=self.setts_source.clone();
         let cached_standing=self.standing_source.clone();let cached_tree_pixels=self.standing_pixels.clone();
         let prepare_asphalt=self.options.stream&&source_atmosphere;
@@ -4145,10 +4150,12 @@ impl App {
                 let mut water_source=cached_water;let mut water_error=None;
                 let mut mapped_fences_source=cached_fences;let mut mapped_fences_error=None;let mut static_tram_error=None;
                 let mut pavement_source=cached_pavement;
+                let mut passage_source=cached_passages;
                 let mut setts_source=cached_setts;
                 let mut setts_error=None;let mut land_use_error=None;
                 let mut standing_source=cached_standing;let mut standing_pixels=cached_tree_pixels;let standing_error=None;
                 let mut pavement_error=None;
+                let mut passage_error=None;
                 let mut asphalt_error=None;
                 let mut masonry_error = None;
                 let mut metals_error = None;
@@ -4299,6 +4306,7 @@ impl App {
                         }
                         if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,4).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,4).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
+                        if let Err(error)=native_passages_main::prepare(&mut renderer,&mut passage_source,&material_assets,4).await{passage_error=Some(format!("{error:#}"));tracing::warn!(%error,"native passage material unavailable; retaining blocked coarse scope");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,4).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(4).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready()&&let Err(error)=native_water_main::prepare(&mut renderer,&mut water_source,&material_assets,4).await{water_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped water unavailable");}
@@ -4477,10 +4485,12 @@ impl App {
                     masonry_source,
                     asphalt_source,water_source,water_error,
                     pavement_source,
+                    passage_source,
                     setts_source,
                     setts_error,land_use_error,mapped_fences_source,mapped_fences_error,static_tram_error,
                     standing_source,standing_pixels,standing_error,
                     pavement_error,
+                    passage_error,
                     asphalt_error,
                     masonry_error,
                     metals_error,
@@ -4940,6 +4950,7 @@ impl App {
         record["finish_material"] = self.finish_status();
         record["asphalt_material"] = self.asphalt_status();
         record["pavement_material"] = self.pavement_status();
+        record["passages"] = self.passage_status();
         record["paved_material"] = self.setts_status();
         record["land_use_material"]=self.land_use_status();
         record["mapped_fences"]=self.mapped_fence_status();
@@ -6829,6 +6840,7 @@ impl App {
             value["finish_material"] = self.finish_status();
             value["asphalt_material"] = self.asphalt_status();
             value["pavement_material"] = self.pavement_status();
+            value["passages"] = self.passage_status();
             value["paved_material"] = self.setts_status();
             value["land_use_material"]=self.land_use_status();
             value["mapped_fences"]=self.mapped_fence_status();
@@ -8022,6 +8034,7 @@ impl ApplicationHandler<Event> for App {
                     self.shop_signs_source = gpu.shop_signs_source.clone();
                 }
                 if self.pavement_source.is_none(){self.pavement_source=gpu.pavement_source.clone();}
+                if self.passage_source.is_none(){self.passage_source=gpu.passage_source.clone();}
                 if self.setts_source.is_none(){self.setts_source=gpu.setts_source.clone();}
                 if self.standing_source.is_none(){self.standing_source=gpu.standing_source.clone();}
                 if self.standing_pixels.is_none(){self.standing_pixels=gpu.standing_pixels.clone();}
@@ -9396,6 +9409,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         masonry_source: None,
         asphalt_source:None,water_source:None,mapped_fences_source:None,
         pavement_source:None,
+        passage_source:None,
         setts_source:None,
         standing_source:None,standing_pixels:None,standing_view_error:None,water_banks:std::cell::RefCell::new(native_water_banks::State::default()),
         shop_signs_source: None,

@@ -54,7 +54,7 @@ fn hits(chunks: &[Chunk], p: [f64; 3]) -> Vec<serde_json::Value> {
             if (h - p[1]).abs() > 2. {
                 continue;
             }
-            hits.push(serde_json::json!({"material":c.material as usize,"chunk":ci,"triangle":ti,"height":h,"shade_minus_render":p[1]-h,"colour":vs[0].color,"vertices":vs.map(|v|v.position)}));
+            hits.push(serde_json::json!({"material":c.material.index(),"chunk":ci,"triangle":ti,"height":h,"shade_minus_render":p[1]-h,"colour":vs[0].color,"vertices":vs.map(|v|v.position)}));
         }
     }
     hits

@@ -50,6 +50,7 @@ pub enum Provenance {
     StepWall,
     SurveyedStair,
     PristineIpr,
+    PassageLining,
     Barrier,
     BridgeDeck,
     BridgeWall,
@@ -65,7 +66,7 @@ impl Provenance {
             Self::Kerb => Kind::Kerb,
             Self::StepWall => Kind::StepWall,
             Self::SurveyedStair => Kind::SurveyedStair,
-            Self::PristineIpr => Kind::Building,
+            Self::PristineIpr | Self::PassageLining => Kind::Building,
             Self::Barrier => Kind::Barrier,
             Self::BridgeDeck => Kind::BridgeDeck,
             Self::BridgeWall => Kind::BridgeWall,
@@ -632,7 +633,8 @@ impl<'a> Collector<'a> {
     }
     /// Actual uncompressed IPR bytes BEFORE facade.apply_families. Header,
     /// lengths and metadata counts are checked; original winding is retained.
-    pub fn pristine_ipr(&mut self, bytes: &[u8], counts: &IprCounts) -> Result<()> {
+    pub fn pristine_ipr(&mut self, bytes: &[u8], counts: &IprCounts) -> Result<()> {self.pristine_ipr_with_passages(bytes,counts,None)}
+    pub fn pristine_ipr_with_passages(&mut self,bytes:&[u8],counts:&IprCounts,passages:Option<&crate::passages::Prepared>)->Result<()> {
         let result = (|| {
             self.take(1)?;
             if bytes.len() < 8 || bytes.len() > crate::MAX_ASSET_BYTES {
@@ -668,13 +670,18 @@ impl<'a> Collector<'a> {
                     };
                     [self.bounds[0] + word(0), self.bounds[1] + word(4), word(2)]
                 });
-                self.triangle_inner(
-                    Kind::Building,
-                    Provenance::PristineIpr,
-                    0,
-                    Role::Solid,
-                    points,
-                )?;
+                if let Some(p)=passages{p.cut(t as u32,points,|points|self.triangle_inner(Kind::Building,Provenance::PristineIpr,0,Role::Solid,points).map_err(Into::into)).map_err(|e|e.downcast_ref::<Error>().copied().unwrap_or(Error::Invalid("passage f64 source cut")))?;}else{
+                    self.triangle_inner(Kind::Building,Provenance::PristineIpr,0,Role::Solid,points)?;
+                }
+            }
+            if let Some(l)=passages.and_then(|p|p.lining.as_ref()){
+                for (i,t)in l.position.as_chunks::<9>().0.iter().enumerate(){
+                    // Source's .045m drawn floor is an overlay on the SAME terrain
+                    // support, not another competing ground/collider authority.
+                    if l.finish[i*3]==2.{continue;}
+                    self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;
+                }
+                for t in l.portal_position.as_chunks::<9>().0{self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;}
             }
             self.complete(Kind::Building)
         })();

@@ -185,6 +185,7 @@ fn world_bores_cut_earth_but_preserve_survey_buildings_inside_the_same_volume() 
             tin: None,
             levels: vec![level],
             roofs: None,
+            ..Default::default()
         },
     )
     .unwrap();

@@ -52,12 +52,15 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub passages:crate::passages::State,
+    pub ipr_source:Option<Arc<Vec<u8>>>,
     pub pavement_budget:Option<Result<crate::pavement_laying::PreparationBudget,crate::pavement_laying::Error>>,
     pub tin: Option<crate::tin::Tin>,
     pub levels: Vec<crate::levels::Level>,
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub passages:crate::passages::State,
     pub index: Arc<MapIndex>,
     pub standing_request:crate::standing_trees::Request,
     pub land_use_request:crate::land_use::Request,
@@ -175,6 +178,7 @@ impl World {
                 levels: Vec::new(),
                 roofs: None,
                 pavement_budget:None,
+                ..Default::default()
             },
         )
     }
@@ -355,6 +359,7 @@ impl World {
             terrain_triangles: counts.0,
             building_triangles: counts.1,
             surface_triangles: 0,
+            passages:surfaces.passages,
             pavement:None,
             paved:None,
             step_triangles: 0,
@@ -375,6 +380,9 @@ impl World {
             carriageway_error: None,
             kerbs: source_kerbs.as_ref().and_then(|k| k.raster.clone()),
         };
+        let mut passage_state=std::mem::take(&mut world.passages);
+        passage_state.verify(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice));world.passages=passage_state;
+        if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_passages(raw,counts,world.passages.prepared.as_deref())?;}
         let mut buildings = if perimeter {
             None
         } else {
@@ -541,6 +549,7 @@ impl World {
                 }
             }
         }
+        if let Some(passages)=&world.passages.prepared{passages.open_raster(&mut world.cells,world.width,world.height,world.bounds)?;}
         // Immutable barriers in the MVP. Their visible panels and collision raster
         // share source segments; breakable fence state belongs to the later city port.
         let mut barriers = Mesh::default();
@@ -1461,6 +1470,7 @@ impl World {
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>(),
             self.cells.capacity(),
+            self.passages.retained_bytes(),
             self.standing.as_ref().map_or(0,crate::standing_trees::Prepared::heap_bytes),
             self.standing_error.as_ref().map_or(0,String::capacity),
             self.kerbs.as_ref().map_or(0, |k| k.retained_bytes()),

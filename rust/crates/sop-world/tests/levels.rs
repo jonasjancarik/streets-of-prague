@@ -163,6 +163,7 @@ fn streamed_world_keeps_water_below_deck_and_ground_below_flyover() {
             tin: None,
             levels: vec![l],
             roofs: None,
+            ..Default::default()
         },
     )
     .unwrap();

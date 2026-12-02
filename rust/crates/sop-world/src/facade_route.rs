@@ -86,6 +86,7 @@ pub struct PreparedTile {
     groups: Vec<Group>,
     retained: usize,
     primary_triangles: usize,
+    passage_excluded_groups:usize,
     counts: [usize; 17],
 }
 impl PreparedTile {
@@ -121,6 +122,16 @@ impl PreparedTile {
     pub fn replacement_parents(&self) -> impl Iterator<Item = u32> + '_ {
         self.groups.iter().flat_map(|g| g.parents.iter().copied())
     }
+    /// A cut original parent cannot retain any partial attributed fine group.
+    /// All unaffected groups keep their original links and source ownership.
+    pub(crate) fn exclude_passage_parents(&mut self,passages:Option<&crate::passages::Prepared>){
+        let Some(p)=passages else{return;};
+        let before=self.groups.len();self.groups.retain(|g|!g.parents.iter().any(|id|p.affects(*id)));self.passage_excluded_groups=before-self.groups.len();
+        self.counts=[0;17];self.primary_triangles=0;
+        for g in &self.groups{for(i,n)in g.facade.triangle_counts().iter().enumerate(){self.counts[i]+=n;self.primary_triangles+=n;}}
+        // retained remains the conservative authenticated preparation upper bound.
+    }
+    pub fn passage_excluded_groups(&self)->usize{self.passage_excluded_groups}
     /// Only the ORIGINAL Mesh::ipr is accepted. All derived allocations and
     /// validation finish before mutation; rejected caches leave coarse intact.
     pub fn apply(&self, coarse: &mut Mesh) -> Result<Vec<StoneChunk>> {
@@ -504,6 +515,7 @@ pub fn prepare(
         groups,
         retained,
         primary_triangles,
+        passage_excluded_groups:0,
         counts,
     })
 }

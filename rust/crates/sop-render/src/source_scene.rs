@@ -99,6 +99,7 @@ pub struct SourceFramePacket {
     navigation_map:bool,
     native_asphalt: Option<crate::native_asphalt::Input>,
     native_pavement:bool,
+    native_passages:bool,
     native_setts:bool,
     land_use:Option<crate::land_use::Input>,
     mapped_fences:Option<crate::mapped_fences::Input>,
@@ -143,6 +144,7 @@ impl SourceFramePacket {
     pub fn with_mapped_fences(mut self,input:crate::mapped_fences::Input)->Self{self.mapped_fences=Some(input);self}
     pub fn with_land_use(mut self,input:crate::land_use::Input)->Result<Self>{ensure!(self.native_asphalt.is_some(),"land requires same actual ground-weather frame");self.land_use=Some(input);Ok(self)}
     pub fn with_native_setts(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"setts requires actual shared ground-weather frame");self.native_setts=true;Ok(self)}
+    pub fn with_native_passages(mut self)->Result<Self>{ensure!(self.atmosphere.is_some(),"passages require the same actual atmosphere frame");self.native_passages=true;Ok(self)}
     pub fn with_native_pavement(mut self)->Result<Self>{ensure!(self.native_asphalt.is_some(),"pavement requires same actual ground-weather frame");self.native_pavement=true;Ok(self)}
     pub fn from_snapshot(
         snapshot: &SourceLightingSnapshot,
@@ -173,6 +175,7 @@ impl SourceFramePacket {
             navigation_map:false,
             native_asphalt: None,
             native_pavement:false,
+            native_passages:false,
             native_setts:false,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,
         })
     }
@@ -1386,6 +1389,8 @@ impl Renderer {
             Some((kit,input))
         }else{None};
         let pavement=if packet.native_pavement&&asphalt.is_some(){if let Some(kit)=&self.native_pavement{let shared=self.shared_atmosphere.as_ref().context("pavement atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
+        let passages=if packet.native_passages{if let Some(kit)=&self.native_passages{let shared=self.shared_atmosphere.as_ref().context("passage atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
+        ensure!(passages.is_some()||!self.pages.values().filter(|p|p.ready).flat_map(|p|&p.chunks).any(|c|matches!(c.material,sop_world::MaterialFamily::Passage(_))),"passage geometry requires its complete actual material frame");
         let setts=if packet.native_setts&&asphalt.is_some(){if let Some(kit)=&self.native_setts{let shared=self.shared_atmosphere.as_ref().context("setts atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
         let static_tram=if packet.static_tram.is_some()&&asphalt.is_some()&&pavement.is_some(){self.static_tram.as_ref()}else{None};
         if let Some(kit)=static_tram{kit.check(self)?;}
@@ -1511,6 +1516,7 @@ impl Renderer {
                         let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
                         for (chunk_id,chunk) in page.chunks.iter().enumerate().filter(|(_,c)| c.role == sop_world::render_roles::Role::GroundBase) {
                             stats.world_chunks += 1;
+                        if matches!(chunk.material,sop_world::MaterialFamily::Passage(_))&&!self.ground_picture_street{stats.world_hidden+=1;continue;}
                             if !chunk.visibility.visible(self.world_view.0, self.world_view.1) {
                                 stats.world_hidden += 1;
                                 continue;
@@ -1562,7 +1568,8 @@ impl Renderer {
                         let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
                         let state = (chunk.material, double);
                         if state != material_state {
-                            if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,double);}
+                            if let sop_world::MaterialFamily::Passage(finish)=chunk.material{passages.context("passage material frame unavailable")?.bind(&mut pass,finish);}
+                            else if chunk.material==sop_world::MaterialFamily::Pavement && let Some(kit)=pavement {kit.bind(&mut pass,double);}
                             else if matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&let Some(kit)=setts{kit.bind(&mut pass,double,chunk.material==sop_world::MaterialFamily::AreaSetts);}
                             else if matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt) && let Some((kit,_))=asphalt{
                                 kit.bind_for(&mut pass,double,chunk.material);

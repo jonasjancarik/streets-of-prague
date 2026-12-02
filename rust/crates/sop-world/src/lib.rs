@@ -38,6 +38,7 @@ pub mod native_bins;
 pub mod native_wires;
 pub mod navigation;
 pub mod parking_inputs;
+pub mod passages;
 pub mod pavement_laying;
 pub mod physics_source;
 pub mod placement;
@@ -401,7 +402,11 @@ pub enum MaterialFamily {
     AreaSetts,
     ShelteredAsphalt,
     AreaFlatLit,
+    /// Actual Source passage finish0..8;9 is the lit portal surround.
+    Passage(u8),
 }
+impl MaterialFamily{pub fn index(self)->usize{match self{Self::FlatLit=>0,Self::TunnelWall=>1,Self::TunnelSoffit=>2,Self::Asphalt=>3,Self::Pavement=>4,Self::Setts=>5,Self::AreaAsphalt=>6,Self::AreaSetts=>7,Self::ShelteredAsphalt=>8,Self::AreaFlatLit=>9,Self::Passage(finish)=>10+usize::from(finish)}}}
+
 #[derive(Debug)]
 pub struct MaterialRange {
     pub vertices: std::ops::Range<usize>,
