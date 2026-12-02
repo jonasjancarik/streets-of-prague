@@ -209,7 +209,7 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     let input=actors::Inputs::default();let before=scene.steps();
     scene.prepare_r2(1,&car,matrix,&input).unwrap();
     assert!(matches!(scene.prepare_step(1,None),Err(Error::ForeignSource)),"second legacy Scene authority must refuse");
-    for _ in 0..60{scene.run_r2(1,&mut car,Some(sop_core::driving::Controls::default()),&input).unwrap();scene.acknowledge_r2(1).unwrap();}
+    for _ in 0..60{scene.run_r2(1,&mut car,Some(sop_core::driving::Controls::default()),&input,Default::default()).unwrap();scene.acknowledge_r2(1).unwrap();}
     assert_eq!(scene.steps(),before+60);assert!(car.external_motion.unwrap().wheel_contact.into_iter().any(|v|v));
     assert!(scene.status().owned_bytes<=1024*1024);assert!(scene.status().shape_reservation_bytes<=63*1024*1024);
     eprintln!("actual R2 Source Home owner={} shape={} primitiveCapacity={} records={}",scene.status().owned_bytes,scene.status().shape_reservation_bytes,r2::SHAPE_CAPACITY_BYTES,r2::records_capacity_bytes(scene.limits));

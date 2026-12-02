@@ -435,6 +435,8 @@ impl RaycastVehicle {
         &self.controller
     }
 
+    pub(super) fn controller_mut(&mut self)->&mut DynamicRayCastVehicleController{&mut self.controller}
+
     /// Checks that our handles are live and linked in `world`. This cannot prove that
     /// `world` is the world this vehicle was inserted into; see the module docs.
     fn check_live(&self, world: &PhysicsWorld) -> Result<(), VehicleError> {

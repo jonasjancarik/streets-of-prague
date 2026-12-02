@@ -6,6 +6,7 @@ mod backend;
 mod cook;
 pub mod hatch;
 mod r2;
+mod tires;
 mod raycast_vehicle;
 #[allow(unused_imports)]
 // Public CPU carrier error type also remains usable by independent cook callers.

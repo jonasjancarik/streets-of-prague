@@ -51,13 +51,20 @@ origin is distinct from COM: initial linear velocity adds omega cross rotated
 CG, and readback uses `velocity_at_point(model_origin)`. A genuine model-ground
 pose seeds the body. Public Rapier ray suspension uses a load-derived neutral
 sag and symmetric ray-travel clamp; this is an explicit native adaptation,
-not a claim of legacy suspension equivalence. Actual nonzero wet/snow road
-conditions hold before Scene/Game movement with an explicit unsupported-tire
-reason in this first opt-in profile; dry Clear/Cloudy remain available.
-`street_snow=1-cleared` alone is not wetness and does not block clear roads.
-Connecting actual weather to the same tire controller is a required follow-on
-before default driving migration; the playable default legacy weather path is
-unchanged. First-use static AABBs and wheel
+not a claim of legacy suspension equivalence. Actual Source road inputs now
+reach the same four retained tires: `wet=conditions.wet`,
+`snow=conditions.cover`, and `street_snow=1-conditions.cleared`. The actual
+post-boarding callback determines driven versus parked. The existing Source
+`RoadConditions::multiplier(real PhysicalSpec)` scales each cold dry
+`friction_slip` baseline; the lateral stiffness baseline remains unchanged.
+Rapier's combined forward/side impulse limit consumes that coefficient. This
+is an explicit native grip adaptation, not legacy handling parity. All four
+finite/nonnegative targets are checked before any field changes, always from
+the retained dry baseline rather than the last scaled result. A genuine grip
+change wakes the same body; unchanged coefficients do not repeatedly wake it.
+No wheel rotation, steering, suspension, contact, body or controller is reset.
+The legacy/default mover keeps its existing actual weather path.
+First-use static AABBs and wheel
 scratch are prepared without another world step or consuming island flags.
 
 The same dynamic Hatch persists during boarding, occupation, exit and parking;
@@ -110,10 +117,12 @@ the actual source World/IR through the existing cache and stale-worker lifetimes
 
 The existing Scene64MiB reservation is unchanged: at most63MiB shape allowance
 plus1MiB owner records. Current fixed R2 primitive reservation is5,376B; known
-full-capacity records are224,936B (including retained/temporary host receipts),
+full-capacity records are225,104B (including retained/temporary host receipts
+and168B of retained tire baselines/applied receipt),
 inside that1MiB. The prior complete western65,990,496B shapes plus this reserve
 is65,995,872B, below66,060,288B. Actual Source Home R2 CPU probe reports245,233B
-owned records and24,433,360B shapes. Whole-source faces and all existing
+owned records and24,433,360B shapes before the168B tire record addition.
+Whole-source faces and all existing
 worker384MiB/tile96MiB/cache768MiB limits remain. Opaque backend heap/scratch/RSS
 is not measured or claimed by this logical reservation.
 
@@ -165,8 +174,8 @@ case verifies missing swept coverage and unsupported rider refusal before step.
 Mapped-bin detachment and rigid response share the Scene, but separate prop
 body impact damage/dent/audio notification collection is a remaining consumer.
 `r2.prop_impact_notices=false` makes that gap explicit. This road-clear observer
-does not qualify broad prop-impact gameplay/audio. Wet/snow, rider effects,
-canonical trunk physics and those prop notices remain required before default
+does not qualify broad prop-impact gameplay/audio. Wet/snow practical acceptance,
+rider effects, canonical trunk physics and those prop notices remain required before default
 driving migration. Actual braking controls do publish the real brake flag for
 the established body/lamp consumer.
 
@@ -191,3 +200,46 @@ encodings through the actual standalone, SourceScene and atmosphere assemblers,
 requires identical resulting source and validates each with Naga. This is a
 text-assembly regression check, not a pixel corpus or live recovery claim.
 Root owns the corrected combined build/device replay; no lane game/GPU run.
+
+Root's corrected dry run on frozen`f9711f89` / source`5d45b0f2` passed in
+`1796178165435-42920`:214.10m forward,167.38m reverse,9,374Scene steps exactly
+156.2333sGame, complete West install/retirement, same body across exit/remount,
+real Destroyed callback/CPU retention and logical F5/menu/fresh reconstruction.
+Six selected views were reviewed by Root. There were no actual legacy contact
+receipts; this does not qualify those impacts, audio, performance or all R2.
+
+Weather CPU evidence reuses the real default Hatch/profile and same controller.
+Three focused cases pass: Rain/Snow/Clear coefficient restoration without
+changing a complete body/wheel snapshot, invalid last-wheel target rejection
+before any actual wheel changes, and a real stepped lateral-slip case where
+the Source snow grip limit yields less lateral speed reduction than dry.
+The latter uses an explicitly synthetic primitive floor, not Prague geometry
+or handling parity. The existing record/shape headroom case and affected
+physics carrier strict Clippy pass. No lane game/GPU/performance run was made.
+`physics.r2_weather_supported` advertises the consumer capability;
+`physics.r2.tires.applied` records the exact pre-Weather-update conditions,
+multiplier and four coefficient arrays consumed by that step. Current Progress
+conditions may be one Source frame newer. Parked policy uses driven=false,
+so its multiplier remains1 even while actual wet/cover persist.
+
+With the complete native fixed-weather/precipitation slice installed, append
+`--weather-check` to the same R2 command. The default observer is unchanged.
+It reuses the shared ordinary `selectWeather` pause-menu helper, after the
+already qualified dry street return. Rain and Snow each accumulate through
+unchanged Source updates (at most9,000 ordinary1/60 steps per choice, with a
+90s real-time bound), then reverse/forward over the midpoint of the same
+already-traversed authored street segment. This is a local review target,
+not an invented graph/access certificate. Each phase checks one exact
+pre-step Conditions→four-tire receipt, actual wheel rotation, unchanged
+body handle, and third/normal-overhead precipitation captures. The same
+subsequent exit, pause/GPU, logical save/menu/fresh lifecycle runs while Snow
+remains selected; parked grip policy is checked after exit.
+
+Weather selection is gradual `Weather.set(kind,false)`: cloud precedes Rain,
+wetness accumulates over40s and snow cover over90s. The observer waits for
+actual Conditions thresholds rather than assuming an instant kind change.
+It does not select Clear and pretend that old wetness/cover vanished; Source
+drying/melting and kind-only save/load settling remain unchanged. The shared
+helper/precipitation implementation is required for this optional flag; absent
+menu or consumer readiness is an honest refusal. This prepares a practical
+Root scenario, not a lane live handling/visual acceptance claim.

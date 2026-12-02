@@ -128,7 +128,6 @@ impl App {
         }
         let road=self.play_options().road_conditions;
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
-        if road.wet>0.||road.snow>0.{hold!("actual_wet_snow_tires_unavailable");}
         let mvp = self.mvp.as_ref().context("R2 actual world absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let (original, support) = self
@@ -479,7 +478,7 @@ pub fn tick(
         options,
         |car, support, request, dt| -> Result<native_car::Step> {
             if original_in_game {
-                let step = physics.run_r2(epoch, car, request.controls, input)?;
+                let step = physics.run_r2(epoch, car, request.controls, input,options.road_conditions)?;
                 support.track(world, car.x, car.y);
                 Ok(step)
             } else {
@@ -489,7 +488,7 @@ pub fn tick(
                 let parked = player
                     .parked_mut()
                     .context("R2 actual parked Hatch absent")?;
-                physics.run_r2(epoch, &mut parked.car, None, input)?;
+                physics.run_r2(epoch, &mut parked.car, None, input,options.road_conditions)?;
                 parked.support.track(world, parked.car.x, parked.car.y);
                 Ok(out)
             }

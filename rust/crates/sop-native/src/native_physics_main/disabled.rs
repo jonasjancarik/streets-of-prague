@@ -16,6 +16,7 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
+    pub fn r2_weather_supported(&self)->bool{false}
     pub fn enable_r2(&mut self,requested:bool)->Result<()> {ensure!(!requested,"--rapier-r2 requires feature rapier-physics");Ok(())}
     pub fn new(requested: bool) -> Self {
         Self { requested }
@@ -109,6 +110,6 @@ impl State {
         !self.requested
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"ready":false,"compiled":false})
+        serde_json::json!({"requested":self.requested,"ready":false,"compiled":false,"r2_weather_supported":self.r2_weather_supported()})
     }
 }

@@ -13,6 +13,7 @@ use sop_core::{
 pub struct Hatch {
     vehicle: RaycastVehicle,
     spec: sop_core::vehicle::PhysicalSpec,
+    tires: super::tires::Tires,
     axles: sop_core::vehicle::Axles,
     mass: f64,
     neutral: [f64; 4],
@@ -23,7 +24,7 @@ pub struct Hatch {
     pedal: f64,
     gear: f64,
     reverse_wait: f64,
-    braking:bool,
+    braking: bool,
     sequence: u64,
 }
 impl Hatch {
@@ -109,6 +110,7 @@ impl Hatch {
                 },
             )
         });
+        let tires = super::tires::Tires::new(&tuning)?;
         let config = VehicleConfig {
             half_extents: Vector::new(d.length / 2., (d.height - ground_floor) / 2., d.width / 2.),
             mass,
@@ -139,6 +141,7 @@ impl Hatch {
         Ok(Self {
             vehicle,
             spec,
+            tires,
             axles,
             mass,
             neutral,
@@ -149,7 +152,7 @@ impl Hatch {
             pedal: 0.,
             gear: 1.,
             reverse_wait: 0.,
-            braking:false,
+            braking: false,
             sequence: 0,
         })
     }
@@ -177,11 +180,38 @@ impl Hatch {
     pub(super) fn collider(&self) -> rapier3d_f64::geometry::ColliderHandle {
         self.vehicle.collider_handle()
     }
+    pub(super) fn tire_targets(
+        &self,
+        road: sop_core::vehicle::RoadConditions,
+        driven: bool,
+    ) -> Result<super::tires::Targets, Error> {
+        if self.vehicle.controller().wheels().len() != 4 {
+            return Err(Error::Backend);
+        }
+        self.tires.targets(self.spec, road, driven)
+    }
+    pub(super) fn tires_status(&self) -> serde_json::Value {
+        self.tires.status()
+    }
     pub(super) fn update(
         &mut self,
         backend: &mut Backend,
         controls: Option<Controls>,
+        tires: super::tires::Targets,
     ) -> Result<(), Error> {
+        if ![
+            controls.unwrap_or_default().throttle,
+            controls.unwrap_or_default().steer,
+        ]
+        .into_iter()
+        .all(f64::is_finite)
+            || controls.and_then(|c| c.cap).is_some_and(|v| !v.is_finite())
+        {
+            return Err(Error::Invalid);
+        }
+        if self.tires.apply(self.vehicle.controller_mut(), tires)? {
+            backend.world.wake_up(self.body(), true);
+        }
         let body = &backend.world.bodies[self.body()];
         let velocity = body.linvel();
         let omega = body.angvel();
@@ -190,11 +220,6 @@ impl Hatch {
         let speed = body.linvel().dot(forward);
         let abs = speed.abs();
         let ctl = controls.unwrap_or_default();
-        if ![ctl.throttle, ctl.steer].iter().all(|v| v.is_finite())
-            || ctl.cap.is_some_and(|v| !v.is_finite())
-        {
-            return Err(Error::Invalid);
-        }
         let wb = self.axles.front - self.axles.rear;
         let available = (wb / self.spec.radius)
             .atan()
@@ -250,7 +275,7 @@ impl Hatch {
             * (1. - (abs / max).powi(4)).max(0.)
             * self.mass;
         let over = ctl.cap.map_or(0., |cap| (speed - cap).max(0.));
-        self.braking=controls.is_some()&&(brake>0.||ctl.handbrake||over>0.);
+        self.braking = controls.is_some() && (brake > 0. || ctl.handbrake || over > 0.);
         let braking = self.mass * (brake * self.spec.brake * 0.62).max((over * 2.).min(3.));
         let engine = (1. - self.pedal.abs()) * self.spec.drag * 0.65 * self.mass;
         let front = match self.spec.drive {
@@ -335,7 +360,7 @@ impl Hatch {
         car.vy = -v.z;
         car.w = s.angvel.y;
         car.steer = self.steer;
-        car.braking=self.braking;
+        car.braking = self.braking;
         car.pitch = f.y.atan2(f.x.hypot(f.z));
         car.roll = pose.axes[1][2].atan2(pose.axes[2][2]);
         car.travel = std::array::from_fn(|i| self.neutral[i] - s.wheels[i].suspension_length);
@@ -377,9 +402,175 @@ mod tests {
         (b, h, c)
     }
     fn step(b: &mut Backend, h: &mut Hatch, c: &mut Car, ctl: Option<Controls>) {
-        h.update(b, ctl).unwrap();
+        let tires = h.tire_targets(Default::default(), ctl.is_some()).unwrap();
+        h.update(b, ctl, tires).unwrap();
         b.step();
         h.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn weather_source_targets_restore_baseline_without_changing_wheel_or_body_state() {
+        use sop_core::vehicle::RoadConditions;
+        let (mut b, mut h, mut c) = fixture();
+        for _ in 0..120 {
+            step(
+                &mut b,
+                &mut h,
+                &mut c,
+                Some(Controls {
+                    throttle: 0.4,
+                    steer: 0.2,
+                    ..Default::default()
+                }),
+            );
+        }
+        let owner = h.body();
+        let before = h.vehicle.snapshot_after_step(&b.world).unwrap();
+        let clear = RoadConditions {
+            street_snow: 1.,
+            ..Default::default()
+        };
+        let baseline = h.tire_targets(clear, true).unwrap();
+        assert_eq!(baseline.multiplier, 1.);
+        assert_eq!(
+            h.spec.weather, 1.,
+            "genuine default Hatch Source weather factor"
+        );
+        for (road, multiplier) in [
+            (RoadConditions { wet: 1., ..clear }, 0.75),
+            (RoadConditions { snow: 1., ..clear }, 0.55),
+            (
+                RoadConditions {
+                    snow: 1.,
+                    street_snow: 0.,
+                    ..clear
+                },
+                0.75,
+            ),
+            (clear, 1.),
+        ] {
+            let target = h.tire_targets(road, true).unwrap();
+            assert!((target.multiplier - multiplier).abs() < 1e-14);
+            assert_eq!(
+                target.friction_slip,
+                baseline.friction_slip.map(|v| v * multiplier)
+            );
+            assert_eq!(
+                target.side_friction_stiffness,
+                baseline.side_friction_stiffness
+            );
+            h.tires.apply(h.vehicle.controller_mut(), target).unwrap();
+            assert!(
+                !h.tires.apply(h.vehicle.controller_mut(), target).unwrap(),
+                "unchanged targets must not wake a sleeping owner repeatedly"
+            );
+            assert_eq!(h.body(), owner);
+            assert_eq!(h.vehicle.snapshot_after_step(&b.world).unwrap(), before);
+            for (i, wheel) in h.vehicle.controller().wheels().iter().enumerate() {
+                assert_eq!(wheel.friction_slip, target.friction_slip[i]);
+                assert_eq!(
+                    wheel.side_friction_stiffness,
+                    baseline.side_friction_stiffness[i]
+                );
+            }
+        }
+        let parked = h
+            .tire_targets(
+                RoadConditions {
+                    wet: 1.,
+                    snow: 1.,
+                    ..clear
+                },
+                false,
+            )
+            .unwrap();
+        assert!(
+            !parked.conditions.driven,
+            "post-boarding parked role overrides an earlier driven view"
+        );
+        assert_eq!(parked.multiplier, 1.);
+        assert_eq!(parked.friction_slip, baseline.friction_slip);
+    }
+    #[test]
+    fn weather_rejects_all_invalid_targets_before_mutating_any_actual_wheel() {
+        use sop_core::vehicle::RoadConditions;
+        let (b, mut h, _) = fixture();
+        let target = h.tire_targets(RoadConditions::default(), true).unwrap();
+        h.tires.apply(h.vehicle.controller_mut(), target).unwrap();
+        let state = h.vehicle.snapshot_after_step(&b.world).unwrap();
+        let status = h.tires.status();
+        let fields = || {
+            h.vehicle
+                .controller()
+                .wheels()
+                .iter()
+                .map(|w| (w.friction_slip, w.side_friction_stiffness))
+                .collect::<Vec<_>>()
+        };
+        let original = fields();
+        let mut bad = target;
+        bad.friction_slip[0] *= 0.5;
+        bad.side_friction_stiffness[3] = f64::NAN;
+        assert!(h.tires.apply(h.vehicle.controller_mut(), bad).is_err());
+        assert_eq!(h.tires.status(), status);
+        assert_eq!(h.vehicle.snapshot_after_step(&b.world).unwrap(), state);
+        assert_eq!(
+            h.vehicle
+                .controller()
+                .wheels()
+                .iter()
+                .map(|w| (w.friction_slip, w.side_friction_stiffness))
+                .collect::<Vec<_>>(),
+            original
+        );
+        for value in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
+            for road in [
+                RoadConditions {
+                    wet: value,
+                    ..Default::default()
+                },
+                RoadConditions {
+                    snow: value,
+                    ..Default::default()
+                },
+                RoadConditions {
+                    street_snow: value,
+                    ..Default::default()
+                },
+            ] {
+                assert!(h.tire_targets(road, true).is_err());
+            }
+        }
+        assert_eq!(h.tires.status(), status);
+    }
+    #[test]
+    fn weather_same_controller_uses_source_snow_grip_limit_during_real_lateral_slip() {
+        use sop_core::vehicle::RoadConditions;
+        fn lateral(road: RoadConditions) -> (f64, f64) {
+            let (mut b, mut h, mut c) = fixture();
+            for _ in 0..180 {
+                step(&mut b, &mut h, &mut c, None);
+            }
+            let owner = h.body();
+            b.world.bodies[owner].set_linvel(Vector::new(0., 0., 8.), true);
+            let target = h.tire_targets(road, true).unwrap();
+            h.update(&mut b, Some(Controls::default()), target).unwrap();
+            b.step();
+            assert_eq!(h.body(), owner);
+            let remaining = b.world.bodies[owner].linvel().z.abs();
+            (8. - remaining, target.multiplier)
+        }
+        let (dry, dry_factor) = lateral(RoadConditions::default());
+        let (snow, snow_factor) = lateral(RoadConditions {
+            snow: 1.,
+            street_snow: 1.,
+            ..Default::default()
+        });
+        assert_eq!(dry_factor, 1.);
+        assert_eq!(snow_factor, 0.55);
+        assert!(
+            dry > snow && snow > 0.,
+            "actual controller lateral speed reduction: dry={dry}, snow={snow}"
+        );
     }
     #[test]
     fn actual_hatch_coefficients_query_before_first_step_without_consuming_state() {
@@ -392,7 +583,8 @@ mod tests {
         assert_eq!(before.pose, Pose::IDENTITY);
         assert_eq!(before.linvel, Vector::ZERO);
         assert!(before.wheels.iter().all(|w| w.rotation == 0.));
-        h.update(&mut b, None).unwrap();
+        let tires = h.tire_targets(Default::default(), false).unwrap();
+        h.update(&mut b, None, tires).unwrap();
         let queried = h.vehicle.snapshot_after_step(&b.world).unwrap();
         assert!(queried.wheels.iter().all(|w| w.in_contact));
         assert_eq!(queried.pose, before.pose);

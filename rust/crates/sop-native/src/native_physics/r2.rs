@@ -56,7 +56,7 @@ impl Scene {
     }
     pub fn r2_status(&self) -> serde_json::Value {
         self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"pending_contacts":r.pending,"readback":r.last,
-            "contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.body().into_raw_parts(),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
+            "tires":r.hatch.tires_status(),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.body().into_raw_parts(),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
             "prop_impact_notices":false,"tree_contacts":"unsupported_before_step","tree_fall":false}))
     }
     /// NativeKnown standing trunks have a genuine 2D disk but no authored rigid
@@ -242,6 +242,7 @@ impl Scene {
         car: &mut Car,
         controls: Option<Controls>,
         input: &Inputs,
+        road:sop_core::vehicle::RoadConditions,
     ) -> Result<native_car::Step, Error> {
         self.check_epoch(epoch)?;
         if self.fault || self.steps == u64::MAX {
@@ -251,11 +252,12 @@ impl Scene {
         if r2.pending || car.external_motion.is_some_and(|s| s.owner != epoch) {
             return Err(Error::ForeignSource);
         }
+        let tires=r2.hatch.tire_targets(road,controls.is_some())?;
         r2.proxies.before(&mut self.backend, input)?;
         let handle = r2.hatch.body();
         let collider = r2.hatch.collider();
         let before = [car.x, car.y];
-        r2.hatch.update(&mut self.backend, controls)?;
+        r2.hatch.update(&mut self.backend, controls,tires)?;
         let body = &self.backend.world.bodies[handle];
         let (velocity, omega, com) = (body.linvel(), body.angvel(), body.center_of_mass());
         self.knocks.clear();
