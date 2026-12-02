@@ -475,7 +475,7 @@ impl crate::Renderer {
     ) -> Result<()> {
         let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
             chunks: Vec::new(),
-            stone: Vec::new(),
+            stone:Vec::new(), close:None,
             land: Vec::new(),
             land_expected: None,
             land_source: false,

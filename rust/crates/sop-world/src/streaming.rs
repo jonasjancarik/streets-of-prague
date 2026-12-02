@@ -11,6 +11,7 @@ use std::sync::{
 mod nearby;
 mod replacement;
 mod cpu_admission;
+mod close;
 pub use cpu_admission::{CpuRejection,RetainedPermit};
 pub use nearby::NearbyTiles;
 pub use replacement::{Replacement, ReplacementCommit, ReservedReplacementCommit};

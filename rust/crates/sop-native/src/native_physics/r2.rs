@@ -247,6 +247,7 @@ impl Scene {
             .trunks
             .as_ref()
             .map_or([None; super::trunks::CAPACITY], |t| t.handles());
+        let step_handles=self.doorsteps.as_ref().map_or([None;super::steps::CAPACITY],|s|s.handles());
         // The same solver response and existing Source Wall notification path
         // owns mature fixed-stem impacts; no second shove or timber snap event.
         for other in self
@@ -254,6 +255,7 @@ impl Scene {
             .iter()
             .flat_map(|c| c.colliders.iter().copied())
             .chain(trunk_handles.into_iter().flatten())
+            .chain(step_handles.into_iter().flatten())
         {
             let Some(pair) = self
                 .backend
@@ -342,6 +344,7 @@ impl Scene {
     }
     pub fn prepare_r2_original(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,input:&Inputs)->Result<(),Error>{
         self.check_epoch(epoch)?;
+        self.validate_step_sources()?;
         // A returned owned body keeps its dynamic owner through LEFT/Rise/loose.
         // Reject contradictory proxy input before support pins or backend mutation.
         if self.r2.as_ref().is_some_and(|r|input.iter().any(|p|matches!(p.key,actors::Key::Car(Some(id)) if r.owned.as_ref().is_some_and(|v|v.id==id)||r.riders.contains(id)))) {

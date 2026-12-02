@@ -71,6 +71,7 @@ mod native_static_tram_jobs;
 mod native_static_tram_jobs_main;
 mod native_standing_trees;
 mod native_foot_shade;
+mod native_close_facades;
 mod native_foot_shade_main;
 mod native_paint_main;
 mod native_shop_signs_main;
@@ -404,6 +405,7 @@ enum Event {
     StreamStaticTramFailed(native_static_tram_jobs::Key,String),
     StreamFootShade(Box<native_foot_shade::Finished<sop_world::streaming::TemporaryCpu>>),
     StreamFootShadeFailed(native_foot_shade::Key,String),
+    CloseFacade(Box<native_close_facades::Finished>),
     NavigationMetadata(Box<navigation::MetadataFinished>),
     NavigationMetadataFailed(navigation::MetadataKey, String),
     SignalsReady(native_signals_io::Completed),
@@ -4921,6 +4923,7 @@ impl App {
         record["weather_fx"]=self.weather_status();
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
+        record["close_facades"]=self.streaming.as_ref().map_or(serde_json::Value::Null,|s|s.close.status(&s.cache));
         record["paint_material"] = self.paint_status();
         record["shop_sign_material"] = self.shop_signs_status();
         record["window_material"] = serde_json::json!({"ready":r.native_windows_ready(),"gpu_bytes":r.retained_native_window_bytes(),"chunks":r.world_atlas_chunks(),"shell_chunks":r.world_shell_chunks(),
@@ -6808,6 +6811,7 @@ impl App {
             value["weather_fx"]=self.weather_status();
             value["standing_trees"]=self.standing_tree_status();
             value["foot_shade"] = self.foot_shade_status();
+            value["close_facades"]=self.streaming.as_ref().map_or(serde_json::Value::Null,|s|s.close.status(&s.cache));
             value["paint_material"] = self.paint_status();
             value["shop_sign_material"] = self.shop_signs_status();
             value["window_material"] = self.gpu.as_ref().map(|gpu|serde_json::json!({
@@ -7887,6 +7891,7 @@ impl ApplicationHandler<Event> for App {
             Event::StreamWaterFailed(key,error)=>{if let Some(stream)=&mut self.streaming{let _=stream.fail_water(&key,error);}}
             Event::StreamStaticTram(done)=>{if let Some(stream)=&mut self.streaming{match stream.complete_static_tram(*done){Ok(accepted)=>self.profiler.marker("static_tram_projection",serde_json::json!({"accepted":accepted})),Err(error)=>tracing::debug!(%error,"retired static tram projection")}}}
             Event::StreamStaticTramFailed(key,error)=>{if let Some(stream)=&mut self.streaming{let _=stream.fail_static_tram(&key,error);}}
+            Event::CloseFacade(done)=>{if let Some(stream)=&mut self.streaming&&let Err(error)=stream.finish_close(*done,self.gpu.as_mut().map(|g|&mut g.renderer)){tracing::warn!(%error,"close source completion refused; preserving current page");}}
             Event::StreamFootShade(done) => {
                 if let Some(stream)=&mut self.streaming {
                     match stream.complete_foot_shade(*done) {
@@ -8436,6 +8441,7 @@ impl ApplicationHandler<Event> for App {
                         return;
                     }
                 }
+                if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!self.funicular.active()&&!self.metro_trip.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
                 self.maybe_prepare_hospital();

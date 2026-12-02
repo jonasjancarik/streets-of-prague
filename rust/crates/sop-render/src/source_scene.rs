@@ -1594,7 +1594,7 @@ impl Renderer {
                 }
                 let mut facade_state = None;
                 for page in self.pages.values().filter(|p| p.ready) {
-                    for chunk in &page.stone {
+                    for chunk in page.stone.iter().chain(page.close.iter().flat_map(|p|&p.parts)) {
                         stats.world_chunks += 1;
                         if !chunk
                             .visibility

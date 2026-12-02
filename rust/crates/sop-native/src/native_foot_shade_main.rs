@@ -67,6 +67,6 @@ impl Streaming {
 }
 impl App {
     pub(super) fn foot_shade_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.facade_cache.is_some()&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.foot_shade_ready()),"gpu_error":self.gpu.as_ref().and_then(|g|g.foot_shade_error.as_deref()),"cpu":self.streaming.as_ref().map(Streaming::foot_shade_status),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.retained_foot_shade_gpu_bytes()),"renderer_cpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.retained_foot_shade_cpu_bytes()),"gpu_tiles":self.gpu.as_ref().map_or(0,|g|g.renderer.foot_shade_tiles())})
+        serde_json::json!({"requested":(self.options.facade_cache.is_some()||self.options.stream)&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.foot_shade_ready()),"gpu_error":self.gpu.as_ref().and_then(|g|g.foot_shade_error.as_deref()),"cpu":self.streaming.as_ref().map(Streaming::foot_shade_status),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.retained_foot_shade_gpu_bytes()),"renderer_cpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.retained_foot_shade_cpu_bytes()),"gpu_tiles":self.gpu.as_ref().map_or(0,|g|g.renderer.foot_shade_tiles())})
     }
 }

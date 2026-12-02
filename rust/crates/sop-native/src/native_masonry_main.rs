@@ -26,6 +26,6 @@ pub async fn prepare(
 }
 impl App {
     pub(super) fn masonry_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.facade_cache.is_some()&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_masonry_ready()),"error":self.gpu.as_ref().and_then(|g|g.masonry_error.as_deref()),"cpu_bytes":self.masonry_source.as_ref().map(|m|m.retained_cpu_bytes()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.retained_native_masonry_texture_bytes()),"chunks":self.gpu.as_ref().map_or(0,|g|g.renderer.world_masonry_chunks())})
+        serde_json::json!({"requested":(self.options.facade_cache.is_some()||self.options.stream)&&self.options.source_atmosphere,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_masonry_ready()),"error":self.gpu.as_ref().and_then(|g|g.masonry_error.as_deref()),"cpu_bytes":self.masonry_source.as_ref().map(|m|m.retained_cpu_bytes()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.retained_native_masonry_texture_bytes()),"chunks":self.gpu.as_ref().map_or(0,|g|g.renderer.world_masonry_chunks())})
     }
 }

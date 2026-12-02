@@ -63,6 +63,7 @@ mod buffer_upload;
 pub mod diagnostics;
 pub mod display_textures;
 pub mod facade_atlas;
+pub mod close_facades;
 mod facade_tables;
 pub mod grade;
 pub mod masonry_mask;
@@ -1138,7 +1139,7 @@ impl Renderer {
                 }
                 pass.set_pipeline(&self.pipeline);
                 for page in self.pages.values().filter(|p| p.ready) {
-                    for chunk in &page.stone {
+                    for chunk in page.stone.iter().chain(page.close.iter().flat_map(|p|&p.parts)) {
                         stats.world_chunks += 1;
                         if !chunk
                             .visibility

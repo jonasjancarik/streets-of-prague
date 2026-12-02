@@ -1,0 +1,396 @@
+//! Live Source close-wall producer over the exact retained native shell context.
+//! No geometry cache, new RNG, renderer-derived physics or frame clock.
+use crate::{MapIndex, Vertex, streaming::Ticket};
+use anyhow::{Context as _, Result, ensure};
+use std::{
+    collections::BTreeMap,
+    mem::size_of,
+    sync::{Arc, OnceLock, Weak},
+};
+mod cell;
+mod complete;
+mod flight;
+pub use complete::{Complete, prepare_complete, prepare_complete_bounded};
+mod mask;
+pub use mask::{Mask, masked_indices};
+mod geometry;
+pub mod label_art;
+pub mod labels;
+pub use flight::{FLIGHT_TRIANGLES, FLIGHT_VERTICES, Flight};
+#[derive(serde::Deserialize)]
+pub struct Tables {
+    pub f_ground: [f64; 5],
+    pub f_storey: [f64; 5],
+    pub f_bay: [f64; 5],
+    pub f_up: Vec<usize>,
+    pub f_door: Vec<usize>,
+    pub f_wall: Vec<usize>,
+    pub f_mod: Vec<f64>,
+    pub f_elevation: Vec<usize>,
+    pub f_panel: Vec<usize>,
+    pub f_street_width: Vec<f64>,
+    pub door_plates: [f64; 3],
+    pub plaque: [f64; 2],
+    pub flowers: f64,
+    pub shopfronts: Vec<usize>,
+    pub gates: Vec<usize>,
+    pub openings: Vec<Vec<Vec<f64>>>,
+    pub caps: Vec<Vec<[f64; 2]>>,
+    pub words: Vec<String>,
+    pub trades: BTreeMap<String, [i32; 2]>,
+}
+pub fn tables() -> &'static Tables {
+    static T: OnceLock<Tables> = OnceLock::new();
+    T.get_or_init(|| {
+        serde_json::from_slice(include_bytes!("../../../assets/close-facade-data-v1.json"))
+            .expect("generated Source facade tables")
+    })
+}
+pub const WORK: usize = 20_000_000;
+pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
+pub const VERTICES: usize = 131070;
+#[derive(Clone, Copy)]
+pub struct InputVertex {
+    pub vertex: Vertex,
+    pub facade: [f32; 4],
+    pub sky: f32,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Link {
+    pub chunk: usize,
+    pub first: usize,
+    pub count: usize,
+}
+pub struct GroupSpec {
+    pub id: u32,
+    pub parents: Vec<u32>,
+    pub normal: [f32; 3],
+}
+pub struct Wall {
+    pub id: u32,
+    pub parents: Vec<u32>,
+    pub input: Vec<InputVertex>,
+    pub links: Vec<Link>,
+    pub bounds: [[f32; 3]; 2],
+    pub normal: [f32; 3],
+    pub shops: Vec<[f32; 3]>,
+    pub plaques: Vec<f32>,
+}
+impl Wall {
+    pub fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.parents.capacity() * 4
+            + self.input.capacity() * size_of::<InputVertex>()
+            + self.links.capacity() * size_of::<Link>()
+            + self.shops.capacity() * 12
+            + self.plaques.capacity() * 4
+    }
+    pub fn distance(&self, eye: [f64; 3]) -> Option<f64> {
+        let b = self.bounds;
+        let facing = (eye[0] - (f64::from(b[0][0]) + f64::from(b[1][0])) * 0.5)
+            * f64::from(self.normal[0])
+            + (eye[2] - (f64::from(b[0][2]) + f64::from(b[1][2])) * 0.5)
+                * f64::from(self.normal[2]);
+        if facing < -0.3 {
+            return None;
+        }
+        let d = |i: usize| {
+            (f64::from(b[0][i]) - eye[i])
+                .max(0.)
+                .max(eye[i] - f64::from(b[1][i]))
+        };
+        Some(d(0).hypot(d(2)).max(facing).hypot(d(1)))
+    }
+}
+pub struct Source {
+    pub context_work: usize,
+    pub walls: Vec<Wall>,
+    pub digest: [u8; 32],
+    pub tile: crate::streaming::TileId,
+    pub bytes: usize,
+    owner: Weak<MapIndex>,
+}
+impl Source {
+    pub fn new(
+        index: &Arc<MapIndex>,
+        tile: crate::streaming::TileId,
+        digest: [u8; 32],
+        walls: Vec<Wall>,
+    ) -> Result<Self> {
+        let bytes = size_of::<Self>()
+            + walls.capacity() * size_of::<Wall>()
+            + walls.iter().map(Wall::bytes).sum::<usize>();
+        ensure!(
+            bytes <= 8 * 1024 * 1024,
+            "close Source input retained bound"
+        );
+        Ok(Self {
+            context_work: 0,
+            walls,
+            digest,
+            tile,
+            bytes,
+            owner: Arc::downgrade(index),
+        })
+    }
+    pub fn owns(&self, index: &Arc<MapIndex>) -> bool {
+        self.owner.ptr_eq(&Arc::downgrade(index)) && self.owner.strong_count() > 0
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub ticket: Ticket,
+    pub wall: u32,
+    pub generation: u64,
+    pub digest: [u8; 32],
+}
+pub fn pick(seed: f64, column: f64, salt: f64) -> f64 {
+    let n = (seed * 97. + column * 53. + salt * 181.) % 997.;
+    ((n * (n + 71.) + 241.) % 997.) / 997.
+}
+pub fn module(w: f64, bay: usize, floor: usize, bays: usize) -> usize {
+    let t = tables();
+    let packed = ((w - w.floor()) * 32768.).floor();
+    let look = (packed as usize % 16).min(t.f_mod.len() - 1);
+    let seed = packed % 997.;
+    let c = (w * 262144.).floor() as usize % 8;
+    if look == 3 || look == 10 {
+        let r = look == 10;
+        if bays < 3 {
+            return if r {
+                if floor > 0 { 120 } else { 127 }
+            } else if floor > 0 {
+                27
+            } else {
+                33
+            };
+        }
+        let p = t.f_panel[if r { 24 } else { 0 }
+            + if packed >= 16384. { 12 } else { 0 }
+            + if floor > 0 { 6 } else { 0 }
+            + bay % 6];
+        return if [122, 123].contains(&p) && pick(seed, (bay + floor * 23) as f64, 11.) < 0.38 {
+            125
+        } else {
+            p
+        };
+    }
+    if floor == 0 {
+        let run = bays.min(8);
+        let entrance = (pick(seed, 0., 1.) * run as f64).floor() as usize;
+        let residential = w.floor() < 2. && c >= 5;
+        if bay % run == entrance {
+            if residential {
+                return t.f_door[look * 3];
+            }
+            let d = t.f_door[look * 3 + (pick(seed, (bay / run) as f64, 2.) * 3.).floor() as usize];
+            return if d == 19 { 18 } else { d };
+        }
+        if residential {
+            return t.f_elevation[look * 10
+                + if bay % run == (entrance + 1) % run {
+                    9
+                } else {
+                    8
+                }];
+        }
+        return t.f_wall[look * 4 + (pick(seed, (bay / 3) as f64, 3.) * 4.).floor() as usize];
+    }
+    if look == 13 {
+        return if bays >= 4 && (bay == 0 || bay == bays - 1) {
+            113
+        } else {
+            77
+        };
+    }
+    if look == 4 {
+        return t.f_up[look * 6 + (pick(seed, (floor) as f64, 4.) * 6.).floor() as usize];
+    }
+    let edge = bay.min(bays - 1 - bay);
+    let accent = bays >= 3
+        && match c % 3 {
+            0 => edge == 0,
+            1 => edge == (bays - 1) / 2,
+            _ => edge % 2 == 1,
+        };
+    let role = if floor == 1 || look == 8 {
+        usize::from(accent)
+    } else if floor == 2 {
+        2
+    } else {
+        3
+    };
+    t.f_elevation[look * 10 + c % 2 * 4 + role]
+}
+pub struct Meter {
+    pub limit: usize,
+    pub work: usize,
+    pub output_bytes: usize,
+    pub scratch: usize,
+}
+impl Meter {
+    pub fn tick(&mut self, n: usize) -> Result<()> {
+        self.work = self.work.checked_add(n).context("close work overflow")?;
+        ensure!(self.work <= WORK, "close Source work cap");
+        Ok(())
+    }
+    pub fn bytes(&mut self, n: usize) -> Result<()> {
+        self.output_bytes = self
+            .output_bytes
+            .checked_add(n)
+            .context("close output overflow")?;
+        ensure!(
+            self.output_bytes * 2 + self.scratch <= self.limit,
+            "close actual same64MiB phase"
+        );
+        Ok(())
+    }
+}
+pub(crate) use geometry::prepare_limited;
+pub use geometry::{Prepared, Step, prepare};
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Source authored wall-space contract and explicit ownership inputs"
+)]
+pub(crate) fn gather(
+    index: &Arc<MapIndex>,
+    tile: crate::streaming::TileId,
+    digest: [u8; 32],
+    specs: Vec<GroupSpec>,
+    v: &[Vertex],
+    a: &[[f32; 4]],
+    p: &[u32],
+    sky: &[f32],
+    excluded: &[u32],
+    rays: &[[f64; 7]],
+) -> Result<(Source, BTreeMap<u32, usize>)> {
+    let context_work = specs
+        .len()
+        .checked_mul(p.len().saturating_mul(2) + rays.len().saturating_mul(2))
+        .context("close context work overflow")?;
+    ensure!(context_work <= WORK, "close context scan work admission");
+    let mut walls = Vec::new();
+    let mut owners = BTreeMap::new();
+    for spec in specs {
+        if spec
+            .parents
+            .iter()
+            .any(|id| excluded.binary_search(id).is_ok())
+        {
+            continue;
+        }
+        let count = p
+            .iter()
+            .filter(|id| spec.parents.binary_search(id).is_ok())
+            .count();
+        if count == 0 {
+            continue;
+        }
+        let mut input = Vec::new();
+        input.try_reserve_exact(count * 3)?;
+        let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+        let mut valid = true;
+        for (t, id) in p.iter().enumerate() {
+            if spec.parents.binary_search(id).is_err() {
+                continue;
+            }
+            if a[t * 3][2] <= 0. || !(0.0..5.0).contains(&a[t * 3][3]) {
+                valid = false;
+                break;
+            }
+            for i in t * 3..t * 3 + 3 {
+                for k in 0..3 {
+                    bounds[0][k] = bounds[0][k].min(v[i].position[k]);
+                    bounds[1][k] = bounds[1][k].max(v[i].position[k]);
+                }
+                input.push(InputVertex {
+                    vertex: v[i],
+                    facade: a[i],
+                    sky: sky[i],
+                });
+            }
+        }
+        if !valid || bounds[1][1] - bounds[0][1] < 2. {
+            continue;
+        }
+        let mut shops = Vec::new();
+        let mut plaques = Vec::new();
+        let [nx, _, nz] = spec.normal.map(f64::from);
+        let mx = (f64::from(bounds[0][0]) + f64::from(bounds[1][0])) * 0.5;
+        let mz = (f64::from(bounds[0][2]) + f64::from(bounds[1][2])) * 0.5;
+        for r in rays {
+            let [x, z] = [r[0], -r[1]];
+            if x < f64::from(bounds[0][0]) - 20.
+                || x > f64::from(bounds[1][0]) + 20.
+                || z < f64::from(bounds[0][2]) - 20.
+                || z > f64::from(bounds[1][2]) + 20.
+            {
+                continue;
+            }
+            let dx = r[2] - x;
+            let dz = -r[3] - z;
+            let length = dx.hypot(dz);
+            if length <= 0. {
+                continue;
+            }
+            let dx = dx / length;
+            let dz = dz / length;
+            let facing = dx * nx + dz * nz;
+            if facing > -0.65 {
+                continue;
+            }
+            let reach = ((mx - x) * nx + (mz - z) * nz) / facing;
+            if reach < 2. || reach > length + 3. || length - reach > r[4] {
+                continue;
+            }
+            let x = x + dx * reach;
+            let z = z + dz * reach;
+            if x < f64::from(bounds[0][0]) - 0.15
+                || x > f64::from(bounds[1][0]) + 0.15
+                || z < f64::from(bounds[0][2]) - 0.15
+                || z > f64::from(bounds[1][2]) + 0.15
+            {
+                continue;
+            }
+            let first = input[0];
+            let along = input.iter().skip(1).find_map(|q| {
+                let dx = f64::from(q.vertex.position[0]) - f64::from(first.vertex.position[0]);
+                let dz = f64::from(q.vertex.position[2]) - f64::from(first.vertex.position[2]);
+                let d = dx * dx + dz * dz;
+                (d >= 0.25).then(|| {
+                    f64::from(first.facade[0])
+                        + (f64::from(q.facade[0]) - f64::from(first.facade[0]))
+                            * ((x - f64::from(first.vertex.position[0])) * dx
+                                + (z - f64::from(first.vertex.position[2])) * dz)
+                            / d
+                })
+            });
+            if let Some(u) = along.filter(|u| u.is_finite()) {
+                if r[4] == 12. {
+                    plaques.push(u as f32);
+                } else {
+                    shops.push([u as f32, r[5] as f32, r[6] as f32]);
+                }
+            }
+        }
+        for id in &spec.parents {
+            ensure!(
+                owners.insert(*id, walls.len()).is_none(),
+                "close parent belongs to two groups"
+            );
+        }
+        walls.push(Wall {
+            id: spec.id,
+            parents: spec.parents,
+            input,
+            links: Vec::new(),
+            bounds,
+            normal: spec.normal,
+            shops,
+            plaques,
+        });
+    }
+    let mut source = Source::new(index, tile, digest, walls)?;
+    source.context_work = context_work;
+    Ok((source, owners))
+}

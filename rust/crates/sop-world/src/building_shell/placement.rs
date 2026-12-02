@@ -1,5 +1,5 @@
 use super::*;
-type Placed = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>, Vec<u32>);
+type Placed = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>, Vec<u32>,Vec<crate::building_close::GroupSpec>);
 type Split = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>);
 use std::{
     collections::{HashMap, HashSet},
@@ -693,8 +693,14 @@ pub(super) fn place(
     }
     mapped.sort_unstable();
     mapped.dedup();
+    let specs=walls.iter().filter_map(|wall|{
+        let a=attrs[wall.tris[0]*3];let width=a[2]%1024.;
+        if !(2.0..=100.0).contains(&width)||a[3].floor()>=5.||!wall.tris.iter().all(|t|attrs[t*3][2]%1024.==width&&attrs[t*3][3]==a[3]){return None;}
+        let mut parents=wall.tris.iter().map(|t|*t as u32).collect::<Vec<_>>();parents.sort_unstable();
+        Some(crate::building_close::GroupSpec{id:parents[0],parents,normal:[wall.nx as f32,0.,wall.nz as f32]})
+    }).collect();
     let (v, a, p) = split(vertices, attrs, walls, stats)?;
-    Ok((v, a, p, mapped))
+    Ok((v, a, p, mapped,specs))
 }
 fn split(v: Vec<Vertex>, a: Vec<[f32; 4]>, walls: Vec<Wall>, stats: &mut Stats) -> Result<Split> {
     let mut pieces = HashMap::<usize, Vec<(Vec<[f64; 3]>, i32)>>::new();

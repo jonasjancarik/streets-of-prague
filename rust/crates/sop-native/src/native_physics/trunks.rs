@@ -858,7 +858,7 @@ impl Scene {
             .and_then(|b| b.checked_add(primitive))
             .and_then(|b| b.checked_add(needed * SHAPE_BYTES))
             .ok_or(Error::Limit)?;
-        let colliders = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>() + needed;
+        let colliders = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>() + needed + self.doorsteps.as_ref().map_or(0,|s|s.count());
         if shape > self.limits.shape_bytes || colliders > self.limits.colliders {
             if self.trunks.is_none() {
                 self.trunks = cold.take();

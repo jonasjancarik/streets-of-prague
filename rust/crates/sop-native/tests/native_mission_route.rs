@@ -123,6 +123,7 @@ fn tile(index: Arc<MapIndex>, id: TileId, connected: bool) -> PreparedTile {
     .unwrap();
     let world_pin = sop_world::tile_job::WorldPin::prepare(&world, metadata_bytes.len()).unwrap();
     PreparedTile {
+        close:Arc::new(Vec::new()),
         shell: Ok(None),
         shell_requested: false,
         land_use:Ok(None),mapped_fences:Ok(None),static_tram:Ok(None),lamp_rails:Ok(None),

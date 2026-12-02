@@ -51,7 +51,7 @@ pub struct Inputs {
     tile: crate::streaming::TileId,
     owner: Weak<MapIndex>,
     pub shapes: Vec<Shape>,
-    rays: Vec<[f64; 5]>,
+    rays: Vec<[f64; 7]>,
     pub bytes: usize,
     pub digest: [u8; 32],
 }
@@ -116,6 +116,7 @@ impl Inputs {
         }
         #[derive(serde::Deserialize)]
         struct Shops {
+            trades:Vec<String>,
             shops: Vec<[f64; 5]>,
         }
         #[derive(serde::Deserialize)]
@@ -129,13 +130,16 @@ impl Inputs {
                 ensure!(raw.len() <= 2 * 1024 * 1024, "shell mapped encoded bound");
                 hashes.extend(crate::asset_hash::sha256(&raw));
                 if path == "shops.json" {
-                    for r in serde_json::from_slice::<Shops>(&raw)?.shops {
-                        rays.push([r[0], r[1], r[2], r[3], 10.]);
+                    let data=serde_json::from_slice::<Shops>(&raw)?;
+                    for r in data.shops {
+                        let name=data.trades.get(r[4]as usize).context("actual shop trade ordinal")?;
+                        let [stock,word]=crate::building_close::tables().trades.get(name).copied().unwrap_or([-1,-1]);
+                        rays.push([r[0], r[1], r[2], r[3], 10.,f64::from(stock),f64::from(word)]);
                     }
                 } else {
                     for r in serde_json::from_slice::<Furniture>(&raw)?.plaques {
                         ensure!(r.len() >= 4, "shell actual plaque ray");
-                        rays.push([r[0], r[1], r[2], r[3], 12.]);
+                        rays.push([r[0], r[1], r[2], r[3], 12.,-1.,-1.]);
                     }
                 }
             }
@@ -145,7 +149,7 @@ impl Inputs {
             "shell actual frontage coordinates"
         );
         let bytes = size_of::<Self>()
-            + rays.capacity() * size_of::<[f64; 5]>()
+            + rays.capacity() * size_of::<[f64; 7]>()
             + shapes.capacity() * size_of::<Shape>()
             + shapes
                 .iter()
@@ -186,6 +190,7 @@ pub struct Stats {
     preparation_limit: usize,
 }
 pub struct Prepared {
+    pub close:Result<Arc<crate::building_close::Source>,String>,
     pub chunks: Vec<StoneChunk>,
     pub parents: Vec<u32>,
     pub stats: Stats,
@@ -247,6 +252,7 @@ impl Prepared {
         mesh.visibility.sort_unstable_by_key(|r| r.vertices.start);
         Ok((
             Receipt {
+                close:self.close,
                 stats: self.stats,
                 source_digest: self.source_digest,
                 owner: self.owner,
@@ -256,14 +262,19 @@ impl Prepared {
     }
 }
 pub struct Receipt {
+    pub close:Result<Arc<crate::building_close::Source>,String>,
     pub stats: Stats,
     pub source_digest: [u8; 32],
     owner: Weak<MapIndex>,
 }
 impl Receipt {
+    pub fn retained_context_bytes(&self)->usize {
+        size_of::<Self>()+self.close.as_ref().map_or_else(|e|e.capacity(),|s|s.bytes+2*size_of::<usize>())
+    }
     pub fn owns(&self, index: &Arc<MapIndex>) -> bool {
         self.owner.ptr_eq(&Arc::downgrade(index)) && self.owner.strong_count() > 0
     }
+    pub fn close_status(&self)->serde_json::Value{match &self.close{Ok(s)=>serde_json::json!({"groups":s.walls.len(),"context_bytes":s.bytes,"context_work":s.context_work,"wall_ids":s.walls.iter().take(32).map(|w|w.id).collect::<Vec<_>>()}),Err(e)=>serde_json::json!({"error":e})}}
 }
 pub(super) fn charge(work: &mut u64, n: u64) -> Result<()> {
     *work = work.checked_add(n).context("shell work overflow")?;
@@ -280,7 +291,7 @@ pub(crate) fn preparation_bound(input: &Inputs, raw: &[u8]) -> Result<usize> {
             .try_into()?,
     ) as usize;
     ensure!(n <= 262144 / 3, "shell existing IPR vertex domain");
-    let bound = input.bytes + raw.len() + n * 4096 + 2 * 1024 * 1024;
+    let bound = input.bytes + raw.len() + n * 4096 + 10 * 1024 * 1024;
     ensure!(
         bound <= crate::facade_route::MAX_PREPARATION_BYTES,
         "shell existing facade preparation envelope"
@@ -326,9 +337,12 @@ pub(crate) fn prepare_limited(
         preparation_limit: limit,
         ..Default::default()
     };
-    let (faces, attrs, parents, mapped) =
+    let (faces, attrs, parents, mapped,specs) =
         placement::place(world, input, raw, mesh.vertices, &mut stats)?;
     let sky = sky::prepare(world, input, &faces, &attrs, &mut stats.work)?;
+    let mut digest=Vec::from(crate::asset_hash::sha256(raw));digest.extend(input.digest);digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&faces)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&attrs)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&sky)));digest.extend(crate::asset_hash::sha256(include_bytes!("../../../assets/close-facade-data-v1.json")));let digest=crate::asset_hash::sha256(&digest);
+    let (mut close,close_owners)=match crate::building_close::gather(&world.index,input.tile,digest,specs,&faces,&attrs,&parents,&sky,excluded,&input.rays){Ok((s,o))=>(Ok(s),o),Err(e)=>(Err(format!("{e:#}")),BTreeMap::new())};
+    if let Ok(source)=&close{charge(&mut stats.work,source.context_work as u64)?;}
     let mut groups = BTreeMap::<(i32, i32), Vec<usize>>::new();
     let mut selected = Vec::new();
     for t in 0..parents.len() {
@@ -362,6 +376,7 @@ pub(crate) fn prepare_limited(
             indices.try_reserve_exact(batch.len() * 3)?;
             let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
             for &t in batch {
+                if let(Ok(source),Some(&owner))=(&mut close,close_owners.get(&parents[t])){let first=indices.len();let links=&mut source.walls[owner].links;if let Some(link)=links.last_mut().filter(|l|l.chunk==chunks.len()&&l.first+l.count==first){link.count+=3;}else{links.push(crate::building_close::Link{chunk:chunks.len(),first,count:3});}}
                 for v in t * 3..t * 3 + 3 {
                     let p = faces[v];
                     for i in 0..3 {
@@ -398,23 +413,24 @@ pub(crate) fn prepare_limited(
             });
         }
     }
+    if let Ok(source)=&mut close{source.bytes=std::mem::size_of_val(source)+source.walls.capacity()*std::mem::size_of::<crate::building_close::Wall>()+source.walls.iter().map(crate::building_close::Wall::bytes).sum::<usize>();}
+    if close.as_ref().is_ok_and(|source|source.bytes>8*1024*1024){close=Err("shell linked close context exceeds 8MiB".into());}
     stats.output_triangles = chunks.iter().map(|c| c.indices.len() / 3).sum();
     stats.eligible_triangles = selected.len();
     stats.bytes = size_of::<Prepared>()
         + selected.capacity() * 4
         + chunks.capacity() * size_of::<StoneChunk>()
-        + chunks.iter().map(StoneChunk::retained_bytes).sum::<usize>();
+        + chunks.iter().map(StoneChunk::retained_bytes).sum::<usize>()+close.as_ref().map_or_else(|e|e.capacity(),|s|s.bytes);
     ensure!(
         stats.bytes <= crate::facade_route::MAX_RETAINED_BYTES,
         "shell existing facade retained envelope"
     );
-    let mut digest = Vec::from(crate::asset_hash::sha256(raw));
-    digest.extend(input.digest);
     Ok(Prepared {
+        close:close.map(Arc::new),
         chunks,
         parents: selected,
         stats,
-        source_digest: crate::asset_hash::sha256(&digest),
+        source_digest: digest,
         owner: Arc::downgrade(&world.index),
     })
 }

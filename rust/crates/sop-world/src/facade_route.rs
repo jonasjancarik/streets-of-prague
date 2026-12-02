@@ -37,6 +37,17 @@ pub struct FacadeChunk {
     pub family: FacadeFamily,
     pub geometry: StoneChunk,
 }
+/// Complete live producer output over the same seventeen admitted surface kinds.
+/// No coarse visibility mutation occurs here; the host publishes its exact
+/// parent-index replacement only after every family and sidecar is ready.
+pub fn partition_complete(facade:&building_stone::PreparedFacade)->Result<Vec<FacadeChunk>>{
+    let mut out=partition(facade.stone())?.into_iter().map(|geometry|FacadeChunk{family:FacadeFamily::Stone,geometry}).collect::<Vec<_>>();
+    for family in[FacadeFamily::Paint,FacadeFamily::Finish,FacadeFamily::ShopSign,FacadeFamily::Metal,FacadeFamily::Masonry,FacadeFamily::Display,FacadeFamily::Atlas]{
+        out.extend(display::partition(facade.complete(),family)?.into_iter().map(|geometry|FacadeChunk{family,geometry}));
+    }
+    ensure!(out.iter().map(|c|c.geometry.indices.len()/3).sum::<usize>()==facade.triangle_counts().iter().sum::<usize>(),"complete native wall family partition");
+    Ok(out)
+}
 impl FacadeChunk {
     pub fn bytes(&self) -> usize {
         self.geometry.bytes()

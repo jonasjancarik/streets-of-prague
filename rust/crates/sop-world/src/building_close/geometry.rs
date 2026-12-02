@@ -1,0 +1,863 @@
+//! Source wall-space clipping. Original triangles remain the placement authority.
+use super::{
+    cell::{self, P, Shape, V},
+    *,
+};
+use crate::building_stone::{
+    self, FacadeInput, FacadeVertex, Limits, PreparedFacade, SourceIdentity,
+};
+use glam::DVec3;
+mod kit;
+
+/// Authored flight: render X/Z are map X/-Y; Y is absolute elevation.
+#[derive(Clone, Copy, Debug)]
+pub struct Step {
+    pub authored: [f32; 8],
+}
+impl Step {
+    pub fn contains(&self, x: f64, map_y: f64) -> bool {
+        let [a, b, c, d, ox, oz, _, _] = self.authored.map(f64::from);
+        let p = [x - a, -map_y - b];
+        let u = [c - a, d - b];
+        let det = cell::cross(u, [ox, oz]);
+        if det.abs() < 1e-10 {
+            return false;
+        }
+        let s = cell::cross(p, [ox, oz]) / det;
+        let t = cell::cross(u, p) / det;
+        (0. ..=1.).contains(&s) && (0. ..=1.).contains(&t)
+    }
+}
+pub struct Prepared {
+    pub key: Key,
+    pub source: Arc<Source>,
+    pub facade: PreparedFacade,
+    pub steps: Vec<Step>,
+    pub work: usize,
+    pub peak_bytes: usize,
+    flight_faces: Vec<(u32, [[f64; 3]; 3])>,
+    flight_draws: Vec<([Vertex; 3], [FacadeVertex; 3])>,
+    flight_feet: Vec<(u32, [f64; 8])>,
+}
+struct Output {
+    fields: [Vec<f32>; 12],
+    meter: Meter,
+    flight_faces: Vec<(u32, [[f64; 3]; 3])>,
+    flight_draws: Vec<([Vertex; 3], [FacadeVertex; 3])>,
+    flight_feet: Vec<(u32, [f64; 8])>,
+    flight_tag: Option<u32>,
+}
+impl Output {
+    fn new(scratch: usize, limit: usize) -> Self {
+        Self {
+            fields: std::array::from_fn(|_| Vec::new()),
+            flight_faces: Vec::new(),
+            flight_draws: Vec::new(),
+            flight_feet: Vec::new(),
+            flight_tag: None,
+            meter: Meter {
+                limit,
+                work: 0,
+                output_bytes: 0,
+                scratch,
+            },
+        }
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Source authored wall-space contract and explicit ownership inputs"
+    )]
+    fn emit(
+        &mut self,
+        src: &[InputVertex; 3],
+        poly: &[P],
+        layer: i32,
+        ao: f64,
+        kind: i32,
+        paint: Option<[f64; 3]>,
+        finish: Option<f64>,
+        bay: f64,
+    ) -> Result<()> {
+        self.meter.tick(poly.len() + 3)?;
+        let a = src[0].facade;
+        let b = src[1].facade;
+        let c = src[2].facade;
+        let av = [f64::from(a[0]), f64::from(a[1])];
+        let uv = [
+            (f64::from(b[0]) - f64::from(a[0])),
+            (f64::from(b[1]) - f64::from(a[1])),
+        ];
+        let vv = [
+            (f64::from(c[0]) - f64::from(a[0])),
+            (f64::from(c[1]) - f64::from(a[1])),
+        ];
+        let det = cell::cross(uv, vv);
+        ensure!(det.abs() >= 1e-6, "close singular source triangle");
+        let mut points = poly.to_vec();
+        let bounds = [
+            av,
+            [f64::from(b[0]), f64::from(b[1])],
+            [f64::from(c[0]), f64::from(c[1])],
+        ];
+        for j in 0..3 {
+            points = clip(&points, bounds[j], bounds[(j + 1) % 3], det.signum());
+            self.meter.tick(points.len())?;
+            if points.len() < 3 {
+                return Ok(());
+            }
+        }
+        let x = DVec3::from_array(src[0].vertex.position.map(f64::from));
+        let u = DVec3::from_array(src[1].vertex.position.map(f64::from)) - x;
+        let v = DVec3::from_array(src[2].vertex.position.map(f64::from)) - x;
+        let n = u.cross(v).normalize();
+        let place = |p: P| {
+            let dx = [p.x - av[0], p.y - av[1]];
+            let a = cell::cross(dx, vv) / det;
+            let b = cell::cross(uv, dx) / det;
+            (x + u * a + v * b + n * p.z, a, b)
+        };
+        for i in 1..points.len() - 1 {
+            let mut p = [points[0], points[i], points[i + 1]];
+            if det < 0. {
+                p.reverse();
+            }
+            let q = p.map(place);
+            let normal = (q[1].0 - q[0].0).cross(q[2].0 - q[0].0);
+            if normal.length_squared() < 1e-14 {
+                continue;
+            }
+            let normal = normal.normalize();
+            if let Some(tag) = self.flight_tag {
+                ensure!(
+                    self.flight_faces.len() < 8192,
+                    "complete Source stair emitter bound"
+                );
+                self.flight_faces.push((tag, q.map(|p| p.0.to_array())));
+            }
+            ensure!(
+                self.fields[0].len() / 3 + 3 <= VERTICES,
+                "close complete vertex cap"
+            );
+            self.meter.bytes(3 * 72)?;
+            for (j, p) in p.into_iter().enumerate() {
+                let (world, u, v) = q[j];
+                self.fields[0].extend(world.to_array().map(|n| n as f32));
+                self.fields[1].extend(normal.to_array().map(|n| n as f32));
+                self.fields[2].extend(
+                    paint
+                        .unwrap_or_else(|| {
+                            std::array::from_fn(|k| {
+                                let a = f64::from(src[0].vertex.color[k]);
+                                a + u
+                                    * (f64::from(src[1].vertex.color[k])
+                                        - f64::from(src[0].vertex.color[k]))
+                                    + v * (f64::from(src[2].vertex.color[k])
+                                        - f64::from(src[0].vertex.color[k]))
+                            })
+                        })
+                        .map(|n| n as f32),
+                );
+                let along = p.word.map_or(p.x, |word| {
+                    (p.x / bay).floor() * bay + bay * (0.5 - (word - 0.5) / 1.55)
+                });
+                self.fields[3].extend([along as f32, p.y as f32, a[2], a[3]]);
+                self.fields[4].push(
+                    (f64::from(src[0].sky)
+                        + u * (f64::from(src[1].sky) - f64::from(src[0].sky))
+                        + v * (f64::from(src[2].sky) - f64::from(src[0].sky)))
+                        as f32,
+                );
+                let fascia = kind == 13;
+                let value = if fascia {
+                    finish.unwrap_or(0.) + 0.04 + 0.92 * p.light
+                } else {
+                    finish.unwrap_or(p.z)
+                };
+                self.fields[5].extend([
+                    layer as f32,
+                    if fascia || kind == 11 {
+                        ao
+                    } else {
+                        ao * p.light
+                    } as f32,
+                    kind as f32,
+                    value as f32,
+                ]);
+            }
+            if self.flight_tag.is_some() {
+                let first = self.fields[0].len() / 3 - 3;
+                let vertices = std::array::from_fn(|j| {
+                    let i = first + j;
+                    Vertex {
+                        position: self.fields[0][i * 3..i * 3 + 3].try_into().unwrap(),
+                        normal: self.fields[1][i * 3..i * 3 + 3].try_into().unwrap(),
+                        color: self.fields[2][i * 3..i * 3 + 3].try_into().unwrap(),
+                        uv: [0.; 2],
+                    }
+                });
+                let attrs = std::array::from_fn(|j| {
+                    let i = first + j;
+                    FacadeVertex {
+                        facade: self.fields[3][i * 4..i * 4 + 4].try_into().unwrap(),
+                        detail: self.fields[5][i * 4..i * 4 + 4].try_into().unwrap(),
+                        sky: self.fields[4][i],
+                    }
+                });
+                self.flight_draws.push((vertices, attrs));
+            }
+        }
+        Ok(())
+    }
+    fn sidecar(&mut self, field: usize, words: &[f32]) -> Result<()> {
+        self.meter.bytes(words.len() * 4)?;
+        self.fields[field].extend_from_slice(words);
+        Ok(())
+    }
+}
+fn clip(poly: &[P], a: V, b: V, sign: f64) -> Vec<P> {
+    if poly.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(poly.len() + 1);
+    let mut last = *poly.last().unwrap();
+    let edge = [b[0] - a[0], b[1] - a[1]];
+    let distance = |p: P| sign * cell::cross(edge, [p.x - a[0], p.y - a[1]]);
+    let mut d0 = distance(last);
+    for &p in poly {
+        let d = distance(p);
+        if (d >= 0.) != (d0 >= 0.) {
+            let t = d0 / (d0 - d);
+            out.push(P {
+                x: last.x + (p.x - last.x) * t,
+                y: last.y + (p.y - last.y) * t,
+                z: last.z + (p.z - last.z) * t,
+                light: last.light + (p.light - last.light) * t,
+                word: last.word.zip(p.word).map(|(a, b)| a + (b - a) * t),
+            });
+        }
+        if d >= 0. {
+            out.push(p);
+        }
+        last = p;
+        d0 = d;
+    }
+    out
+}
+fn on_wall(w: &Wall, x: f64, y: f64) -> bool {
+    w.input.as_chunks::<3>().0.iter().any(|t| {
+        let p = t.map(|v| [f64::from(v.facade[0]), f64::from(v.facade[1])]);
+        let c = std::array::from_fn::<_, 3, _>(|i| {
+            cell::cross(
+                [p[(i + 1) % 3][0] - p[i][0], p[(i + 1) % 3][1] - p[i][1]],
+                [x - p[i][0], y - p[i][1]],
+            )
+        });
+        c.iter().all(|v| *v >= -0.00001) || c.iter().all(|v| *v <= 0.00001)
+    })
+}
+fn world_at(w: &Wall, x: f64, y: f64) -> Option<DVec3> {
+    for t in w.input.as_chunks::<3>().0 {
+        let a = t[0].facade.map(f64::from);
+        let b = t[1].facade.map(f64::from);
+        let c = t[2].facade.map(f64::from);
+        let u = [b[0] - a[0], b[1] - a[1]];
+        let v = [c[0] - a[0], c[1] - a[1]];
+        let det = cell::cross(u, v);
+        if det.abs() < 1e-6 {
+            continue;
+        }
+        let p = [x - a[0], y - a[1]];
+        let s = cell::cross(p, v) / det;
+        let r = cell::cross(u, p) / det;
+        if s < -1e-5 || r < -1e-5 || s + r > 1.00001 {
+            continue;
+        }
+        let a = DVec3::from_array(t[0].vertex.position.map(f64::from));
+        return Some(
+            a + (DVec3::from_array(t[1].vertex.position.map(f64::from)) - a) * s
+                + (DVec3::from_array(t[2].vertex.position.map(f64::from)) - a) * r,
+        );
+    }
+    None
+}
+fn fits(w: &Wall, layer: usize, j: usize, bottom: f64, h: f64, bay: f64) -> bool {
+    let t = tables();
+    let mw = bay.min(t.f_street_width[layer]);
+    let start = j as f64 * bay + (bay - mw) * 0.5;
+    t.openings[layer].iter().all(|r| {
+        let lo = start + r[0] / 256. * mw - 0.045;
+        let hi = start + r[2] / 256. * mw + 0.045;
+        let peak = t.caps[layer].iter().fold(r[1], |y, p| y.min(p[1]));
+        let sill = bottom + (1. - r[3] / 512.) * h - 0.035;
+        let head = bottom + (1. - peak / 512.) * h + 0.055;
+        [lo, (lo + hi) * 0.5, hi].into_iter().all(|x| {
+            on_wall(w, x, sill) && on_wall(w, x, head) && on_wall(w, x, (sill + head) * 0.5)
+        })
+    })
+}
+fn color(hex: u32) -> [f64; 3] {
+    [16, 8, 0].map(|s| {
+        let n = f64::from((hex >> s) & 255) / 255.;
+        if n <= 0.04045 {
+            n / 12.92
+        } else {
+            ((n + 0.055) / 1.055).powf(2.4)
+        }
+    })
+}
+const FINISHES: [[u32; 2]; 6] = [
+    [0x415750, 0xe8d4ad],
+    [0x624343, 0xa85343],
+    [0x455263, 0xd8cbb3],
+    [0x76573e, 0xb99a70],
+    [0x444545, 0x819381],
+    [0x4a6062, 0xdbcbac],
+];
+const WALL_PAINT: [u32; 8] = [
+    0xe6e6e0, 0x3b3e3d, 0xd9d9d2, 0xb3271e, 0x6e4a33, 0x3f6a2c, 0xc8283a, 0xe9e3da,
+];
+
+pub fn prepare(source: Arc<Source>, key: Key) -> Result<Prepared> {
+    prepare_limited(source, key, PREPARATION_BYTES, &|| false)
+}
+pub(crate) fn prepare_limited(
+    source: Arc<Source>,
+    key: Key,
+    limit: usize,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Prepared> {
+    ensure!(
+        limit <= PREPARATION_BYTES && !cancelled(),
+        "close bounded producer phase/cancellation"
+    );
+    ensure!(
+        source.digest == key.digest && source.tile == key.ticket.tile,
+        "close source ticket/digest"
+    );
+    let w = source
+        .walls
+        .iter()
+        .find(|w| w.id == key.wall)
+        .context("close group absent")?;
+    ensure!(
+        w.input.len().is_multiple_of(3) && !w.input.is_empty(),
+        "close complete input"
+    );
+    let f = w.input[0].facade.map(f64::from);
+    let style = f[3].floor() as usize;
+    ensure!(style <= 1, "close current supported complete older houses");
+    let width = f[2] % 1024.;
+    let bays = (width / tables().f_bay[style] + 0.5).floor() as usize;
+    ensure!(bays > 0 && bays <= 35, "Source bays");
+    let bay = width / bays as f64;
+    let seed = ((f[3] - style as f64) * 32768.).floor() % 997.;
+    let ground = tables().f_ground[style];
+    let storey = tables().f_storey[style]
+        * (0.8 + (((f[3] - style as f64) * 1024.).floor() % 32.) * 0.45 / 31.);
+    let mut displays = BTreeMap::<usize, (i32, i32)>::new();
+    if bay >= 1.8 {
+        for &[u, stock, word] in &w.shops {
+            let j = (f64::from(u) / bay).floor() as i32;
+            let neighbour = if f64::from(u) / bay - f64::from(j) > 0.5 {
+                1
+            } else {
+                -1
+            };
+            for k in [j, j + neighbour, j - neighbour] {
+                if k < 0
+                    || k as usize >= bays
+                    || ((f64::from(k) + 0.5) * bay - f64::from(u)).abs() > 4.
+                    || displays.contains_key(&(k as usize))
+                {
+                    continue;
+                }
+                let layer = module(f[3], k as usize, 0, bays);
+                if tables().f_door.contains(&layer) && !tables().shopfronts.contains(&layer) {
+                    continue;
+                }
+                displays.insert(k as usize, (stock as i32, word as i32));
+                break;
+            }
+        }
+    }
+    let module_at = |j: usize, row: usize| {
+        if row == 0 && displays.contains_key(&j) {
+            if pick(seed, j as f64, 19.) < 0.5 {
+                58
+            } else {
+                66
+            }
+        } else {
+            module(f[3], j, row, bays)
+        }
+    };
+    // Complete admission includes every required auxiliary. Unsupported movable
+    // chalkboards are deliberately a whole-group refusal, never dropped geometry.
+    for (&j, &(_, word)) in &displays {
+        if [
+            "KAVÁRNA",
+            "PEKAŘSTVÍ",
+            "CUKRÁRNA",
+            "RESTAURACE",
+            "PIVNICE",
+            "BISTRO",
+            "ZMRZLINA",
+        ]
+        .iter()
+        .any(|s| tables().words.get(word as usize).is_some_and(|w| w == s))
+            && pick(seed, j as f64, 25.) < 0.55
+        {
+            anyhow::bail!("required authored movable chalkboard is not installed");
+        }
+    }
+    let mut out = Output::new(source.bytes + size_of::<Output>() + 64 * 1024, limit);
+    let mut shapes = BTreeMap::<usize, Shape>::new();
+    let mut eligibility = BTreeMap::new();
+    let mut modeled = false;
+    // Utility doors, mounted labels, and downpipes share the same Source masks.
+    let auxiliaries = kit::wall(w, width, bay, bays, ground, storey, style, seed, &module_at)?;
+    for src in w.input.as_chunks::<3>().0 {
+        ensure!(!cancelled(), "close Source triangle preparation cancelled");
+        let minx = src
+            .iter()
+            .map(|v| f64::from(v.facade[0]))
+            .fold(f64::INFINITY, f64::min);
+        let maxx = src
+            .iter()
+            .map(|v| f64::from(v.facade[0]))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let miny = src
+            .iter()
+            .map(|v| f64::from(v.facade[1]))
+            .fold(f64::INFINITY, f64::min);
+        let maxy = src
+            .iter()
+            .map(|v| f64::from(v.facade[1]))
+            .fold(f64::NEG_INFINITY, f64::max);
+        for face in &auxiliaries.faces {
+            out.emit(
+                src,
+                &face.points,
+                face.layer,
+                face.ao,
+                face.kind,
+                face.paint,
+                face.finish,
+                bay,
+            )?;
+        }
+        let band = |out: &mut Output, lo: f64, hi: f64| -> Result<()> {
+            if hi > lo {
+                out.emit(
+                    src,
+                    &[
+                        P::new(minx, lo, 0.),
+                        P::new(maxx, lo, 0.),
+                        P::new(maxx, hi, 0.),
+                    ],
+                    -1,
+                    1.,
+                    1,
+                    None,
+                    None,
+                    bay,
+                )?;
+                out.emit(
+                    src,
+                    &[
+                        P::new(minx, lo, 0.),
+                        P::new(maxx, hi, 0.),
+                        P::new(minx, hi, 0.),
+                    ],
+                    -1,
+                    1.,
+                    1,
+                    None,
+                    None,
+                    bay,
+                )?;
+            }
+            Ok(())
+        };
+        band(&mut out, miny, 0f64.min(maxy))?;
+        band(&mut out, (ground + 3. * storey).max(miny), maxy)?;
+        for row in 0..=3 {
+            let bottom = if row > 0 {
+                ground + (row - 1) as f64 * storey
+            } else {
+                0.
+            };
+            let h = if row > 0 { storey } else { ground };
+            if bottom >= maxy || bottom + h <= miny {
+                continue;
+            }
+            for j in ((minx / bay).floor().max(0.) as usize)
+                ..bays.min((maxx / bay).ceil().max(0.) as usize)
+            {
+                let layer = module_at(j, row);
+                let fits = *eligibility
+                    .entry((j, row))
+                    .or_insert_with(|| fits(w, layer, j, bottom, h, bay));
+                if !fits {
+                    let lo = j as f64 * bay;
+                    let hi = lo + bay;
+                    let top = bottom + h;
+                    out.emit(
+                        src,
+                        &[
+                            P::new(lo, bottom, 0.),
+                            P::new(hi, bottom, 0.),
+                            P::new(hi, top, 0.),
+                        ],
+                        layer as i32,
+                        1.,
+                        16,
+                        None,
+                        None,
+                        bay,
+                    )?;
+                    out.emit(
+                        src,
+                        &[
+                            P::new(lo, bottom, 0.),
+                            P::new(hi, top, 0.),
+                            P::new(lo, top, 0.),
+                        ],
+                        layer as i32,
+                        1.,
+                        16,
+                        None,
+                        None,
+                        bay,
+                    )?;
+                    continue;
+                }
+                let shop = row == 0 && tables().shopfronts.contains(&layer);
+                let group = j / 2;
+                let finish =
+                    FINISHES[(pick(seed, group as f64, 12.) * 6.).floor() as usize].map(color);
+                let awning = shop && pick(seed, group as f64, 13.) < 0.36;
+                let mapped = if row == 0 {
+                    displays.get(&j).copied()
+                } else {
+                    None
+                };
+                let other = if j.is_multiple_of(2) { j + 1 } else { j - 1 };
+                let sign = shop
+                    && mapped.map_or_else(
+                        || {
+                            !displays.contains_key(&other)
+                                && (j.is_multiple_of(2)
+                                    || !tables().shopfronts.contains(&module_at(j - 1, 0)))
+                        },
+                        |m| m.1 >= 0,
+                    );
+                let trade = mapped.map_or_else(
+                    || (pick(seed, group as f64, 9.) * 4.).floor() as i32,
+                    |m| m.1,
+                );
+                let furnishing = pick(seed, j as f64, 20. + row as f64);
+                let shape_key = layer * 4 + usize::from(row > 0) * 2 + usize::from(awning);
+                if let std::collections::btree_map::Entry::Vacant(e) = shapes.entry(shape_key) {
+                    ensure!(
+                        out.meter.scratch
+                            + out.meter.output_bytes * 2
+                            + 2 * 8192 * size_of::<cell::Tri>()
+                            <= limit,
+                        "close authored cell allocation phase"
+                    );
+                    let shape = cell::shape(
+                        layer,
+                        bay,
+                        h,
+                        bay.min(tables().f_street_width[layer]),
+                        row > 0,
+                        style,
+                        awning,
+                    )?;
+                    out.meter.tick(shape.tris.len() * 3)?;
+                    out.meter.scratch += shape.tris.capacity() * size_of::<cell::Tri>();
+                    ensure!(
+                        out.meter.scratch + out.meter.output_bytes * 2 <= limit,
+                        "Source shape cache same64MiB"
+                    );
+                    e.insert(shape);
+                }
+                for tri in &shapes[&shape_key].tris {
+                    out.meter.tick(1)?;
+                    let p = tri.p.map(|p| p.shifted(j as f64 * bay, bottom));
+                    if p.iter().all(|p| p.x > maxx)
+                        || p.iter().all(|p| p.x < minx)
+                        || p.iter().all(|p| p.y > maxy)
+                        || p.iter().all(|p| p.y < miny)
+                    {
+                        continue;
+                    }
+                    let pane = tri.kind == -1;
+                    let kind = if pane {
+                        1
+                    } else if (tri.kind == 13 && !sign) || matches!(tri.kind, -4..=-2) {
+                        11
+                    } else {
+                        tri.kind
+                    };
+                    let paint = match tri.kind {
+                        -2 => Some(color(0xddd8c8)),
+                        -3 => Some(color(0xd6ad2b)),
+                        -4 => Some(color(0x8d918d)),
+                        11 | 13 if shop => Some(finish[0]),
+                        12 if shop => Some(finish[1]),
+                        _ => None,
+                    };
+                    let value = if pane {
+                        Some(furnishing)
+                    } else if kind == 13 {
+                        Some(f64::from(trade))
+                    } else if kind == 9 {
+                        mapped.filter(|m| m.0 >= 0).map(|m| f64::from(m.0 + 1))
+                    } else {
+                        None
+                    };
+                    out.flight_tag = tri.flight.map(|i| ((j as u32) << 16) | i as u32);
+                    out.emit(src, &p, layer as i32, tri.ao, kind, paint, value, bay)?;
+                    out.flight_tag = None;
+                }
+                for face in kit::bay(
+                    layer, j, row, bay, h, style, seed, shop, sign, mapped, trade, &finish,
+                )? {
+                    let p = face
+                        .points
+                        .iter()
+                        .map(|p| p.shifted(0., bottom))
+                        .collect::<Vec<_>>();
+                    out.emit(
+                        src,
+                        &p,
+                        layer as i32,
+                        face.ao,
+                        face.kind,
+                        face.paint,
+                        face.finish,
+                        bay,
+                    )?;
+                    out.flight_tag = None;
+                }
+                if !tables().openings[layer].is_empty() {
+                    modeled = true;
+                }
+            }
+        }
+        kit::foot(&mut out, w, src, bay, bays, ground, style, &module_at)?;
+    }
+    ensure!(
+        modeled && !out.fields[0].is_empty(),
+        "Source modeled wall absent"
+    );
+    for (field, words) in [
+        (8, auxiliaries.plates),
+        (9, auxiliaries.plaques),
+        (10, auxiliaries.doors),
+    ] {
+        out.sidecar(field, &words)?;
+    }
+    let [
+        position,
+        normal,
+        color,
+        facade,
+        sky,
+        detail,
+        foot_shade,
+        steps,
+        plate_mounts,
+        plaque_mounts,
+        door_plates,
+        boards,
+    ] = &out.fields;
+    let input = FacadeInput {
+        position,
+        normal,
+        color,
+        facade,
+        sky,
+        detail,
+        foot_shade,
+        steps,
+        plate_mounts,
+        plaque_mounts,
+        door_plates,
+        boards,
+    };
+    let built = building_stone::prepare(
+        input,
+        SourceIdentity {
+            key: (u64::from(key.ticket.tile.0) << 32) | u64::from(key.wall),
+            generation: key.generation,
+        },
+        Limits {
+            peak_bytes: limit.saturating_sub(out.meter.scratch),
+            work: WORK.saturating_sub(out.meter.work),
+            ..Limits::default()
+        },
+    )?;
+    let steps = steps
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|authored| Step {
+            authored: *authored,
+        })
+        .collect();
+    let extras = out.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
+        + out.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()
+        + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>()
+        + out
+            .fields
+            .iter()
+            .map(|f| (f.capacity() - f.len()) * 4)
+            .sum::<usize>();
+    let peak_bytes = built.accounting().peak_bytes + out.meter.scratch + extras;
+    ensure!(
+        peak_bytes <= limit,
+        "close actual complete allocation overlap"
+    );
+    let work = out.meter.work + built.accounting().work;
+    Ok(Prepared {
+        key,
+        source,
+        facade: built,
+        steps,
+        work,
+        peak_bytes,
+        flight_faces: out.flight_faces,
+        flight_draws: out.flight_draws,
+        flight_feet: out.flight_feet,
+    })
+}
+impl Prepared {
+    pub fn retained_aux_bytes(&self) -> usize {
+        self.steps.capacity() * size_of::<Step>()
+            + self.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
+            + self.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()
+            + self.flight_feet.capacity() * size_of::<(u32, [f64; 8])>()
+    }
+    /// The immutable f64 faces were captured by the Source emitter before any
+    /// render f32 field was written. No Mesh/renderer inference enters physics.
+    pub fn flights(&self, world: &Arc<crate::bounded::World>) -> Result<Vec<Arc<Flight>>> {
+        let mut out = Vec::new();
+        for (ordinal, &(tag, authored)) in self.flight_feet.iter().enumerate() {
+            let mut vertices = Vec::new();
+            let mut triangles = Vec::new();
+            let mut draw_vertices = Vec::new();
+            let mut draw_attributes = Vec::new();
+            let [a, b, c, d, _, _, _, _] = authored;
+            let axis = [c - a, d - b];
+            let length2 = axis[0] * axis[0] + axis[1] * axis[1];
+            ensure!(length2 > 1e-8, "Source flight span");
+            // Each authored footprint may end where an original wall triangle meets
+            // the pavement. Clip only along that actual segment, preserving real rise.
+            for (face_index, (_, face)) in self
+                .flight_faces
+                .iter()
+                .enumerate()
+                .filter(|(_, (k, _))| *k == tag)
+            {
+                let draw = self.flight_draws[face_index];
+                let mut poly = (0..3)
+                    .map(|i| FlightPoint {
+                        world: face[i],
+                        vertex: draw.0[i],
+                        attribute: draw.1[i],
+                    })
+                    .collect::<Vec<_>>();
+                for upper in [false, true] {
+                    if poly.is_empty() {
+                        break;
+                    }
+                    let mut next = Vec::new();
+                    let project = |p: FlightPoint| {
+                        ((p.world[0] - a) * axis[0] + (p.world[2] - b) * axis[1]) / length2
+                    };
+                    let distance = |p| if upper { 1. - project(p) } else { project(p) };
+                    let mut last = *poly.last().unwrap();
+                    let mut d0 = distance(last);
+                    for &p in &poly {
+                        let q = distance(p);
+                        if (q >= 0.) != (d0 >= 0.) {
+                            let t = d0 / (d0 - q);
+                            next.push(last.lerp(p, t));
+                        }
+                        if q >= 0. {
+                            next.push(p);
+                        }
+                        last = p;
+                        d0 = q;
+                    }
+                    poly = next;
+                }
+                for i in 1..poly.len().saturating_sub(1) {
+                    let points = [poly[0], poly[i], poly[i + 1]];
+                    let p = points.map(|p| DVec3::from_array(p.world));
+                    if (p[1] - p[0]).cross(p[2] - p[0]).length_squared() < 1e-14 {
+                        continue;
+                    }
+                    ensure!(
+                        triangles.len() < super::flight::FLIGHT_TRIANGLES
+                            && vertices.len() + 3 <= super::flight::FLIGHT_VERTICES,
+                        "complete Source clipped flight cap"
+                    );
+                    let first = vertices.len() as u32;
+                    vertices.extend(points.map(|p| p.world));
+                    for mut p in points {
+                        p.vertex.position = p.world.map(|n| n as f32);
+                        draw_vertices.push(p.vertex);
+                        draw_attributes.push(p.attribute);
+                    }
+                    triangles.push([first, first + 1, first + 2]);
+                }
+            }
+            out.push(Flight::new(
+                world,
+                &self.source,
+                self.key.clone(),
+                ordinal as u32,
+                authored,
+                vertices,
+                triangles,
+                draw_vertices,
+                draw_attributes,
+            )?);
+        }
+        Ok(out)
+    }
+}
+#[derive(Clone, Copy)]
+struct FlightPoint {
+    world: [f64; 3],
+    vertex: Vertex,
+    attribute: FacadeVertex,
+}
+impl FlightPoint {
+    fn lerp(self, p: Self, t: f64) -> Self {
+        let mut out = self;
+        out.world = std::array::from_fn(|k| self.world[k] + (p.world[k] - self.world[k]) * t);
+        for (a, b) in bytemuck::cast_slice_mut::<Vertex, f32>(std::slice::from_mut(&mut out.vertex))
+            .iter_mut()
+            .zip(bytemuck::cast_slice::<Vertex, f32>(std::slice::from_ref(
+                &p.vertex,
+            )))
+        {
+            *a = (*a as f64 + (*b as f64 - *a as f64) * t) as f32;
+        }
+        for (a, b) in
+            bytemuck::cast_slice_mut::<FacadeVertex, f32>(std::slice::from_mut(&mut out.attribute))
+                .iter_mut()
+                .zip(bytemuck::cast_slice::<FacadeVertex, f32>(
+                    std::slice::from_ref(&p.attribute),
+                ))
+        {
+            *a = (*a as f64 + (*b as f64 - *a as f64) * t) as f32;
+        }
+        out
+    }
+}

@@ -10,6 +10,7 @@ pub mod ridden;
 mod owned;
 mod r2;
 mod trunks;
+mod steps;
 pub mod prop_impacts;
 pub mod npc_prop_impacts;
 mod tires;
@@ -285,6 +286,7 @@ pub struct Scene {
     r2_ridden_footprints:[Option<pins::Footprint>;actors::CAPACITY],
     r2_walker_support:Option<pins::Footprint>,
     trunks: Option<Box<trunks::Trunks>>,
+    doorsteps: Option<Box<steps::Steps>>,
     pins: pins::Pins,
     poses: Vec<Pose>,
     knocks: Vec<Knock>,
@@ -331,6 +333,7 @@ impl Scene {
             r2_ridden_footprints:[None;actors::CAPACITY],
             r2_walker_support:None,
             trunks: None,
+            doorsteps: None,
             pins,
             poses: Vec::with_capacity(limits.props),
             knocks: Vec::with_capacity(limits.props),
@@ -414,6 +417,7 @@ impl Scene {
         if let Some(i)=old && let Some(trunks)=&self.trunks{
             trunks.check_replace(self.chunks[i].ticket,&cooked.world)?;
         }
+        if let Some(i)=old && let Some(steps)=&self.doorsteps{steps.check_replace(self.chunks[i].ticket,&cooked.world,cooked.digest)?;}
         if old.is_none() && self.chunks.len() == self.limits.chunks {
             return Err(Error::Limit);
         }
@@ -423,6 +427,7 @@ impl Scene {
             .map(|c| c.colliders.len())
             .sum::<usize>()
             .checked_add(self.trunks.as_ref().map_or(0,|t|t.count()))
+            .and_then(|n|n.checked_add(self.doorsteps.as_ref().map_or(0,|s|s.count())))
             .ok_or(Error::Limit)?
             .checked_add(cooked.colliders.len())
             .is_none_or(|n| n > self.limits.colliders)
@@ -436,6 +441,7 @@ impl Scene {
             .map(|c| c.bytes)
             .sum::<usize>()
             .checked_add(self.trunks.as_ref().map_or(0,|t|t.bytes()))
+            .and_then(|b|b.checked_add(self.doorsteps.as_ref().map_or(0,|s|s.bytes())))
             .ok_or(Error::Limit)?
             .checked_add(cooked.shape_bytes)
             .and_then(|b| {
@@ -455,6 +461,7 @@ impl Scene {
         if let Some(i)=old && let Some(trunks)=self.trunks.as_mut(){
             trunks.replace(self.chunks[i].ticket,ticket,&cooked.world);
         }
+        if let Some(i)=old && let Some(steps)=self.doorsteps.as_mut(){steps.replace(self.chunks[i].ticket,ticket);}
         let mut colliders = Vec::with_capacity(cooked.colliders.len());
         for collider in cooked.colliders {
             let handle = self.backend.insert_static(collider);
@@ -581,6 +588,7 @@ impl Scene {
         proxy: Option<HatchProxy>,
     ) -> Result<Step<'_>, Error> {
         self.check_epoch(epoch)?;
+        self.validate_step_sources()?;
         if self.r2.is_some() {
             return Err(Error::ForeignSource);
         }
@@ -668,11 +676,11 @@ impl Scene {
         Ok(())
     }
     pub fn support_demands(&self) -> impl Iterator<Item = Demand> + '_ {
-        self.pins.demands()
+        self.pins.demands().chain(self.doorsteps.iter().flat_map(|s|s.demands()))
     }
     pub fn retire(&mut self, epoch: u64, ticket: Ticket) -> Result<(), Error> {
         self.check_epoch(epoch)?;
-        if self.pins.requires(ticket.tile) {
+        if self.pins.requires(ticket.tile)||self.doorsteps.as_ref().is_some_and(|s|s.requires(ticket.tile)) {
             return Err(Error::Pinned(ticket.tile));
         }
         if let Some(i) = self.chunks.iter().position(|c| c.ticket == ticket) {
@@ -729,6 +737,7 @@ impl Scene {
             + self.poses.capacity() * std::mem::size_of::<Pose>()
             + self.knocks.capacity() * std::mem::size_of::<Knock>()
             + self.trunks.as_ref().map_or(0,|_|trunks::Trunks::records_bytes())
+            + self.doorsteps.as_ref().map_or(0,|_|steps::Steps::records_bytes())
             + self
                 .chunks
                 .iter()
@@ -752,6 +761,7 @@ impl Scene {
             owned_bytes,
             shape_reservation_bytes: self.chunks.iter().map(|c| c.bytes).sum::<usize>()
                 + self.trunks.as_ref().map_or(0,|t|t.bytes())
+                + self.doorsteps.as_ref().map_or(0,|s|s.bytes())
                 + if self.r2.is_some() {
                     r2::SHAPE_CAPACITY_BYTES
                 } else {

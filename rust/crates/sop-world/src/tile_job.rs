@@ -50,6 +50,9 @@ impl WorldPin {
     }
 }
 pub struct PreparedTile {
+    /// Optional cold complete close clusters. The immutable bank is a source
+    /// stamp for contact-shade jobs; visual/physics publication is host-owned.
+    pub close:Arc<Vec<Arc<crate::building_close::Complete>>>,
     pub shell:Result<Option<Box<crate::building_shell::Receipt>>,String>,
     pub shell_requested:bool,
     /// Cold actual Charles clipDecks rail-foot query; never retained across World replacement.
@@ -723,6 +726,7 @@ impl TileBytes {
             facade_chunks.append(&mut chunks);Ok(Some(Box::new(receipt)))
         })().map_err(|e|format!("{e:#}"));
         self.shell=Ok(None);
+        let shell_context_bytes=shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_deref().map_or(0,crate::building_shell::Receipt::retained_context_bytes));
         drop(captured_ipr);
         let chunks = if let Some(parts) = render_parts {
             // Actual live owners stay charged through final normal partition.
@@ -730,6 +734,7 @@ impl TileBytes {
             let live = checked_bytes([
                 world.retained_bytes()?,
                 metadata_budget,
+                shell_context_bytes,
                 navigation_bytes,
                 parking_bytes,
                 sound_bytes,
@@ -763,7 +768,7 @@ impl TileBytes {
         world.land_use_request=self.land_use_request;world.mapped_fences_request=self.mapped_fences_request;world.static_tram_request=self.static_tram_request;
         world.standing_request=self.standing_request;
         if self.standing_request==crate::standing_trees::Request::Requested {
-        let tree_live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,
+        let tree_live=checked_bytes([world.retained_bytes()?,metadata_budget,shell_context_bytes,navigation_bytes,parking_bytes,sound_bytes,
             chunks.iter().map(crate::chunks::Chunk::retained_bytes).sum(),chunks.capacity()*std::mem::size_of::<crate::chunks::Chunk>(),
             capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
             self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),
@@ -776,7 +781,8 @@ impl TileBytes {
         }
         ensure!(!cancelled(),"tile preparation cancelled");
         let cpu_budget_bytes = checked_bytes([
-            shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_deref().map_or(0,std::mem::size_of_val)),
+            std::mem::size_of::<Vec<Arc<crate::building_close::Complete>>>()+2*std::mem::size_of::<usize>(),
+            shell_context_bytes,
             world.retained_bytes()?,
             chunks
                 .iter()
@@ -922,6 +928,7 @@ impl TileBytes {
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),
             physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget,world.mesh.vertices.capacity());}
         Ok(PreparedTile {
+            close:Arc::new(Vec::new()),
             shell,shell_requested:self.shell_requested,
             world,land_use,mapped_fences,static_tram,lamp_rails,
             source_digest,

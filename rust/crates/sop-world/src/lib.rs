@@ -9,6 +9,7 @@ pub mod bridge_walk;
 pub mod bridges;
 pub mod building_stone;
 pub mod building_shell;
+pub mod building_close;
 pub mod bus_service;
 pub mod canvas_lines;
 pub mod carriageway;

@@ -52,6 +52,7 @@ struct Seen {
     world: Weak<World>,
     chunks: Weak<Vec<Chunk>>,
     facade: Option<Weak<facade_route::PreparedTile>>,
+    close:Option<Weak<Vec<Arc<sop_world::building_close::Complete>>>>,
 }
 impl Seen {
     fn new(ticket: Ticket, p: &PreparedTile, source: bool) -> Self {
@@ -60,6 +61,7 @@ impl Seen {
             digest: p.source_digest,
             world: Arc::downgrade(&p.world),
             chunks: Arc::downgrade(&p.chunks),
+            close:source.then(||Arc::downgrade(&p.close)),
             facade: if source {
                 p.facades.as_ref().map(Arc::downgrade)
             } else {
@@ -86,6 +88,7 @@ impl Seen {
             .is_some_and(|p| {
                 p.source_digest == self.digest
                     && self.base_current(c)
+                    && self.close.as_ref().is_none_or(|f|f.ptr_eq(&Arc::downgrade(&p.close)))
                     && self.facade.as_ref().is_none_or(|f| {
                         p.facades
                             .as_ref()
@@ -312,7 +315,7 @@ impl State {
         }
         for r in cache.residents() {
             let Some(p) = &r.payload else { continue };
-            let Some(f) = &p.facades else { continue };
+            if p.facades.is_none()&&p.close.is_empty(){continue;}
             if self.rows.iter().any(|row| row.home.ticket == r.ticket) {
                 continue;
             }
@@ -320,7 +323,7 @@ impl State {
                 return Err(Error::Limit);
             }
             let (needed, error) =
-                match facade_shade::needed_tiles(&p.world.index, f, Limits::default()) {
+                match facade_shade::needed_payload(p, Limits::default()) {
                     Ok(n) => (n, None),
                     Err(e) => (Vec::new(), Some(message(e))),
                 };
@@ -555,6 +558,9 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         let ready = self.rows.iter().filter_map(|r| r.ready.as_ref());
         serde_json::json!({"per_tile_aux_cpu_cap":MAX_OUTPUT_CPU_BYTES,"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.source_triangles).sum::<usize>(),"subfaces":ready.clone().map(|r|r.subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.vertices().len()).sum::<usize>(),"work":ready.clone().map(|r|r.work).sum::<u64>(),"quantized_area":ready.clone().map(|r|r.quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
+    }
+    pub fn uploaded_current(&self,ticket:Ticket,cache:&Cache<PreparedTile>)->bool{
+        self.rows.iter().any(|r|r.home.ticket==ticket&&r.home.current(cache)&&r.signature.as_ref().is_some_and(|s|s.current(cache))&&r.gpu.is_some()&&r.error.is_none()&&r.gpu_error.is_none())
     }
 }
 impl Drop for State {

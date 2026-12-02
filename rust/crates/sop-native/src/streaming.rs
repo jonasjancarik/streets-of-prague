@@ -27,7 +27,7 @@ pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
 #[derive(Clone,Copy,serde::Serialize)]
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}
 // Added fixed typed retry metadata and the bounded two worker envelopes.
-const CPU_ADMISSION_BYTES:usize=32*1024+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -41,6 +41,7 @@ pub struct StreamView {
     pub activity_target: Option<[f64; 2]>,
 }
 pub struct Streaming {
+    pub(super) close:crate::native_close_facades::State,
     pub cache: Cache<PreparedTile>,
     pub coverage: Arc<Coverage>,
     pub navigation: crate::navigation::Navigation,
@@ -292,7 +293,7 @@ impl Streaming {
                     "atlas_chunks":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Atlas).count()
                 }));
             }
-            if let Ok(Some(shell))=&tile.shell {tiles.push(serde_json::json!({"ticket":resident.ticket,"readiness":resident.readiness,"source_shell":shell.stats,"current_owner":shell.owns(&self.index),"shell_samples":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Shell).take(32).map(|c|{let g=&c.geometry;let p=g.indices[..3].iter().map(|&i|g.vertices[i as usize].position).collect::<Vec<_>>();serde_json::json!({"point":[(p[0][0]+p[1][0]+p[2][0])/3.,(p[0][1]+p[1][1]+p[2][1])/3.,(p[0][2]+p[1][2]+p[2][2])/3.],"normal":g.vertices[g.indices[0]as usize].normal,"facade":g.attributes[g.indices[0]as usize].facade})}).collect::<Vec<_>>(),"tile_cpu_bytes":tile.cpu_budget_bytes,"facade_chunks":tile.facade_chunks.len()}));}
+            if let Ok(Some(shell))=&tile.shell {tiles.push(serde_json::json!({"ticket":resident.ticket,"readiness":resident.readiness,"source_shell":shell.stats,"close_source":shell.close_status(),"current_owner":shell.owns(&self.index),"shell_samples":tile.facade_chunks.iter().filter(|c|c.family==sop_world::facade_route::FacadeFamily::Shell).take(32).map(|c|{let g=&c.geometry;let p=g.indices[..3].iter().map(|&i|g.vertices[i as usize].position).collect::<Vec<_>>();serde_json::json!({"point":[(p[0][0]+p[1][0]+p[2][0])/3.,(p[0][1]+p[1][1]+p[2][1])/3.,(p[0][2]+p[1][2]+p[2][2])/3.],"normal":g.vertices[g.indices[0]as usize].normal,"facade":g.attributes[g.indices[0]as usize].facade})}).collect::<Vec<_>>(),"tile_cpu_bytes":tile.cpu_budget_bytes,"facade_chunks":tile.facade_chunks.len()}));}
             if let Err(error)=&tile.shell {errors.push(serde_json::json!({"ticket":resident.ticket,"shell_error":error}));}
             if let Some(error) = &tile.facade_error {
                 errors.push(serde_json::json!({"ticket":resident.ticket,"error":error}));
@@ -428,7 +429,7 @@ impl Streaming {
             joined: 1,
             wires,
             wire_revision: 1,
-            shades:crate::native_foot_shade::State::new()?,
+            shades:crate::native_foot_shade::State::new()?,close:Default::default(),
             _tram_coordinators_charge:tram_coordinators_charge,
             water:crate::native_water_jobs::State::new()?,_water_charge:water_charge,
             tram_rails:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Rail)?,
@@ -602,16 +603,16 @@ impl Streaming {
             );
         }
         if let Some(p)=physics.as_deref_mut() {
-            let other=self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs();
+            let other=self.cache.counts().pending_jobs+self.close.pending_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs();
             #[cfg(feature="rapier-physics")]
             let work=if self.r1_worker_lent()||self.upgrades.active()||!self.physics_jobs.is_empty(){None}else{p.plan_with_worker_credit(&self.cache,other,self.r1_idle_worker.as_ref())?};
             #[cfg(not(feature="rapier-physics"))]
             let work=p.plan(&self.cache,other)?;
             if let Some(work)=work {crate::native_physics_io::start_cook(work,runtime,proxy);}
-            let other=self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+p.pending_jobs();
+            let other=self.close.pending_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+p.pending_jobs();
             self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy)?;
         }
-        let external=self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
+        let external=self.close.pending_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
         // Only typed retained-capacity failures are automatically requeued.
         // Their measured-size permit must exist before requests marks Loading.
         self.cache.requeue_cpu_capacity();
@@ -676,9 +677,9 @@ impl Streaming {
             });
         }
         if external==0 {self.start_wire_job(runtime,proxy)?;}
-        self.start_foot_shade(renderer,runtime,proxy,physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs())?;
-        self.start_static_tram_jobs(renderer,runtime,proxy,physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
-        self.start_water_job(renderer,runtime,proxy,physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
+        self.start_foot_shade(renderer,runtime,proxy,self.close.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs())?;
+        self.start_static_tram_jobs(renderer,runtime,proxy,self.close.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
+        self.start_water_job(renderer,runtime,proxy,self.close.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()))?;
         let mut ready: Vec<_> = self
             .cache
             .residents()
@@ -814,7 +815,7 @@ impl Streaming {
     pub fn device_reset(&mut self) {
         self.uploads.clear();
         self.wires.gpu_reset();
-        self.water.reset_render();self.shades.reset_render();self.tram_rails.reset_render();self.tram_bed.reset_render();
+        self.water.reset_render();self.shades.reset_render();self.tram_rails.reset_render();self.tram_bed.reset_render();self.close.reset_render();
         self.cache.reset_render();
     }
     pub(super) fn wires_pending(&self)->usize {self.wires.pending_jobs()}
@@ -1303,7 +1304,7 @@ impl Ground for Streaming {
         self.ground(x, y)
     }
     fn solid(&self, x: f64, y: f64) -> bool {
-        self.blocked(x, y)
+        self.blocked(x, y)||self.close.overlay_cell(0,x,y,0)!=0
     }
     fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
         if level == sop_core::support::ROOFTOP {
@@ -1339,7 +1340,7 @@ impl Ground for Streaming {
                 255
             };
         }
-        self.world(x, y).map_or(255, |w| w.cell_at(x, y, level, z))
+        self.close.overlay_cell(self.world(x,y).map_or(255,|w|w.cell_at(x,y,level,z)),x,y,level)
     }
     fn revision(&self, x: f64, y: f64) -> u64 {
         self.coverage
@@ -1556,4 +1557,10 @@ mod tests {
             .is_err()
         );
     }
+}
+
+impl Streaming {
+ pub(super) fn finish_close(&mut self,finished:crate::native_close_facades::Finished,renderer:Option<&mut Renderer>)->Result<bool>{let mut state=std::mem::take(&mut self.close);let result=state.finish(finished,&mut self.cache,renderer,&mut self.shades);self.close=state;result}
+ #[allow(clippy::too_many_arguments)]
+ pub(super) fn update_close(&mut self,epoch:u64,eye:[f64;3],active:bool,walker:Option<[f64;2]>,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,proxy:&EventLoopProxy<Event>)->Result<()>{let other=self.cache.counts().pending_jobs+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.pending_jobs();let mut state=std::mem::take(&mut self.close);let result=state.advance(epoch,self.joined,eye,active,walker,&mut self.cache,&mut self.shades,physics,renderer,self.source.clone(),runtime,proxy,other);self.close=state;result}
 }

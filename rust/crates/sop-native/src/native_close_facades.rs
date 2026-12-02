@@ -1,0 +1,798 @@
+//! Bounded Source close-interest jobs and publication. Source clock/RNG unchanged.
+use crate::{Event, native_physics_main, profiling::TrackedAssets};
+use anyhow::{Context as _, Result, ensure};
+use sop_render::{Renderer, close_facades::Group};
+use sop_world::AssetSource;
+use sop_world::{
+    bounded::World,
+    building_close::{self, Complete, Flight, Key, Source},
+    facade_route::FacadeChunk,
+    streaming::{Cache, TemporaryCpu, Ticket},
+    tile_job::PreparedTile,
+};
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+};
+const WALLS: usize = 24;
+const FLIGHTS: usize = 16;
+const JOB_BYTES: usize = 64 * 1024 * 1024;
+const METADATA_BYTES: usize = 128 * 1024;
+struct Capped<'a>(&'a TrackedAssets, &'a AtomicBool);
+impl AssetSource for Capped<'_> {
+    async fn read(&self, path: &str) -> Result<Vec<u8>> {
+        ensure!(!self.1.load(Ordering::Acquire), "close IO cancelled");
+        let limit = if path == "addresses.json" {
+            64 * 1024
+        } else if path.starts_with("tiles/") {
+            256 * 1024
+        } else {
+            512 * 1024
+        };
+        let bytes = self.0.inner.read_bounded(path, limit).await?;
+        ensure!(!self.1.load(Ordering::Acquire), "close IO cancelled");
+        Ok(bytes)
+    }
+}
+struct Row {
+    summary: Option<Box<Summary>>,
+    key: Key,
+    source: Weak<Source>,
+    world: Weak<World>,
+    wanted: bool,
+    attempted: bool,
+    visible: bool,
+    error: Option<String>,
+    cpu: usize,
+}
+#[derive(serde::Serialize)]
+struct Summary {
+    target: [f32; 3],
+    triangles: [usize; 17],
+    peak_bytes: usize,
+    input_pin_bytes: usize,
+    retained_bytes: usize,
+    work: usize,
+    real_houses: usize,
+    real_streets: usize,
+    labels: Vec<[String; 2]>,
+}
+impl Summary {
+    fn new(c: &Complete) -> Self {
+        let wall = c
+            .primary
+            .source
+            .walls
+            .iter()
+            .find(|w| w.id == c.primary.key.wall)
+            .unwrap();
+        let word = wall.shops.iter().find(|s| s[2] >= 0.).map(|s| s[2]);
+        let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+        let input = c.primary.facade.complete();
+        for (i, a) in input.details().iter().enumerate() {
+            if a[2] == 13. && word.is_none_or(|w| a[3].floor() == w) {
+                for k in 0..3 {
+                    bounds[0][k] = bounds[0][k].min(input.positions()[i][k]);
+                    bounds[1][k] = bounds[1][k].max(input.positions()[i][k]);
+                }
+            }
+        }
+        if !bounds[0][0].is_finite() {
+            bounds = wall.bounds;
+        }
+        Self {
+            target: std::array::from_fn(|k| (bounds[0][k] + bounds[1][k]) * 0.5),
+            triangles: *c.primary.facade.triangle_counts(),
+            peak_bytes: c.peak_bytes,
+            input_pin_bytes: c.input_pin_bytes,
+            retained_bytes: c.retained_bytes,
+            work: c.work,
+            real_houses: c.labels.houses.len(),
+            real_streets: c.labels.streets.len(),
+            labels: c
+                .labels
+                .houses
+                .iter()
+                .take(4)
+                .map(|h| [h.cp.clone(), h.co.clone()])
+                .collect(),
+        }
+    }
+}
+impl Row {
+    fn current(&self, cache: &Cache<PreparedTile>) -> bool {
+        cache
+            .resident(self.key.ticket.tile)
+            .filter(|r| r.ticket == self.key.ticket)
+            .and_then(|r| r.payload.as_ref())
+            .is_some_and(|p| {
+                self.world.ptr_eq(&Arc::downgrade(&p.world))
+                    && p.shell
+                        .as_ref()
+                        .ok()
+                        .and_then(Option::as_ref)
+                        .and_then(|s| s.close.as_ref().ok())
+                        .is_some_and(|s| self.source.ptr_eq(&Arc::downgrade(s)))
+            })
+    }
+}
+struct Pending {
+    key: Key,
+    cancel: Arc<AtomicBool>,
+}
+struct Kept {
+    flight: Arc<Flight>,
+    draw: FacadeChunk,
+    _charge: TemporaryCpu,
+}
+pub struct Finished {
+    scope: Weak<()>,
+    key: Key,
+    result: Result<Complete, String>,
+    _permit: TemporaryCpu,
+}
+#[derive(Default)]
+pub struct State {
+    rows: Vec<Row>,
+    pending: Vec<Pending>,
+    kept: Vec<Kept>,
+    last_eye: Option<[f64; 3]>,
+    revision: u64,
+    serial: u64,
+    epoch: u64,
+    active: bool,
+    scene_flights: usize,
+    interest_total: usize,
+    metadata: Option<TemporaryCpu>,
+    scope: Arc<()>,
+    dirty: Vec<Ticket>,
+    backpressure: Option<&'static str>,
+}
+fn same(a: &Flight, b: &Flight) -> bool {
+    a.key().ticket.tile == b.key().ticket.tile
+        && a.key().wall == b.key().wall
+        && a.ordinal() == b.ordinal()
+        && a.key().digest == b.key().digest
+}
+fn bounded(error: impl std::fmt::Display) -> String {
+    let mut s = format!("{error}");
+    if s.len() > 1024 {
+        let mut n = 1024;
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        s.truncate(n);
+    }
+    s
+}
+impl State {
+    pub fn pending_jobs(&self) -> usize {
+        self.pending.len()
+    }
+    pub fn overlay_cell(&self, raw: u8, x: f64, y: f64, level: i32) -> u8 {
+        if raw == 0 && level == 0 && self.kept.iter().any(|k| k.flight.contains(x, y)) {
+            255
+        } else {
+            raw
+        }
+    }
+    pub fn cancel_all(&mut self) {
+        for p in &self.pending {
+            p.cancel.store(true, Ordering::Release);
+        }
+    }
+    pub fn reset_render(&mut self) {
+        for r in &mut self.rows {
+            r.visible = false;
+        }
+    }
+    pub fn finish(
+        &mut self,
+        mut finished: Finished,
+        cache: &mut Cache<PreparedTile>,
+        renderer: Option<&mut Renderer>,
+        shades: &mut crate::native_foot_shade::State,
+    ) -> Result<bool> {
+        if !finished.scope.ptr_eq(&Arc::downgrade(&self.scope)) {
+            return Ok(false);
+        }
+        let Some(i) = self.pending.iter().position(|p| p.key == finished.key) else {
+            return Ok(false);
+        };
+        let pending = self.pending.remove(i);
+        if pending.cancel.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let Some(row) = self
+            .rows
+            .iter_mut()
+            .find(|r| r.key == finished.key && r.current(cache))
+        else {
+            return Ok(false);
+        };
+        let result = std::mem::replace(&mut finished.result, Err("consumed".into()));
+        let complete = match result {
+            Ok(c) => c,
+            Err(e) => {
+                row.error = Some(e);
+                return Ok(false);
+            }
+        };
+        let p = cache
+            .resident(row.key.ticket.tile)
+            .unwrap()
+            .payload
+            .as_ref()
+            .unwrap();
+        if !row.source.ptr_eq(&Arc::downgrade(&complete.primary.source))
+            || complete.flights.iter().any(|f| !f.owns_world(&p.world))
+        {
+            return Ok(false);
+        }
+        let source = p
+            .shell
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .close
+            .as_ref()
+            .unwrap()
+            .clone();
+        let mut next = p.close.iter().cloned().collect::<Vec<_>>();
+        ensure!(next.len() < WALLS, "close optional bank full");
+        let cpu = complete.retained_bytes + 2 * std::mem::size_of::<usize>() + 64;
+        row.summary = Some(Box::new(Summary::new(&complete)));
+        ensure!(cpu <= JOB_BYTES, "close retained optional job bound");
+        if !cache.add_fine_cpu_bytes(row.key.ticket, cpu) {
+            row.error = Some("shared CPU budget".into());
+            return Ok(false);
+        }
+        next.push(Arc::new(complete));
+        match cache.replace_close_bank(row.key.ticket, &source, Arc::new(next)) {
+            Ok(old) => drop(old),
+            Err(e) => {
+                ensure!(
+                    cache.release_fine_cpu_bytes(row.key.ticket, cpu),
+                    "close failed CPU reservation release"
+                );
+                return Err(e);
+            }
+        }
+        row.cpu = cpu;
+        shades.reconcile(cache, renderer)?;
+        Ok(true)
+    }
+    /// Ordinary Source42m/high24 interest, keep+8m, refresh on3m motion or real
+    /// source residency change. No timer, per-frame geometry build or fake route.
+    #[allow(clippy::too_many_arguments)]
+    pub fn advance(
+        &mut self,
+        epoch: u64,
+        revision: u64,
+        eye: [f64; 3],
+        active: bool,
+        walker: Option<[f64; 2]>,
+        cache: &mut Cache<PreparedTile>,
+        shades: &mut crate::native_foot_shade::State,
+        physics: &mut native_physics_main::State,
+        renderer: &mut Renderer,
+        assets: Arc<TrackedAssets>,
+        runtime: &tokio::runtime::Runtime,
+        proxy: &winit::event_loop::EventLoopProxy<Event>,
+        other_jobs: usize,
+    ) -> Result<()> {
+        self.backpressure = None;
+        self.dirty
+            .retain(|t| cache.resident(t.tile).is_some_and(|r| r.ticket == *t));
+        self.scene_flights = physics.step_keys().count();
+        ensure!(
+            self.scene_flights <= FLIGHTS,
+            "actual Scene flight bank bound"
+        );
+        if physics.requested() && self.epoch == epoch {
+            ensure!(
+                self.kept
+                    .iter()
+                    .all(|k| physics.step_keys().any(|(t, w, o, d)| t.tile
+                        == k.flight.key().ticket.tile
+                        && w == k.flight.key().wall
+                        && o == k.flight.ordinal()
+                        && d == k.flight.key().digest)),
+                "authoritative Scene/close step ownership lost"
+            );
+        }
+        if self.metadata.is_none() {
+            self.metadata = cache.reserve_temporary_cpu(METADATA_BYTES);
+            if self.metadata.is_none() {
+                self.backpressure = Some("shared close metadata budget");
+                return Ok(());
+            }
+            self.rows.try_reserve_exact(WALLS)?;
+            self.pending.try_reserve_exact(2)?;
+            self.kept.try_reserve_exact(FLIGHTS)?;
+        }
+        if self.epoch != epoch {
+            self.cancel_all();
+            self.rows.clear();
+            self.kept.clear();
+            self.last_eye = None;
+            self.epoch = epoch;
+        }
+        let changed = self.rows.iter().any(|r| !r.current(cache));
+        let moved = self
+            .last_eye
+            .is_none_or(|p| (eye[0] - p[0]).hypot(eye[1] - p[1]).hypot(eye[2] - p[2]) >= 3.);
+        let view_changed = self.active != active;
+        self.active = active;
+        if moved || changed || view_changed || revision != self.revision {
+            self.last_eye = Some(eye);
+            self.revision = revision;
+            for r in &mut self.rows {
+                r.wanted = false;
+            }
+            let mut interests = Vec::new();
+            interests.try_reserve_exact(WALLS)?;
+            self.interest_total = 0;
+            for resident in cache.residents() {
+                if !active {
+                    break;
+                }
+                let Some(p) = &resident.payload else {
+                    continue;
+                };
+                let Some(source) = p
+                    .shell
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .and_then(|s| s.close.as_ref().ok())
+                else {
+                    continue;
+                };
+                for w in &source.walls {
+                    let Some(distance) = w.distance(eye) else {
+                        continue;
+                    };
+                    let old = self.rows.iter().any(|r| {
+                        r.visible
+                            && r.key.ticket == resident.ticket
+                            && r.key.wall == w.id
+                            && r.current(cache)
+                    });
+                    if distance <= if old { 50. } else { 42. } {
+                        self.interest_total += 1;
+                        let candidate = (
+                            distance - if old { 3. } else { 0. },
+                            resident.ticket,
+                            w.id,
+                            source.clone(),
+                            p.world.clone(),
+                        );
+                        let at = interests
+                            .binary_search_by(|a: &(f64, Ticket, u32, Arc<Source>, Arc<World>)| {
+                                a.0.total_cmp(&candidate.0)
+                                    .then(a.1.cmp(&candidate.1))
+                                    .then(a.2.cmp(&candidate.2))
+                            })
+                            .unwrap_or_else(|i| i);
+                        if at < WALLS {
+                            if interests.len() == WALLS {
+                                interests.pop();
+                            }
+                            interests.insert(at, candidate);
+                        }
+                    }
+                }
+            }
+            interests.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+            interests.truncate(WALLS);
+            for (_, ticket, wall, source, world) in interests {
+                if let Some(row) = self
+                    .rows
+                    .iter_mut()
+                    .find(|r| r.key.ticket == ticket && r.key.wall == wall && r.current(cache))
+                {
+                    row.wanted = true;
+                    continue;
+                }
+                if self.rows.len() < WALLS {
+                    self.serial = self
+                        .serial
+                        .checked_add(1)
+                        .context("close generation overflow")?;
+                    let existing = cache
+                        .resident(ticket.tile)
+                        .and_then(|r| r.payload.as_ref())
+                        .and_then(|p| {
+                            p.close.iter().find(|c| {
+                                c.primary.key.wall == wall
+                                    && Arc::ptr_eq(&c.primary.source, &source)
+                            })
+                        });
+                    self.rows.push(Row {
+                        summary: existing.map(|c| Box::new(Summary::new(c))),
+                        key: existing.map_or(
+                            Key {
+                                ticket,
+                                wall,
+                                generation: self.serial,
+                                digest: source.digest,
+                            },
+                            |c| c.primary.key.clone(),
+                        ),
+                        source: Arc::downgrade(&source),
+                        world: Arc::downgrade(&world),
+                        wanted: true,
+                        attempted: existing.is_some(),
+                        visible: false,
+                        error: None,
+                        cpu: existing.map_or(0, |c| {
+                            c.retained_bytes + 2 * std::mem::size_of::<usize>() + 64
+                        }),
+                    });
+                } else {
+                    self.last_eye = None;
+                }
+            }
+        }
+        for p in &self.pending {
+            if self
+                .rows
+                .iter()
+                .find(|r| r.key == p.key)
+                .is_none_or(|r| !r.wanted || !r.current(cache))
+            {
+                p.cancel.store(true, Ordering::Release);
+            }
+        }
+        // Retire visuals through a complete static page replacement. Authoritative
+        // flights/draws stay independently retained until all real actors are clear.
+        let mut i = 0;
+        while i < self.rows.len() {
+            if self.rows[i].wanted && self.rows[i].current(cache) {
+                i += 1;
+                continue;
+            }
+            let row = self.rows.remove(i);
+            if row.visible && !self.dirty.contains(&row.key.ticket) {
+                self.dirty.push(row.key.ticket);
+            }
+            if row.current(cache) && row.cpu != 0 {
+                let p = cache
+                    .resident(row.key.ticket.tile)
+                    .unwrap()
+                    .payload
+                    .as_ref()
+                    .unwrap();
+                let source = row
+                    .source
+                    .upgrade()
+                    .context("close current Source disappeared")?;
+                let next = p
+                    .close
+                    .iter()
+                    .filter(|c| c.primary.key != row.key)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                drop(cache.replace_close_bank(row.key.ticket, &source, Arc::new(next))?);
+                ensure!(
+                    cache.release_fine_cpu_bytes(row.key.ticket, row.cpu),
+                    "close retired CPU accounting"
+                );
+                shades.reconcile(cache, Some(renderer))?;
+            }
+        }
+        let mut retained = Vec::new();
+        for k in &self.kept {
+            let visible = self.rows.iter().any(|r| {
+                r.wanted
+                    && r.key.ticket.tile == k.flight.key().ticket.tile
+                    && r.key.wall == k.flight.key().wall
+            });
+            if visible || !physics.can_retire_step(epoch, &k.flight, walker)? {
+                retained.push(k.flight.clone());
+            }
+        }
+        // One compatible tile candidate, including any support-held small stairs.
+        let tickets = cache
+            .residents()
+            .filter(|r| {
+                r.payload.as_ref().is_some_and(|p| !p.close.is_empty())
+                    || self
+                        .kept
+                        .iter()
+                        .any(|k| k.flight.key().ticket.tile == r.ticket.tile)
+                    || self.dirty.contains(&r.ticket)
+            })
+            .map(|r| r.ticket)
+            .collect::<Vec<_>>();
+        for ticket in tickets {
+            let p = cache
+                .resident(ticket.tile)
+                .unwrap()
+                .payload
+                .as_ref()
+                .unwrap();
+            let Some(source) = p
+                .shell
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .and_then(|s| s.close.as_ref().ok())
+            else {
+                continue;
+            };
+            let source = source.clone();
+            let complete = p
+                .close
+                .iter()
+                .filter(|c| {
+                    self.rows
+                        .iter()
+                        .any(|r| r.key == c.primary.key && r.wanted && r.current(cache))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let ready = shades.uploaded_current(ticket, cache);
+            let proposed = if ready {
+                complete
+            } else {
+                p.close
+                    .iter()
+                    .filter(|c| {
+                        self.rows
+                            .iter()
+                            .any(|r| r.key == c.primary.key && r.visible)
+                    })
+                    .cloned()
+                    .collect()
+            };
+            let mut flights = retained.clone();
+            for c in &proposed {
+                for f in &c.flights {
+                    if let Some(i) = flights.iter().position(|o| same(o, f)) {
+                        flights[i] = f.clone();
+                    } else {
+                        flights.push(f.clone());
+                    }
+                }
+            }
+            if flights.len() > FLIGHTS {
+                self.backpressure = Some("complete authored flight bank capacity");
+                continue;
+            }
+            let held = self
+                .kept
+                .iter()
+                .filter(|k| {
+                    k.flight.key().ticket.tile == ticket.tile
+                        && flights.iter().any(|f| same(f, &k.flight))
+                        && !proposed
+                            .iter()
+                            .any(|c| c.primary.key.wall == k.flight.key().wall)
+                })
+                .collect::<Vec<_>>();
+            let mut groups = proposed
+                .iter()
+                .map(|c| Group {
+                    wall: c.primary.key.wall,
+                    replace_wall: true,
+                    chunks: &c.chunks,
+                })
+                .collect::<Vec<_>>();
+            for k in &held {
+                groups.push(Group {
+                    wall: k.flight.key().wall,
+                    replace_wall: false,
+                    chunks: std::slice::from_ref(&k.draw),
+                });
+            }
+            if cache
+                .resident(ticket.tile)
+                .is_none_or(|r| r.readiness != sop_world::streaming::Readiness::Fine)
+                || !renderer.close_materials_ready()
+            {
+                continue;
+            }
+            let expected =
+                renderer.close_upload_bytes(ticket, &source, &p.facade_chunks, &groups)?;
+            let old = renderer.close_page_bytes(ticket);
+            let changed = self.rows.iter().any(|r| {
+                r.key.ticket == ticket
+                    && r.wanted
+                    && !r.visible
+                    && proposed.iter().any(|c| c.primary.key == r.key)
+            }) || self
+                .rows
+                .iter()
+                .any(|r| r.key.ticket == ticket && !r.wanted && r.visible)
+                || old == 0 && (!groups.is_empty())
+                || self.dirty.contains(&ticket)
+                || self
+                    .kept
+                    .iter()
+                    .any(|k| !flights.iter().any(|f| same(f, &k.flight)));
+            if !changed {
+                continue;
+            }
+            if !cache.add_fine_gpu_bytes(ticket, expected) {
+                self.backpressure = Some("shared close GPU overlap budget");
+                continue;
+            }
+            let prepared = match renderer.prepare_close_page(
+                ticket,
+                &source,
+                &cache
+                    .resident(ticket.tile)
+                    .unwrap()
+                    .payload
+                    .as_ref()
+                    .unwrap()
+                    .facade_chunks,
+                &groups,
+            ) {
+                Ok(p) => p,
+                Err(e) => {
+                    ensure!(
+                        cache.release_fine_gpu_bytes(ticket, expected),
+                        "close rejected GPU release"
+                    );
+                    self.backpressure = Some("complete material/page readiness");
+                    tracing::debug!(%e,"close page remains coarse/current");
+                    continue;
+                }
+            };
+            let mut additions = Vec::new();
+            for f in &flights {
+                if self.kept.iter().any(|k| Arc::ptr_eq(&k.flight, f)) {
+                    continue;
+                }
+                let draw = f.draw_chunk();
+                let bytes =
+                    f.retained_bytes() + draw.retained_bytes() + std::mem::size_of::<Kept>();
+                let Some(charge) = cache.reserve_temporary_cpu(bytes) else {
+                    self.backpressure = Some("independent stair draw CPU budget");
+                    break;
+                };
+                additions.push(Kept {
+                    flight: f.clone(),
+                    draw,
+                    _charge: charge,
+                });
+            }
+            if additions.len()
+                != flights
+                    .iter()
+                    .filter(|f| !self.kept.iter().any(|k| Arc::ptr_eq(&k.flight, f)))
+                    .count()
+            {
+                drop(prepared);
+                ensure!(
+                    cache.release_fine_gpu_bytes(ticket, expected),
+                    "close held draw GPU release"
+                );
+                continue;
+            }
+            let admitted = match physics.prepare_steps(epoch, &flights, cache, walker) {
+                Ok(value) => value,
+                Err(error) => {
+                    drop(prepared);
+                    ensure!(
+                        cache.release_fine_gpu_bytes(ticket, expected),
+                        "close refused physics GPU release"
+                    );
+                    return Err(error);
+                }
+            };
+            if !admitted {
+                drop(prepared);
+                ensure!(
+                    cache.release_fine_gpu_bytes(ticket, expected),
+                    "close physics hold GPU release"
+                );
+                self.backpressure = Some("actual independent physics source/support readiness");
+                continue;
+            }
+            let old = prepared.replaces_bytes();
+            prepared.publish();
+            self.dirty.retain(|t| *t != ticket);
+            ensure!(
+                cache.release_fine_gpu_bytes(ticket, old),
+                "close replaced GPU accounting"
+            );
+            self.kept
+                .retain(|k| flights.iter().any(|f| Arc::ptr_eq(f, &k.flight)));
+            self.kept.extend(additions);
+            self.scene_flights = physics.step_keys().count();
+            retained = flights;
+            for row in &mut self.rows {
+                if row.key.ticket == ticket {
+                    row.visible = proposed.iter().any(|c| c.primary.key == row.key);
+                }
+            }
+        }
+        if self.pending.len() + other_jobs >= 2
+            || !renderer.close_materials_ready()
+        {
+            return Ok(());
+        }
+        if let Some(row) = self
+            .rows
+            .iter_mut()
+            .find(|r| r.wanted && !r.attempted && r.current(cache))
+        {
+            let Some(permit) = cache.reserve_temporary_cpu(JOB_BYTES) else {
+                self.backpressure = Some("shared close64MiB job budget");
+                return Ok(());
+            };
+            let p = cache
+                .resident(row.key.ticket.tile)
+                .unwrap()
+                .payload
+                .as_ref()
+                .unwrap();
+            let pin = p.ground_world_pin_bytes();
+            if pin + row.source.upgrade().map_or(JOB_BYTES, |s| s.bytes) > JOB_BYTES / 2 {
+                self.backpressure = Some("actual close input pins exceed optional phase");
+                return Ok(());
+            }
+            let source = row.source.upgrade().unwrap();
+            let world = p.world.clone();
+            let key = row.key.clone();
+            row.attempted = true;
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.pending.push(Pending {
+                key: key.clone(),
+                cancel: cancel.clone(),
+            });
+            let proxy = proxy.clone();
+            let scope = Arc::downgrade(&self.scope);
+            runtime.spawn(async move {
+                let worker_key = key.clone();
+                let result = match tokio::spawn(async move {
+                    let result = building_close::prepare_complete_bounded(
+                        source,
+                        worker_key,
+                        &world,
+                        &Capped(&assets, &cancel),
+                        &|| cancel.load(Ordering::Acquire),
+                        pin,
+                    )
+                    .await
+                    .and_then(|c| {
+                        ensure!(
+                            c.peak_bytes <= JOB_BYTES,
+                            "actual close input+decode+output same64MiB"
+                        );
+                        Ok(c)
+                    })
+                    .map_err(bounded);
+                    drop(world);
+                    drop(assets);
+                    result
+                })
+                .await
+                {
+                    Ok(result) => result,
+                    Err(error) => Err(bounded(format!("close worker join: {error}"))),
+                };
+                let _ = proxy.send_event(Event::CloseFacade(Box::new(Finished {
+                    scope,
+                    key,
+                    result,
+                    _permit: permit,
+                })));
+            });
+        }
+        Ok(())
+    }
+    pub fn status(&self, cache: &Cache<PreparedTile>) -> serde_json::Value {
+        serde_json::json!({"high_m":42,"keep_m":50,"high_walls":WALLS,"considered_interest":self.interest_total,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"authoritative_flights":self.kept.len(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
+    }
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        self.cancel_all();
+    }
+}

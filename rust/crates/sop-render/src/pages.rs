@@ -4,6 +4,7 @@ use sop_world::{chunks::Chunk, streaming::Ticket};
 mod replacement;
 pub use replacement::PreparedTileReplacement;
 pub(super) struct Page {
+    pub close:Option<crate::close_facades::Page>,
     pub trams:Vec<crate::static_tram::GpuPart>,
     pub tram_masks:Vec<crate::static_tram::Mask>,
     pub tram_expected:Option<usize>,pub tram_source:bool,
@@ -51,6 +52,7 @@ impl Page {
             .map(|c| c.vertices.size() + c.indices.size())
             .sum::<u64>()
             + self.stone.iter().map(|c| c.bytes()).sum::<u64>()
+            + self.close.as_ref().map_or(0,crate::close_facades::Page::bytes)
             + self.land.iter().map(crate::land_use::GpuPart::bytes).sum::<u64>()
             + self.fences.iter().map(crate::mapped_fences::GpuPart::bytes).sum::<u64>()
             + self.trams.iter().map(crate::static_tram::GpuPart::bytes).sum::<u64>()
@@ -112,6 +114,7 @@ impl Renderer {
             .map(|p| {
                 p.stone
                     .iter()
+                    .chain(p.close.iter().flat_map(|c|&c.parts))
                     .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Stone)
                     .count()
             })
@@ -124,6 +127,7 @@ impl Renderer {
             .map(|p| {
                 p.stone
                     .iter()
+                    .chain(p.close.iter().flat_map(|c|&c.parts))
                     .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Display)
                     .count()
             })
@@ -133,7 +137,7 @@ impl Renderer {
         self.pages
             .values()
             .filter(|p| p.ready)
-            .flat_map(|p| &p.stone)
+            .flat_map(|p| p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts)))
             .filter(|c| c.family == sop_world::facade_route::FacadeFamily::ShopSign)
             .count()
     }
@@ -141,7 +145,7 @@ impl Renderer {
         self.pages
             .values()
             .filter(|p| p.ready)
-            .flat_map(|p| &p.stone)
+            .flat_map(|p| p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts)))
             .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Paint)
             .count()
     }
@@ -149,7 +153,7 @@ impl Renderer {
         self.pages
             .values()
             .filter(|p| p.ready)
-            .flat_map(|p| &p.stone)
+            .flat_map(|p| p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts)))
             .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Metal)
             .count()
     }
@@ -157,7 +161,7 @@ impl Renderer {
         self.pages
             .values()
             .filter(|p| p.ready)
-            .flat_map(|p| &p.stone)
+            .flat_map(|p| p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts)))
             .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Finish)
             .count()
     }
@@ -165,7 +169,7 @@ impl Renderer {
         self.pages
             .values()
             .filter(|p| p.ready)
-            .flat_map(|p| &p.stone)
+            .flat_map(|p| p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts)))
             .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Masonry)
             .count()
     }
@@ -176,6 +180,7 @@ impl Renderer {
             .map(|p| {
                 p.stone
                     .iter()
+                    .chain(p.close.iter().flat_map(|c|&c.parts))
                     .filter(|c| c.family == sop_world::facade_route::FacadeFamily::Atlas)
                     .count()
             })
@@ -245,7 +250,7 @@ impl Renderer {
         self.poll_device_loss()?;
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
-            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
+            stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,water_chunks:None,
         });
         page.chunks.push(GpuChunk {
@@ -373,7 +378,7 @@ impl Renderer {
             .entry(ticket)
             .or_insert(Page {
                 chunks: Vec::new(),
-                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
+                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
                 ready: false,water_chunks:None,
             })
             .stone
@@ -396,7 +401,7 @@ impl Renderer {
         if normal_chunks == 0 && stone_chunks == 0 {
             self.pages.entry(ticket).or_insert(Page {
                 chunks: Vec::new(),
-                stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
+                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
                 ready: false,water_chunks:None,
             });
         }
@@ -422,7 +427,7 @@ mod tests {
     fn missing_either_primary_stream_cannot_commit_page() {
         let mut p = Page {
             chunks: Vec::new(),
-            stone: Vec::new(),land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
+            stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,water_chunks:None,
         };
         assert!(p.commit(1, 0).is_err());
