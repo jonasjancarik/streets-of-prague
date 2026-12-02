@@ -365,3 +365,223 @@ fn sealed_source_cooking_is_bounded_and_install_is_map_owned() {
         .unwrap();
     assert_eq!(owner.status().chunks, 1);
 }
+
+#[test]
+fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replacement() {
+    use sop_world::{
+        AssetSource, native_bins::Catalogue, physics_source::Role, tile_job::TileBytes,
+        tile_sources::TileSources,
+    };
+    use std::{
+        future::Future,
+        path::PathBuf,
+        task::{Context, Poll, Waker},
+    };
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+    }
+    fn ready<F: Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(v) => v,
+            _ => panic!("immediate actual source"),
+        }
+    }
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let prepare = |id| {
+        ready(TileBytes::fetch(&files, &index, id))
+            .unwrap()
+            .build_r1(
+                index.clone(),
+                Some(sources.clone()),
+                Some(catalogue.clone()),
+                || false,
+            )
+            .unwrap()
+    };
+    let mut scene = Scene::new(
+        2,
+        index.clone(),
+        assets.clone(),
+        Limits {
+            shape_bytes: 94 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut historical = 0;
+    let mut home = None;
+    for id in [
+        TileId(52, 61),
+        TileId(52, 62),
+        TileId(52, 60),
+        TileId(52, 59),
+    ] {
+        let tile = prepare(id);
+        let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let cooked = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+        let stats = cooked.stats();
+        historical += stats.construction_reservation_bytes;
+        let mut measured = 0;
+        for (collider, layer) in cooked
+            .colliders
+            .iter()
+            .zip(source.layers().iter().filter(|l| l.role() == Role::Solid))
+        {
+            let mesh = collider.shape().as_trimesh().unwrap();
+            assert!(mesh.flags().is_empty());
+            assert_eq!(mesh.vertices().len(), layer.positions().len());
+            assert_eq!(mesh.indices(), layer.triangles());
+            for (v, p) in mesh.vertices().iter().zip(layer.positions()) {
+                assert_eq!(*v, rapier3d_f64::math::Vector::new(p[0], p[2], -p[1]));
+            }
+            measured += mesh.total_memory_size() + 4096;
+        }
+        assert_eq!(stats.shape_reservation_bytes, measured);
+        let ticket = Ticket {
+            tile: id,
+            generation: 1,
+        };
+        scene.expect(2, ticket).unwrap();
+        scene.install(2, ticket, cooked).unwrap();
+        if id == TileId(52, 61) {
+            let receipt = tile.bins.as_ref().unwrap().as_ref().unwrap();
+            for row in receipt.instances() {
+                scene
+                    .add_bin(
+                        2,
+                        bins::Seed::from_receipt(receipt.clone(), row.row, &assets).unwrap(),
+                    )
+                    .unwrap();
+            }
+            home = Some(tile);
+        }
+    }
+    assert_eq!(
+        historical, 122_305_232,
+        "preserve the failed construction-estimate receipt"
+    );
+    let retained = scene.status().shape_reservation_bytes;
+    assert_eq!(retained, 72_549_296);
+    assert!(historical + 320_896 + r2::SHAPE_CAPACITY_BYTES > scene.limits.shape_bytes);
+    assert!(
+        retained + 2 * 431_552 + r2::SHAPE_CAPACITY_BYTES < scene.limits.shape_bytes,
+        "same full geometry plus both worst tree banks fits94MiB"
+    );
+    let home = home.unwrap();
+    let home_ticket = Ticket {
+        tile: TileId(52, 61),
+        generation: 1,
+    };
+    // Explicit CPU initial sleeping state of an actual unmoved Source bin.
+    let body = scene.props[0].body;
+    scene.backend.detach(body);
+    scene.props[0].detached = true;
+    scene.backend.world.bodies[body.body].sleep();
+    assert_eq!(
+        scene.retire(2, home_ticket),
+        Err(Error::Pinned(home_ticket.tile))
+    );
+    let north = TileId(52, 62);
+    let old = Ticket {
+        tile: north,
+        generation: 1,
+    };
+    let next = Ticket {
+        tile: north,
+        generation: 2,
+    };
+    let replacement = prepare(north);
+    let source = replacement.physics.as_ref().unwrap().as_ref().unwrap();
+    let candidate = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+    let candidate_bytes = candidate.stats().shape_reservation_bytes;
+    assert!(
+        retained + candidate_bytes + 2 * 431_552 + r2::SHAPE_CAPACITY_BYTES
+            < scene.limits.shape_bytes,
+        "largest real old/new overlap remains fully charged"
+    );
+    let original_handles = scene
+        .chunks
+        .iter()
+        .find(|c| c.ticket == old)
+        .unwrap()
+        .colliders
+        .clone();
+    scene.expect(2, next).unwrap();
+    drop(scene.prepare_install(2, next, candidate).unwrap());
+    assert!(scene.tickets().any(|t| t == old));
+    assert!(!scene.tickets().any(|t| t == next));
+    assert_eq!(scene.status().shape_reservation_bytes, retained);
+    assert!(
+        original_handles
+            .iter()
+            .all(|h| scene.backend.world.colliders.contains(*h))
+    );
+    assert!(scene.backend.world.bodies[body.body].is_sleeping());
+    let candidate = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+    scene.prepare_install(2, next, candidate).unwrap().publish();
+    assert!(scene.matches_source(next, source));
+    assert!(
+        original_handles
+            .iter()
+            .all(|h| !scene.backend.world.colliders.contains(*h))
+    );
+    assert!(scene.backend.world.bodies[body.body].is_sleeping());
+    assert_eq!(scene.status().chunks, 4);
+    let mut car = sop_core::driving::Car::new(-4191.708683119387, 2248.0276864637276, 0.);
+    let matrix = sop_core::presentation::car_transform(
+        &car,
+        &sop_core::support::Support::default(),
+        home.world.as_ref(),
+    )
+    .unwrap()
+    .render_matrix_f64()
+    .to_cols_array_2d();
+    let input = actors::Inputs::default();
+    scene.prepare_r2(2, &car, matrix, &input).unwrap();
+    let handle = scene.r2_status()["body_handle"].clone();
+    scene
+        .run_r2(2, &mut car, None, &input, Default::default())
+        .unwrap();
+    let _ = scene.take_r2_prop_impacts(2).unwrap();
+    let _ = scene.take_r2_npc_prop_impacts(2).unwrap();
+    scene.acknowledge_r2(2).unwrap();
+    assert_eq!(scene.steps(), 1);
+    assert_eq!(scene.r2_status()["body_handle"], handle);
+    assert!(!scene.status().fault);
+    assert!(scene.status().owned_bytes <= OWNER_RECORD_BYTES);
+    assert!(scene.tickets().all(|t| {
+        [
+            TileId(52, 61),
+            TileId(52, 62),
+            TileId(52, 60),
+            TileId(52, 59),
+        ]
+        .contains(&t.tile)
+    }));
+    eprintln!(
+        "R18 immutable Source geometry: construction={historical}, retained={retained}, north overlap={candidate_bytes}, worst two tree banks=863104, primitive={}, cap={}; all4 source owners/real sleeping support retained, prepared-token cancellation + replacement + first fixed tick PASS",
+        r2::SHAPE_CAPACITY_BYTES,
+        scene.limits.shape_bytes
+    );
+}

@@ -12,6 +12,31 @@ use std::{
 struct Files(PathBuf);
 
 #[test]
+fn sealed_cook_keeps_separate_construction_credit_until_publication() {
+    let (mut state, cache, game, world) = setup();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    let before = cache.counts().cpu_bytes;
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    let pending = state.pending.as_ref().unwrap();
+    let expected =
+        pending.source_bytes + pending.conversion_bytes + CookLimits::default().reservation_bytes;
+    assert!(expected <= sop_world::tile_job::physics_budget::WORKER_BYTES);
+    assert_eq!(
+        cache.counts().cpu_bytes - before,
+        expected,
+        "sealed source must retain its genuine construction staging as well as inputs"
+    );
+    let done = work.prepare();
+    assert_eq!(
+        cache.counts().cpu_bytes - before,
+        expected,
+        "completion owns the charge before atomic admission"
+    );
+    assert!(state.complete(&cache, done).unwrap());
+    assert_eq!(cache.counts().cpu_bytes, before);
+    assert_eq!(game.elapsed, 0.);
+}
+#[test]
 fn required_scene_credit_precedes_stop_bank_and_full_optional_residency(){
     let(mut state,cache,game,_)=setup();
     let scope=state.map_scope.as_ref().unwrap().clone();state.reset();
@@ -126,8 +151,10 @@ fn actual_northern_rider_boundary_install_budget() {
     }
     let assets = Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(PreparedBins::prepare().unwrap())).unwrap());
     let shape_sum = cooked.iter().map(|(_, c)| c.stats().shape_reservation_bytes).sum::<usize>();
-    assert_eq!(shape_sum, 68_137_456);
-    assert!(shape_sum > 63 * 1024 * 1024);
+    let historical = cooked.iter().map(|(_, c)| c.stats().construction_reservation_bytes).sum::<usize>();
+    assert_eq!(historical, 68_137_456);
+    assert!(historical > 63 * 1024 * 1024);
+    assert!(shape_sum < historical);
     assert!(shape_sum <= SHAPES);
     let mut scene = Scene::new(1, index, assets, crate::native_physics::Limits { shape_bytes: SHAPES, ..Default::default() }).unwrap();
     for (tile, cooked) in cooked {
@@ -172,14 +199,14 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     let west_cook = Cooked::prepare(west_ir, CookLimits::default(), || false).unwrap();
     let h = home_cook.stats();
     let w = west_cook.stats();
-    assert_eq!(h.shape_reservation_bytes, 32_441_888);
-    assert_eq!(w.shape_reservation_bytes, 33_548_608);
+    assert_eq!(h.construction_reservation_bytes, 32_441_888);
+    assert_eq!(w.construction_reservation_bytes, 33_548_608);
     assert_eq!(w.converted_input_bytes, 3_724_704);
     assert!(h.shape_reservation_bytes + w.shape_reservation_bytes <= SHAPES);
     // Preserve the original 64 MiB Scene diagnostic explicitly; the current
     // native partition is larger, while conversion still has its own charge.
     let historical_shapes = 63 * 1024 * 1024;
-    let remaining = historical_shapes - h.shape_reservation_bytes;
+    let remaining = historical_shapes - h.construction_reservation_bytes;
     assert!(matches!(
         Cooked::prepare(
             west_ir,
@@ -251,12 +278,12 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     assert_eq!(work.conversion_bytes, w.converted_input_bytes);
     assert_eq!(
         cache.counts().cpu_bytes,
-        baseline + west_bytes + w.converted_input_bytes
+        baseline + west_bytes + w.converted_input_bytes + CookLimits::default().reservation_bytes
     );
     let done = work.prepare();
     assert_eq!(
         cache.counts().cpu_bytes,
-        baseline + west_bytes + w.converted_input_bytes
+        baseline + west_bytes + w.converted_input_bytes + CookLimits::default().reservation_bytes
     );
     assert!(state.complete(&cache, done).unwrap());
     assert_eq!(cache.counts().cpu_bytes, baseline);
@@ -290,7 +317,7 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     state.add_demand(west_id).unwrap();
     let recook = state.plan(&cache, 0).unwrap().unwrap();
     let done = recook.prepare();
-    // Deliberate stale-completion fixture: the real source+conversion permit
+    // Deliberate stale-completion fixture: the real source/conversion/construction permit
     // survives removal of its resident, and cannot install the old ticket.
     cache
         .reconcile([Demand {
@@ -299,7 +326,10 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
             required: true,
         }])
         .unwrap();
-    assert_eq!(cache.counts().cpu_bytes, baseline + w.converted_input_bytes);
+    assert_eq!(
+        cache.counts().cpu_bytes,
+        baseline + w.converted_input_bytes + CookLimits::default().reservation_bytes
+    );
     assert!(!state.complete(&cache, done).unwrap());
     assert_eq!(cache.counts().cpu_bytes, baseline - west_bytes);
 }

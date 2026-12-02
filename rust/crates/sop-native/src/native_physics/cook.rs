@@ -4,6 +4,15 @@ use super::Cooked;
 use rapier3d_f64::{math::Vector, prelude::ColliderBuilder};
 use sop_world::physics_source::{Coverage, Kind, Prepared, Role};
 
+/// Collider/Arc/vector bookkeeping and conservative allocation overhead per
+/// immutable layer, in addition to Parry's actual owned shape capacities.
+const STATIC_LAYER_OVERHEAD: usize = 4096;
+const _: () = assert!(
+    std::mem::size_of::<rapier3d_f64::prelude::Collider>()
+        + 2 * std::mem::size_of::<usize>()
+        + std::mem::size_of::<rapier3d_f64::geometry::ColliderHandle>()
+        <= STATIC_LAYER_OVERHEAD
+);
 #[derive(Clone, Copy, Debug)]
 pub struct CookLimits {
     pub layers: usize,
@@ -33,6 +42,8 @@ pub enum CookError {
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct CookStats {
+    /// Original conservative construction estimate, retained for diagnostics.
+    pub construction_reservation_bytes: usize,
     pub layers: usize,
     pub vertices: usize,
     pub triangles: usize,
@@ -165,7 +176,7 @@ impl Cooked {
                     .and_then(|t| v.checked_add(t))
             })
             .ok_or(CookError::Limit)?;
-        stats.shape_reservation_bytes = stats
+        stats.construction_reservation_bytes = stats
             .vertices
             .checked_mul(48)
             .and_then(|v| {
@@ -177,19 +188,19 @@ impl Cooked {
             .and_then(|n| {
                 stats
                     .layers
-                    .checked_mul(4096)
+                    .checked_mul(STATIC_LAYER_OVERHEAD)
                     .and_then(|l| n.checked_add(l))
             })
             .ok_or(CookError::Limit)?;
         if conversion.map_or_else(
             || {
                 stats
-                    .shape_reservation_bytes
+                    .construction_reservation_bytes
                     .checked_add(stats.converted_input_bytes)
                     .is_none_or(|n| n > limits.reservation_bytes)
             },
             |bytes| {
-                stats.shape_reservation_bytes > limits.reservation_bytes
+                stats.construction_reservation_bytes > limits.reservation_bytes
                     || stats.converted_input_bytes > bytes
             },
         ) {
@@ -225,6 +236,25 @@ impl Cooked {
                 .friction(0.7)
                 .restitution(0.25)
                 .build();
+            // Static Source shapes are immutable after construction. Pinned
+            // Parry reports every owned Vec capacity (including its BVH), not
+            // allocator/RSS usage. The old48V+256T invoice remains the cold
+            // construction bound above; it must not be charged indefinitely.
+            let mesh = collider.shape().as_trimesh().ok_or(CookError::Shape)?;
+            if !mesh.flags().is_empty() {
+                return Err(CookError::Shape);
+            }
+            let retained = mesh
+                .total_memory_size()
+                .checked_add(STATIC_LAYER_OVERHEAD)
+                .ok_or(CookError::Limit)?;
+            stats.shape_reservation_bytes = stats
+                .shape_reservation_bytes
+                .checked_add(retained)
+                .ok_or(CookError::Limit)?;
+            if stats.shape_reservation_bytes > stats.construction_reservation_bytes {
+                return Err(CookError::Limit);
+            }
             colliders.push(collider);
             if cancelled() {
                 return Err(CookError::Cancelled);
