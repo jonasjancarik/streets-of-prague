@@ -41,7 +41,7 @@ impl NativeCrowd {
             ground: world,
             traffic: None,
             velocities: &[],
-            foreground: [0.; 2],
+            foreground: None,
         };
         let prepared = self
             .core
@@ -119,7 +119,7 @@ impl NativeCrowd {
             ground: world,
             traffic: None,
             velocities: &[],
-            foreground: [0.; 2],
+            foreground: None,
         };
         let mut height = |x, y| {
             if !world.ready(x, y) {

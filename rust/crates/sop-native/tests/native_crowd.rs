@@ -10,6 +10,9 @@ mod native_motion_bridge;
 #[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
+#[allow(dead_code)]
+#[path = "../src/native_player_vehicle.rs"]
+mod native_player_vehicle;
 use native_crowd::NativeCrowd;
 use native_motion::NativeMotion;
 use native_motion_bridge::NativeMotionBridge;
@@ -221,4 +224,148 @@ fn actual_native_people_snapshot_reaches_traffic_and_individual_hold_preserves_i
     assert!(ids.is_live(neighbor_id));
     assert_eq!(crowd.poses().len(), 2);
     assert_eq!(crowd.pre_traffic().len(), 2);
+}
+
+#[test]
+fn confiscated_original_is_absent_from_owned_crowd_snapshot_after_cell_arrival() {
+    use native_motion::{HostBodies, Key};
+    use native_player_vehicle::{NativePlayerVehicle, Retired};
+    let world = Grid {
+        missing: Cell::new(false),
+    };
+    let mut drive = DriveGraph::default();
+    let fixture: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+    let _roads = drive
+        .add_batch(serde_json::from_value(fixture["raws"].clone()).unwrap())
+        .unwrap();
+    let mut walk = WalkGraph::with_budget(drive.budget().clone());
+    let _paths=walk.add_batch(serde_json::from_value(serde_json::json!([{"id":"cell-walk","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,-2],[100,-2]]}])).unwrap()).unwrap();
+    let ids = CityIds::new(drive.budget(), 1024).unwrap();
+    let mut traffic = NativeTraffic::new(&drive, ids.clone(), Default::default()).unwrap();
+    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    let mut bridge = NativeMotionBridge::new().unwrap();
+    let mut game = Game::default();
+    let mut owner = NativePlayerVehicle::default();
+    owner.prepare_original(&mut game, &world).unwrap();
+    game.driving = true;
+    game.car.vx = 12.; // Genuine retired storage must never become a civilian threat.
+    let mut kept = owner.keep_if_driving(4, &game).unwrap();
+    game.driving = false;
+    let retired = owner.retire_kept(4, &game, &mut motion, &mut kept).unwrap();
+    let Retired::Original(proof) = retired else {
+        panic!("actual taken Original proof")
+    };
+    assert!(proof.owns(&owner));
+    assert!(owner.body(&game, Key::Foreground).is_none());
+    let car = serde_json::to_value(&game.car).unwrap();
+    let support = serde_json::to_value(&game.car_support).unwrap();
+    let mut crowd = NativeCrowd::new(&walk, ids.clone(), 1).unwrap();
+    crowd.sync_graph(&walk, 1).unwrap();
+    crowd
+        .prepare_first(&walk, &world, [15., -2.], Wardrobe::default(), &mut || 0.7)
+        .unwrap();
+    let person = crowd.admit(&world, &mut |_| true).unwrap().unwrap();
+    let look = crowd.poses()[0].appearance;
+    game.walker.x = 15.;
+    game.walker.y = -2.;
+    let edges = Vec::new();
+    let mut invisible = |_, _| false;
+    let mut init = input(&game, &edges, &mut invisible);
+    init.density.graphics = 0.;
+    traffic
+        .initialize(
+            &drive,
+            &world,
+            &mut init,
+            &mut || panic!("zero density has no constructor"),
+            &mut |_| true,
+        )
+        .unwrap();
+    for _ in 0..3 {
+        crowd.prepare_frame(&world).unwrap();
+        motion
+            .advance_loose_guarded(&world, 1. / 60., false)
+            .unwrap();
+        let mut bodies = owner.bodies(&mut game);
+        assert_eq!(bodies.keys(), [None, None]);
+        let mut frame = input(bodies.game(), &edges, &mut invisible);
+        frame.density.graphics = 0.;
+        let receipt = bridge
+            .step_traffic_owned_with_people(
+                &drive,
+                &world,
+                &mut traffic,
+                &motion,
+                &bodies,
+                &mut frame,
+                crowd.pre_traffic(),
+                &mut || 0.5,
+                &mut |_| true,
+            )
+            .unwrap();
+        assert!(receipt.updated);
+        let mut foreground = 0;
+        traffic
+            .frozen_body_circles([0., 0.], 200., &mut |key, _| {
+                foreground += usize::from(key == native_traffic::BodyKey::Foreground);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(foreground, 0);
+        assert!(
+            crowd
+                .update_owned_before_contacts(
+                    &walk,
+                    &world,
+                    &bodies,
+                    &traffic,
+                    &motion,
+                    1. / 60.,
+                    true,
+                    1.,
+                    false,
+                    &mut || 0.7,
+                    &mut |_, _| true
+                )
+                .unwrap()
+                .updated
+        );
+        bridge
+            .collide_owned_without_cycles(&mut motion, &mut traffic, &mut bodies, &world)
+            .unwrap();
+        bridge
+            .refresh_poses_owned(&motion, &mut traffic, &mut bodies, &world)
+            .unwrap();
+    }
+    crowd.refresh(&world).unwrap();
+    assert!(crowd.fault().is_none());
+    assert_eq!(crowd.step_sequence(), 3);
+    assert!(ids.is_live(person));
+    assert_eq!(crowd.poses()[0].id, person);
+    assert_eq!(crowd.poses()[0].appearance, look);
+    assert!(owner.body(&game, Key::Foreground).is_none());
+    assert_eq!(serde_json::to_value(&game.car).unwrap(), car);
+    assert_eq!(serde_json::to_value(&game.car_support).unwrap(), support);
+    // Same-lifetime invalid occupied absence remains a refusal before RNG/step.
+    game.driving = true;
+    let bodies = owner.bodies(&mut game);
+    assert!(
+        crowd
+            .update_owned_before_contacts(
+                &walk,
+                &world,
+                &bodies,
+                &traffic,
+                &motion,
+                1. / 60.,
+                true,
+                1.,
+                false,
+                &mut || panic!("invalid absent driver RNG"),
+                &mut |_, _| true
+            )
+            .is_err()
+    );
+    assert_eq!(crowd.step_sequence(), 3);
 }

@@ -56,7 +56,7 @@ impl NativeCrowd {
             ground,
             traffic: None,
             velocities: &[],
-            foreground: [0.; 2],
+            foreground: None,
         };
         let mut out = Receipt {
             moved: 0,

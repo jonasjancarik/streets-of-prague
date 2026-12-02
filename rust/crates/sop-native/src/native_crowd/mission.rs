@@ -245,7 +245,7 @@ impl NativeCrowd {
             ground,
             traffic: None,
             velocities: &[],
-            foreground: [0.; 2],
+            foreground: None,
         };
         self.core.prepare_spawn_at_with_work_limit(
             graph,
@@ -526,7 +526,7 @@ impl NativeCrowd {
             ground: world,
             traffic: None,
             velocities: &[],
-            foreground: [0.; 2],
+            foreground: None,
         };
         self.core.update(
             graph,

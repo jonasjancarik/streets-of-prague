@@ -62,7 +62,7 @@ struct Velocity {
 }
 #[derive(Clone, Copy)]
 struct HostVelocities {
-    original: [f64; 2],
+    original: Option<[f64; 2]>,
     city: Option<(CityActorId, [f64; 2])>,
     original_threat: Option<Threat>,
 }
@@ -70,7 +70,7 @@ struct NativeEnvironment<'a, G> {
     ground: &'a G,
     traffic: Option<&'a NativeTraffic>,
     velocities: &'a [Option<Velocity>],
-    foreground: [f64; 2],
+    foreground: Option<[f64; 2]>,
 }
 impl<G: Ground> Environment for NativeEnvironment<'_, G> {
     fn cell(&self, x: f64, y: f64) -> Result<u8, NetworkError> {
@@ -115,7 +115,9 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
         ))?;
         traffic.frozen_body_circles([x, y], r, &mut |body, circle| {
             let [vx, vy] = match body {
-                BodyKey::Foreground => self.foreground,
+                BodyKey::Foreground => self
+                    .foreground
+                    .ok_or(NetworkError::Invalid("crowd retired original snapshot"))?,
                 BodyKey::City(id) => {
                     let v = self
                         .velocities
@@ -296,7 +298,7 @@ impl NativeCrowd {
             ground: world,
             traffic: None,
             velocities: &[],
-            foreground: [0.; 2],
+            foreground: None,
         };
         let mut height = |x, y| {
             if !world.ready(x, y) {
@@ -459,7 +461,7 @@ impl NativeCrowd {
             ground,
             traffic: None,
             velocities: &[],
-            foreground: [0.; 2],
+            foreground: None,
         };
         let Some(spot) = self.core.nearest(&env, near[0], near[1])? else {
             return Ok(false);
@@ -582,10 +584,17 @@ impl NativeCrowd {
         random: &mut dyn FnMut() -> f64,
         seen: &mut dyn FnMut(f64, f64) -> bool,
     ) -> Result<Receipt, NetworkError> {
+        // Source taken() can remove the original while Game keeps inert storage.
+        // Only actual HostBodies contribute velocity/threats; a missing required
+        // CURRENT body is still an invalid driving/boarding state.
+        if (host.game().driving || host.game().boarding.active())
+            && host.body(host.controlled_key()).is_none()
+        {
+            return Err(NetworkError::Invalid("crowd controlled body absent"));
+        }
         let original = host
             .body(crate::native_motion::Key::Foreground)
-            .ok_or(NetworkError::Invalid("crowd original body"))?
-            .car;
+            .map(|b| b.car);
         let city = if let crate::native_motion::Key::City(id) = host.controlled_key() {
             let c = host
                 .body(crate::native_motion::Key::City(id))
@@ -595,13 +604,16 @@ impl NativeCrowd {
         } else {
             None
         };
-        let original_threat = (!host.controls(crate::native_motion::Key::Foreground)
-            && distance(original.vx, original.vy) > 5.)
-            .then_some(Threat {
-                x: original.x,
-                y: original.y,
-                vx: original.vx,
-                vy: original.vy,
+        let original_threat = original
+            .filter(|car| {
+                !host.controls(crate::native_motion::Key::Foreground)
+                    && distance(car.vx, car.vy) > 5.
+            })
+            .map(|car| Threat {
+                x: car.x,
+                y: car.y,
+                vx: car.vx,
+                vy: car.vy,
             });
         self.update_impl(
             graph,
@@ -617,7 +629,7 @@ impl NativeCrowd {
             seen,
             true,
             Some(HostVelocities {
-                original: [original.vx, original.vy],
+                original: original.map(|car| [car.vx, car.vy]),
                 city,
                 original_threat,
             }),
@@ -701,7 +713,7 @@ impl NativeCrowd {
                 ground,
                 traffic: Some(traffic),
                 velocities: &self.velocities,
-                foreground: host.map_or([game.car.vx, game.car.vy], |h| h.original),
+                foreground: host.map_or_else(|| Some([game.car.vx, game.car.vy]), |h| h.original),
             };
             let player = (eye_gait_active
                 && game.view == View::Eye
@@ -925,7 +937,7 @@ mod road_tests {
                 ground: &ground,
                 traffic: None,
                 velocities: &[],
-                foreground: [0., 0.],
+                foreground: None,
             };
             assert_eq!(env.road(1., 2.).unwrap(), value);
             assert!(env.road(f64::NAN, 0.).is_err());

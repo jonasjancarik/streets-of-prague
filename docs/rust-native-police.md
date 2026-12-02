@@ -140,3 +140,17 @@ package test attempt retains three sandbox `EPERM` junction-creation failures;
 these do not become passing filesystem evidence. Root also repairs the inherited
 Core/World test-only style lints before its combined strict build; earlier failed
 checks remain historical failures.
+
+The first live in-car arrest on frozen `f9dccb44`, receipt
+`1796199131260-4896`, reached the genuine supported cell after the officer,
+door/exit, hands/cuff, lead/seat/back and paused GPU-recovery phases. The run
+remains **failed**: the following Crowd update required the already-confiscated
+original body. The owned Crowd snapshot now represents that body's absence
+explicitly and never reads its inert `Game.car` velocity as a civilian threat.
+A stale foreground traffic circle, or driving/boarding with no actual current
+body, still fails. The focused regression consumes the real Original retirement
+proof and continues the same owned Traffic/Crowd/contact/pose sequence, retaining
+the civilian ID/Look and unchanged retired car/support storage. Save semantics
+remain on-foot `car:null`; a whole-scene/fresh Source startup constructs its own
+new stock, whereas the same-lifetime cell arrival retains actual absence.
+This CPU repair does not turn the failed live receipt into an arrest acceptance.
