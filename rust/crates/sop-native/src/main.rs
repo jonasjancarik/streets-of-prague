@@ -2495,6 +2495,14 @@ impl App {
         // returns that same body to loose ownership and restores the hatch.
         let impacts = self.game.take_native_impacts();
         let key = self.car_key();
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2 {
+            let batch=self.physics.take_r2_prop_impacts(u64::from(self.scene_epoch))?;
+            self.audio_events.crashes_with_r2_props(impacts,key,batch,traffic_listener(&self.game,self.camera,key),self.sound.as_mut()).map_err(anyhow::Error::msg)?;
+        }else{
+            self.audio_events.crashes(impacts,key,traffic_listener(&self.game,self.camera,key),self.sound.as_mut()).map_err(anyhow::Error::msg)?;
+        }
+        #[cfg(not(feature="rapier-physics"))]
         self.audio_events
             .crashes(
                 impacts,

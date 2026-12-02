@@ -171,11 +171,12 @@ NativeTraffic full-ID retired_mask; its receipt is counted as
 The focused Motion case verifies both outcomes and replay refusal; the support
 case verifies missing swept coverage and unsupported rider refusal before step.
 
-Mapped-bin detachment and rigid response share the Scene, but separate prop
-body impact damage/dent/audio notification collection is a remaining consumer.
-`r2.prop_impact_notices=false` makes that gap explicit. This road-clear observer
-does not qualify broad prop-impact gameplay/audio. Wet/snow practical acceptance,
-rider effects, canonical trunk physics and those prop notices remain required before default
+Mapped-bin detachment, rigid response and solved-contact damage/DentState/audio
+notices now share the Scene; see [mapped prop impacts](rust-native-rapier-r2-props.md).
+The optional `--prop-impact-check` adds one genuine mapped-bin encounter to this
+same route. The default road-clear run does not qualify prop gameplay/audio.
+Wet/snow practical acceptance, rider effects, canonical trunk physics and
+other prop families/spills remain required before default
 driving migration. Actual braking controls do publish the real brake flag for
 the established body/lamp consumer.
 

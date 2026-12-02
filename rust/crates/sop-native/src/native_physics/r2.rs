@@ -32,12 +32,16 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + 4 * size_of::<Wheel>()
         + 8 * size_of::<Vector>()
         + 2 * 32 * 128 // retained and temporary fixed host normal receipts
+        + 2 * std::mem::size_of::<super::prop_impacts::Batch>()
+        + 32 * std::mem::size_of::<super::prop_impacts::Motion>()
+        + std::mem::size_of::<Option<u64>>() // fixed original prop audio sequence guard
 }
 pub(super) struct R2 {
     hatch: Hatch,
     proxies: Proxies,
     pending: bool,
     last: Option<Readback>,
+    prop_effects: super::prop_impacts::Effects,
 }
 #[derive(Clone, Copy, serde::Serialize)]
 struct Readback {
@@ -57,7 +61,7 @@ impl Scene {
     pub fn r2_status(&self) -> serde_json::Value {
         self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"pending_contacts":r.pending,"readback":r.last,
             "tires":r.hatch.tires_status(),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.body().into_raw_parts(),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::CAPACITY,"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
-            "prop_impact_notices":false,"tree_contacts":"unsupported_before_step","tree_fall":false}))
+            "prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"unsupported_before_step","tree_fall":false}))
     }
     /// NativeKnown standing trunks have a genuine 2D disk but no authored rigid
     /// height. Do not invent a cylinder: first-profile admission holds before a
@@ -155,6 +159,7 @@ impl Scene {
         input: &Inputs,
     ) -> Result<(), Error> {
         self.check_epoch(epoch)?;
+        if epoch>u64::from(u32::MAX){return Err(Error::Limit);}
         if self.fault {
             return Err(Error::Backend);
         }
@@ -204,6 +209,7 @@ impl Scene {
                 proxies: Proxies::default(),
                 pending: false,
                 last: None,
+                prop_effects: Default::default(),
             }));
             if let Some((proxy, _)) = self.proxy {
                 self.backend.disable_proxy(proxy);
@@ -253,6 +259,11 @@ impl Scene {
             return Err(Error::ForeignSource);
         }
         let tires=r2.hatch.tire_targets(road,controls.is_some())?;
+        let chassis=Body{body:r2.hatch.body(),collider:r2.hatch.collider()};
+        let mut prop_motion=[super::prop_impacts::Motion::default();super::prop_impacts::CAPACITY];
+        let mut max_speed=super::prop_impacts::Motion::sample(&self.backend,chassis)?.bound(8.);
+        for(i,p)in self.props.iter().enumerate(){prop_motion[i]=super::prop_impacts::Motion::sample(&self.backend,p.body)?;max_speed=max_speed.max(prop_motion[i].bound(8.));}
+        r2.prop_effects.preflight(car,self.props.len(),max_speed*2.)?;
         r2.proxies.before(&mut self.backend, input)?;
         let handle = r2.hatch.body();
         let collider = r2.hatch.collider();
@@ -260,6 +271,7 @@ impl Scene {
         r2.hatch.update(&mut self.backend, controls,tires)?;
         let body = &self.backend.world.bodies[handle];
         let (velocity, omega, com) = (body.linvel(), body.angvel(), body.center_of_mass());
+        let hatch_motion=super::prop_impacts::Motion::sample(&self.backend,chassis)?;
         self.knocks.clear();
         for prop in &mut self.props {
             if !prop.detached {
@@ -280,6 +292,7 @@ impl Scene {
                     if bins::detaches(speed) {
                         self.backend.detach(prop.body);
                         prop.detached = true;
+                        prop.pending_fixing=Some(speed);
                         self.knocks.push(Knock {
                             row: prop.row,
                             speed,
@@ -313,6 +326,13 @@ impl Scene {
             travel: car.travel,
         });
         let mut wall: Option<motion::Impact> = None;
+        r2.prop_effects.begin();
+        for(i,prop)in self.props.iter_mut().enumerate(){
+            let(hit,knock)=r2.prop_effects.contact(&mut self.backend,prop,car,chassis,hatch_motion,prop_motion[i],self.steps)?;
+            if let Some(k)=knock{self.knocks.push(k);}
+            if let Some(hit)=hit&&wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}
+        }
+        r2.prop_effects.finish();
         let mut landing = r2.hatch.take_landing().map(|l| motion::Impact {
             speed: l.speed,
             kind: motion::ImpactKind::Car,
@@ -415,10 +435,16 @@ impl Scene {
     pub fn r2_contacts(&self) -> impl Iterator<Item = &actors::Contact> {
         self.r2.iter().flat_map(|r| r.proxies.contacts())
     }
+    pub fn take_r2_prop_impacts(&mut self,epoch:u64)->Result<super::prop_impacts::Batch,Error>{
+        self.check_epoch(epoch)?;
+        let r=self.r2.as_mut().ok_or(Error::ForeignSource)?;
+        if !r.pending{return Err(Error::ForeignSource);}
+        r.prop_effects.take(epoch,self.steps)
+    }
     pub fn acknowledge_r2(&mut self, epoch: u64) -> Result<(), Error> {
         self.check_epoch(epoch)?;
         let r = self.r2.as_mut().ok_or(Error::ForeignSource)?;
-        if !r.pending {
+        if !r.pending || r.prop_effects.pending() {
             return Err(Error::ForeignSource);
         }
         r.proxies.acknowledge();

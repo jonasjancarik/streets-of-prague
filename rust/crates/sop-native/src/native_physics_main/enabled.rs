@@ -130,6 +130,10 @@ impl State {
         self.scene.as_mut().context("R2 Scene absent")?.run_r2(epoch,car,controls,input,road).map_err(|e|anyhow::anyhow!("R2 one world step: {e:?}"))
     }
     pub fn r2_weather_supported(&self)->bool{self.r2_requested}
+    pub fn take_r2_prop_impacts(&mut self,epoch:u64)->Result<crate::native_physics::prop_impacts::Batch>{
+        ensure!(epoch==self.epoch&&self.r2_requested,"R2 prop owner absent");
+        self.scene.as_mut().context("R2 prop Scene absent")?.take_r2_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 prop receipt: {e:?}"))
+    }
     pub fn r2_consumer_wait(&mut self,reason:Option<&'static str>){self.r2_consumer_wait=reason;if reason.is_some(){self.discard_wall_debt();}}
     pub fn r2_contacts_stamp(&self)->Result<(u64,u64)>{self.scene.as_ref().context("R2 Scene absent")?.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("R2 actual contact stamp: {e:?}"))}
     pub fn r2_next_sequence(&self)->Result<u64>{self.scene.as_ref().context("R2 Scene absent")?.r2_next_sequence().map_err(|e|anyhow::anyhow!("R2 sequence preflight: {e:?}"))}

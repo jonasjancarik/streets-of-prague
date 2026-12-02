@@ -119,6 +119,7 @@ impl PeoplePrimitives {
 }
 impl App {
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
+        self.audio_events.r2_prop_preflight(u64::from(self.scene_epoch)).map_err(anyhow::Error::msg)?;
         self.physics.r2_consumer_wait(None);
         macro_rules! hold {
             ($why:expr) => {{

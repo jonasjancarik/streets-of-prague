@@ -33,6 +33,8 @@ pub struct Events {
     recent: VecDeque<DoorRecord>,
     crashes: VecDeque<CrashRecord>,
     crash_total: u64,
+    #[cfg(feature="rapier-physics")]
+    prop_sequence: Option<u64>,
     pub foreground: Option<audio::ForegroundSubmission>,
     surface: Option<Result<sop_world::sound_surface::TyreSurface, sop_world::sound_surface::Error>>,
     surface_t: f64,
@@ -61,6 +63,8 @@ impl Default for Events {
             recent: VecDeque::with_capacity(HISTORY),
             crashes: VecDeque::with_capacity(HISTORY),
             crash_total: 0,
+            #[cfg(feature="rapier-physics")]
+            prop_sequence: None,
             foreground: None,
             surface: None,
             surface_t: 0.,
@@ -98,6 +102,8 @@ impl Events {
         self.sequence = 0;
         self.recent.clear();
         self.crashes.clear();
+        #[cfg(feature="rapier-physics")]
+        {self.prop_sequence=None;}
         self.foreground = None;
         self.surface = None;
         self.surface_t = 0.;
@@ -412,8 +418,37 @@ impl Events {
         }
         Ok(())
     }
+    #[cfg(feature="rapier-physics")]
+    pub fn r2_prop_preflight(&self,epoch:u64)->Result<(),&'static str>{
+        if epoch!=self.epoch()||self.sequence.checked_add(34).is_none()||self.crash_total.checked_add(34).is_none(){return Err("R2 prop audio owner/capacity");}Ok(())
+    }
+    /// Original landing -> Source furniture -> wall. A hosted City's own
+    /// intrinsic step remains first; prop events still name the real Original.
+    #[cfg(feature="rapier-physics")]
+    pub fn crashes_with_r2_props(&mut self,impacts:sop_core::play::native_car::Impacts,occupied_key:u64,batch:crate::native_physics::prop_impacts::Batch,listener:audio::PassingListener,mut sound:Option<&mut audio::Sound>)->Result<(),&'static str>{
+        self.r2_prop_preflight(batch.epoch())?;
+        if self.prop_sequence.is_some_and(|s|batch.sequence()<=s){return Err("stale R2 prop audio step");}
+        let original_key=self.car_key();
+        let landing=|r:&&sop_core::driving::motion::Impact|occupied_key==original_key&&r.kind==sop_core::driving::motion::ImpactKind::Car;
+        for r in impacts.iter().filter(landing){self.crashes(sop_core::play::native_car::Impacts::from_records([Some(*r),None]).map_err(|_|"R2 landing event")?,occupied_key,listener,sound.as_deref_mut())?;}
+        if occupied_key!=original_key{self.crashes(impacts,occupied_key,listener,sound.as_deref_mut())?;}
+        let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right};
+        for r in batch.records(){
+            let Some(n)=r.notice else{continue};
+            let input=audio::CrashInput{a:if n.by_prop{batch.prop_key(r.row)}else{original_key},b:n.by_prop.then_some(original_key),kind:audio::CrashKind::Bin,speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
+            self.sequence+=1;self.crash_total+=1;
+            let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
+            let result=sound.as_deref_mut().map(|s|s.crash(input,ears));
+            if self.crashes.len()==HISTORY{self.crashes.pop_front();}
+            self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
+        }
+        if occupied_key==original_key{for r in impacts.iter().filter(|r|!landing(r)){self.crashes(sop_core::play::native_car::Impacts::from_records([Some(*r),None]).map_err(|_|"R2 wall event")?,occupied_key,listener,sound.as_deref_mut())?;}}
+        self.prop_sequence=Some(batch.sequence());Ok(())
+    }
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let mut value = self.base_status(sound);
+        #[cfg(feature="rapier-physics")]
+        {value["r2_props"]=serde_json::json!({"last_scene_sequence":self.prop_sequence,"scope":"same_original_owner_sealed_step_landing_props_wall"});}
         value["crashes"] = serde_json::json!({"scope":"actual_native_occupied_step_notifications","observed":self.crash_total,"capacity":HISTORY,"recent":self.crashes.iter().map(|r|serde_json::json!({"epoch":r.stamp.epoch,"sequence":r.stamp.sequence,"a":r.input.a,"b":r.input.b,"kind":r.input.kind,"speed":r.input.speed,"point":[r.input.x,r.input.y],"mass":r.input.mass,"listener":{"point":[r.listener.x,r.listener.y],"occupied":r.listener.occupied,"right":r.listener.right.map(|v|[v.x,v.z])},"delivery":r.result.map_or_else(||"no_device".to_owned(),|v|format!("{v:?}"))})).collect::<Vec<_>>()});
         value["horn"] = serde_json::json!({"held":self.horn_held,"calls":self.horn_calls,"last":self.horn_last.map(|v|format!("{v:?}")),"stats":sound.map(|s|{let v=s.horn_stats();serde_json::json!({"queue_full":v.queue_full,"bell_full":v.bell_full,"retired":v.retired})})});
         value["weather"] = serde_json::json!({"calls":self.weather_calls,"last":self.weather_last.map(|v|format!("{v:?}")),"input_error":self.weather_error,"stats":sound.map(|s|{let v=s.weather_stats();serde_json::json!({"queue_full":v.queue_full,"thunder_full":v.thunder_full,"invalid":v.invalid,"retired":v.retired})})});
@@ -519,6 +554,33 @@ mod tests {
             }),
             right: Some(EarRight { x: 1., z: 0. }),
         }
+    }
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn r2_prop_receiver_binds_original_orders_notices_and_refuses_stale_epoch_or_replay(){
+        use sop_core::{driving::motion::{Impact,ImpactKind},play::native_car::Impacts,city_identity::CityIds,network::{GraphBudget,GraphLimits}};
+        use crate::native_physics::prop_impacts::audio_fixture;
+        let intrinsic=||Impacts::from_records([Some(Impact{kind:ImpactKind::Car,speed:3.,x:1.,y:2.,mass:1100.}),Some(Impact{kind:ImpactKind::Wall,speed:4.,x:2.,y:3.,mass:1100.})]).unwrap();
+        let game=Game::default();let mut events=Events::default();let original=events.car_key();
+        events.crashes_with_r2_props(intrinsic(),original,audio_fixture(1,1,false),crash_listener(original,&game),None).unwrap();
+        let kinds:Vec<_>=events.crashes.iter().map(|r|r.input.kind).collect();
+        assert_eq!(kinds,[audio::CrashKind::Car,audio::CrashKind::Bin,audio::CrashKind::Wall]);
+        assert_eq!(events.crashes[1].input.a,original);assert_eq!(events.crashes[1].input.b,None);
+        let count=events.crash_total;
+        assert!(events.crashes_with_r2_props(intrinsic(),original,audio_fixture(1,1,false),crash_listener(original,&game),None).is_err());
+        assert!(events.crashes_with_r2_props(intrinsic(),original,audio_fixture(2,2,false),crash_listener(original,&game),None).is_err());
+        assert_eq!(events.crash_total,count);
+        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),1).unwrap();let city=ids.allocate().unwrap();
+        events.crashes_with_r2_props(intrinsic(),city.id().encoded(),audio_fixture(1,2,true),crash_listener(city.id().encoded(),&game),None).unwrap();
+        let prop=events.crashes.back().unwrap();
+        assert_eq!(prop.input.kind,audio::CrashKind::Bin);
+        assert_eq!(prop.input.a,(1u64<<32)|0x8000_0000|905);
+        assert_ne!(prop.input.a,city.id().encoded());assert_ne!(prop.input.a,original);
+        assert_eq!(prop.input.b,Some(original));assert_eq!(prop.input.mass,25.);
+        assert_eq!(prop.listener.occupied,Some(city.id().encoded()));
+        events.reset(2,None);let old=events.crash_total;
+        assert!(events.crashes_with_r2_props(Default::default(),original,audio_fixture(1,3,true),crash_listener(original,&game),None).is_err());
+        assert_eq!(events.crash_total,old);assert!(events.crashes.is_empty());
     }
     #[test]
     fn actual_wall_batch_keeps_owned_cycle_identity_after_exit_and_has_bounded_history() {

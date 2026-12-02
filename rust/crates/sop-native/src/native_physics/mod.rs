@@ -6,6 +6,7 @@ mod backend;
 mod cook;
 pub mod hatch;
 mod r2;
+pub mod prop_impacts;
 mod tires;
 mod raycast_vehicle;
 #[allow(unused_imports)]
@@ -94,6 +95,8 @@ struct Prop {
     digest: [u8; 32],
     body: Body,
     detached: bool,
+    heard_step: Option<u64>,
+    pending_fixing: Option<f64>,
     source: sop_world::native_bins::RigidSource,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -472,6 +475,7 @@ impl Scene {
         if !Arc::ptr_eq(&self.map, seed.map()) {
             return Err(Error::ForeignMap);
         }
+        if seed.row() >= 1 << 18 { return Err(Error::Limit); }
         if self.props.iter().any(|p| p.row == seed.row()) {
             return Err(Error::DuplicateProp);
         }
@@ -506,6 +510,8 @@ impl Scene {
             digest: receipt.source_digest(),
             body,
             detached: false,
+            heard_step: None,
+            pending_fixing: None,
             source,
         });
         self.refresh_poses()?;

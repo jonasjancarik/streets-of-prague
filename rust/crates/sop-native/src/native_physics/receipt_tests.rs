@@ -203,13 +203,38 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     assert!(!scene.matches_source(next, neighbor_source));
     assert!(scene.matches_source(ticket, source));
     // Same real Home/cooker above, one original Hatch and one shared Scene.
-    let mut car=sop_core::driving::Car::new(0.7,-179.,std::f64::consts::FRAC_PI_2);
+    // Controlled CPU contact setup, not an ordinary Prague driving receipt.
+    // Genuine source row/model/cooker; start just OUTSIDE the fixed bin so
+    // the sole pipeline, not the pre-overlap query, discovers first contact.
+    let target=scene.props.iter().find(|p|p.row==905).unwrap();
+    let centre=scene.backend.pose(target.body).0;
+    let half_length=sop_core::driving::Car::new(0.,0.,0.).dimensions().length/2.;
+    let mut car=sop_core::driving::Car::new(centre[0]-scene.assets.half()[0]-half_length-0.045,-centre[2],0.);
+    car.vx=6.;
     let mut support=sop_core::support::Support::default();support.track(&*tile.world,car.x,car.y);
     let matrix=sop_core::presentation::car_transform(&car,&support,&*tile.world).unwrap().render_matrix_f64().to_cols_array_2d();
     let input=actors::Inputs::default();let before=scene.steps();
     scene.prepare_r2(1,&car,matrix,&input).unwrap();
     assert!(matches!(scene.prepare_step(1,None),Err(Error::ForeignSource)),"second legacy Scene authority must refuse");
-    for _ in 0..60{scene.run_r2(1,&mut car,Some(sop_core::driving::Controls::default()),&input,Default::default()).unwrap();scene.acknowledge_r2(1).unwrap();}
+    let mut accepted=None;
+    for _ in 0..60{
+        scene.run_r2(1,&mut car,Some(sop_core::driving::Controls{handbrake:accepted.is_some(),..Default::default()}),&input,Default::default()).unwrap();
+        assert!(scene.acknowledge_r2(1).is_err(),"unconsumed prop batch must not disappear");
+        assert!(scene.take_r2_prop_impacts(2).is_err(),"foreign epoch must not drain actual source");
+        let batch=scene.take_r2_prop_impacts(1).unwrap();
+        for r in batch.records(){if matches!(r.rule,prop_impacts::Rule::Detachment){assert!(accepted.is_none(),"fixing gameplay delivered twice");accepted=Some(*r);}}
+        assert!(scene.take_r2_prop_impacts(1).is_err(),"same physical frame drained twice");
+        scene.acknowledge_r2(1).unwrap();
+    }
+    let accepted=accepted.expect("actual fixed first contact must accept Source knock");
+    assert_eq!(accepted.row,905);assert_eq!(accepted.source_digest,source.source_digest());
+    assert!(accepted.impulse_to_prop.iter().map(|x|x*x).sum::<f64>()>0.);
+    let speed=accepted.fixing_speed.unwrap();assert!(speed>2.5);
+    assert!((accepted.damage-speed*0.05*0.5*0.85).abs()<1e-12);
+    assert_eq!(accepted.dent_force,speed*0.05);
+    assert_eq!(accepted.notice.is_some(),speed*0.3>=1.2);
+    assert!(scene.props.iter().find(|p|p.row==905).unwrap().detached);
+    prop_impacts::exercise_pair_fixture(&assets,receipt);
     assert_eq!(scene.steps(),before+60);assert!(car.external_motion.unwrap().wheel_contact.into_iter().any(|v|v));
     assert!(scene.status().owned_bytes<=1024*1024);assert!(scene.status().shape_reservation_bytes<=63*1024*1024);
     eprintln!("actual R2 Source Home owner={} shape={} primitiveCapacity={} records={}",scene.status().owned_bytes,scene.status().shape_reservation_bytes,r2::SHAPE_CAPACITY_BYTES,r2::records_capacity_bytes(scene.limits));

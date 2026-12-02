@@ -1,0 +1,525 @@
+//! Source bin rules on genuine solved pairs in the one Scene. No response solver.
+use super::{
+    Error, Prop,
+    backend::{Backend, Body},
+    bins,
+};
+use rapier3d_f64::math::Vector;
+use sop_core::driving::Car;
+pub const CAPACITY: usize = 32;
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rule {
+    Detachment,
+    DetachedBody,
+    StandingWall,
+}
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Notice {
+    pub by_prop: bool,
+    pub speed: f64,
+    pub mass: f64,
+}
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct Receipt {
+    pub row: u32,
+    pub home: sop_world::streaming::TileId,
+    pub source_digest: [u8; 32],
+    pub rule: Rule,
+    pub first_fixed_response: bool,
+    pub point: [f64; 3],
+    pub normal: [f64; 3],
+    pub impulse_to_prop: [f64; 3],
+    pub closing_speed: f64,
+    pub fixing_speed: Option<f64>,
+    pub damage: f64,
+    pub dent_force: f64,
+    pub heard: f64,
+    pub notice: Option<Notice>,
+}
+/// Private construction, no Clone: a drained step cannot replay on GPU recovery.
+pub struct Batch {
+    epoch: u64,
+    sequence: u64,
+    records: [Option<Receipt>; CAPACITY],
+    len: usize,
+}
+impl Batch {
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
+    pub fn records(&self) -> impl Iterator<Item = &Receipt> {
+        self.records[..self.len].iter().flatten()
+    }
+    /// City slots are capped at2^20; bit31 is a disjoint mapped-prop namespace.
+    /// Epoch is the genuine host lifetime. Whole-survey rows are bounded at2^18.
+    pub fn prop_key(&self, row: u32) -> u64 {
+        (self.epoch << 32) | 0x8000_0000 | u64::from(row)
+    }
+}
+#[derive(Clone, Copy, Default)]
+pub(super) struct Motion {
+    velocity: Vector,
+    omega: Vector,
+}
+impl Motion {
+    pub fn sample(b: &Backend, body: Body) -> Result<Self, Error> {
+        let r = &b.world.bodies[body.body];
+        let out = Self {
+            velocity: r.linvel(),
+            omega: r.angvel(),
+        };
+        if !out.velocity.length_squared().is_finite() || !out.omega.length_squared().is_finite() {
+            return Err(Error::Backend);
+        }
+        Ok(out)
+    }
+    pub fn bound(self, radius: f64) -> f64 {
+        self.velocity.length() + self.omega.length() * radius
+    }
+}
+pub(super) struct Solved {
+    pub point: Vector,
+    pub normal: Vector,
+    pub impulse: Vector,
+    pub closing: f64,
+}
+/// Cuboid/cuboid only. Same verified solver-manifold/contact-ID API as actors.
+fn solved(
+    b: &Backend,
+    a: Body,
+    other: Body,
+    am: Motion,
+    bm: Motion,
+) -> Result<Option<Solved>, Error> {
+    let Some(pair) = b
+        .world
+        .narrow_phase
+        .contact_pair(a.collider, other.collider)
+    else {
+        return Ok(None);
+    };
+    let first = pair.collider1 == a.collider;
+    let (mut total, mut largest, mut closing) = (0., 0., 0f64);
+    let (mut point, mut impulse, mut normal) = (Vector::ZERO, Vector::ZERO, Vector::ZERO);
+    for m in pair.solver_manifolds() {
+        let n = m.data.normal * if first { 1. } else { -1. };
+        let (mut seen, mut sum) = (0u32, 0.);
+        for sc in &m.data.solver_contacts {
+            let i = (sc.contact_id[0] & 0x7fff_ffff) as usize;
+            if i >= 32 || i >= m.points.len() {
+                return Err(Error::Backend);
+            }
+            if seen & (1 << i) != 0 {
+                continue;
+            }
+            seen |= 1 << i;
+            let p = &m.points[i];
+            let lambda = p.data.impulse;
+            if !lambda.is_finite() || lambda < 0. {
+                return Err(Error::Backend);
+            }
+            if lambda == 0. {
+                continue;
+            }
+            let (local, da, db) = if first {
+                (p.local_p1, p.data.solver_dp1, p.data.solver_dp2)
+            } else {
+                (p.local_p2, p.data.solver_dp2, p.data.solver_dp1)
+            };
+            let at = b.world.colliders[a.collider]
+                .position()
+                .transform_point(local);
+            closing = closing.max(
+                ((am.velocity + am.omega.cross(da)) - (bm.velocity + bm.omega.cross(db)))
+                    .dot(n)
+                    .max(0.),
+            );
+            point += at * lambda;
+            total += lambda;
+            sum += lambda;
+        }
+        impulse += n * sum;
+        if sum > largest {
+            largest = sum;
+            normal = n;
+        }
+    }
+    if total == 0. {
+        return Ok(None);
+    }
+    let out = Solved {
+        point: point / total,
+        normal,
+        impulse,
+        closing,
+    };
+    if !out.point.is_finite()
+        || !out.normal.is_finite()
+        || !out.impulse.is_finite()
+        || !out.closing.is_finite()
+    {
+        return Err(Error::Backend);
+    }
+    Ok(Some(out))
+}
+pub(super) struct Effects {
+    records: [Option<Receipt>; CAPACITY],
+    len: usize,
+    pending: bool,
+    total: u64,
+    notices: u64,
+    damage: f64,
+}
+impl Default for Effects {
+    fn default() -> Self {
+        Self {
+            records: [None; CAPACITY],
+            len: 0,
+            pending: false,
+            total: 0,
+            notices: 0,
+            damage: 0.,
+        }
+    }
+}
+impl Effects {
+    pub fn preflight(&self, car: &Car, count: usize, max_speed: f64) -> Result<(), Error> {
+        if self.pending {
+            return Err(Error::ForeignSource);
+        }
+        if count > CAPACITY
+            || self.total.checked_add(CAPACITY as u64).is_none()
+            || self.notices.checked_add(CAPACITY as u64).is_none()
+            || car
+                .damage_state()
+                .is_none_or(|d| d.version().checked_add(CAPACITY as u64 + 1).is_none())
+            || !max_speed.is_finite()
+            || !car.damage.is_finite()
+            || !(car.damage + max_speed * bins::GIVE * 0.5 * 0.85 * CAPACITY as f64).is_finite()
+            || !(self.damage + max_speed * bins::GIVE * 0.5 * 0.85 * CAPACITY as f64).is_finite()
+        {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    }
+    pub fn begin(&mut self) {
+        self.records.fill(None);
+        self.len = 0;
+    }
+    pub fn finish(&mut self) {
+        self.pending = true;
+    }
+    pub fn pending(&self) -> bool {
+        self.pending
+    }
+    pub fn take(&mut self, epoch: u64, sequence: u64) -> Result<Batch, Error> {
+        if !self.pending {
+            return Err(Error::ForeignSource);
+        }
+        self.pending = false;
+        Ok(Batch {
+            epoch,
+            sequence,
+            records: self.records,
+            len: self.len,
+        })
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"profile":"source_bin_rules_solved_cuboid_pairs","pending":self.pending,"contacts":self.total,"notices":self.notices,"damage":self.damage,"last":self.records[..self.len].iter().flatten().collect::<Vec<_>>(),"detached_policy":"source_against_notifications_once_per_pair","clock":"same_scene_fixed_steps","spill_notices":false})
+    }
+    /// At most one authenticated receipt per admitted prop per sole world step.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One bounded Scene pair and its two genuine presolve motion snapshots"
+    )]
+    pub fn contact(
+        &mut self,
+        b: &mut Backend,
+        prop: &mut Prop,
+        car: &mut Car,
+        chassis: Body,
+        am: Motion,
+        bm: Motion,
+        sequence: u64,
+    ) -> Result<
+        (
+            Option<sop_core::driving::motion::Impact>,
+            Option<super::Knock>,
+        ),
+        Error,
+    > {
+        let Some(hit) = solved(b, chassis, prop.body, am, bm)? else {
+            return Ok((None, None));
+        };
+        let fallback = !prop.detached && bins::detaches(hit.closing);
+        let fixing = prop
+            .pending_fixing
+            .or_else(|| fallback.then_some(hit.closing));
+        let (rule, damage, dent_force, heard, notice) = if let Some(speed) = fixing {
+            if fallback {
+                b.detach(prop.body);
+                prop.detached = true;
+            }
+            prop.pending_fixing = None;
+            prop.heard_step = Some(sequence);
+            let heard = speed * (bins::MASS / 300.).sqrt().clamp(0.3, 1.);
+            (
+                Rule::Detachment,
+                speed * bins::GIVE * 0.5 * 0.85,
+                speed * bins::GIVE,
+                heard,
+                (heard >= 1.2).then_some(Notice {
+                    by_prop: false,
+                    speed: heard,
+                    mass: car.mass(),
+                }),
+            )
+        } else if prop.detached {
+            let heard = hit.closing * (bins::MASS / 300.).sqrt().clamp(0.3, 1.);
+            let allowed = hit.closing > 1.5
+                && prop
+                    .heard_step
+                    .is_none_or(|n| (sequence - n) as f64 * super::DT > 0.25);
+            if allowed {
+                prop.heard_step = Some(sequence);
+            }
+            (
+                Rule::DetachedBody,
+                0.,
+                if hit.closing > 3. {
+                    hit.closing * (bins::MASS / 150.).sqrt().clamp(0.3, 1.)
+                } else {
+                    0.
+                },
+                heard,
+                (allowed && heard >= 1.2).then_some(Notice {
+                    by_prop: true,
+                    speed: heard,
+                    mass: bins::MASS,
+                }),
+            )
+        } else {
+            (Rule::StandingWall, 0., 0., 0., None)
+        };
+        let standing = matches!(rule, Rule::StandingWall);
+        if damage > 0. {
+            car.damage += damage;
+        }
+        if dent_force > 0. {
+            car.knock_dent(
+                hit.point.x,
+                -hit.point.z,
+                dent_force,
+                if fixing.is_some() {
+                    None
+                } else {
+                    Some([-hit.normal.x, hit.normal.z])
+                },
+            )
+            .map_err(|_| Error::Invalid)?;
+        }
+        let r = Receipt {
+            row: prop.row,
+            home: prop.home,
+            source_digest: prop.digest,
+            rule,
+            first_fixed_response: fallback,
+            point: hit.point.to_array(),
+            normal: hit.normal.to_array(),
+            impulse_to_prop: hit.impulse.to_array(),
+            closing_speed: hit.closing,
+            fixing_speed: fixing,
+            damage,
+            dent_force,
+            heard,
+            notice,
+        };
+        self.records[self.len] = Some(r);
+        self.len += 1;
+        self.total += 1;
+        self.notices += u64::from(notice.is_some());
+        self.damage += damage;
+        Ok((
+            (standing && hit.closing > 1.2).then_some(sop_core::driving::motion::Impact {
+                speed: hit.closing,
+                kind: sop_core::driving::motion::ImpactKind::Wall,
+                x: hit.point.x,
+                y: -hit.point.z,
+                mass: car.mass(),
+            }),
+            fallback.then_some(super::Knock {
+                row: prop.row,
+                speed: hit.closing,
+                point: hit.point.to_array(),
+                normal: hit.normal.to_array(),
+            }),
+        ))
+    }
+}
+
+/// Synthetic receiver-only fixture. No World/source/physical contact claim.
+#[cfg(test)]
+pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
+    let mut records = [None; CAPACITY];
+    records[0] = Some(Receipt {
+        row: 905,
+        home: sop_world::streaming::TileId(2, 1),
+        source_digest: [7; 32],
+        rule: if by_prop {
+            Rule::DetachedBody
+        } else {
+            Rule::Detachment
+        },
+        first_fixed_response: false,
+        point: [80., 12., 206.],
+        normal: [1., 0., 0.],
+        impulse_to_prop: [150., 0., 0.],
+        closing_speed: 6.,
+        fixing_speed: (!by_prop).then_some(6.),
+        damage: 0.,
+        dent_force: 0.,
+        heard: 1.8,
+        notice: Some(Notice {
+            by_prop,
+            speed: 1.8,
+            mass: if by_prop { bins::MASS } else { 1100. },
+        }),
+    });
+    Batch {
+        epoch,
+        sequence,
+        records,
+        len: 1,
+    }
+}
+
+/// Genuine Source row/model/rules, explicit primitive contact setup. This
+/// exercises notifications/first fixed response, not Prague road traversal.
+#[cfg(test)]
+pub(super) fn exercise_pair_fixture(
+    assets: &std::sync::Arc<bins::Assets>,
+    receipt: &std::sync::Arc<sop_world::native_bins::Receipt>,
+) {
+    use rapier3d_f64::prelude::{ColliderBuilder, RigidBodyBuilder, RigidBodyType};
+    let mut b = Backend::new();
+    b.world.gravity = Vector::ZERO;
+    let mut car = Car::new(0., 0., 0.);
+    let d = car.dimensions();
+    let half = assets.half();
+    let (body, collider) = b.world.insert(
+        RigidBodyBuilder::dynamic().linvel(Vector::new(6., 0., 0.)),
+        ColliderBuilder::cuboid(d.length / 2., d.height / 2., d.width / 2.).mass(car.mass()),
+    );
+    let chassis = Body { body, collider };
+    let pb = b.insert_bin(
+        half,
+        [d.length / 2. + half[0] + 0.04, 0., 0.],
+        [0., 0., 0., 1.],
+    );
+    let mut prop = Prop {
+        row: 905,
+        home: receipt.tile(),
+        digest: receipt.source_digest(),
+        body: pb,
+        detached: false,
+        heard_step: None,
+        pending_fixing: None,
+        source: sop_world::native_bins::RigidSource::from_receipt(receipt, 905).unwrap(),
+    };
+    let mut effects = Effects::default();
+    let mut sequence = 0;
+    let mut tick = |b: &mut Backend, prop: &mut Prop, car: &mut Car, effects: &mut Effects| {
+        sequence += 1;
+        let am = Motion::sample(b, chassis).unwrap();
+        let bm = Motion::sample(b, pb).unwrap();
+        effects
+            .preflight(car, 1, am.bound(8.) + bm.bound(8.))
+            .unwrap();
+        effects.begin();
+        b.step();
+        car.x = b.world.bodies[body].translation().x;
+        car.y = -b.world.bodies[body].translation().z;
+        let outcome = effects
+            .contact(b, prop, car, chassis, am, bm, sequence)
+            .unwrap();
+        effects.finish();
+        let batch = effects.take(1, sequence).unwrap();
+        assert!(effects.take(1, sequence).is_err());
+        (outcome, batch)
+    };
+    let mut first = None;
+    for _ in 0..20 {
+        let (_, batch) = tick(&mut b, &mut prop, &mut car, &mut effects);
+        for r in batch.records() {
+            if matches!(r.rule, Rule::Detachment) {
+                first = Some(*r);
+            }
+        }
+        if first.is_some() {
+            break;
+        }
+    }
+    let first = first.expect("real fixed pair never solved");
+    assert!(first.first_fixed_response && prop.detached);
+    assert_eq!(b.world.bodies[pb.body].body_type(), RigidBodyType::Dynamic);
+    assert!(first.impulse_to_prop.iter().map(|v| v * v).sum::<f64>() > 0.);
+    assert!((first.damage - 6. * bins::GIVE * 0.5 * 0.85).abs() < 1e-10);
+    assert!(!first.notice.unwrap().by_prop);
+    assert_eq!(
+        car.damage_state().unwrap().version(),
+        0,
+        "ordinary fixing force is below Source dent threshold"
+    );
+    let initial_damage = car.damage;
+    b.world.bodies[pb.body].set_linvel(Vector::new(-10., 0., 0.), true);
+    let mut incoming = None;
+    for _ in 0..10 {
+        let (_, batch) = tick(&mut b, &mut prop, &mut car, &mut effects);
+        for r in batch.records() {
+            if matches!(r.rule, Rule::DetachedBody) && r.dent_force > 3. {
+                incoming = Some(*r);
+            }
+        }
+        if incoming.is_some() {
+            break;
+        }
+    }
+    let incoming = incoming.expect("genuine incoming moving-bin pair absent");
+    assert!(
+        incoming.notice.is_none(),
+        "same actual prop cooldown must suppress immediate audio"
+    );
+    assert_eq!(incoming.damage, 0.);
+    assert_eq!(car.damage, initial_damage);
+    assert!(
+        car.damage_state().unwrap().version() > 0
+            && !car.damage_state().unwrap().blows().is_empty()
+    );
+    for _ in 0..17 {
+        tick(&mut b, &mut prop, &mut car, &mut effects);
+    }
+    b.world.bodies[pb.body].set_linvel(Vector::new(-12., 0., 0.), true);
+    let mut heard = None;
+    for _ in 0..60 {
+        let (_, batch) = tick(&mut b, &mut prop, &mut car, &mut effects);
+        for r in batch.records() {
+            if matches!(r.rule, Rule::DetachedBody) && r.notice.is_some() {
+                heard = Some(*r);
+            }
+        }
+        if heard.is_some() {
+            break;
+        }
+    }
+    let heard = heard.expect("actual incoming contact after ordinary fixed cooldown absent");
+    assert!(heard.notice.unwrap().by_prop);
+    assert_eq!(heard.notice.unwrap().mass, bins::MASS);
+    assert_eq!(
+        car.damage, initial_damage,
+        "detached Source against does not invent scalar damage"
+    );
+}
