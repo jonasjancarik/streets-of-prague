@@ -67,6 +67,24 @@ checks cover those same queue owners; the remaining bus/save lifecycle is reused
 as part of that candidate. There is no separate required bus replay for a small
 queue adapter change. `--self-test` launches no game/device.
 
+The R18 ordinary route exposed a shared-admission deadlock: ambient1 left seven
+spares, and seven mounted riders protected every spare before an alighter could
+be constructed. Future mounted admission now preserves the missing stop
+circulation and Source F-driver obligations. A real spawned full-ID civilian owns
+its role until actual retirement; existing mission, pending constructor, rider
+and driver credits remain charged. Alighters preserve the driver's opportunity,
+and F preserves stop/mounted credits. The eight-person cap is unchanged.
+`crowd.state.shared_admission` records the actual reason, owned/reserved counts,
+shortfall and mounted limit. A blocked candidate retains `ActorCapacity` without
+eviction, reroll or constructor RNG. Existing admitted riders are never removed.
+
+The actual seven-spare proof and six affected shared-person/driver/retirement/
+ejection/arrival checks pass together in the existing contact carrier. Native
+Rapier Main strict checks pass. The unchanged ordinary route176 observer now
+requires that reservation ledger, with the original 36,000-step bound. Device
+acceptance of the corrected combined flow remains Root work; the failed R18
+receipt remains failed.
+
 Focused CPU evidence: the Core Hold ownership/movement/threat check passes;
 strict native Rapier all-target Clippy and observer self-tests pass. The native
 retained-alighter/retirement unit check is compiled by all-target Clippy, with its

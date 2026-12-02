@@ -178,6 +178,7 @@ impl NativeCrowd {
             return Ok(None);
         };
         let (velocity, seconds) = s.motion.unwrap();
+        self.note_shared_person(id,super::shared_admission::Role::Stop)?;
         self.core.alighter(id, velocity, seconds)?;
         let i = self
             .core

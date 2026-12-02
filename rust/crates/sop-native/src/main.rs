@@ -3072,7 +3072,7 @@ impl App {
             && native_cycle_view::Ready::from_renderer(&gpu.renderer).basic();
         let admission = native_traffic::VehicleAdmission {
             wardrobe,
-            spare_ejections: self.city_crowd.as_ref().map_or(0, |c| c.spare_ejections().min(7)),
+            spare_ejections: self.city_crowd.as_mut().map_or(0, |c| c.shared_rider_admission(self.options.stop_waiting,self.options.buses,traffic.mounted_riders()+motion.mounted_riders())),
         };
         let mut vehicle_ready = |need: sop_core::traffic::VehicleNeed| match need.kind {
             sop_core::driving::VehicleKind::FourWheel(class) => mvp.traffic_bodies.as_ref().is_some_and(|b|b.get(class).is_some()),
@@ -3237,6 +3237,7 @@ impl App {
             let field=prepared.footfall.field(stream.index(),&stream.navigation.walk)?;
             self.stop_waiting.discover(self.scene_epoch,&stream.navigation.walk,&world,[camera.eye[0],-camera.eye[2]],self.departures.prepared.as_ref(),self.tram_service.owner.as_ref(),&self.funicular)?;
             let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("stop waiting rider obligations")?;
+            let protected=crowd.waiting_protected(protected,self.options.buses);
             let controlled_id=match bodies.controlled_key(){native_motion::Key::City(id)=>Some(id),_=>None};
             let line=controlled_id.and_then(|id|self.bus_service.owner.as_ref().and_then(|b|b.route_of(id).map(|i|&b.assets.service.lines[i])));
             let driven=controlled_id.filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&bodies.game().car)).map(|id|{let driving=bodies.game().driving;(id,&mut bodies.game_mut().car,driving,line.map_or("",|l|l.reference.as_str()),line.map_or("",|l|l.destination.as_str()))});
@@ -3508,7 +3509,7 @@ impl App {
                         result.map_err(|error|{tracing::error!(%error,"shared-bike maintenance failed");sop_core::network::NetworkError::Invalid("actual shared-bike maintenance")})?;
                     }Ok(())
                 };
-            let admission=native_traffic::VehicleAdmission{wardrobe,spare_ejections:self.city_crowd.as_ref().map_or(0,|c|c.spare_ejections().min(7))};
+            let admission=native_traffic::VehicleAdmission{wardrobe,spare_ejections:self.city_crowd.as_mut().map_or(0,|c|c.shared_rider_admission(self.options.stop_waiting,self.options.buses,traffic.mounted_riders()+motion.mounted_riders()))};
             if let Some(bus)=&mut self.bus_service.owner {
                 let edges=stream.navigation.traffic_edges(&stream.coverage,at,&mut sop_world::streaming::NearbyTiles::new(128)?)?;
                 let mut refill=|t:&mut sop_core::traffic::Traffic,rng:&mut dyn FnMut()->f64,avoid:&mut dyn FnMut(f64,f64)->bool,protected:usize|bus.refill(t,&stream.navigation,&stream.coverage,&world,&gpu.renderer,&edges,rng,avoid,protected).map_err(|error|{tracing::error!(%error,"actual source bus refill");sop_core::network::NetworkError::Invalid("actual source bus refill failed")});

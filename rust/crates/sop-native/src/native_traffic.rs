@@ -110,7 +110,8 @@ impl Default for Limits {
         }
     }
 }
-/// Actual spare person slots, after ambient/pending reservation, supplied by
+/// Actual mounted allowance after shared civilian/ambient/pending reservations,
+/// supplied by
 /// NativeCrowd. This never declares frame/audio/rider asset readiness.
 #[derive(Clone, Copy)]
 pub struct VehicleAdmission {
@@ -1707,6 +1708,10 @@ impl NativeTraffic {
                     Readiness::Vehicles { admission, ready } => {
                         if admission.spare_ejections > 7 {
                             return Err(NetworkError::Limit("native ejection preview reserve"));
+                        }
+                        if cycle&&mounted>=admission.spare_ejections{
+                            self.pending=Some(Pending{candidate,gate:Some(AdmissionGate::ActorCapacity)});
+                            self.batch=Some(batch);return Ok(());
                         }
                         let mut available = |need: VehicleNeed| {
                             (!matches!(need.kind, VehicleKind::TwoWheel(_))

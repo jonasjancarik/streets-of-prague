@@ -31,6 +31,8 @@ pub(crate) mod mission;
 pub(crate) mod arrival;
 #[path = "native_crowd/waiting.rs"]
 pub(crate) mod waiting;
+#[path="native_crowd/shared_admission.rs"]
+mod shared_admission;
 #[cfg(feature="rapier-physics")]
 #[path="native_crowd/rigid_contacts.rs"]
 pub(crate) mod rigid_contacts;
@@ -193,6 +195,8 @@ pub struct NativeCrowd {
     pending_mission: Option<u64>,
     waiting_spawn: Option<waiting::Spawn>,
     driver_reserved: bool,
+    shared_people:[Option<(CityActorId,shared_admission::Role)>;8],
+    shared_admission:shared_admission::Snapshot,
 }
 impl NativeCrowd {
     #[cfg(feature="rapier-physics")]
@@ -266,6 +270,7 @@ impl NativeCrowd {
             pending_mission: None,
             waiting_spawn: None,
             driver_reserved: false,
+            shared_people:[None;8],shared_admission:Default::default(),
         })
     }
     pub fn future_actor_obligations(&self)->usize{usize::from(self.driver_reserved)+self.waiting_future()+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())}
@@ -420,6 +425,7 @@ impl NativeCrowd {
     }
     pub fn retained_bytes(&self) -> usize {
         self.core.retained_bytes()
+            +std::mem::size_of_val(&self.shared_people)+std::mem::size_of_val(&self.shared_admission)
             + 64
             + std::mem::size_of::<mission::Reservation>()
             + self.r2_ejection_bytes()
@@ -895,7 +901,7 @@ impl NativeCrowd {
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"native_known_ordinary_crowd","limit":self.limit,"capacity":self.capacity,"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
-            "pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
+            "shared_admission":self.shared_admission,"pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
             "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
             "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"missing":["source_base_grid","complete_fences","footfall_scatter","tours_passengers","injury_responders","umbrellas"]})
     }

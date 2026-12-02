@@ -73,8 +73,8 @@ impl DriverExit {
     }
 }
 impl NativeCrowd {
-    pub(crate) fn reserve_bus_driver(&mut self, graph: &WalkGraph) -> Result<Driver, NetworkError> {
-        if self.driver_reserved || self.pending().is_some() || self.spare_ejections() == 0 {
+    pub(crate) fn reserve_bus_driver(&mut self, graph: &WalkGraph,mounted:usize,stop_waiting:bool) -> Result<Driver, NetworkError> {
+        if self.driver_reserved || self.pending().is_some() || self.spare_ejections() <= self.bus_driver_protected(mounted,stop_waiting) {
             return Err(NetworkError::Limit(
                 "actual bus driver shared person capacity",
             ));
@@ -177,6 +177,7 @@ impl NativeCrowd {
             .unwrap();
         *self.core.people_mut()[i].support_mut() = support;
         self.held[i] = false;
+        self.note_shared_person(id,super::shared_admission::Role::BusDriver)?;
         self.driver_reserved = false;
         self.prepared = false;
         Ok((id, exit.shared))
@@ -226,7 +227,7 @@ mod tests {
         .unwrap();
         let door = car.interaction_geometry.doors[1];
         let exit = DriverExit::source(&car, door, false, &Clear).unwrap();
-        let mut d = c.reserve_bus_driver(&graph).unwrap();
+        let mut d = c.reserve_bus_driver(&graph,0,false).unwrap();
         let id = d.lease.as_ref().unwrap().id();
         assert_eq!(c.future_actor_obligations(), 1);
         let mut draws = 0;

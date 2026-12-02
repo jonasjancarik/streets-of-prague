@@ -72,7 +72,7 @@ impl App {
             .city_crowd
             .as_mut()
             .context("actual driver shared Crowd preparing")?
-            .reserve_bus_driver(graph)?;
+            .reserve_bus_driver(graph,self.city_traffic.as_ref().unwrap().mounted_riders()+self.city_motion.as_ref().unwrap().0.mounted_riders(),self.options.stop_waiting)?;
         let (vehicle, authority) = match self
             .city_traffic
             .as_mut()
