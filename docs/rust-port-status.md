@@ -2,6 +2,22 @@
 
 ## Playable integration checkpoint, 2 December
 
+Browser persistence `c561ea29` and recovery `89137262` are integrated. The same
+short ordinary drive smoke now includes canonical Source slot writes, foot and
+occupied-Hatch geographic/progression reload, actual TypeScript validation,
+version1 upgrade, opaque-field preservation, failed newer/other-area/dynamic-
+weather imports and protected corrupt slots. Save/Load buttons work; paused save
+readiness queries do not advance gameplay. Actual WebGPU receipt
+`1796239568673-11984` and WebGL2 receipt `1796239557157-20984` also destroy/rebuild
+the device with unchanged Game, progression and Source bytes. WebGPU's real loss
+callback is observed; GL's explicit known host destroy is recorded separately
+from its absent callback. Unexpected GL context loss is not qualified. The
+recovered WebGPU picture is reviewed. Frozen bundle
+`.codex-attachments/qualified-browser/b16da95d6517` preserves six files and76
+canonical asset pins; Wasm7,674,698B. Earlier failed receipts stay unchanged.
+Browser audio activation, native input/state comparison, mobile/XR and wider
+content/storage/lifecycle parity remain required. B1 is not closed.
+
 Combined `bec7c846` (native `c15b6b12`) completes the actual funicular lifecycle:
 548m ordinary approach, real ticket/boarding, Petřín ride/alighting, paused GPU
 recreation, Source save/menu reload and fresh launch; two clean exits. Receipt
