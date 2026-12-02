@@ -1,4 +1,7 @@
 #[allow(dead_code)]
+#[path = "../src/native_generated_lamps.rs"]
+mod native_generated_lamps;
+#[allow(dead_code)]
 #[path = "../src/native_street_lamps.rs"]
 mod native_street_lamps;
 #[allow(dead_code)]
@@ -95,7 +98,12 @@ async fn actual_home_packet_has_real_height_known_street_and_retained_owner() ->
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let index = Arc::new(MapIndex::decode(&files.read("index.json").await?)?);
-    let source = Loaded::prepare(files.read("lamps.bin.gz").await?, Arc::clone(&index)).await?;
+    let source = Loaded::prepare(
+        files.read("lamps.bin.gz").await?,
+        Ok(None),
+        Arc::clone(&index),
+    )
+    .await?;
     let inputs = Arc::new(sop_world::tile_sources::TileSources::fetch(&files).await?);
     let tile = TileBytes::fetch(&files, &index, TileId(2, 1))
         .await?
@@ -190,7 +198,8 @@ impl Environment for CharlesEnv<'_> {
         let mut foot = None;
         for t in self.0 {
             if let Some(r) = t.lamp_rails.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?
-                && let Some(at) = r.nearest(&t.world, t.source_digest, p)? {
+                && let Some(at) = r.nearest(&t.world, t.source_digest, p)?
+            {
                 let d = (at[0] - p[0]).powi(2) + (at[1] - p[1]).powi(2);
                 if d < best {
                     best = d;
@@ -211,7 +220,8 @@ async fn actual_charles_complete_source_relocation_and_live_query_ownership() ->
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index = Arc::new(MapIndex::decode(&files.read("index.json").await?)?);
-    let source = Loaded::prepare(files.read("lamps.bin.gz").await?, index.clone()).await?;
+    let source =
+        Loaded::prepare(files.read("lamps.bin.gz").await?, Ok(None), index.clone()).await?;
     assert_eq!((source.survey.relocated, source.survey.suppressed), (33, 9));
     let mut tiles = Vec::new();
     for id in [TileId(52, 64), TileId(53, 64), TileId(54, 64)] {
@@ -384,5 +394,160 @@ async fn actual_charles_complete_source_relocation_and_live_query_ownership() ->
     drop(t);
     assert!(weak.upgrade().is_none());
     assert!(!kept_query.rails().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "actual local Ujezd generated fill/owner lifecycle; CPU only"]
+async fn actual_generated_fill_uses_real_inputs_and_retires_last_owner() -> anyhow::Result<()> {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&files.read("index.json").await?)?);
+    let source = Loaded::prepare(
+        files.read("lamps.bin.gz").await?,
+        Ok(Some(files.read("lit.bin.gz").await?)),
+        index.clone(),
+    )
+    .await?;
+    assert!(source.lit_error.is_none());
+    assert_eq!(source.lit.as_ref().unwrap().segments(), 4003);
+    let inputs = Arc::new(sop_world::tile_sources::TileSources::fetch(&files).await?);
+    let a = TileBytes::fetch(&files, &index, TileId(2, 1))
+        .await?
+        .build_with_sources(index.clone(), Some(inputs.clone()))?;
+    let b = TileBytes::fetch(&files, &index, TileId(2, 1))
+        .await?
+        .build_with_sources(index.clone(), Some(inputs))?;
+    let env = Env(&a.world);
+    let mut state = State::new()?;
+    let view = state.view(
+        1,
+        Actor {
+            point: [2.7, -184.],
+            velocity: [0.; 2],
+            height: 100.,
+            lead: 0.3,
+        },
+        1.,
+        None,
+        true,
+        55.,
+        1.5,
+        0.,
+    )?;
+    let owners = state.sync_owners(Some(std::iter::once(&a.world)))?;
+    state.prepare(&source, &env, view, 1, owners, 0., true, 1., 79200.)?;
+    eprintln!(
+        "Generated Home {} samples={} kit={}",
+        serde_json::to_string(&state.generated.status)?,
+        serde_json::to_string(&state.generated.samples([2.7, -184.]))?,
+        state.status.cpu_bytes
+    );
+    let generated = state.generated.status.lamps;
+    assert!(generated > 0);
+    assert_eq!(generated, 2);
+    assert_eq!(state.generated.status.paths, 2);
+    assert_eq!(state.status.generated_ready, 2);
+    assert_eq!(state.status.models, 35);
+    assert_eq!(state.status.pools, 35);
+    assert!(source.survey_lit_peak_bytes <= 16 * 1024 * 1024);
+    let samples = serde_json::to_value(state.generated.samples([2.7, -184.]))?;
+    let owners = state.sync_owners(Some([&a.world, &b.world].into_iter()))?;
+    state.prepare(&source, &env, view, 1, owners, 10., true, 1., 79200.)?;
+    assert_eq!(generated, state.generated.status.lamps);
+    assert!(state.generated.status.shared > 0);
+    let owners = state.sync_owners(Some(std::iter::once(&b.world)))?;
+    state.prepare(&source, &env, view, 1, owners, 20., true, 1., 79200.)?;
+    assert_eq!(generated, state.generated.status.lamps);
+    let owners = state.sync_owners(Some(std::iter::empty()))?;
+    state.prepare(&source, &env, view, 1, owners, 30., true, 1., 79200.)?;
+    assert_eq!(state.generated.status.lamps, 0);
+    assert!(state.generated.status.retired >= generated);
+    let owners = state.sync_owners(Some(std::iter::once(&a.world)))?;
+    state.prepare(&source, &env, view, 1, owners, 40., true, 1., 79200.)?;
+    assert_eq!(generated, state.generated.status.lamps);
+    assert_eq!(
+        samples,
+        serde_json::to_value(state.generated.samples([2.7, -184.]))?
+    );
+    let broken = Loaded::prepare(
+        files.read("lamps.bin.gz").await?,
+        Err("injected actual input failure".into()),
+        index,
+    )
+    .await?;
+    assert!(broken.lit_error.is_some());
+    state.prepare(&broken, &env, view, 2, owners, 50., true, 1., 79200.)?;
+    assert_eq!(state.generated.status.lamps, 0);
+    assert!(state.status.models > 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "actual local Ujezd inferred street fill; CPU only"]
+async fn actual_generated_street_fill_connects_source_heads_to_existing_frame() -> anyhow::Result<()>
+{
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&files.read("index.json").await?)?);
+    let source = Loaded::prepare(
+        files.read("lamps.bin.gz").await?,
+        Ok(Some(files.read("lit.bin.gz").await?)),
+        index.clone(),
+    )
+    .await?;
+    let inputs = Arc::new(sop_world::tile_sources::TileSources::fetch(&files).await?);
+    let tile = TileBytes::fetch(&files, &index, TileId(1, 1))
+        .await?
+        .build_with_sources(index, Some(inputs))?;
+    assert!(
+        tile.world.tiles[0]
+            .metadata
+            .drive
+            .iter()
+            .any(|e| e.id == "172515>1030967180>0")
+    );
+    let mut state = State::new()?;
+    let view = state.view(
+        1,
+        Actor {
+            point: [-162., -183.],
+            velocity: [0.; 2],
+            height: 100.,
+            lead: 0.3,
+        },
+        1.,
+        None,
+        true,
+        55.,
+        1.5,
+        0.,
+    )?;
+    let owners = state.sync_owners(Some(std::iter::once(&tile.world)))?;
+    state.prepare(
+        &source,
+        &Env(&tile.world),
+        view,
+        1,
+        owners,
+        0.,
+        true,
+        1.,
+        79200.,
+    )?;
+    let samples = state.generated_samples();
+    assert!(
+        samples
+            .iter()
+            .any(|p| p["kind"] == 7 && p["pictured"] == true)
+    );
+    assert!(state.status.generated_ready > 0 && state.status.models > 0 && state.status.pools > 0);
+    assert_eq!(state.generated.status.truncated, 0);
+    eprintln!(
+        "Generated real street {} frame-ready={} samples={}",
+        serde_json::to_string(&state.generated.status)?,
+        state.status.generated_ready,
+        serde_json::to_string(&samples)?
+    );
     Ok(())
 }

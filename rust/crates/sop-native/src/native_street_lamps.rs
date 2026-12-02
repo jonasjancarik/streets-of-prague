@@ -1,5 +1,6 @@
 //! Mapped Source survey owner. Cosmetic buffers are fixed at Source caps; no
-//! traffic RNG, lamp-post physics, generated fill or new simulation clock.
+//! traffic RNG, lamp-post physics or new simulation clock. Generated fill shares
+//! this frame and the same Source near/pool/marker caps.
 use anyhow::{Context, Result, ensure};
 use sop_render::street_lamps::{Glow, Input, Model, Pool};
 use sop_world::{
@@ -15,10 +16,17 @@ pub const MAX_NEAR: usize = 5600;
 const MAX_WORK: u64 = 20_000_000;
 pub struct Loaded {
     pub survey: Source,
+    pub lit: Option<sop_world::street_lamps::lit::Index>,
+    pub lit_error: Option<String>,
+    pub survey_lit_peak_bytes: usize,
     pub models: Arc<Prepared>,
 }
 impl Loaded {
-    pub async fn prepare(encoded: Vec<u8>, index: Arc<MapIndex>) -> Result<Arc<Self>> {
+    pub async fn prepare(
+        encoded: Vec<u8>,
+        lit: Result<Option<Vec<u8>>, String>,
+        index: Arc<MapIndex>,
+    ) -> Result<Arc<Self>> {
         ensure!(
             encoded.len() <= sop_world::street_lamps::MAX_ENCODED,
             "lamp encoded input cap"
@@ -28,15 +36,51 @@ impl Loaded {
                 bytes: 16 * 1024 * 1024,
                 ..Default::default()
             });
+            let survey = Source::decode(&index, &encoded, &budget)?;
+            let survey_peak = survey.preparation_bytes() + encoded.capacity() - encoded.len()
+                + lit
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .map_or(0, Vec::capacity);
+            ensure!(
+                survey_peak <= 16 * 1024 * 1024,
+                "lamp survey decode with waiting lit input"
+            );
+            drop(encoded);
+            let (lit, lit_error) = match lit.and_then(|b| {
+                b.map(|b| sop_world::street_lamps::lit::Index::decode(&index, b, &budget))
+                    .transpose()
+                    .map_err(|e| format!("{e:#}"))
+            }) {
+                Ok(lit) => (lit, None),
+                Err(e) => (None, Some(e)),
+            };
+            if let Some(lit) = &lit {
+                ensure!(
+                    survey.retained_bytes() + lit.preparation_bytes() <= 16 * 1024 * 1024,
+                    "lamp same-budget full survey/lit decode overlap"
+                );
+            }
+            let survey_lit_peak_bytes = survey_peak
+                .max(survey.retained_bytes() + lit.as_ref().map_or(0, |l| l.preparation_bytes()));
             Ok(Arc::new(Self {
-                survey: Source::decode(&index, &encoded, &budget)?,
+                survey,
+                lit,
+                lit_error,
+                survey_lit_peak_bytes,
                 models: Arc::new(Prepared::prepare()?),
             }))
         })
         .await?
     }
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>() + 32 + self.survey.retained_bytes() + self.models.retained_bytes()
+        size_of::<Self>()
+            + 32
+            + self.survey.retained_bytes()
+            + self.models.retained_bytes()
+            + self.lit.as_ref().map_or(0, |l| l.retained_bytes())
+            + self.lit_error.as_ref().map_or(0, String::capacity)
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -153,6 +197,7 @@ pub trait Environment {
 }
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct Status {
+    pub generated_ready: usize,
     pub near: usize,
     pub pending: usize,
     pub models: usize,
@@ -170,6 +215,7 @@ pub struct Status {
     pub suppressed_rows: usize,
 }
 pub struct State {
+    pub generated: crate::native_generated_lamps::State,
     pub vehicles: crate::native_vehicle_lights::State,
     pub trams: crate::native_tram_lights::State,
     owners: Vec<Weak<sop_world::bounded::World>>,
@@ -204,24 +250,34 @@ pub fn charge(work: &mut u64) -> Result<()> {
     Ok(())
 }
 fn hash(id: u32) -> f64 {
-    let n = (f64::from(id) * 127.1 + 311.7).sin() * 43758.5453;
+    hash_seed(f64::from(id))
+}
+fn hash_seed(seed: f64) -> f64 {
+    let n = (seed * 127.1 + 311.7).sin() * 43758.5453;
     n - n.floor()
+}
+fn seed(row: Row) -> f64 {
+    if row.id >= crate::native_generated_lamps::FIRST {
+        row.point[0] * 0.754877666 + row.point[1] * 0.569840296
+    } else {
+        f64::from(row.id)
+    }
 }
 fn colour(source: &Prepared, row: Row) -> [f32; 3] {
     let key = match row.kind {
         2 | 8 => "GAS",
         4 => "FLOOD",
         7 => {
-            if hash(row.id) < 0.7 {
+            if hash_seed(seed(row)) < 0.7 {
                 "WARM"
             } else {
                 "SODIUM"
             }
         }
         _ => {
-            if hash(row.id) < 0.55 {
+            if hash_seed(seed(row)) < 0.55 {
                 "WARM"
-            } else if hash(row.id) < 0.85 {
+            } else if hash_seed(seed(row)) < 0.85 {
                 "SODIUM"
             } else {
                 "NEUTRAL"
@@ -263,6 +319,7 @@ impl State {
             return Self::new();
         }
         Ok(Self {
+            generated: Default::default(),
             vehicles: crate::native_vehicle_lights::State::default(),
             trams: crate::native_tram_lights::State::default(),
             owners: Vec::new(),
@@ -296,6 +353,7 @@ impl State {
             })?;
         }
         let mut s = Self {
+            generated: crate::native_generated_lamps::State::new()?,
             vehicles: crate::native_vehicle_lights::State::new(true)?,
             trams: crate::native_tram_lights::State::new(true)?,
             owners: reserve(64)?,
@@ -323,9 +381,12 @@ impl State {
                 + size_of::<sop_world::bounded::World>()
                 + 16)
             + size_of::<Self>()
+            + s.generated.status.bytes
+            - size_of::<crate::native_generated_lamps::State>()
             + s.vehicles.status.cpu_bytes
             - size_of::<crate::native_vehicle_lights::State>()
-            + s.trams.status.cpu_bytes - size_of::<crate::native_tram_lights::State>()
+            + s.trams.status.cpu_bytes
+            - size_of::<crate::native_tram_lights::State>()
             + s.near.capacity() * size_of::<Row>()
             + s.positions.capacity() * size_of::<Position>()
             + s.rail_heights.capacity() * size_of::<(u32, Option<Option<f64>>)>()
@@ -367,6 +428,22 @@ impl State {
             }
         }
         out
+    }
+    pub fn generated_samples(&self) -> Vec<serde_json::Value> {
+        let point = self.view.map_or([0.; 2], |v| v.point);
+        let mut samples = self.generated.samples(point);
+        for sample in &mut samples {
+            let id = sample["id"].as_u64().unwrap() as u32;
+            if let Some(p) = self.placed.iter().find(|p| p.row.id == id) {
+                sample["pictured"] = true.into();
+                sample["z"] = p.z.into();
+                sample["angle"] = p.angle.into();
+                sample["high"] = p.high.into();
+            } else {
+                sample["pictured"] = false.into();
+            }
+        }
+        samples
     }
     pub fn sync_owners<'a>(
         &mut self,
@@ -430,6 +507,7 @@ impl State {
             self.rail_heights.clear();
             self.position_serial = 0;
             self.positions_initialized = false;
+            self.generated.clear();
         }
         let v = self
             .origin
@@ -467,6 +545,12 @@ impl State {
                 || now_ms - t >= 3000.
         });
         if gather {
+            if source.lit_error.is_none() {
+                self.generated
+                    .sync(&source.survey, source.lit.as_ref(), &self.owners, env)?;
+            } else {
+                self.generated.clear();
+            }
             self.near.clear();
             self.placed.clear();
             for p in &mut self.parts {
@@ -524,6 +608,8 @@ impl State {
                 &self.positions,
                 |r| self.near.push(r),
             )?;
+            self.generated
+                .merge_near(&mut self.near, view.point, view.radius * 1.25 + 40.);
             let mut work = 0;
             let mut pending = 0;
             let mut close = 0;
@@ -546,7 +632,11 @@ impl State {
                     pending += 1;
                     continue;
                 }
-                let mut deck = rail_state.flatten();
+                let mut deck = self
+                    .generated
+                    .lamp(row.id)
+                    .and_then(|l| l.deck)
+                    .or_else(|| rail_state.flatten());
                 let mut missing = false;
                 let reach = if k.raise != 0. {
                     8
@@ -596,7 +686,7 @@ impl State {
                 let placed = Placed {
                     row: *row,
                     z: ground,
-                    angle: known.unwrap_or_else(|| hash(row.id) * std::f64::consts::TAU),
+                    angle: known.unwrap_or_else(|| hash_seed(seed(*row)) * std::f64::consts::TAU),
                     known: known.is_some(),
                     high: ground - below > 4.,
                 };
@@ -657,6 +747,11 @@ impl State {
             self.status.parapet_pending = self.rail_heights.len() - self.status.parapet_ready;
             self.status.suppressed_rows = source.survey.suppressed;
             self.status.near = self.near.len();
+            self.status.generated_ready = self
+                .placed
+                .iter()
+                .filter(|p| p.row.id >= crate::native_generated_lamps::FIRST)
+                .count();
             self.status.pending = pending;
             self.status.models = self.models.len();
             self.status.close = close;

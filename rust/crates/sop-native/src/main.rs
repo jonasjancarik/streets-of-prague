@@ -55,6 +55,7 @@ mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
 mod native_street_lamps;
+mod native_generated_lamps;
 mod native_vehicle_lights;
 mod native_tram_lights;
 mod native_street_lamps_main;
@@ -8847,7 +8848,7 @@ fn main() -> Result<()> {
                     Some(native_metro_main::prepare(&assets, mvp.world.index.clone()).await
                         .map_err(|e| format!("{e:#}")))
                 } else { None };
-                let street_lamp_source=if streamed&&source_atmosphere{Some(async {let raw=assets.inner.read_bounded("lamps.bin.gz",sop_world::street_lamps::MAX_ENCODED).await?;native_street_lamps::Loaded::prepare(raw,Arc::clone(&mvp.world.index)).await}.await.map_err(|e|format!("{e:#}")))}else{None};
+                let street_lamp_source=if streamed&&source_atmosphere{Some(async {let raw=assets.inner.read_bounded("lamps.bin.gz",sop_world::street_lamps::MAX_ENCODED).await?;let lit=match assets.inner.read_bounded("lit.bin.gz",sop_world::street_lamps::lit::MAX_ENCODED).await {Ok(bytes)=>Ok(Some(bytes)),Err(error) if error.chain().any(|cause|cause.downcast_ref::<std::io::Error>().is_some_and(|e|e.kind()==std::io::ErrorKind::NotFound)||cause.downcast_ref::<reqwest::Error>().is_some_and(|e|e.status()==Some(reqwest::StatusCode::NOT_FOUND)))=>Ok(None),Err(error)=>Err(format!("{error:#}"))};native_street_lamps::Loaded::prepare(raw,lit,Arc::clone(&mvp.world.index)).await}.await.map_err(|e|format!("{e:#}")))}else{None};
                 let signal_head_source = streamed.then(|| {
                     sop_world::models::signal_heads::PreparedSignalHeads::prepare()
                         .map(Arc::new)

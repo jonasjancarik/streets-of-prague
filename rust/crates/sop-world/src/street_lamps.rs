@@ -1,6 +1,7 @@
 //! Immutable real lamps.bin.gz survey. Original row identities and Source100m
 //! cell order survive indexing. Generated fill, posts and collision are separate.
 pub mod bridge;
+pub mod lit;
 pub mod rails;
 use crate::{MapIndex, asset_hash::sha256};
 #[cfg(test)]
@@ -175,6 +176,35 @@ impl Source {
     }
     pub fn source_hash(&self) -> [u8; 32] {
         self.hash
+    }
+    /// Source lampWithin uses the complete nearby survey, independently of
+    /// the5600 draw-list truncation. Return its first strict-circle match.
+    pub fn first_within(&self, p: [f64; 2], radius: f64, work: &mut u64) -> Result<Option<Row>> {
+        ensure!(
+            self.index.strong_count() > 0
+                && p.into_iter().all(|v| v.is_finite() && v.abs() < 200_000.)
+                && (0. ..=40.).contains(&radius),
+            "lamp fill actual survey query"
+        );
+        for x in ((p[0] - radius) / 100.).floor() as i64..=((p[0] + radius) / 100.).floor() as i64 {
+            for y in
+                ((p[1] - radius) / 100.).floor() as i64..=((p[1] + radius) / 100.).floor() as i64
+            {
+                let key = (x + 2048) * 4096 + y + 2048;
+                let first = self.cells.partition_point(|e| e.cell < key);
+                for e in self.cells[first..].iter().take_while(|e| e.cell == key) {
+                    *work = work
+                        .checked_add(1)
+                        .ok_or_else(|| anyhow::anyhow!("lamp fill survey work overflow"))?;
+                    ensure!(*work <= MAX_WORK, "lamp fill survey work cap");
+                    let r = self.rows[e.row as usize];
+                    if (r.point[0] - p[0]).hypot(r.point[1] - p[1]) < radius {
+                        return Ok(Some(r));
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
     /// Source cx-then-cy, original row order within each cell, strict square
     /// bounds. Caller uses the genuine Source near cap5600; no allocation.
