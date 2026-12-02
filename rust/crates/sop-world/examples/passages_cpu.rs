@@ -8,7 +8,8 @@ impl AssetSource for Disk{
     async fn read_optional(&self,p:&str)->anyhow::Result<Option<Vec<u8>>>{let path=if p.ends_with(".passages.json.gz"){self.bank.join(p)}else{self.data.join(p)};match std::fs::read(path){Ok(b)=>Ok(Some(b)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
 }
 fn block<T>(f:impl Future<Output=T>)->T{let mut cx=Context::from_waker(Waker::noop());let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut cx){Poll::Ready(v)=>v,Poll::Pending=>panic!("disk future unexpectedly pending")}}
-fn interval(t:[[f64;3];3],x:f64,y:f64)->Option<[f64;2]>{let mut a=t.to_vec();for(axis,limit,sign)in[(0,x-0.3,1.),(0,x+0.3,-1.),(1,y-0.3,1.),(1,y+0.3,-1.)]{let mut b=Vec::new();for i in 0..a.len(){let p=a[i];let q=a[(i+1)%a.len()];let dp=(p[axis]-limit)*sign;let dq=(q[axis]-limit)*sign;if dp>=0.{b.push(p);}if dp>0.&&dq<0.||dp<0.&&dq>0.{let at=dp/(dp-dq);b.push(std::array::from_fn(|k|p[k]+at*(q[k]-p[k])));}}if b.is_empty(){return None;}a=b;}Some(a.iter().fold([f64::INFINITY,f64::NEG_INFINITY],|[lo,hi],p|[lo.min(p[2]),hi.max(p[2])]))}
+fn interval(t:[[f64;3];3],x:f64,y:f64)->Option<[f64;2]>{let mut a=t.to_vec();for(axis,limit,sign)in[(0,x-0.3,1.),(0,x+0.3,-1.),(1,y-0.3,1.),(1,y+0.3,-1.)]{let mut b=Vec::new();for i in 0..a.len(){let p=a[i];let q=a[(i+1)%a.len()];let dp=(p[axis]-limit)*sign;let dq=(q[axis]-limit)*sign;if dp>=0.{b.push(p);}
+if dp>0.&&dq<0.||dp<0.&&dq>0.{let at=dp/(dp-dq);b.push(std::array::from_fn(|k|p[k]+at*(q[k]-p[k])));}}if b.is_empty(){return None;}a=b;}Some(a.iter().fold([f64::INFINITY,f64::NEG_INFINITY],|[lo,hi],p|[lo.min(p[2]),hi.max(p[2])]))}
 fn main()->anyhow::Result<()>{
     let args:Vec<_>=std::env::args().skip(1).collect();anyhow::ensure!(args.len()==2,"DATA PASSAGE_BANK_DIRECTORY");
     let source=Disk{data:PathBuf::from(&args[0]),bank:PathBuf::from(&args[1])};let index=Arc::new(MapIndex::decode(&block(source.read("index.json"))?)?);
