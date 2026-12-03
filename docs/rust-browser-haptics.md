@@ -25,7 +25,18 @@ and host wiring. Nine focused synthetic Node checks pass:
 node --test rust/browser/haptics.test.mjs
 ```
 
-These are adapter checks. Shared Wasm compilation, ordinary real browser impact and
-settings checks, Android/iOS, physical controller/headset feedback and wider browser
-gameplay/physics parity remain separate required qualifications. The existing XR
-receipt with synthetic tracking does not qualify physical haptics or full B1.
+The current shared Wasm release builds in86.51s. Actual Chrome WebGPU receipt
+`1796324696335-28440` and WebGL2 receipt`1796324882738-29268` pass a real shared
+controlled-car collision through the live host:130ms dual rumble, Source phone
+thud pattern, pause cancellation and persisted preference. Device endpoints are
+synthetic; physical vibration is not qualified. The same coherent host checks
+cover Source save/reload and paused device recovery (WebGPU), and standard input,
+Web Audio activation/mute plus genuine context loss/restoration (WebGL2).
+
+Failed WebGL2 receipts`1796324765355-11308` (synthetic controller lacked its
+neutral post-resume frame) and`1796324852188-8456` (later touch door approach after
+the deliberate crash) remain preserved. The post-resume device frame is corrected;
+unchanged cold-start touch evidence is reused instead of declaring the obstructed
+post-crash touch route passed. Android/iOS, physical controller/headset feedback,
+legacy pulse cancellation and wider browser gameplay/physics parity remain required.
+The existing XR synthetic-tracking receipt does not qualify hardware or full B1.

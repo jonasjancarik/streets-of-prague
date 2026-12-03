@@ -11,7 +11,7 @@ import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||/^--(?:assets|port)=.+$/.test(a)));
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
@@ -75,6 +75,33 @@ try{
   await pad(1<<7,[0,1]);await page.evaluate(()=>__rust.step(1));await pad(0,[0,.4]);
  }
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
+ if(args.includes('--haptics')){
+  // Substitute only optional device endpoints; shared Rust produces the real
+  // driven impact. Keep one unresolved effect so pause/disable must cancel it.
+  await page.evaluate(()=>{
+   globalThis.__hapticProbe={effects:[],resets:0,phone:[]};
+   const actuator={effects:['dual-rumble'],playEffect:(kind,params)=>{__hapticProbe.effects.push({kind,...params});return new Promise(()=>{});},reset:()=>{__hapticProbe.resets++;return Promise.resolve();}};
+   const neutral={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,value:0}))};
+   Object.defineProperty(navigator,'getGamepads',{configurable:true,value:()=>{const p=globalThis.__padProbe||neutral;p.vibrationActuator=actuator;return[p];}});
+   Object.defineProperty(navigator,'vibrate',{configurable:true,value:pattern=>{__hapticProbe.phone.push(pattern);return true;}});
+  });
+  if(args.includes('--gamepad'))await pad();
+  const baseline=await page.evaluate(()=>__rust.hapticsStatus());assert(baseline.on&&baseline.playing);
+  let impact;
+  for(let n=0;n<150;n++){
+   impact=await page.evaluate(()=>({state:__rust.step(12,{throttle:1}),haptics:__rust.hapticsStatus(),device:__hapticProbe}));
+   if(impact.haptics.events>baseline.events)break;
+  }
+  assert(impact.haptics.events>baseline.events&&impact.device.effects.length>0,'ordinary controlled impact did not reach browser haptics');
+  assert(impact.state.game.driving&&impact.state.game.collisions>driven.game.collisions,'feedback must come from an actual controlled collision');
+  assert(impact.device.effects.every(e=>e.kind==='dual-rumble'&&e.duration>0&&e.duration<=200&&e.strongMagnitude>0&&e.strongMagnitude<=1));
+  await page.evaluate(()=>__rust.pause(true));const pausedFeedback=await page.evaluate(()=>({status:__rust.hapticsStatus(),resets:__hapticProbe.resets}));
+  assert(!pausedFeedback.status.playing&&pausedFeedback.status.devices.pending===0&&pausedFeedback.resets>0,'pause retained actual host effect ownership');
+  await page.locator('#haptics').click();assert.equal(await page.locator('#haptics').getAttribute('aria-pressed'),'false');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('haptics')),'off');
+  await page.locator('#haptics').click();await page.evaluate(()=>{__rust.pause(false);__rust.step(1);});
+  result.haptics={impact:record('actual-impact-feedback',impact.state),device:impact.device,pause:pausedFeedback,hardware_qualified:false,scope:'Real shared Rust driven collision through actual browser host; synthetic optional phone/standard-device endpoints, pause cancellation and persisted preference. Physical phone/controller/XR/legacy pulse remain unqualified.'};
+ }
  if(args.includes('--gamepad'))await pad(1);
  const braked=record('braked',await page.evaluate(pad=>__rust.step(180,pad?{}:{brake:true}),args.includes('--gamepad')));assert(Math.hypot(braked.game.car.vx,braked.game.car.vy)<.5);
  const carSave=args.includes('--source-saves')?await saveOccupied(page):null;
