@@ -639,8 +639,14 @@ impl Streaming {
                         .await?;
                 bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;
                 if let (Some(assets),Some(context))=(&landmark_assets,&sources){
-                    let old_world=work.key.world.upgrade().context("landmark source World retired during input")?;
-                    bytes.fetch_landmarks(&super::super::landmarks::Capped(assets),&index,context,&old_world.landmarks.replacements).await?;
+                    // Retain only the authenticated immutable models through
+                    // IO, never the whole birth World/geometry page. The same
+                    // worker credit covers these escaping Arcs on cancellation.
+                    let previous={let old_world=work.key.world.upgrade().context("landmark source World retired during input")?;
+                        let overlap=sop_world::streaming::checked_bytes([bytes.landmark_input_bytes()?,old_world.landmarks.retained_bytes(),16*1024*1024,index.retained_bytes()?,context.retained_bytes(),64*1024])?;
+                        ensure!(overlap<=work.permit.bytes(),"landmark IO/model pins exceed actual Source-worker credit");
+                        old_world.landmarks.replacements.clone()};
+                    bytes.fetch_landmarks(&super::super::landmarks::Capped(assets),&index,context,&previous).await?;
                 }
                 if let Some(cache) = facades {
                     bytes.fetch_facades(&*cache, &*source).await;

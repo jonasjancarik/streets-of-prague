@@ -127,6 +127,9 @@ impl TileBytes {
         ensure!(self.landmarks.is_none(),"landmark asset job already requested");
         self.landmarks=Some(crate::landmarks::Inputs::fetch(assets,index,sources,self.id,previous).await?);self.source_ground_requested=true;Ok(())
     }
+    /// Actual owned input buffers at the host's cold landmark IO boundary.
+    /// The caller still owns one Source-worker permit across this await.
+    pub fn landmark_input_bytes(&self)->Result<usize>{checked_bytes([std::mem::size_of::<Self>(),self.metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facades.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,Vec::capacity)),self.facade_index.as_ref().map_or(0,Vec::capacity),self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,|p|p.bytes)),self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::held_bytes)])}
     /// Actual Source ground/render producer without an IR Collector. Required
     /// neighboring support uses the same producer; never a readiness flag alone.
     pub fn with_source_ground(mut self)->Self{self.source_ground_requested=true;self}

@@ -147,6 +147,7 @@ impl crate::Renderer {
             self.native_landmarks.is_none() && [1, 2, 4, 8].contains(&samples),
             "landmark pipeline initial preparation"
         );
+        ensure!(self.native_windows_ready(),"landmark actual Source cutaway consumer unavailable; retain original IPR");
         let shared = self
             .shared_atmosphere
             .as_ref()
