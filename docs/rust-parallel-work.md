@@ -5,22 +5,25 @@
 Current ordered blockers (supersede older assignment snapshots below):
 
 1. Integration: finish Home board/house and funicular ordinary checks on frozen
-   `91030d28` (source `76a67d6a`). Authored64_51/52 passage route passes; Home's
-   twelve close OBUV views now pass. Only observer changes enter this QA worktree.
+   `91030d28` (source `76a67d6a`). Authored64_51/52 and Home's twelve close OBUV
+   views pass. Further same-binary retries reached genuine board retirement and
+   sleeping-funicular lag defects; no further rerun until the next complete build.
 2. Physics: complete patrol sight-support admission before any fixed-step credit
    and the genuine small breakable-tree fall/render/grid consumer. Next behavior:
    real police/arrest/cell and two-star chase continue without unsupported-tree
    or missing sight-support failures. Ambulance/fire follows these blockers.
-3. Transit: finish the parked ambient constructor plus live FigureKit consumers
-   and measured picture-cohort alignment (Crowd8, mounted remains7). Next behavior:
+3. Transit returned the complete parked constructor/FigureKit/picture-cohort fix
+   (integrated `1d9f1169`; Crowd8, mounted7, actual1,024B owner delta) and genuine
+   moving-kinematic wake repair (`62c51940`). Next qualified behavior:
    route176 platform demand, F takeover and complete bus lifecycle work together.
    Independent tram R2 contacts/manual driving follows the agreed phase contracts.
 4. Presentation: return complete Source benches with all standing instances,
    atomic same32-prop knock ownership, sound and practical wiring. Integration
    batches this with compact car contacts and compatible runtime fixes into one
    next candidate; it does not freeze each helper separately.
-5. Browser touch software slice is integrated and WebGPU/GL2-qualified as
-   `6a06bec103f1`; full browser/mobile/XR/platform work remains required. Allocate
+5. Browser touch and shared wheel/pinch/controller zoom are integrated and
+   WebGPU/GL2-qualified as `ee0152d004b0`; full browser/mobile/XR/platform remains
+   required. Native OS zoom checks join the next combined native batch. Allocate
    the next independent end-to-end slice after the current native blockers.
 
 Keep all stages4–10 and the secondary browser/platform track in scope. The

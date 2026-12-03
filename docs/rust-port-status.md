@@ -2,6 +2,28 @@
 
 ## Playable integration checkpoint, 3 December
 
+Next candidate integrates compact real-car contact batches, the complete pending
+civilian/FigureKit readiness fix and measured eight-picture cohort, plus moving
+kinematic wake-up after station waits. Full50-car IDs/f64/order remain; host
+tables use1225 actual car pairs and128B records, saving561,152B. Solver/proxy and
+Source population limits are unchanged. The picture owners charge their actual
+additional1,024 CPU bytes; mounted admission remains7.
+
+Same-binary Home/funicular retries expose two genuine remaining defects, preserved
+as failures: `1796268467678-11320` reaches the board's three standing views, then
+the nearby board retires after the overhead camera raises its3D keep-distance;
+`1796268296997-23992` reaches funicular boarding/riding, then its actual sleeping
+kinematic body lags Source by one tick on departure. The latter is reproduced on
+the genuine bank after6,000 stationary ticks and repaired by waking only actual
+moving Source proxies (`62c51940`). The board retention repair joins benches.
+
+Browser zoom is integrated as `687fce31`, immutable bundle `ee0152d004b0`.
+Shared Source wheel/pinch/controller policy passes combined WebGPU
+`1796268792942-21216` and WebGL2 `1796268806189-6832`, including clamps, focus
+cancellation, camera recovery and the unchanged complete touch/save/audio flow.
+Reviewed near/wide overhead views pass. Native OS zoom tests join the next native
+batch; physical devices, XR and wider browser parity remain required.
+
 Current native candidate is immutable `91030d28`, native source `76a67d6a`.
 The combined strict/default, affected ownership/publication/save checks, release
 and shared Wasm build pass. The first R21 cross-tile passage route
