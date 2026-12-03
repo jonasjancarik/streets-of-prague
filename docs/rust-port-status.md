@@ -2,6 +2,34 @@
 
 ## Playable integration checkpoint, 3 December
 
+Combined R20 `ac64be51` (native `37e2931f`) passes strict/default, the actual
+joint2,088,212/2,097,152B owner invoice, police handoff, wheel/shader, release and
+shared Wasm checks. The corrected-observer police retry
+`1796257629878-1544` now completes the real finite contact/officer/arrest phases,
+pause/GPU recovery, Original confiscation and cell transfer. Cell readiness then
+fails on actual54_62 tunnel scratch preflight. Repair `01c56784` preserves exact
+clipping and32/128MiB scratch/phase limits, using per-face prism overlap rather
+than all six tile prisms; actual capture and existing split checks pass.
+
+R20 plate route `1796256841178-26580` passes and its TPV/eye/overhead views are
+reviewed: text/borders are clean. The prior corrupted R19 appearance stays failed.
+OBUV still publishes; Home `1796256681994-21408` later hits a cancelled valid
+source upgrade. Paired repairs `94ecb1a1`/`bbb8c1b7` preserve one global stair
+demand plan and discard cancelled results without blacklisting returning demand.
+The funicular walk `1796256882592-9048` stops before boarding on a genuinely
+nearby rider's missing indoor/adjacent fallback; `9eb868b6` integrates that actual
+Source placement preflight without changing cache, RNG, actors or limits.
+Bus retry `1796257764611-12976` instead exposes insufficient capture-worker
+credit while walking. Its owner is enforcing an actual plain-data phase recipe
+and postpublication admission, with all current geometry/caps preserved. These
+full route receipts remain failed; their completed phases are bounded progress.
+
+Two-star Source dispatch/PIT, heat saves/HUD and the ordinary contact/reload
+scenario are integrated as `96eee857`; live acceptance awaits the next combined
+candidate with these real loading fixes. Movable authored boards and neighboring
+passage transactions continue in their owned worktrees. All remaining plan and
+browser/platform scope stays required.
+
 Native candidate `eb73a7e5` (source `e8699cca`) fixes the resident MVP launch.
 Its actual ordinary walk/entry/drive/brake/exit run matches the browser at seven
 checkpoints:19 motion values, boarding/driving state and actual class/spec, within

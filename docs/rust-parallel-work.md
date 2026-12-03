@@ -8,34 +8,28 @@ ordered list below governs current work; older assignment notes are historical.
 R18 cold restore and the resident native MVP now run; seven actual native/browser
 ordinary checkpoints agree. The first Prague batch remains failed.
 
-1. Integration owns the combined R19 build and affected police, bus, Home and
-   Praha routes. Exact immutable shape accounting, shared civilian admission,
-   Source2 and coherent whole-cluster shade/draw selection are integrated. The
-   first build found only test-module ordering, corrected without behavior changes;
-   candidate `fb99b433` now passes strict/default/release/shared Wasm. Next behavior:
-   police now continue across required terrain and real bus passengers circulate.
-   OBUV publishes in all three views. Remaining observed failures are officer
-   footprint correction, F-driver model readiness (fix merged), outer-tile span
-   rounding on the house approach, and visible plate paint depth fighting.
-2. Physics owns finite police motion, controls, hot handoff, events and arrest.
-   Retained-shape repair `efcf2c89` preserves all geometry and96/94/2MiB limits;
-   four actual sources retain72,549,296B, with replacement overlap still bounded.
-   The actual arrested-route officer trap also needs consistent footprint checks
-   on external corrections. Next behavior: the same real cop moves under one finite authority and returns
-   safely to ordinary pursuit without losing identity or gameplay effects.
-3. Transit owns authentic four-part R2 funicular contacts, exact Source clock
-   phases and the real Inspector. The regular-ground station retry failed because
-   a prepared roof intersects its selected standing position; this is a concrete
-   geometry/readiness issue, not missing tile data. Next behavior: supported
-   riding, alighting and walking out without weakening the headroom guard.
-4. Presentation's coupled Source2/coherent admission checks pass on the existing
-   banks. It fixes actual250m span arithmetic and mount-scale paint separation,
-   then continues mutable Source boards. Preserve support-held
-   floors and old pages until replacement. Browser sound/context recovery and
-   bounded MVP comparison are accepted; wider browser/platform, neighboring
-   passages, full content and all remaining plan gates remain required. Integration
-   shares native controller semantics with the browser while owners finish these
-   complete native slices; no extra GPU run overlaps another device check.
+1. Integration collects the next complete candidate. R20 `ac64be51` builds and
+   fits the joint record limit. Its real police contact/arrest/confiscation/cell
+   transfer works; cell terrain still needs the returned tunnel fix. OBUV and
+   corrected plates publish. Next behavior: complete police/cell, real bus
+   takeover, Home houses/Source2 and R2 funicular routes without readiness holds.
+2. Physics owns rigorous plain-profile worker admission for the actual bus cache
+   footprint, including every allocation phase and postpublication room; no cap
+   increase or geometry/actor eviction. Actual54_62 tunnel fix and complete
+   two-star/PIT/saves/HUD are returned/integrated. Next behavior: existing walks
+   and two-star contact/reload proceed within real memory limits. Responder
+   crew census/compact-record proposal follows before adding medical/fire roles.
+3. Transit returned real rider fallback preparation (`9eb868b6`) and sealed
+   cancellation repair (`94ecb1a1`), paired with the stable global stair plan.
+   It resumes the same neighbor-ready publication transaction after the worker
+   contract settles. Next behavior: actual funicular approach/ride/exit and
+   adjacent authored passages work with genuine support, Inspector and one clock.
+4. Presentation owns the complete movable Restaurant board slice: actual Source
+   descriptor, shared32-prop authority, independent bounded actor draw bank,
+   audio, normal kick/contact and current-pose recovery. No birth-tile residency
+   just for drawing. Preserve actual sleeping/parked support and atomic ownership.
+   Browser controller/audio/Source/recovery software checks and bounded MVP
+   comparison are accepted; wider content/audio/input/XR/platform gates remain.
 
 Feature owners deliver their application wiring and practical scenario, rather
 than leaving final adapters to Main. Use focused development checks and batch
