@@ -38,6 +38,8 @@ pub struct WebGame {
     pad: sop_app::gamepad::State,
     jump_pending: bool,
     touch: sop_app::touch::Raw,
+    overhead_zoom: sop_app::overhead_zoom::State,
+    last_camera: Option<sop_core::Camera>,
 }
 
 #[wasm_bindgen]
@@ -90,11 +92,29 @@ impl WebGame {
                 self.game.orbit_pitch - frame.look_degrees[1].to_radians(),
             );
         }
+        if focused && !self.game.paused && self.overhead() {
+            self.overhead_zoom.pad(frame.zoom).map_err(js_error)?;
+        }
         let changes: Vec<_> = frame
             .changes()
             .map(|c| serde_json::json!({"key":c.key,"down":c.down}))
             .collect();
         serde_json::to_string(&serde_json::json!({"changes":changes,"look":frame.look_degrees,"zoom":frame.zoom,"used":frame.used,"connected":self.pad.connected(),"using":self.pad.using_pad()})).map_err(js_error)
+    }
+
+    /// Camera input only; the same Source policy serves the native host.
+    pub fn overhead(&self) -> bool { self.game.view == View::Overhead }
+
+    pub fn zoom_by(&mut self, factor:f64) -> Result<bool,JsValue> {
+        if !factor.is_finite() || factor<=0. {return Err(js_error("invalid zoom factor"));}
+        if self.game.paused || !self.overhead() || self.graphics_lost() {return Ok(false);}
+        self.overhead_zoom.pad(factor).map_err(js_error)
+    }
+
+    pub fn wheel(&mut self, delta_y:f64) -> Result<bool,JsValue> {
+        if !delta_y.is_finite() {return Err(js_error("invalid wheel delta"));}
+        if self.game.paused || !self.overhead() || self.graphics_lost() {return Ok(false);}
+        self.overhead_zoom.wheel(delta_y).map_err(js_error)
     }
 
     pub fn gamepad_suspend(&mut self) {
@@ -316,6 +336,8 @@ impl WebGame {
             pad: sop_app::gamepad::State::default(),
             jump_pending: false,
             touch: Default::default(),
+            overhead_zoom: Default::default(),
+            last_camera: None,
         })
     }
 
@@ -437,6 +459,8 @@ impl WebGame {
             self.mvp.world.as_ref(),
             if self.game.paused { 0. } else { dt },
         );
+        let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
+        self.last_camera=Some(camera);
         self.audio.doors(door_events, &self.game, camera)?;
         match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(output)
@@ -474,7 +498,7 @@ impl WebGame {
     fn snapshot(&self) -> Result<String> {
         Ok(serde_json::to_string(
             &serde_json::json!({"game":self.game,"handling":"physical",
-            "backend":self.backend,"frames":self.frames,"fixed_steps":self.steps,
+            "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
             "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()}}),
         )?)
