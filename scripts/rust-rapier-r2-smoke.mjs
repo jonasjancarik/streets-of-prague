@@ -33,7 +33,8 @@ export function check(s){
  validate(s);const p=s.physics;
  assert(p?.requested&&p.compiled&&p.r2_requested&&p.profile===profile&&p.ready&&p.r2_ready&&!p.error&&!p.scene?.fault,'real R2 owner/readiness unavailable');
  sceneBudget(p);
- assert(p.home_rows.length<=32&&p.scene.props===p.home_rows.length&&p.poses.length===p.home_rows.length);
+ const managed=(p.boards?.active?.length??0)+(p.benches?.active?.length??0);
+ assert(p.home_rows.length+managed<=32&&p.scene.props===p.home_rows.length+managed&&p.poses.length===p.home_rows.length);
  assert.deepEqual(p.poses.map(x=>x.row),p.home_rows);assert(p.required.some(t=>same(t,p.home)),'same Scene lost genuine source support');
  if(!p.scene.steps){assert(p.r2===null||p.r2.active);return p;}
  const r=p.r2,m=r?.readback?.motion;

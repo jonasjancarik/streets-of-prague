@@ -351,6 +351,13 @@ impl Proxies {
             let lever = body.center_of_mass() - body.position().translation;
             body.set_linvel(Vector::from_array(s.velocity) + angular.cross(lever), false);
             body.set_angvel(angular, false);
+            // A station wait can remove this real kinematic body from Rapier's
+            // active set. Source movement must reactivate it; setting velocity
+            // with wake=false alone leaves the collision body one tick behind.
+            // Zero-motion snapshots retain ordinary sleeping/support behavior.
+            if s.velocity.into_iter().chain(s.angular_velocity).any(|v|v!=0.) {
+                body.wake_up(true);
+            }
             let pose = *body.position();
             // Wheel queries run before the sole pipeline step. Publish this
             // actual begin-frame body+local shape pose, not last step's cached
@@ -498,6 +505,30 @@ impl Proxies {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn authentic_funicular_rest_to_motion_reactivates_same_kinematic_body(){
+        let Some(bank)=std::env::var_os("SOP_NATIVE_FUNI_BANK")else{eprintln!("actual funicular bank not supplied; qualified carrier supplies SOP_NATIVE_FUNI_BANK");return;};
+        let data=std::env::var_os("SOP_NATIVE_DATA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let sha=sop_world::asset_hash::sha256(&std::fs::read(data.join("index.json")).unwrap());
+        let p=sop_world::models::funicular::Prepared::decode(&std::fs::read(bank).unwrap(),sha).unwrap();
+        struct Flat;impl sop_core::play::Ground for Flat{fn height(&self,_:f64,_:f64)->f64{21.25729733129762}fn solid(&self,_:f64,_:f64)->bool{false}}
+        let mut source=sop_core::funicular::State::default();let clock=127090.26666572311;
+        source.update(&p.metadata.lines,&p.cars,clock,&Flat);let a=source.poses[0];
+        source.update(&p.metadata.lines,&p.cars,clock+super::super::DT,&Flat);let target=source.poses[0];
+        let(from,half,offset)=p.rigid_part(0,0,&a).unwrap();let(to,_,_)=p.rigid_part(0,0,&target).unwrap();
+        let mut input=Inputs::default();input.push(Snapshot{key:Key::Funicular(RailKey::for_prepared_car(2,0,0).unwrap()),primitive:Primitive::Box{half,offset},matrix:from.to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.}).unwrap();
+        let mut b=Backend::new();b.world.gravity=Vector::ZERO;let mut proxies=Proxies::default();proxies.prepare(&mut b,&input).unwrap();
+        let handle=proxies.slots.iter().flatten().next().unwrap().body.body;
+        for _ in 0..6000{proxies.before(&mut b,&input).unwrap();b.step();proxies.acknowledge();}
+        assert!(b.world.bodies[handle].is_sleeping(),"real stationary support can sleep");
+        let(_,qa,ta)=from.to_scale_rotation_translation();let(_,qb,tb)=to.to_scale_rotation_translation();let q=qb*qa.conjugate();let q=if q.w<0.{-q}else{q};
+        let row=input.values.iter_mut().flatten().next().unwrap();row.velocity=((tb-ta)/super::super::DT).to_array();row.angular_velocity=(q.to_scaled_axis()/super::super::DT).to_array();
+        proxies.prepare(&mut b,&input).unwrap();proxies.before(&mut b,&input).unwrap();b.step();
+        assert_eq!(proxies.slots.iter().flatten().next().unwrap().body.body,handle,"Source target must reuse the real body");
+        let actual=b.world.bodies[handle].translation();let error=(glam::DVec3::from_array(actual.to_array())-tb).length();
+        assert!(error<1e-6,"authentic Source target cannot lag after a stationary wait: {error}");
+        assert!(!b.world.bodies[handle].is_sleeping());assert_eq!(source.poses[0].point,target.point);assert!(b.finite());
+    }
     #[test]
     fn authentic_four_funicular_parts_keep_one_solver_and_retire_epoch_keys(){
         let Some(bank)=std::env::var_os("SOP_NATIVE_FUNI_BANK")else{eprintln!("actual funicular bank not supplied; qualified carrier supplies SOP_NATIVE_FUNI_BANK");return;};

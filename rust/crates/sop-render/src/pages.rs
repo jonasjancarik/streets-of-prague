@@ -217,6 +217,7 @@ impl Renderer {
         self.clear_formed_sedan_draws();
         self.clear_formed_coupe_draws();
         self.original_hatch_cockpit = false;
+        if let Some(benches)=&mut self.furniture_benches{benches.clear();}
         if let Some(bins) = &mut self.furniture_bins {
             bins.clear();
         }
@@ -226,6 +227,7 @@ impl Renderer {
     }
     pub fn retire_tile(&mut self, ticket: Ticket) {
         self.pages.remove(&ticket);
+        if let Some(benches)=&mut self.furniture_benches{benches.retire(ticket);}
         if let Some(kit)=&mut self.static_tram{kit.overlays.retain(|p|p.ticket!=ticket);}
         if let Some(bins) = &mut self.furniture_bins {
             bins.retire(ticket);

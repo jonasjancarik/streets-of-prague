@@ -30,6 +30,16 @@ impl State {
     pub fn retain_boards(&mut self,_epoch:u64,boards:&[Arc<sop_world::building_close::Board>],_walker:Option<[f64;2]>)->Result<bool>{Ok(boards.is_empty())}
     pub fn can_retire_step(&self,_epoch:u64,_flight:&sop_world::building_close::Flight,_walker:Option<[f64;2]>)->Result<bool>{super::validate_request(self.requested)?;Ok(true)}
     pub fn prepare_close(&mut self,_epoch:u64,_flights:&[Arc<sop_world::building_close::Flight>],boards:&[Arc<sop_world::building_close::Board>],_cache:&Cache<PreparedTile>,_walker:Option<[f64;2]>)->Result<bool>{super::validate_request(self.requested)?;Ok(boards.is_empty())}
+    pub fn hold_benches(&mut self,_wait:bool){}
+    pub fn enable_benches(&mut self,_enabled:bool){}
+    pub fn bench_capacity(&self)->usize{0}
+    pub fn bench_interested(&self,_centre:[f64;3])->bool{false}
+    pub fn bench_source_current(&self,_ticket:Ticket,_tile:&PreparedTile)->bool{false}
+    pub fn bench_tickets(&self)->impl Iterator<Item=Ticket> {std::iter::empty()}
+    pub fn bench_pose(&self,_epoch:u64,_b:&sop_world::native_benches::Bench)->Result<Option<([[f64;4];4],bool)>>{Ok(None)}
+    pub fn bench_transaction_needed(&self,_sources:&[crate::native_benches::Source<'_>],_wanted:&[Arc<sop_world::native_benches::Bench>])->bool{false}
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_benches(&mut self,_epoch:u64,_sources:&[crate::native_benches::Source<'_>],_wanted:&[Arc<sop_world::native_benches::Bench>],_model:&sop_world::models::furniture_benches::PreparedBenches,_cache:&Cache<PreparedTile>,_scratch:Option<&sop_world::streaming::TemporaryCpu>,publish:impl FnOnce())->Result<bool>{super::validate_request(self.requested)?;publish();Ok(true)}
     pub fn board_capacity(&self)->usize {0}
     pub fn can_retire_board(&self,_epoch:u64,_board:&sop_world::building_close::Board,_walker:Option<[f64;2]>)->Result<bool>{Ok(true)}
     pub fn board_pose(&self,_epoch:u64,_board:&sop_world::building_close::Board)->Result<Option<[[f64;4];4]>>{Ok(None)}

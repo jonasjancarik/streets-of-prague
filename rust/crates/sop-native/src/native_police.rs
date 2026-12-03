@@ -33,6 +33,9 @@ mod people;
     reason = "Actual external person owner also serves focused path-imported carriers"
 )]
 pub use people::ContactOwner;
+#[path="native_police_support.rs"]
+mod sight;
+use sight::{clear,sight_support};
 #[path = "native_police_contacts.rs"]
 mod contacts;
 #[allow(
@@ -225,23 +228,6 @@ fn blocked(world: &impl Ground, point: Point) -> Result<bool, NetworkError> {
         }
     }
     Ok(false)
-}
-fn clear(world: &impl Ground, a: Point, b: Point) -> Result<bool, NetworkError> {
-    let n = (distance(a, b) / 2.).ceil() as usize;
-    if n > 1000 {
-        return Err(NetworkError::Limit("police sight samples"));
-    }
-    for i in 1..n {
-        let t = i as f64 / n as f64;
-        let [x, y] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        if !world.ready(x, y) {
-            return Err(NetworkError::Invalid("police sight support unavailable"));
-        }
-        if world.base_cell(x, y) == 255 {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 fn body_at(
     traffic: &NativeTraffic,
@@ -707,6 +693,14 @@ impl State {
             return Ok(());
         };
         let p = candidate.edge().path().at(candidate.station());
+        let mut verified=[None;32];
+        if sight_support(frame.environment.world(),frame.coverage,[p.x,p.y],frame.target.point,&mut verified)?.is_some(){
+            // Retain the exact already selected constructor, never re-roll a
+            // patrol because its future sight corridor is still preparing.
+            self.pending=Some(candidate);
+            self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
+            return Ok(());
+        }
         if !frame.environment.world().ready(p.x, p.y) {
             self.pending = Some(candidate);
             self.hold = Some(NetworkError::Invalid("police patrol support unavailable"));
@@ -742,6 +736,80 @@ impl State {
             SpawnOutcome::Empty => {}
         }
         Ok(())
+    }
+    /// Read-only certificate for the next ordinary sight phase. The bounded
+    /// finite mover/other-contact/witness envelope covers BOTH
+    /// endpoints: actual current to next Source query segment cannot escape it.
+    /// No Wanted timer, random draw, spawn or car control changes here.
+    pub fn sight_support(
+        &self,
+        traffic: &NativeTraffic,
+        world: &impl Ground,
+        coverage: &Coverage,
+        target: Point,
+        crowd: &NativeCrowd,
+    ) -> Result<Option<Point>, NetworkError> {
+        if target.into_iter().any(|v| !v.is_finite()) {
+            return Err(NetworkError::Invalid("police sight target"));
+        }
+        let mut verified = [None; 32];
+        let mut check =
+            |point: Point, at: Point| sight_support(world, coverage, point, at, &mut verified);
+        for v in traffic
+            .agents()
+            .iter()
+            .map(|a| a.vehicle())
+            .filter(|v| v.police_body_key().is_some())
+            .chain(self.cars.iter().filter(|c| !c.wrecked).map(|c| &c.vehicle))
+        {
+            if let Some(point) = check([v.car.x, v.car.y], target)? {
+                return Ok(Some(point));
+            }
+        }
+        if let Some(candidate) = &self.pending {
+            let p = candidate.edge().path().at(candidate.station());
+            if let Some(point) = check([p.x, p.y], target)? {
+                return Ok(Some(point));
+            }
+        }
+        for o in self.officers.iter().filter(|o| o.state.down <= 0.) {
+            if let Some(point) = check(o.actor.point, target)? {
+                return Ok(Some(point));
+            }
+        }
+        // A genuine controlled-car contact can report at the OTHER chassis or
+        // officer centre. Include ordinary civilian witnesses before that
+        // future crime, not only Wanted's current player-target sight query.
+        for (_, p, _) in crowd.contact_people() {
+            let at = [p.x, p.y];
+            if p.state != sop_core::crowd::State::Down
+                && distance(at, target) < 75.
+                && let Some(point) = check(at, target)?
+            {
+                return Ok(Some(point));
+            }
+        }
+        for v in traffic
+            .agents()
+            .iter()
+            .map(|a| a.vehicle())
+            .filter(|v| v.police_body_key().is_none())
+        {
+            let at = [v.car.x, v.car.y];
+            if distance(at, target) < 75.
+                && let Some(point) = check(at, target)?
+            {
+                return Ok(Some(point));
+            }
+        }
+        if let Some(goal) = self.wanted.known() {
+            for c in self.cars.iter().filter(|c| !c.wrecked) {
+                if let Some(point) = check([c.vehicle.car.x, c.vehicle.car.y], goal)? {
+                    return Ok(Some(point));
+                }
+            }
+        }
+        Ok(None)
     }
     /// Once at the shared Source police phase: after loose movement, before
     /// Traffic's new frozen snapshot. A fault is fused; partial effects never
@@ -779,6 +847,10 @@ impl State {
             return Err(NetworkError::Invalid("police actual frame owner/stamp"));
         }
         frame.target.validate()?;
+        if self.sight_support(traffic, frame.environment.world(), frame.coverage, frame.target.point, frame.crowd)?.is_some() {
+            self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
+            return Ok(());
+        }
         self.target = Some(frame.target);
         self.events.clear();
         #[cfg(feature="rapier-physics")]

@@ -130,6 +130,7 @@ fn tile(index: Arc<MapIndex>, id: TileId, connected: bool) -> PreparedTile {
         world: Arc::new(world),
         world_pin,
         bins: Ok(None),
+            benches:Ok(None),
         physics: Ok(None),
         bin_catalogue: None,
         source_digest: [0; 32],

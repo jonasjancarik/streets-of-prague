@@ -574,3 +574,242 @@ fn actual_ujezd_startup_pair_accepts_authored_upper_wood_fitting(){
     }
     assert!(reversed>0,"actual initial source contains a legitimate reversed upper fitting");
 }
+#[test]
+fn actual_row4_small_broadleaf_snaps_once_releases_only_itself_and_keeps_source_pose() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let prepare = || {
+        ready(TileBytes::fetch(&files, &index, TileId(52, 60)))
+            .unwrap()
+            .with_standing_request(sop_world::standing_trees::Request::Requested)
+            .build_r1(index.clone(), Some(context.clone()), None, || false)
+            .unwrap()
+    };
+    let tile = prepare();
+    let models = Arc::new(PreparedTrees::prepare().unwrap());
+    let standing = tile.world.standing.as_ref().unwrap();
+    let ordinal = 4;
+    let original = standing.instances.matrices[ordinal];
+    let rule = standing.breakable_broadleaf(ordinal).unwrap();
+    assert_eq!((rule.tough, rule.give), (9., 0.45));
+    let root = [f64::from(original[12]), -f64::from(original[14])];
+    assert!(tile.world.standing_tree_blocked(root[0], root[1], 0));
+    let contributions = standing.occupancy.contributions(root[0], root[1]);
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(
+        1,
+        index.clone(),
+        assets,
+        Limits {
+            shape_bytes: 94 * 1024 * 1024,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ticket = Ticket {
+        tile: TileId(52, 60),
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene
+        .install(
+            1,
+            ticket,
+            Cooked::prepare(
+                tile.physics.as_ref().unwrap().as_ref().unwrap(),
+                CookLimits::default(),
+                || false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut car = sop_core::driving::Car::new(root[0] + 3.1, root[1], std::f64::consts::PI);
+    car.vx = -12.;
+    let mut support = sop_core::support::Support::default();
+    support.track(&*tile.world, car.x, car.y);
+    let mut matrix = sop_core::presentation::car_transform(&car, &support, &*tile.world)
+        .unwrap()
+        .render_matrix_f64()
+        .to_cols_array_2d();
+    let input = actors::Inputs::default();
+    let mut snapped = None;
+    for _ in 0..90 {
+        assert_eq!(
+            scene
+                .prepare_r2_trunks(1, Some(&models), &car, matrix, &input)
+                .unwrap(),
+            None
+        );
+        scene.prepare_r2(1, &car, matrix, &input).unwrap();
+        let step = scene
+            .run_r2(
+                1,
+                &mut car,
+                Some(Default::default()),
+                &input,
+                Default::default(),
+            )
+            .unwrap();
+        let knocks = scene.take_tree_knocks(1).unwrap();
+        scene.take_r2_prop_impacts(1).unwrap();
+        scene.acknowledge_r2(1).unwrap();
+        matrix = sop_core::presentation::Transform {
+            origin: car.origin,
+            axes: car.axes,
+        }
+        .render_matrix_f64()
+        .to_cols_array_2d();
+        if let Some(hit) = knocks.into_iter().flatten().next() {
+            assert_eq!(hit.ordinal, ordinal);
+            assert!(hit.speed > 9. * 0.8);
+            assert_eq!(hit.give, 0.45);
+            assert_eq!(hit.ticket, ticket);
+            assert!(step.collisions > 0);
+            snapped = Some(hit);
+            break;
+        }
+    }
+    if snapped.is_none() {
+        eprintln!(
+            "car {:?}, speed{} ground{} treeground{:?} status{}",
+            [car.x, car.y, car.damage],
+            car.speed(),
+            tile.world.ground(car.x, car.y),
+            standing.ground(ordinal),
+            scene.r2_trunk_status()
+        );
+    }
+    let hit =
+        snapped.expect("genuine full-wood small-tree solver contact must snap at Source threshold");
+    assert_eq!(scene.trunks.as_ref().unwrap().snapped, 1);
+    assert!(standing.down(ordinal));
+    assert_eq!(standing.instances.matrices[ordinal], original);
+    assert_ne!(standing.matrix(ordinal).unwrap(), original);
+    assert_eq!(
+        standing.occupancy.contributions(root[0], root[1]),
+        contributions - 1
+    );
+    assert_eq!(
+        tile.world.standing_tree_blocked(root[0], root[1], 0),
+        contributions > 1,
+        "overlapping genuine mature tree stays blocked"
+    );
+    assert!(
+        scene
+            .trunks
+            .as_ref()
+            .unwrap()
+            .slots
+            .iter()
+            .flatten()
+            .find(|s| s.ordinal == ordinal)
+            .unwrap()
+            .collider
+            .is_none()
+    );
+    assert!(
+        scene
+            .take_tree_knocks(1)
+            .unwrap()
+            .into_iter()
+            .all(|n| n.is_none())
+    );
+    let angle = standing.matrix(ordinal);
+    let steps = scene.steps();
+    assert_eq!(
+        scene
+            .prepare_r2_trunks(1, Some(&models), &car, matrix, &input)
+            .unwrap(),
+        None
+    );
+    assert_eq!(standing.matrix(ordinal), angle);
+    assert_eq!(
+        scene.steps(),
+        steps,
+        "cold preparation cannot advance a fall"
+    );
+    let replacement = prepare();
+    assert!(!replacement.world.standing.as_ref().unwrap().down(ordinal));
+    let next = Ticket {
+        generation: 2,
+        ..ticket
+    };
+    scene.expect(1, next).unwrap();
+    scene
+        .install(
+            1,
+            next,
+            Cooked::prepare(
+                replacement.physics.as_ref().unwrap().as_ref().unwrap(),
+                CookLimits::default(),
+                || false,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let restored = replacement.world.standing.as_ref().unwrap();
+    assert!(restored.down(ordinal));
+    assert_eq!(
+        restored.matrix(ordinal),
+        angle,
+        "same-source R1 replacement preserves exact current fall pose"
+    );
+    for _ in 0..80 {
+        assert_eq!(
+            scene
+                .prepare_r2_trunks(1, Some(&models), &car, matrix, &input)
+                .unwrap(),
+            None
+        );
+        scene.prepare_r2(1, &car, matrix, &input).unwrap();
+        scene
+            .run_r2(
+                1,
+                &mut car,
+                Some(sop_core::driving::Controls {
+                    handbrake: true,
+                    ..Default::default()
+                }),
+                &input,
+                Default::default(),
+            )
+            .unwrap();
+        assert!(
+            scene
+                .take_tree_knocks(1)
+                .unwrap()
+                .into_iter()
+                .all(|n| n.is_none())
+        );
+        scene.take_r2_prop_impacts(1).unwrap();
+        scene.acknowledge_r2(1).unwrap();
+        matrix = sop_core::presentation::Transform {
+            origin: car.origin,
+            axes: car.axes,
+        }
+        .render_matrix_f64()
+        .to_cols_array_2d();
+    }
+    assert_eq!(scene.trunks.as_ref().unwrap().snapped, 1);
+    assert_eq!(
+        replacement.world.standing_tree_blocked(root[0], root[1], 0),
+        contributions > 1
+    );
+    assert_ne!(restored.matrix(ordinal).unwrap(), original);
+    eprintln!(
+        "actual row4 snap={}; Source retained={}B runtime={}B Scene={}B tree_records={}B shape={}B",
+        hit.speed,
+        restored.retained_bytes(),
+        restored.runtime_bytes(),
+        scene.status().owned_bytes,
+        Trunks::records_bytes(),
+        scene.status().shape_reservation_bytes
+    );
+}

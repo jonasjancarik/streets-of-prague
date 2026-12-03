@@ -54,7 +54,8 @@ export function check(s) {
   assert(p?.requested&&p.compiled&&p.profile==='rapier_r1_mapped_bins_legacy_hatch_proxy','actual R1 owner missing');
   assert.equal(p.error,null);assert(p.ready&&!p.scene?.fault,'required real Source colliders unavailable');
   const rows=p.home_rows??[905,906],home=p.home??[2,1];
-  assert(rows.length<=32&&new Set(rows).size===rows.length&&p.scene.props===rows.length&&p.scene.chunks>0);sceneBudget(p);
+  const managed=(p.boards?.active?.length??0)+(p.benches?.active?.length??0);
+  assert(rows.length+managed<=32&&new Set(rows).size===rows.length&&p.scene.props===rows.length+managed&&p.scene.chunks>0);sceneBudget(p);
   assert.deepEqual(p.poses.map(x=>x.row),rows);
   assert(p.required.some(t=>t[0]===home[0]&&t[1]===home[1]),'standing/sleeping support pin missing');
   assert(p.poses.every(x=>x.model.flat().every(Number.isFinite)));

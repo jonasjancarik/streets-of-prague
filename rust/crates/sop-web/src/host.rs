@@ -37,6 +37,9 @@ pub struct WebGame {
     audio: crate::audio::Audio,
     pad: sop_app::gamepad::State,
     jump_pending: bool,
+    touch: sop_app::touch::Raw,
+    overhead_zoom: sop_app::overhead_zoom::State,
+    last_camera: Option<sop_core::Camera>,
 }
 
 #[wasm_bindgen]
@@ -68,6 +71,7 @@ impl WebGame {
         self.audio.clear();
         if paused {self.pad.focus_lost();} else {self.pad.suspend();}
         self.jump_pending = false;
+        self.touch = Default::default();
     }
 
     /// Browser device sampling is an adapter; the native host uses this same
@@ -88,6 +92,9 @@ impl WebGame {
                 self.game.orbit_pitch - frame.look_degrees[1].to_radians(),
             );
         }
+        if focused && !self.game.paused && self.overhead() {
+            self.overhead_zoom.pad(frame.zoom).map_err(js_error)?;
+        }
         let changes: Vec<_> = frame
             .changes()
             .map(|c| serde_json::json!({"key":c.key,"down":c.down}))
@@ -95,10 +102,35 @@ impl WebGame {
         serde_json::to_string(&serde_json::json!({"changes":changes,"look":frame.look_degrees,"zoom":frame.zoom,"used":frame.used,"connected":self.pad.connected(),"using":self.pad.using_pad()})).map_err(js_error)
     }
 
+    /// Camera input only; the same Source policy serves the native host.
+    pub fn overhead(&self) -> bool { self.game.view == View::Overhead }
+
+    pub fn zoom_by(&mut self, factor:f64) -> Result<bool,JsValue> {
+        if !factor.is_finite() || factor<=0. {return Err(js_error("invalid zoom factor"));}
+        if self.game.paused || !self.overhead() || self.graphics_lost() {return Ok(false);}
+        self.overhead_zoom.pad(factor).map_err(js_error)
+    }
+
+    pub fn wheel(&mut self, delta_y:f64) -> Result<bool,JsValue> {
+        if !delta_y.is_finite() {return Err(js_error("invalid wheel delta"));}
+        if self.game.paused || !self.overhead() || self.graphics_lost() {return Ok(false);}
+        self.overhead_zoom.wheel(delta_y).map_err(js_error)
+    }
+
     pub fn gamepad_suspend(&mut self) {
         self.pad.focus_lost();
         self.jump_pending = false;
+        self.touch = Default::default();
     }
+
+    pub fn touch_state(&mut self, x:f64, y:f64, pedal:f64, brake:bool, stick_only:bool) -> Result<(),JsValue> {
+        let raw=sop_app::touch::Raw{x,y,pedal,brake,stick_only};
+        if !raw.valid() { return Err(js_error("invalid bounded touch intent")); }
+        self.touch=if self.game.paused {Default::default()} else {raw};
+        Ok(())
+    }
+
+    pub fn driving(&self) -> bool { self.game.driving }
 
     pub fn keyboard_used(&mut self) {
         self.pad.keyboard_used();
@@ -212,6 +244,7 @@ impl WebGame {
         self.accumulator = 0.;
         self.pad.focus_lost();
         self.jump_pending = false;
+        self.touch = Default::default();
         Ok(())
     }
     pub fn save_slot(&mut self, slot: &str, at: f64) -> Result<String, JsValue> {
@@ -302,6 +335,9 @@ impl WebGame {
             audio: crate::audio::Audio::default(),
             pad: sop_app::gamepad::State::default(),
             jump_pending: false,
+            touch: Default::default(),
+            overhead_zoom: Default::default(),
+            last_camera: None,
         })
     }
 
@@ -353,6 +389,8 @@ impl WebGame {
                     jump: std::mem::take(&mut self.jump_pending),
                     ..Default::default()
                 });
+                let car=&self.game.car;
+                controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
                 controls.throttle = controls.throttle.clamp(-1., 1.);
                 controls.steer = controls.steer.clamp(-1., 1.);
                 self.game.tick(self.mvp.world.as_ref(), controls, 1. / 60.);
@@ -414,20 +452,15 @@ impl WebGame {
         gpu.renderer.avatar_visible(frame.actors[0].visible);
         gpu.renderer.original_hatch_visible(frame.actors[1].visible);
         gpu.renderer.canopy_pose(frame.canopy)?;
-        gpu.renderer.hud(
-            &[
-                "STREETS OF PRAGUE".into(),
-                "WASD MOVE  SHIFT RUN  E ENTER/EXIT".into(),
-                "P PAUSE  V CAMERA  F5 SAVE".into(),
-                "PHYSICAL".into(),
-            ],
-            gpu.config.width,
-            gpu.config.height,
-        );
+        // Host HTML supplies responsive, accessible input hints. The fixed
+        // desktop bitmap instructions otherwise overlap phone controls.
+        gpu.renderer.hud(&[], gpu.config.width, gpu.config.height);
         let camera = self.game.camera(
             self.mvp.world.as_ref(),
             if self.game.paused { 0. } else { dt },
         );
+        let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
+        self.last_camera=Some(camera);
         self.audio.doors(door_events, &self.game, camera)?;
         match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(output)
@@ -465,7 +498,7 @@ impl WebGame {
     fn snapshot(&self) -> Result<String> {
         Ok(serde_json::to_string(
             &serde_json::json!({"game":self.game,"handling":"physical",
-            "backend":self.backend,"frames":self.frames,"fixed_steps":self.steps,
+            "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
             "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()}}),
         )?)

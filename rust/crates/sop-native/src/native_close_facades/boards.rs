@@ -53,7 +53,9 @@ impl Kept {
             .iter()
             .map(|c| {
                 let b = c.geometry.bounds;
-                (0..3)
+                // Independent street actors share the normal overhead view.
+                // Camera height alone must not retire an adjacent real board.
+                [0,2].into_iter()
                     .map(|i| {
                         (f64::from(b[0][i]) - eye[i])
                             .max(0.)

@@ -97,6 +97,8 @@ pub struct DrawStats {
     pub carried_bag_draws: u64,
     pub carried_bag_instances: u64,
     pub furniture_bin_draws: u64,
+    pub furniture_bench_draws:u64,
+    pub furniture_bench_instances:u64,
     pub furniture_bin_instances: u64,
     pub signal_head_draws: u64,
     pub signal_head_instances: u64,

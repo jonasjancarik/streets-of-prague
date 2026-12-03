@@ -1,0 +1,270 @@
+//! Kind0 Source standing content and bounded same-Scene rigid ownership.
+//! No clock, source geometry duplication, birth-tile residency pin or mover.
+use anyhow::{Context as _, Result, ensure};
+use sop_core::Camera;
+use sop_render::{Renderer, furniture_benches::TileView};
+use sop_world::{
+    models::furniture_benches::PreparedBenches,
+    native_benches::Bench,
+    streaming::{Cache, Readiness, TemporaryCpu, Ticket},
+    tile_job::PreparedTile,
+};
+use std::{mem::size_of, sync::Arc};
+
+const ACTORS: usize = 32;
+const TILES: usize = 64;
+const COLD_BYTES: usize = 64 * 1024 * 1024;
+pub use sop_world::native_benches::LiveSource as Source;
+struct Kept {
+    source: Arc<Bench>,
+    detached: bool,
+    _charge: TemporaryCpu,
+}
+#[derive(Default)]
+pub struct State {
+    epoch: u64,
+    kept: Vec<Kept>,
+    published: Vec<Ticket>,
+    _metadata: Option<TemporaryCpu>,
+    pub error: Option<String>,
+    transactions: u64,
+}
+impl State {
+    /// Only actual published Source owners contribute standing cells. The
+    /// baseline, level, overlapping contributors and real cell semantics remain.
+    pub fn overlay_cell(
+        &self,
+        cache: &Cache<PreparedTile>,
+        base: u8,
+        x: f64,
+        y: f64,
+        level: i32,
+    ) -> u8 {
+        if base != 0 || level != 0 {
+            return base;
+        }
+        self.published.iter().fold(base, |cell, ticket| {
+            let Some(tile) = cache
+                .resident(ticket.tile)
+                .filter(|r| r.ticket == *ticket)
+                .and_then(|r| r.payload.as_ref())
+            else {
+                return cell;
+            };
+            let Some(receipt) = tile.benches.as_ref().ok().and_then(Option::as_ref) else {
+                return cell;
+            };
+            receipt.standing_cell(cell, x, y, level, |row| {
+                self.kept
+                    .iter()
+                    .any(|k| k.source.row() == row && k.detached)
+            })
+        })
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"error":self.error,"kind":0,"same_prop_pool":32,"transactions":self.transactions,"published_tiles":self.published,"standing_foot_kick":false,"actor_cpu_bytes":self.kept.iter().map(|k|k._charge.bytes()).sum::<usize>(),"metadata_bytes":self._metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actors":self.kept.iter().map(|k|serde_json::json!({"row":k.source.row(),"tile":k.source.ticket().tile,"digest":k.source.source_digest(),"detached":k.detached})).collect::<Vec<_>>()})
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One real frame and its Source, Scene and draw owners"
+    )]
+    pub fn update(
+        &mut self,
+        epoch: u64,
+        cache: &Cache<PreparedTile>,
+        physics: &mut crate::native_physics_main::State,
+        renderer: &mut Renderer,
+        model: &PreparedBenches,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+    ) -> Result<()> {
+        if !renderer.furniture_benches_ready(model) {
+            return Ok(());
+        }
+        if self.epoch != epoch {
+            self.kept.clear();
+            self.published.clear();
+            self._metadata = None;
+            self.epoch = epoch;
+        }
+        if self._metadata.is_none() {
+            // Includes both cold/retained actor vectors and every borrowed
+            // bounded frame/admission list below, before any such allocation.
+            let bytes = model.retained_bytes()+renderer.retained_furniture_bench_cpu_bytes()+size_of::<Self>()
+                + 2 * ACTORS
+                    * (size_of::<Kept>()
+                        + size_of::<Arc<Bench>>()
+                        + size_of::<sop_world::native_benches::RigidPose<'_>>())
+                + 2 * TILES
+                    * (size_of::<Ticket>() + size_of::<Source<'_>>() + size_of::<TileView<'_>>())
+                + ACTORS * 128;
+            self._metadata = Some(
+                cache
+                    .reserve_temporary_cpu(bytes)
+                    .context("bench shared metadata budget")?,
+            );
+            self.kept.try_reserve_exact(ACTORS)?;
+            self.published.try_reserve_exact(TILES)?;
+        }
+        let mut sources = Vec::with_capacity(TILES);
+        for ticket in physics.bench_tickets() {
+            ensure!(sources.len() < TILES, "bench actual installed source bound");
+            let tile = cache
+                .resident(ticket.tile)
+                .filter(|r| r.ticket == ticket)
+                .and_then(|r| r.payload.as_ref())
+                .context("bench actual physics source resident absent")?;
+            ensure!(
+                physics.bench_source_current(ticket, tile),
+                "bench actual physics source changed"
+            );
+            let receipt = tile
+                .benches
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("bench Source preparation: {e}"))?
+                .as_ref()
+                .context("bench actual Source catalogue absent")?;
+            ensure!(
+                receipt.owns(&tile.world, receipt.catalogue()),
+                "bench real World/catalogue owner"
+            );
+            sources.push(Source {
+                ticket,
+                receipt,
+                world: &tile.world,
+            });
+        }
+        let mut wanted = Vec::<Arc<Bench>>::with_capacity(ACTORS);
+        for k in &mut self.kept {
+            let pose = physics
+                .bench_pose(epoch, &k.source)?
+                .context("bench live Scene authority disappeared")?;
+            k.detached = pose.1;
+            if k.detached {
+                wanted.push(k.source.clone());
+            }
+        }
+        for source in &sources {
+            for row in source.receipt.instances() {
+                if wanted.iter().any(|b| b.row() == row.row) {
+                    continue;
+                }
+                let old = self.kept.iter().find(|k| {
+                    k.source.row() == row.row
+                        && k.source.source_digest() == source.receipt.source_digest()
+                });
+                let centre = old.map(|k| k.source.centre()).unwrap_or([
+                    row.spot[0],
+                    row.spot[2] + 0.45,
+                    -row.spot[1],
+                ]);
+                if !physics.bench_interested(centre) {
+                    continue;
+                }
+                ensure!(
+                    wanted.len() < physics.bench_capacity(),
+                    "complete genuine bench contact interest exceeds shared32 props"
+                );
+                let b = if let Some(old) = old {
+                    old.source.clone()
+                } else {
+                    Bench::from_receipt(
+                        source.receipt,
+                        source.world,
+                        source.ticket,
+                        row.row,
+                        model,
+                    )?
+                };
+                wanted.push(b);
+            }
+        }
+        let mut additions = Vec::with_capacity(ACTORS);
+        for b in &wanted {
+            if self.kept.iter().any(|k| Arc::ptr_eq(&k.source, b)) {
+                continue;
+            }
+            let charge = cache
+                .reserve_temporary_cpu(b.retained_bytes() + size_of::<Kept>())
+                .context("bench independent actor/source CPU budget")?;
+            additions.push(Kept {
+                source: b.clone(),
+                detached: false,
+                _charge: charge,
+            });
+        }
+        // Current pose belongs to the single Scene. A never-admitted row uses
+        // exactly its authenticated authored pose through the adjacent commit.
+        let mut rigid = Vec::with_capacity(ACTORS);
+        for b in &wanted {
+            let (m, detached) = physics
+                .bench_pose(epoch, b)?
+                .unwrap_or((b.model_matrix().to_cols_array_2d(), false));
+            rigid.push(b.pose(m, detached)?);
+        }
+        let mut views = Vec::with_capacity(TILES);
+        let mut published = Vec::with_capacity(TILES);
+        for r in cache
+            .residents()
+            .filter(|r| matches!(r.readiness, Readiness::Coarse | Readiness::Fine))
+        {
+            let Some(tile) = &r.payload else { continue };
+            let receipt = tile
+                .benches
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("standing bench Source: {e}"))?;
+            if let Some(receipt) = receipt {
+                ensure!(
+                    views.len() < TILES && receipt.owns(&tile.world, receipt.catalogue()),
+                    "complete standing bench source/extent"
+                );
+                views.push(TileView {
+                    ticket: r.ticket,
+                    receipt,
+                });
+                published.push(r.ticket);
+            }
+        }
+        let changed = physics.bench_transaction_needed(&sources, &wanted);
+        let scratch = if changed {
+            Some(
+                cache
+                    .reserve_temporary_cpu(COLD_BYTES)
+                    .context("bench actual cold mesh/body shared CPU budget")?,
+            )
+        } else {
+            None
+        };
+        let frame =
+            renderer.prepare_bench_frame(model, camera, aspect, street, 1., views, &rigid)?;
+        // All fallible GPU/source preparation precedes physics. No await/frame
+        // or simulation step can intervene between these infallible publishes.
+        let admitted = physics.publish_benches(
+            epoch,
+            &sources,
+            &wanted,
+            model,
+            cache,
+            scratch.as_ref(),
+            || {
+                frame.publish();
+            },
+        )?;
+        if !admitted {
+            return Ok(());
+        }
+        self.kept
+            .retain(|k| wanted.iter().any(|b| Arc::ptr_eq(&k.source, b)));
+        self.kept.extend(additions);
+        self.published = published;
+        if changed {
+            self.transactions = self
+                .transactions
+                .checked_add(1)
+                .context("bench transaction counter")?;
+        }
+        self.error = None;
+        Ok(())
+    }
+}

@@ -234,15 +234,18 @@ fn typed_board_identity_keeps_actor_cooldowns_and_transactional_gates_separate()
     match c.inspect(input(0),listener(Some(0)),||0.).unwrap(){Inspection::Ready(p)=>p.commit(0.5).unwrap(),_=>panic!("actual actor recipe")}
     let key=BoardKey{epoch:1,tile:[1,1],wall:1888,bay:6,digest:[7;32]};
     let hit=Input{speed:2.,kind:Kind::Timber,mass:12.,..input(0)};
-    match c.inspect_keyed(hit,listener(Some(0)),||0.,Some(key)).unwrap(){Inspection::Ready(p)=>{assert_eq!(p.mix.kind,Kind::Timber);p.commit(0.5).unwrap()},_=>panic!("typed board must not alias actor zero")}
-    assert!(matches!(c.inspect_keyed(hit,listener(None),||0.1,Some(key)).unwrap(),Inspection::Suppressed(Suppressed::Cooldown)));
+    match c.inspect_keyed(hit,listener(Some(0)),||0.,Some(SourceKey::Board(key))).unwrap(){Inspection::Ready(p)=>{assert_eq!(p.mix.kind,Kind::Timber);p.commit(0.5).unwrap()},_=>panic!("typed board must not alias actor zero")}
+    assert!(matches!(c.inspect_keyed(hit,listener(None),||0.1,Some(SourceKey::Board(key))).unwrap(),Inspection::Suppressed(Suppressed::Cooldown)));
+    let tree=TreeKey{epoch:1,tile:[1,1],ordinal:6,digest:[7;32]};
+    match c.inspect_keyed(hit,listener(None),||0.1,Some(SourceKey::Tree(tree))).unwrap(){Inspection::Ready(p)=>p.commit(0.6).unwrap(),_=>panic!("tree must not alias an actual board or actor")}
+    assert!(matches!(c.inspect_keyed(hit,listener(None),||0.2,Some(SourceKey::Tree(tree))).unwrap(),Inspection::Suppressed(Suppressed::Cooldown)));
     let other=BoardKey{bay:7,..key};
-    assert!(matches!(c.inspect_keyed(hit,listener(None),||0.1,Some(other)).unwrap(),Inspection::Ready(_)));
-    assert!(!c.state.boards.iter().flatten().any(|r|r.key==other),"abandoned recipe rolls back typed history");
+    assert!(matches!(c.inspect_keyed(hit,listener(None),||0.1,Some(SourceKey::Board(other))).unwrap(),Inspection::Ready(_)));
+    assert!(!c.state.boards.iter().flatten().any(|r|r.key==SourceKey::Board(other)),"abandoned recipe rolls back typed history");
     c.set_state(Gate{running:true,on:false,playing:false});
-    assert!(matches!(c.inspect_keyed(hit,listener(None),||panic!("muted request must not ask for clock"),Some(other)).unwrap(),Inspection::Suppressed(Suppressed::Held)));
+    assert!(matches!(c.inspect_keyed(hit,listener(None),||panic!("muted request must not ask for clock"),Some(SourceKey::Board(other))).unwrap(),Inspection::Suppressed(Suppressed::Held)));
     assert_eq!(c.state.recent.iter().flatten().count(),1);
-    assert_eq!(c.state.boards.iter().flatten().count(),1);
+    assert_eq!(c.state.boards.iter().flatten().count(),2);
     assert!(std::mem::size_of::<Control>()<=32*1024);
     eprintln!("Board audio control={} candidate={} typed history={}",std::mem::size_of::<Control>(),std::mem::size_of::<State>(),std::mem::size_of::<[Option<BoardRecent>;16]>());
 }
