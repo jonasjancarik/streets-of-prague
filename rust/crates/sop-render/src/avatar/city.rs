@@ -41,7 +41,7 @@ pub struct Status {
     pub ids: [u64; MAX_INSTANCES],
 }
 #[derive(serde::Serialize)]
-pub struct MedicalPeopleStatus<'a>{pub capacity:usize,pub visible:usize,pub ids:&'a[u64],pub buffers:u64,pub textures:u64,pub cpu:usize}
+pub struct MedicalPeopleStatus<'a>{pub capacity:usize,pub visible:usize,pub ids:[Option<&'a[u64]>;2],pub buffers:u64,pub textures:u64,pub cpu:usize}
 struct Frame {
     packed: Vec<Packed>,
     ids: Vec<u64>,
@@ -153,6 +153,10 @@ fn role_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->R
         "city avatar GPU budget exceeded"
     );
     Ok(bytes)
+}
+/// Same actual admission used by preparation; no device or allocation needed.
+pub fn medical_people_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->Result<super::AvatarGpuBytes>{
+    role_gpu_bytes(source,limits,capacity)
 }
 fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
     ensure!(
@@ -792,29 +796,39 @@ impl Renderer {
         ensure!(self.source_scene.is_some(),"medical role requires actual Source scene");
         self.prepare_role_avatars(source,city_capacity).await
     }
-    pub fn install_medical_people(&mut self,ready:ReadyCityAvatars,source:&AvatarSource)->Result<()> {
+    pub fn install_medical_people(&mut self,member:usize,ready:ReadyCityAvatars,source:&AvatarSource)->Result<()> {
         ready.check(self)?;ensure!(ready.owns(source),"medical person model owner");
-        self.medical_people=Some(ready);Ok(())
+        ensure!(member<2,"actual Source medic member");self.medical_people[member]=Some(ready);Ok(())
     }
-    pub fn medical_people_ready(&self,source:&AvatarSource,city_capacity:usize)->bool {
-        self.medical_people.as_ref().is_some_and(|p|p.check(self).is_ok()&&p.owns(source)&&p.frame.status.capacity==city_capacity)
+    pub fn medical_people_ready(&self,member:usize,source:&AvatarSource,city_capacity:usize)->bool {
+        self.medical_people.get(member).and_then(Option::as_ref).is_some_and(|p|p.check(self).is_ok()&&p.owns(source)&&p.frame.status.capacity==city_capacity)
     }
-    pub fn update_medical_people(&mut self,source:&AvatarSource,input:&[Instance<'_>])->Result<()> {
-        let p=self.medical_people.as_ref().context("actual medical role not installed")?;
+    pub fn update_medical_people(&mut self,member:usize,source:&AvatarSource,input:&[Instance<'_>])->Result<()> {
+        let p=self.medical_people.get(member).and_then(Option::as_ref).context("actual medical role not installed")?;
         p.check(self)?;ensure!(p.owns(source),"medical person update model owner");
-        let p=self.medical_people.as_mut().unwrap();p.frame.prepare(source,input)?;
+        let p=self.medical_people[member].as_mut().unwrap();p.frame.prepare(source,input)?;
         if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);
             if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}
         Ok(())
     }
-    pub fn update_medical_packets(&mut self,source:&AvatarSource,input:&[(CityActorId,AvatarDrawPacket)])->Result<()>{
-        let p=self.medical_people.as_ref().context("actual medical role not installed")?;p.check(self)?;ensure!(p.owns(source),"medical person packet model owner");
-        let p=self.medical_people.as_mut().unwrap();p.frame.prepare_iter(source,input.iter().map(|(id,packet)|Instance{id:*id,packet}))?;
+    pub fn update_medical_packets(&mut self,member:usize,source:&AvatarSource,input:&[(CityActorId,AvatarDrawPacket)])->Result<()>{
+        let p=self.medical_people.get(member).and_then(Option::as_ref).context("actual medical role not installed")?;p.check(self)?;ensure!(p.owns(source),"medical person packet model owner");
+        let p=self.medical_people[member].as_mut().unwrap();p.frame.prepare_iter(source,input.iter().map(|(id,packet)|Instance{id:*id,packet}))?;
         if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}Ok(())
     }
-    pub fn clear_medical_people(&mut self){if let Some(p)=&mut self.medical_people{p.frame.clear();}}
-    pub(crate) fn check_medical_people_source(&self)->Result<()>{if let Some(p)=&self.medical_people{p.check(self)?;ensure!(p.source.is_some(),"medical role Source profile");}Ok(())}
-    pub fn medical_people_status(&self)->Option<MedicalPeopleStatus<'_>>{self.medical_people.as_ref().map(|p|MedicalPeopleStatus{capacity:p.frame.status.capacity,visible:p.frame.status.visible,ids:&p.frame.ids,buffers:p.buffer_bytes(),textures:p.texture_bytes(),cpu:p.retained_cpu_bytes()})}
+    pub fn clear_medical_people(&mut self){for p in self.medical_people.iter_mut().flatten(){p.frame.clear();}}
+    pub(crate) fn check_medical_people_source(&self)->Result<()>{for p in self.medical_people.iter().flatten(){p.check(self)?;ensure!(p.source.is_some(),"medical role Source profile");}Ok(())}
+    pub fn medical_people_status(&self)->Option<MedicalPeopleStatus<'_>>{
+        if self.medical_people.iter().all(Option::is_none){return None;}
+        Some(MedicalPeopleStatus{
+            capacity:self.medical_people.iter().flatten().map(|p|p.frame.status.capacity).max().unwrap_or(0),
+            visible:self.medical_people.iter().flatten().map(|p|p.frame.status.visible).sum(),
+            ids:std::array::from_fn(|i|self.medical_people[i].as_ref().map(|p|p.frame.ids.as_slice())),
+            buffers:self.medical_people.iter().flatten().map(ReadyCityAvatars::buffer_bytes).sum(),
+            textures:self.medical_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
+            cpu:self.medical_people.iter().flatten().map(ReadyCityAvatars::retained_cpu_bytes).sum(),
+        })
+    }
 }
 
 #[cfg(test)]

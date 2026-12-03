@@ -130,7 +130,13 @@ impl View {
         }
         renderer.update_ambulances(&state.assets().body, &self.input)?;
         state.refresh_pictures(street, |m| visible(m.policy.point))?;
-        renderer.update_medical_packets(&state.assets().medic.source, state.pictures())?;
+        for member in 0..2 {
+            renderer.update_medical_packets(
+                member,
+                &state.assets().medics[member].source,
+                state.pictures(member),
+            )?;
+        }
         Ok(())
     }
     #[allow(

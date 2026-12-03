@@ -1,4 +1,4 @@
-//! One shared actual male10 evaluator; the global actor keeps only Source policy
+//! One shared actual evaluator per Source male10/female05 role; the global actor keeps only Source policy
 //! clocks. Drawing and rigid-person preparation reconstruct the same palette.
 use crate::{native_medical_assets::Assets, native_medical_people::Medic};
 use anyhow::{Result, ensure};
@@ -12,23 +12,30 @@ use sop_world::models::{
 };
 pub(crate) const SCRATCH_BYTES: usize = 256 * 1024;
 pub(crate) struct Scratch {
-    owner: ModelIdentity,
-    evaluator: AvatarEvaluator,
+    owners: [ModelIdentity; 2],
+    evaluators: [AvatarEvaluator; 2],
     _memory: GraphMemory,
 }
 impl Scratch {
     pub fn new(assets: &Assets, budget: &GraphBudget) -> Result<Self> {
         let memory = budget.reserve_memory(SCRATCH_BYTES)?;
-        let evaluator = assets.medic.clips.evaluator(&assets.medic.source)?;
+        let evaluators = [
+            assets.medics[0].clips.evaluator(&assets.medics[0].source)?,
+            assets.medics[1].clips.evaluator(&assets.medics[1].source)?,
+        ];
         ensure!(
-            evaluator.retained_bytes() + std::mem::size_of::<Self>()
-                - std::mem::size_of::<AvatarEvaluator>()
+            evaluators
+                .iter()
+                .map(AvatarEvaluator::retained_bytes)
+                .sum::<usize>()
+                + std::mem::size_of::<Self>()
+                - 2 * std::mem::size_of::<AvatarEvaluator>()
                 <= SCRATCH_BYTES,
             "medical shared pose scratch bound"
         );
         Ok(Self {
-            owner: assets.medic.source.identity(),
-            evaluator,
+            owners: std::array::from_fn(|i| assets.medics[i].source.identity()),
+            evaluators,
             _memory: memory,
         })
     }
@@ -38,8 +45,11 @@ impl Scratch {
         medic: &Medic,
         life_size: bool,
     ) -> Result<AvatarDrawPacket> {
+        let member = usize::from(medic.policy.member);
+        ensure!(member < 2, "actual Source medic member");
+        let role = &assets.medics[member];
         ensure!(
-            assets.medic.source.owns(&self.owner),
+            role.source.owns(&self.owners[member]),
             "medical pose source owner"
         );
         let a = medic.policy.animation;
@@ -57,8 +67,8 @@ impl Scratch {
             ],
             axes: [[c, s, 0.], [-s, c, 0.], [0., 0., 1.]],
         };
-        assets.medic.source_action_packet(
-            &mut self.evaluator,
+        role.source_action_packet(
+            &mut self.evaluators[member],
             AvatarAction {
                 name: a.name.as_str(),
                 time: a.t,
@@ -86,6 +96,11 @@ impl Scratch {
         // Same complete source action and evaluator as the actual draw; this
         // evaluates a pose, never steps the Core animation or another person.
         let _ = self.packet(assets, medic, true)?;
-        crate::native_police::r2_bounds::evaluator_bounds(cache, &assets.medic, &self.evaluator)
+        let member = usize::from(medic.policy.member);
+        crate::native_police::r2_bounds::evaluator_bounds(
+            cache,
+            &assets.medics[member],
+            &self.evaluators[member],
+        )
     }
 }
