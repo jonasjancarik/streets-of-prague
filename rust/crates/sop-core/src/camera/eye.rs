@@ -77,7 +77,7 @@ impl EyeCamera {
                     }
                     let Some((x,y,ahead))=clear else{return Ok(None)};
                     let dx=x-old[0];let dz=old[1]-y;
-                    frame.camera.eye[0]=x;frame.camera.eye[2]=-y;
+                    frame.camera.eye[0]=x;frame.camera.eye[2]= -y;
                     frame.camera.target[0]+=dx;frame.camera.target[2]+=dz;
                     frame.camera.near=0.055;frame.close_wall=true;self.ahead=ahead;
                 }

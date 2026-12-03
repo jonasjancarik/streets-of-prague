@@ -621,6 +621,7 @@ impl State {
         reach: f64,
         night: bool,
         owned:Option<(CityActorId,&sop_core::driving::Car,sop_core::presentation::Transform,bool)>,
+        cockpit:Option<CityActorId>,
     ) -> Result<()> {
         if !r.buses_ready(&self.assets.models) {
             return Ok(());
@@ -629,6 +630,7 @@ impl State {
             [12., 16., 20., 30., 40., 60.].contains(&reach),
             "Source bus detail tier reach"
         );
+        ensure!(cockpit.is_none_or(|id|owned.is_some_and(|p|p.0==id&&!p.3)),"Bus cockpit actual seated owner");
         self.reap(t, m,owned.map(|v|v.0));
         self.rows.clear();
         for rec in &mut self.records {
@@ -643,7 +645,7 @@ impl State {
             }else{continue};
             let kind=match c.body_key(){"bus"=>0,"minibus"=>1,_=>anyhow::bail!("bus record changed actual body class")};
             let model = transform.render_matrix_f64().to_cols_array_2d();
-            let close = detail
+            let close = cockpit==Some(rec.id)||detail
                 && (c.x - camera.eye[0]).hypot(c.y + camera.eye[2])
                     < reach * if rec.close { 1.15 } else { 1. };
             rec.close = close;
@@ -669,7 +671,7 @@ impl State {
             };
             self.rows.push(base);
             if close {
-                self.rows.push(Instance { surface: 2, ..base });
+                if cockpit!=Some(rec.id){self.rows.push(Instance { surface: 2, ..base });}
                 if driver {
                     self.rows.push(Instance { surface: 3, ..base });
                 }
@@ -685,17 +687,17 @@ impl State {
         if let Some(id)=self.restored.filter(|id|!self.records.iter().any(|r|r.id==*id)) {
             let actual=owned.filter(|v|v.0==id).map(|p|(p.1,p.2,p.3)).or_else(||m.vehicle(id).and_then(|v|m.loose().iter().find(|p|p.vehicle().id()==id).and_then(|p|p.retained_transform()).map(|pose|(&v.car,pose,false))));
             if let Some((c,pose,driver))=actual{
-                let close=detail&&(c.x-camera.eye[0]).hypot(c.y+camera.eye[2])<reach;
+                let close=cockpit==Some(id)||detail&&(c.x-camera.eye[0]).hypot(c.y+camera.eye[2])<reach;
                 let on=night&&(owned.is_some_and(|p|p.0==id)||c.speed()>=0.5);
                 let base=Instance{id:id.encoded(),kind:usize::from(c.body_key()=="minibus") as u32,surface:if close{1}else{0},slot:None,route:0,lamps:u32::from(c.damage_state().map_or(0,|d|d.broken()))+u32::from(on)*16+if c.braking{64}else{u32::from(on)*32},model:pose.render_matrix_f64().to_cols_array_2d(),doors:c.door.map_or([0.;4],|d|d[..4].try_into().unwrap())};
-                self.rows.push(base);if close{self.rows.push(Instance{surface:2,..base});if driver{self.rows.push(Instance{surface:3,..base});}}
+                self.rows.push(base);if close{if cockpit!=Some(id){self.rows.push(Instance{surface:2,..base});}if driver{self.rows.push(Instance{surface:3,..base});}}
             }else{self.restored=None;}
         }
         ensure!(
             self.rows.len() <= sop_render::bus_service::MAX_INSTANCES,
             "bus picture actual body capacity"
         );
-        r.update_buses(&self.assets.models, &self.rows)?;
+        r.update_buses_cockpit(&self.assets.models, &self.rows,cockpit.map(CityActorId::encoded))?;
         self.pool.upload_turn(r, &self.assets.models)?;
         Ok(())
     }

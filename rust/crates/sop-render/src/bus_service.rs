@@ -42,6 +42,7 @@ struct Fittings {
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
+    pub cockpit: Option<u64>,
     pub instances: usize,
     pub actors: usize,
     pub resident_caption_sets: usize,
@@ -69,6 +70,7 @@ impl Frame {
         source: &PreparedBuses,
         slots: &[Option<usize>; RESIDENT_SETS],
         input: &[Instance],
+        cockpit: Option<u64>,
     ) -> Result<bool> {
         ensure!(
             input.len() <= MAX_INSTANCES && self.status.sequence < u64::MAX,
@@ -110,7 +112,10 @@ impl Frame {
                 "actual unscaled rigid bus transform"
             );
         }
-        if self.input == input {
+        if let Some(id)=cockpit{
+            ensure!(id>>32>0&&input.iter().any(|i|i.id==id&&i.surface==1)&&!input.iter().any(|i|i.id==id&&matches!(i.surface,2|3)),"actual Bus cockpit requires its same street body without own glass/donor");
+        }
+        if self.input == input && self.status.cockpit==cockpit {
             return Ok(false);
         }
         self.rows.clear();
@@ -133,6 +138,7 @@ impl Frame {
         self.input.clear();
         self.input.extend_from_slice(input);
         self.status.sequence += 1;
+        self.status.cockpit=cockpit;
         self.status.instances = input.len();
         self.status.actors = input
             .iter()
@@ -669,12 +675,15 @@ impl Renderer {
                 .is_some_and(|b| b.slots.get(slot) == Some(&Some(route)))
     }
     pub fn update_buses(&mut self, source: &PreparedBuses, input: &[Instance]) -> Result<()> {
+        self.update_buses_cockpit(source,input,None)
+    }
+    pub fn update_buses_cockpit(&mut self, source: &PreparedBuses, input: &[Instance],cockpit:Option<u64>) -> Result<()> {
         ensure!(
             self.buses_ready(source),
             "bus retained GPU family unavailable"
         );
         let b = self.bus_service.as_mut().unwrap();
-        if b.frame.prepare(source, &b.slots, input)? && !b.frame.rows.is_empty() {
+        if b.frame.prepare(source, &b.slots, input,cockpit)? && !b.frame.rows.is_empty() {
             self.queue
                 .write_buffer(&b.poses, 0, bytemuck::cast_slice(&b.frame.rows));
         }
@@ -748,6 +757,7 @@ impl Renderer {
             b.frame.ranges = std::array::from_fn(|_| 0..0);
             b.frame.status.instances = 0;
             b.frame.status.actors = 0;
+            b.frame.status.cockpit = None;
         }
     }
     pub fn buses_status(&self) -> Option<Status> {
