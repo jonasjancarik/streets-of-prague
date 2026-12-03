@@ -56,6 +56,12 @@ impl PreparedAvatar {
             Some(uniform),
         )
     }
+    /// Each Source ambulance Medic owns Figures(capacity=1) and claims person
+    /// zero. uniformKind('medic',0) selects the actual male-adult-10 role.
+    pub fn prepare_medic(glb:&[u8],uniform:&[u8],motion:&[u8],actions:&[u8])->Result<Self> {
+        Self::prepare_inner(AvatarChoice::new(10)?,glb,motion,actions,
+            AvatarAppearance{look:None,outfit:-1},Some(uniform))
+    }
     fn prepare_inner(
         choice: AvatarChoice,
         glb: &[u8],

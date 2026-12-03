@@ -1,0 +1,248 @@
+//! Read-only actual service/owned/loose body pictures. Wheel history follows
+//! each full City ID; no renderer extraction advances a gameplay clock or RNG.
+use crate::{
+    native_medical::State, native_motion::NativeMotion, native_player_vehicle::NativePlayerVehicle,
+};
+use anyhow::{Result, ensure};
+use sop_core::{
+    city_identity::CityActorId,
+    driving::Car,
+    network::{GraphBudget, GraphMemory},
+    play::{Game, Ground},
+    presentation::{self, Transform},
+    traffic::CityVehicle,
+};
+use sop_render::{
+    Renderer,
+    ambulance_service::{self, Instance},
+    hatch::{ExternalWheels, HatchAppearance, HatchMotion, HatchPose},
+};
+struct Wheel {
+    id: CityActorId,
+    motion: HatchMotion,
+}
+pub(crate) struct View {
+    wheels: Vec<Wheel>,
+    input: Vec<Instance>,
+    _memory: GraphMemory,
+}
+impl View {
+    pub fn new(budget: &GraphBudget, population: usize) -> Result<Self> {
+        ensure!(
+            population > 0 && population <= ambulance_service::CAPACITY,
+            "medical actual City draw envelope"
+        );
+        let bytes = population * (std::mem::size_of::<Wheel>() + std::mem::size_of::<Instance>())
+            + std::mem::size_of::<Self>();
+        let memory = budget.reserve_memory(bytes)?;
+        Ok(Self {
+            wheels: Vec::with_capacity(population),
+            input: Vec::with_capacity(population),
+            _memory: memory,
+        })
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual service, owned and Source loose bodies retain independent owners"
+    )]
+    pub fn update(
+        &mut self,
+        state: &mut State,
+        motion: &NativeMotion,
+        player: &NativePlayerVehicle,
+        game: &Game,
+        ground: &impl Ground,
+        renderer: &mut Renderer,
+        street: bool,
+        eye: bool,
+        night: bool,
+        time: f64,
+        visible: &impl Fn([f64; 2]) -> bool,
+    ) -> Result<()> {
+        ensure!(
+            renderer.ambulances_ready(&state.assets().body),
+            "actual ambulance GPU model owner"
+        );
+        self.input.clear();
+        // Keep history for each genuinely live same model body even outside the
+        // current view. Visual LOD changes never manufacture a new registration.
+        self.wheels.retain(|w| {
+            state.vehicle(w.id).is_some()
+                || motion
+                    .vehicle(w.id)
+                    .is_some_and(|v| CityVehicle::supported_ambulance_body(&v.car))
+                || player.city_id() == Some(w.id)
+        });
+        for r in state.rigs() {
+            if visible([r.vehicle.car.x, r.vehicle.car.y]) {
+                self.body(
+                    &state.assets().body,
+                    r.vehicle.id(),
+                    &r.vehicle.car,
+                    r.transform,
+                    if r.policy.wrecked {
+                        [0.; 2]
+                    } else {
+                        flash(time)
+                    },
+                    street,
+                    false,
+                    night,
+                )?;
+            }
+        }
+        for loose in motion.loose() {
+            let v = loose.vehicle();
+            if CityVehicle::supported_ambulance_body(&v.car) && visible([v.car.x, v.car.y]) {
+                let transform = presentation::car_transform(&v.car, &v.support, ground)
+                    .map_err(|e| anyhow::anyhow!("actual loose ambulance view: {e:?}"))?;
+                self.body(
+                    &state.assets().body,
+                    v.id(),
+                    &v.car,
+                    transform,
+                    [0.; 2],
+                    street,
+                    false,
+                    night,
+                )?;
+            }
+        }
+        if CityVehicle::supported_ambulance_body(&game.car)
+            && let Some(id) = player.city_id()
+        {
+            let transform = presentation::car_transform(&game.car, &game.car_support, ground)
+                .map_err(|e| anyhow::anyhow!("actual owned ambulance view: {e:?}"))?;
+            self.body(
+                &state.assets().body,
+                id,
+                &game.car,
+                transform,
+                if car_beacon(&game.car) {
+                    flash(time)
+                } else {
+                    [0.; 2]
+                },
+                street,
+                eye && game.driving,
+                night,
+            )?;
+        }
+        renderer.update_ambulances(&state.assets().body, &self.input)?;
+        state.refresh_pictures(street, |m| visible(m.policy.point))?;
+        renderer.update_medical_packets(&state.assets().medic.source, state.pictures())?;
+        Ok(())
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One actual body and its independent view/light controls"
+    )]
+    fn body(
+        &mut self,
+        source: &sop_world::models::ambulance_service::PreparedAmbulance,
+        id: CityActorId,
+        car: &Car,
+        transform: Transform,
+        flash: [f32; 2],
+        street: bool,
+        hide_glass: bool,
+        night: bool,
+    ) -> Result<()> {
+        ensure!(
+            CityVehicle::supported_ambulance_body(car)
+                && !self.input.iter().any(|i| i.id == id)
+                && self.input.len() < self.input.capacity(),
+            "medical actual draw body/full-ID capacity"
+        );
+        let i = if let Some(i) = self.wheels.iter().position(|w| w.id == id) {
+            i
+        } else {
+            ensure!(
+                self.wheels.len() < self.wheels.capacity(),
+                "medical retained wheel owner capacity"
+            );
+            let c = source.metadata.visual_wheels.street.centres;
+            let mounts = std::array::from_fn(|i| c[i / 3][i % 3]);
+            self.wheels.push(Wheel {
+                id,
+                motion: HatchMotion::from_mounts(&mounts, [car.x, car.y])?,
+            });
+            self.wheels.len() - 1
+        };
+        let physical = car.physical.is_some() || car.external_motion.is_some();
+        let steer = if physical {
+            car.steer
+        } else if car.forward().abs() > 0.25 {
+            (car.w * 3.6 / car.forward()).atan().clamp(-0.55, 0.55)
+        } else {
+            0.
+        };
+        let (wheels, external) = if let Some(e) = car.external_motion {
+            ensure!(
+                e.valid_wheels() && e.wheel_count == 4 && car.physical.is_none(),
+                "actual ambulance sole four-wheel readback"
+            );
+            let motion = &mut self.wheels[i].motion;
+            let wheels = motion.external([car.x, car.y], car.steer, e.wheel_rotation[0])?;
+            let offset = motion.external_offset().unwrap();
+            (
+                wheels,
+                Some(ExternalWheels::from_readback(
+                    e.wheel_rotation.map(|v| v - offset),
+                    car.travel,
+                    e.wheel_steering,
+                )?),
+            )
+        } else {
+            (
+                self.wheels[i].motion.update(
+                    [car.x, car.y],
+                    car.h,
+                    steer,
+                    if physical { car.travel } else { [0.; 4] },
+                )?,
+                None,
+            )
+        };
+        let on = night && (physical || car.speed() >= 0.5);
+        let lamps = u32::from(car.damage_state().map_or(0, |d| d.broken()))
+            + if on { 16 } else { 0 }
+            + if car.braking {
+                64
+            } else if on {
+                32
+            } else {
+                0
+            };
+        let pose = HatchPose::new(
+            transform.render_matrix(),
+            HatchAppearance::from_hex(CityVehicle::SOURCE_AMBULANCE_PAINT, lamps)?,
+            [0.; 4],
+            wheels,
+        )?;
+        self.input.push(Instance {
+            id,
+            pose,
+            external,
+            street,
+            hide_glass,
+            flash,
+        });
+        Ok(())
+    }
+}
+
+fn car_beacon(car: &Car) -> bool {
+    car.beacon != Some(sop_core::driving::Beacon::Off)
+}
+fn flash(time: f64) -> [f32; 2] {
+    let p = (time * 1.6) % 1.;
+    let on = |q: f64| {
+        if (0. ..0.5).contains(&q) && q % 0.25 < 0.13 {
+            1.
+        } else {
+            0.
+        }
+    };
+    [on(p), on(p - 0.5)]
+}

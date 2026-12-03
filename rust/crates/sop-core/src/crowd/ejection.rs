@@ -219,6 +219,27 @@ impl Crowd {
         revive(p);
         Ok(())
     }
+    /// Source ambulance carry moves the SAME actual patient between its real
+    /// bearers. Admission/support is the host's pre-step responsibility. A
+    /// retired patient is never reconstructed or redirected to a reused slot.
+    pub fn carry_patient(
+        &mut self,
+        id: CityActorId,
+        point: Option<[f64; 2]>,
+        heading: Option<f64>,
+    ) -> Result<bool, Error> {
+        if let Some(e) = self.fault { return Err(e); }
+        if point.is_some_and(|p| p.into_iter().any(|v| !v.is_finite() || v.abs() > 1e7))
+            || heading.is_some_and(|h| !h.is_finite()) {
+            return Err(Error::Invalid("ambulance actual patient pose"));
+        }
+        let Some(p) = self.people.iter_mut().find(|p|p.id()==id).map(|p|&mut p.data) else {
+            return Ok(false);
+        };
+        if let Some([x,y]) = point { p.x=x;p.y=y;p.vx=0.;p.vy=0.; }
+        if let Some(h) = heading { p.heading=h; }
+        Ok(true)
+    }
     pub fn run_after_getup(&mut self, id: CityActorId, velocity: [f64; 2]) -> Result<(), Error> {
         if let Some(e) = self.fault {
             return Err(e);

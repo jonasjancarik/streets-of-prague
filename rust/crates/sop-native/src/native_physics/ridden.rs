@@ -199,6 +199,10 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         if !police_profile(car){return Err(Error::ForeignSource);}
         if controls.is_some_and(|c|![c.throttle,c.steer].into_iter().chain(c.cap).chain(c.aim.into_iter().flat_map(|a|[a.h,a.mag])).all(f64::is_finite)){return Err(Error::Invalid);}
         return Ok(controls);
+    },Some(Intent::Medical(controls))=>{
+        if !sop_core::traffic::CityVehicle::supported_ambulance_body(car){return Err(Error::ForeignSource);}
+        if controls.is_some_and(|c|![c.throttle,c.steer].into_iter().chain(c.cap).chain(c.aim.into_iter().flat_map(|a|[a.h,a.mag])).all(f64::is_finite)){return Err(Error::Invalid);}
+        return Ok(controls);
     },Some(Intent::Traffic(i))=>i};
     if car.two_wheel().is_some() && car.cycle_rider().is_none() {
         return Ok(None);
@@ -245,13 +249,15 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
     }))
 }
 pub(crate) fn admitted(car:&Car)->bool{
-    police_profile(car) || (car.physical.is_none() && match car.kind(){
+    responder_profile(car) || (car.physical.is_none() && match car.kind(){
         sop_core::driving::VehicleKind::TwoWheel(_)=>true,
         sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
     })
 }
 
-/// Exact Source responder profiles only; player/Bus admission is unchanged.
+pub(crate) fn responder_profile(car:&Car)->bool{police_profile(car)||sop_core::traffic::CityVehicle::supported_ambulance_body(car)}
+
+/// Exact Source police profiles only; player/Bus admission is unchanged.
 pub(crate) fn police_profile(car:&Car)->bool {
     car.burnt!=Some(true)&&car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Police&&c.variant.is_none()
         &&matches!(c.body_style,sop_core::vehicle::BodyStyle::Default|sop_core::vehicle::BodyStyle::PoliceCity))&&sop_core::vehicle::matches_car(car)

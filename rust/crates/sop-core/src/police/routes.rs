@@ -601,13 +601,28 @@ impl Network {
         levels: Option<[i32; 2]>,
         near: &mut impl Nearby,
     ) -> Result<Option<Way>, NetworkError> {
+        self.route_with_foot(drive, walk, from, to, true, levels, near)
+    }
+    /// Source emergency callers may retry using roads only. This policy is
+    /// applied to the actual query; no endpoint-only path cache is consulted.
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_with_foot(
+        &self,
+        drive: &DriveGraph,
+        walk: &WalkGraph,
+        from: Point,
+        to: Point,
+        allow_foot: bool,
+        levels: Option<[i32; 2]>,
+        near: &mut impl Nearby,
+    ) -> Result<Option<Way>, NetworkError> {
         self.work.set(0);
         point(from)?;
         point(to)?;
         if !self.valid(drive, walk) {
             return Err(NetworkError::Invalid("stale police network"));
         }
-        if let Some(way) = self.way(drive.budget(), from, to, true, levels, near)? {
+        if allow_foot && let Some(way) = self.way(drive.budget(), from, to, true, levels, near)? {
             return Ok(Some(way));
         }
         self.way(drive.budget(), from, to, false, levels, near)

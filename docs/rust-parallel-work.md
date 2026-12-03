@@ -4,6 +4,14 @@
 
 Current ordered blockers (supersede older assignment snapshots below):
 
+R26b `d80e7b69`/`7eef7d32` passes feature/default strict, release and shared Wasm.
+One serialized shelter/tram/bus/interwar/two-star batch qualifies the combined
+content and readiness repairs. Funicular is held for an actual-event continuation:
+the private seven-rider blanket proof requires51 Worlds beyond49 cache slots and
+is not integrated or presented as a live pass. Medical and contacts share one
+explicit Main continuation dispatcher, with separate owner cursors and one final
+tail. Source phases, RNG, leases, IDs and solve effects must each commit once.
+
 R25 `e68489b7`/`ad11cb6c` builds and the ordinary bench hit/current-pose
 recovery lifecycle pass (`1796280078232-22788`). Complete one-star
 police/arrest/cell/recovery/save remains accepted on `e6e3dedc`

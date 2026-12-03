@@ -1,4 +1,4 @@
-//! Actual local police authority transfer. Old motion is retained until a real
+//! Actual Source police/medical authority transfer. Old motion is retained until a real
 //! replacement body exists; return is limited to genuine Source ground support.
 use super::*;
 use sop_core::{
@@ -17,13 +17,13 @@ fn matrix(frame: &Handoff) -> [[f64; 4]; 4] {
     .to_cols_array_2d()
 }
 impl Hatch {
-    pub(in crate::native_physics) fn insert_police(
+    pub(in crate::native_physics) fn insert_responder(
         backend: &mut Backend,
         car: &Car,
         m: [[f64; 4]; 4],
         sequence: u64,
     ) -> Result<Self, Error> {
-        if !super::super::ridden::police_profile(car) {
+        if !super::super::ridden::responder_profile(car) {
             return Err(Error::ForeignSource);
         }
         let frame = car
@@ -43,7 +43,7 @@ impl Hatch {
                 return Err(Error::ForeignSource);
             }
         }
-        let mut h = Self::insert_class(backend, car, m, FourWheelClass::Police, frame.is_some())?;
+        let mut h = Self::insert_class(backend, car, m, car.four_wheel().ok_or(Error::ForeignSource)?.class, frame.is_some())?;
         h.sequence = sequence;
         if let Some(frame) = frame {
             h.reference_up = frame.reference_up;
@@ -90,7 +90,7 @@ impl Hatch {
             };
         }
         if !self.matches(car)
-            || !super::super::ridden::police_profile(car)
+            || !super::super::ridden::responder_profile(car)
             || car.external_motion.is_some()
         {
             return Err(Error::ForeignSource);
@@ -141,7 +141,7 @@ impl Hatch {
         if self.importing
             || car.physical.is_some()
             || !self.matches(car)
-            || !super::super::ridden::police_profile(car)
+            || !super::super::ridden::responder_profile(car)
         {
             return Err(Error::ForeignSource);
         }

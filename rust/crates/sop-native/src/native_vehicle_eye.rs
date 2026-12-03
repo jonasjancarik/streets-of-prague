@@ -23,6 +23,7 @@ pub enum Cabin<'a> {
     Unavailable,
     Hatch(&'a PreparedHatch),
     Sedan(&'a PreparedFormedSedan),
+    Ambulance(&'a sop_world::models::ambulance_service::PreparedAmbulance),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -64,24 +65,29 @@ pub fn frame(game: &Game, cabin: Cabin<'_>, body: Transform) -> Result<Frame, Er
     }
     let chassis = game.car.four_wheel().ok_or(Error::UnsupportedBody)?;
     if chassis.body_style != BodyStyle::Default
-        || !matches!(chassis.class, FourWheelClass::Hatch | FourWheelClass::Sedan)
+        || !matches!(chassis.class, FourWheelClass::Hatch | FourWheelClass::Sedan | FourWheelClass::Ambulance)
         || (chassis.class == FourWheelClass::Sedan
             && !sop_core::traffic::CityVehicle::supported_player_four_wheel(&game.car))
+        || (chassis.class==FourWheelClass::Ambulance&&!sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car))
     {
         return Err(Error::UnsupportedBody);
     }
-    let layout = match cabin {
+    let local_eye = match cabin {
         Cabin::Unavailable => return Err(Error::Unready),
-        Cabin::Hatch(p) if chassis.class == FourWheelClass::Hatch => &p.fittings.cabin_layout,
+        Cabin::Hatch(p) if chassis.class == FourWheelClass::Hatch => seat_eye(&p.fittings.cabin_layout)?,
         Cabin::Sedan(p) if chassis.class == FourWheelClass::Sedan => {
             if p.body.class != FourWheelClass::Sedan {
                 return Err(Error::InvalidCabin);
             }
-            &p.body.cabin_layout
+            seat_eye(&p.body.cabin_layout)?
+        }
+        Cabin::Ambulance(p) if chassis.class==FourWheelClass::Ambulance=>{
+            if p.metadata.vr_cab!=[1.85,1.95]||p.metadata.pages.iter().any(|page|page.driver_seat.is_some()){return Err(Error::InvalidCabin);}
+            // Genuine Source VR_CAB, independent of a driver-seat/cabin mesh.
+            let d=game.car.dimensions();[d.length/2.-p.metadata.vr_cab[0],p.metadata.vr_cab[1],-(d.width/2.-0.6)]
         }
         _ => return Err(Error::UnsupportedBody),
     };
-    let local_eye = seat_eye(layout)?;
     if !body
         .origin
         .into_iter()
