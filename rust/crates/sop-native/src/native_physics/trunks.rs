@@ -167,7 +167,7 @@ impl Template {
                 max: DVec3::splat(f64::NEG_INFINITY),
             },
             junction: 0,
-            wood_vertices: u32::MAX..0,
+            wood_vertices: 0..0,
         };
         let (mut vertices, mut triangles) = (0, 0);
         let mut ids = [u32::MAX; VERTICES];
@@ -184,7 +184,7 @@ impl Template {
                 .all(|i| source.vertices()[*i as usize].part[0] > 0.5)
             {
                 for &id in tri {
-                    out.wood_vertices.start = out.wood_vertices.start.min(id);
+                    out.wood_vertices.start = if out.wood_vertices.is_empty(){id}else{out.wood_vertices.start.min(id)};
                     out.wood_vertices.end = out
                         .wood_vertices
                         .end
