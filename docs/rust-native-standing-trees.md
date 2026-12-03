@@ -1,5 +1,26 @@
 # Native standing trees
 
+## Dense contact-reader repair, 3 December
+
+The later R27 funicular route exposes a standing-contact work refusal. Native
+now sorts its existing fixed stack body bounds by centre X, performs conservative
+interval queries, and rejects distant authored wood before the exact Source-fit
+triangle test. It retains all tree rows, canonical collider triangles and Source
+selection order; Rapier/effects/clock ownership is unchanged. Template bounds
+include all wood/junction vertices and absolute outline widening. Float padding
+keeps interval queries conservative. The exact triangle scan retains authored
+order within its wood index span, excluding unrelated foliage. No per-step heap
+allocation or raised query cap is introduced.
+
+The actual five Worlds from the failed route contain2726 trees. Eight captured
+body roots with conservative Source-class dimensions and1.3m sweeps pass the same
+production reader in49276/65536 work. Real upper-wood6m/s contact, the historical
+row26 empty-crown rejection and canonical cold cook counts also pass. Two fixed
+templates add64B (4376B total), charged through existing size-based accounting;
+Scene/cache/shape/actor caps stay unchanged. These are CPU geometry/bounds checks.
+The combined ordinary funicular route and native performance remain separate gates.
+
+
 This slice connects the existing Source land/placement kernels to immutable native
 Worlds, authentic standing geometry, retained view selection and a practical
 ordinary walking observer. It is not grass, hedges, falling trees, the complete

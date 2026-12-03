@@ -2,73 +2,50 @@
 
 ## Current critical path, 3 December
 
-Current ordered blockers (supersede older assignment snapshots below):
+Current ordered blockers (older assignment snapshots below are historical):
 
-R26b `d80e7b69`/`7eef7d32` passes feature/default strict, release and shared Wasm.
-One serialized shelter/tram/bus/interwar/two-star batch qualifies the combined
-content and readiness repairs. Funicular is held for an actual-event continuation:
-the private seven-rider blanket proof requires51 Worlds beyond49 cache slots and
-is not integrated or presented as a live pass. Medical and contacts share one
-explicit Main continuation dispatcher, with separate owner cursors and one final
-tail. Source phases, RNG, leases, IDs and solve effects must each commit once.
+R27d `7d65b63d` / source`15c79a10` passes feature/default strict,
+release and shared Wasm. Ordinary Anděl walking, real Hatch shatter/160 chips,
+standing/broken TPV/Eye/top and paused same-state GPU recovery now pass
+`1796292598043-4916` on that unchanged binary. Reuse accepted bench,
+one-star police and unchanged vehicle/save/browser evidence; preserve failures.
 
-R25 `e68489b7`/`ad11cb6c` builds and the ordinary bench hit/current-pose
-recovery lifecycle pass (`1796280078232-22788`). Complete one-star
-police/arrest/cell/recovery/save remains accepted on `e6e3dedc`
-(`1796277101897-24244`); actual board and style4 house views also execute.
-The host invoice is repaired. The remaining transit holds expose genuine cold
-preparation/resource requirements. Integrate their compatible fixes and returned
-shelters into one build; reuse unchanged accepted evidence and failed receipts.
+1. Integration owns the dense funicular standing-tree reader and the next combined
+   executable. The actual rider continuation now gets the ordinary funicular
+   through boarding, three views and same-owner paused GPU recovery; later at
+   281.5s a real standing-contact work limit was exposed. Integrated a0904103
+   keeps all2726 Source rows/eight captured body roots at49276/65536 work, with
+   conservative Source dimensions/sweeps. Exact wood/contact checks still pass.
+   Next finished behavior: complete the existing funicular lifecycle.
+2. Transit returned the tram contact-order repair b8f5e297, now integrated.
+   Unrelated Source22m broadphase candidates do not require rail coverage; actual
+   Source/solved contacts still require all three parts and exact stamps. The next
+   ordinary route confirms this live mechanism. Bus damaged Source restoration and authentic
+   Bus/Minibus driver cab are integrated as`744e82a0`; their actual menu/fresh
+   restore and Eye device acceptance join the same next candidate. Manual F tram
+   follows these dependencies, with the full442/1326 service roster retained.
+3. Integration owns the ambulance clinical acceptance. Actual two-role assets,
+   pose reuse, Source opaque-save/private vacancy and authored cab CPU checks now
+   pass after the shared uniform/private restore corrections. Fire owns the
+   complete Fires/Brigade/Cannon feature in its existing worktree: runtime,
+   actual body/crew/gear, one-authority burn, presentation/audio/save and Main wiring.
+4. World/presentation owns the authentic Theatre landmark and remaining19 Praha /
+   8 custom assets: exact Source parent/porch exclusion, textured retained draw,
+   collider/roof readiness and ordinary approach together. Old coarse content
+   remains until the complete replacement is ready; Anděl shelter is now qualified.
+5. Integration owns secondary browser/platform completion alongside native work.
+   Claude Opus high returned a public-only bounded haptics adapter; actual Rust
+   impact/Source preference/phone/controller/cancellation wiring is integrated.
+   Nine synthetic Node checks pass; new Wasm/real browser and physical-device
+   checks remain. Existing actual Chrome WebGPU/GL2 XR receipts use synthetic
+   tracking and do not close physical headset/Daydream/mobile/full B1 gates.
 
-1. Integration owns the combined readiness/content candidate and remaining two-star
-   local approach / reachable interwar viewpoint (observer-only, same R25 binary).
-   The actual1_2 walk now reproduces a real land preparation hold; complete
-   CPU preparation passes139,756,903 work/37,262,186B under the measured
-  200M/64MiB family envelope within the existing worker. Include this Source
-   repair in the shared build. Reuse one-star, bench, house, passages, plates, close OBUV views
-   and unchanged vehicle/save lifecycles. Integrate the next compatible whole
-   responder/tram/shelter batch; no release rebuild for an observer-only repair.
-2. Physics returned the real sight/tree consumers and Source-height refinement.
-   It now owns the complete ambulance, dispatch, genuine medics, treatment,
-   theft/return, presentation, audio, saves and practical wiring; fire follows.
-   Actual role10/action evaluator reuse passes. Do not cut global crew identity.
-3. Transit returned the complete parked constructor/FigureKit/picture-cohort fix
-   (integrated `1d9f1169`; Crowd8, mounted7, actual1,024B owner delta) and genuine
-   moving-kinematic wake repair (`62c51940`). Next qualified behavior:
-   route176 platform demand, F takeover and complete bus lifecycle work together.
-   Whole scheduled tram R2 is integrated: all442 Source identities/1326 parts,
-   full contacts/phase/token/event wiring. Actual five-tile geometry requires
-   R2-only128MiB/19 records/109 shapes. Measured bus pins plus the largest
-   worker need827,838,528B; R2 cache is now800MiB, preserving672MiB outside
-   the Scene. Pure R1/default stay768MiB/96/2/94, GPU512MiB. Transit first
-   fixes genuine seven-region Crowd cold proof readiness, then returns manual
-   F takeover/driving;
-   detached logical IDs/refill survive beyond442, with the local union explicit.
-4. Presentation returned complete Source benches (`11ac4886`/`43f02d84`) with
-   all standing instances, atomic same32-prop knock ownership, sound and practical
-   wiring, including actual birth-tile retirement/return proof. It preflights
-   actual ordinary bench899 run-up now passes hit/current-pose recovery on R25.
-   Actual cold96,068B replaces the64MiB blanket; the proven255-point contact
-   reader repair is integrated. Older Backend receipts remain failed and their
-   exact cause unproven. Actual two-tree authored wood-span preparation passes
-   and is integrated as `3712b5bc`; scheduled-tram device retry follows the batch.
-   Authentic real51_57 shelters now connect geometry, worker-cooked glass/keeper
-   colliders, shatter/audio and900 alpha-fading cosmetic chips. Whole invoice and
-   Anděl ordinary acceptance remain. Before integration the owner finishes one
-   shared persistent break identity across genuine Source tile aliases; then
-   implements authentic native landmarks, starting with the existing National
-   Theatre asset/placement. All19 Praha landmarks remain in scope. Home has no
-   Source shelters.
-5. Browser touch and shared wheel/pinch/controller zoom are integrated and
-   WebGPU/GL2-qualified as `ee0152d004b0`; full browser/mobile/XR/platform remains
-   required. Native OS zoom checks passed R22c. Root's isolated XR adapter compiles
-   and real Chrome GL/wgpu stereo with synthetic tracking passes ordinary walking,
-   standard/headset turning, hands-free movement, immersive save/load,
-   pause/reset/visibility/end and actual GL loss. Physical headset/Daydream,
-   haptics/eye collision and wider browser parity remain required.
-
-Keep all stages4–10 and the secondary browser/platform track in scope. The
-lists below retain preceding checkpoints; the current order above governs work.
+The native Eye final-clearance repair passes affected Core cases, but the interwar
+ordinary route later encounters a real obstruction; its frontage qualification
+remains open. Do not expand observer infrastructure or precision corpora. Batch
+compatible returned features, run focused affected checks, and serialize GPU /
+performance work. All stages4–10, all features and secondary browser/platform
+scope remain required; none is silently deferred to completion.
 
 R18 cold restore and the resident native MVP now run; seven actual native/browser
 ordinary checkpoints agree. The first Prague batch remains failed.
