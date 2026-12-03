@@ -709,7 +709,10 @@ impl State {
         failed.try_reserve_exact(64)?;
         let mut last_knocks = Vec::new();
         last_knocks.try_reserve_exact(32)?;
-        let actual_records = std::mem::size_of::<Self>()
+        // State embeds Option<Scene>; Scene::status already includes the SAME
+        // Scene payload. Keep only the surrounding State bytes here, then its
+        // sole Scene invoice and the genuinely separate retained heap owners.
+        let actual_records = std::mem::size_of::<Self>()-std::mem::size_of::<Scene>()
             + scene.status().owned_bytes
             + assets.owned_bytes()
             + nearby.retained_bytes()
@@ -718,7 +721,7 @@ impl State {
             + home_rows.capacity() * std::mem::size_of::<u32>()
             + last_knocks.capacity() * std::mem::size_of::<crate::native_physics::Knock>();
         ensure!(
-            actual_records + 128 * 1024 <= records,
+            actual_records <= records,
             "R1 actual owner records exceed reserved category"
         );
         if let Some(p) = &self.pending {
