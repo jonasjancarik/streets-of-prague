@@ -66,7 +66,10 @@ impl CityVehicle {
             || car.courier.is_some()
             || car
                 .damage_state()
-                .is_none_or(|d| d.ram() || !d.blows().is_empty())
+                // Canonical buses retain validated Source saved dents through
+                // their private released-driver owner. Other cold cabin
+                // deformation admission remains with its existing consumer.
+                .is_none_or(|d| d.ram() || (!d.blows().is_empty() && !Self::supported_bus_body(car)))
             || [
                 car.vx,
                 car.vy,

@@ -491,6 +491,7 @@ enum CockpitBody {
     OriginalHatch,
     City(sop_core::city_identity::CityActorId),
     Medical(sop_core::city_identity::CityActorId),
+    Bus(sop_core::city_identity::CityActorId),
 }
 #[derive(Clone, Copy)]
 struct Cockpit {
@@ -5282,6 +5283,12 @@ impl App {
             let frame=native_vehicle_eye::frame(&self.game,Cabin::Ambulance(&assets.body),transform)?;
             return Ok(Some(Cockpit{body:CockpitBody::Medical(id),frame}));
         }
+        if sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)&&let Some(id)=self.player_vehicle.city_id(){
+            let bank=self.bus_service.restore_bank().filter(|b|gpu.renderer.buses_ready(&b.models)).ok_or(Error::Unready)?;
+            let transform=sop_core::presentation::car_transform(&self.game.car,&self.game.car_support,ground).map_err(|_|Error::InvalidTransform)?;
+            let frame=native_vehicle_eye::frame(&self.game,Cabin::Bus(&bank.models),transform)?;
+            return Ok(Some(Cockpit{body:CockpitBody::Bus(id),frame}));
+        }
         let (body, transform, cabin) = if self.player_vehicle.city_id().is_some() {
             let Some(city) = bodies.city_four_wheel else {
                 return Err(Error::UnsupportedBody);
@@ -6196,7 +6203,7 @@ impl App {
             return;
         }
         if let Err(error)=native_tram_main::refresh(self.tram_service.owner.as_mut(),&mut self.gpu.as_mut().unwrap().renderer,&world,self.camera.unwrap(),tram_detail,camera_dt.min(0.25)){self.tram_service.gpu_error=Some(format!("{error:#}"));}
-        if let (Some(bus),Some(traffic),Some((motion,_)),Some(gpu))=(&mut self.bus_service.owner,&self.city_traffic,&self.city_motion,&mut self.gpu)&&let Err(error)=bus.update_pictures(&mut gpu.renderer,traffic,motion,&world,self.camera.unwrap(),tram_detail,40.,self.progress.clock.night(),self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)).and_then(|id|self.player_vehicle.retained_transform(native_motion::Key::City(id)).map(|pose|(id,&self.game.car,pose,self.bus_service.driver.is_some())))){self.bus_service.gpu_error=Some(format!("{error:#}"));}
+        if let (Some(bus),Some(traffic),Some((motion,_)),Some(gpu))=(&mut self.bus_service.owner,&self.city_traffic,&self.city_motion,&mut self.gpu)&&let Err(error)=bus.update_pictures(&mut gpu.renderer,traffic,motion,&world,self.camera.unwrap(),tram_detail,40.,self.progress.clock.night(),self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)).and_then(|id|self.player_vehicle.retained_transform(native_motion::Key::City(id)).map(|pose|(id,&self.game.car,pose,self.bus_service.driver.is_some()))),match self.cockpit.map(|c|c.body){Some(CockpitBody::Bus(id))=>Some(id),_=>None}){self.bus_service.gpu_error=Some(format!("{error:#}"));}
         // Source main applies this horizontal jitter only to the overhead camera.
         // Its visual randomness is independent from gameplay/session draws.
         if camera_dt > 0. {
