@@ -17,6 +17,11 @@ fn key(u: i64, v: i64) -> i64 {
     u * 65536 + v
 }
 impl RoofSurface {
+    /// Full original triangles, temporary Float32 expansion and conservative
+    /// bounded bin ownership for one immutable authored landmark primitive.
+    pub(crate) fn landmark_preparation_bound(triangles:usize)->Result<usize>{
+        triangles.checked_mul(36).and_then(|n|triangles.max(4).checked_mul(72).and_then(|t|n.checked_add(t))).and_then(|n|n.checked_add(MAX_REFERENCES*132+1024)).context("landmark roof preparation overflow")
+    }
     /// Old roof lookup, new lookup and its position staging coexist until the
     /// verified replacement is complete. The caller charges this before work.
     pub(crate) fn passage_preparation_bound(p:&crate::passages::Prepared)->Result<usize>{
