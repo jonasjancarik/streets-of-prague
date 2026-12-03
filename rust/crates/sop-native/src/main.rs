@@ -6321,6 +6321,14 @@ impl App {
         if self.game.view==View::Eye&&let Some(owner)=self.tram_service.owner.as_ref().filter(|o|o.driving()){
             match owner.driver_eye(&world){Ok(Some(eye))=>{let v=owner.ride.actual(&owner.service).expect("actual cab owner");let h=v.parts[2].angle+self.game.orbit_yaw;let pitch=self.game.orbit_pitch;let mut camera=self.camera.unwrap();camera.eye=eye;camera.target=[eye[0]+h.cos()*pitch.cos(),eye[1]+pitch.sin(),eye[2]-h.sin()*pitch.cos()];camera.up=[0.,1.,0.];self.camera=Some(camera);},Ok(None)=>{self.camera=previous_camera;return;},Err(e)=>{self.tram_service.gpu_error=Some(format!("{e:#}"));self.camera=previous_camera;return;}}
         }
+        // Source upgrades can replace a Scene ticket while an unrelated car
+        // still awaits presentation support. Publish the matching bench/static
+        // generation first, against this FINAL camera. Otherwise ready() waits
+        // for benches which the car-picture early return can never advance.
+        // The surface remains retained until every later consumer completes.
+        self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
+        let Some(mvp) = &self.mvp else { return; };
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         if let Some((motion, bridge)) = &mut self.city_motion {
             let bodies = self.player_vehicle.bodies(&mut self.game);
             if let Some(traffic) = &mut self.city_traffic {
@@ -6804,7 +6812,6 @@ impl App {
         if let Err(error)=self.refresh_medical_view(){self.medical.gpu_error=Some(format!("{error:#}"));}
         self.street_lamps.error=self.update_street_lamps(camera_dt).err().map(|e|format!("{e:#}"));
         self.standing_view_error=self.standing_tree_cut().and_then(|cut|self.update_standing_trees(cut)).err().map(|e|format!("{e:#}"));
-        self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         if let (Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){
             let result=stream.shelter_effects.refresh(self.scene_epoch,camera,gpu.config.width as f32/gpu.config.height as f32,&mut gpu.renderer);
             stream.shelter_effects.error=result.err().map(|e|format!("{e:#}"));
