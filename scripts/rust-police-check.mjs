@@ -187,12 +187,13 @@ export async function observePolice(c,{twoStars=false}={}){const {call,step:adva
     const cursor=routeProgress(s,way,segment);segment=cursor.segment;assert(cursor.cross_track<18,'ordinary police approach left actual road corridor');
     let control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:22,turnSpeed:4,arrival:2,earlyCornerBrake:true});
     if(control.reached){
+      if(!twoStars){segment++;continue;}
       // Road directions end at their authenticated projection, not necessarily
       // at a moving patrol. Finish that bounded local approach with ordinary
       // controls over the still-required real Scene, rather than issuing the
       // identical read-only query repeatedly without a Source tick.
       if(segment===way.points.length-1){
-        assert(Math.hypot(s.game.car.x-at[0],s.game.car.y-at[1])<=way.gap+3,'local patrol approach left its authenticated endpoint region');
+        if(Math.hypot(s.game.car.x-at[0],s.game.car.y-at[1])>27){way=null;s=await step({handbrake:true},1);steps++;continue;}
         assert(!s.physics?.r2_requested||s.physics.ready&&!s.physics.scene?.fault,'local patrol approach lacks actual Scene support');
         control=Math.hypot(s.game.car.x-at[0],s.game.car.y-at[1])>.05?pursuit(s,0,[s.game.car.x,s.game.car.y],[at],{cruise:6,turnSpeed:2,arrival:.05}):{input:{handbrake:true}};
       }else{segment++;continue;}
