@@ -82,7 +82,7 @@ impl PreparedAvatar {
         let dye = wardrobe.wear(appearance.outfit)?;
         let mut source = AvatarSource::decode(choice, glb)?;
         if let Some(uniform) = police {
-            source.install_police_uniform(uniform)?;
+            source.install_service_uniform(uniform)?;
         }
         let mut clips = AvatarClips::prepare(&source, motion, actions)?;
         if police.is_some() {

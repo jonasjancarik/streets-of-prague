@@ -36,6 +36,7 @@ pub struct WebGame {
     unavailable_frames: u8,
     session: crate::session::Session,
     audio: crate::audio::Audio,
+    haptic_impact: f64,
     pad: sop_app::gamepad::State,
     jump_pending: bool,
     touch: sop_app::touch::Raw,
@@ -71,6 +72,7 @@ impl WebGame {
         self.game.paused = paused;
         self.accumulator = 0.;
         self.audio.clear();
+        self.haptic_impact = 0.;
         if paused {self.pad.focus_lost();} else {self.pad.suspend();}
         self.jump_pending = false;
         self.touch = Default::default();
@@ -151,6 +153,11 @@ impl WebGame {
     pub fn take_audio(&mut self) -> Result<String, JsValue> {
         self.audio.take().map_err(js_error)
     }
+    /// Actual controlled-car collision/landing strength, independent of sound.
+    /// Coalesce the at-most-eight fixed steps; consuming it never advances play.
+    pub fn take_haptic_impact(&mut self) -> f64 {
+        std::mem::take(&mut self.haptic_impact)
+    }
 
     pub fn interact(&mut self) -> bool {
         if self.game.paused {
@@ -218,6 +225,7 @@ impl WebGame {
     /// Drop GPU resources before requesting a replacement; retain the exact
     /// Game, collision world, model data and authoritative Source baseline.
     pub async fn recover_graphics(&mut self) -> Result<(), JsValue> {
+        self.haptic_impact = 0.;
         if let Some(old) = self.gpu.take() {
             self.previous_loss_callback = old.renderer.device_loss().is_lost();
             old.renderer.device.destroy();
@@ -252,6 +260,7 @@ impl WebGame {
         }
         self.accumulator = 0.;
         self.pad.focus_lost();
+        self.haptic_impact = 0.;
         self.jump_pending = false;
         self.touch = Default::default();
         Ok(())
@@ -342,6 +351,7 @@ impl WebGame {
             unavailable_frames: 0,
             session,
             audio: crate::audio::Audio::default(),
+            haptic_impact: 0.,
             pad: sop_app::gamepad::State::default(),
             jump_pending: false,
             touch: Default::default(),
@@ -404,6 +414,9 @@ impl WebGame {
                 controls.throttle = controls.throttle.clamp(-1., 1.);
                 controls.steer = controls.steer.clamp(-1., 1.);
                 self.game.tick(self.mvp.world.as_ref(), controls, 1. / 60.);
+                if self.game.driving && self.game.last_impact.is_finite() {
+                    self.haptic_impact = self.haptic_impact.max(self.game.last_impact);
+                }
                 self.session.advance(1. / 60.);
                 self.accumulator = (self.accumulator - 1. / 60.).max(0.);
                 self.steps += 1;

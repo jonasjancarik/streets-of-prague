@@ -8,6 +8,32 @@ fn close(a: &[f64], b: &[f64]) {
         assert!((a - b).abs() < 1e-11, "{a} != {b}");
     }
 }
+fn corner_input()->EyeInput{
+    EyeInput{x:0.,y:0.,heading:0.,yaw:0.2,pitch:0.1,dt:0.1,aspect:1.5,wall_probe:true,gait_active:true,motion:true,rise:0.,sway:0.4}
+}
+#[test]
+fn actual_lens_offsets_retract_at_side_and_forward_walls_without_moving_actor(){
+    let input=corner_input();let mut eye=EyeCamera::default();assert!(eye.follow_height(1.75,1.));
+    let raw=eye.frame(input,|_,y|Ok::<_,()>(y>0.3)).unwrap().unwrap();
+    assert!(-raw.camera.eye[2]>0.3,"Source side sway can enter a wall after its forward probes");
+    let mut queries=0;
+    let frame=eye.frame_with_clearance(input,|_,y|{queries+=1;Ok::<_,()>(y>0.3)}).unwrap().unwrap();
+    assert_eq!(frame.camera.eye,[0.3,1.75,0.]);assert!(queries<=6);
+    assert!(frame.close_wall);assert_eq!(frame.camera.near,0.055);
+    let frame=eye.frame_with_clearance(EyeInput{sway:0.,..input},|x,_|Ok::<_,()>(x>0.1)).unwrap().unwrap();
+    assert_eq!(frame.camera.eye,[input.x,1.75,-input.y]);assert_eq!(eye.ahead(),0.);
+    assert!(frame.close_wall);
+}
+#[test]
+fn final_eye_query_failure_retains_the_previous_lens_state(){
+    let input=corner_input();let mut eye=EyeCamera::default();
+    eye.frame(input,|_,_|Ok::<_,()>(true)).unwrap();let before=eye;
+    let mut queries=0;
+    assert!(eye.frame_with_clearance(input,|_,_|{queries+=1;if queries==4{Err("missing real tile")}else{Ok(false)}}).is_err());
+    assert_eq!(format!("{eye:?}"),format!("{before:?}"));
+    let frame=eye.frame_with_clearance(EyeInput{wall_probe:false,..input},|_,_|Err::<bool,_>("disabled probe called")).unwrap();
+    assert!(frame.is_some());
+}
 #[test]
 fn actual_source_eye_offset_height_gait_pitch_and_short_circuit_wall_probes() {
     use std::io::Read;

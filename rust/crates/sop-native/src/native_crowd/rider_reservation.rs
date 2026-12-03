@@ -9,6 +9,12 @@ use super::*;
 mod capacity;
 pub(super) use capacity::Reservation;
 pub(crate) use capacity::{Request, Token};
+#[derive(Clone, Copy)]
+pub(crate) enum ActualReadiness {
+    Ready,
+    Support([[f64; 2]; 2]),
+    Picture,
+}
 impl NativeCrowd {
     /// Finish readiness, not birth, of an already-drawn ambient constructor.
     /// Its ambient vacancy remains charged by spare_ejections. The original
@@ -22,11 +28,11 @@ impl NativeCrowd {
             && self.pending_mission.is_none()
             && self.waiting_spawn.is_none()
             && !self.driver_reserved
-            && let Some(p)=self.core.pending()
-            && support(world,p)?.is_some()
+            && let Some(p) = self.core.pending()
+            && support(world, p)?.is_some()
             && ready(p)
         {
-            self.ambient_pending=self.core.park_pending()?;
+            self.ambient_pending = self.core.park_pending()?;
         }
         Ok(())
     }
@@ -48,24 +54,17 @@ impl NativeCrowd {
             return Err(NetworkError::Limit("R2 rider actual capacity"));
         }
         self.core.preflight_spawn_at(graph, &self.ids)?;
-        let mut regions = [[[0.; 2]; 2]; 8];
-        for (i, r) in requests.iter().flatten().enumerate() {
+        for r in requests.iter().flatten() {
             if requests.iter().flatten().filter(|q| q.id == r.id).count() != 1
-                || r.rider.look.hex.iter().any(|&v| v > 0xffffff)
+                || r.rider.look.hex.iter().any(|&v| v > 0xffffff) || !r.region.iter().flatten().all(|v|v.is_finite()) || (0..2).any(|a|r.region[0][a]>r.region[1][a])
             {
                 return Err(NetworkError::Invalid("R2 rider request identity"));
             }
-            regions[i] = r.region;
         }
-        let env = NativeEnvironment {
-            ground: world,
-            traffic: None,
-            velocities: &[],
-            foreground: None,
-        };
-        let prepared = self
-            .core
-            .prepare_spawn_regions(graph, &env, &regions[..n], support)?;
+        // Capacity is reserved before the sole solve. Geometry is prepared at
+        // the actual Source ejection callback, using its retained chosen birth.
+        let _ = (world, support);
+        let prepared = crowd::SpawnRegionReceipt::default();
         let capacity = self.ids.reserve_capacity(n)?;
         self.riders = Some(Reservation {
             stamp,
@@ -79,6 +78,86 @@ impl NativeCrowd {
             },
             prepared,
         ))
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual linear event, providers and one retained Source birth"
+    )]
+    pub(crate) fn prepare_actual_r2_ejection(
+        &mut self,
+        t: &Token,
+        id: CityActorId,
+        world: &impl Ground,
+        car: &Car,
+        velocity: [f64; 2],
+        hurt: u8,
+        prepared: &mut Option<ejection::PreparedThrow>,
+        input: &mut EjectionInput<'_>,
+        support_ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
+    ) -> Result<ActualReadiness, ejection::Error> {
+        self.preflight_r2_ejection(t, id, car, input.graph)
+            .map_err(ejection::Error::Crowd)?;
+        let env = NativeEnvironment {
+            ground: world,
+            traffic: None,
+            velocities: &[],
+            foreground: None,
+        };
+        let mut height = |x, y| {
+            if world.ready(x, y) {
+                let h = world.height(x, y);
+                if h.is_finite() {
+                    Ok(h)
+                } else {
+                    Err(bags::Error::Invalid)
+                }
+            } else {
+                Err(bags::Error::Unready)
+            }
+        };
+        let mut c = ejection::Context {
+            graph: input.graph,
+            env: &env,
+            ids: &self.ids,
+            crowd: &mut self.core,
+            bags: input.bags,
+            wardrobe: input.wardrobe,
+            random: input.random,
+            ready: input.ready,
+            height: &mut height,
+        };
+        if prepared.is_none() {
+            let off=car.dimensions().width/2.+0.5;
+            let bounds=[[car.x-off,car.y-off],[car.x+off,car.y+off]];
+            if !support_ready(bounds){return Ok(ActualReadiness::Support(bounds));}
+            *prepared = Some(ejection::ThrowRider::prepare_actual(
+                car, velocity, hurt, &mut c,
+            )?);
+        }
+        let pending = prepared.as_mut().unwrap();
+        if !pending.matches(car, velocity, hurt) {
+            return Err(ejection::Error::Invalid);
+        }
+        if let crowd::SpawnProgress::Support(bounds) = pending.advance(&mut c, support_ready)? {
+            return Ok(ActualReadiness::Support(bounds));
+        }
+        let p = c.crowd.pending().ok_or(ejection::Error::Invalid)?;
+        if support(world, p).map_err(ejection::Error::Crowd)?.is_none() {
+            return Ok(ActualReadiness::Support([
+                [p.x - 8., p.y - 8.],
+                [p.x + 8., p.y + 8.],
+            ]));
+        }
+        if !(c.ready)(p) {
+            return Ok(ActualReadiness::Picture);
+        }
+        Ok(ActualReadiness::Ready)
+    }
+    pub(crate) fn cancel_actual_r2_ejection(
+        &mut self,
+        prepared: ejection::PreparedThrow,
+    ) -> Result<(), ejection::Error> {
+        prepared.cancel(&mut self.core)
     }
     fn check_r2_token(&self, t: &Token) -> Result<(), NetworkError> {
         if !t
@@ -111,8 +190,15 @@ impl NativeCrowd {
         if look.look != request.rider.look || car.courier.is_some() != request.bag {
             return Err(NetworkError::Invalid("R2 rider actual appearance/bag"));
         }
-        self.core
-            .preflight_spawn_at_with_capacity(graph, &self.ids, &r.capacity)
+        if r.capacity.remaining() == 0 {
+            return Err(NetworkError::Limit("R2 rider consumed capacity"));
+        }
+        if self.core.pending().is_none() {
+            self.core
+                .preflight_spawn_at_with_capacity(graph, &self.ids, &r.capacity)
+        } else {
+            Ok(())
+        }
     }
     pub(crate) fn release_r2_ejections(&mut self, t: Token) -> Result<(), NetworkError> {
         self.check_r2_token(&t)?;
@@ -132,6 +218,7 @@ impl NativeCrowd {
         velocity: [f64; 2],
         hurt: u8,
         input: &mut EjectionInput<'_>,
+        prepared: Option<&ejection::PreparedThrow>,
     ) -> Result<Option<ejection::Ejected>, ejection::Error> {
         self.preflight_r2_ejection(t, id, car, input.graph)
             .map_err(ejection::Error::Crowd)?;
@@ -164,10 +251,15 @@ impl NativeCrowd {
             height: &mut height,
         };
         let r = self.riders.as_mut().unwrap();
-        let result =
+        let result = if let Some(prepared) = prepared {
             input
                 .owner
-                .run_with_capacity(car, velocity, hurt, &mut context, &mut r.capacity);
+                .run_prepared(car, &mut context, &mut r.capacity, prepared)
+        } else {
+            input
+                .owner
+                .run_with_capacity(car, velocity, hurt, &mut context, &mut r.capacity)
+        };
         if let Ok(Some(out)) = result {
             let request = r
                 .requests

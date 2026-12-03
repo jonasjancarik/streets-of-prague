@@ -35,7 +35,7 @@ fn cpu_budget(r2:bool)->usize{
 #[derive(Clone,Copy,serde::Serialize)]
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}
 // Added fixed typed retry metadata and the bounded two worker envelopes.
-const CPU_ADMISSION_BYTES:usize=32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -54,6 +54,7 @@ pub struct StreamView {
     pub support_target: Option<[f64;2]>,
 }
 pub struct Streaming {
+    rider_support:Option<[[f64;2];2]>,
     pub(super) close:crate::native_close_facades::State,
     pub(super) benches:crate::native_benches::State,
     pub(crate) shelter_effects:crate::native_shelter_effects::State,
@@ -121,6 +122,9 @@ impl Streaming {
         anyhow::ensure!(location.len()<=4096,"landmark asset location metadata bound");
         self.landmark_assets=Some(Arc::new(TrackedAssets{inner:Assets::new(location)?,trace,kind:"landmark"}));Ok(())
     }
+    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;}
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {if self.rider_support!=bounds{self.rider_support=bounds;self.last_demand=None;}}
     pub fn navigation_route_status(&self) -> serde_json::Value {
         serde_json::json!({
             "requested":self.route_request.is_some(),
@@ -135,6 +139,7 @@ impl Streaming {
         })
     }
     pub fn cancel_navigation(&mut self) {
+
         let _ = self.route_interest.reconcile(&self.coverage, None);
         let _ = self.mission_interest.reconcile(&self.coverage,None);self.navigation_union_len=0;self.navigation_extra_len=0;self.navigation_attempt_epoch=None;self.navigation_attempt_bytes=None;
         self.route_epoch = None;
@@ -423,6 +428,7 @@ impl Streaming {
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
         let shelter_effects=crate::native_shelter_effects::State::new(&cache,&index)?;
         Ok(Self {
+            rider_support:None,
             shelter_effects,
             shell_request,standing_request,land_use_request,mapped_fences_request,static_tram_request,
             cache,
@@ -621,6 +627,14 @@ impl Streaming {
                 for needed in p.demands() {
                     if let Some(old)=demand.iter_mut().find(|d|d.tile==needed.tile){old.required=true;old.priority=old.priority.min(needed.priority);}else{demand.push(*needed);}
                 }
+            }
+            if let Some(bounds)=self.rider_support {
+                let lo=self.coverage.at(bounds[0]).ok_or_else(||anyhow::anyhow!("actual rider support outside map"))?;
+                let hi=self.coverage.at(bounds[1]).ok_or_else(||anyhow::anyhow!("actual rider support outside map"))?;
+                anyhow::ensure!(u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=16,"actual chosen rider support envelope");
+                for i in lo.0..=hi.0{for j in lo.1..=hi.1{
+                    let tile=TileId(i,j);if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});}
+                }}
             }
             self.add_passage_ground_demands(&mut demand)?;
             // These are normal retirement tickets, not discarded actors. All
@@ -1316,6 +1330,7 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn ready_region(&self,bounds:[[f64;2];2])->bool {match self{Self::Bounded(w)=>w.ready_region(bounds),Self::Stream(w)=>w.ready_region(bounds)}}
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         match self {
             Self::Bounded(w) => w.road_at(x, y),
@@ -1390,6 +1405,12 @@ impl Ground for GroundView<'_> {
     }
 }
 impl Ground for Streaming {
+    fn ready_region(&self,bounds:[[f64;2];2])->bool {
+        if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}
+        let Some(lo)=self.coverage.at(bounds[0])else{return false;};let Some(hi)=self.coverage.at(bounds[1])else{return false;};
+        if u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)>16{return false;}
+        (lo.0..=hi.0).all(|i|(lo.1..=hi.1).all(|j|self.cache.playable(TileId(i,j))))
+    }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         self.world(x, y).and_then(|w| w.road_at(x, y))
     }

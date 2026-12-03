@@ -2,6 +2,39 @@
 
 ## Playable integration checkpoint, 3 December
 
+Whole ambulance policy/runtime/render/audio/HUD/save wiring is merged as
+`3cdad0a5`, with the authentic member0 male10/member1 female05 role companion
+`988a84f4`. Clinical device qualification remains open; actual two-role resource
+and owned Source-save CPU filters run in the next warm batch. Fire development
+now owns the complete Fires/Brigade/Cannon follow-on, using the existing local
+reservation and global actor identities. Police's later avatarId-selected
+female role remains a separate required presentation gap; accepted one-star
+gameplay evidence is unchanged.
+
+The Anděl neighbor producer bundle `110e6fbf` now passes coupled actual State
+admission of all13 same bin rows, with the original Home ticket and zero
+simulation steps. Installed51_57/50_57/51_58 packets are19,300,178/32,726,565/
+31,504,340B. Checked live nested clip lists replace an impossible3.3GB exponential
+estimate; exact append/range overlap stays charged. Scratch32MiB, bore phase128MiB,
+worker384MiB, packet96MiB, Scene/cache limits and Source geometry stay enforced.
+Only the next combined ordinary Anděl walk/shatter/recovery remains to qualify.
+
+Bus receipt `1796288115492-26592` executes ordinary takeover,1332 driving ticks,
+owned F5 and same-body return, then genuinely refuses the valid owned Bus menu
+restore (notice Unsupported; prior Foot scene/save preserved). This is required
+compatibility work, alongside actual driver Eye (currently UnsupportedBody/TPV).
+The complete receipt remains failed; prior observer-only partition/nearby-stop
+assumptions are corrected without a native rebuild.
+
+Interwar `1796289266863-25012` passes the previously obstructed elbow with normal
+intermediate-node steering, then fails its ordinary readiness/blocked guard.
+The Source eye lens can independently enter a wall through its final forward/sway
+offset after the old forward probes. Native now uses a bounded final-clearance
+path: preserve the clear lens exactly, remove sway/retract to the real body when
+blocked, and retain prior lens state on missing data. Three focused Core tests
+pass (including all existing Source lens cases); no actor position, collision
+grid or frozen diagnostic is changed. Device acceptance follows the shared batch.
+
 Combined R26b is built/frozen as `d80e7b69`, native source `7eef7d32`.
 Feature all-target strict55.17s, default all-target strict37.99s, release176.02s
 and shared browser compilation16.14s pass. One serialized affected batch now
