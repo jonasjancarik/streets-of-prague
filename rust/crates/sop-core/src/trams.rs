@@ -6,6 +6,7 @@ use crate::{
     traffic::{CarKey, CarMode, Obstacle, ObstacleKind},
 };
 pub mod board;
+pub mod manual;
 mod spatial;
 use std::{mem::size_of, sync::Arc};
 pub const SECTION: f64 = 10.2;
@@ -308,6 +309,10 @@ pub struct Actor {
     pub pictured: bool,
     pub pending: f64,
     pub parts: [Part; 3],
+    #[serde(skip)]
+    pub manual: Option<manual::Drive>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ring: Option<u64>,
     #[serde(serialize_with = "serialize_shove")]
     pub shove: [Option<CarKey>; MAX_SHOVE],
     pub shove_count: usize,
@@ -337,6 +342,8 @@ pub struct Service {
     next_id: u64,
     schedule: TramScheduleClock,
     fault: Option<NetworkError>,
+    budget: GraphBudget,
+    rolling: Vec<TramId>,
     _memory: GraphMemory,
 }
 fn draw(random: &mut impl FnMut() -> f64) -> Result<f64, NetworkError> {
@@ -356,6 +363,13 @@ impl Service {
             + self.actors.capacity() * size_of::<Actor>()
             + self.spatial.retained_bytes()
             + self.lines.capacity() * size_of::<Arc<Line>>()
+            + self.rolling.capacity() * size_of::<TramId>()
+            + self
+                .actors
+                .iter()
+                .filter_map(|v| v.manual.as_ref())
+                .map(manual::Drive::retained_bytes)
+                .sum::<usize>()
     }
     pub fn new(
         line: Arc<Line>,
@@ -396,6 +410,8 @@ impl Service {
             next_id: 0,
             schedule: TramScheduleClock::new(clock),
             fault: None,
+            budget: budget.clone(),
+            rolling: Vec::new(),
             _memory: memory,
         };
         s.lay(clock, random)?;
@@ -420,6 +436,9 @@ impl Service {
             + spatial::Pool::bytes_for(capacity * 3)?
             + MAX_TRAMS * 16)
     }
+    pub fn storage_capacity(&self) -> usize {
+        self.capacity
+    }
     pub fn lines(&self) -> &[Arc<Line>] {
         &self.lines
     }
@@ -439,7 +458,203 @@ impl Service {
         self.actors.iter_mut().find(|a| a.id == id)
     }
     pub fn front(&self, v: &Actor) -> f64 {
-        self.line_for(v).wrap(v.station + HALF)
+        if v.manual.is_some() {
+            v.station + HALF
+        } else {
+            self.line_for(v).wrap(v.station + HALF)
+        }
+    }
+    pub fn path_at(&self, v: &Actor, s: f64) -> Part {
+        v.manual
+            .as_ref()
+            .map_or_else(|| self.line_for(v).at(s), |d| d.route.at(s))
+    }
+    pub fn driven(&self, id: TramId) -> bool {
+        self.actor(id).is_some_and(|v| v.manual.is_some())
+    }
+    /// Reserve a future scheduled replacement BEFORE F. Detached vehicles are
+    /// not a Source global maximum; every actual one stays Graph-backed.
+    pub fn reserve_takeover(&mut self) -> Result<(), NetworkError> {
+        let scheduled = self.lines.iter().try_fold(0usize, |n, l| {
+            Ok::<_, NetworkError>(n + l.maximum_population()?)
+        })?;
+        let need = scheduled + self.actors.iter().filter(|v| v.manual.is_some()).count() + 1;
+        if need <= self.capacity {
+            return Ok(());
+        }
+        let memory = self.budget.reserve_memory(
+            size_of::<Self>()
+                + need * (size_of::<Actor>() + size_of::<TramId>())
+                + spatial::Pool::bytes_for(need * 3)?
+                + self.lines.capacity() * size_of::<Arc<Line>>()
+                + MAX_TRAMS * 16,
+        )?;
+        let spatial = self.spatial.expanded(need * 3)?;
+        let mut actors = Vec::new();
+        actors
+            .try_reserve_exact(need)
+            .map_err(|_| NetworkError::Limit("tram detached actor storage"))?;
+        let mut rolling = Vec::new();
+        rolling
+            .try_reserve_exact(need)
+            .map_err(|_| NetworkError::Limit("tram rolling storage"))?;
+        rolling.extend_from_slice(&self.rolling);
+        actors.append(&mut self.actors);
+        self.actors = actors;
+        self.spatial = spatial;
+        self.rolling = rolling;
+        self.capacity = need;
+        self._memory = memory;
+        Ok(())
+    }
+    pub fn takeover(
+        &mut self,
+        id: TramId,
+        drive: manual::Drive,
+        start: f64,
+    ) -> Result<(), NetworkError> {
+        let line = self
+            .actor(id)
+            .filter(|v| v.rider && v.manual.is_none())
+            .ok_or(NetworkError::Invalid("actual tram takeover rider"))?
+            .line;
+        if self.actors.iter().filter(|v| v.manual.is_some()).count()
+            + self.lines.iter().try_fold(0usize, |n, l| {
+                Ok::<_, NetworkError>(n + l.maximum_population()?)
+            })?
+            + 1
+            > self.capacity
+        {
+            return Err(NetworkError::Limit("tram replacement not reserved"));
+        }
+        let origin = self.lines[line].clone();
+        let v = self.actor_mut(id).unwrap();
+        v.manual = Some(drive);
+        v.station = start;
+        v.dwell = 0.;
+        v.speed = v.speed.max(0.);
+        v.hold = false;
+        v.wait_for = None;
+        v.blocker = None;
+        v.shove.fill(None);
+        v.shove_count = 0;
+        v.held = 0.;
+        v.stuck = 0.;
+        v.ghost = 0.;
+        v.late = 0.;
+        v.ring = Some(v.ring.unwrap_or(0));
+        place_on(&origin, v);
+        Ok(())
+    }
+    pub fn reserve_manual_steps(&mut self) -> Result<(), NetworkError> {
+        for v in &mut self.actors {
+            if let Some(d) = v.manual.as_mut().filter(|d| v.rider || d.coasting) {
+                d.reserve_step()?;
+            }
+        }
+        Ok(())
+    }
+    pub fn drive_steps(
+        &mut self,
+        dt: f64,
+        active: Option<TramId>,
+        ctl: manual::Controls,
+        net: &manual::TrackNet,
+    ) -> Result<(), NetworkError> {
+        if let Some(id) = active.filter(|id| self.driven(*id)) {
+            self.drive_actor(id, dt, ctl, net)?;
+        }
+        let mut i = 0;
+        while i < self.rolling.len() {
+            let id = self.rolling[i];
+            if self.actor(id).is_none() {
+                self.rolling.remove(i);
+                continue;
+            }
+            self.drive_actor(id, dt, Default::default(), net)?;
+            if self
+                .actor(id)
+                .is_some_and(|v| v.speed > 0.01 && v.manual.is_some())
+            {
+                i += 1;
+            } else {
+                if let Some(d) = self.actor_mut(id).and_then(|v| v.manual.as_mut()) {
+                    d.coasting = false;
+                }
+                self.rolling.remove(i);
+            }
+        }
+        Ok(())
+    }
+    fn drive_actor(
+        &mut self,
+        id: TramId,
+        dt: f64,
+        ctl: manual::Controls,
+        net: &manual::TrackNet,
+    ) -> Result<(), NetworkError> {
+        let spatial = &self.spatial;
+        let v = self
+            .actors
+            .iter_mut()
+            .find(|v| v.id == id)
+            .ok_or(NetworkError::Invalid("actual driven tram"))?;
+        let drive = v
+            .manual
+            .as_mut()
+            .ok_or(NetworkError::Invalid("actual private tram track"))?;
+        v.wait_for = drive.update(
+            (&mut v.station, &mut v.speed),
+            v.parts[0].angle,
+            dt,
+            ctl,
+            net,
+            |route, front, reach| {
+                let mut d = 1.;
+                while d <= reach {
+                    let p = route.at(front + d);
+                    for i in ((p.x - 8.) / 20.).floor() as i64..=((p.x + 8.) / 20.).floor() as i64 {
+                        for j in
+                            ((p.y - 8.) / 20.).floor() as i64..=((p.y + 8.) / 20.).floor() as i64
+                        {
+                            for o in spatial.cells(i * 131072 + j) {
+                                if o.actor == id {
+                                    continue;
+                                }
+                                let dx = p.x - o.x;
+                                let dy = p.y - o.y;
+                                let along = dx * o.c + dy * o.s;
+                                if (along - along.clamp(-SECTION / 2., SECTION / 2.))
+                                    .hypot(dx * o.s - dy * o.c)
+                                    <= 1.5
+                                {
+                                    return Some((o.actor, d));
+                                }
+                            }
+                        }
+                    }
+                    d += 2.5;
+                }
+                None
+            },
+        )?;
+        Ok(())
+    }
+    pub fn leave_manual(&mut self, id: TramId) -> Result<(), NetworkError> {
+        let Some(v) = self.actor_mut(id) else {
+            return Err(NetworkError::Invalid("actual leaving tram"));
+        };
+        if let Some(d) = v.manual.as_mut() {
+            d.locked = false;
+            if v.speed > 0.2 {
+                d.coasting = true;
+                if self.rolling.len() == self.rolling.capacity() {
+                    return Err(NetworkError::Limit("tram rolling capacity"));
+                }
+                self.rolling.push(id);
+            }
+        }
+        Ok(())
     }
     fn next_halt(&self, v: &mut Actor) {
         next_halt_on(self.line_for(v), v)
@@ -492,6 +707,8 @@ impl Service {
             pictured: false,
             pending,
             parts: [Part::default(); 3],
+            manual: None,
+            ring: None,
             shove: [None; MAX_SHOVE],
             shove_count: 0,
             moved: true,
@@ -542,13 +759,17 @@ impl Service {
             let mut i = 0;
             while i < self.actors.len() {
                 let v = &self.actors[i];
-                if v.line == route && !v.rider && !v.for_player {
+                if v.line == route && v.manual.is_none() && !v.rider && !v.for_player {
                     self.remove(i)?;
                 } else {
                     i += 1;
                 }
             }
-            let have = self.actors.iter().filter(|v| v.line == route).count();
+            let have = self
+                .actors
+                .iter()
+                .filter(|v| v.line == route && v.manual.is_none())
+                .count();
             let n = want.saturating_sub(have);
             let offset = draw(random)? * (line.length / n.max(1) as f64);
             for k in 0..n {
@@ -561,15 +782,30 @@ impl Service {
         &mut self,
         clock: &Clock,
         scene: &impl Scene,
+        at: Point,
         random: &mut impl FnMut() -> f64,
     ) -> Result<(), NetworkError> {
+        let mut i = 0;
+        while i < self.actors.len() {
+            let v = &self.actors[i];
+            let p = v.parts[1];
+            if v.manual.is_some()
+                && !v.rider
+                && !scene.seen([p.x, p.y])
+                && (p.x - at[0]).hypot(p.y - at[1]) > 2. * HALF
+            {
+                self.remove(i)?;
+            } else {
+                i += 1;
+            }
+        }
         for route in 0..self.lines.len() {
             let line = self.lines[route].clone();
             let want = line.target(clock)?;
             let mut order = [0usize; MAX_TRAMS];
             let mut have = 0;
             for (i, v) in self.actors.iter().enumerate() {
-                if v.line == route {
+                if v.line == route && v.manual.is_none() {
                     order[have] = i;
                     have += 1;
                 }
@@ -715,7 +951,7 @@ impl Service {
             self.lay(clock, random)?
         }
         if schedule.manage {
-            self.manage(clock, scene, random)?
+            self.manage(clock, scene, at, random)?
         }
         for i in 0..self.actors.len() {
             if self.actors[i].moved {
@@ -726,6 +962,10 @@ impl Service {
             let (before, current) = self.actors.split_at_mut(i);
             let (v, after) = current.split_first_mut().unwrap();
             let line = &self.lines[v.line];
+            if v.manual.is_some() {
+                place_on(line, v);
+                continue;
+            }
             let rail = RailStep {
                 line,
                 before,
@@ -757,6 +997,25 @@ fn next_halt_on(line: &Line, v: &mut Actor) {
     v.halt = (line.before(line.wrap(v.station + HALF), true) + 1) % line.halts.len();
 }
 fn place_on(line: &Line, v: &mut Actor) {
+    let path = |s| {
+        v.manual
+            .as_ref()
+            .map_or_else(|| line.at(s), |d| d.route.at(s))
+    };
+    let parts = std::array::from_fn(|n| {
+        let o = (n as f64 - 1.) * STEP;
+        let a = path(v.station + o - BOGIE);
+        let b = path(v.station + o + BOGIE);
+        Part {
+            x: (a.x + b.x) / 2.,
+            y: (a.y + b.y) / 2.,
+            angle: (b.y - a.y).atan2(b.x - a.x),
+        }
+    });
+    v.parts = parts;
+    v.moved = true;
+}
+/*
     for (n, p) in v.parts.iter_mut().enumerate() {
         let o = (n as f64 - 1.) * STEP;
         let a = line.at(v.station + o - BOGIE);
@@ -769,6 +1028,7 @@ fn place_on(line: &Line, v: &mut Actor) {
     }
     v.moved = true;
 }
+*/
 /// A disjoint borrow of the same real ordered population. No Actor is cloned,
 /// removed, replaced or moved into a speculative owner to step it.
 struct RailStep<'a> {
@@ -836,7 +1096,10 @@ impl RailStep<'_> {
                                 let other = self
                                     .actor(o.actor)
                                     .ok_or(NetworkError::Invalid("tram spatial owner"))?;
-                                if other.wait_for == Some(v.id) && v.id.0 > other.id.0 {
+                                if other.wait_for == Some(v.id)
+                                    && (v.id.0 > other.id.0
+                                        || other.manual.is_some() && other.rider)
+                                {
                                     continue;
                                 }
                                 v.wait_for = Some(other.id);
@@ -1082,6 +1345,9 @@ impl Ride {
     }
     pub fn upcoming(&self, service: &Service) -> Result<([usize; 6], usize), NetworkError> {
         let v = self.actual(service)?;
+        if v.manual.is_some() {
+            return Ok(([0; 6], 0));
+        }
         let mut result = [0; 6];
         let line = service.line_for(v);
         let count = 6usize.min(line.halts.len().saturating_sub(1));
@@ -1111,7 +1377,9 @@ impl Ride {
         Ok(v.dwell > 0. && self.destination == Some(v.halt))
     }
     pub fn can_leave(&self, service: &Service) -> Result<bool, NetworkError> {
-        Ok(self.actual(service)?.dwell > 0. || self.held > 10.)
+        Ok(self.actual(service)?.manual.is_some()
+            || self.actual(service)?.dwell > 0.
+            || self.held > 10.)
     }
     /// Call once per REAL frame, after all scaled world substeps (Source ride.watch).
     pub fn watch(&mut self, service: &Service, real_dt: f64) -> Result<(), NetworkError> {
@@ -1193,6 +1461,7 @@ impl Ride {
         if !self.can_leave(service)? {
             return Err(NetworkError::Invalid("tram cannot leave between stops yet"));
         }
+        service.leave_manual(self.vehicle.unwrap())?;
         let v = service
             .actor_mut(self.vehicle.unwrap())
             .ok_or(NetworkError::Invalid("tram actual alight owner"))?;

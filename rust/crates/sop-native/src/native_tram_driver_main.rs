@@ -1,0 +1,281 @@
+//! Ordinary F/X/Q and the actual Source driver exit/crime transaction.
+use super::*;
+pub(crate) struct Takeover {
+    epoch: u32,
+    id: sop_core::trams::TramId,
+    drive: sop_core::trams::manual::Drive,
+    start: f64,
+    driver: native_crowd::Driver,
+    exit: native_crowd::DriverExit,
+    speed: f64,
+    crime: [f64; 2],
+}
+impl Takeover {
+    pub(crate) fn pending(&self) -> Option<&sop_core::crowd::Person> {
+        self.driver.pending()
+    }
+}
+impl App {
+    pub(super) fn cancel_tram_takeover(&mut self) {
+        self.tram_service.takeover_requested = false;
+        if let Some(t) = self.tram_service.takeover.take()
+            && let Some(c) = &mut self.city_crowd
+        {
+            c.cancel_bus_driver_reservation(t.driver);
+        }
+    }
+    pub(super) fn tram_takeover(&mut self) -> Result<bool> {
+        if !self.tram_service.active()
+            || self
+                .tram_service
+                .owner
+                .as_ref()
+                .is_some_and(|o| o.driving())
+            || self
+                .police
+                .inspector
+                .as_ref()
+                .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide)
+        {
+            return Ok(false);
+        }
+        if self.tram_service.takeover.is_some() {
+            return Ok(true);
+        }
+        if self.tram_service.frame_pending() {
+            self.tram_service.takeover_requested = true;
+            return Ok(true);
+        }
+        let owner = self.tram_service.owner.as_ref().unwrap();
+        let actor = owner.ride.actual(&owner.service)?;
+        let id = actor.id;
+        let cab = actor.parts[0];
+        let mid = actor.parts[1];
+        let speed = actor.speed;
+        let stream = self
+            .streaming
+            .as_ref()
+            .context("tram takeover navigation")?;
+        let world = GroundView::new(
+            &self.mvp.as_ref().context("tram takeover World")?.world,
+            Some(stream),
+        );
+        let mut side = [cab.angle.sin(), -cab.angle.cos()];
+        let point = |side: [f64; 2]| [cab.x + side[0] * 1.8, cab.y + side[1] * 1.8];
+        let first = point(side);
+        anyhow::ensure!(
+            world.ready(first[0], first[1]),
+            "tram driver exit preparing"
+        );
+        if sop_core::play::foot_blocked(&world, first[0], first[1]) {
+            side = [-side[0], -side[1]];
+        }
+        let point = point(side);
+        anyhow::ensure!(
+            world.ready(point[0], point[1]),
+            "tram driver other exit preparing"
+        );
+        let exit = native_crowd::DriverExit {
+            point,
+            side,
+            forward: [cab.angle.cos(), cab.angle.sin()],
+            shared: false,
+            pulled: false,
+        };
+        let (drive, start) = self
+            .tram_service
+            .owner
+            .as_mut()
+            .unwrap()
+            .prepare_takeover(stream.navigation.drive.budget())?;
+        let mounted = self
+            .city_traffic
+            .as_ref()
+            .context("tram takeover Traffic")?
+            .mounted_riders()
+            + self
+                .city_motion
+                .as_ref()
+                .context("tram takeover Motion")?
+                .0
+                .mounted_riders();
+        let driver = self
+            .city_crowd
+            .as_mut()
+            .context("tram takeover Crowd")?
+            .reserve_bus_driver(
+                &stream.navigation.walk,
+                mounted,
+                self.options.stop_waiting || self.options.trams,
+            )?;
+        self.tram_service.takeover = Some(Takeover {
+            epoch: self.scene_epoch,
+            id,
+            drive,
+            start,
+            driver,
+            exit,
+            speed,
+            crime: [mid.x, mid.y],
+        });
+        self.finish_tram_takeover()?;
+        Ok(true)
+    }
+    pub(super) fn finish_tram_takeover(&mut self) -> Result<bool> {
+        let Some(t) = self.tram_service.takeover.as_mut() else {
+            return Ok(true);
+        };
+        anyhow::ensure!(
+            t.epoch == self.scene_epoch
+                && self
+                    .tram_service
+                    .owner
+                    .as_ref()
+                    .is_some_and(|o| o.ride.vehicle == Some(t.id) && !o.driving()),
+            "tram takeover scope changed"
+        );
+        let stream = self.streaming.as_ref().context("tram driver navigation")?;
+        let world = GroundView::new(
+            &self.mvp.as_ref().context("tram driver World")?.world,
+            Some(stream),
+        );
+        let season = sop_core::season::Season::at(self.progress.season_day)
+            .context("actual tram driver season")?;
+        let wardrobe = sop_core::crowd::Wardrobe {
+            cold: season.cold,
+            warm: season.shares()[1],
+        };
+        let figure_ready = self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.renderer.simple_people_ready());
+        let model = self.mvp.as_ref().map(|m| &m.avatar);
+        let people = &self.people_visuals;
+        let cycles = &self.cycle_visuals;
+        let ready = self
+            .city_crowd
+            .as_mut()
+            .context("tram driver Crowd")?
+            .prepare_driver_look(
+                &mut t.driver,
+                t.exit,
+                Some(sop_core::crowd::Look {
+                    hex: [0x9fb7cf, 0x1f2a3d, 0xe3b99a, 0x3a2b20],
+                    sleeves: false,
+                }),
+                &stream.navigation.walk,
+                &world,
+                wardrobe,
+                &mut || self.random.draw(),
+                &mut |p| {
+                    figure_ready
+                        && model.is_some_and(|m| {
+                            people
+                                .as_ref()
+                                .is_some_and(|v| v.assets.supports(m, p.appearance.look))
+                                || cycles
+                                    .as_ref()
+                                    .is_some_and(|v| v.assets.supports(m, p.appearance.look))
+                        })
+                },
+            )?;
+        if !ready {
+            return Ok(false);
+        }
+        let mut t = self.tram_service.takeover.take().unwrap();
+        self.tram_service
+            .owner
+            .as_mut()
+            .unwrap()
+            .commit_takeover(t.drive, t.start)?;
+        let driver = self.city_crowd.as_mut().unwrap().publish_tram_driver(
+            &mut t.driver,
+            t.speed,
+            &world,
+            &mut || self.random.draw(),
+        )?;
+        self.tram_service.owner.as_mut().unwrap().last_driver=Some(driver);
+        self.tram_service.permit = None;
+        self.tram_service.ride_at = None;
+        if let Some(i) = &mut self.police.inspector {
+            i.cancel_trip();
+        }
+        let env = native_police_main::Environment {
+            world: &world,
+            stream,
+            signals: self.signal_head_placement.as_ref(),
+            clock: self.progress.clock.t,
+            camera: self.camera.context("tram theft camera")?,
+            radius: 430.,
+            nearby: self.police.nearby.as_ref(),
+        };
+        self.police
+            .owner
+            .as_mut()
+            .context("tram theft Police")?
+            .crime(
+                sop_core::police::Crime::StealTram,
+                t.crime,
+                None,
+                &env,
+                self.city_traffic.as_mut().unwrap(),
+                &mut self.city_motion.as_mut().unwrap().0,
+                self.city_crowd.as_ref().unwrap(),
+                &stream.navigation,
+                &stream.coverage,
+                self.lighting_state.map_or(0., |s| s.dark),
+                &mut || self.random.draw(),
+            )?;
+        tracing::info!(?driver,tram=?t.id,"actual Source tram taken over");
+        self.native_follow
+            .reset()
+            .map_err(|e| anyhow::anyhow!("tram driver camera: {e:?}"))?;
+        Ok(true)
+    }
+    pub(super) fn tram_driver_key(&mut self, key: KeyCode) -> Result<bool> {
+        match key {
+            KeyCode::KeyE => {
+                self.tram_alight()?;
+            }
+            KeyCode::KeyX => {
+                let owner = self.tram_service.owner.as_mut().unwrap();
+                let crowd = self.city_crowd.as_mut().context("tram doors Crowd")?;
+                if owner.passengers.vehicle.is_some() {
+                    owner.passengers.close(&mut owner.service, crowd)?;
+                } else {
+                    owner.passengers.open(
+                        &mut owner.service,
+                        owner.ride.vehicle.unwrap(),
+                        crowd,
+                        &mut || self.random.draw(),
+                    )?;
+                }
+            }
+            KeyCode::KeyQ => {
+                let owner = self.tram_service.owner.as_mut().unwrap();
+                owner.horn_t = 0.;
+                let v = owner
+                    .service
+                    .actor_mut(owner.ride.vehicle.unwrap())
+                    .unwrap();
+                v.ring = Some(
+                    v.ring
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        .context("tram bell identity")?,
+                );
+            }
+            KeyCode::KeyW
+            | KeyCode::KeyS
+            | KeyCode::KeyA
+            | KeyCode::KeyD
+            | KeyCode::ArrowUp
+            | KeyCode::ArrowDown
+            | KeyCode::ArrowLeft
+            | KeyCode::ArrowRight
+            | KeyCode::Space => {}
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}

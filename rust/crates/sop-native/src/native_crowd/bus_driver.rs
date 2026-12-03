@@ -6,6 +6,7 @@ pub(crate) struct Driver {
     parked: Option<crowd::ParkedPerson>,
     exit: Option<DriverExit>,
 }
+impl Driver{pub(crate) fn pending(&self)->Option<&Person>{self.parked.as_ref().map(|p|p.person())}}
 #[derive(Clone, Copy)]
 pub(crate) struct DriverExit {
     pub point: [f64; 2],
@@ -102,6 +103,10 @@ impl NativeCrowd {
         random: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<bool, NetworkError> {
+        self.prepare_driver_look(d,exit,None,graph,world,wardrobe,random,ready)
+    }
+    #[allow(clippy::too_many_arguments,reason="Same Source spawnAt owner with an optional actual driver look")]
+    pub(crate) fn prepare_driver_look(&mut self,d:&mut Driver,exit:DriverExit,look:Option<crowd::Look>,graph:&WalkGraph,world:&impl Ground,wardrobe:Wardrobe,random:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Person)->bool)->Result<bool,NetworkError>{
         if !self.driver_reserved || d.lease.is_none() {
             return Err(NetworkError::Invalid("bus driver reservation owner"));
         }
@@ -116,7 +121,7 @@ impl NativeCrowd {
                 foreground: None,
             };
             self.core
-                .prepare_spawn_at(graph, &env, exit.point, None, wardrobe, random)?;
+                .prepare_spawn_at(graph, &env, exit.point, look.map(|look|sop_core::driving::cycle::RiderLook{look,seed:None}), wardrobe, random)?;
             d.exit = Some(exit);
         }
         let p = self
@@ -185,6 +190,12 @@ impl NativeCrowd {
     pub(crate) fn cancel_bus_driver_reservation(&mut self, driver: Driver) {
         drop(driver);
         self.driver_reserved = false;
+    }
+    pub(crate) fn publish_tram_driver(&mut self,d:&mut Driver,speed:f64,world:&impl Ground,random:&mut dyn FnMut()->f64)->Result<CityActorId,NetworkError>{
+        let exit=d.exit.ok_or(NetworkError::Invalid("actual tram driver exit"))?;
+        let (id,_)=self.publish_bus_driver(d,world,random)?;
+        if speed>2.{self.core.knock(id,[exit.forward[0]*speed*0.6+exit.side[0]*2.,exit.forward[1]*speed*0.6+exit.side[1]*2.],0,random)?;self.core.run_after_getup(id,[exit.side[0]*5.,exit.side[1]*5.])?;}
+        else{self.core.alighter(id,[exit.side[0]*5.,exit.side[1]*5.],3.)?;}Ok(id)
     }
 }
 

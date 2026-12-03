@@ -111,6 +111,7 @@ impl Pictures {
     pub fn missing(&self) -> Option<Missing> {
         self.missing
     }
+    pub fn support(&self,id:TramId,part:usize)->Option<Support>{self.retained.iter().find(|r|r.id==id).and_then(|r|r.support.get(part)).cloned()}
     pub fn height(&self, id: TramId, part: usize) -> Option<f64> {
         self.retained
             .iter()
@@ -188,17 +189,18 @@ impl Pictures {
                     } else {
                         57. * reach
                     };
+            let doors=v.manual.as_ref().map_or(v.dwell>0.,|d|d.doors);
             row.opening = if !row.detailed && detailed {
-                if v.dwell > 0. { 1. } else { 0. }
+                if doors { 1. } else { 0. }
             } else {
-                (row.opening + if v.dwell > 0. { dt * 1.25 } else { -dt * 1.25 }).clamp(0., 1.)
+                (row.opening + if doors { dt * 1.25 } else { -dt * 1.25 }).clamp(0., 1.)
             };
             row.detailed = detailed;
             let destination = usize::from(line.headsign(v.station) == line.to);
             for (part, spec) in model.sections.iter().enumerate() {
                 let c = v.station + model.length / 2. - spec.front - spec.length / 2.;
-                let a = line.at(c + spec.pivot);
-                let b = line.at(c - spec.pivot);
+                let a = service.path_at(v,c + spec.pivot);
+                let b = service.path_at(v,c - spec.pivot);
                 let xy = [(a.x + b.x) / 2., (a.y + b.y) / 2.];
                 let support_index =
                     (((c - v.station) / STEP).round() as i32 + 1).clamp(0, 2) as usize;

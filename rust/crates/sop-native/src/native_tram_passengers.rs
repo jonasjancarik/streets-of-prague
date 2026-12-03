@@ -1,0 +1,304 @@
+//! passengers.ts: real stop/door policy over NativeCrowd, not a person mover.
+use crate::native_crowd::NativeCrowd;
+use anyhow::{Result, ensure};
+use sop_core::{
+    city_identity::CityActorId,
+    crowd::{State as PersonState, Wardrobe},
+    network::{GraphBudget, GraphMemory, WalkGraph},
+    play::Ground,
+    trams::{HALF, Line, Part, Service, TramId},
+};
+use std::{collections::BTreeMap, mem::size_of, sync::Arc};
+#[derive(Clone, Copy)]
+struct Stop {
+    route: usize,
+    halt: usize,
+    part: Part,
+}
+pub struct Passengers {
+    stops: Vec<Stop>,
+    grid: BTreeMap<i64, Vec<usize>>,
+    pub vehicle: Option<TramId>,
+    pub on: usize,
+    pub off: usize,
+    leaving: usize,
+    timer: f64,
+    spawn_t: f64,
+    boarding: Vec<CityActorId>,
+    pending: Option<Part>,
+    pub next: Option<(usize, f64)>,
+    pub at: Option<usize>,
+    look_t: f64,
+    _memory: GraphMemory,
+}
+fn key(p: Part) -> i64 {
+    (p.x / 50.).floor() as i64 * 131072 + (p.y / 50.).floor() as i64
+}
+impl Passengers {
+    pub fn new(lines: &[Arc<Line>], budget: &GraphBudget) -> Result<Self> {
+        let count = lines.iter().map(|l| l.halts.len()).sum::<usize>();
+        let memory = budget.reserve_memory(
+            size_of::<Self>() + count * (size_of::<Stop>() + 64) + 8 * size_of::<CityActorId>(),
+        )?;
+        let mut stops: Vec<Stop> = Vec::with_capacity(count);
+        let mut grid: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+        for (route, line) in lines.iter().enumerate() {
+            for (halt, h) in line.halts.iter().enumerate() {
+                let part = line.at(h.station);
+                if stops.iter().any(|s| {
+                    lines[s.route].halts[s.halt].name == h.name
+                        && (s.part.x - part.x).hypot(s.part.y - part.y) <= 12.
+                }) {
+                    continue;
+                }
+                grid.entry(key(part)).or_default().push(stops.len());
+                stops.push(Stop { route, halt, part });
+            }
+        }
+        Ok(Self {
+            stops,
+            grid,
+            vehicle: None,
+            on: 0,
+            off: 0,
+            leaving: 0,
+            timer: 0.,
+            spawn_t: 0.,
+            boarding: Vec::with_capacity(8),
+            pending: None,
+            next: None,
+            at: None,
+            look_t: 0.,
+            _memory: memory,
+        })
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.stops.capacity() * size_of::<Stop>()
+            + self.grid.len() * 64
+            + self
+                .grid
+                .values()
+                .map(|v| v.capacity() * size_of::<usize>())
+                .sum::<usize>()
+            + self.boarding.capacity() * size_of::<CityActorId>()
+    }
+    fn near(&self, p: Part, r: f64) -> impl Iterator<Item = usize> + '_ {
+        // Explicit Source i/j bucket order, then original insertion order.
+        let mut found = Vec::new();
+        for i in ((p.x - r) / 50.).floor() as i64..=((p.x + r) / 50.).floor() as i64 {
+            for j in ((p.y - r) / 50.).floor() as i64..=((p.y + r) / 50.).floor() as i64 {
+                if let Some(row) = self.grid.get(&(i * 131072 + j)) {
+                    for &n in row {
+                        let s = self.stops[n];
+                        if (s.part.x - p.x).hypot(s.part.y - p.y) <= r {
+                            found.push(n);
+                        }
+                    }
+                }
+            }
+        }
+        found.into_iter()
+    }
+    pub fn at_vehicle(&self, service: &Service, id: TramId) -> Option<usize> {
+        let v = service.actor(id)?;
+        let front = service.path_at(v, v.station + HALF);
+        self.near(front, 9.)
+            .find(|&n| (self.stops[n].part.angle - front.angle).cos() > 0.5)
+    }
+    pub fn ahead(&self, service: &Service, id: TramId) -> Option<(usize, f64)> {
+        let v = service.actor(id)?;
+        for d in (0..=350).step_by(10) {
+            let p = service.path_at(v, v.station + HALF + d as f64);
+            if let Some(n) = self
+                .near(p, 7.)
+                .find(|&n| (self.stops[n].part.angle - p.angle).cos() > 0.5)
+            {
+                return Some((n, d as f64));
+            }
+        }
+        None
+    }
+    pub fn name<'a>(&self, service: &'a Service, n: usize) -> &'a str {
+        let s = self.stops[n];
+        &service.lines()[s.route].halts[s.halt].name
+    }
+    pub fn open(
+        &mut self,
+        service: &mut Service,
+        id: TramId,
+        crowd: &NativeCrowd,
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<bool> {
+        if self.vehicle.is_some()
+            || service
+                .actor(id)
+                .is_none_or(|v| v.speed > 0.3 || v.manual.is_none())
+            || self.at_vehicle(service, id).is_none()
+        {
+            return Ok(false);
+        }
+        let v = service.actor(id).unwrap();
+        let mid = v.parts[1];
+        self.vehicle = Some(id);
+        self.on = 0;
+        self.off = 0;
+        self.timer = 0.;
+        self.spawn_t = 0.;
+        self.pending = None;
+        self.leaving = 1 + (random() * 7.).floor() as usize;
+        let mut people = crowd
+            .tram_candidates()
+            .filter(|(_, p, state, free)| {
+                *free
+                    && matches!(state, PersonState::Walk | PersonState::Rejoin)
+                    && (p[0] - mid.x).hypot(p[1] - mid.y) < 28.
+            })
+            .collect::<Vec<_>>();
+        people.sort_by(|a, b| {
+            (a.1[0] - mid.x)
+                .hypot(a.1[1] - mid.y)
+                .total_cmp(&(b.1[0] - mid.x).hypot(b.1[1] - mid.y))
+        });
+        let count = 1 + (random() * 8.).floor() as usize;
+        self.boarding.clear();
+        self.boarding.extend(people.iter().take(count).map(|p| p.0));
+        service
+            .actor_mut(id)
+            .unwrap()
+            .manual
+            .as_mut()
+            .unwrap()
+            .doors = true;
+        Ok(true)
+    }
+    pub fn close(&mut self, service: &mut Service, crowd: &mut NativeCrowd) -> Result<()> {
+        for id in self.boarding.drain(..) {
+            crowd.tram_release(id)?;
+        }
+        if let Some(v) = self.vehicle.and_then(|id| service.actor_mut(id))
+            && let Some(d) = v.manual.as_mut()
+        {
+            d.doors = false;
+        }
+        self.vehicle = None;
+        self.pending = None;
+        crowd.tram_cancel_spawn();
+        Ok(())
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual shared Source passenger providers at its original phase"
+    )]
+    pub fn update(
+        &mut self,
+        service: &mut Service,
+        active: Option<TramId>,
+        crowd: &mut NativeCrowd,
+        graph: &WalkGraph,
+        world: &impl Ground,
+        dt: f64,
+        wardrobe: Wardrobe,
+        protected: usize,
+        waiting: bool,
+        random: &mut dyn FnMut() -> f64,
+        ready: &mut dyn FnMut(&sop_core::crowd::Person) -> bool,
+    ) -> Result<()> {
+        if let Some(id) = active.filter(|id| service.driven(*id)) {
+            if let Some(d) = service.actor_mut(id).and_then(|v| v.manual.as_mut()) {
+                d.locked = self.vehicle == Some(id);
+            }
+            self.look_t -= dt;
+            if self.look_t < 0. {
+                self.look_t = 0.25;
+                self.next = self.ahead(service, id);
+                self.at = self.at_vehicle(service, id);
+            }
+        }
+        let Some(id) = self.vehicle else {
+            return Ok(());
+        };
+        let v = service
+            .actor(id)
+            .ok_or_else(|| anyhow::anyhow!("actual open tram owner retired"))?;
+        let doors = v.parts.map(|p| Part {
+            x: p.x + p.angle.sin() * 1.6,
+            y: p.y - p.angle.cos() * 1.6,
+            angle: p.angle,
+        });
+        self.timer += dt;
+        self.spawn_t -= dt;
+        if self.pending.is_some() || self.leaving > 0 && self.spawn_t <= 0. {
+            let door = if let Some(p) = self.pending {
+                p
+            } else {
+                self.spawn_t = 0.6 + random() * 0.6;
+                let p = doors[(random() * 3.).floor() as usize];
+                self.pending = Some(p);
+                p
+            };
+            if crowd
+                .tram_alighter(
+                    graph,
+                    world,
+                    [door.x, door.y],
+                    door.angle,
+                    wardrobe,
+                    protected,
+                    random,
+                    ready,
+                )?
+                .is_some()
+            {
+                self.pending = None;
+                self.leaving -= 1;
+                self.off += 1;
+            }
+        }
+        let mut i = 0;
+        while i < self.boarding.len() {
+            let person = self.boarding[i];
+            let Some((_, point, state, _)) = crowd.tram_candidates().find(|p| p.0 == person) else {
+                self.boarding.remove(i);
+                continue;
+            };
+            if state == PersonState::Down {
+                self.boarding.remove(i);
+                continue;
+            }
+            let mut best = doors[0];
+            let mut distance = f64::INFINITY;
+            for d in doors {
+                let e = (d.x - point[0]).hypot(d.y - point[1]);
+                if e < distance {
+                    distance = e;
+                    best = d;
+                }
+            }
+            if distance < 1.1 {
+                ensure!(crowd.retire(person), "actual manual tram boarded identity");
+                self.on += 1;
+                self.boarding.remove(i);
+                continue;
+            }
+            crowd.tram_flee(
+                person,
+                [
+                    (best.x - point[0]) / distance * 1.8,
+                    (best.y - point[1]) / distance * 1.8,
+                ],
+                2.,
+            )?;
+            i += 1;
+        }
+        if (self.leaving == 0 && self.boarding.is_empty() && !waiting && self.timer > 3.)
+            || self.timer > 25.
+        {
+            self.close(service, crowd)?;
+        }
+        Ok(())
+    }
+    pub fn status(&self, service: &Service) -> serde_json::Value {
+        serde_json::json!({"vehicle":self.vehicle,"doors":self.vehicle.is_some(),"on":self.on,"off":self.off,"leaving":self.leaving,"timer":self.timer,"boarding":self.boarding,"pending":self.pending.is_some(),"at":self.at.map(|n|self.name(service,n)),"next":self.next.map(|(n,d)|serde_json::json!({"name":self.name(service,n),"distance":d}))})
+    }
+}
