@@ -1,5 +1,5 @@
 //! Actual Source standing placement and separately named NativeKnown occupancy.
-//! No Source tileGrid/loose ownership, falling trees or rigid contacts are claimed.
+//! Source breakable-tree pose/occupancy is scoped to this actual prepared map/tile owner.
 use crate::{
     bounded::World,
     tree_instances::{self, Environment, Room},
@@ -10,7 +10,11 @@ use serde::{
     Deserialize, Deserializer,
     de::{MapAccess, Visitor},
 };
-use std::{collections::BTreeMap, mem::size_of};
+use std::{
+    collections::BTreeMap,
+    mem::size_of,
+    sync::atomic::{AtomicU16, AtomicU64, Ordering},
+};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Request {
@@ -86,14 +90,154 @@ pub struct Stats {
     pub occupancy_cells: usize,
     pub preparation_cap: usize,
 }
+struct Fall {
+    direction: AtomicU64,
+    angle: AtomicU64,
+    ground: AtomicU64,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Breakable {
+    pub tough: f64,
+    pub give: f64,
+    pub reach: f64,
+}
 pub struct Prepared {
     pub instances: tree_instances::Instances,
     pub occupancy: NativeKnownTrunks,
     pub stats: Stats,
+    falls: Vec<Fall>,
+    revision: AtomicU64,
 }
 impl Prepared {
+    /// Immutable Source identity remains separate from the current visual pose.
+    pub fn runtime_bytes(&self) -> usize {
+        self.falls.capacity() * size_of::<Fall>()
+            + self.occupancy.remaining.capacity() * size_of::<AtomicU16>()
+            + size_of::<Vec<Fall>>()
+            + size_of::<AtomicU64>()
+            + size_of::<Vec<AtomicU16>>()
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+    pub fn breakable_broadleaf(&self, i: usize) -> Option<Breakable> {
+        let t = &self.instances;
+        let broad = t.count().checked_sub(t.big + t.shrubs + t.conifers)?;
+        let m = t.matrices.get(i)?;
+        let crown = crate::source_math::hypot3([f64::from(m[0]), f64::from(m[1]), f64::from(m[2])]);
+        (i < broad && (0.5..=3.2).contains(&crown)).then_some(Breakable {
+            tough: if crown < 2.2 { 5.5 } else { 9. },
+            give: if crown < 2.2 { 0.25 } else { 0.45 },
+            reach: 0.35 + 0.06 * crown + 0.4,
+        })
+    }
+    pub fn down(&self, i: usize) -> bool {
+        self.falls
+            .get(i)
+            .is_some_and(|f| f64::from_bits(f.direction.load(Ordering::Acquire)).is_finite())
+    }
+    pub fn ground(&self, i: usize) -> Option<f64> {
+        self.falls
+            .get(i)
+            .map(|f| f64::from_bits(f.ground.load(Ordering::Acquire)))
+    }
+    /// One actual tree contributes once to every Source stamp cell. Removing
+    /// that contribution cannot erase a second trunk or the World's base255.
+    pub fn snap_broadleaf(&self, i: usize, direction: f64) -> bool {
+        if !direction.is_finite() || self.breakable_broadleaf(i).is_none() {
+            return false;
+        }
+        let Some(f) = self.falls.get(i) else {
+            return false;
+        };
+        if f.direction
+            .compare_exchange(
+                f64::NAN.to_bits(),
+                direction.to_bits(),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return false;
+        }
+        self.occupancy.release(&self.instances.matrices[i]);
+        self.revision.fetch_add(1, Ordering::Release);
+        true
+    }
+    pub fn set_fall_angle(&self, i: usize, angle: f64) -> bool {
+        if !self.down(i)
+            || !angle.is_finite()
+            || !(0. ..=std::f64::consts::FRAC_PI_2 - 0.06).contains(&angle)
+        {
+            return false;
+        }
+        self.falls[i]
+            .angle
+            .store(angle.to_bits(), Ordering::Release);
+        self.revision.fetch_add(1, Ordering::Release);
+        true
+    }
+    pub fn matrix(&self, i: usize) -> Option<[f32; 16]> {
+        let original = *self.instances.matrices.get(i)?;
+        let f = self.falls.get(i)?;
+        let direction = f64::from_bits(f.direction.load(Ordering::Acquire));
+        if !direction.is_finite() {
+            return Some(original);
+        }
+        let angle = f64::from_bits(f.angle.load(Ordering::Acquire));
+        let pivot = glam::DVec3::new(
+            f64::from(original[12]),
+            f64::from_bits(f.ground.load(Ordering::Acquire)),
+            f64::from(original[14]),
+        );
+        let axis = glam::DVec3::new(-direction.sin(), 0., -direction.cos());
+        let turn = glam::DMat4::from_translation(pivot)
+            * glam::DMat4::from_axis_angle(axis, angle)
+            * glam::DMat4::from_translation(-pivot);
+        Some(
+            (turn * glam::DMat4::from_cols_array(&original.map(f64::from)))
+                .to_cols_array()
+                .map(|v| v as f32),
+        )
+    }
+    /// Synchronous same-source replacement, before any Scene/cache/GPU publish.
+    /// Full original geometry equality refuses transferring a fall to a new tree.
+    pub fn runtime_compatible(&self, old: &Self) -> bool {
+        self.instances.big == old.instances.big
+            && self.instances.shrubs == old.instances.shrubs
+            && self.instances.conifers == old.instances.conifers
+            && self.instances.matrices == old.instances.matrices
+            && self.instances.yearly == old.instances.yearly
+            && self.instances.outlines == old.instances.outlines
+    }
+    pub fn inherit_runtime(&self, old: &Self) -> Result<()> {
+        ensure!(
+            self.runtime_compatible(old),
+            "changed standing Source identity"
+        );
+        for (i, f) in old.falls.iter().enumerate() {
+            if old.down(i) {
+                self.falls[i]
+                    .ground
+                    .store(f.ground.load(Ordering::Acquire), Ordering::Release);
+                let direction = f64::from_bits(f.direction.load(Ordering::Acquire));
+                if !self.down(i) {
+                    ensure!(self.snap_broadleaf(i, direction), "tree fall replacement");
+                }
+                ensure!(
+                    self.set_fall_angle(i, f64::from_bits(f.angle.load(Ordering::Acquire))),
+                    "tree fall pose replacement"
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn heap_bytes(&self) -> usize {
-        self.instances.retained_bytes() + self.occupancy.retained_bytes()
+        self.instances.retained_bytes()
+            + self.occupancy.retained_bytes()
+            + self.falls.capacity() * size_of::<Fall>()
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.heap_bytes()
@@ -106,15 +250,55 @@ pub struct NativeKnownTrunks {
     width: usize,
     height: usize,
     cells: Vec<u32>,
+    remaining: Vec<AtomicU16>,
 }
 impl NativeKnownTrunks {
+    pub fn contributions(&self, x: f64, y: f64) -> u16 {
+        self.geo
+            .index(self.width, self.height, x, y)
+            .and_then(|i| self.cells.binary_search(&(i as u32)).ok())
+            .map_or(0, |i| self.remaining[i].load(Ordering::Acquire))
+    }
+
     pub fn blocked(&self, x: f64, y: f64) -> bool {
         self.geo
             .index(self.width, self.height, x, y)
-            .is_some_and(|i| self.cells.binary_search(&(i as u32)).is_ok())
+            .is_some_and(|i| {
+                self.cells
+                    .binary_search(&(i as u32))
+                    .is_ok_and(|at| self.remaining[at].load(Ordering::Acquire) > 0)
+            })
     }
     pub fn retained_bytes(&self) -> usize {
         self.cells.capacity() * size_of::<u32>()
+            + self.remaining.capacity() * size_of::<AtomicU16>()
+    }
+    fn release(&self, e: &[f32; 16]) {
+        let rad = 0.35
+            + 0.06
+                * crate::source_math::hypot3([f64::from(e[0]), f64::from(e[1]), f64::from(e[2])]);
+        let r = (rad * 2.).ceil() as i64;
+        let col = ((f64::from(e[12]) + self.geo.origin[0]) * 2.).floor() as i64;
+        let row =
+            ((self.geo.size[1] - (-f64::from(e[14]) + self.geo.origin[1])) * 2.).floor() as i64;
+        for j in -r..=r {
+            for k in -r..=r {
+                if crate::source_math::hypot2(j as f64, k as f64) > rad * 2. {
+                    continue;
+                }
+                let (u, v) = (col + k, row + j);
+                if u < 0 || v < 0 || u >= self.width as i64 || v >= self.height as i64 {
+                    continue;
+                }
+                if let Ok(at) = self
+                    .cells
+                    .binary_search(&((v as usize * self.width + u as usize) as u32))
+                {
+                    let prior = self.remaining[at].fetch_sub(1, Ordering::AcqRel);
+                    assert!(prior > 0, "one Source tree release");
+                }
+            }
+        }
     }
     fn prepare(geo: crate::raster::Geo, m: &[[f32; 16]]) -> Result<Self> {
         let [width, height] = geo.dimensions();
@@ -157,12 +341,26 @@ impl NativeKnownTrunks {
             }
         }
         cells.sort_unstable();
+        let mut remaining = Vec::new();
+        remaining.try_reserve_exact(
+            usize::from(!cells.is_empty()) + cells.windows(2).filter(|v| v[0] != v[1]).count(),
+        )?;
+        let mut at = 0;
+        while at < cells.len() {
+            let cell = cells[at];
+            let start = at;
+            while at < cells.len() && cells[at] == cell {
+                at += 1;
+            }
+            remaining.push(AtomicU16::new(u16::try_from(at - start)?));
+        }
         cells.dedup();
         Ok(Self {
             geo,
             width,
             height,
             cells,
+            remaining,
         })
     }
 }
@@ -190,8 +388,18 @@ pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
         .checked_mul(12)
         .and_then(|n| n.checked_add(65536))
         .context("standing source bound")?;
+    // The existing16MiB phase now also escrows ALL source cell counters and
+    // per-instance fall state before Canvas/placement or runtime allocation.
+    // This is a staging bound; only real capacities enter cache retained bytes.
     let available = bytes
-        .checked_sub(source_bytes + MAX_CELLS * 4)
+        .checked_sub(
+            source_bytes
+                + MAX_CELLS * (size_of::<u32>() + size_of::<AtomicU16>())
+                + MAX_TREES * size_of::<Fall>()
+                + size_of::<Vec<Fall>>()
+                + size_of::<Vec<AtomicU16>>()
+                + size_of::<AtomicU64>(),
+        )
         .context("standing source ownership budget")?;
     let d: Source = serde_json::from_slice(raw).context("standing Source metadata")?;
     ensure!(
@@ -280,6 +488,22 @@ pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
     )?;
     let occupancy = NativeKnownTrunks::prepare(geo, &instances.matrices)?;
     let count = instances.count();
+    ensure!(
+        instances.retained_bytes() + occupancy.retained_bytes() + count * size_of::<Fall>()
+            <= 2 * 1024 * 1024,
+        "standing fall retained tile bound"
+    );
+    let mut falls = Vec::new();
+    falls.try_reserve_exact(count)?;
+    for m in &instances.matrices {
+        let ground = world.ground(f64::from(m[12]), -f64::from(m[14]));
+        ensure!(ground.is_finite(), "tree pivot support");
+        falls.push(Fall {
+            direction: AtomicU64::new(f64::NAN.to_bits()),
+            angle: AtomicU64::new(0f64.to_bits()),
+            ground: AtomicU64::new(ground.to_bits()),
+        });
+    }
     let mut result = Prepared {
         stats: Stats {
             mapped_trees: d.trees.len(),
@@ -296,6 +520,8 @@ pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
         },
         instances,
         occupancy,
+        falls,
+        revision: AtomicU64::new(0),
     };
     result.stats.cpu_bytes = result.retained_bytes();
     ensure!(

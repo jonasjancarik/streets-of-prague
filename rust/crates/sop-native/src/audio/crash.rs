@@ -39,10 +39,16 @@ pub struct Input {
 /// Actual Source board identity, disjoint from car/bin scalar cooldown keys.
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct BoardKey {pub epoch:u32,pub tile:[u32;2],pub wall:u32,pub bay:u32,pub digest:[u8;32]}
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub struct TreeKey {pub epoch:u32,pub tile:[u32;2],pub ordinal:usize,pub digest:[u8;32]}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) enum SourceKey {Board(BoardKey),Tree(TreeKey)}
+#[derive(Clone,Copy,Debug)]
+pub struct TreeInput {pub key:TreeKey,pub speed:f64,pub x:f64,pub y:f64}
 #[derive(Clone,Copy,Debug)]
 pub struct BoardInput {pub key:BoardKey,pub speed:f64,pub mass:f64,pub x:f64,pub y:f64}
 #[derive(Clone,Copy)]
-struct BoardRecent {key:BoardKey,time:f64,speed:f64}
+struct BoardRecent {key:SourceKey,time:f64,speed:f64}
 #[derive(Clone, Copy, Debug)]
 pub struct Listener {
     pub x: f64,
@@ -192,7 +198,7 @@ impl Control {
     }
     pub fn begin_epoch(&mut self, _epoch: u64) {self.state.boards.fill(None);} // actual context/actor lifetimes own this state
     pub fn inspect(&mut self,input:Input,listener:Listener,clock:impl FnMut()->f64)->Result<Inspection<'_>,Error>{self.inspect_keyed(input,listener,clock,None)}
-    fn inspect_keyed(&mut self,input:Input,listener:Listener,mut clock:impl FnMut()->f64,board:Option<BoardKey>)->Result<Inspection<'_>,Error>{
+    fn inspect_keyed(&mut self,input:Input,listener:Listener,mut clock:impl FnMut()->f64,board:Option<SourceKey>)->Result<Inspection<'_>,Error>{
         if ![
             input.x,
             input.y,

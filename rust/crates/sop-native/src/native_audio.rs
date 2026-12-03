@@ -472,6 +472,37 @@ impl Events {
         self.prop_sequence=Some(batch.sequence());Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="Actual sealed Source board invocation, listener and same audio owner")]
+    pub fn tree_knock(
+        &mut self,
+        key: audio::crash::TreeKey,
+        speed: f64,
+        point: [f64; 3],
+        listener: audio::PassingListener,
+        sound: Option<&mut audio::Sound>,
+    ) -> Result<(), &'static str> {
+        if !audio::crash::source_emits(speed, true) {
+            return Ok(());
+        }
+        let ears = audio::CrashListener {
+            x: listener.x,
+            y: listener.y,
+            occupied: listener.occupied.map(|c| c.key),
+            right: listener.right,
+        };
+        if let Some(sound) = sound {
+            let _ = sound.tree_crash(
+                audio::crash::TreeInput {
+                    key,
+                    speed,
+                    x: point[0],
+                    y: -point[2],
+                },
+                ears,
+            );
+        }
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments,reason="Actual sealed Source board invocation, listener and same audio owner")]
     pub fn board_knock(&mut self,sequence:u64,board:&sop_world::building_close::Board,speed:f64,mass:f64,point:[f64;3],listener:audio::PassingListener,sound:Option<&mut audio::Sound>)->Result<(),&'static str>{
         if !audio::crash::source_emits(speed,true){return Ok(());}
         let source=board.key();let key=audio::crash::BoardKey{epoch:self.epoch,tile:[source.ticket.tile.0,source.ticket.tile.1],wall:source.wall,bay:board.ordinal(),digest:source.digest};

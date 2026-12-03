@@ -2632,6 +2632,7 @@ impl App {
         }
         // R2 preparation follows the real Source arrest transition below.
         // R1 retains its existing pre-step boundary.
+        if !self.police_sight_ready()? {return Ok(false);}
         if !self.options.rapier_r2 && !self.begin_r1_fixed(dt)? {return Ok(false);}
         if let Some(error) = &self.cycle_error {
             anyhow::bail!("native cycle view: {error}");
@@ -2879,6 +2880,8 @@ impl App {
         let board_listener=traffic_listener(&self.game,self.camera,self.car_key());
         let events=&mut self.audio_events;let mut board_sound=self.sound.as_mut();
         self.physics.with_board_knocks(u64::from(self.scene_epoch),|sequence,source,speed,mass,point,_by|events.board_knock(sequence,source,speed,mass,point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
+        #[cfg(feature="rapier-physics")]
+        self.physics.with_tree_knocks(u64::from(self.scene_epoch),|hit|events.tree_knock(audio::crash::TreeKey{epoch:self.scene_epoch,tile:[hit.ticket.tile.0,hit.ticket.tile.1],ordinal:hit.ordinal,digest:hit.digest},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
         // Optional city graph/bank waits do not stop the source job clock.
         // Existing CPU owners can update an accepted job while new acceptance
         // still requires actual GPU pictures through RenderReady.preflight.
@@ -8461,6 +8464,7 @@ impl ApplicationHandler<Event> for App {
                         StreamView {
                             eye,
                             photo_target:photo_interest.map(|p|p.terrain),
+                            support_target:self.police.sight_target,
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self
                                 .pending_restore

@@ -11,7 +11,7 @@ pub mod ridden;
 pub mod driver;
 mod owned;
 mod r2;
-mod trunks;
+pub mod trunks;
 mod steps;
 pub mod prop_impacts;
 pub mod npc_prop_impacts;

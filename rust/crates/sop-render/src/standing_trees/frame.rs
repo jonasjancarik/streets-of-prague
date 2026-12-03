@@ -44,6 +44,7 @@ struct Tile {
     world: Weak<sop_world::bounded::World>,
     mask: Vec<u8>,
     seen: bool,
+    revision:u64,
 }
 pub(super) struct Frame {
     tiles: Vec<Tile>,
@@ -189,6 +190,7 @@ impl Frame {
                         world: weak,
                         mask,
                         seen: false,
+                        revision:data.revision(),
                     });
                     changed = true;
                     self.tiles.len() - 1
@@ -196,8 +198,10 @@ impl Frame {
             };
             let tile = &mut self.tiles[pos];
             tile.seen = true;
+            if tile.revision!=data.revision(){tile.revision=data.revision();changed=true;}
             if changed {
-                for (i, m) in data.instances.matrices.iter().enumerate() {
+                for i in 0..data.instances.count() {
+                    let m=data.matrix(i).expect("same admitted Source instance");
                     let x = f64::from(m[12]) - input.camera.eye[0];
                     let z = f64::from(m[14]) - input.camera.eye[2];
                     let radius = f64::from(
@@ -300,7 +304,7 @@ impl Frame {
                     .unwrap();
                 let s = &data.instances;
                 let broad = s.count() - s.big - s.shrubs - s.conifers;
-                for (i, m) in s.matrices.iter().enumerate() {
+                for (i, _m) in s.matrices.iter().enumerate() {
                     let group = if i < broad {
                         0
                     } else if i < broad + s.big {
@@ -331,7 +335,7 @@ impl Frame {
                         return;
                     }
                     self.packed.push(Packed {
-                        matrix: *m,
+                        matrix: data.matrix(i).expect("same admitted Source instance"),
                         color_year: [
                             s.colours[i][0],
                             s.colours[i][1],

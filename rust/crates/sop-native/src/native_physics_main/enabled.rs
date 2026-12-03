@@ -378,6 +378,9 @@ impl State {
     pub fn kick_boards(&mut self,epoch:u64,walker:&sop_core::player::Walker,level:i32,active:bool)->Result<()>{
         if let Some(scene)=&mut self.scene{scene.kick_boards(epoch,walker,level,active).map_err(|e|anyhow::anyhow!("actual Source board foot contact: {e:?}"))?;}Ok(())
     }
+    pub fn with_tree_knocks(&mut self,epoch:u64,mut consume:impl FnMut(crate::native_physics::trunks::TreeKnock)->Result<()>)->Result<()> {
+        if let Some(scene)=&mut self.scene{for hit in scene.take_tree_knocks(epoch).map_err(|e|anyhow::anyhow!("Source tree receipt: {e:?}"))?.into_iter().flatten(){consume(hit)?;}}Ok(())
+    }
     pub fn with_board_knocks(&mut self,epoch:u64,mut consume:impl FnMut(u64,&sop_world::building_close::Board,f64,f64,[f64;3],Option<sop_core::city_identity::CityActorId>)->Result<()>)->Result<()>{
         let Some(scene)=&mut self.scene else{return Ok(());};let batch=scene.take_board_knocks(epoch).map_err(|e|anyhow::anyhow!("Source board receipt: {e:?}"))?;
         let sequence=batch.sequence().context("Source board receipt sequence")?;

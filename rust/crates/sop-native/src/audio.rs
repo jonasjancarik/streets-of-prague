@@ -916,6 +916,12 @@ impl Sound {
         self.crashes
             .submit(input, listener, || clock.clock_frames(), || uniform(random))
     }
+    pub fn tree_crash(&mut self, input: crash::TreeInput, listener: CrashListener) -> CrashSubmission {
+        let clock = &self.mix;
+        let random = &mut self.random;
+        self.crashes
+            .submit_tree(input, listener, || clock.clock_frames(), || uniform(random))
+    }
     pub fn board_crash(&mut self,input:crash::BoardInput,listener:CrashListener)->CrashSubmission {
         let clock=&self.mix;let random=&mut self.random;
         self.crashes.submit_board(input,listener,||clock.clock_frames(),||uniform(random))

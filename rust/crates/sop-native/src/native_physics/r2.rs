@@ -52,6 +52,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + actors::CAPACITY*64 // additional cold swept trunk bounds
         + (actors::CAPACITY+2)*128 // presolve dynamic pair motion table
         + 512
+        + 2*std::mem::size_of::<[Option<super::trunks::TreeKnock>;super::trunks::CAPACITY]>() // live/drained tree timber receipts
         + bodies.next_power_of_two() * (size_of::<RigidBody>() + 32)
         + colliders.next_power_of_two() * (size_of::<Collider>() + 32)
         + bodies * 4 * size_of::<ColliderHandle>()
@@ -251,7 +252,7 @@ impl Scene {
     /// One actual solved-world/manifold scan shared by player, owned and NPC bodies.
     /// Returns Source thresholds only; callers apply one selected wall outcome.
     #[allow(clippy::too_many_arguments)]
-    fn solved_world_impacts(&mut self,car:&Car,chassis:Body,velocity:Vector,omega:Vector,vehicle_landing:Option<sop_core::physical::Landing>,mut wall:Option<motion::Impact>)->Result<(Option<motion::Impact>,Option<motion::Impact>),Error>{
+    fn solved_world_impacts(&mut self,car:&mut Car,source:Option<sop_core::city_identity::CityActorId>,chassis:Body,velocity:Vector,omega:Vector,vehicle_landing:Option<sop_core::physical::Landing>,mut wall:Option<motion::Impact>)->Result<(Option<motion::Impact>,Option<motion::Impact>),Error>{
         let collider=chassis.collider;
         let mut landing = vehicle_landing.map(|l| motion::Impact {
             speed: l.speed,
@@ -305,7 +306,7 @@ impl Scene {
                         .position()
                         .transform_point(local);
                     let speed = (velocity + omega.cross(lever)).dot(normal).max(0.);
-                    if let Some(trunks) = self.trunks.as_mut() {
+                    let snap=if let Some(trunks) = self.trunks.as_mut() {
                         trunks.contact(
                             (self.epoch, self.steps),
                             other,
@@ -313,12 +314,17 @@ impl Scene {
                             normal.to_array(),
                             (normal * p.data.impulse).to_array(),
                             speed,
-                        );
+                            (-velocity.z).atan2(velocity.x),source,
+                        )
+                    }else{None};
+                    if let Some((give,first))=snap {
+                        if first {car.damage+=give*2.*0.85;car.knock_dent(point.x,-point.z,speed*give,None).map_err(|_|Error::Invalid)?;}
+                        if give==0.{continue;}
                     }
-                    let vertical = normal.y.abs() > 0.7;
+                    let vertical = snap.is_none() && normal.y.abs() > 0.7;
                     let hit = motion::Impact {
-                        speed,
-                        kind: if vertical {
+                        speed:snap.map_or(speed,|(give,_)|speed*give),
+                        kind: if snap.is_some(){motion::ImpactKind::Post}else if vertical {
                             motion::ImpactKind::Car
                         } else {
                             motion::ImpactKind::Wall
@@ -328,8 +334,8 @@ impl Scene {
                         mass: car.mass(),
                     };
                     let slot = if vertical { &mut landing } else { &mut wall };
-                    if speed > if vertical { 0.8 } else { 1.2 }
-                        && slot.is_none_or(|old| speed > old.speed)
+                    if hit.speed > if vertical { 0.8 } else { 1.2 }
+                        && slot.is_none_or(|old| hit.speed > old.speed)
                     {
                         *slot = Some(hit);
                     }
@@ -590,6 +596,7 @@ impl Scene {
         let before_step = self.steps;
         let mut r = self.r2.take().ok_or(Error::ForeignSource)?;
         let result = (|| {
+            if self.trunks.as_ref().is_some_and(|t|t.pending_knocks()){return Err(Error::ForeignSource);}
             if r.pending
                 || r.hatch.is_some()!=original.is_some()
                 || original.as_ref().is_some_and(|(car,_)|car.external_motion.is_some_and(|s|s.owner!=epoch||s.sequence!=self.steps))
@@ -751,17 +758,19 @@ impl Scene {
                 }
                 let landing=r.riders.slots.iter_mut().flatten().find(|v|v.id==id).ok_or(Error::ForeignSource)?.bike.take_landing();
                 let(v,w)=am.components();
-                let(world_wall,landing)=self.solved_world_impacts(&p.vehicle.car,body,v,w,landing,board_wall)?;
+                let source_damage_before=p.vehicle.car.damage;
+                let(world_wall,landing)=self.solved_world_impacts(&mut p.vehicle.car,Some(id),body,v,w,landing,board_wall)?;
                 let prop_wins=prop_wall.is_some_and(|p|world_wall.is_none_or(|w|p.contact.closing_speed>=w.speed));
                 let world_wall=if prop_wins{r.npc_prop_effects.finish_car(slot,&mut p.vehicle.car,prop_wall)?;None}else{world_wall};
-                let car=&mut p.vehicle.car;let before=car.damage;
+                let car=&mut p.vehicle.car;let before=source_damage_before;
                 let tough=match car.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>car.four_wheel().ok_or(Error::Invalid)?.toughness,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().toughness};
-                let damage=world_wall.map_or(0.,|w|(w.speed-tough).max(0.)*0.85);
+                let damage=world_wall.map_or(0.,|w|if w.kind==motion::ImpactKind::Post{0.}else{(w.speed-tough).max(0.)*0.85});
                 if let Some(t)=self.trunks.as_mut(){t.finish(world_wall,true,damage);}
-                if let Some(hit)=world_wall{car.damage+=damage;car.knock_dent(hit.x,hit.y,hit.speed,None).map_err(|_|Error::Invalid)?;}
+                if let Some(hit)=world_wall&&hit.kind!=motion::ImpactKind::Post{car.damage+=damage;car.knock_dent(hit.x,hit.y,hit.speed,None).map_err(|_|Error::Invalid)?;}
                 if let Some(hit)=landing{car.damage+=hit.speed*2.*0.85;}
                 r.npc_prop_effects.intrinsic(slot,id,[landing.map(|mut hit|{hit.speed*=2.2;hit}),world_wall],before,car.damage)?;
             }
+            self.advance_tree_falls()?;
             r.npc_prop_effects.finish();
             for(i,prop)in self.props.iter_mut().enumerate(){if let Some(hit)=super::benches::landing(&self.backend,prop,props[i])?{r.prop_effects.bench_landing(prop,hit,self.steps)?;}}
             r.prop_effects.finish();
@@ -817,9 +826,9 @@ impl Scene {
                 wall = Some(hit);
             }
         }
-        let (wall,landing)=self.solved_world_impacts(car,chassis,velocity,omega,vehicle_landing,wall)?;
+        let (wall,landing)=self.solved_world_impacts(car,source,chassis,velocity,omega,vehicle_landing,wall)?;
         let toughness = match car.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>car.four_wheel().ok_or(Error::Invalid)?.toughness,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().toughness};
-        let wall_damage = wall.map_or(0., |hit| (hit.speed - toughness).max(0.) * 0.85);
+        let wall_damage = wall.map_or(0., |hit| if hit.kind==motion::ImpactKind::Post{0.}else{(hit.speed - toughness).max(0.) * 0.85});
         if let Some(trunks) = self.trunks.as_mut() {
             trunks.finish(wall, controls.is_some(), wall_damage);
         }
@@ -829,7 +838,7 @@ impl Scene {
             .chain(landing.iter())
             .map(|r| r.speed)
             .fold(0., f64::max);
-        if let Some(hit) = wall {
+        if let Some(hit) = wall && hit.kind!=motion::ImpactKind::Post {
             car.damage += wall_damage;
             car.knock_dent(hit.x, hit.y, hit.speed, None)
                 .map_err(|_| Error::Invalid)?;
