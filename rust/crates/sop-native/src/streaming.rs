@@ -44,6 +44,7 @@ pub struct StreamView {
 }
 pub struct Streaming {
     pub(super) close:crate::native_close_facades::State,
+    pub(super) benches:crate::native_benches::State,
     pub cache: Cache<PreparedTile>,
     pub coverage: Arc<Coverage>,
     pub navigation: crate::navigation::Navigation,
@@ -432,7 +433,7 @@ impl Streaming {
             joined: 1,
             wires,
             wire_revision: 1,
-            shades:crate::native_foot_shade::State::new()?,close:Default::default(),
+            shades:crate::native_foot_shade::State::new()?,close:Default::default(),benches:Default::default(),
             _tram_coordinators_charge:tram_coordinators_charge,
             water:crate::native_water_jobs::State::new()?,_water_charge:water_charge,
             tram_rails:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Rail)?,
@@ -1389,7 +1390,7 @@ impl Ground for Streaming {
         self.ground(x, y)
     }
     fn solid(&self, x: f64, y: f64) -> bool {
-        self.blocked(x, y)||self.close.overlay_cell(0,x,y,0)!=0
+        self.blocked(x, y)||self.close.overlay_cell(0,x,y,0)!=0||self.benches.overlay_cell(&self.cache,0,x,y,0)!=0
     }
     fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
         if level == sop_core::support::ROOFTOP {
@@ -1425,7 +1426,7 @@ impl Ground for Streaming {
                 255
             };
         }
-        self.close.overlay_cell(self.world(x,y).map_or(255,|w|w.cell_at(x,y,level,z)),x,y,level)
+        self.benches.overlay_cell(&self.cache,self.close.overlay_cell(self.world(x,y).map_or(255,|w|w.cell_at(x,y,level,z)),x,y,level),x,y,level)
     }
     fn revision(&self, x: f64, y: f64) -> u64 {
         self.coverage

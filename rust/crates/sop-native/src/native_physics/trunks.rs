@@ -956,7 +956,7 @@ impl Scene {
             .and_then(|b| b.checked_add(primitive))
             .and_then(|b| b.checked_add(candidate_bytes))
             .ok_or(Error::Limit)?;
-        let colliders = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>() + needed + self.doorsteps.as_ref().map_or(0,|s|s.count());
+        let colliders = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>() + needed + self.doorsteps.as_ref().map_or(0,|s|s.count())+self.benches.as_ref().map_or(0,|b|b.count());
         let peak = current
             .checked_add(primitive)
             .and_then(|b| b.checked_add(new_bytes))

@@ -22,6 +22,7 @@ mod raycast_vehicle;
 pub use cook::{CookError, CookLimits, CookStats};
 pub mod bins;
 pub mod boards;
+pub mod benches;
 pub mod pins;
 use backend::{Backend, Body};
 use glam::{DMat4, DQuat, DVec3};
@@ -106,6 +107,7 @@ struct Chunk {
 enum PropSource {
     Bin(sop_world::native_bins::RigidSource),
     Board(std::sync::Weak<sop_world::building_close::Board>),
+    Bench(std::sync::Weak<sop_world::native_benches::Bench>),
 }
 struct Prop {
     row: Option<u32>,
@@ -119,8 +121,11 @@ struct Prop {
     source: PropSource,
 }
 impl Prop {
-    fn tough(&self)->f64 {if self.row.is_some(){bins::TOUGH}else{boards::TOUGH}}
-    fn bin(&self)->Option<&sop_world::native_bins::RigidSource> {match &self.source {PropSource::Bin(b)=>Some(b),PropSource::Board(_)=>None}}
+    fn tough(&self)->f64 {match self.source{PropSource::Bin(_)=>bins::TOUGH,PropSource::Board(_)=>boards::TOUGH,PropSource::Bench(_)=>benches::TOUGH}}
+    fn mass(&self)->f64{match self.source{PropSource::Bin(_)=>bins::MASS,PropSource::Board(_)=>boards::MASS,PropSource::Bench(_)=>benches::MASS}}
+    fn give(&self)->f64{match self.source{PropSource::Bin(_)=>bins::GIVE,PropSource::Board(_)=>boards::GIVE,PropSource::Bench(_)=>benches::GIVE}}
+    fn is_bench(&self)->bool{matches!(self.source,PropSource::Bench(_))}
+    fn bin(&self)->Option<&sop_world::native_bins::RigidSource> {match &self.source {PropSource::Bin(b)=>Some(b),PropSource::Board(_)|PropSource::Bench(_)=>None}}
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Pose {
@@ -302,6 +307,7 @@ pub struct Scene {
     r2_walker_support:Option<pins::Footprint>,
     trunks: Option<Box<trunks::Trunks>>,
     doorsteps: Option<Box<steps::Steps>>,
+    benches:Option<Box<benches::Bank>>,
     pins: pins::Pins,
     poses: Vec<Pose>,
     knocks: Vec<Knock>,
@@ -351,6 +357,7 @@ impl Scene {
             r2_walker_support:None,
             trunks: None,
             doorsteps: None,
+            benches:None,
             pins,
             poses: Vec::with_capacity(limits.props),
             knocks: Vec::with_capacity(limits.props),
@@ -486,6 +493,7 @@ impl Scene {
         {
             steps.check_replace(self.chunks[i].ticket, &cooked.world, cooked.digest)?;
         }
+        if let Some(i)=old&&let Some(b)=&self.benches{b.check_replace(self.chunks[i].ticket,&cooked.world,cooked.digest)?;}
         if old.is_none() && self.chunks.len() == self.limits.chunks {
             return Err(Error::Limit);
         }
@@ -494,7 +502,7 @@ impl Scene {
             .iter()
             .map(|c| c.colliders.len())
             .sum::<usize>()
-            .checked_add(self.trunks.as_ref().map_or(0, |t| t.count()))
+            .checked_add(self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count()))
             .and_then(|n| n.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.count())))
             .ok_or(Error::Limit)?
             .checked_add(cooked.colliders.len())
@@ -538,7 +546,7 @@ impl Scene {
             .iter()
             .map(|c| c.bytes)
             .sum::<usize>()
-            .checked_add(self.trunks.as_ref().map_or(0, |t| t.bytes()))
+            .checked_add(self.trunks.as_ref().map_or(0, |t| t.bytes())+self.benches.as_ref().map_or(0,|b|b.bytes()))
             .and_then(|b| b.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.bytes())))
             .ok_or(Error::Limit)?
             .checked_sub(staged_old)
@@ -558,6 +566,7 @@ impl Scene {
         Ok(old)
     }
     fn commit_install(&mut self, ticket: Ticket, cooked: Cooked, old: Option<usize>) {
+        if let Some(i)=old&&let Some(b)=self.benches.as_mut(){b.replace(self.chunks[i].ticket,ticket,&cooked.world);}
         if let Some(i)=old && let Some(trunks)=self.trunks.as_mut(){
             trunks.replace(self.chunks[i].ticket,ticket,&cooked.world);
         }
@@ -728,7 +737,7 @@ impl Scene {
         let props = self.props.iter().map(|p| {
             let (c, _) = self.backend.pose(p.body);
             let v = self.backend.velocity(p.body);
-            let radius=p.bin().map_or_else(||match &p.source {PropSource::Board(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),_=>radius},|_|radius);
+            let radius=p.bin().map_or_else(||match &p.source {PropSource::Board(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Bench(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),_=>radius},|_|radius);
             let x = c[0];
             let y = -c[2];
             pins::Footprint {
@@ -790,6 +799,7 @@ impl Scene {
                 self.backend.remove_static(h);
             }
         }
+        if let Some(b)=self.benches.as_mut(){b.retire(ticket,&mut self.backend);}
         self.expected.retain(|t| *t != ticket);
         Ok(())
     }
@@ -802,12 +812,12 @@ impl Scene {
         &self,
         consume: impl FnOnce(&[sop_world::native_bins::RigidPose<'_>]) -> T,
     ) -> Result<T, Error> {
-        let mut bins=self.props.iter().filter(|p|p.row.is_some());
+        let mut bins=self.props.iter().filter(|p|p.bin().is_some());
         if self.props.len()>32 || bins.clone().count()!=self.poses.len() {return Err(Error::Backend);}
         let Some(first)=bins.next() else{return Ok(consume(&[]));};
         let first=first.bin().ok_or(Error::ForeignSource)?.pose(self.poses[0].model).map_err(|_|Error::Backend)?;
         let mut output=[first;32];
-        for ((p,pose),slot) in self.props.iter().filter(|p|p.row.is_some()).zip(&self.poses).zip(&mut output) {
+        for ((p,pose),slot) in self.props.iter().filter(|p|p.bin().is_some()).zip(&self.poses).zip(&mut output) {
             *slot=p.bin().ok_or(Error::ForeignSource)?.pose(pose.model).map_err(|_|Error::Backend)?;
         }
         Ok(consume(&output[..self.poses.len()]))
@@ -835,6 +845,7 @@ impl Scene {
             + std::mem::size_of::<boards::Batch>() // escaping drained receipt table; live table is in Self
             + self.trunks.as_ref().map_or(0,|_|trunks::Trunks::records_bytes())
             + self.doorsteps.as_ref().map_or(0,|_|steps::Steps::records_bytes())
+            + self.benches.as_ref().map_or(0,|b|b.records_bytes())
             + self
                 .chunks
                 .iter()
@@ -860,6 +871,7 @@ impl Scene {
                 + base_shape_capacity_bytes(self.limits)
                 + self.trunks.as_ref().map_or(0,|t|t.bytes())
                 + self.doorsteps.as_ref().map_or(0,|s|s.bytes())
+                + self.benches.as_ref().map_or(0,|b|b.bytes())
                 + if self.r2.is_some() {
                     r2::SHAPE_CAPACITY_BYTES
                 } else {
@@ -878,6 +890,7 @@ impl Scene {
     fn refresh_poses(&mut self) -> Result<(), Error> {
         self.poses.clear();
         for p in &self.props {
+            if p.bin().is_none(){continue;}
             let Some(row)=p.row else {continue;};
             let (c, q) = self.backend.pose(p.body);
             self.poses.push(Pose {

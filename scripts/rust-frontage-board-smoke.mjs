@@ -5,6 +5,7 @@ import {walkSourceRoute} from './rust-courier-walk.mjs';
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 export async function boardScenario({call,step,valid,mark,recordWalkRoute,onObstruction,out,pictures,paths,read}){
  const source=s=>s.physics?.boards?.active?.find(b=>b.source.ticket.tile.join('_')==='1_1'&&b.source.wall===1888&&b.source.bay===6);
+ const requireSource=s=>{const b=source(s);assert(b,'actual Restaurant board Scene authority disappeared');return b;};
  let s=await call({op:'status'}),board;const deadline=Date.now()+90000;
  await call({op:'view',view:'eye'});
  while(Date.now()<deadline){s=await call({op:'status'});board=source(s);if(board&&s.close_facades?.boards?.some(b=>b.tile.join('_')==='1_1'&&b.wall===1888&&b.bay===6)){valid(s);break;}await new Promise(r=>setTimeout(r,30));}
@@ -16,9 +17,9 @@ export async function boardScenario({call,step,valid,mark,recordWalkRoute,onObst
  await call({op:'view',view:'eye'});s=await step({},6);
  // Use the genuine Source wall outward direction to approach from the sidewalk. Run
  // towards its current centre, retaining ordinary terrain/collision controls.
- const before=s.audio.boards.observed;for(let i=0;i<120&&!source(s).detached;i++){const p=s.game.walker,c=source(s).centre;await call({op:'orbit',yaw:wrap(Math.atan2(-c[2]-p.y,c[0]-p.x)-p.h),pitch:0});s=await step({throttle:1,run:true},1);valid(s);assert(Math.hypot(p.x-centre[0],p.y+centre[2])<4,'bounded real foot contact');}
- board=source(s);assert(board.detached,'ordinary run did not knock over actual board');assert.deepEqual(board.body_handle,body,'standing-to-moving must retain one real body');
- await step({},30);s=await call({op:'status'});board=source(s);assert(board.detached);assert(Math.hypot(...board.centre.map((v,i)=>v-centre[i]))>.01||board.rotation.some((v,i)=>Math.abs(v-[0,0,0,1][i])>.01),'actual board pose must move');
+ const before=s.audio.boards.observed;for(let i=0;i<120&&!requireSource(s).detached;i++){const p=s.game.walker,c=requireSource(s).centre;await call({op:'orbit',yaw:wrap(Math.atan2(-c[2]-p.y,c[0]-p.x)-p.h),pitch:0});s=await step({throttle:1,run:true},1);valid(s);assert(Math.hypot(p.x-centre[0],p.y+centre[2])<4,'bounded real foot contact');}
+ board=requireSource(s);assert(board.detached,'ordinary run did not knock over actual board');assert.deepEqual(board.body_handle,body,'standing-to-moving must retain one real body');
+ await step({},30);s=await call({op:'status'});board=requireSource(s);assert(board.detached);assert(Math.hypot(...board.centre.map((v,i)=>v-centre[i]))>.01||board.rotation.some((v,i)=>Math.abs(v-[0,0,0,1][i])>.01),'actual board pose must move');
  assert(s.audio.boards.observed>before,'typed timber receipt absent');const receipt=s.audio.boards.recent.find(r=>r.source.wall===1888&&r.source.bay===6);assert(receipt&&receipt.mass===12&&receipt.speed>=1.2,'actual Source first-knock timber parameters');
  mark('actual-Restaurant-board-ordinary-foot-knock',s);await capture('Restaurant-board-knocked',board.centre);
  // Recreate only GPU resources while the same real body is paused. No birth

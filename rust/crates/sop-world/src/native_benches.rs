@@ -19,6 +19,13 @@ use std::{
 };
 pub const MAX_INSTANCES: usize = 1024;
 pub const MAX_PREP: usize = 64 * 1024 * 1024;
+/// Borrowed current-source input shared by the native standing/body transaction.
+#[derive(Clone,Copy)]
+pub struct LiveSource<'a>{
+    pub ticket:Ticket,
+    pub receipt:&'a Arc<Receipt>,
+    pub world:&'a Arc<World>,
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Instance {
     pub row: u32,

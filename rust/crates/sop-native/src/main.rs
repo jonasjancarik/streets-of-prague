@@ -14,6 +14,7 @@ mod native_audio_settings;
 mod native_controls_help;
 mod native_first_person_settings;
 mod native_bin_assets;
+mod native_benches;
 #[cfg(feature="rapier-physics")]
 #[allow(dead_code, reason="Strict legacy contracts also remain covered by standalone CPU checks")]
 mod native_physics;
@@ -4457,6 +4458,7 @@ impl App {
                         Ok(()) => {},
                         Err(error) => bin_error = Some(format!("{error:#}")),
                     }
+                    if bin_error.is_none(){match renderer.prepare_furniture_benches(&source.benches).await.and_then(|ready|renderer.install_furniture_benches(&source.benches,ready)){Ok(())=>{},Err(error)=>bin_error=Some(format!("bench material/model: {error:#}")),}}
                 }
                 if let Some(source) = signal_head_source {
                     match renderer.prepare_signal_heads(&source).await
@@ -5053,6 +5055,7 @@ impl App {
             record["facades"] = stream.facade_status();
             record["wires"] = self.wires_status();
             record["bins"] = self.bins_status();
+            record["benches"] = self.streaming.as_ref().map(|s|s.benches.status()).into();
             record["physics"] = self.physics_status();
             record["save_transfer"] = self.transfer.status();
             record["tiles"] = stream.cache.counts().coarse_ready.into();
@@ -5253,6 +5256,12 @@ impl App {
             tiles,
             rigid,
         ))??;
+        if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
+            self.physics.enable_benches(true);
+            let result=stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()));
+            self.physics.hold_benches(result.is_err());
+            stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));result?;
+        }
         Ok(())
     }
     fn near_traffic_status(&self) -> serde_json::Value {
@@ -6853,6 +6862,7 @@ impl App {
             value["facades"] = self.streaming.as_ref().map(|s| s.facade_status()).into();
             value["wires"] = self.wires_status();
             value["bins"] = self.bins_status();
+            value["benches"] = self.streaming.as_ref().map(|s|s.benches.status()).into();
         value["physics"] = self.physics_status();
             value["save_transfer"] = self.transfer.status();
             value["game_hud"] = self.game_hud_status();
@@ -9492,6 +9502,7 @@ fn main() -> Result<()> {
             metadata["tile_sound"] = stream.sound_status();
             metadata["wires"] = app.wires_status();
             metadata["bins"] = app.bins_status();
+            metadata["benches"] = app.streaming.as_ref().map(|s|s.benches.status()).into();
             metadata["physics"] = app.physics_status();
             metadata["save_transfer"] = app.transfer.status();
         }

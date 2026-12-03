@@ -450,7 +450,7 @@ impl Events {
         for r in batch.records().filter(|r|(r.body.map_or(original_key,|id|id.encoded())==occupied_key)==(phase==0)){
             let Some(n)=r.notice else{continue};
             let body_key=r.body.map_or(original_key,|id|id.encoded());
-            let input=audio::CrashInput{a:if n.by_prop{batch.prop_key(r.row)}else{body_key},b:n.by_prop.then_some(body_key),kind:audio::CrashKind::Bin,speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
+            let input=audio::CrashInput{a:if n.by_prop{batch.prop_key(r.row)}else{body_key},b:(!r.rule.landing()&&n.by_prop).then_some(body_key),kind:if r.rule.is_bench(){audio::CrashKind::Timber}else{audio::CrashKind::Bin},speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
             self.sequence+=1;self.crash_total+=1;
             let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
             let result=sound.as_deref_mut().map(|s|s.crash(input,ears));
@@ -463,7 +463,7 @@ impl Events {
         for event in npcs.intrinsic(){self.crashes(sop_core::play::native_car::Impacts::from_records([event.records[0],None]).map_err(|_|"R2 NPC landing event")?,event.body.encoded(),listener,sound.as_deref_mut())?;}
         for event in npcs.events(){
             let r=&event.contact;let Some(n)=r.notice else{continue};let body_key=r.body.unwrap().encoded();
-            let input=audio::CrashInput{a:if n.by_prop{npcs.prop_key(r.row)}else{body_key},b:n.by_prop.then_some(body_key),kind:if matches!(r.rule,crate::native_physics::prop_impacts::Rule::StandingWall){audio::CrashKind::Wall}else{audio::CrashKind::Bin},speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
+            let input=audio::CrashInput{a:if n.by_prop{npcs.prop_key(r.row)}else{body_key},b:(!r.rule.landing()&&n.by_prop).then_some(body_key),kind:if r.rule.standing(){audio::CrashKind::Wall}else if r.rule.is_bench(){audio::CrashKind::Timber}else{audio::CrashKind::Bin},speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
             self.sequence+=1;self.crash_total+=1;let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
             let result=sound.as_deref_mut().map(|s|s.crash(input,ears));if self.crashes.len()==HISTORY{self.crashes.pop_front();}self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
         }
@@ -604,6 +604,13 @@ mod tests {
         let before=events.crash_total;
         assert!(events.crashes_with_r2_props_and_npcs(Default::default(),original,audio_fixture(1,1,false),Some(intrinsic_audio_fixture(1,1,lease.id())),crash_listener(original,&game),None).is_err());
         assert_eq!(events.crash_total,before);
+    }
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn bench_ground_timber_has_real_prop_key_and_no_invented_car_target(){
+        let mut events=Events::default();let game=Game::default();let car=events.car_key();
+        events.crashes_with_r2_props(Default::default(),car,crate::native_physics::prop_impacts::bench_landing_audio_fixture(1,1),crash_listener(car,&game),None).unwrap();
+        let r=events.crashes.back().unwrap();assert_eq!(r.input.kind,audio::CrashKind::Timber);assert_eq!(r.input.a,(1u64<<32)|0x8000_0000|899);assert_eq!(r.input.b,None);assert_eq!(r.input.mass,90.);
     }
     #[cfg(feature="rapier-physics")]
     #[test]

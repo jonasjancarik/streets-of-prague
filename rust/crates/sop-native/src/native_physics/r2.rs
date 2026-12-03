@@ -273,6 +273,7 @@ impl Scene {
             .flat_map(|c| c.colliders.iter().copied())
             .chain(trunk_handles.into_iter().flatten())
             .chain(step_handles.into_iter().flatten())
+            .chain(self.benches.iter().flat_map(|b|b.handles()))
         {
             let Some(pair) = self
                 .backend
@@ -762,6 +763,7 @@ impl Scene {
                 r.npc_prop_effects.intrinsic(slot,id,[landing.map(|mut hit|{hit.speed*=2.2;hit}),world_wall],before,car.damage)?;
             }
             r.npc_prop_effects.finish();
+            for(i,prop)in self.props.iter_mut().enumerate(){if let Some(hit)=super::benches::landing(&self.backend,prop,props[i])?{r.prop_effects.bench_landing(prop,hit,self.steps)?;}}
             r.prop_effects.finish();
             Ok((a, other))
         })();
@@ -962,7 +964,7 @@ mod tests {
         let proposed=records;
         eprintln!("Ridden preflight BikeInline={} Wheel={} Vector={} per_controller={npc_controller} actor_pairs={actor_pairs} conservative_records={proposed}",size_of::<super::super::bike::Bike>(),size_of::<rapier3d_f64::control::Wheel>(),size_of::<rapier3d_f64::math::Vector>());
         assert!(records < super::super::OWNER_RECORD_BYTES);
-        let aggregate=records+139*105+64*1024+128*1024+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes();
+        let aggregate=records+139*105+64*1024+128*1024+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::bench_record_capacity_bytes(Limits::default());
         eprintln!("Actual Prague aggregate owner reservation={aggregate}/{} fixed_scene_inline={} key={} proxy_slots={} road_dynamic_slots={} solver_pairs={} host_pairs={}",super::super::OWNER_RECORD_BYTES,size_of::<Scene>(),size_of::<actors::Key>(),actors::PROXY_CAPACITY,actors::CAPACITY,actors::contact_capacity::SOLVER_PAIRS,actors::contact_capacity::HOST_CAR_PAIRS);
         assert!(aggregate<=super::super::OWNER_RECORD_BYTES);
         assert!(size_of::<Scene>()<64*1024);

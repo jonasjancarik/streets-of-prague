@@ -95,7 +95,7 @@ pub(super) fn same(a: &Board, b: &Board) -> bool {
 fn of(prop: &Prop) -> Option<Arc<Board>> {
     match &prop.source {
         PropSource::Board(w) => w.upgrade(),
-        PropSource::Bin(_) => None,
+        PropSource::Bin(_)|PropSource::Bench(_) => None,
     }
 }
 /// No body or Source owner mutates until the adjacent publish after stair admission.
@@ -115,6 +115,7 @@ impl Scene {
     pub fn board_status(&self) -> serde_json::Value {
         serde_json::json!({"capacity":CAPACITY,"same_prop_pool":32,"body_mass":MASS,"tough":TOUGH,"give":GIVE,"records_bytes":Self::board_record_capacity_bytes(),"active":self.props.iter().filter_map(|p|{let b=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"source":{"ticket":b.key().ticket,"wall":b.key().wall,"bay":b.ordinal(),"digest":b.key().digest},"centre":c,"rotation":q,"detached":p.detached,"sleeping":self.backend.sleeping(p.body),"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
     }
+    pub fn remaining_board_capacity(&self)->usize{self.limits.props-self.props.iter().filter(|p|p.row.is_some()).count()}
     pub fn board_count(&self) -> usize {
         self.props.iter().filter(|p| p.row.is_none()).count()
     }
@@ -443,7 +444,7 @@ pub(super) fn contact(
                 events,
                 prop,
                 hit.closing * (MASS / 300.).sqrt().clamp(0.3, 1.),
-                car.mass(),
+                MASS,
                 hit.point.to_array(),
                 by,
             )?;

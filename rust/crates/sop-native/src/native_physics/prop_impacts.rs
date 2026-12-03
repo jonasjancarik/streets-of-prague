@@ -2,8 +2,9 @@
 use super::{
     Error, Prop,
     backend::{Backend, Body},
-    bins,
 };
+#[cfg(test)]
+use super::bins;
 use rapier3d_f64::math::Vector;
 use sop_core::driving::Car;
 pub const PROP_CAPACITY:usize=32;
@@ -14,6 +15,16 @@ pub enum Rule {
     Detachment,
     DetachedBody,
     StandingWall,
+    BenchDetachment,
+    BenchDetachedBody,
+    BenchStandingWall,
+    BenchLanding,
+}
+impl Rule {
+    pub fn is_bench(self)->bool{matches!(self,Self::BenchDetachment|Self::BenchDetachedBody|Self::BenchStandingWall|Self::BenchLanding)}
+    pub fn landing(self)->bool{matches!(self,Self::BenchLanding)}
+    pub fn standing(self)->bool{matches!(self,Self::StandingWall|Self::BenchStandingWall)}
+    pub fn detachment(self)->bool{matches!(self,Self::Detachment|Self::BenchDetachment)}
 }
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct Notice {
@@ -200,6 +211,17 @@ impl Default for Effects {
     }
 }
 impl Effects {
+    pub(super) fn bench_landing(&mut self,prop:&mut Prop,hit:Solved,sequence:u64)->Result<(),Error>{
+        if !prop.is_bench()||!prop.detached||hit.closing<=2.5||prop.heard_step.is_some_and(|s|(sequence-s)as f64*super::DT<=0.25){return Ok(())}
+        prop.heard_step=Some(sequence);
+        let heard=hit.closing*(super::benches::MASS/300.).sqrt().clamp(0.3,1.);
+        let receipt=Receipt{body:None,row:prop.row.ok_or(Error::ForeignSource)?,home:prop.home,source_digest:prop.digest,rule:Rule::BenchLanding,first_fixed_response:false,point:hit.point.to_array(),normal:hit.normal.to_array(),impulse_to_prop:hit.impulse.to_array(),closing_speed:hit.closing,fixing_speed:None,damage:0.,dent_force:0.,heard,notice:(heard>=1.2).then_some(Notice{by_prop:true,speed:heard,mass:super::benches::MASS})};
+        // Same64-slot table. A row just heard against a car cannot emit here.
+        // At saturation fold only an unheard, no-damage/no-dent diagnostic of
+        // THIS row into its actual landing. No observable event is discarded.
+        let slot=if self.len<CAPACITY{let i=self.len;self.len+=1;i}else{self.records.iter().position(|r|r.is_some_and(|r|r.row==receipt.row&&r.home==receipt.home&&r.source_digest==receipt.source_digest&&r.notice.is_none()&&r.damage==0.&&r.dent_force==0.)).ok_or(Error::Limit)?};
+        self.records[slot]=Some(receipt);self.total=self.total.checked_add(1).ok_or(Error::Limit)?;self.notices=self.notices.checked_add(u64::from(receipt.notice.is_some())).ok_or(Error::Limit)?;Ok(())
+    }
     pub fn preflight(&self, car: &Car, count: usize, max_speed: f64) -> Result<(), Error> {
         if self.pending {
             return Err(Error::ForeignSource);
@@ -212,8 +234,8 @@ impl Effects {
                 .is_none_or(|d| d.version().checked_add(CAPACITY as u64 + 1).is_none()))
             || !max_speed.is_finite()
             || !car.damage.is_finite()
-            || !(car.damage + max_speed * bins::GIVE * 0.5 * 0.85 * CAPACITY as f64).is_finite()
-            || !(self.damage + max_speed * bins::GIVE * 0.5 * 0.85 * CAPACITY as f64).is_finite()
+            || !(car.damage + max_speed * super::benches::GIVE * 0.5 * 0.85 * CAPACITY as f64).is_finite()
+            || !(self.damage + max_speed * super::benches::GIVE * 0.5 * 0.85 * CAPACITY as f64).is_finite()
         {
             return Err(Error::Limit);
         }
@@ -291,7 +313,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
         let Some(hit) = solved(b, chassis, prop.body, am, bm)? else {
             return Ok(None);
         };
-        let fallback = !prop.detached && bins::detaches(hit.closing);
+        let fallback = !prop.detached && hit.closing>prop.tough();
         let fixing = prop.pending_fixing.filter(|_|prop.pending_fixing_by==source)
             .or_else(|| fallback.then_some(hit.closing));
         let (rule, damage, dent_force, heard, notice) = if let Some(speed) = fixing {
@@ -301,11 +323,11 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
             }
             prop.pending_fixing = None;
             prop.heard_step = Some(sequence);
-            let heard = speed * (bins::MASS / 300.).sqrt().clamp(0.3, 1.);
+            let heard = speed * (prop.mass() / 300.).sqrt().clamp(0.3, 1.);
             (
                 Rule::Detachment,
-                speed * bins::GIVE * 0.5 * 0.85,
-                speed * bins::GIVE,
+                speed * prop.give() * 0.5 * 0.85,
+                speed * prop.give(),
                 heard,
                 (heard >= 1.2).then_some(Notice {
                     by_prop: false,
@@ -314,7 +336,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
                 }),
             )
         } else if prop.detached {
-            let heard = hit.closing * (bins::MASS / 300.).sqrt().clamp(0.3, 1.);
+            let heard = hit.closing * (prop.mass() / 300.).sqrt().clamp(0.3, 1.);
             let allowed = hit.closing > 1.5
                 && prop
                     .heard_step
@@ -326,7 +348,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
                 Rule::DetachedBody,
                 0.,
                 if hit.closing > 3. {
-                    hit.closing * (bins::MASS / 150.).sqrt().clamp(0.3, 1.)
+                    hit.closing * (prop.mass() / 150.).sqrt().clamp(0.3, 1.)
                 } else {
                     0.
                 },
@@ -334,13 +356,14 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
                 (allowed && heard >= 1.2).then_some(Notice {
                     by_prop: true,
                     speed: heard,
-                    mass: bins::MASS,
+                    mass: prop.mass(),
                 }),
             )
         } else {
             (Rule::StandingWall, 0., 0., 0., None)
         };
-        let standing = matches!(rule, Rule::StandingWall);
+        let rule=if prop.is_bench(){match rule{Rule::Detachment=>Rule::BenchDetachment,Rule::DetachedBody=>Rule::BenchDetachedBody,Rule::StandingWall=>Rule::BenchStandingWall,_=>unreachable!()}}else{rule};
+        let standing=rule.standing();
         if damage > 0. {
             car.damage += damage;
         }
@@ -433,6 +456,10 @@ pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
 pub(crate) fn owned_audio_fixture(epoch:u64,sequence:u64,id:sop_core::city_identity::CityActorId)->Batch{
     let mut batch=audio_fixture(epoch,sequence,false);batch.owned=Some(id);
     let r=batch.records[0].as_mut().unwrap();r.body=Some(id);r.notice.as_mut().unwrap().mass=2200.;batch
+}
+#[cfg(test)]
+pub(crate) fn bench_landing_audio_fixture(epoch:u64,sequence:u64)->Batch{
+    let mut batch=audio_fixture(epoch,sequence,true);let r=batch.records[0].as_mut().unwrap();r.row=899;r.rule=Rule::BenchLanding;r.notice.as_mut().unwrap().mass=super::benches::MASS;batch
 }
 
 /// Genuine Source row/model/rules, explicit primitive contact setup. This
