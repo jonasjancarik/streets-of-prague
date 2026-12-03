@@ -2,6 +2,39 @@
 
 ## Playable integration checkpoint, 3 December
 
+Current native candidate is immutable `91030d28`, native source `76a67d6a`.
+The combined strict/default, affected ownership/publication/save checks, release
+and shared Wasm build pass. The first R21 cross-tile passage route
+`1796265774887-3608` passes in27.2s with six ordinary TPV/eye/overhead views;
+reviewed views show the actual authored openings and continuous floors/lining.
+Earlier build/route failures remain recorded, including two corrected fixture
+assumptions; this does not close the whole world or performance stage.
+
+Home now passes its12 OBUV close views after waiting for actual current-owner
+publication following each ordinary camera move. The combined board/house route
+then exhausts the observer's24-receipt allowance across several genuine goals.
+Bounded per-goal receipts and a genuine local-doorstep funicular walk are being
+checked on the same binary, without another native build. No board or complete
+funicular lifecycle pass is claimed yet.
+
+Bus reaches the real platform and observes boarding/alighting demand, then
+holds on a pending civilian constructor/figure readiness cycle. Its owner is
+returning the complete parked-constructor and real FigureKit consumer fix.
+Police retries expose real missing patrol sight-support coverage and an actual
+small breakable tree at52_60/4; the physics owner is connecting coverage before
+fixed-step credit and genuine Source tree falling/render/grid consumers.
+These are runtime blockers, not observer passes or grounds for dropping actors.
+
+Browser touch/pedals/one-hand driving is integrated as `e2fa6c86`, with shared
+Rust policy and real pointer controls. Immutable bundle `6a06bec103f1` passes
+WebGPU `1796264484393-23788` and WebGL2 `1796264523521-744`, including Source
+saves, bounded audio gates and recovery/context loss. Reviewed phone portrait,
+landscape, eye and overhead views are accepted for this bounded software slice.
+Failed earlier appearance/setup receipts remain failed. Physical mobile devices,
+full browser city/Rapier/audio/input/XR and remaining platform gates stay open.
+
+The paragraphs below retain the preceding checkpoint and failure history.
+
 R21 source now integrates actual worker admission (`9c548c71`), the shared
 regular/captured neighboring-passage publisher (`141e1fea`) and complete movable
 Restaurant boards (`4335961a`). Actual52_60 plain368MiB and maximum384MiB produce
