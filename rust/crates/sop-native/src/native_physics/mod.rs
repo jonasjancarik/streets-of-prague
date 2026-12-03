@@ -52,6 +52,10 @@ pub enum Error {
     Outside([f64; 2]),
     Pinned(TileId),
     Backend,
+    BackendAt(&'static str),
+}
+impl Error {
+    fn at(self,phase:&'static str)->Self{if self==Self::Backend{Self::BackendAt(phase)}else{self}}
 }
 #[derive(Clone, Copy)]
 pub struct Limits {

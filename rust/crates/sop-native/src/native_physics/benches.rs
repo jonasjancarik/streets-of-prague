@@ -175,20 +175,18 @@ pub(super) fn landing(
             if n.y >= -0.25 {
                 continue;
             }
-            let mut seen = 0u32;
+            let mut seen = super::backend::SolverPoints::default();
             for sc in &manifold.data.solver_contacts {
                 let i = (sc.contact_id[0] & 0x7fff_ffff) as usize;
-                if i >= 32 || i >= manifold.points.len() {
-                    return Err(Error::Backend);
-                }
-                if seen & (1 << i) != 0 {
+                if !seen.insert(i, manifold.points.len())
+                    .map_err(|e| e.at("benches solver contact index"))?
+                {
                     continue;
                 }
-                seen |= 1 << i;
                 let p = &manifold.points[i];
                 let lambda = p.data.impulse;
                 if !lambda.is_finite() || lambda < 0. {
-                    return Err(Error::Backend);
+                    return Err(Error::BackendAt("benches solver impulse/finite state"));
                 }
                 if lambda == 0. {
                     continue;
@@ -228,7 +226,7 @@ pub(super) fn landing(
         || !hit.impulse.is_finite()
         || !speed.is_finite()
     {
-        return Err(Error::Backend);
+        return Err(Error::BackendAt("benches solver impulse/finite state"));
     }
     Ok(Some(hit))
 }

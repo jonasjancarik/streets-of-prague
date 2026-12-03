@@ -409,21 +409,19 @@ impl Proxies {
                 // Cuboid Hatch versus the preflighted primitive peer: no
                 // composite/subshape transforms or soft-surface materials.
                 let n = manifold.data.normal * if first { 1. } else { -1. };
-                let mut seen = 0u32;
+                let mut seen = super::backend::SolverPoints::default();
                 let mut sum = 0.;
                 for sc in &manifold.data.solver_contacts {
                     let i = (sc.contact_id[0] & 0x7fff_ffff) as usize;
-                    if i >= 32 || i >= manifold.points.len() {
-                        return Err(Error::Backend);
-                    }
-                    if seen & (1u32 << i) != 0 {
+                    if !seen.insert(i, manifold.points.len())
+                        .map_err(|e| e.at("actors solver contact index"))?
+                    {
                         continue;
                     }
-                    seen |= 1u32 << i;
                     let p = &manifold.points[i];
                     let lambda = p.data.impulse;
                     if !lambda.is_finite() || lambda < 0. {
-                        return Err(Error::Backend);
+                        return Err(Error::BackendAt("actors solver impulse/finite state"));
                     }
                     let (local, dh, dp) = if first {
                         (p.local_p1, p.data.solver_dp1, p.data.solver_dp2)
@@ -451,7 +449,7 @@ impl Proxies {
             if total > 0. {
                 let point = weighted_point / total;
                 if !point.is_finite() || !impulse.is_finite() || self.len >= CONTACT_CAPACITY {
-                    return Err(Error::Backend);
+                    return Err(Error::BackendAt("actors solver impulse/finite state"));
                 }
                 let hatch_velocity = weighted_velocity / total;
                 self.contacts[self.len] = Some(Contact {

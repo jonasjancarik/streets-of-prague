@@ -591,7 +591,7 @@ impl Scene {
     fn run_r2_frame(&mut self,epoch:u64,mut original:Option<(&mut Car,Option<Controls>)>,mut owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<Controls>)>,input:&Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut super::ridden::Inputs<'_>)->Result<(Option<native_car::Step>,Option<native_car::Step>),Error>{
         self.check_epoch(epoch)?;
         if self.fault || self.steps == u64::MAX {
-            return Err(Error::Backend);
+            return Err(Error::BackendAt("prior world fault/step overflow"));
         }
         let before_step = self.steps;
         let mut r = self.r2.take().ok_or(Error::ForeignSource)?;
@@ -642,7 +642,7 @@ impl Scene {
             r.proxies.before(&mut self.backend, input)?;
             let before=original.as_ref().map(|(car,_)|[car.x,car.y]);
             let peer_before = owned.as_ref().map(|(_, c, _)| [c.x, c.y]);
-            if let Some(h)=r.hatch.as_mut(){h.update(&mut self.backend,original.as_ref().unwrap().1,tires.unwrap())?;}
+            if let Some(h)=r.hatch.as_mut(){h.update(&mut self.backend,original.as_ref().unwrap().1,tires.unwrap()).map_err(|e|e.at("Hatch wheel update"))?;}
             if let Some((_, source, ctl)) = owned.as_ref() {
                 r.owned.as_mut().unwrap().hatch.update(
                     &mut self.backend,
@@ -677,7 +677,7 @@ impl Scene {
                     if let Some(hit) = self
                         .backend
                         .standing_contact(body, prop.body)
-                        .map_err(|_| Error::Backend)?
+                        .map_err(|_| Error::BackendAt("standing prop witness"))?
                     {
                         let b = &self.backend.world.bodies[body.body];
                         let speed = b
@@ -702,11 +702,11 @@ impl Scene {
             self.backend.step();
             self.steps += 1;
             if !self.backend.finite() {
-                return Err(Error::Backend);
+                return Err(Error::BackendAt("nonfinite solved world"));
             }
             for i in 0..n{let (source,body,motion,_)=dynamic[i].unwrap();let b=&self.backend.world.bodies[body.body];
                 // Presolve motion, not post-solve velocity, owns impact evidence.
-                let (v,w)=motion.components();r.proxies.after_from(&self.backend,source,body.collider,v,w)?;
+                let (v,w)=motion.components();r.proxies.after_from(&self.backend,source,body.collider,v,w).map_err(|e|e.at("actor contact readback"))?;
                 for peer in dynamic.iter().take(n).skip(i+1).flatten(){r.proxies.dynamic_pair_from(&self.backend,source,peer.0.ok_or(Error::ForeignSource)?,body,peer.1,motion,peer.2,peer.3)?;}
                 let _=b;
             }
@@ -716,7 +716,7 @@ impl Scene {
                 v.hatch.publish(&self.backend, epoch, c)?;
                 v.last = Some(readback(c)?);
             }
-            if let Some((car,_))=original.as_mut(){r.hatch.as_mut().unwrap().publish(&self.backend,epoch,car)?;r.last=Some(readback(car)?);}
+            if let Some((car,_))=original.as_mut(){r.hatch.as_mut().unwrap().publish(&self.backend,epoch,car).map_err(|e|e.at("Hatch readback"))?;r.last=Some(readback(car)?);}
             r.last_step=Some(self.steps);
             r.pending = true;
             r.prop_effects.begin();
@@ -772,7 +772,7 @@ impl Scene {
             }
             self.advance_tree_falls()?;
             r.npc_prop_effects.finish();
-            for(i,prop)in self.props.iter_mut().enumerate(){if let Some(hit)=super::benches::landing(&self.backend,prop,props[i])?{r.prop_effects.bench_landing(prop,hit,self.steps)?;}}
+            for(i,prop)in self.props.iter_mut().enumerate(){if let Some(hit)=super::benches::landing(&self.backend,prop,props[i]).map_err(|e|e.at("bench landing"))?{r.prop_effects.bench_landing(prop,hit,self.steps)?;}}
             r.prop_effects.finish();
             Ok((a, other))
         })();

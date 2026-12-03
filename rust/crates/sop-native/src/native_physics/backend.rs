@@ -6,6 +6,18 @@ use rapier3d_f64::{
 };
 
 pub(super) const DT: f64 = 1. / 60.;
+/// Pinned Rapier0.36.1 contact_clustering.rs admits255 actual points per
+/// merged solver manifold. A solver contact ID names one of those points,
+/// not one of32 bits. No allocation or retained Scene capacity is added.
+#[derive(Default)]
+pub(super) struct SolverPoints([u64; 4]);
+impl SolverPoints {
+    pub fn insert(&mut self,index:usize,points:usize)->Result<bool,super::Error>{
+        if points>255||index>=points{return Err(super::Error::Backend);}
+        let word=&mut self.0[index/64];let bit=1u64<<(index%64);
+        let fresh=*word&bit==0;*word|=bit;Ok(fresh)
+    }
+}
 #[derive(Clone, Copy)]
 pub(super) struct Body {
     pub body: RigidBodyHandle,
@@ -282,5 +294,20 @@ mod tests {
         let before = world.pose(prop);
         world.step(); // Actual enabled/type/local-pose changes still reach physics.
         assert_eq!(before, world.pose(prop)); // Query did not detach/move standing prop.
+    }
+}
+
+#[cfg(test)]
+mod solver_point_bounds {
+    #[test]
+    fn all_pinned_solver_cluster_indices_are_visited_once() {
+        let mut seen = super::SolverPoints::default();
+        for i in 0..255 { assert!(seen.insert(i, 255).unwrap()); }
+        for i in 0..255 { assert!(!seen.insert(i, 255).unwrap()); }
+        assert!(seen.insert(255, 255).is_err());
+        assert!(seen.insert(256, 255).is_err());
+        assert!(seen.insert(0, 256).is_err());
+        assert_eq!(std::mem::size_of::<super::SolverPoints>(), 32);
+        assert_eq!(std::mem::size_of::<super::super::Error>(), 24);
     }
 }
