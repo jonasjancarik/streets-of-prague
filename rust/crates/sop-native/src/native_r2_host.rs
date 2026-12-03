@@ -272,6 +272,17 @@ impl App {
         if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=None;}
         let mut admission_support=None;
         let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids(),owned_id,centres,[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support){Ok(p)=>p,Err(reason)=>{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason)}};
+        let vehicle=|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id)));
+        let car_proxy_relevant=|car:&sop_core::driving::Car,height:Option<f64>|->Result<bool>{
+            if crate::native_physics::driver::proxy_relevant(car,height,
+                original.into_iter().map(|(c,m)|(c,Some(m[3][1])))
+                    .chain(owned.into_iter().map(|(_,c,m)|(c,Some(m[3][1]))))){return Ok(true);}
+            for id in ridden_plan.ids(){
+                let finite=vehicle(id).with_context(||format!("R2 query vehicle owner absent: {id:?}"))?;
+                if crate::native_physics::driver::contact_reachable(&finite.car,finite.support.height,car,height){return Ok(true);}
+            }
+            self.physics.r2_prop_proxy_relevant(u64::from(self.scene_epoch),car,height)
+        };
         let mut riders=[None;8];
         let mut rider_count=0;
         let mut peer_centres=[None;crate::native_ridden_host::CAPACITY];
@@ -305,6 +316,7 @@ impl App {
             for a in traffic.agents() {
                 let v = a.vehicle();
                 if Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||near(v.car.x, v.car.y, v.car.speed())) {
+                    if !ridden_plan.contains(v.id())&&!car_proxy_relevant(&v.car,v.support.height)?{continue;}
                     let held=traffic.actor_held(v.id());
                     if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
                     if ridden_plan.contains(v.id()){continue;}
@@ -330,7 +342,7 @@ impl App {
         if let Some((motion, _)) = &self.city_motion {
             for a in motion.loose() {
                 let v = a.vehicle();
-                if Some(v.id())!=owned_id && !ridden_plan.contains(v.id()) && near(v.car.x, v.car.y, v.car.speed()) {
+                if Some(v.id())!=owned_id && !ridden_plan.contains(v.id()) && near(v.car.x, v.car.y, v.car.speed()) && car_proxy_relevant(&v.car,v.support.height)? {
                     if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&v.car,a.held(),&world).map_err(|e|anyhow::anyhow!("R2 loose consumer: {e:?}"))?{hold!(reason);}
                     let pose = if a.held() {
                         a.retained_transform()
@@ -354,7 +366,7 @@ impl App {
             }
         }
         if let Some(id) = self.player_vehicle.city_id()
-            && Some(id)!=owned_id && near(self.game.car.x, self.game.car.y, self.game.car.speed()) {
+            && Some(id)!=owned_id && near(self.game.car.x, self.game.car.y, self.game.car.speed()) && car_proxy_relevant(&self.game.car,self.game.car_support.height)? {
                 if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&self.game.car,self.game.car_held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 hosted consumer: {e:?}"))?{hold!(reason);}
                 let pose = car_transform(&self.game.car, &self.game.car_support, &world)
                     .map_err(|e| anyhow::anyhow!("R2 hosted primitive: {e:?}"))?;
@@ -379,7 +391,6 @@ impl App {
         }
         let people = self.r2_people.as_ref().unwrap();
         let mut road_peers=0;let mut police_peers=0;let mut medical_peers=0;let mut fire_peers=0;
-        let vehicle=|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id)));
         for id in input.iter().filter_map(|p|match p.key{ActorKey::Car(Some(id))=>Some(id),_=>None}).chain(ridden_plan.ids()) {
             let car=&vehicle(id).with_context(||format!("R2 local vehicle owner absent: {id:?}"))?.car;
             if crate::native_physics::ridden::police_profile(car){police_peers+=1;}
@@ -387,7 +398,7 @@ impl App {
             else if crate::native_fire::source_body(id,car){fire_peers+=1;}
             else{road_peers+=1;}
         }
-        ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=crate::native_physics::actors::contact_capacity::POLICE_CARS&&medical_peers<=crate::native_physics::actors::contact_capacity::MEDICAL_CARS&&fire_peers<=crate::native_physics::actors::contact_capacity::FIRE_CARS,"R2 local road/police/medical/fire peer envelope");
+        ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=crate::native_physics::actors::contact_capacity::POLICE_CARS&&medical_peers<=crate::native_physics::actors::contact_capacity::MEDICAL_CARS&&fire_peers<=crate::native_physics::actors::contact_capacity::FIRE_CARS,"R2 local road/police/medical/fire peer envelope: road={road_peers}, police={police_peers}, medical={medical_peers}, fire={fire_peers}");
         if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),&ridden_plan)?{hold!(reason);}
         if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world)?{hold!(reason);}
         if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world)?{hold!(reason);}
