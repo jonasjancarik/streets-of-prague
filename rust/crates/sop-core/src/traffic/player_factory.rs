@@ -66,10 +66,12 @@ impl CityVehicle {
             || car.courier.is_some()
             || car
                 .damage_state()
-                // Canonical buses retain validated Source saved dents through
-                // their private released-driver owner. Other cold cabin
-                // deformation admission remains with its existing consumer.
-                .is_none_or(|d| d.ram() || (!d.blows().is_empty() && !Self::supported_bus_body(car)))
+                // Canonical service cabins retain validated Source saved dents.
+                // Their private released-crew owner remains the vacancy proof.
+                .is_none_or(|d| d.ram() || (!d.blows().is_empty()
+                    && !Self::supported_bus_body(car)
+                    && !Self::supported_ambulance_body(car)
+                    && !Self::supported_fire_body(car)))
             || [
                 car.vx,
                 car.vy,
@@ -177,6 +179,27 @@ mod tests {
         drop(joined);
         assert_eq!(ids.available(), 1);
         assert_eq!(budget.usage().bytes, before);
+    }
+    #[test]
+    fn damaged_service_restore_retains_dents_and_one_vacant_lease() {
+        for (class, paint) in [(FourWheelClass::Ambulance,CityVehicle::SOURCE_AMBULANCE_PAINT),
+                               (FourWheelClass::Fire,CityVehicle::SOURCE_FIRE_PAINT)] {
+            let budget=GraphBudget::new(Default::default());
+            let ids=CityIds::new(&budget,1).unwrap();let before=budget.usage().bytes;
+            let mut car=Car::from_profile(vehicle::profile(class,None).unwrap(),1.,2.,0.4).unwrap();
+            car.damage=3.067213025813853;
+            let dents=crate::damage::DentState::from_saved(Some(&[crate::damage::Blow{
+                x:1.,y:0.,z:0.6,dx:-1.,dy:0.,dz:0.,depth:0.03,r:0.35,landed:false,
+            }]),11,false).unwrap();
+            car.restore_dents(dents).unwrap();
+            let v=CityVehicle::from_restored_four_wheel(&budget,&ids,car,Support::default(),paint).unwrap();
+            let id=v.id();assert_eq!(ids.available(),0);
+            assert!(if class==FourWheelClass::Ambulance{v.empty_source_ambulance()}else{v.empty_source_fire()});
+            assert_eq!(v.car.damage,3.067213025813853);assert_eq!(v.car.damage_state(),Some(&dents));
+            let (car,support,owner)=v.into_parts();let v=owner.join(car,support);
+            assert_eq!(v.id(),id);assert_eq!(v.car.damage_state(),Some(&dents));
+            drop(v);assert_eq!(ids.available(),1);assert_eq!(budget.usage().bytes,before);
+        }
     }
     #[test]
     fn genuine_base_van_profile_and_vacancy_retain_one_lease() {
