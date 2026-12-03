@@ -114,6 +114,8 @@ impl Drop for Streaming {
     }
 }
 impl Streaming {
+    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;}
+    #[cfg(feature="rapier-physics")]
     pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {if self.rider_support!=bounds{self.rider_support=bounds;self.last_demand=None;}}
     pub fn navigation_route_status(&self) -> serde_json::Value {
         serde_json::json!({
@@ -129,6 +131,7 @@ impl Streaming {
         })
     }
     pub fn cancel_navigation(&mut self) {
+
         let _ = self.route_interest.reconcile(&self.coverage, None);
         let _ = self.mission_interest.reconcile(&self.coverage,None);self.navigation_union_len=0;self.navigation_extra_len=0;self.navigation_attempt_epoch=None;self.navigation_attempt_bytes=None;
         self.route_epoch = None;

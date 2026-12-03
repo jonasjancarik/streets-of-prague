@@ -127,6 +127,9 @@ impl NativeCrowd {
             height: &mut height,
         };
         if prepared.is_none() {
+            let off=car.dimensions().width/2.+0.5;
+            let bounds=[[car.x-off,car.y-off],[car.x+off,car.y+off]];
+            if !support_ready(bounds){return Ok(ActualReadiness::Support(bounds));}
             *prepared = Some(ejection::ThrowRider::prepare_actual(
                 car, velocity, hurt, &mut c,
             )?);

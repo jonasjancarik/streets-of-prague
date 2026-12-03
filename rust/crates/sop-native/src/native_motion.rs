@@ -370,6 +370,7 @@ pub struct NativeMotion {
     return_slot: Arc<AtomicU64>,
 }
 impl NativeMotion {
+    pub(crate) fn continuation_bytes()->usize{std::mem::size_of::<Option<continuation::Cursor>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<trams::Cursor>>()}
     pub fn new(limits: Limits) -> Result<Self, Error> {
         if limits.loose > 4096
             || limits.slots > 1_048_576
@@ -717,7 +718,7 @@ impl NativeMotion {
         if paused || dt == 0. {
             return Ok(false);
         }
-        if self.advanced {
+        if self.advanced||self.car_cursor.is_some()||self.standing_cursor.is_some()||self.tram_cursor.is_some() {
             return Err(Error::Sequence);
         }
         if !dt.is_finite() || dt < 0. || dt > 0.05 {

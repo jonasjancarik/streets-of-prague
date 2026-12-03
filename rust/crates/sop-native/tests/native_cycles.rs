@@ -184,10 +184,10 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
     let edges = [drive.edges()[0].clone()];
     let mut game = Game::default();
     let world = World { edge: false };
-    let mut draws = 0;
+    let draws = Cell::new(0usize);
     let mut r = || {
-        let v = case["random"][draws].as_f64().unwrap_or(0.5);
-        draws += 1;
+        let v = case["random"][draws.get()].as_f64().unwrap_or(0.5);
+        draws.set(draws.get()+1);
         v
     };
     let mut off = |_, _| false;
@@ -307,6 +307,22 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
             &mut |_, _| true,
         )
         .unwrap();
+    let hook_calls=Cell::new(0usize);
+    #[cfg(feature="rapier-physics")]
+    if mode==4{
+        let before_elapsed=game.elapsed;let before_sequence=traffic.step_sequence();let before_ids=ids.available();
+        let mut last_draws=None;
+        for _ in 0..2{
+            let error=bridge.collide_owned_with_cycles_after_bags(&mut motion,&mut traffic,&mut game,&world,&mut state,&mut cycles::Inputs{crowd:&mut crowd,graph:&walk,wardrobe,random:&mut r,ready:&mut |_|false},|_,_,_,_|{hook_calls.set(hook_calls.get()+1);Ok(())}).unwrap_err();
+            assert!(matches!(error,native_motion_bridge::Error::Held));
+            assert!(bridge.fault().is_none()&&motion.fatal().is_none());
+            assert_eq!(game.elapsed,before_elapsed);assert_eq!(traffic.step_sequence(),before_sequence);assert_eq!(ids.available(),before_ids);
+            assert!(motion.loose().is_empty()&&state.events().is_empty()&&state.bags().is_empty());
+            assert!(traffic.vehicle(id).unwrap().car.rider.is_some());
+            if let Some(draws_before)=last_draws{assert_eq!(draws.get(),draws_before,"held birth cannot reroll Source choices");}last_draws=Some(draws.get());
+        }
+        assert_eq!(hook_calls.get(),1,"Bags/mission prefix executes once");
+    }
     bridge
         .collide_owned_with_cycles_after_bags(
             &mut motion,
@@ -322,6 +338,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
                 ready: &mut |_| true,
             },
             |input, host, traffic, motion| {
+                hook_calls.set(hook_calls.get()+1);
                 assert!(traffic.vehicle(id).unwrap().car.rider.is_some());
                 assert!(motion.loose().is_empty());
                 assert!(motion.events().is_empty());
@@ -332,6 +349,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
             },
         )
         .unwrap();
+    assert_eq!(hook_calls.get(),1);
     if mode!=3{assert!(motion.events().iter().any(|e|e.detached==Some(id)||e.detached_source==Some(id)));}else{assert!(motion.events().is_empty());}
     assert_eq!(state.events().len(), 1);
     let event = state.events()[0];
@@ -626,3 +644,7 @@ fn r2_solved_rider_both_pair_orders_and_natural_fall_use_one_credit_and_no_impul
 #[cfg(feature="rapier-physics")]
 #[test]
 fn r2_solved_moto_both_pair_orders_and_natural_fall_preserve_source_rider_and_box(){for mode in 1..=3{cycle_contact_kind(false,true,mode,"moto");}}
+
+#[cfg(feature="rapier-physics")]
+#[test]
+fn actual_held_r2_birth_resumes_original_pair_without_replaying_prefix_or_rng(){std::thread::Builder::new().stack_size(1024*1024).spawn(||cycle_contact_mode(false,true,4)).unwrap().join().unwrap();}

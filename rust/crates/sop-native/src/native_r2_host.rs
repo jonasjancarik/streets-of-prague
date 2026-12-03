@@ -199,6 +199,13 @@ impl App {
                 return Ok(false);
             }};
         }
+        if let Some(stream)=&self.streaming{
+            if !stream.navigation.city_hold_ready(){hold!("actual_navigation_contact_prefix_capacity");}
+            if self.contact_record.is_none(){
+                let bytes=crate::native_city_continuation::contact_record_bytes();
+                self.contact_record=match stream.navigation.drive.budget().reserve_memory(bytes){Ok(credit)=>Some(credit),Err(_)=>hold!("actual_contact_prefix_record_credit")};
+            }
+        }
         let road=self.play_options().road_conditions;
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
         let mvp = self.mvp.as_ref().context("R2 actual world absent")?;

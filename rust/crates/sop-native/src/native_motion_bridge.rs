@@ -161,6 +161,7 @@ pub struct NativeMotionBridge {
     host_transforms: [Option<(Key, presentation::Transform)>; 2],
 }
 impl NativeMotionBridge {
+    pub(crate) fn continuation_bytes()->usize{std::mem::size_of::<Option<ContactPhase>>()}
     pub fn pre_snapshot_return(&self,motion:&NativeMotion,epoch:u64,stamp:u64,id:CityActorId)->Result<native_motion::PreSnapshotReturn,Error>{
         if self.fault.is_some()||self.pending.is_some(){return Err(Error::Sequence)}
         motion.pre_snapshot_return(epoch,stamp,id).map_err(Error::Motion)
@@ -1288,7 +1289,7 @@ impl NativeMotionBridge {
         self.latch(result)
     }
     pub fn scratch_bytes(&self) -> usize {
-        self.external.capacity() * std::mem::size_of::<ExternalBody>()
+        Self::continuation_bytes()+self.external.capacity() * std::mem::size_of::<ExternalBody>()
             + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<Pose>()
             + (self.cycle_poses.capacity() + self.next_cycles.capacity())
                 * std::mem::size_of::<CyclePose>()
