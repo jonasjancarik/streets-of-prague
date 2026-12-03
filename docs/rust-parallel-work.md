@@ -14,7 +14,7 @@ Reuse whole Bus, Theatre, Square NIGHT, Andel, bench, one-star and unchanged sav
    panic. Actual model/body/same-ID wheel-history fix executes; R31 next exposes missing
    Medical owner in R2 peer census. Dedicated lookup/four-car partition is repaired. Next behavior:
    complete clinical route on the next compatible candidate, preserving failures.
-2. Transit owner,`codex/rust-fire-civilian-admission`: retain the actual tram401/SUV83:g2
+2. Transit owner,`codex/rust-tram-contact-support`: retain the actual tram401/SUV83:g2
    contact cursor while51_62 ground loads; no replay/skipped collision. Bench late
    preparation cycle is repaired; exact prepaid R2 generation/ownership test passes.
    Complete manual F is mergedc294, but real pre-F support acceptance remains.
@@ -28,7 +28,9 @@ Reuse whole Bus, Theatre, Square NIGHT, Andel, bench, one-star and unchanged sav
 4. World owner,`codex/rust-native-landmarks`: Radnice/Mikulas whole family merged
    9d835e56, whole-four NIGHT frontage/recovery now passes. Tyn one home render/collider plus
    authenticated eastern base-grid completion is in design/implementation, with
-   measured compact CPU attributes to keep all five inside96MiB packet. All19/8
+   measured compact CPU attributes to keep all five inside96MiB packet. Cold and
+   same-five-Arc recapture/eastern ground/retire-return checks pass in the lane;
+   final compilation and complete integration return precede device acceptance. All19/8
    assets/IR/roofs/recovery and representative daylight views remain required.
 5. Integration: browser/platform and remaining plan coverage. Real current Chrome
    WebGPU/GL2 collision→feedback/preferences/Source saves/graphics recovery pass
