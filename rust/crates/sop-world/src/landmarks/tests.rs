@@ -169,3 +169,119 @@ fn actual_theatre_world_replaces_exact_ipr_roof_and_porch_with_complete_authored
     ));
     assert_eq!(p.digest, next.world.landmarks.replacements[0].digest);
 }
+
+#[test]
+fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
+    use sop_core::play::{Ground, foot_blocked};
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files(public.join("data/praha_now"));
+    let assets = Files(public);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        crate::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let id = TileId(56, 64);
+    assert_eq!(
+        sources
+            .landmark_entries(id)
+            .unwrap()
+            .filter(|e| e.home == Some(id))
+            .count(),
+        5
+    );
+    let mut bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap();
+    ready(bytes.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+    ready(bytes.fetch_landmarks(&assets, &index, &sources, &[])).unwrap();
+    let tile = bytes
+        .with_standing_request(crate::standing_trees::Request::Requested)
+        .with_land_use_request(crate::land_use::Request::Requested)
+        .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+        .with_static_tram_request(crate::static_tram::Request::Requested)
+        .build_r1(index.clone(), Some(sources), Some(catalogue), || false)
+        .unwrap();
+    let world = &tile.world;
+    let bank = &world.landmarks;
+    assert_eq!(
+        bank.replacements
+            .iter()
+            .map(|p| p.model.name.as_ref())
+            .collect::<Vec<_>>(),
+        ["hus", "sloup"]
+    );
+    assert_eq!(
+        bank.errors.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(),
+        ["tyn", "radnice", "mikulas"]
+    );
+    assert!(bank.errors[0].1.contains("multi-tile"));
+    assert!(
+        bank.errors[1..]
+            .iter()
+            .all(|e| e.1.contains("atlas actual worker envelope"))
+    );
+    assert!(
+        bank.parents().is_empty(),
+        "none of these two Source monuments owns an original IPR face"
+    );
+    assert!(bank.replacements[0].houses.is_empty());
+    assert_eq!(bank.replacements[1].houses, [101]);
+    assert!(
+        bank.replacements
+            .iter()
+            .all(|p| p.solids.is_empty() && p.model.owns(&index))
+    );
+    let ir = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(
+        ir.layers()
+            .iter()
+            .filter(|l| l.provenance() == crate::physics_source::Provenance::PristineIpr)
+            .map(|l| l.triangles().len())
+            .sum::<usize>(),
+        16234
+    );
+    assert_eq!(
+        ir.layers()
+            .iter()
+            .filter(|l| l.provenance() == crate::physics_source::Provenance::Landmark)
+            .map(|l| l.triangles().len())
+            .sum::<usize>(),
+        43394
+    );
+    assert_eq!(world.passages.declared, 19);
+    assert!(world.passages.prepared.is_none());
+    assert!(
+        tile.shell.as_ref().unwrap().is_some()
+            && tile.land_use.as_ref().unwrap().is_some()
+            && tile.mapped_fences.as_ref().unwrap().is_some()
+            && tile.static_tram.as_ref().unwrap().is_some()
+    );
+    // Authentic footway to the Square, then a short clear plaza connector.
+    // Use Core's actual five probes, rather than a synthetic free-space path.
+    let route: [[f64; 2]; 3] = [[-3120.88, 3106.59], [-3145.8, 3098.19], [-3159., 3088.]];
+    for pair in route.windows(2) {
+        let length = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
+        let steps = (length * 4.).ceil() as usize;
+        for n in 0..=steps {
+            let f = n as f64 / steps as f64;
+            let p = std::array::from_fn::<_, 2, _>(|k| pair[0][k] + (pair[1][k] - pair[0][k]) * f);
+            assert!(
+                !foot_blocked(world, p[0], p[1]),
+                "actual square approach blocked {p:?}"
+            );
+            assert!(world.height(p[0], p[1]).is_finite());
+        }
+    }
+    assert!(tile.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES);
+    eprintln!(
+        "Square whole Source PASS ready=Hus+Column fallback=Tyn+Radnice+Mikulas CPU={} modelGPU={} sourceT={} sourceV={}",
+        tile.cpu_budget_bytes,
+        bank.gpu_bytes(),
+        ir.stats().triangles,
+        ir.stats().vertices
+    );
+}
