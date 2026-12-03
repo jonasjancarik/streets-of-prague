@@ -2,6 +2,21 @@
 
 ## Playable integration checkpoint, 3 December
 
+Whole Týn is integrated as `4463ebea` (returned aggregate `2d193e56`): one home
+mesh/collider plus authenticated eastern base-grid completion and persistent
+physics support. Cold and same-five-model recapture, genuine eastern Core walk,
+donor retire/return and strict/default/test-declaration checks pass in the lane.
+The complete five-model packet is100,373,362B within96MiB; actual six-collider
+cook and177,706,767B construction overlap fit unchanged limits. New ordinary
+eastern views/recovery remain pending the shared R32 candidate. Reuse accepted
+R31 four-model night coverage; all19/8 landmarks remain required.
+
+`fdce9dd8` also integrates the complete late tram/car support continuation. The
+captured SUV83:g2/tram401 check passes exact8m support, three unchanged retries,
+zero-rider scope retention and once-only contact/duplicate rejection. Mandatory
+residency needs no cooker reservation. Existing Car/Standing/Tram cursors and
+full identity/epoch order are retained; real line9 acceptance belongs to R32.
+
 **R31 integrated result:** `24a6a142`/source`c2057958` passes feature/default
 all-target strict, release and shared Wasm (49.82/22.10/174.24/6.68s). Whole four-model
 Square`1796328391058-27428` PASSES the real approach, Radnice/Mikuláš frontage
