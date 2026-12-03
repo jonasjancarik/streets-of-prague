@@ -594,6 +594,7 @@ impl Renderer {
     }
     pub fn deactivate_source_scene(&mut self) {
         self.furniture_bins = None;
+        self.furniture_benches = None;
         self.signal_heads = None;
         self.metro_markers = None;
         self.original_hatch_cockpit = false;
@@ -1036,6 +1037,7 @@ impl Renderer {
     pub fn install_source_scene(&mut self, scene: ReadySourceScene) -> Result<()> {
         self.check_source_owner(&scene)?;
         self.furniture_bins = None;
+        self.furniture_benches = None;
         self.signal_heads = None;
         self.metro_markers = None;
         self.original_hatch_cockpit = false;
@@ -1218,6 +1220,7 @@ impl Renderer {
         self.check_near_city_cars_source(&camera)?;
         self.check_police_cars_source(&camera)?;
         self.check_furniture_bins_source(&camera)?;
+        self.check_furniture_benches_source(&camera)?;
         self.check_signal_heads_source(&camera)?;
         self.check_cockpit_visibility(true)?;
         self.check_formed_sedan_source(&camera)?;
@@ -1709,6 +1712,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if let Some(benches) = &self.furniture_benches {benches.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(bins) = &self.furniture_bins {
                 bins.draw(&mut pass, &mut stats);
                 pass.set_bind_group(1, &source.empty, &[]);

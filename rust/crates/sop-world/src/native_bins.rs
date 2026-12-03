@@ -32,6 +32,7 @@ struct Row {
 pub struct Catalogue {
     index: Arc<MapIndex>,
     rows: Vec<Row>,
+    benches: Vec<Row>,
     hash: [u8; 32],
     survey_hash: [u8; 32],
     survey_rows: usize,
@@ -41,7 +42,7 @@ struct RawCatalogue {
     kinds: Vec<String>,
     points: Vec<[f64; 4]>,
 }
-fn json_preflight(bytes: &[u8], cap: usize) -> Result<()> {
+pub(crate) fn json_preflight(bytes: &[u8], cap: usize) -> Result<()> {
     ensure!(bytes.len() <= cap, "bin JSON byte cap");
     let (mut string, mut escaped, mut depth, mut count) = (false, false, 0usize, 0usize);
     for &b in bytes {
@@ -109,6 +110,10 @@ impl Catalogue {
             "bin source kind missing"
         );
         let mut rows = Vec::new();
+        // Same authenticated map-wide input, original row IDs and Source f32
+        // normalization. No second catalogue/survey decode or invented bin IDs.
+        let bench_count=raw.points.iter().filter(|r|raw.kinds.get(r[2] as usize).is_some_and(|k|k=="bench")).count();
+        let mut benches=Vec::new();benches.try_reserve_exact(bench_count)?;
         for (i, [x, y, kind, degrees]) in raw.points.into_iter().enumerate() {
             ensure!(
                 [x, y, kind, degrees].into_iter().all(f64::is_finite)
@@ -119,9 +124,10 @@ impl Catalogue {
                     && kind.fract() == 0.,
                 "bin catalogue row invalid"
             );
-            if raw.kinds.get(kind as usize).is_some_and(|k| k == "bin") {
-                rows.try_reserve(1)?;
-                rows.push(Row {
+            if let Some(name)=raw.kinds.get(kind as usize).filter(|k|k.as_str()=="bin"||k.as_str()=="bench") {
+                let target=if name=="bin"{&mut rows}else{&mut benches};
+                target.try_reserve(1)?;
+                target.push(Row {
                     index: i as u32,
                     x: x as f32,
                     y: y as f32,
@@ -133,16 +139,21 @@ impl Catalogue {
         Ok(Self {
             index,
             rows,
+            benches,
             hash: sha256(json),
             survey_hash: sha256(survey),
             survey_rows: count,
         })
     }
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>() + self.rows.capacity() * size_of::<Row>()
+        size_of::<Self>() + (self.rows.capacity()+self.benches.capacity()) * size_of::<Row>()
     }
     pub fn mapped_bins(&self) -> usize {
         self.rows.len()
+    }
+    pub fn mapped_benches(&self)->usize {self.benches.len()}
+    pub(crate) fn bench_rows(&self)->impl Iterator<Item=(u32,f32,f32,f32)>+'_ {
+        self.benches.iter().map(|r|(r.index,r.x,r.y,r.angle))
     }
     pub fn source_hash(&self) -> [u8; 32] {
         self.hash
