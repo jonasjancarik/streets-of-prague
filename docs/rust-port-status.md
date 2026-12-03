@@ -2,6 +2,25 @@
 
 ## Playable integration checkpoint, 3 December
 
+R21 source now integrates actual worker admission (`9c548c71`), the shared
+regular/captured neighboring-passage publisher (`141e1fea`) and complete movable
+Restaurant boards (`4335961a`). Actual52_60 plain368MiB and maximum384MiB produce
+identical geometry/material/IR; admission reserves the next work actually needed,
+and future work still refuses honestly when it cannot fit. Authenticated64_51/52
+passage banks are published after17 canonical Source and8 raw-input checks each;
+existing49_62/51_62 banks remain unchanged. Live passage acceptance is pending.
+
+Boards connect genuine Source geometry, the same32 Rapier props, typed timber
+audio, independent retained draws, atomic close/Scene publication and current-pose
+recovery. Actual foot/R2 car/support/retirement CPU checks pass. The reported joint
+invoice is2,090,964/2,097,152B, with6,188B spare; existing primitive shapes receive a
+separate4,224B accounting correction. Integration preserves the107 footprint limit.
+The focused R1 regression group passes6/7; its genuine tiny-mesh cook refusal and
+retained Parry accounting omission are being repaired before the combined build.
+Failed receipts remain failed. No live board, complete R21 or performance pass is
+claimed. Root reuses unchanged R20 plate/shader/handoff and earlier lifecycles,
+then batches affected ownership/save checks and ordinary routes in one candidate.
+
 Combined R20 `ac64be51` (native `37e2931f`) passes strict/default, the actual
 joint2,088,212/2,097,152B owner invoice, police handoff, wheel/shader, release and
 shared Wasm checks. The corrected-observer police retry
