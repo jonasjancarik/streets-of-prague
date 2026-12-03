@@ -89,7 +89,7 @@ fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_wo
         expected
     );
     let old = cache.resident(HOME).unwrap().ticket;
-    assert!(cache.coarse_ready(old, 0));
+    assert_eq!(cache.resident(HOME).unwrap().readiness, sop_world::streaming::Readiness::Coarse);
     let key = cache.begin_replacement(old, 0).unwrap();
     let bytes = cache.resident(HOME).unwrap().cpu_bytes;
     let mut permit = cache.reserve_temporary_cpu(368 * 1024 * 1024).unwrap();
