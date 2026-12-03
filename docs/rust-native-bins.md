@@ -226,3 +226,23 @@ same `42f4` executable. It holds cruise feedback for at most 0.1 s while every p
 camera, audio and readiness callback still runs at 1/60 s. Close controls/turns,
 walking, boarding and inspections remain single-step. These muted checks do not
 qualify frame rate, sound, collision/knock behavior or the remaining furniture.
+
+
+## Neighbor support during cold admission, 3 December
+
+The actual Anděl51_57 Home contains thirteen eligible mapped-bin rows. The
+first row's full support footprint also needs50_57. A typed Scene Support
+refusal now holds readiness and keeps that real neighbor required across pin
+refreshes. The already cooked Home and complete row intention remain intact;
+no unsupported body is inserted, and all other admission errors remain errors.
+The pending tile is reported as bin_support_wait and clears after all unchanged
+Home rows admit. The Option record is included in the existing State invoice.
+
+Focused actual-Source State check
+actual_andel_bin_neighbor_support_holds_cooked_home_and_rows passes against
+existing R26 dependencies: repeated holds keep the same Home ticket, zero
+steps, unchanged rows/poses and unchanged cache charge. The subsequent genuine
+50_57 Source preparation separately refuses the historical tunnel temporary
+bound; this check does not claim the full Anděl gameplay route has passed.
+The original R26b startup failure and private full-continuation refusal remain
+preserved. Native/GPU acceptance belongs to the next combined candidate.

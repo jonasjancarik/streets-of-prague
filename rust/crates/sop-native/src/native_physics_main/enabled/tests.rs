@@ -11,6 +11,41 @@ use std::{
 };
 struct Files(PathBuf);
 #[test]
+fn actual_andel_bin_neighbor_support_holds_cooked_home_and_rows() {
+    let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files=Files(public.join("data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let catalogue=Arc::new(Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let home=TileId(51,57);
+    let prepare=|tile| {let mut bytes=ready(TileBytes::fetch(&files,&index,tile)).unwrap();ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));bytes.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).unwrap()};
+    let tile=prepare(home);let world=tile.world.clone();
+    let expected=tile.bins.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|b|b.row).collect::<Vec<_>>();
+    let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:800*1024*1024,gpu_bytes:512*1024*1024}).unwrap();
+    cache.reconcile([Demand{tile:home,priority:0,required:true}]).unwrap();let home_ticket=cache.requests()[0];let bytes=tile.cpu_budget_bytes;assert!(cache.finish(home_ticket,Ok((tile,bytes))));
+    let scope=MapScope::prepare_for_mode(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue.clone(),&cache,true).unwrap();
+    let mut game=sop_core::play::Game::default();game.car=Car::new(-4372.83,1322.02,0.);
+    let mut state=State::new_mode(true,true).unwrap();state.configure(1,scope,Arc::new(PreparedBins::prepare().unwrap()),&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
+    let anchor=pose(&game,&world);state.refresh_demands(anchor).unwrap();
+    let work=state.plan(&cache,0).unwrap().unwrap();assert_eq!(work.key.ticket,home_ticket);
+    assert!(state.complete(&cache,work.prepare()).unwrap());
+    assert!(!state.ready());assert_eq!(state.bin_support,Some(TileId(50,57)));
+    assert!(state.scene.as_ref().unwrap().tickets().any(|t|t==home_ticket));
+    let installed=state.scene.as_ref().unwrap().status().chunks;
+    for _ in 0..3 {state.refresh_demands(anchor).unwrap();assert!(state.capture_required(TileId(50,57)));state.synchronize(&cache).unwrap();}
+    assert_eq!(state.scene.as_ref().unwrap().status().chunks,installed);
+    assert!(state.error.is_none());assert_eq!(state.scene.as_ref().unwrap().steps(),0);
+    assert_eq!(state.home_rows,expected,"the complete authored row intention stays intact");
+    let rows=state.scene.as_ref().unwrap().poses().iter().map(|p|p.row).collect::<Vec<_>>();
+    assert!(rows.len()<expected.len(),"unsupported row must not acquire an invisible body");
+    let charge=cache.counts().cpu_bytes;
+    state.refresh_demands(anchor).unwrap();state.synchronize(&cache).unwrap();
+    assert_eq!(state.scene.as_ref().unwrap().poses().iter().map(|p|p.row).collect::<Vec<_>>(),rows);
+    assert_eq!(cache.counts().cpu_bytes,charge,"a readiness hold does not recook or allocate another owner");
+    assert_eq!(state.scene.as_ref().unwrap().steps(),0);assert_eq!(game.elapsed,0.);
+    eprintln!("actual Anděl unchanged intended rows={expected:?}; admitted={rows:?}; retained Home={home_ticket:?}; pending={:?}",state.bin_support);
+}
+#[test]
 fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
     let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
     let files=Files(public.join("data/praha_now"));

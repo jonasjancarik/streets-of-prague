@@ -124,6 +124,9 @@ pub struct State {
     map_scope: Option<Arc<MapScope>>,
     home: Option<TileId>,
     home_rows: Vec<u32>,
+    // A genuine not-yet-admitted Home bin may straddle a neighboring Source
+    // tile. Keep its missing support required across unrelated pin refreshes.
+    bin_support: Option<TileId>,
     _charge: Option<Arc<TemporaryCpu>>,
     required: Vec<Demand>,
     nearby: Option<NearbyTiles>,
@@ -264,6 +267,7 @@ impl State {
             knocks: 0,
             last_knocks: Vec::new(),
             step_required:[None;16],
+            bin_support:None,
             step_wait:None,
         }
     }
@@ -734,6 +738,7 @@ impl State {
         self.map_scope = Some(scope);
         self.home = Some(home);
         self.home_rows = home_rows;
+        self.bin_support = None;
         self.scene = Some(scene);
         self.assets = Some(assets);
         self.map = Some(index);
@@ -787,6 +792,7 @@ impl State {
         }
         let steps=self.step_required;
         for tile in steps.into_iter().flatten(){self.add_demand(tile)?;}
+        if let Some(tile)=self.bin_support {self.add_demand(tile)?;}
         self.coverage
             .as_ref()
             .unwrap()
@@ -865,14 +871,29 @@ impl State {
                         .any(|p| p.row == row)
                     {
                         let seed = bins::Seed::from_receipt(receipt.clone(), row, assets)?;
-                        self.scene
+                        match self.scene
                             .as_mut()
                             .unwrap()
                             .add_bin(self.epoch, seed)
-                            .map_err(|e| anyhow::anyhow!("R1 bin admission: {e:?}"))?;
+                        {
+                            Ok(())=>{},
+                            Err(crate::native_physics::Error::Support(tile))=>{
+                                // The cooked Home is already installed. No bin
+                                // body was inserted by the failed support check;
+                                // retain that Source and request its real neighbor.
+                                self.bin_support=Some(tile);
+                                self.add_demand(tile)?;
+                                self.ready=false;
+                                return Ok(());
+                            },
+                            Err(e)=>anyhow::bail!("R1 bin admission: {e:?}"),
+                        }
                     }
                 }
             }
+        }
+        if self.home_rows.iter().all(|row|self.scene.as_ref().unwrap().poses().iter().any(|p|p.row==*row)) {
+            self.bin_support=None;
         }
         self.ready = self.sources_ready(cache)
             && self.home_rows.iter().all(|row| {
@@ -1161,6 +1182,6 @@ impl State {
         !self.requested || (self.ready && !self.support_unready && (!self.benches_enabled||(!self.benches_wait&&self.scene.as_ref().is_some_and(Scene::benches_current))))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_ref().map(Scene::step_status),"boards":self.scene.as_ref().map(Scene::board_status),"shelters":self.scene.as_ref().map(Scene::shelter_status),"benches":self.scene.as_ref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":self._charge.as_ref().map_or(0,|c|c.bytes()),"owner_record_reservation_bytes":record_budget(self.r2_requested),"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+scene_inline_bytes()+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::shelter_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default())),"shape_reservation_limit_bytes":shape_budget(self.r2_requested),"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|_|CookLimits::default().reservation_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {p.scene_reservation_bytes}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_ref().map(Scene::step_status),"boards":self.scene.as_ref().map(Scene::board_status),"shelters":self.scene.as_ref().map(Scene::shelter_status),"benches":self.scene.as_ref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"bin_support_wait":self.bin_support,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":self._charge.as_ref().map_or(0,|c|c.bytes()),"owner_record_reservation_bytes":record_budget(self.r2_requested),"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+scene_inline_bytes()+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::shelter_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default())),"shape_reservation_limit_bytes":shape_budget(self.r2_requested),"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|_|CookLimits::default().reservation_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {p.scene_reservation_bytes}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }
