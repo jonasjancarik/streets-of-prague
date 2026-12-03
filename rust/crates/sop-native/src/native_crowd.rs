@@ -175,7 +175,7 @@ pub struct NativeCrowd {
     #[cfg(feature="rapier-physics")]
     riders: Option<rider_reservation::Reservation>,
     #[cfg(feature="rapier-physics")]
-    pub(crate) rigid_contacts:rigid_contacts::Frame,
+    pub(crate) rigid_contacts:rigid_contacts::Frame<16>,
     core: Crowd,
     ids: CityIds,
     revision: Option<u64>,
@@ -187,7 +187,7 @@ pub struct NativeCrowd {
     people: Vec<PersonObstacle>,
     velocities: Vec<Option<Velocity>>,
     threats: Vec<Threat>,
-    held: [bool; 8],
+    held: [bool; 16],
     fault: Option<NetworkError>,
     steps: u64,
     last_traffic: Option<u64>,
@@ -198,8 +198,14 @@ pub struct NativeCrowd {
     pending_mission: Option<u64>,
     ambient_pending: Option<crowd::ParkedPerson>,
     waiting_spawn: Option<waiting::Spawn>,
+    tram_spawn:Option<tram::Spawn>,
+    _tram_memory:sop_core::network::GraphMemory,
     driver_reserved: bool,
-    shared_people:[Option<(CityActorId,shared_admission::Role)>;8],
+    tram_driver_reserved: bool,
+    tram_reserved: usize,
+    tram_wave:Option<sop_core::city_identity::ActorCapacity>,
+    base_capacity: usize,
+    shared_people:[Option<(CityActorId,shared_admission::Role)>;16],
     shared_admission:shared_admission::Snapshot,
 }
 impl NativeCrowd {
@@ -236,10 +242,15 @@ impl NativeCrowd {
         ambient: usize,
         capacity: usize,
     ) -> Result<Self, NetworkError> {
-        if capacity == 0 || capacity > 8 || ambient > capacity {
+        if capacity == 0 || capacity > 16 || ambient > capacity.min(8) {
             return Err(NetworkError::Limit("native crowd capacity"));
         }
         let limit = ambient;
+        let extra=capacity.saturating_sub(8);
+        let extra_records=extra*(2*std::mem::size_of::<Pose>()+std::mem::size_of::<PersonObstacle>())+8*(std::mem::size_of::<Option<(CityActorId,shared_admission::Role)>>()+1)+std::mem::size_of::<Option<sop_core::city_identity::ActorCapacity>>();
+        #[cfg(feature="rapier-physics")]
+        let extra_records=extra_records+std::mem::size_of::<rigid_contacts::Frame<16>>()-std::mem::size_of::<rigid_contacts::Frame<8>>();
+        let tram_memory=graph.budget().reserve_memory(std::mem::size_of::<Option<tram::Spawn>>()+extra_records+32)?;
         let core = Crowd::new(
             graph,
             crowd::Limits {
@@ -256,14 +267,14 @@ impl NativeCrowd {
             rigid_contacts:Default::default(),
             revision: None,
             limit,
-            capacity,
+            capacity,base_capacity:capacity.min(8),tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
             ambient_actors: Vec::with_capacity(limit),
             poses: Vec::with_capacity(capacity),
             next: Vec::with_capacity(capacity),
             people: Vec::with_capacity(capacity),
             velocities: vec![None; 1024],
             threats: Vec::with_capacity(1025),
-            held: [false; 8],
+            held: [false; 16],
             fault: None,
             steps: 0,
             last_traffic: None,
@@ -274,23 +285,22 @@ impl NativeCrowd {
             pending_mission: None,
             ambient_pending: None,
             waiting_spawn: None,
-            driver_reserved: false,
-            shared_people:[None;8],shared_admission:Default::default(),
+            driver_reserved: false,tram_spawn:None,_tram_memory:tram_memory,
+            shared_people:[None;16],shared_admission:Default::default(),
         })
     }
-    pub fn future_actor_obligations(&self)->usize{usize::from(self.driver_reserved)+self.waiting_future()+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())+usize::from(self.ambient_pending.is_some())}
+    pub fn future_actor_obligations(&self)->usize{usize::from(self.driver_reserved)+self.waiting_future()+self.tram_reserved+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())+usize::from(self.ambient_pending.is_some())}
     pub fn spare_ejections(&self) -> usize {
         if self.fault().is_some() || self.core.pending().is_some() {
             return 0;
         }
         let ambient = self.limit.saturating_sub(self.ambient_actors.len());
-        self.core
-            .available()
+        self.ordinary_available()
             .saturating_sub(self.mission.as_ref().map_or(0, |r| r.future_count()))
             .saturating_sub(self.r2_ejection_count())
             .min(self.ids.available())
             .saturating_sub(ambient)
-            .saturating_sub(usize::from(self.driver_reserved))
+            .saturating_sub(usize::from(self.driver_reserved&&!self.tram_driver_reserved))
     }
     #[allow(dead_code, reason = "Additive cycle contact host API")]
     pub(crate) fn preflight_cycle_ejection(&self, graph: &WalkGraph) -> Result<(), NetworkError> {
@@ -375,6 +385,8 @@ impl NativeCrowd {
         self.held[i] = held;
         self.held[last] = false;
         self.ambient_actors.retain(|p| *p != id);
+        for entry in &mut self.shared_people{if entry.is_some_and(|(key,_)|key==id){*entry=None;}}
+        for entry in &mut self.shared_people{if entry.is_some_and(|(key,_)|key==id){*entry=None;}}
         self.poses.retain(|p| p.id != id);
         self.next.clear();
         self.rebuild_people();
@@ -382,7 +394,7 @@ impl NativeCrowd {
         true
     }
     pub fn pending(&self) -> Option<&Person> {
-        self.core.pending().or_else(||self.ambient_pending.as_ref().map(|p|p.person())).or_else(||self.waiting_pending()).or_else(|| {
+        self.core.pending().or_else(||self.ambient_pending.as_ref().map(|p|p.person())).or_else(||self.waiting_pending()).or_else(||self.tram_pending()).or_else(|| {
             self.mission
                 .as_ref()
                 .and_then(|r| r.parked.as_ref())
@@ -462,7 +474,7 @@ impl NativeCrowd {
         wardrobe: Wardrobe,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<bool, NetworkError> {
-        if self.pending_mission.is_some() {
+        if self.pending_mission.is_some() || self.tram_reserved>0 {
             return Ok(false);
         }
         if let Some(e) = self.fault() {
@@ -474,7 +486,7 @@ impl NativeCrowd {
         if self.pending().is_some() {
             return Ok(true);
         }
-        if self.ambient_actors.len() >= self.limit
+        if self.ordinary_available()==0 || self.ambient_actors.len() >= self.limit
             || graph.edges().is_empty()
             || !ground.ready(near[0], near[1])
         {
@@ -751,7 +763,7 @@ impl NativeCrowd {
                     vy: game.walker.vy,
                     height: game.walker_support.height.unwrap_or(0.),
                 });
-            let ids: [Option<CityActorId>; 8] =
+            let ids: [Option<CityActorId>; 16] =
                 std::array::from_fn(|i| self.core.people().get(i).map(|p| p.id()));
             let held = self.held;
             self.core.update(
@@ -910,7 +922,7 @@ impl NativeCrowd {
         });
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_ordinary_crowd","limit":self.limit,"capacity":self.capacity,"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
+        serde_json::json!({"profile":"native_known_ordinary_crowd","limit":self.limit,"capacity":self.capacity,"ordinary_capacity":self.base_capacity,"tram_reserved":self.tram_reserved,"tram_extra_live":self.tram_extra_live(),"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
             "shared_admission":self.shared_admission,"pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
             "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
             "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"missing":["source_base_grid","complete_fences","footfall_scatter","tours_passengers","injury_responders","umbrellas"]})
@@ -970,5 +982,7 @@ mod road_tests {
 
 #[path="native_crowd/bus_driver.rs"]
 mod bus_driver;
+#[path="native_crowd/tram.rs"]
+mod tram;
 #[allow(unused_imports,reason="Lightweight path-imported Crowd carriers do not install the Main bus owner")]
 pub(crate) use bus_driver::{Driver,DriverExit};

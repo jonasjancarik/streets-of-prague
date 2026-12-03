@@ -1,0 +1,70 @@
+//! Actual map/model manual consumer; analytic flat support isolates the policy.
+//! Ordinary input, terrain, rendering and audio acceptance remains Root-owned.
+use super::*;
+struct Flat;
+impl sop_core::play::Ground for Flat{
+    fn height(&self,_:f64,_:f64)->f64{0.}
+    fn solid(&self,_:f64,_:f64)->bool{false}
+    fn ready_region(&self,_:[[f64;2];2])->bool{true}
+}
+struct Empty;
+impl Scene for Empty{
+    fn seen(&self,_:[f64;2])->bool{true}
+    fn near(&self,_:[f64;2],_:f64,_:&mut dyn FnMut(sop_core::traffic::Obstacle)->Result<(),NetworkError>)->Result<(),NetworkError>{Ok(())}
+    fn car(&self,_:sop_core::traffic::CarKey)->Result<sop_core::trams::CarInfo,NetworkError>{Err(NetworkError::Invalid("analytic scene has no cars"))}
+}
+#[test]
+fn actual_line9_t15_takeover_uses_open_track_same_three_parts_and_rolling_exit(){
+    std::thread::Builder::new().name("actual-tram-driver-1MiB".into()).stack_size(1024*1024).spawn(actual_driver).unwrap().join().unwrap();
+}
+fn actual_driver(){
+    let Some(bank)=std::env::var_os("SOP_NATIVE_TRAM_BANK")else{eprintln!("actual tram driver carrier requires SOP_NATIVE_TRAM_BANK");return;};
+    let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let root=public.join("data/praha_now");let budget=GraphBudget::new(Default::default());
+    let index=Arc::new(sop_world::MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+    let bytes=std::fs::read(root.join("lines.json")).unwrap();let document=sop_world::timetables::parse_trams(&bytes,Default::default()).unwrap();
+    let prepared=PreparedService::prepare_all(index,&document,&bytes,&budget,&||false).unwrap();
+    let models=Arc::new(PreparedTrams::decode(&std::fs::read(bank).unwrap(),&std::fs::read(public.join("trams.glb")).unwrap(),&std::fs::read(public.join("car-drivers.glb")).unwrap()).unwrap());
+    let mut clock=Clock{t:127303.80063653598,linked_time:false};let mut draws=0;let mut random=sop_core::random::SessionRandom::default();
+    let mut owner=State::new(7,1,prepared,models,&budget,&clock,&mut||{draws+=1;random.draw()}).unwrap();
+    assert_eq!((owner.net.xy.len(),owner.net.edges()),(11163,12181));
+    assert!(owner.models.metadata.kinds.iter().all(|kind|kind.sections[0].driver.is_some()),"all five actual street bodies need their genuine driver anchor");
+    let id=owner.service.actors().iter().find(|v|owner.service.lines()[v.line].reference=="9"&&v.kind==sop_core::trams::Kind::T15).unwrap().id;
+    // CPU policy fixture starts from the actual source actor already aboard;
+    // live boarding remains exclusively the ordinary E/renderer admission path.
+    owner.service.actor_mut(id).unwrap().rider=true;owner.ride.vehicle=Some(id);
+    let before=owner.service.actor(id).unwrap().parts;
+    let (drive,start)=owner.prepare_takeover(&budget).unwrap();owner.commit_takeover(drive,start).unwrap();
+    let after=owner.service.actor(id).unwrap();assert_eq!(after.id,id);assert!(after.manual.is_some()&&after.rider);
+    for (a,b) in before.into_iter().zip(after.parts){assert!((a.x-b.x).hypot(a.y-b.y)<1e-8);assert!((a.angle-b.angle).sin().abs()<1e-8);}
+    let eye=owner.driver_eye(&Flat).unwrap().unwrap();assert!(eye.into_iter().all(f64::is_finite));
+    let initial=after.station;let fixed=1./60.;let mut switches=0;
+    for _ in 0..900{
+        owner.service.reserve_manual_steps().unwrap();
+        if let Some(d)=owner.service.actor_mut(id).unwrap().manual.as_mut()&&d.options.len()>1{d.choose(0);switches+=1;}
+        clock.t+=fixed;owner.controls=sop_core::trams::manual::Controls{movement:1.,..Default::default()};
+        owner.step(&clock,fixed,[-4364.306406795208,2322.3117727721074],430.,&Empty,false,&mut||{draws+=1;random.draw()}).unwrap();
+    }
+    let actor=owner.service.actor(id).unwrap();assert!(actor.station>initial+20.&&actor.speed>0.2,"actual manual track must advance under normal throttle");
+    let at=[actor.parts[1].x,actor.parts[1].y];let source=serde_json::to_value(actor).unwrap();let mut input=crate::native_physics::actors::Inputs::default();
+    assert_eq!(owner.prepare_physics(clock.t,&Flat,&|x,y,_|(x-at[0]).abs()<16.&&(y-at[1]).abs()<16.,&mut input,0).unwrap(),None);
+    assert_eq!(input.iter().filter(|p|matches!(p.key,crate::native_physics::actors::Key::Tram(key)if key.id()==id)).count(),3);
+    assert_eq!(serde_json::to_value(owner.service.actor(id).unwrap()).unwrap(),source,"collision preparation cannot rewrite Source movement");
+    let assets=Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=crate::native_physics::Scene::new(7,owner.prepared.index.clone(),assets,crate::native_physics::Limits{shape_bytes:crate::native_physics::R2_SHAPE_BYTES,..Default::default()}).unwrap();
+    scene.configure_r2_budget().unwrap();scene.prepare_r2_original(7,None,&input).unwrap();
+    let mut riders=std::array::from_fn(|_|None);scene.run_r2_without_original(7,None,&input,Default::default(),&mut riders).unwrap();
+    assert_eq!(scene.steps(),1);assert!(scene.status().owned_bytes<=crate::native_physics::R2_OWNER_RECORD_BYTES);
+    let actual=scene.r2_status();
+    for row in input.iter(){
+        let crate::native_physics::actors::Key::Tram(key)=row.key else{continue};
+        let body=actual["tram_readbacks"].as_array().unwrap().iter().find(|b|b["key"]["id"]==key.id().0&&b["key"]["part"]==key.part()).unwrap();
+        let matrix: [[f64;4];4]=serde_json::from_value(body["matrix"].clone()).unwrap();
+        assert!(matrix.into_iter().flatten().zip(row.matrix.into_iter().flatten()).all(|(a,b)|(a-b).abs()<1e-8),"actual rigid proxy must retain its same sealed Source frame");
+    }
+    let _=scene.take_r2_prop_impacts(7).unwrap();scene.acknowledge_r2(7).unwrap();drop(scene);
+    owner.leave().unwrap();assert!(!owner.active());let station=owner.service.actor(id).unwrap().station;
+    clock.t+=fixed;owner.controls=Default::default();owner.step(&clock,fixed,at,430.,&Empty,false,&mut||{draws+=1;random.draw()}).unwrap();
+    assert!(owner.service.actor(id).unwrap().station>station,"Source rolling E retains the same real detached body");
+    eprintln!("actual line9 T15 {id:?}: 37 routes/11163nodes/12181edges, 900 throttle ticks, switch opportunities{switches}, runtime{}B, Graph{}B",owner.retained_bytes(),budget.usage().bytes);
+}

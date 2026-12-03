@@ -54,16 +54,16 @@ impl Physics{
         let count=service.actors().iter().filter(|v|selected(v)).count();
         self.peak_trams=self.peak_trams.max(count);
         // Check the whole union before terrain work or any partial group append.
-        if count*3>input.remaining().saturating_sub(reserved){self.hold=Some("actual_tram_whole_group_capacity");return Ok(self.hold);}
+        if count>MAX_TRAMS||count*3>input.remaining().saturating_sub(reserved){self.hold=Some("actual_tram_whole_group_capacity");return Ok(self.hold);}
         for v in service.actors().iter().filter(|v|selected(v)){for p in v.parts{let extent=SECTION/2.+2.+v.speed.abs()/60.;self.needed.push([p.x-extent,p.y-extent,p.x+extent,p.y+extent]);}}
         for v in service.actors().iter().filter(|v|selected(v)){
             let mut supports=self.retained.iter().find(|r|r.id==v.id).map_or_else(||std::array::from_fn(|_|Support::default()),|r|r.support.clone());
-            let line=service.line_for(v);let profiles=self.profiles[kind(v.kind)];
+            let profiles=self.profiles[kind(v.kind)];
             let velocity=[v.parts[1].angle.cos()*v.speed,0.,-v.parts[1].angle.sin()*v.speed];
             let mut rows=[None;3];
             for part in 0..3{
                 let c=v.station+(part as f64-1.)*STEP;let pivot=SECTION/2.-1.6;
-                let a=line.at(c+pivot);let b=line.at(c-pivot);let p=v.parts[part];
+                let a=service.path_at(v,c+pivot);let b=service.path_at(v,c-pivot);let p=v.parts[part];
                 for at in [[p.x,p.y],[a.x,a.y],[b.x,b.y]]{
                     if !world.ready(at[0],at[1]){self.hold=Some("actual_tram_bogie_support");return Ok(self.hold);}
                 }

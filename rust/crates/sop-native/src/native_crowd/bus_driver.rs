@@ -6,6 +6,7 @@ pub(crate) struct Driver {
     parked: Option<crowd::ParkedPerson>,
     exit: Option<DriverExit>,
 }
+impl Driver{pub(crate) fn pending(&self)->Option<&Person>{self.parked.as_ref().map(|p|p.person())}}
 #[derive(Clone, Copy)]
 pub(crate) struct DriverExit {
     pub point: [f64; 2],
@@ -73,6 +74,28 @@ impl DriverExit {
     }
 }
 impl NativeCrowd {
+    pub(crate) fn reserve_tram_driver(&mut self,graph:&WalkGraph)->Result<Driver,NetworkError>{
+        if self.driver_reserved||self.pending().is_some()||self.tram_available()==0{return Err(NetworkError::Limit("actual tram driver circulation capacity"));}
+        self.core.preflight_spawn_at(graph,&self.ids)?;let lease=self.ids.allocate()?;self.driver_reserved=true;self.tram_driver_reserved=true;
+        Ok(Driver{lease:Some(lease),parked:None,exit:None})
+    }
+    #[allow(clippy::too_many_arguments,reason="Actual linear Source tram driver constructor and support cursor")]
+    pub(crate) fn prepare_tram_driver(&mut self,d:&mut Driver,cursor:&mut Option<crowd::SpawnAtCursor>,region:&mut Option<[[f64;2];2]>,exit:DriverExit,graph:&WalkGraph,world:&impl Ground,wardrobe:Wardrobe,random:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Person)->bool)->Result<bool,NetworkError>{
+        if !self.driver_reserved||!self.tram_driver_reserved||d.lease.is_none(){return Err(NetworkError::Invalid("tram driver reservation owner"));}
+        if d.parked.is_some(){self.core.restore_parked(&mut d.parked)?;}
+        if self.core.pending().is_none(){
+            let env=NativeEnvironment{ground:world,traffic:None,velocities:&[],foreground:None};
+            if cursor.is_none(){*cursor=Some(self.core.begin_spawn_at_cursor(graph,exit.point,Some(sop_core::driving::cycle::RiderLook{look:crowd::Look{hex:[0x9fb7cf,0x1f2a3d,0xe3b99a,0x3a2b20],sleeves:false},seed:None}))?);}
+            match self.core.advance_spawn_at_cursor(cursor.as_mut().unwrap(),&env,wardrobe,random,&mut|b|world.ready_region(b))?{
+                crowd::SpawnProgress::Support(b)=>{*region=Some(b);return Ok(false);}
+                crowd::SpawnProgress::Ready=>{*cursor=None;*region=None;d.exit=Some(exit);}
+            }
+        }
+        let p=self.core.pending().ok_or(NetworkError::Invalid("actual tram driver constructor absent"))?;
+        let supported=support(world,p)?.is_some();let ok=supported&&ready(p);
+        if !supported{*region=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);}
+        d.parked=self.core.park_pending()?;Ok(ok)
+    }
     pub(crate) fn reserve_bus_driver(&mut self, graph: &WalkGraph,mounted:usize,stop_waiting:bool) -> Result<Driver, NetworkError> {
         if self.driver_reserved || self.pending().is_some() || self.spare_ejections() <= self.bus_driver_protected(mounted,stop_waiting) {
             return Err(NetworkError::Limit(
@@ -102,6 +125,10 @@ impl NativeCrowd {
         random: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut(&Person) -> bool,
     ) -> Result<bool, NetworkError> {
+        self.prepare_driver_look(d,exit,None,graph,world,wardrobe,random,ready)
+    }
+    #[allow(clippy::too_many_arguments,reason="Same Source spawnAt owner with an optional actual driver look")]
+    pub(crate) fn prepare_driver_look(&mut self,d:&mut Driver,exit:DriverExit,look:Option<crowd::Look>,graph:&WalkGraph,world:&impl Ground,wardrobe:Wardrobe,random:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Person)->bool)->Result<bool,NetworkError>{
         if !self.driver_reserved || d.lease.is_none() {
             return Err(NetworkError::Invalid("bus driver reservation owner"));
         }
@@ -116,7 +143,7 @@ impl NativeCrowd {
                 foreground: None,
             };
             self.core
-                .prepare_spawn_at(graph, &env, exit.point, None, wardrobe, random)?;
+                .prepare_spawn_at(graph, &env, exit.point, look.map(|look|sop_core::driving::cycle::RiderLook{look,seed:None}), wardrobe, random)?;
             d.exit = Some(exit);
         }
         let p = self
@@ -177,14 +204,20 @@ impl NativeCrowd {
             .unwrap();
         *self.core.people_mut()[i].support_mut() = support;
         self.held[i] = false;
-        self.note_shared_person(id,super::shared_admission::Role::BusDriver)?;
+        self.note_shared_person(id,if self.tram_driver_reserved{super::shared_admission::Role::TramDriver}else{super::shared_admission::Role::BusDriver})?;self.tram_driver_reserved=false;
         self.driver_reserved = false;
         self.prepared = false;
         Ok((id, exit.shared))
     }
     pub(crate) fn cancel_bus_driver_reservation(&mut self, driver: Driver) {
         drop(driver);
-        self.driver_reserved = false;
+        self.driver_reserved = false;self.tram_driver_reserved=false;
+    }
+    pub(crate) fn publish_tram_driver(&mut self,d:&mut Driver,speed:f64,world:&impl Ground,random:&mut dyn FnMut()->f64)->Result<CityActorId,NetworkError>{
+        let exit=d.exit.ok_or(NetworkError::Invalid("actual tram driver exit"))?;
+        let (id,_)=self.publish_bus_driver(d,world,random)?;
+        if speed>2.{self.core.knock(id,[exit.forward[0]*speed*0.6+exit.side[0]*2.,exit.forward[1]*speed*0.6+exit.side[1]*2.],0,random)?;self.core.run_after_getup(id,[exit.side[0]*5.,exit.side[1]*5.])?;}
+        else{self.core.alighter(id,[exit.side[0]*5.,exit.side[1]*5.],3.)?;}Ok(id)
     }
 }
 

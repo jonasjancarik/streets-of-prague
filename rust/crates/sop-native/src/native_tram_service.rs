@@ -1,7 +1,7 @@
 //! One real scheduled service/ride owner. No second mover, private traffic IDs,
 //! copied Game or persisted ride state is introduced here.
 use crate::{audio, native_tram_picture::Pictures};
-use anyhow::{Result, ensure};
+use anyhow::{Context,Result, ensure};
 use sop_core::{
     clock::Clock,
     money::{PidRide, TicketKind, Wallet},
@@ -11,6 +11,11 @@ use sop_core::{
 };
 use sop_world::{models::tram_service::PreparedTrams, tram_service::PreparedService};
 use std::{mem::size_of, sync::Arc};
+#[path="native_tram_passengers.rs"]
+mod passengers;
+#[cfg(all(test,feature="rapier-physics"))]
+#[path="native_tram_driving_tests.rs"]
+mod driving_tests;
 #[cfg(all(test,feature="rapier-physics"))]
 #[path="native_tram_physics_tests.rs"]
 mod physics_tests;
@@ -35,6 +40,13 @@ pub struct Seat {
     pub velocity: [f64; 2],
 }
 pub struct State {
+    pub net:Arc<sop_core::trams::manual::TrackNet>,
+    pub passengers:passengers::Passengers,
+    pub controls:sop_core::trams::manual::Controls,
+    pub takeovers:u64,
+    pub horn_t:f64,
+    pub last_driver:Option<sop_core::city_identity::CityActorId>,
+    audio_growth:Vec<GraphMemory>,
     #[cfg(feature="rapier-physics")]
     physics:physics::Physics,
     epoch: u32,
@@ -89,6 +101,8 @@ impl State {
         let obstacles = Vec::with_capacity(MAX_TRAMS * 21);
         let audio_rows = Vec::with_capacity(MAX_TRAMS);
         let board = sop_core::trams::board::Board::new_all(prepared.lines.clone(), budget)?;
+        let net=Arc::new(sop_core::trams::manual::TrackNet::new(&prepared.lines,budget)?);
+        let passengers=passengers::Passengers::new(&prepared.lines,budget)?;
         #[cfg(feature="rapier-physics")]
         let physics=physics::Physics::new(&models,budget)?;
         ensure!(
@@ -101,6 +115,7 @@ impl State {
                 + board.retained_bytes()
                 - size_of::<sop_core::trams::board::Board>()
                 + Service::reservation_bytes(&prepared.lines)?
+                + net.retained_bytes()+passengers.retained_bytes()
                 + {#[cfg(feature="rapier-physics")]{physics.heap_bytes()}#[cfg(not(feature="rapier-physics"))]{0}}
                 <= RUNTIME_STAGING_BYTES,
             "tram runtime constructor peak exceeds reserved capacity"
@@ -112,6 +127,7 @@ impl State {
         })?;
         let constructor_population = service.actors().len();
         Ok(Self {
+            net,passengers,controls:Default::default(),takeovers:0,horn_t:0.,last_driver:None,audio_growth:Vec::new(),
             #[cfg(feature="rapier-physics")]
             physics,
             epoch,
@@ -147,6 +163,7 @@ impl State {
             + self.obstacles.capacity() * size_of::<sop_core::traffic::Obstacle>()
             + self.audio_rows.capacity() * size_of::<audio::TramActor>()
             + self.service.retained_bytes()
+            + self.net.retained_bytes()+self.passengers.retained_bytes()
             - size_of::<Service>()
             + self.pictures.retained_bytes()
             - size_of::<Pictures>()
@@ -167,6 +184,32 @@ impl State {
     }
     pub fn active(&self) -> bool {
         self.ride.vehicle.is_some()
+    }
+    pub fn driving(&self)->bool{self.ride.vehicle.is_some_and(|id|self.service.driven(id))}
+    /// Source TramStreetView.eye: the canonical seat transformed by the SAME
+    /// live open path, ground support, root and bogie pitch as its drawn body.
+    pub fn driver_eye(&self,world:&impl sop_core::play::Ground)->Result<Option<[f64;3]>>{
+        if !self.driving(){return Ok(None);}let v=self.ride.actual(&self.service)?;
+        let k=match v.kind{sop_core::trams::Kind::T15=>0,sop_core::trams::Kind::T3=>1,sop_core::trams::Kind::T14=>2,sop_core::trams::Kind::Kt8=>3,sop_core::trams::Kind::T52=>4};
+        let model=&self.models.metadata.kinds[k];let spec=&model.sections[0];
+        if let Some(seat)=spec.driver{
+            let c=v.station+model.length/2.-spec.front-spec.length/2.;let a=self.service.path_at(v,c+spec.pivot);let b=self.service.path_at(v,c-spec.pivot);let xy=[(a.x+b.x)/2.,(a.y+b.y)/2.];
+            if [xy,[a.x,a.y],[b.x,b.y]].into_iter().any(|p|!world.ready(p[0],p[1])){return Ok(None);}
+            let mut support=self.pictures.support(v.id,2).unwrap_or_default();let level=support.track(world,xy[0],xy[1]);
+            let hf=sop_core::support::surface(world,a.x,a.y,level);let hb=sop_core::support::surface(world,b.x,b.y,level);ensure!([hf,hb].into_iter().all(f64::is_finite),"actual tram cab ground");
+            let root=glam::DMat4::from_translation(glam::dvec3(xy[0],(hf+hb)/2.,-xy[1]))*glam::DMat4::from_rotation_y((a.y-b.y).atan2(a.x-b.x))*glam::DMat4::from_rotation_z((hf-hb).atan2(2.*spec.pivot));
+            let eye=root.transform_point3(glam::dvec3(seat[0]+0.1,seat[1]+0.78,seat[2]));return Ok(Some(eye.to_array()));
+        }
+        anyhow::bail!("actual canonical tram cab has no authored driver seat")
+    }
+    pub fn prepare_takeover(&mut self,budget:&GraphBudget)->Result<(sop_core::trams::manual::Drive,f64)>{
+        ensure!(self.active()&&!self.driving(),"actual tram passenger takeover");self.service.reserve_takeover()?;
+        let need=self.service.storage_capacity();if need>self.audio_rows.capacity(){let delta=need-self.audio_rows.capacity();let credit=budget.reserve_memory(delta*size_of::<audio::TramActor>()+size_of::<GraphMemory>())?;self.audio_growth.try_reserve_exact(1)?;self.audio_rows.try_reserve_exact(need-self.audio_rows.len())?;self.audio_growth.push(credit);}
+        let v=self.ride.actual(&self.service)?;Ok(sop_core::trams::manual::Drive::lay(self.service.line_for(v),v.station,&self.net,budget)?)
+    }
+    pub fn commit_takeover(&mut self,drive:sop_core::trams::manual::Drive,start:f64)->Result<()>{
+        let id=self.ride.vehicle.context("actual tram takeover ride")?;self.service.takeover(id,drive,start)?;
+        self.ride.destination=None;self.ride.scale=1.;self.pid.leave();self.takeovers+=1;Ok(())
     }
     pub fn key(&self, id: TramId) -> Option<Key> {
         self.service
@@ -214,6 +257,7 @@ impl State {
         );
         self.bodies.clear();
         self.obstacles.clear();
+        ensure!(self.service.actors().iter().filter(|v|{let p=v.parts[1];(p.x-at[0]).hypot(p.y-at[1])<=radius}).count()<=MAX_TRAMS,"exact frozen local tram body capacity exceeded");
         for v in self.service.actors() {
             let p = v.parts[1];
             let retained=false;
@@ -274,11 +318,13 @@ impl State {
         scene: &impl Scene,
         waiting: bool,
         random: &mut impl FnMut() -> f64,
-    ) -> Result<()> {
+    ) -> Result<f64> {
         ensure!(
             self.fault.is_none() && self.world_steps < u64::MAX,
             "tram fused step owner"
         );
+        self.service.drive_steps(dt,self.ride.vehicle,self.controls,&self.net)?;
+        let hit=self.ride.vehicle.and_then(|id|self.service.actor_mut(id)).and_then(|v|v.manual.as_mut()).map_or(0.,|d|std::mem::replace(&mut d.hit,0.));
         if let Err(e) = self
             .service
             .update(clock, dt, at, radius, scene, waiting, random)
@@ -294,7 +340,7 @@ impl State {
             }
         }
         self.world_steps += 1;
-        Ok(())
+        Ok(hit)
     }
     /// Called ONCE before all real-frame world substeps. No elapsed time or RNG is
     /// consumed by status/selection, nor by the read-only route commands.
@@ -315,7 +361,7 @@ impl State {
             wait_scale = target
         }
         let mut ride = self.ride;
-        let scale = if self.active() {
+        let scale = if self.driving(){ride.scale=1.;1.}else if self.active() {
             ride.speed_up(&self.service, dt, fast, loaded)?
         } else {
             wait_scale
@@ -399,6 +445,7 @@ impl State {
     }
     /// Actual death/arrest/teleport end, including moving exits; no normal E override.
     pub fn interrupted(&mut self) {
+        if let Some(id)=self.ride.vehicle{let _=self.service.leave_manual(id);}
         if let Some(id) = self.ride.vehicle
             && let Some(v) = self.service.actor_mut(id)
         {
@@ -434,12 +481,12 @@ impl State {
                 dwell: v.dwell,
                 halt: u32::try_from(v.halt)?,
                 front: self.service.front(v),
-                halt_ahead: self.service.line_for(v).halts.get(v.halt).map(|h| {
+                halt_ahead: self.service.line_for(v).halts.get(v.halt).filter(|_|v.manual.is_none()).map(|h| {
                     self.service
                         .line_for(v)
                         .ahead(self.service.front(v), h.station)
                 }),
-                ring: None,
+                ring: v.ring,
                 spotted: v.spotted,
                 for_player: v.for_player,
                 blocker: v.blocker.is_some(),
@@ -452,6 +499,6 @@ impl State {
         let physics=serde_json::Value::Null;
         #[cfg(feature="rapier-physics")]
         let physics=self.physics.status();
-        serde_json::json!({"profile":"native_known_all_source_tram_services","physics":physics,"epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":self.service.actors(),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"wait_scale":self.wait_scale,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["tram_driving_F","ambient_stop_queues","rapier_tram_interoperability_acceptance"]})
+        serde_json::json!({"profile":"native_known_all_source_tram_services","physics":physics,"epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":self.service.actors(),"last_driver":self.last_driver,"driving":self.driving(),"takeovers":self.takeovers,"manual":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|v.manual.as_ref()).map(|d|serde_json::json!({"options":d.options,"preference":d.preference,"junction":d.junction.is_finite().then_some(d.junction),"locked":d.locked,"track_nodes":d.route.nodes.len()})),"passengers":self.passengers.status(&self.service),"track_net":serde_json::json!({"nodes":self.net.xy.len(),"edges":self.net.edges()}),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"wait_scale":self.wait_scale,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]})
     }
 }

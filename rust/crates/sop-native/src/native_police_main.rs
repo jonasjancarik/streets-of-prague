@@ -712,7 +712,7 @@ impl App {
             let result = (|| -> Result<_> {
                 let snapshot_capacity = if self.options.ambulances {
                     traffic.police_ids().capacity()
-                } else { 17 };
+                } else { crate::native_people_view::MAX_PEOPLE+9 };
                 let snapshot_memory = stream.navigation.drive.budget().reserve_memory(
                     snapshot_capacity * std::mem::size_of::<native_traffic::PersonObstacle>()
                 )?;

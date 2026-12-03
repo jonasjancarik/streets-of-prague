@@ -103,7 +103,7 @@ impl NativeCrowd {
             .map(|p| p.person())
     }
     pub(crate) fn waiting_available(&self, protected: usize) -> bool {
-        self.pending().is_none()
+        self.tram_reserved==0&&self.pending().is_none()
             && self.waiting_spawn.is_none()
             && self.spare_ejections() > protected
     }
@@ -129,7 +129,7 @@ impl NativeCrowd {
             return Ok(None);
         }
         if self.waiting_spawn.is_none() {
-            if self.pending().is_some() {
+            if self.tram_reserved>0||self.pending().is_some() {
                 return Ok(None);
             }
             if self.spare_ejections() <= protected || !ground.ready(point[0], point[1]) {

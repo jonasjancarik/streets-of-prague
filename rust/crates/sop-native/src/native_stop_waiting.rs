@@ -96,6 +96,7 @@ struct Door {
     normal: [f64; 2],
 }
 struct Standing {
+    off:bool,
     key: Vehicle,
     kind: Kind,
     reference: String,
@@ -189,6 +190,7 @@ fn clear(world: &impl Ground, a: [f64; 2], b: [f64; 2]) -> bool {
     })
 }
 impl State {
+    pub(crate) fn waiting_for_tram(&self,id:sop_core::trams::TramId)->bool{self.queues.iter().any(|q|q.waiters.iter().any(|w|w.on==Some(Vehicle::Tram(id))))}
     fn event(
         &mut self,
         action: &'static str,
@@ -468,7 +470,7 @@ impl State {
         let size=c.dimensions();let out=size.width/2.+0.35;
         let ds:&[f64]=if size.length<10.{&[size.length/2.-2.75,-size.length/2.+2.6]}else{&[size.length/2.-1.35,0.6,-3.8]};
         let doors=ds.iter().map(|d|Door{point:[c.x+c.h.cos()*d+c.h.sin()*out,c.y+c.h.sin()*d-c.h.cos()*out],normal:[c.h.sin(),-c.h.cos()]}).collect();
-        self.admit_standing(Standing{key:Vehicle::Bus(id),kind:Kind::Bus,reference:reference.trim().into(),end,doors,point:[c.x,c.y],angle:c.h,length:size.length,station:None});
+        self.admit_standing(Standing{off:true,key:Vehicle::Bus(id),kind:Kind::Bus,reference:reference.trim().into(),end,doors,point:[c.x,c.y],angle:c.h,length:size.length,station:None});
     }
     fn standing(
         &mut self,
@@ -505,7 +507,7 @@ impl State {
                 })
                 .collect();
             self.admit_standing(Standing {
-                key: Vehicle::Bus(a.vehicle().id()),
+                off:true,key: Vehicle::Bus(a.vehicle().id()),
                 kind: Kind::Bus,
                 reference: run.line.reference.clone(),
                 end: run.stop >= run.line.stops.len() - 1,
@@ -518,11 +520,11 @@ impl State {
         }
         if let Some(t) = trams {
             for v in t.service.actors() {
-                if v.dwell <= 0. {
+                if v.manual.as_ref().map_or(v.dwell<=0.,|d|!d.doors) {
                     continue;
                 }
                 let l = t.service.line_for(v);
-                let front = l.at(v.station + sop_core::trams::HALF);
+                let front = t.service.path_at(v,v.station + sop_core::trams::HALF);
                 if !self.stops.iter().any(|s| {
                     s.key.kind == Kind::Tram
                         && (s.point[0] - front.x).hypot(s.point[1] - front.y) < 30.
@@ -531,10 +533,10 @@ impl State {
                 }
                 let h = l.halts.get(v.halt);
                 self.admit_standing(Standing {
-                    key: Vehicle::Tram(v.id),
+                    off:v.manual.is_none(),key: Vehicle::Tram(v.id),
                     kind: Kind::Tram,
                     reference: l.reference.clone(),
-                    end: h.is_some_and(|h| h.to.is_some() || h.name == l.headsign(v.station)),
+                    end: v.manual.is_none()&&h.is_some_and(|h| h.to.is_some() || h.name == l.headsign(v.station)),
                     doors: v
                         .parts
                         .iter()
@@ -575,7 +577,7 @@ impl State {
                     }
                 }
                 self.standing.push(Standing {
-                    key: Vehicle::Funicular(c.id),
+                    off:true,key: Vehicle::Funicular(c.id),
                     kind: Kind::Funicular,
                     reference: s.name.clone(),
                     end: h == 0 || h == line.stops.len() - 1,
@@ -892,7 +894,7 @@ impl State {
                 q.arrived = self.clock;
                 q.leaving = 0;
                 if let Some(a) = at {
-                    if !offscreen(q.stop.point[0], q.stop.point[1]) {
+                    if a.off&&!offscreen(q.stop.point[0], q.stop.point[1]) {
                         let n = if a.end {
                             3. + r() * 6.
                         } else {
@@ -1004,6 +1006,7 @@ impl State {
                         q.spots[x.spot].taken = false;
                         ensure!(crowd.retire(x.id), "boarded real crowd identity");
                         self.boarded[a.kind.index()] += 1;
+                        if let Vehicle::Tram(id)=a.key&&let Some(t)=trams.as_deref_mut()&&t.passengers.vehicle==Some(id){t.passengers.on+=1;}
                         let event = Event {
                             sequence: self.sequence + 1,
                             action: "boarded",
@@ -1039,7 +1042,7 @@ impl State {
                         Vehicle::Bus(_)=>{},
                         Vehicle::Tram(id) => {
                             if let Some(v) =
-                                trams.as_deref_mut().and_then(|t| t.service.actor_mut(id))
+                                trams.as_deref_mut().and_then(|t| t.service.actor_mut(id)).filter(|v|v.manual.is_none())
                             {
                                 v.dwell = v.dwell.max(2.);
                             }
