@@ -130,8 +130,16 @@ async function repositionForOfficer(c,s,{body,officer,goal}){
   }finally{mark('police-ordinary-reposition',{...s,police_reposition:{officer,goal,start,ticks,routes,rows,collisions_before:collisions,damage_before:damage}});}
 }
 async function observeTwoStarPit(c,s){
-  const {call,step,mark,recordRoute}=c,goals=[[-4193.7,2208],[-4188.7,2097]],routes=[],rows=[],phases=[];
-  let goalIndex=Math.hypot(s.game.car.x-goals[0][0],s.game.car.y-goals[0][1])>Math.hypot(s.game.car.x-goals[1][0],s.game.car.y-goals[1][1])?0:1;
+  const {call,step,mark,recordRoute}=c,car=s.game.car;
+  // The actual crime can occur southbound near the end of Zborovska. Starting
+  // with a northbound goal immediately plans a short runway and sharp return bend,
+  // while the genuine Source PIT timer still needs 2–5 seconds at speed. Ask the
+  // SAME real planner for forward continuation first; it still authenticates
+  // every route/endpoint. No actor, map, RNG or policy value is changed.
+  const forward=[car.x+Math.cos(car.h)*200,car.y+Math.sin(car.h)*200];
+  const goals=[forward,[-4193.7,2208],[-4188.7,2097]],routes=[],rows=[],phases=[];
+  const start={point:[car.x,car.y],heading:car.h,speed:speed(s),collisions:s.game.collisions,damage:car.damage};
+  let goalIndex=0;
   let way=null,ownership=null,segment=1,ticks=0,hit=false,contact=null;const deadline=Date.now()+180000;
   try{while(!hit||!contact){
     const p=police(s);assert.equal(p.runtime.max_supported_stars,2);assert.equal(p.runtime.stars,2,'two-star pursuit lost its real Source heat before PIT');
@@ -139,15 +147,15 @@ async function observeTwoStarPit(c,s){
     for(const car of p.runtime.cars){const state=car.pit;if(state?.attempt){const phase=state.attempt.phase;if(phases.at(-1)?.phase!==phase||key(phases.at(-1)?.id)!==key(car.id)){assert(phases.length<128,'bounded actual PIT phase receipts');phases.push({id:car.id,phase,ticks,point:[car.x,car.y]});}if(state.hit_phases>0)hit=true;}}
     if(hit){const current=s.physics.r2.contacts.find(r=>r.already_solved&&r.source===null&&r.key?.Car&&p.runtime.cars.some(car=>key(car.id)===key(r.key.Car)&&car.pit?.hit_phases>0)&&Math.hypot(...r.impulse)>0);if(current)contact=structuredClone(current);}
     if(hit&&contact)break;
-    if(!way||ownership!==routeOwnership(s)||segment>=way.points.length){const goal=goals[goalIndex];s=await call({op:'drive_route',x:goal[0],y:goal[1]});routes.push(recordRoute(s.drive_route));assert(routes.length<=24,'bounded actual PIT corridor route queries');
+    if(!way||ownership!==routeOwnership(s)||segment>=way.points.length){const goal=goals[goalIndex],clock=s.progress.clock;s=await call({op:'drive_route',x:goal[0],y:goal[1]});assert.equal(s.progress.clock,clock,'read-only PIT directions advanced Source clock');routes.push(recordRoute(s.drive_route));assert(routes.length<=24,'bounded actual PIT corridor route queries');
       if(['missing','unready'].includes(s.drive_route?.state)){assert(!s.route_navigation?.error);s=await step({},1);ticks++;await sleep(10);continue;}
-      way=observationWay(s,goal);ownership=routeOwnership(s);segment=incomingCursor(s,way).segment;goalIndex=1-goalIndex;}
+      way=observationWay(s,goal);ownership=routeOwnership(s);segment=incomingCursor(s,way).segment;goalIndex=(goalIndex+1)%goals.length;}
     const cursor=routeProgress(s,way,segment);segment=cursor.segment;assert(cursor.cross_track<18,'ordinary PIT driver left the actual road corridor');
-    const ctl=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:10,turnSpeed:8.5,arrival:2,earlyCornerBrake:true});if(ctl.reached){segment++;continue;}
-    s=await step(ctl.input,1);ticks++;if(ticks%30===0){if(rows.length===96)rows.shift();rows.push({ticks,point:[s.game.car.x,s.game.car.y],speed:speed(s),input:ctl.input,cursor,heat:s.police.runtime.heat,cars:s.police.runtime.cars.map(car=>({id:car.id,point:[car.x,car.y],pit:car.pit}))});}
+    const ctl=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:12,turnSpeed:3.5,arrival:2,earlyCornerBrake:true});if(ctl.reached){segment++;continue;}
+    s=await step(ctl.input,1);ticks++;if(ticks%30===0){if(rows.length===96)rows.shift();rows.push({ticks,point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,speed:speed(s),input:ctl.input,cursor,heat:s.police.runtime.heat,collisions:s.game.collisions,damage:s.game.car.damage,cars:s.police.runtime.cars.map(car=>({id:car.id,point:[car.x,car.y],heading:car.h,speed:car.speed,pit:car.pit,next_controls:s.police.runtime.r2_motion?.next_controls.find(c=>key(c.id)===key(car.id))??null}))});}
   }
   assert(phases.some(p=>p.phase==='line')&&phases.some(p=>p.phase==='hit'));return{s,proof:{ticks,phases,contact,routes}};
-  }finally{mark('police-two-star-pit-summary',{...s,police_pit:{ticks,phases,hit,contact,routes,rows}});}
+  }finally{mark('police-two-star-pit-summary',{...s,police_pit:{start,goals,ticks,phases,hit,contact,routes,rows}});}
 }
 export async function observePolice(c,{twoStars=false}={}){const {call,step:advance,mark,shot,recover,recordRoute}=c;let pin=null,trackPin=false;const finite=finitePoliceProof();
   const step=async(input,count)=>{const value=await advance(input,count);if(trackPin)pin.read(value);finite.read(value);return value;};let s=await call({op:'status'});const money=s.progress.money,requireFinite=!!s.physics?.r2_requested;
