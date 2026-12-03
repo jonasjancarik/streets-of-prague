@@ -76,6 +76,7 @@ impl NativeMotion {
                         .external_motion
                         .is_none_or(|m| m.owner != owner || m.sequence != sequence)
                     {
+                        tracing::error!(source=?hit.source,other=?hit.other,expected=?stamp,actual=?car.external_motion.map(|m|(m.owner,m.sequence)),"car contact source receipt phase mismatch");
                         return Err(Error::Sequence);
                     }
                     if matches!(hit.response, ExternalResponse::AlreadySolved)
@@ -85,6 +86,7 @@ impl NativeMotion {
                             .external_motion
                             .is_none_or(|m| m.owner != owner || m.sequence != sequence)
                     {
+                        tracing::error!(source=?hit.source,other=?hit.other,expected=?stamp,actual=?self.actual_body(host,traffic,hit.other)?.car.external_motion.map(|m|(m.owner,m.sequence)),"car contact solved peer receipt phase mismatch");
                         return Err(Error::Sequence);
                     }
                     if c.detached.is_none()
@@ -207,6 +209,7 @@ impl NativeMotion {
                                 .external_motion
                                 .is_none_or(|m| Some((m.owner, m.sequence)) != stamp)
                         {
+                            tracing::error!(?id,expected=?stamp,actual=?body.car.external_motion.map(|m|(m.owner,m.sequence)),fell=?body.car.two_wheel().and_then(|s|s.fell),"natural cycle fall receipt phase mismatch");
                             return Err(Error::Sequence);
                         }
                         effects.preflight(key, body.car)?;

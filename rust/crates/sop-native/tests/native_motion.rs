@@ -1070,3 +1070,39 @@ fn rigid_tram_receipt_keeps_solved_car_pose_and_velocity_and_rejects_new_view_of
     assert_eq!(serde_json::to_value(&game.car).unwrap(),before,"later Source effects cannot resolve the car again");assert_eq!(game.last_impact,5.);assert_eq!(motion.tram_events().len(),1);assert_eq!(motion.tram_events()[0].tram.id(),TramId((1<<63)+17));
     assert_eq!(motion.collide_trams_without_cycles(&mut game,&mut traffic,&Flat,Frame::new(&scope,7,10,&bodies,None).with_rigid(&Solved)),Err(Error::Sequence));assert_eq!(motion.tram_events().len(),1);assert_eq!(serde_json::to_value(&game.car).unwrap(),before);
 }
+#[test]
+fn actual_three_part_tram_broadphase_is_not_contact_but_true_contacts_still_require_coverage(){
+    use native_motion::trams::{TramKey,TramBody,Frame,RigidContacts};use sop_core::trams::{TramId,Part};
+    let mut largest=0f64;
+    for profile in sop_core::vehicle::profiles().chain([sop_core::vehicle::FourWheelClass::Bus,sop_core::vehicle::FourWheelClass::Minibus,sop_core::vehicle::FourWheelClass::Ambulance].into_iter().map(|class|sop_core::vehicle::profile(class,None).unwrap())){
+        let car=Car::from_profile(profile,0.,0.,0.).unwrap();
+        // max Source circle offset+car radius equals half the authored car
+        // length; actual tram offsets3.85 + radius1.25 complete this bound.
+        largest=largest.max(car.dimensions().length/2.+3.85+1.25);
+    }
+    assert!(largest<16.,"current catalogue and actual bus/medical circle contacts fit the part-centre envelope");
+    eprintln!("current catalogue+bus/medical maximum Source circle contact reach from tram part centre={largest}m");
+    struct Unselected{coverage:std::cell::Cell<usize>,solved:bool}
+    impl RigidContacts for Unselected{
+        fn stamp(&self)->Result<(u64,u64),Error>{Ok((2,4539))}
+        fn covers(&self,_:u32,_:&TramBody)->bool{self.coverage.set(self.coverage.get()+1);false}
+        fn contact(&self,_:u32,_:TramId,_:Key)->Option<sop_core::driving::body_contact::Contact>{self.solved.then_some(sop_core::driving::body_contact::Contact{hit:1.,point:[0.;2],normal:[1.,0.],impulse:true})}
+    }
+    // Real R27 source/frozen344 roster. The analytic car probes the ordinary
+    // broadphase corridor20m east, then its genuine colliding centre. This is
+    // a CPU receiver/qualification proof, not another live-world replay.
+    let parts=[Part{x:-4360.607126648795,y:2290.137194103624,angle:1.6852689240971899},Part{x:-4361.800754421514,y:2300.5188005660234,angle:1.6852689240971972},Part{x:-4362.9943821942325,y:2310.9004070284227,angle:1.685268924097319}];
+    for (touching,solved) in [(false,false),(true,false),(false,true)]{
+        let(graph,_batch,_ids,mut traffic,id)=setup();traffic.vehicle_mut(id).unwrap().car.x=100.;
+        let mut game=player(0.);game.car.x=parts[1].x+if touching{0.}else{20.};game.car.y=parts[1].y;
+        game.car.external_motion=Some(sop_core::driving::ExternalMotion{wheel_count:4,owner:2,sequence:4539,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+        let mut motion=NativeMotion::new(Default::default()).unwrap();motion.prepare_trams(graph.budget()).unwrap();motion.preflight_external_contacts(0).unwrap();motion.queue_car_contacts_iter(2,4539,std::iter::empty()).unwrap();
+        motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();motion.collide_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
+        let scope=std::sync::Arc::new(());let circles=std::array::from_fn(|i|{let p=parts[i/7];let d=[-3.85,-2.57,-1.28,0.,1.28,2.57,3.85][i%7];[p.x+p.angle.cos()*d,p.y+p.angle.sin()*d]});
+        let bodies=[TramBody{key:TramKey::new(scope.clone(),2,TramId(344)),point:[parts[1].x,parts[1].y],velocity:[0.;2],height:Some(0.),circles,parts,heights:[Some(0.);3],shove:[None;64],shove_count:0}];
+        let rigid=Unselected{coverage:std::cell::Cell::new(0),solved};let before=serde_json::to_value(&game.car).unwrap();
+        let result=motion.collide_trams_without_cycles(&mut game,&mut traffic,&Flat,Frame::new(&scope,2,4540,&bodies,None).with_rigid(&rigid));
+        if touching||solved{assert_eq!(result,Err(Error::Sequence));assert_eq!(rigid.coverage.get(),1);}else{result.unwrap();assert_eq!(rigid.coverage.get(),0);assert!(motion.tram_events().is_empty());}
+        assert_eq!(serde_json::to_value(&game.car).unwrap(),before);assert!(motion.loose().is_empty());assert!(traffic.vehicle(id).is_some());
+    }
+}
