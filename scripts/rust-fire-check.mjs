@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {observePolice} from './rust-police-check.mjs';
+import {medicalDriveTargets} from './rust-medical-check.mjs';
 import {pursuit} from './rust-driving-controls.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
@@ -42,7 +43,7 @@ async function sourceIgnition(c){
  assert(receipt.step,'ordinary route did not produce Source ignition');c.mark('fire-real-source-ignition',await c.call({op:'status'}));return receipt;
 }
 export async function observeFire(c,validator){
- const{call,step,shot,mark,walkTo,profile}=c;const ignition=await sourceIgnition(c);let s=await call({op:'status'});
+ const{call,step,shot,mark,walkTo,profile,data:mapData,index}=c;const ignition=await sourceIgnition(c);let s=await call({op:'status'});
  s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
  assert(!s.game.driving&&!s.game.boarding.play,'genuine burning-car exit failed');
  const h=s.game.car.h,exit=[s.game.walker.x,s.game.walker.y];
@@ -73,10 +74,14 @@ export async function observeFire(c,validator){
  const tank=s.fire.cannon.tank;for(let n=0;n<30;n++){s=await pad(1<<5);owned(s,id);}s=await pad(0);
  assert(s.fire.cannon.tank<tank&&s.fire.cannon.jet===null,'ordinary held F did not consume and stop real water');
  await shot('fire-owned-third','third');await shot('fire-owned-eye','eye');await shot('fire-owned-overhead','overhead');
- const goal=[s.game.car.x+Math.cos(s.game.car.h)*30,s.game.car.y+Math.sin(s.game.car.h)*30];let way;
- for(let n=0;n<120&&!way;n++){const q=await call({op:'drive_route',x:goal[0],y:goal[1]});if(q.drive_route.state==='ready')way=usableWay(q,goal,10);else s=await step({handbrake:true},1);}
- assert(way,'actual heavy drive directions unavailable');const start=[s.game.car.x,s.game.car.y];let segment=1,driven=0;
- while(segment<way.points.length&&driven<3600){const input=pursuit(s,segment,start,way.points,{wheelbase:6.3,radius:s.game.car.physical_spec.radius,cruise:3.5,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(input.reached){segment++;continue;}s=await step(input.input,1);driven++;owned(s,id);}
+ const drivePreflight=medicalDriveTargets(mapData,index,s);drivePreflight.queries=[];let way;
+ for(const {point:goal,edge}of drivePreflight.targets){
+  let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:goal[0],y:goal[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);owned(s,id);}
+  const r=q.drive_route;drivePreflight.queries.push({goal,edge,state:r.state,reached:r.reached,gap:r.gap,length:r.length});
+  if(r.state==='ready'&&r.reached&&r.gap<=3&&r.length>=20&&r.length<=300){way=usableWay(q,goal,3);drivePreflight.selected={goal,edge};break;}
+ }
+ assert(way,'actual heavy drive directions unavailable: '+JSON.stringify(drivePreflight));const start=[s.game.car.x,s.game.car.y];let segment=1,driven=0;
+ while(segment<way.points.length&&driven<3600){const input=pursuit(s,segment,start,way.points,{wheelbase:s.game.car.axles.front-s.game.car.axles.rear,radius:s.game.car.physical_spec.radius,cruise:3.5,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(input.reached){segment++;continue;}s=await step(input.input,1);driven++;owned(s,id);}
  assert(segment===way.points.length&&Math.hypot(s.game.car.x-start[0],s.game.car.y-start[1])>10,'ordinary heavy R2 drive incomplete');
  for(let n=0;n<300&&speed(s)>.1;n++)s=await step({handbrake:true},1);
  const slot='hand:2',count=s.save.completed;s=await call({op:'save',slot});const until=Date.now()+15000;
@@ -100,5 +105,5 @@ export async function observeFire(c,validator){
  s=await call({op:'interact'});for(let n=0;n<420&&(s.player_vehicle.id||s.game.boarding.play);n++)s=await step({},1);
  assert(!s.game.driving&&!s.player_vehicle.id);assert(s.player_vehicle.loose_cabins.some(v=>same(v.id,restored)&&v.empty&&v.car.class==='fire'));
  await c.saved('hand:1');await c.menuReload('fire-foot-menu-reload');
- return{ignition,engine:id,crew:crewIds,driven_steps:driven,source_owned_slot:slot,forced_encounter:false,all_map_qualified:false,audio_output_qualified:false,visual_review_required:true};
+ return{ignition,engine:id,crew:crewIds,driven_steps:driven,source_owned_slot:slot,drive_preflight:drivePreflight,forced_encounter:false,all_map_qualified:false,audio_output_qualified:false,visual_review_required:true};
 }

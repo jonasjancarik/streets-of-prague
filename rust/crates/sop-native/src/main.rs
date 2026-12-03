@@ -217,6 +217,7 @@ mod native_buses;
 mod native_bus_main;
 mod native_vehicle_eye;
 mod native_wire_assets;
+#[path = "navigation_app.rs"]
 mod navigation;
 mod presentation;
 mod profiling;

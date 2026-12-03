@@ -107,7 +107,7 @@ struct Credit {
     conditions: RoadConditions,
 }
 pub(crate) struct Frame<'a, E: Environment> {
-    pub retirement:Option<&'a crate::native_fire_sources::Retirement<'a>>,
+    pub retirement:Option<&'a crate::native_traffic::SourceRetirement<'a>>,
     pub environment: &'a E,
     pub navigation: &'a Navigation,
     pub coverage: &'a Coverage,

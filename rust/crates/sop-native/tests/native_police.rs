@@ -146,3 +146,24 @@ fn actual_source_medic_members_have_distinct_roles_and_bounded_resources(){
     #[cfg(feature="rapier-physics")]
     eprintln!("actual Rapier medical phase={}",std::mem::size_of::<native_crowd::rigid_contacts::Frame<16>>());
 }
+
+// The real aggregate responder adapter now includes Fire and shares the same
+// packet scratch. Compile those actual owners here, without the application.
+#[allow(dead_code)]
+#[path="../src/native_fire.rs"]
+mod native_fire;
+#[allow(dead_code)]
+#[path="../src/native_fire_assets.rs"]
+mod native_fire_assets;
+#[allow(dead_code)]
+#[path="../src/native_fire_people.rs"]
+mod native_fire_people;
+#[allow(dead_code)]
+#[path="../src/native_fire_pose.rs"]
+mod native_fire_pose;
+#[allow(dead_code)]
+#[path="../src/native_fires.rs"]
+mod native_fires;
+#[allow(dead_code)]
+#[path="../src/native_service_packets.rs"]
+mod native_service_packets;

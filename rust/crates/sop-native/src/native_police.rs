@@ -65,7 +65,7 @@ pub trait Environment {
     fn red_against(&self, point: Point, heading: f64, far: f64) -> Result<bool, NetworkError>;
 }
 pub struct Frame<'a, E: Environment, H: HostBodies> {
-    pub retirement:Option<&'a crate::native_fire_sources::Retirement<'a>>,
+    pub retirement:Option<&'a crate::native_traffic::SourceRetirement<'a>>,
     pub environment: &'a E,
     pub bodies: &'a mut H,
     pub navigation: &'a Navigation,
