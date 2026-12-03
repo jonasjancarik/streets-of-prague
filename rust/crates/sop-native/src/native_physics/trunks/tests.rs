@@ -284,7 +284,7 @@ fn actual_mature_crown_uses_one_full_wood_collider_and_existing_wall_relay() {
     );
     assert!(matches!(scene.retire(1, ticket), Err(Error::Pinned(_))));
     assert!(scene.status().shape_reservation_bytes <= 94 * 1024 * 1024);
-    assert!(scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES);
+    assert!(scene.status().owned_bytes < super::super::R2_OWNER_RECORD_BYTES);
     eprintln!(
         "actual full crown target={target:?} contact={:?} speed={} impulse={:?} shapes={} records={} tree_records={}",
         hit.point,
@@ -611,7 +611,7 @@ fn actual_mature_pair_uses_canonical_stems_one_scene_and_real_wall_damage() {
     let shape = scene.status().shape_reservation_bytes;
     let handles = scene.trunks.as_ref().unwrap().handles();
     assert!(
-        scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES && shape < 63 * 1024 * 1024
+        scene.status().owned_bytes < super::super::R2_OWNER_RECORD_BYTES && shape < 63 * 1024 * 1024
     );
     assert!(
         matches!(scene.retire(1, ticket), Err(Error::Pinned(_))),

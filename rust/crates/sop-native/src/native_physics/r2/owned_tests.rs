@@ -241,7 +241,7 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
     assert_eq!(scene.steps(), before);
     assert!(matches!(scene.retire(1, ticket), Err(Error::Pinned(_))));
     let status = scene.status();
-    assert!(status.owned_bytes < super::super::OWNER_RECORD_BYTES && status.shape_reservation_bytes <= 63 * 1024 * 1024);
+    assert!(status.owned_bytes < super::super::R2_OWNER_RECORD_BYTES && status.shape_reservation_bytes <= 63 * 1024 * 1024);
     eprintln!(
         "real owned Van shape={} records={} both sequences={} lease={:?}",
         status.shape_reservation_bytes,
@@ -486,7 +486,7 @@ fn owned_two_wheel_home(kind:sop_core::two_wheel::Kind) {
     assert_eq!(scene.steps(), before);
     assert!(matches!(scene.retire(1, ticket), Err(Error::Pinned(_))));
     let status = scene.status();
-    assert!(status.owned_bytes < super::super::OWNER_RECORD_BYTES && status.shape_reservation_bytes <= 63 * 1024 * 1024);
+    assert!(status.owned_bytes < super::super::R2_OWNER_RECORD_BYTES && status.shape_reservation_bytes <= 63 * 1024 * 1024);
     eprintln!(
         "real owned Bike shape={} records={} both sequences={} lease={:?}",
         status.shape_reservation_bytes,
@@ -563,7 +563,7 @@ fn ridden_vehicle_home(car:Car){
     assert!(scene.r2_ridden_ids().next().is_none());assert_eq!(scene.r2_owned_id(),Some(id));
     assert!(matches!(scene.retire(1,ticket),Err(Error::Pinned(_))));
     eprintln!("same-Scene ridden actual shape={} records={}",scene.status().shape_reservation_bytes,scene.status().owned_bytes);
-    assert!(scene.status().owned_bytes<super::super::OWNER_RECORD_BYTES);
+    assert!(scene.status().owned_bytes<super::super::R2_OWNER_RECORD_BYTES);
     // A genuine new candidate footprint can require2_2 before Original does.
     // Missing collider IR publishes demand without adding/advancing a body.
     let mut support=Support::default();support.track(&*tile.world,1.8,-60.);
@@ -623,7 +623,7 @@ fn sedan_intrinsic_on_actual_world(drop:bool){
     }
     assert!(observed,"actual Source geometry must produce the requested Sedan intrinsic outcome; drop={drop} damage={}",sedan.car.damage);
     if !drop{let bank=scene.r2_trunk_status();assert_eq!(bank["last_wall"]["ordinal"],5);assert!(bank["last_wall"]["damage"].as_f64().unwrap()>0.);}
-    assert!(ids.is_live(id));assert!(scene.status().owned_bytes<super::super::OWNER_RECORD_BYTES);
+    assert!(ids.is_live(id));assert!(scene.status().owned_bytes<super::super::R2_OWNER_RECORD_BYTES);
 }
 #[test]
 fn actual_police_source_handoff_keeps_3d_motion_one_body_contacts_and_safe_return() {
@@ -932,7 +932,7 @@ fn actual_police_source_handoff_keeps_3d_motion_one_body_contacts_and_safe_retur
     );
     assert!(ids.is_live(id));
     assert!(!scene.status().fault);
-    assert!(scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES);
+    assert!(scene.status().owned_bytes < super::super::R2_OWNER_RECORD_BYTES);
     eprintln!(
         "actual PoliceCity1500kg Source->R2 retry/commit, genuine static-support return, reimport and finite contact PASS; records={}",
         scene.status().owned_bytes

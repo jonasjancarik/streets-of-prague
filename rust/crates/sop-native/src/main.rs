@@ -7882,12 +7882,13 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.sky_encoded = sky_encoded;
                 if let Some(seed) = seed {
-                    match Streaming::new_with_physics(
+                    match Streaming::new_with_physics_mode(
                         *seed,
                         &self.options.data,
                         self.options.facade_cache.as_deref(),
                         self.profiler.trace.clone(),
                         self.physics.requested(),
+                        self.options.rapier_r2,
                     ) {
                         Ok(stream) => self.streaming = Some(stream),
                         Err(e) => {

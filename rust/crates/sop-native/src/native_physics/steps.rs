@@ -397,7 +397,7 @@ impl Scene {
                 } else {
                     0
                 })
-                .is_none_or(|b| b > OWNER_RECORD_BYTES)
+                .is_none_or(|b| b > self.record_limit())
         {
             return Err(Error::Limit);
         }
@@ -644,7 +644,7 @@ mod tests {
             0,
             "retired Source and step static primitives leaked"
         );
-        assert!(scene.status().owned_bytes < OWNER_RECORD_BYTES);
+        assert!(scene.status().owned_bytes < R2_OWNER_RECORD_BYTES);
         eprintln!(
             "doorstep bank records={} Scene={} actual one-flight shape={}",
             Steps::records_bytes(),

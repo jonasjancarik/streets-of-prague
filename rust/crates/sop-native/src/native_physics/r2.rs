@@ -108,15 +108,15 @@ fn readback(car: &Car) -> Result<Readback, Error> {
     })
 }
 impl Scene {
-    /// Repartition only unused capacity within the SAME96MiB owner. Actual
-    /// retained shapes must fit first; a live94MiB R1 scene is never relabelled
-    /// as77MiB while its old geometry remains. No oversized R2 allocation yet.
+    /// Repartition only unused capacity within the prepaid128MiB R2 owner. Actual
+    /// retained shapes must fit first; the host must reserve real R2 cache
+    /// credit before constructing/promoting this owner. No oversized allocation yet.
     pub fn configure_r2_budget(&mut self)->Result<(),Error>{
         if self.r2.is_some(){return Ok(());}
         let target=self.limits.shape_bytes.min(super::R2_SHAPE_BYTES);let status=self.status();
         if status.shape_reservation_bytes.checked_add(SHAPE_CAPACITY_BYTES).is_none_or(|n|n>target)
             ||status.owned_bytes.checked_add(records_capacity_bytes(self.limits)).is_none_or(|n|n>super::R2_OWNER_RECORD_BYTES){return Err(Error::Limit);}
-        self.limits.shape_bytes=target;Ok(())
+        self.limits.shape_bytes=target;self.r2_budget=true;Ok(())
     }
     /// Every retained body, including a sleeping/detached one, participates in
     /// rail selection. Visibility and the active player never retire support.
