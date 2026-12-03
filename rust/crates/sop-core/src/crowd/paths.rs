@@ -153,10 +153,24 @@ impl Crowd {
             return false;
         }
         self.budget -= 1;
+        let Some(m) = self.measure_sides(q, e) else {
+            return false;
+        };
+        let bytes = 256 + (m.wall.capacity() + m.kerb.capacity() + m.from.capacity()) * 4;
+        if let Some(old) = self.sides.insert(e.serial().0, m) {
+            self.cache_bytes -=
+                256 + (old.wall.capacity() + old.kerb.capacity() + old.from.capacity()) * 4;
+        }
+        self.cache_bytes += bytes;
+        true
+    }
+    /// Same Source measurements, without publishing a lazy indoor classification.
+    /// The returned GraphBudget lease owns the temporary table until dropped.
+    pub(super) fn measure_sides(&self, q: &Queries<'_>, e: &Arc<WalkEdge>) -> Option<Sides> {
         let n = 2usize.max((e.path().length() / 3.).round() as usize + 1);
         if n > self.limits.stations {
             q.fault.set(Some(Error::Limit("crowd side stations")));
-            return false;
+            return None;
         }
         // Building a replacement overlaps its old cache entry until publish.
         let bytes = 256 + n * 24;
@@ -166,13 +180,13 @@ impl Crowd {
             .is_none_or(|v| v > self.limits.cache_bytes)
         {
             q.fault.set(Some(Error::Limit("crowd side cache")));
-            return false;
+            return None;
         }
         let allocation = match e_budget(self, e).reserve_owned(0, bytes) {
             Ok(a) => a,
             Err(err) => {
                 q.fault.set(Some(err));
-                return false;
+                return None;
             }
         };
         let mut m = Sides {
@@ -282,14 +296,9 @@ impl Crowd {
             m.at = self.clock - 60. + 3.
         }
         if q.fault.get().is_some() {
-            return false;
+            return None;
         }
-        if let Some(old) = self.sides.insert(e.serial().0, m) {
-            self.cache_bytes -=
-                256 + (old.wall.capacity() + old.kerb.capacity() + old.from.capacity()) * 4;
-        }
-        self.cache_bytes += bytes;
-        true
+        Some(m)
     }
     fn thin(q: &Queries<'_>, x: f64, y: f64, sx: f64, sy: f64) -> bool {
         if q.cell(x - sy * 0.75, y + sx * 0.75) != 0 || q.cell(x + sy * 0.75, y - sx * 0.75) != 0 {
