@@ -430,6 +430,10 @@ impl State {
         backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
     ) -> Result<()> {
         self.check_staging_owner(epoch, backing)?;
+        ensure!(
+            self.required.iter().any(|d| d.tile == ticket.tile),
+            "R1 staged source is not current required demand"
+        );
         self.scene
             .as_ref()
             .context("R1 staged Scene unavailable")?

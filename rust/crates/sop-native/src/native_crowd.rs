@@ -193,6 +193,7 @@ pub struct NativeCrowd {
     mission_serial: u64,
     mission: Option<mission::Reservation>,
     pending_mission: Option<u64>,
+    ambient_pending: Option<crowd::ParkedPerson>,
     waiting_spawn: Option<waiting::Spawn>,
     driver_reserved: bool,
     shared_people:[Option<(CityActorId,shared_admission::Role)>;8],
@@ -268,12 +269,13 @@ impl NativeCrowd {
             mission_serial: 0,
             mission: None,
             pending_mission: None,
+            ambient_pending: None,
             waiting_spawn: None,
             driver_reserved: false,
             shared_people:[None;8],shared_admission:Default::default(),
         })
     }
-    pub fn future_actor_obligations(&self)->usize{usize::from(self.driver_reserved)+self.waiting_future()+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())}
+    pub fn future_actor_obligations(&self)->usize{usize::from(self.driver_reserved)+self.waiting_future()+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())+usize::from(self.ambient_pending.is_some())}
     pub fn spare_ejections(&self) -> usize {
         if self.fault().is_some() || self.core.pending().is_some() {
             return 0;
@@ -377,7 +379,7 @@ impl NativeCrowd {
         true
     }
     pub fn pending(&self) -> Option<&Person> {
-        self.core.pending().or_else(||self.waiting_pending()).or_else(|| {
+        self.core.pending().or_else(||self.ambient_pending.as_ref().map(|p|p.person())).or_else(||self.waiting_pending()).or_else(|| {
             self.mission
                 .as_ref()
                 .and_then(|r| r.parked.as_ref())
@@ -426,6 +428,8 @@ impl NativeCrowd {
     pub fn retained_bytes(&self) -> usize {
         self.core.retained_bytes()
             +std::mem::size_of_val(&self.shared_people)+std::mem::size_of_val(&self.shared_admission)
+            + std::mem::size_of_val(&self.ambient_pending)
+            + usize::from(self.ambient_pending.is_some()) * (std::mem::size_of::<crowd::ParkedPerson>() + 64)
             + 64
             + std::mem::size_of::<mission::Reservation>()
             + self.r2_ejection_bytes()
@@ -460,6 +464,9 @@ impl NativeCrowd {
         }
         if let Some(e) = self.fault() {
             return Err(e);
+        }
+        if self.ambient_pending.is_some() && self.core.pending().is_none() {
+            self.core.restore_parked(&mut self.ambient_pending)?;
         }
         if self.pending().is_some() {
             return Ok(true);

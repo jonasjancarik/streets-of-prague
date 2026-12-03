@@ -88,7 +88,8 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert_eq!(cache.resident(id).unwrap().ticket,ticket);
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
     let scope=capture.then(||crate::native_physics_main::MapScope::prepare(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue,&cache).unwrap());
-    let shared_bytes=scope.as_ref().map_or(0,|s|s.bytes());
+    // MapScope owns both its map-data loan and the separate real Scene credit.
+    let shared_bytes=scope.as_ref().map_or(0,|s|s.bytes()+crate::native_physics_main::SCENE_RESERVATION);
     let work = Work {
         neighbors:Vec::new(),
         budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum,

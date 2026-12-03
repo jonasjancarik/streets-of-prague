@@ -169,6 +169,19 @@ impl App {
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
         let mvp = self.mvp.as_ref().context("R2 actual world absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        // A constructor already drawn at the prior Source crowd phase can
+        // await its real support/look while the next fixed prefix is held.
+        // Park that exact, ready constructor before reserving ejections;
+        // tick_city restores it and publishes birth at the original phase.
+        // No ID, actor/contact or new constructor is published here.
+        if self.gpu.as_ref().is_some_and(|g|g.renderer.city_avatars_ready())
+            && let (Some(crowd),Some(view))=(&mut self.city_crowd,&self.crowd_visuals)
+        {
+            let extra=self.gpu.as_ref().is_some_and(|g|g.renderer.simple_people_ready()&&g.renderer.simple_people_owns(&mvp.avatar));
+            crowd.prepare_r2_pending(&world,&mut|p|view.ready_person(p)||extra&&(
+                self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))
+                ||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))))?;
+        }
         let source_at=self.player_vehicle.body(&self.game,Key::Foreground).map_or([self.game.walker.x,self.game.walker.y],|(c,_)|[c.x,c.y]);
         let source_owned=self.player_vehicle.city_id().and_then(|id|self.player_vehicle.body(&self.game,Key::City(id))).map_or(source_at,|(c,_)|[c.x,c.y]);
         crate::native_r2_police::return_far(&mut self.physics,self.police.owner.as_mut(),self.city_motion.as_mut().map(|m|&mut m.0),[source_at,source_owned],&world,u64::from(self.scene_epoch))?;
@@ -445,7 +458,7 @@ impl App {
             let Some(crowd)=self.city_crowd.as_mut()else{hold!("actual_rider_people_owner");};
             let mounted=self.city_traffic.as_ref().map_or(0,|t|t.mounted_riders())
                 +self.city_motion.as_ref().map_or(0,|m|m.0.mounted_riders());
-            if mounted+crowd.extra_picture_count()>7{hold!("actual_rider_aggregate_picture_capacity");}
+            if mounted+crowd.extra_picture_count()>crate::native_people_view::MAX_PEOPLE{hold!("actual_rider_aggregate_picture_capacity");}
             crowd.sync_graph(&stream.navigation.walk,stream.navigation.revision())?;
             let Some(contacts)=self.cycle_contacts.as_mut()else{hold!("actual_rider_effect_owner");};
             let stamp=(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?);

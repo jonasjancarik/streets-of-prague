@@ -200,8 +200,8 @@ fn actual_source_look_action_and_held_roots_need_no_cycle_banks_or_clock() {
 #[test]
 fn malformed_overcapacity_and_foreign_owner_preserve_published_people() {
     let s = source();
-    let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 8).unwrap();
-    let leases: Vec<_> = (0..8).map(|_| ids.allocate().unwrap()).collect();
+    let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), MAX_PEOPLE+1).unwrap();
+    let leases: Vec<_> = (0..MAX_PEOPLE+1).map(|_| ids.allocate().unwrap()).collect();
     let p = pose(leases[0].id(), 1);
     let mut view = PeopleView::new(s.parts.clone(), &s.model).unwrap();
     view.update(&s.model, [p], Input { street: true }, true)

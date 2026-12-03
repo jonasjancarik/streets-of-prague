@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
 import {trafficDetours} from './rust-bus-traffic-walk.mjs';
+import {doorstepDetours} from './rust-rapier-underpass-tree-walk.mjs';
 import {currentLanding} from './rust-bus-passenger-check.mjs';
 export const UJEZD=[-4441.987885196978,2558.2000007986417];
 // The real549m/59point route exceeds the courier's default120sim-second budget.
@@ -19,7 +20,8 @@ export function funicular(s){const f=s.funicular;assert(f?.requested&&f.ready&&!
 export function seated(s,id){const f=funicular(s),p=f.runtime.poses[id],floor=f.standing;assert(f.active&&f.runtime.rider===id&&!s.game.driving&&!s.game.boarding.play);assert(p.visible&&floor&&Number.isInteger(floor.floor)&&floor.floor>=0&&floor.floor<8&&floor.headroom>=1.75&&floor.corners?.length===4&&floor.corners.flat().every(Number.isFinite),'actual cabin geometry must supply a standing volume');assert(s.game.walker.x===floor.point[0]&&s.game.walker.y===floor.point[1],'same clock-owned car floor must own the attachment');assert(Math.hypot(floor.point[0]-p.point[0],floor.point[1]-p.point[1])<10&&Math.abs(floor.height-p.height)<5,'authenticated cabin bounds');assert(Math.abs(s.game.walker.vx-p.velocity[0]*f.runtime.scale)<1e-8&&Math.abs(s.game.walker.vy-p.velocity[1]*f.runtime.scale)<1e-8);return p;}
 export async function observeFunicular({call,step,mark,shot,recordWalkRoute,pauseResume=async s=>s,stationPassages=false}){
  let s=await call({op:'status'});funicular(s);assert(!s.game.driving&&!s.funicular.active);
- await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:UJEZD,label:'funicular-ujezd-south',endpointGap:.5,onObstruction:trafficDetours().onObstruction,stepAllowance:funicularWalkingAllowance,
+ const cars=trafficDetours(),steps=doorstepDetours(),onObstruction=async c=>await cars.onObstruction(c)||await steps.onObstruction(c);
+ await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:UJEZD,label:'funicular-ujezd-south',endpointGap:.5,onObstruction,stepAllowance:funicularWalkingAllowance,
   arrived:s=>Math.hypot(s.game.walker.x-UJEZD[0],s.game.walker.y-UJEZD[1])<.4,guard:s=>{funicular(s);assert(!s.funicular.active);}});
  s=await call({op:'status'});let waiting=0;
  while(s.funicular.near===null||s.funicular.cars[s.funicular.near]?.line!==0||s.funicular.runtime.poses[s.funicular.near]?.stop!==0){assert(waiting<18000,'actual Petřín car did not reach open Újezd station');s=await step({},6);waiting+=6;funicular(s);}
@@ -33,7 +35,7 @@ export async function observeFunicular({call,step,mark,shot,recordWalkRoute,paus
   assert(s.passages?.material_ready&&!s.passages.material_error,'actual Source passage material must be ready');
   const tile=s.passages.tiles?.find(t=>t.ticket?.tile?.[0]===49&&t.ticket?.tile?.[1]===62);assert(tile?.source_ground&&tile.source.ready&&tile.source.parents>0&&tile.source.lining_triangles>0,'same real station tile must publish the complete passage');
   assert.deepEqual(l.exit,l.point,'original Source side exit now lands on the genuine platform');assert(s.game.walker_support.gz>145&&s.game.walker_support.gz<146,'actual platform support, not down-bank fallback');
-  await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:[-4922.48,2474.01],label:'funicular-petrin-actual-passage-out',endpointGap:.5,onObstruction:trafficDetours().onObstruction,arrived:s=>Math.hypot(s.game.walker.x+4922.48,s.game.walker.y-2474.01)<.4,guard:s=>{funicular(s);assert(!s.funicular.active);}});
+  await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:[-4922.48,2474.01],label:'funicular-petrin-actual-passage-out',endpointGap:.5,onObstruction,arrived:s=>Math.hypot(s.game.walker.x+4922.48,s.game.walker.y-2474.01)<.4,guard:s=>{funicular(s);assert(!s.funicular.active);}});
   s=await call({op:'status'});mark('funicular-petrin-passage-ordinary-walkout',s);await shot('funicular-petrin-passage-out-eye','eye');await shot('funicular-petrin-passage-out-top','overhead');
  }
  return{completed:true,car:id,line:0,station:2,station_passage_walkout:stationPassages,waiting_real_ticks:waiting,ride_real_ticks:frames,expected_money:money-46,landing:l,mid_station_observed:midPaused,inherited_car1_middle_stop_limit:true,rail_r2_contacts_qualified:false,audio_output_qualified:false};

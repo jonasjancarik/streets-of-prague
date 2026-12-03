@@ -1,15 +1,17 @@
 import init, {WebGame} from './pkg/sop_web.js';
 import {BrowserAudio} from './audio.mjs';
+import {BrowserTouch} from './touch.mjs';
 const canvas=document.querySelector('#game'),message=document.querySelector('#message');
 const query=new URLSearchParams(location.search),keys=new Set();
 let game,previous,raf,paused=false,drag=null,views=['third','eye','overhead'],viewIndex=0,stopped=false,recovering=false;
 let contextLost=false,contextLosses=0,contextRestores=0,pendingRecovery=false;
 let padLabel='';
 const audio=new BrowserAudio(document.querySelector('#sound'));
+const touch=new BrowserTouch(document.querySelector('#touch'),{force:query.has('touch'),allowed:()=>!!game&&!paused&&!recovering&&!contextLost&&!stopped,activate:e=>void audio.activate(e),interact:()=>game.interact(),jump:()=>game.jump(),view:()=>{viewIndex=(viewIndex+1)%views.length;game.view(views[viewIndex]);},pause:()=>{if(game&&!recovering&&!contextLost)pause(!paused);}});
 function audioGate(){audio.gate(!paused&&!recovering&&!contextLost&&!stopped&&!document.hidden);if(game&&!recovering){const s=audio.state();game.audio_state(s.running,s.on,s.seconds);}}
-function advance(dt,...input){if(contextLost||recovering)throw Error('Graphics are unavailable');audioGate();game.frame(dt,...input);audio.consume(JSON.parse(game.take_audio()));}
+function advance(dt,...input){if(contextLost||recovering)throw Error('Graphics are unavailable');audioGate();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));}
 document.querySelector('#sound').addEventListener('click',e=>{audio.toggle();audioGate();void audio.activate(e);});
-function contextLoss(event){event.preventDefault();if(contextLost)return;contextLost=true;contextLosses++;cancelAnimationFrame(raf);keys.clear();drag=null;previous=undefined;audioGate();if(game&&!recovering)game.pause(true);message.hidden=false;message.textContent='Graphics interrupted. Waiting for the browser to restore them…';document.querySelector('#save').disabled=true;document.querySelector('#load').disabled=true;}
+function contextLoss(event){message.classList.remove('toast');event.preventDefault();if(contextLost)return;contextLost=true;contextLosses++;cancelAnimationFrame(raf);keys.clear();touch.clear();drag=null;previous=undefined;audioGate();if(game&&!recovering)game.pause(true);message.hidden=false;message.textContent='Graphics interrupted. Waiting for the browser to restore them…';document.querySelector('#save').disabled=true;document.querySelector('#load').disabled=true;}
 function contextRestore(){if(!contextLost)return;contextLost=false;contextRestores++;if(game){pendingRecovery=true;if(!recovering){pendingRecovery=false;void recover();}}}
 canvas.addEventListener('webglcontextlost',contextLoss);
 canvas.addEventListener('webglcontextrestored',contextRestore);
@@ -17,12 +19,12 @@ addEventListener('pagehide',event=>{audio.dispose();if(!event.persisted){canvas.
 function extent(){const d=Math.min(devicePixelRatio||1,2);return [Math.max(1,Math.min(4096,Math.round(innerWidth*d))),Math.max(1,Math.min(4096,Math.round(innerHeight*d)))];}
 function resize(){const [w,h]=extent();canvas.width=w;canvas.height=h;if(game&&!recovering&&!contextLost)game.resize(w,h);}
 function civil(){const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Prague',weekday:'short',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric',hourCycle:'h23'}).formatToParts(new Date()).filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return [['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(p.weekday),Number(p.hour)*3600+Number(p.minute)*60+Number(p.second),[0,31,59,90,120,151,181,212,243,273,304,334][Number(p.month)-1]+Number(p.day)];}
-function notify(text){message.textContent=text;message.hidden=false;setTimeout(()=>{if(!stopped&&!contextLost)message.hidden=true;},3000);}
+function notify(text){message.classList.add('toast');message.textContent=text;message.hidden=false;setTimeout(()=>{if(!stopped&&!contextLost)message.hidden=true;},3000);}
 function save(){if(recovering||contextLost)throw Error('Graphics are restoring');const slot='hand:'+Date.now();game.save_slot(slot,Date.now());try{localStorage.setItem('rust-browser:last-slot',slot);}catch{}notify('Saved');return slot;}
-function load(){if(recovering||contextLost)throw Error('Graphics are restoring');const slot=localStorage.getItem('rust-browser:last-slot')||'auto';game.load_slot(slot);previous=undefined;notify('Loaded');return slot;}
+function load(){touch.clear();if(recovering||contextLost)throw Error('Graphics are restoring');const slot=localStorage.getItem('rust-browser:last-slot')||'auto';game.load_slot(slot);previous=undefined;notify('Loaded');return slot;}
 document.querySelector('#save').addEventListener('click',()=>{try{save();}catch(e){notify(String(e));}});
 document.querySelector('#load').addEventListener('click',()=>{try{load();}catch(e){notify(String(e));}});
-function pause(value){paused=value;keys.clear();previous=undefined;audioGate();if(!recovering&&!contextLost)game.pause(value);}
+function pause(value){paused=value;touch.paused(value);keys.clear();touch.clear();previous=undefined;audioGate();if(!recovering&&!contextLost)game.pause(value);}
 function controls(){return [Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown')),Number(keys.has('KeyA')||keys.has('ArrowLeft'))-Number(keys.has('KeyD')||keys.has('ArrowRight')),keys.has('Space'),keys.has('ShiftLeft')||keys.has('ShiftRight'),keys.has('AltLeft')||keys.has('AltRight')];}
 function pollPad(dt){
  let raw=null;
@@ -43,10 +45,10 @@ function pollPad(dt){
  const label=state.using?'Controller: left stick move · RT/LT pedals · X enter/exit · A jump/brake · Menu pause · B/A resume':'';
  if(label!==padLabel){padLabel=label;const hint=document.querySelector('#controller');hint.textContent=label;hint.hidden=!label;}
 }
-function fail(error){stopped=true;audio.gate(false);cancelAnimationFrame(raf);keys.clear();if(game){game.pause(true);document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
+function fail(error){message.classList.remove('toast');stopped=true;audio.gate(false);cancelAnimationFrame(raf);keys.clear();touch.clear();if(game){game.pause(true);document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
 async function recover(){
  if(recovering||contextLost)return;
- cancelAnimationFrame(raf);keys.clear();game.pause(true);recovering=true;audioGate();document.querySelector('#save').disabled=true;document.querySelector('#load').disabled=true;notify('Restoring graphics…');
+ cancelAnimationFrame(raf);keys.clear();touch.clear();game.pause(true);recovering=true;audioGate();document.querySelector('#save').disabled=true;document.querySelector('#load').disabled=true;notify('Restoring graphics…');
  try{await game.recover_graphics();if(!contextLost&&!pendingRecovery){game.pause(paused);previous=undefined;stopped=false;document.querySelector('#graphics').hidden=true;notify('Graphics restored');}}
  catch(error){if(!contextLost&&!pendingRecovery)fail(error);}
  finally{recovering=false;audioGate();document.querySelector('#save').disabled=contextLost;document.querySelector('#load').disabled=contextLost;}
@@ -70,8 +72,8 @@ try{
  if(document.hidden)pause(true);message.hidden=true;
  document.querySelector('#save').disabled=false;document.querySelector('#load').disabled=false;
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
- globalThis.__rust={status:()=>JSON.parse(game.status()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering}),audioStatus:()=>audio.status(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:v=>game.view(v),orbit:(y,p)=>game.orbit(y,p),interact:()=>game.interact(),
-  recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>game.load_slot(slot),exportSource:at=>game.export_source(at),importSource:raw=>game.import_source(raw),
+ globalThis.__rust={status:()=>JSON.parse(game.status()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering}),audioStatus:()=>audio.status(),touchStatus:()=>touch.status(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:v=>game.view(v),orbit:(y,p)=>game.orbit(y,p),interact:()=>game.interact(),
+  recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{touch.clear();return game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{touch.clear();return game.import_source(raw);},
   step:(count,input={})=>{if(!Number.isInteger(count)||count<1||count>600)throw Error('bounded fixed-step count');cancelAnimationFrame(raf);previous=undefined;for(let i=0;i<count;i++){pollPad(1/60);advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);}return JSON.parse(game.status());},
   resume:()=>{cancelAnimationFrame(raf);previous=undefined;raf=requestAnimationFrame(frame);}};
  raf=requestAnimationFrame(frame);

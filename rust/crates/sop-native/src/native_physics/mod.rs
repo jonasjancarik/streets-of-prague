@@ -447,14 +447,25 @@ impl Scene {
         >,
     ) -> Result<Option<usize>, Error> {
         self.check_epoch(epoch)?;
-        if (!self.expected.contains(&ticket)
-            && !backing.is_some_and(|b| self.expected.contains(&b.old())))
-            || ticket.tile != cooked.tile
-        {
+        // A cold required Source upgrade has no Scene ticket yet: its old
+        // cache page has no IR, and publication deliberately defers expect(next).
+        // Its checked cache capability replaces ONLY that expectation preflight.
+        if ticket.tile != cooked.tile || (backing.is_none() && !self.expected.contains(&ticket)) {
             return Err(Error::StaleTicket);
         }
         if !Arc::ptr_eq(&self.map, &cooked.world.index) {
             return Err(Error::ForeignMap);
+        }
+        if let Some(backing) = backing {
+            let payload = backing.old_payload();
+            if backing.next() != ticket || backing.old().tile != ticket.tile {
+                return Err(Error::StaleTicket);
+            }
+            if payload.source_digest != cooked.digest
+                || !Arc::ptr_eq(&payload.world.index, &self.map)
+            {
+                return Err(Error::ForeignSource);
+            }
         }
         let old = self
             .chunks

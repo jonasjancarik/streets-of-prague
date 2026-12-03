@@ -40,6 +40,10 @@ or publishing the backing token first. Early next-phase checks borrow the same
 typed proof without publishing. Foreign cache, missing Scene charge, stale
 owner, insufficient real credit and cancellation preserve old ownership.
 Regular non-IR neighbor replacement keeps its optional Scene consumer.
+For a cold uncaptured tile, early preflight uses current required demand and
+the checked cache ticket/map/digest, since neither old nor next Scene ticket
+exists yet. The publisher still creates the real next expectation only at its
+final GPU-ready boundary; direct installs still require their existing ticket.
 
 The affected real four-tile case uses an explicitly tighter legal shape limit
 at the old/new boundary to prove unbacked refusal and backed success with the

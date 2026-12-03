@@ -10,6 +10,26 @@ mod capacity;
 pub(super) use capacity::Reservation;
 pub(crate) use capacity::{Request, Token};
 impl NativeCrowd {
+    /// Finish readiness, not birth, of an already-drawn ambient constructor.
+    /// Its ambient vacancy remains charged by spare_ejections. The original
+    /// tick_city phase restores/admit it after Game and before Traffic.
+    pub(crate) fn prepare_r2_pending(
+        &mut self,
+        world: &impl Ground,
+        ready: &mut dyn FnMut(&Person) -> bool,
+    ) -> Result<(), NetworkError> {
+        if self.ambient_pending.is_none()
+            && self.pending_mission.is_none()
+            && self.waiting_spawn.is_none()
+            && !self.driver_reserved
+            && let Some(p)=self.core.pending()
+            && support(world,p)?.is_some()
+            && ready(p)
+        {
+            self.ambient_pending=self.core.park_pending()?;
+        }
+        Ok(())
+    }
     pub(crate) fn reserve_r2_ejections(
         &mut self,
         stamp: (u64, u64),

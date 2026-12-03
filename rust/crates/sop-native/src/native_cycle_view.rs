@@ -30,6 +30,9 @@ use sop_world::models::{
 use std::{mem::size_of, sync::Arc};
 const MAX_CYCLES: usize = 1024;
 const MAX_MOUNTED: usize = 7;
+// Mounted admission/claims remain seven. The same shared eight-person owner
+// can also contain an alighter, non-default ambient refill and real F driver.
+const MAX_COHORT: usize = crate::native_people_view::MAX_PEOPLE;
 const FIRST_SEED: u64 = 104729;
 pub type OutfitResolver = fn(&[[f64; 3]], AvatarLook) -> i8;
 
@@ -245,7 +248,7 @@ impl CycleView {
             assets,
             slots,
             poses: Vec::with_capacity(MAX_CYCLES),
-            people: Vec::with_capacity(MAX_MOUNTED),
+            people: Vec::with_capacity(MAX_COHORT),
             selected: Vec::with_capacity(MAX_CYCLES),
             ids: Vec::with_capacity(MAX_CYCLES),
             group_order: [0; 16],
@@ -260,7 +263,7 @@ impl CycleView {
             ejected_person: None,
             frames: Vec::with_capacity(MAX_CYCLES),
             // Genuine NPC/ejected cohort plus one separately owned SELF slot.
-            simple: Vec::with_capacity(MAX_MOUNTED + 2),
+            simple: Vec::with_capacity(MAX_COHORT + 2),
             bags: Vec::with_capacity(128),
             detailed: Detailed {
                 prepared,
@@ -493,13 +496,14 @@ impl CycleView {
                 continue;
             }
             ensure!(
-                self.people.len() < MAX_MOUNTED && (p.id.slot() as usize) < MAX_CYCLES,
+                self.people.len() < MAX_COHORT && (p.id.slot() as usize) < MAX_CYCLES,
                 "native extra Crowd capacity"
             );
             ensure!(
                 self.people.iter().all(|old| old.id != p.id),
                 "duplicate native extra Crowd ID"
             );
+            ensure!(self.ids.binary_search(&p.id.encoded()).is_err(),"same full ID owns a cycle and civilian picture");
             self.people.push(p);
         }
         self.poses.clear();
@@ -530,7 +534,7 @@ impl CycleView {
         }
         ensure!(
             self.poses.iter().filter(|p| p.rider.is_some()).count() + self.people.len()
-                <= MAX_MOUNTED,
+                <= MAX_COHORT,
             "native combined rider/ejected reservation exceeded"
         );
         self.frames.clear();
@@ -648,7 +652,7 @@ impl CycleView {
                 detailed = true;
             } else {
                 ensure!(
-                    self.simple.len() < MAX_MOUNTED,
+                    self.simple.len() < MAX_COHORT,
                     "native simple rider preview capacity"
                 );
                 self.simple.push(simple_people::Instance {
@@ -768,7 +772,7 @@ impl CycleView {
                 detailed = true;
             } else {
                 ensure!(
-                    self.simple.len() < MAX_MOUNTED,
+                    self.simple.len() < MAX_COHORT,
                     "native simple/ejected reservation capacity"
                 );
                 self.simple
@@ -858,7 +862,7 @@ impl CycleView {
         self.render_with_player_and_inspector(r,model,cycle,simple,None)
     }
     pub fn render_with_player_and_inspector(&mut self,r:&mut Renderer,model:&Model,cycle:Option<CycleInstance>,simple:Option<simple_people::Instance>,inspector:Option<simple_people::Instance>)->Result<()>{
-        if let Some(i)=inspector{ensure!(self.simple.len()+usize::from(simple.is_some())<MAX_MOUNTED+2&&self.simple.iter().all(|p|p.id!=i.id)&&simple.is_none_or(|p|p.id!=i.id),"actual inspector aggregate identity/capacity");}
+        if let Some(i)=inspector{ensure!(self.simple.len()+usize::from(simple.is_some())<MAX_COHORT+2&&self.simple.iter().all(|p|p.id!=i.id)&&simple.is_none_or(|p|p.id!=i.id),"actual inspector aggregate identity/capacity");}
         self.push_player(cycle, simple)?;
         if let Some(i)=inspector{self.simple.push(i);}
         let result = self.render(r, model);
@@ -891,7 +895,7 @@ impl CycleView {
         }
         if let Some(s) = simple {
             ensure!(
-                self.simple.len() <= MAX_MOUNTED && self.simple.iter().all(|p| p.id != s.id),
+                self.simple.len() <= MAX_COHORT && self.simple.iter().all(|p| p.id != s.id),
                 "SELF simple duplicates or exceeds retained source rider cohort"
             );
         }
@@ -932,4 +936,4 @@ impl CycleView {
     }
 }
 
-pub(crate) fn simple_capacity_with_inspector()->usize{MAX_MOUNTED+2}
+pub(crate) fn simple_capacity_with_inspector()->usize{MAX_COHORT+2}
