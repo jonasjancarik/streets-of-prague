@@ -31,6 +31,37 @@ pub struct ReservedReplacementCommit<'a, T> {
     commit: ReplacementCommit<'a, T>,
     permit: &'a mut TemporaryCpu,
 }
+/// Borrowed exclusively from a checked, still-live reserved publication token.
+/// Old payload remains Cache-charged; no future destruction credit is spent.
+pub struct ReplacementBacking<'a, T> {
+    cache: &'a Cache<T>,
+    key: &'a Replacement,
+    permit: &'a TemporaryCpu,
+    candidate_bytes: usize,
+}
+impl<T> ReplacementBacking<'_, T> {
+    pub fn old(&self) -> Ticket {
+        self.key.old
+    }
+    pub fn next(&self) -> Ticket {
+        self.key.next
+    }
+    pub fn old_payload(&self) -> &T {
+        self.cache.entries[&self.key.old.tile]
+            .payload
+            .as_ref()
+            .unwrap()
+    }
+    pub fn same_cache_as(&self, charge: &TemporaryCpu) -> bool {
+        Arc::ptr_eq(&self.permit.used, &charge.used)
+    }
+    pub fn remaining_bytes(&self) -> usize {
+        self.permit
+            .bytes
+            .saturating_sub(self.candidate_bytes)
+            .saturating_sub(self.cache.entries[&self.key.old.tile].cpu_bytes)
+    }
+}
 impl<T> Cache<T> {
     /// Cold replacement-only backpressure. Required/gameplay/camera owners are
     /// protected by the caller in addition to the cache's required flag. This
@@ -211,16 +242,23 @@ impl<T> Cache<T> {
     /// The current envelope already covers the old/candidate overlap; only
     /// the atomic publication's final resident delta is relevant here.
     pub fn replacement_leaves_temporary_room(
-        &self, key:&Replacement, cpu_bytes:usize, permit:&TemporaryCpu, room:usize,
-    )->bool {
-        if !self.replacement_current(key) || !self.owns_temporary_cpu(permit) {return false;}
-        let resident=self.entries.values().map(|e|e.cpu_bytes).sum::<usize>();
-        let temporary=self.temporary_cpu.load(Ordering::Acquire);
-        resident.checked_sub(self.entries[&key.old.tile].cpu_bytes)
-            .and_then(|n|n.checked_add(cpu_bytes))
-            .and_then(|n|n.checked_add(temporary.checked_sub(permit.bytes)?))
-            .and_then(|n|n.checked_add(room))
-            .is_some_and(|n|n<=self.budget.cpu_bytes)
+        &self,
+        key: &Replacement,
+        cpu_bytes: usize,
+        permit: &TemporaryCpu,
+        room: usize,
+    ) -> bool {
+        if !self.replacement_current(key) || !self.owns_temporary_cpu(permit) {
+            return false;
+        }
+        let resident = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>();
+        let temporary = self.temporary_cpu.load(Ordering::Acquire);
+        resident
+            .checked_sub(self.entries[&key.old.tile].cpu_bytes)
+            .and_then(|n| n.checked_add(cpu_bytes))
+            .and_then(|n| n.checked_add(temporary.checked_sub(permit.bytes)?))
+            .and_then(|n| n.checked_add(room))
+            .is_some_and(|n| n <= self.budget.cpu_bytes)
     }
     pub fn prepare_reserved_replacement<'a>(
         &'a mut self,
@@ -242,6 +280,18 @@ impl<T> Cache<T> {
     }
 }
 impl<T> ReservedReplacementCommit<'_, T> {
+    pub fn staging(&mut self) -> (&Cache<T>, ReplacementBacking<'_, T>) {
+        let cache = &*self.commit.cache;
+        (
+            cache,
+            ReplacementBacking {
+                cache,
+                key: &self.commit.key,
+                permit: self.permit,
+                candidate_bytes: self.commit.cpu_bytes,
+            },
+        )
+    }
     pub fn publish(self, payload: T) {
         let bytes = self.commit.cpu_bytes;
         // Establish the resident charge before removing its permit coverage.
@@ -402,18 +452,24 @@ mod tests {
         assert!(cache.check_replacement(&key, 40, 16).is_err());
         let (foreign, _) = self::old();
         let other = foreign.reserve_temporary_cpu(80).unwrap();
-        assert!(cache.replacement_leaves_temporary_room(&key,40,&permit,88));
-        assert!(!cache.replacement_leaves_temporary_room(&key,40,&permit,89));
-        assert!(!cache.replacement_leaves_temporary_room(&key,40,&other,0));
+        assert!(cache.replacement_leaves_temporary_room(&key, 40, &permit, 88));
+        assert!(!cache.replacement_leaves_temporary_room(&key, 40, &permit, 89));
+        assert!(!cache.replacement_leaves_temporary_room(&key, 40, &other, 0));
         assert!(
             cache
                 .check_reserved_replacement(&key, 40, 16, &other)
                 .is_err()
         );
         {
-            let _abandoned = cache
+            let mut abandoned = cache
                 .prepare_reserved_replacement(&key, 40, 16, &mut permit)
                 .unwrap();
+            let (view, backing) = abandoned.staging();
+            assert_eq!(view.counts().cpu_bytes, 128);
+            assert_eq!((backing.old(), backing.next()), (old, key.next()));
+            assert_eq!(*backing.old_payload(), "old");
+            assert_eq!(backing.remaining_bytes(), 48);
+            assert!(!backing.same_cache_as(&other));
         }
         assert_eq!(cache.resident(old.tile).unwrap().payload, Some("old"));
         assert_eq!(cache.counts().cpu_bytes, 128);

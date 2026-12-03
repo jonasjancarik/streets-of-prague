@@ -387,6 +387,7 @@ impl State {
             .cancel_expected(epoch, ticket)
             .map_err(|e| anyhow::anyhow!("R1 upgrade cancellation: {e:?}"))
     }
+    #[cfg(test)]
     pub fn check_upgrade_install(&self, epoch: u64, ticket: Ticket, cooked: &Cooked) -> Result<()> {
         ensure!(
             epoch == self.epoch && self.before.is_none(),
@@ -404,23 +405,70 @@ impl State {
                 )
             })
     }
-    pub fn prepare_upgrade_install(
-        &mut self,
+    fn check_staging_owner(
+        &self,
+        epoch: u64,
+        backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+    ) -> Result<()> {
+        ensure!(
+            epoch == self.epoch && self.before.is_none(),
+            "R1 foreign staged upgrade boundary"
+        );
+        ensure!(
+            self._charge
+                .as_ref()
+                .is_some_and(|c| backing.same_cache_as(c)),
+            "R1 foreign or released Scene staging credit"
+        );
+        Ok(())
+    }
+    pub(crate) fn check_staged_upgrade(
+        &self,
+        epoch: u64,
+        ticket: Ticket,
+        cooked: &Cooked,
+        backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+    ) -> Result<()> {
+        self.check_staging_owner(epoch, backing)?;
+        self.scene
+            .as_ref()
+            .context("R1 staged Scene unavailable")?
+            .can_install_staged(epoch, ticket, cooked, backing)
+            .map_err(|e| anyhow::anyhow!(
+                "R1 staged upgrade install {ticket:?}: {e:?}; live={:?}; candidate={:?}; staging_remaining={}",
+                self.scene.as_ref().unwrap().status(), cooked.stats(), backing.remaining_bytes()
+            ))
+    }
+    pub(crate) fn prepare_staged_upgrade<'a>(
+        &'a mut self,
         epoch: u64,
         ticket: Ticket,
         cooked: Cooked,
-    ) -> Result<crate::native_physics::PreparedInstall<'_>> {
-        self.check_upgrade_install(epoch, ticket, &cooked)?;
+        backing: sop_world::streaming::ReplacementBacking<'a, PreparedTile>,
+    ) -> Result<crate::native_physics::PreparedInstall<'a>> {
+        self.check_staged_upgrade(epoch, ticket, &cooked, &backing)?;
         self.scene
             .as_mut()
             .unwrap()
-            .prepare_install(epoch, ticket, cooked)
-            .map_err(|e| anyhow::anyhow!("R1 checked upgrade install: {e:?}"))
+            .prepare_install_staged(epoch, ticket, cooked, backing)
+            .map_err(|e| anyhow::anyhow!("R1 checked staged upgrade: {e:?}"))
+    }
+    pub(crate) fn preparation_after_staged_upgrade(
+        &self,
+        cache: &Cache<PreparedTile>,
+        ticket: Ticket,
+        cooked: &Cooked,
+        budget: sop_world::tile_job::physics_budget::WorkerBudget,
+        backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+    ) -> Result<usize> {
+        self.check_staged_upgrade(self.epoch, ticket, cooked, backing)?;
+        self.remaining_preparation(cache, ticket, budget)
     }
     /// Validate the candidate before excluding it from the CURRENT required
     /// work census. A completed final capture needs no hypothetical next full
     /// capture credit; sealed-but-uninstalled sources need their exact cook pin.
     /// Unknown/unsealed current demand still keeps the complete admitted recipe.
+    #[cfg(test)]
     pub fn preparation_after_upgrade(
         &self,
         cache: &Cache<PreparedTile>,
@@ -429,6 +477,14 @@ impl State {
         budget: sop_world::tile_job::physics_budget::WorkerBudget,
     ) -> Result<usize> {
         self.check_upgrade_install(self.epoch, ticket, cooked)?;
+        self.remaining_preparation(cache, ticket, budget)
+    }
+    fn remaining_preparation(
+        &self,
+        cache: &Cache<PreparedTile>,
+        ticket: Ticket,
+        budget: sop_world::tile_job::physics_budget::WorkerBudget,
+    ) -> Result<usize> {
         let scene = self.scene.as_ref().context("R1 next phase Scene absent")?;
         let mut bytes = 0;
         for demand in &self.required {

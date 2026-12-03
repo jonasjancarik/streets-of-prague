@@ -64,6 +64,22 @@ fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_wo
             .unwrap(),
         expected
     );
+    let old = cache.resident(HOME).unwrap().ticket;
+    assert!(cache.coarse_ready(old, 0));
+    let key = cache.begin_replacement(old, 0).unwrap();
+    let bytes = cache.resident(HOME).unwrap().cpu_bytes;
+    let mut permit = cache.reserve_temporary_cpu(368 * 1024 * 1024).unwrap();
+    let mut transaction = cache
+        .prepare_reserved_replacement(&key, bytes, 0, &mut permit)
+        .unwrap();
+    let (_, backing) = transaction.staging();
+    assert!(state.check_staging_owner(1, &backing).is_ok());
+    assert!(state.check_staging_owner(2, &backing).is_err());
+    let (foreign, _, _, _) = setup();
+    assert!(foreign.check_staging_owner(1, &backing).is_err());
+    let charge = state._charge.take();
+    assert!(state.check_staging_owner(1, &backing).is_err());
+    state._charge = charge;
 }
 
 #[test]

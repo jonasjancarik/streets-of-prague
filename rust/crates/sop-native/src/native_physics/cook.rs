@@ -1,12 +1,51 @@
 //! Bounded cold conversion of the sealed authoritative World receipt.
 //! No World.mesh access, collider installation, source I/O or render LOD.
 use super::Cooked;
+use rapier3d_f64::parry::{
+    partitioning::{BvhNodeIndex, BvhNodeWide},
+    shape::TriMesh,
+};
 use rapier3d_f64::{math::Vector, prelude::ColliderBuilder};
 use sop_world::physics_source::{Coverage, Kind, Prepared, Role};
 
 /// Collider/Arc/vector bookkeeping and conservative allocation overhead per
 /// immutable layer, in addition to Parry's actual owned shape capacities.
 const STATIC_LAYER_OVERHEAD: usize = 4096;
+/// Pinned Parry0.31.1 special1/2-leaf paths push into initially empty Vecs.
+/// The pinned Rust Vec minimum capacity is4 for these element sizes. Include
+/// the actual fixed TriMesh and node/parent/Option-index backing allocations,
+/// separately from converted vertex/index arrays and existing Collider/Arc cost.
+const MIN_STATIC_TOPOLOGY: usize = std::mem::size_of::<TriMesh>()
+    + 4 * (std::mem::size_of::<BvhNodeWide>()
+        + std::mem::size_of::<BvhNodeIndex>()
+        + std::mem::size_of::<Option<BvhNodeIndex>>());
+pub(super) fn unreported_leaf_storage(triangles: usize) -> Result<usize, CookError> {
+    // Bvh::from_iter reserves dense0..triangle_count keys once in VecMap.
+    // reserve_len on the empty Vec produces max(n,4) for Option<usize>-sized
+    // entries; no flags/geometry mutation follows this immutable construction.
+    // Parry's getter multiplies that capacity by Index, omitting Option's tag.
+    triangles
+        .max(4)
+        .checked_mul(
+            std::mem::size_of::<Option<BvhNodeIndex>>() - std::mem::size_of::<BvhNodeIndex>(),
+        )
+        .ok_or(CookError::Limit)
+}
+fn layer_construction_bytes(vertices: usize, triangles: usize) -> Result<usize, CookError> {
+    let variable = vertices
+        .checked_mul(48)
+        .and_then(|v| triangles.checked_mul(256).and_then(|t| v.checked_add(t)))
+        .ok_or(CookError::Limit)?;
+    let minimum = vertices
+        .checked_mul(24)
+        .and_then(|v| triangles.checked_mul(12).and_then(|t| v.checked_add(t)))
+        .and_then(|v| v.checked_add(MIN_STATIC_TOPOLOGY))
+        .ok_or(CookError::Limit)?;
+    variable
+        .max(minimum)
+        .checked_add(STATIC_LAYER_OVERHEAD)
+        .ok_or(CookError::Limit)
+}
 const _: () = assert!(
     std::mem::size_of::<rapier3d_f64::prelude::Collider>()
         + 2 * std::mem::size_of::<usize>()
@@ -159,6 +198,13 @@ impl Cooked {
                 .degenerate_triangles
                 .checked_add(layer.degenerate_triangles())
                 .ok_or(CookError::Limit)?;
+            stats.construction_reservation_bytes = stats
+                .construction_reservation_bytes
+                .checked_add(layer_construction_bytes(
+                    layer.positions().len(),
+                    layer.triangles().len(),
+                )?)
+                .ok_or(CookError::Limit)?;
         }
         if stats.layers > limits.layers
             || stats.vertices > limits.vertices
@@ -174,22 +220,6 @@ impl Cooked {
                     .triangles
                     .checked_mul(12)
                     .and_then(|t| v.checked_add(t))
-            })
-            .ok_or(CookError::Limit)?;
-        stats.construction_reservation_bytes = stats
-            .vertices
-            .checked_mul(48)
-            .and_then(|v| {
-                stats
-                    .triangles
-                    .checked_mul(256)
-                    .and_then(|t| v.checked_add(t))
-            })
-            .and_then(|n| {
-                stats
-                    .layers
-                    .checked_mul(STATIC_LAYER_OVERHEAD)
-                    .and_then(|l| n.checked_add(l))
             })
             .ok_or(CookError::Limit)?;
         if conversion.map_or_else(
@@ -246,6 +276,8 @@ impl Cooked {
             }
             let retained = mesh
                 .total_memory_size()
+                .checked_add(unreported_leaf_storage(layer.triangles().len())?)
+                .ok_or(CookError::Limit)?
                 .checked_add(STATIC_LAYER_OVERHEAD)
                 .ok_or(CookError::Limit)?;
             stats.shape_reservation_bytes = stats

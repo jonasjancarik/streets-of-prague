@@ -326,9 +326,25 @@ impl Streaming {
             {
                 return Ok(true);
             }
-            let candidate = pending.candidate.as_ref().unwrap();
-            let next_room=physics::preparation_after_upgrade(physics,&self.cache,pending.key.replacement.next(),
-                candidate.cooked.as_ref(),self.r1_worker_budget())?;
+            let budget = self.r1_worker_budget();
+            let candidate = pending.candidate.as_mut().unwrap();
+            let next_room = {
+                let mut token = self.cache.prepare_reserved_replacement(
+                    &pending.key.replacement,
+                    candidate.tile.cpu_budget_bytes,
+                    0,
+                    &mut candidate._permit,
+                )?;
+                let (cache, backing) = token.staging();
+                physics::preparation_after_upgrade(
+                    physics,
+                    cache,
+                    next,
+                    candidate.cooked.as_ref(),
+                    budget,
+                    &backing,
+                )?
+            };
             if !self.cache.replacement_leaves_temporary_room(
                 &pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,
                 next_room,
@@ -392,7 +408,22 @@ impl Streaming {
             if pending.key.scene{
                 physics::expect(physics,pending.key.epoch,next,true)?;pending.scene_expected=true;
             }
-            physics::check(physics,pending.key.epoch,next,candidate.cooked.as_ref())?;
+            {
+                let mut token = self.cache.prepare_reserved_replacement(
+                    &pending.key.replacement,
+                    candidate.tile.cpu_budget_bytes,
+                    candidate.gpu_bytes,
+                    &mut candidate._permit,
+                )?;
+                let (_, backing) = token.staging();
+                physics::check(
+                    physics,
+                    pending.key.epoch,
+                    next,
+                    candidate.cooked.as_ref(),
+                    &backing,
+                )?;
+            }
             // Exact OLD owner, before releasing/replacing its base accounting.
             let stamp = crate::native_foot_shade::OwnerStamp::new(
                 old,
@@ -408,17 +439,20 @@ impl Streaming {
             self.navigation.retire(old);
             self.uploads.remove(&old);
             let mut candidate = pending.candidate.take().unwrap();
-            let scene = physics::install(physics,
-                pending.key.epoch,
-                next,
-                candidate.cooked.take(),
-            )?;
             let page = renderer.prepare_tile_replacement(old, next, normal, typed)?;
-            let cache = self.cache.prepare_reserved_replacement(
+            let mut cache = self.cache.prepare_reserved_replacement(
                 &pending.key.replacement,
                 candidate.tile.cpu_budget_bytes,
                 candidate.gpu_bytes,
                 &mut candidate._permit,
+            )?;
+            let (_, backing) = cache.staging();
+            let scene = physics::install(
+                physics,
+                pending.key.epoch,
+                next,
+                candidate.cooked.take(),
+                backing,
             )?;
             // All three tokens are exclusive and infallible. No event/tick/
             // present can observe their internal order at this frame boundary.

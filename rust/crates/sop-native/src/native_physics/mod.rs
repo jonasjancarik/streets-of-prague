@@ -88,6 +88,7 @@ pub struct PreparedInstall<'a> {
     ticket: Ticket,
     cooked: Cooked,
     old: Option<usize>,
+    _backing: Option<sop_world::streaming::ReplacementBacking<'a, sop_world::tile_job::PreparedTile>>,
 }
 impl PreparedInstall<'_> {
     pub fn publish(self) {
@@ -398,25 +399,58 @@ impl Scene {
         ticket: Ticket,
         cooked: Cooked,
     ) -> Result<PreparedInstall<'_>, Error> {
-        let old = self.check_install(epoch, ticket, &cooked)?;
+        let old = self.check_install(epoch, ticket, &cooked, None)?;
         Ok(PreparedInstall {
             scene: self,
             ticket,
             cooked,
             old,
+            _backing: None,
         })
     }
     pub fn can_install(&self, epoch: u64, ticket: Ticket, cooked: &Cooked) -> Result<(), Error> {
-        self.check_install(epoch, ticket, cooked).map(|_| ())
+        self.check_install(epoch, ticket, cooked, None).map(|_| ())
+    }
+    pub(crate) fn can_install_staged(
+        &self,
+        epoch: u64,
+        ticket: Ticket,
+        cooked: &Cooked,
+        backing: &sop_world::streaming::ReplacementBacking<'_, sop_world::tile_job::PreparedTile>,
+    ) -> Result<(), Error> {
+        self.check_install(epoch, ticket, cooked, Some(backing))
+            .map(|_| ())
+    }
+    pub(crate) fn prepare_install_staged<'a>(
+        &'a mut self,
+        epoch: u64,
+        ticket: Ticket,
+        cooked: Cooked,
+        backing: sop_world::streaming::ReplacementBacking<'a, sop_world::tile_job::PreparedTile>,
+    ) -> Result<PreparedInstall<'a>, Error> {
+        let old = self.check_install(epoch, ticket, &cooked, Some(&backing))?;
+        Ok(PreparedInstall {
+            scene: self,
+            ticket,
+            cooked,
+            old,
+            _backing: Some(backing),
+        })
     }
     fn check_install(
         &self,
         epoch: u64,
         ticket: Ticket,
         cooked: &Cooked,
+        backing: Option<
+            &sop_world::streaming::ReplacementBacking<'_, sop_world::tile_job::PreparedTile>,
+        >,
     ) -> Result<Option<usize>, Error> {
         self.check_epoch(epoch)?;
-        if !self.expected.contains(&ticket) || ticket.tile != cooked.tile {
+        if (!self.expected.contains(&ticket)
+            && !backing.is_some_and(|b| self.expected.contains(&b.old())))
+            || ticket.tile != cooked.tile
+        {
             return Err(Error::StaleTicket);
         }
         if !Arc::ptr_eq(&self.map, &cooked.world.index) {
@@ -431,10 +465,16 @@ impl Scene {
         {
             return Err(Error::ForeignSource);
         }
-        if let Some(i)=old && let Some(trunks)=&self.trunks{
-            trunks.check_replace(self.chunks[i].ticket,&cooked.world)?;
+        if let Some(i) = old
+            && let Some(trunks) = &self.trunks
+        {
+            trunks.check_replace(self.chunks[i].ticket, &cooked.world)?;
         }
-        if let Some(i)=old && let Some(steps)=&self.doorsteps{steps.check_replace(self.chunks[i].ticket,&cooked.world,cooked.digest)?;}
+        if let Some(i) = old
+            && let Some(steps) = &self.doorsteps
+        {
+            steps.check_replace(self.chunks[i].ticket, &cooked.world, cooked.digest)?;
+        }
         if old.is_none() && self.chunks.len() == self.limits.chunks {
             return Err(Error::Limit);
         }
@@ -443,25 +483,56 @@ impl Scene {
             .iter()
             .map(|c| c.colliders.len())
             .sum::<usize>()
-            .checked_add(self.trunks.as_ref().map_or(0,|t|t.count()))
-            .and_then(|n|n.checked_add(self.doorsteps.as_ref().map_or(0,|s|s.count())))
+            .checked_add(self.trunks.as_ref().map_or(0, |t| t.count()))
+            .and_then(|n| n.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.count())))
             .ok_or(Error::Limit)?
             .checked_add(cooked.colliders.len())
             .is_none_or(|n| n > self.limits.colliders)
         {
             return Err(Error::Limit);
         }
-        // Count old/new overlap before insertion, including replacement.
+        let staged_old = if let Some(backing) = backing {
+            if backing.next() != ticket {
+                return Err(Error::StaleTicket);
+            }
+            let needed = cooked
+                .stats
+                .converted_input_bytes
+                .checked_add(CookLimits::default().reservation_bytes)
+                .ok_or(Error::Limit)?;
+            if needed > backing.remaining_bytes() {
+                return Err(Error::Limit);
+            }
+            if let Some(i) = old {
+                let prior = &self.chunks[i];
+                let payload = backing.old_payload();
+                if prior.ticket != backing.old()
+                    || !Arc::ptr_eq(&prior.world, &payload.world)
+                    || prior.digest != payload.source_digest
+                {
+                    return Err(Error::ForeignSource);
+                }
+                prior.bytes
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        // Unbacked installs retain old/new overlap. A checked staging token
+        // covers the candidate through synchronous old-collider destruction;
+        // the final published Scene invoice remains inside the SAME cap.
         if self
             .chunks
             .iter()
             .map(|c| c.bytes)
             .sum::<usize>()
-            .checked_add(self.trunks.as_ref().map_or(0,|t|t.bytes()))
-            .and_then(|b|b.checked_add(self.doorsteps.as_ref().map_or(0,|s|s.bytes())))
+            .checked_add(self.trunks.as_ref().map_or(0, |t| t.bytes()))
+            .and_then(|b| b.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.bytes())))
             .ok_or(Error::Limit)?
-            .checked_add(cooked.shape_bytes)
-            .and_then(|b|b.checked_add(base_shape_capacity_bytes(self.limits)))
+            .checked_sub(staged_old)
+            .and_then(|b| b.checked_add(cooked.shape_bytes))
+            .and_then(|b| b.checked_add(base_shape_capacity_bytes(self.limits)))
             .and_then(|b| {
                 b.checked_add(if self.r2.is_some() {
                     r2::SHAPE_CAPACITY_BYTES
