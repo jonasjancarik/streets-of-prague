@@ -2,6 +2,27 @@
 
 ## Playable integration checkpoint, 3 December
 
+**Complete one-star police lifecycle passes** on immutable `e6e3dedc`, receipt
+`1796277101897-24244` (64.95s). Genuine Traffic-owned finite police, canonical
+registration/external wheels, crime, arrest/confiscation, cell transfer,
+pause/GPU recovery and Source menu/fresh saves run through ordinary controls.
+Cell Eye and officer Overhead views were reviewed. Failed prior receipts remain.
+
+The same Home run now completes real board knock, current-pose drawing and
+paused GPU recovery; its later house-approach WalkingWay fails. Two-star's
+helper still needs to retain its local endpoint approach instead of alternating
+back to the old road endpoint. These scenario failures remain separate from the
+working one-star and board behavior; neither whole route is marked passed.
+
+`65e092db` replaces the bench's blanket64MiB cold permit with authenticated
+actual recipe construction: failed bus four-tile rows11/5/1/2 require96,068B,
+which fits its17,341,495B free credit. Tight Home and retirement/return CPU cases
+pass. Mandatory bench capacity refusal now has typed residency priority without
+reserving the368MiB Source worker. `266612be` fixes the independently proven
+32-bit contact-reader limit against pinned Rapier255-point clusters; actual live
+Backend reproduction remains open, with precise phase diagnostics preserved.
+These join the full scheduled-tram/128MiB R2 candidate before one shared build.
+
 R23b now builds and freezes as `e6e3dedc` (source `68fb3258`). Rapier strict
 checking is reused from R23; the default-only test warning is corrected, default
 strict, actual same-owner phase-credit check, release and shared Wasm pass.

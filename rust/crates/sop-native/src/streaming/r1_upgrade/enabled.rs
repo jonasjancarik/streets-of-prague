@@ -551,6 +551,9 @@ impl Streaming {
         if selected.is_some(){break;}
         }
         let Some((old, digest, world, chunks,pins,neighbors,capture,scene)) = selected else {
+            // A completed source cohort has no outstanding admission wait.
+            // Preserve a real failed publication's diagnostic separately.
+            if self.upgrades.error.is_none(){self.upgrades.wait=None;}
             return Ok(());
         };
         let budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};

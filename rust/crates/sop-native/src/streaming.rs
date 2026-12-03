@@ -599,14 +599,18 @@ impl Streaming {
             self.add_passage_ground_demands(&mut demand)?;
             // These are normal retirement tickets, not discarded actors. All
             // actual support and Source owner pins above remain required.
-            if self.worker_pool.priority() {
+            // A refused mandatory actor transaction needs residency room, not
+            // the source cooker's entire worker reservation. The typed exact
+            // byte request remains with its real owner until admission.
+            let mandatory_residency=self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some();
+            if mandatory_residency {
                 demand.retain(|d| d.required);
             }
             // Optional wall anchors can cross a source tile edge. They may use
             // spare residency only; they never displace actor/camera demand.
             let mut wanted: std::collections::BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
             for neighbor in self.wires.neighbor_demands(&self.cache) {
-                if self.worker_pool.priority() {
+                if mandatory_residency {
                     break;
                 }
                 if wanted.contains(&neighbor.tile) || wanted.len() >= 49 {

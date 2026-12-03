@@ -175,17 +175,17 @@ export async function observePolice(c,{twoStars=false}={}){const {call,step:adva
   s=await call({op:'status'});assert(originalCarGap(s)<=1.8);s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);let body=originalHatch(s);const initialBody=body;
   let wait=0;const until=Date.now()+60000;while(!s.police?.initialized||!s.police.gpu_ready||!s.police.runtime.patrols.length){assert(Date.now()<until&&wait<3600,`genuine patrol admission unavailable: ${JSON.stringify(s.police)}`);assert(!s.police.error&&!s.police.gpu_error);s=await step({handbrake:true},6);wait+=6;await sleep(10);}
   const first=structuredClone(police(s).runtime.patrols[0]),id=first.id,rows=[],routes=[];assert(Number.isSafeInteger(id.slot)&&Number.isSafeInteger(id.generation));mark('police-natural-patrol-pinned',s);pin=patrolPin(first);pin.read(s);trackPin=true;
-  let way,wayOwnership=null,segment=1,goal=null,queries=0,steps=0,stalled=0,hitCopNotice=null,best=[s.game.car.x,s.game.car.y],aligned=false;
+  let way,wayOwnership=null,segment=1,goal=null,queries=0,steps=0,stalled=0,hitCopNotice=null,best=[s.game.car.x,s.game.car.y],aligned=false,localApproach=false;
   const chaseUntil=Date.now()+180000;
   try{while(police(s).runtime.stars<(twoStars?2:1)){assert(Date.now()<chaseUntil&&steps<18000,'bounded genuine crime approach exhausted');assert.equal(originalHatch(s),body);const target=pin.read(s),at=[target.x,target.y];
     if(!way||wayOwnership!==routeOwnership(s)||Math.hypot(at[0]-goal[0],at[1]-goal[1])>25||segment===way.points.length){
       assert(queries<256,'bounded moving-patrol directions exhausted');goal=at;const clock=s.progress.clock;s=await call({op:'drive_route',x:goal[0],y:goal[1]});assert.equal(s.progress.clock,clock);queries++;routes.push(recordRoute(s.drive_route));
       if(['missing','unready'].includes(s.drive_route?.state)){assert(!s.route_navigation?.error,'real metadata union refused');s=await step({handbrake:true},6);steps+=6;await sleep(10);way=null;continue;}
-      way=observationWay(s,goal);wayOwnership=routeOwnership(s);segment=incomingCursor(s,way).segment;
+      way=observationWay(s,goal);wayOwnership=routeOwnership(s);segment=incomingCursor(s,way).segment;localApproach=false;
       if(!aligned){const a=way.points[segment-1],b=way.points[segment],h=Math.atan2(b[1]-a[1],b[0]-a[0]);if(Math.abs(wrap(h-s.game.car.h))>Math.PI/2){({s}=await alignOrdinary(s,h,a,{advance:step,mark,ordinal:'police'}));way=null;aligned=true;continue;}aligned=true;}
     }
-    const cursor=routeProgress(s,way,segment);segment=cursor.segment;assert(cursor.cross_track<18,'ordinary police approach left actual road corridor');
-    let control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:22,turnSpeed:4,arrival:2,earlyCornerBrake:true});
+    const cursor=routeProgress(s,way,segment);segment=cursor.segment;assert(localApproach?Math.hypot(s.game.car.x-way.points.at(-1)[0],s.game.car.y-way.points.at(-1)[1])<27:cursor.cross_track<18,'ordinary police approach left actual road/local endpoint corridor');
+    let control=localApproach?pursuit(s,0,[s.game.car.x,s.game.car.y],[at],{cruise:6,turnSpeed:2,arrival:.05}):pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:22,turnSpeed:4,arrival:2,earlyCornerBrake:true});
     if(control.reached){
       if(!twoStars){segment++;continue;}
       // Road directions end at their authenticated projection, not necessarily
@@ -193,6 +193,7 @@ export async function observePolice(c,{twoStars=false}={}){const {call,step:adva
       // controls over the still-required real Scene, rather than issuing the
       // identical read-only query repeatedly without a Source tick.
       if(segment===way.points.length-1){
+        localApproach=true;
         if(Math.hypot(s.game.car.x-at[0],s.game.car.y-at[1])>27){way=null;s=await step({handbrake:true},1);steps++;continue;}
         assert(!s.physics?.r2_requested||s.physics.ready&&!s.physics.scene?.fault,'local patrol approach lacks actual Scene support');
         control=Math.hypot(s.game.car.x-at[0],s.game.car.y-at[1])>.05?pursuit(s,0,[s.game.car.x,s.game.car.y],[at],{cruise:6,turnSpeed:2,arrival:.05}):{input:{handbrake:true}};
