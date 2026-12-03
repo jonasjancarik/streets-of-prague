@@ -3365,7 +3365,7 @@ impl App {
                 }
                 if doors_resume{self.city_continuation=None;}
             }
-            {let scene=native_tram_environment::Environment{host:&bodies,traffic:&*traffic,motion:&*motion,seen:&seen};trams.step(&self.progress.clock,dt,at,430.,&scene,trams.board.selected().is_some()&&self.input.handbrake&&self.input.throttle==0.&&trams.board.mine>8.,&mut random)?;}
+            {let scene=native_tram_environment::Environment{host:&bodies,traffic:&*traffic,motion:&*motion,seen:&seen};let hit=trams.step(&self.progress.clock,dt,at,430.,&scene,trams.board.selected().is_some()&&self.input.handbrake&&self.input.throttle==0.&&trams.board.mine>8.,&mut random)?;if hit>0.{self.camera_shake=(self.camera_shake+hit*0.06).min(1.2);}}
             if let Some(seat)=trams.seat()?{
                 anyhow::ensure!(world.ready(seat.part.x,seat.part.y),"actual ridden tram support is preparing");
                 let game=bodies.game_mut();[game.walker.x,game.walker.y]=[seat.part.x,seat.part.y];game.walker.h=seat.part.angle;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.part.x,seat.part.y);

@@ -123,7 +123,6 @@ impl Streaming {
         self.landmark_assets=Some(Arc::new(TrackedAssets{inner:Assets::new(location)?,trace,kind:"landmark"}));Ok(())
     }
     pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;}
-    #[cfg(feature="rapier-physics")]
     pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {if self.rider_support!=bounds{self.rider_support=bounds;self.last_demand=None;}}
     pub fn navigation_route_status(&self) -> serde_json::Value {
         serde_json::json!({

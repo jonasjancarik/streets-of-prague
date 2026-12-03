@@ -13,7 +13,7 @@ use sop_world::{models::tram_service::PreparedTrams, tram_service::PreparedServi
 use std::{mem::size_of, sync::Arc};
 #[path="native_tram_passengers.rs"]
 mod passengers;
-#[cfg(test)]
+#[cfg(all(test,feature="rapier-physics"))]
 #[path="native_tram_driving_tests.rs"]
 mod driving_tests;
 #[cfg(all(test,feature="rapier-physics"))]
@@ -318,12 +318,13 @@ impl State {
         scene: &impl Scene,
         waiting: bool,
         random: &mut impl FnMut() -> f64,
-    ) -> Result<()> {
+    ) -> Result<f64> {
         ensure!(
             self.fault.is_none() && self.world_steps < u64::MAX,
             "tram fused step owner"
         );
         self.service.drive_steps(dt,self.ride.vehicle,self.controls,&self.net)?;
+        let hit=self.ride.vehicle.and_then(|id|self.service.actor_mut(id)).and_then(|v|v.manual.as_mut()).map_or(0.,|d|std::mem::replace(&mut d.hit,0.));
         if let Err(e) = self
             .service
             .update(clock, dt, at, radius, scene, waiting, random)
@@ -339,7 +340,7 @@ impl State {
             }
         }
         self.world_steps += 1;
-        Ok(())
+        Ok(hit)
     }
     /// Called ONCE before all real-frame world substeps. No elapsed time or RNG is
     /// consumed by status/selection, nor by the read-only route commands.
@@ -498,6 +499,6 @@ impl State {
         let physics=serde_json::Value::Null;
         #[cfg(feature="rapier-physics")]
         let physics=self.physics.status();
-        serde_json::json!({"profile":"native_known_all_source_tram_services","physics":physics,"epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":self.service.actors(),"last_driver":self.last_driver,"driving":self.driving(),"takeovers":self.takeovers,"manual":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|v.manual.as_ref()).map(|d|serde_json::json!({"options":d.options,"preference":d.preference,"junction":d.junction.is_finite().then_some(d.junction),"locked":d.locked,"track_nodes":d.route.nodes.len()})),"passengers":self.passengers.status(&self.service),"track_net":serde_json::json!({"nodes":self.net.xy.len(),"edges":self.net.edges()}),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"wait_scale":self.wait_scale,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["tram_driving_F","ambient_stop_queues","rapier_tram_interoperability_acceptance"]})
+        serde_json::json!({"profile":"native_known_all_source_tram_services","physics":physics,"epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":self.service.actors(),"last_driver":self.last_driver,"driving":self.driving(),"takeovers":self.takeovers,"manual":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|v.manual.as_ref()).map(|d|serde_json::json!({"options":d.options,"preference":d.preference,"junction":d.junction.is_finite().then_some(d.junction),"locked":d.locked,"track_nodes":d.route.nodes.len()})),"passengers":self.passengers.status(&self.service),"track_net":serde_json::json!({"nodes":self.net.xy.len(),"edges":self.net.edges()}),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"wait_scale":self.wait_scale,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]})
     }
 }

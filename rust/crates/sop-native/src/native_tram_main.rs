@@ -318,13 +318,13 @@ impl State {
                 let d=v.manual.as_ref().unwrap();let _=write!(self.rows[3],"JUNCTION: {} M   PICK {}",if d.junction.is_finite(){format!("{:.0}",d.junction)}else{"---".into()},d.preference);
                 for(i,turn)in [1,0,-1].into_iter().enumerate(){if d.options.iter().any(|o|o.turn==turn){let _=write!(self.rows[4+i],"{} {}",if d.preference==turn{">"}else{" "},match turn{1=>"LEFT",0=>"STRAIGHT",_=>"RIGHT"});}}
                 if let Some(n)=o.passengers.at{self.rows[7].push_str(o.passengers.name(&o.service,n));}else if let Some((n,dist))=o.passengers.next{let _=write!(self.rows[7],"{} {dist:.0} M",o.passengers.name(&o.service,n));}
-                let _=write!(self.rows[8],"DOORS {}   {} OFF / {} ON",if o.passengers.vehicle.is_some(){"OPEN"}else{"CLOSED"},o.passengers.off,o.passengers.on);
+                let _=write!(self.rows[8],"DOORS {}   {} OFF / {} ON",if o.passengers.vehicle.is_some(){"OPEN"}else if o.passengers.open_pending(){"WAITING"}else{"CLOSED"},o.passengers.off,o.passengers.on);
                 return Some(&self.rows);
             }
             self.rows[1].push_str(if cs {
-                "W / S CIL   SHIFT ZRYCHLIT SVET"
+                "W / S CIL   SHIFT ZRYCHLIT SVET   F PREVZIT"
             } else {
-                "W / S DESTINATION   SHIFT SPEED UP WORLD"
+                "W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER"
             });
             self.rows[2].push_str(if o.can_leave().ok()? {
                 if cs { "E VYSTOUPIT" } else { "E GET OFF" }
@@ -346,6 +346,7 @@ impl State {
                     self.rows[3 + i].push(c)
                 }
             }
+            if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[10].push_str(if cs{"CEKANI NA RIDICE"}else{"WAITING FOR THE DRIVER"});}
             if o.pid.on() {
                 self.rows[9].push_str(if cs {
                     "JIZDENKA: 1 30MIN 36KC   2 90MIN 46KC"
@@ -395,7 +396,7 @@ impl State {
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
         #[cfg(not(feature="rapier-physics"))] let fixed_remainder:Option<f64>=None;
-        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["F_driving","ambient_stop_queues","rapier_tram_interoperability_acceptance"]})
+        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]})
     }
 }
 impl App {

@@ -10,7 +10,8 @@ use std::{mem::size_of, sync::Arc};
 
 /// Base eight-person Crowd/ejection envelope plus eight lifetime-tagged tram people, including a
 /// non-default ambient refill. These are instances of the shared FigureKit;
-/// this does not add actors, immutable models or GPU instance capacity.
+/// admission belongs to NativeCrowd. Immutable models and the existing shared
+/// GPU instance envelope are reused.
 pub const MAX_PEOPLE: usize = 16;
 
 /// Only the real FigureKit part sidecar. The existing model/VAT stays with Mvp;
