@@ -401,7 +401,8 @@ impl App {
                     }
                 } else if let Some(body) = b.city_four_wheel.filter(|b| b.id == id) {
                     let picture = if sop_core::traffic::CityVehicle::supported_ambulance_body(c) {
-                        gpu.renderer.ambulance_light_picture(id)?.then_some((false, None))
+                        gpu.renderer.ambulance_light_picture(id)?.then_some((false,
+                            self.medical.assets.as_ref().map(|a|a.body.headlamp())))
                     } else {
                         gpu.renderer.city_light_picture(id, body.class)?
                     };
@@ -453,7 +454,8 @@ impl App {
                         .police_light_picture(p.id)?
                         .then_some((false, None))
                 } else if sop_core::traffic::CityVehicle::supported_ambulance_body(c) {
-                    gpu.renderer.ambulance_light_picture(p.id)?.then_some((false, None))
+                    gpu.renderer.ambulance_light_picture(p.id)?.then_some((false,
+                        self.medical.assets.as_ref().map(|a|a.body.headlamp())))
                 } else if gpu.renderer.near_city_cars_ready() {
                     gpu.renderer.city_light_picture(p.id, p.class)?
                 } else {
@@ -539,7 +541,7 @@ impl App {
                 }
                 light_body(&env, lights, Key::City(v.id()), c, &v.support,
                     if rig.policy.wrecked { Mode::Loose } else { Mode::Driven },
-                    rig.transform, None, false)?;
+                    rig.transform, Some(medical.assets().body.headlamp()), false)?;
             }
         }
         let on = self

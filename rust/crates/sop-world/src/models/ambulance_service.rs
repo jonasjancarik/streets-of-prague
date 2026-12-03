@@ -73,6 +73,7 @@ pub struct Metadata {
 }
 pub struct PreparedAmbulance {
     pub metadata: Metadata,
+    headlamp: super::headlights::Mount,
     cache: Arc<[u8]>,
     payload: usize,
     metadata_charge: usize,
@@ -159,6 +160,27 @@ impl PreparedAmbulance {
                 && metadata.source_hashes.values().all(|h| h.len() == 64),
             "actual ambulance Source owners"
         );
+        let headlights = &metadata.spec["headlights"];
+        let actual = |key| {
+            headlights[key]
+                .as_f64()
+                .ok_or_else(|| anyhow::anyhow!("actual ambulance headlight {key}"))
+        };
+        let headlamp = super::headlights::Mount {
+            forward: actual("forward")?,
+            across: actual("across")?,
+            height: actual("height")?,
+            glow: actual("glow")?,
+            street_reach: None,
+        };
+        headlamp.validate()?;
+        ensure!(
+            headlamp.forward == 2.96
+                && headlamp.across == 0.74
+                && headlamp.height == 1.085
+                && headlamp.glow == 0.42,
+            "canonical Source ambulance optics"
+        );
         let mut offset = 0;
         for (i, page) in metadata.pages.iter().enumerate() {
             ensure!(
@@ -234,6 +256,7 @@ impl PreparedAmbulance {
         );
         let result = Self {
             metadata,
+            headlamp,
             cache,
             payload,
             metadata_charge: metadata_len * 32,
@@ -253,6 +276,9 @@ impl PreparedAmbulance {
     pub fn livery(&self) -> &[u8] {
         let t = &self.metadata.texture;
         &self.cache[self.payload + t.offset..self.payload + t.offset + t.bytes]
+    }
+    pub fn headlamp(&self) -> super::headlights::Mount {
+        self.headlamp
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.cache.len() + self.metadata_charge

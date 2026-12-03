@@ -865,7 +865,7 @@ pub fn target(
         in_car: game.driving,
         air: game.walker.flight.is_some() || level == sop_core::support::ROOFTOP,
         riding: false,
-        duty: false,
+        duty: game.driving && sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car),
     };
     result.validate()?;
     Ok(result)
