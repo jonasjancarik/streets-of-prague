@@ -4,17 +4,17 @@
 
 Current ordered blockers (supersede older assignment snapshots below):
 
-R22c is frozen as `d48e24ee`/`1b211f98`; all builds pass, six practical receipts
-remain failed. R23 combines genuine tree-elevation publication, completed stop-bank
-and dropped shell-input credit, and current admitted bench-frame repair. Main
-reuses unchanged warm joint/bench/audio/zoom evidence. R23b is now frozen as
-`e6e3dedc`/`68fb3258`; all remaining builds pass. Its affected routes run serially.
-One-star reaches actual crime, all arrest phases, paused GPU recovery and cell
-views; final AI car/wheel coverage still fails. Two-star's moving-patrol approach
-also fails. Preserve both receipts and distinguish working behavior from acceptance.
+Complete one-star police/arrest/cell/recovery/save lifecycle passes on `e6e3dedc`
+(`1796277101897-24244`); actual board knock/current-pose recovery also executes.
+R24 integrates whole scheduled tram R2 and measured bench/contact/admission fixes,
+frozen as `2a2874f9`/`c9af3fb9`. Builds pass, but its four cold routes stop at the
+same host invoice guard before gameplay. `886f270c` counts the inline Scene once;
+real production State/MapScope configuration now passes both R1 and R2 CPU cases.
+No failed receipt is relabeled. Finish one shared corrected build and affected
+bench/scheduled-tram/bus/funicular routes; reuse unchanged accepted evidence.
 
-1. Integration owns the shared `e6e3dedc` bus/Home/funicular checks and final
-   police coverage diagnosis. Reuse accepted passages, plates, close OBUV views
+1. Integration owns the corrected whole native candidate and remaining two-star
+   local approach / reachable house viewpoint. Reuse one-star, passages, plates, close OBUV views
    and unchanged vehicle/save lifecycles. Integrate the next compatible whole
    responder/tram/shelter batch; no release rebuild for an observer-only repair.
 2. Physics returned the real sight/tree consumers and Source-height refinement.
@@ -25,15 +25,18 @@ also fails. Preserve both receipts and distinguish working behavior from accepta
    (integrated `1d9f1169`; Crowd8, mounted7, actual1,024B owner delta) and genuine
    moving-kinematic wake repair (`62c51940`). Next qualified behavior:
    route176 platform demand, F takeover and complete bus lifecycle work together.
-   Its independent whole tram R2 uses all442 Source identities/1326 parts, not
-   a37-route population assumption. The measured R2-only19MiB records/77MiB
-   shape partition keeps the same96MiB total; geometry still needs actual
-   admission. Complete contacts/phase/token/event ownership, then manual driving.
+   Whole scheduled tram R2 is integrated: all442 Source identities/1326 parts,
+   full contacts/phase/token/event wiring. Actual five-tile geometry requires
+   R2-only128MiB/19 records/109 shapes, prepaid inside the same768MiB cache;
+   pure R1 stays96/2/94. Manual F takeover/driving now advances in its lane;
+   detached logical IDs/refill survive beyond442, with the local union explicit.
 4. Presentation returned complete Source benches (`11ac4886`/`43f02d84`) with
    all standing instances, atomic same32-prop knock ownership, sound and practical
    wiring, including actual birth-tile retirement/return proof. It preflights
-   actual ordinary bench899 run-up now exposes a genuine post-contact backend
-   failure, owned with a focused continuation of the existing actual-data case.
+   actual ordinary bench899 run-up exposed a genuine post-contact backend
+   failure. Actual cold96,068B replaces the64MiB blanket; the proven255-point
+   contact reader repair is integrated. The owner now includes the genuine
+   adjacent tree27 in the coupled reproduction; live sign-off remains open.
    Authentic real51_57 shelters now connect geometry, worker-cooked glass/keeper
    colliders, shatter/audio and900 alpha-fading cosmetic chips. Whole invoice and
    Anděl ordinary acceptance remain. Home has no Source shelters.
@@ -41,8 +44,9 @@ also fails. Preserve both receipts and distinguish working behavior from accepta
    WebGPU/GL2-qualified as `ee0152d004b0`; full browser/mobile/XR/platform remains
    required. Native OS zoom checks passed R22c. Root's isolated XR adapter compiles
    and real Chrome GL/wgpu stereo with synthetic tracking passes ordinary walking,
-   pause/reset/visibility/end plus shared save/audio/recovery. Physical headset,
-   remaining Source VR controls and wider browser parity remain required.
+   standard/headset turning, hands-free movement, immersive save/load,
+   pause/reset/visibility/end and actual GL loss. Physical headset/Daydream,
+   haptics/eye collision and wider browser parity remain required.
 
 Keep all stages4–10 and the secondary browser/platform track in scope. The
 lists below retain preceding checkpoints; the current order above governs work.

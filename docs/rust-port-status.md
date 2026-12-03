@@ -2,6 +2,28 @@
 
 ## Playable integration checkpoint, 3 December
 
+R24 immutable `2a2874f9`/`c9af3fb9` builds pass, but all four cold routes stop
+before gameplay at the same host invoice guard. `886f270c` removes the duplicate
+inline Scene payload and an allowance incorrectly counted as another allocation;
+no memory ceiling changes. Actual Praha52_61 TileBytes, MapScope and production
+State configuration pass in **both** pure R1 and R2, including credit borrowing,
+shape limits and full ownership drop. Source/native admission fixes and the whole
+scheduled-tram slice stay integrated; the corrected combined build is next.
+
+Browser Source VR controls are integrated (`53eac8a6`/`ae9fca5a`), with immutable
+bundle `2f437e16d655` (9 files,77 canonical assets,7,842,763B Wasm). Final actual
+Chrome WebGPU-host `1796279600694-7308` and GL2 `1796279676161-3656` pass standard
+turning, real displacement from headset look-down/forward walking, pause latch
+clearance, same-session Source save/load, paused head-motion isolation and actual
+XR GL-context loss/normal return. Tracking/compositor interfaces are synthetic;
+physical headset/Daydream, haptics, eye collision and full B1 remain required.
+Earlier complete GL2 touch/zoom/save/audio/recovery evidence is retained.
+
+Disk space was recovered from four explicitly checked obsolete regular Native
+debug executables (2,548,828,160B). Source, worktrees, compiler dependency graphs,
+test binaries, receipts and frozen candidates were preserved. Do not copy entire
+dependency graphs for subsequent leaf checks; use existing immutable hashed inputs.
+
 **Complete one-star police lifecycle passes** on immutable `e6e3dedc`, receipt
 `1796277101897-24244` (64.95s). Genuine Traffic-owned finite police, canonical
 registration/external wheels, crime, arrest/confiscation, cell transfer,
