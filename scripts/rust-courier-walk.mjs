@@ -24,7 +24,8 @@ export function usableWalk(s,goal,endpointGap=10,goalLevel=null){
   assert(Math.abs(actualGap-w.gap)<1e-6,'walking endpoint summary names another gap');
   return w;
 }
-export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,onObstruction=null,stepAllowance=null,interrupted=()=>null}){
+export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,onObstruction=null,stepAllowance=null,interrupted=()=>null,waypointRadius=.2}){
+  assert(Number.isFinite(waypointRadius)&&waypointRadius>=.2&&waypointRadius<=1,'bounded ordinary intermediate-node steering radius');
   let s=await call({op:'status'}),way,index=0,steps=0,queries=0,readyPaths=0,stalled=0,best=Infinity,obstructionTried=false;
   let lastControl=null,allowance={profile:'default_courier',max_steps:7200},allowanceSet=false;const detours=[];
   const start=Date.now(),records=[],controls=[],wait={polls:0,steps:0,wall_ms:0};
@@ -65,7 +66,7 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
       }
       assert(index<way.points.length,'actual walking way ended before Source arrival; no invented goal connector');
       const point=way.points[index],d=distance(s,point);
-      if(d<.2){index++;best=Infinity;stalled=0;obstructionTried=false;if(index===way.points.length)await advance({},1);continue;}
+      if(d<(index+1<way.points.length?waypointRadius:.2)){index++;best=Infinity;stalled=0;obstructionTried=false;if(index===way.points.length)await advance({},1);continue;}
       const p=s.game.walker,dx=point[0]-p.x,dy=point[1]-p.y;
       await call({op:'orbit',yaw:wrap(Math.atan2(dy,dx)-p.h),pitch:0});
       const count=d<3||distance(s,goal)<20?1:6;

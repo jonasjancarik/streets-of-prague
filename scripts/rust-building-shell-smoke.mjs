@@ -45,7 +45,10 @@ async function main(){const args=process.argv.slice(2);assert(args.every(a=>a===
   // Use the real node already traversed by its actual nearest route instead
   // of treating that partial route as a successful approach or changing walls.
   if(interwar){const point=edge.pts.find(p=>p[0]===-197.26&&p[1]===-98.4);assert(point);nearest={point,distance:Math.hypot(point[0]-target[0],point[1]-target[1]),edge:edge.id};assert(nearest.distance<7);}
-  await call({op:'view',view:'eye'});await step({},12);paths.push(await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:nearest.point,goalLevel:0,label:interwar?'source-interwar-ordinary-approach':'source-house-ordinary-approach',endpointGap:.25,onObstruction,arrived:s=>Math.hypot(s.game.walker.x-nearest.point[0],s.game.walker.y-nearest.point[1])<.2,guard:valid}));
+  // The actual north elbow stops a capsule0.54m from its mapped centre node.
+  // Turn onto the next real segment there; the final Source goal/access and
+  // .2m arrival remain unchanged, with all collisions still active.
+  await call({op:'view',view:'eye'});await step({},12);paths.push(await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:nearest.point,goalLevel:0,label:interwar?'source-interwar-ordinary-approach':'source-house-ordinary-approach',endpointGap:.25,waypointRadius:interwar?.65:.2,onObstruction,arrived:s=>Math.hypot(s.game.walker.x-nearest.point[0],s.game.walker.y-nearest.point[1])<.2,guard:valid}));
   if(interwar){const s=await call({op:'status'}),p=s.game.walker;await call({op:'orbit',yaw:wrap(Math.atan2(target[1]-p.y,target[0]-p.x)-p.h),pitch:0});await step({},6);}
  }
  async function closePicture(street=false,house=false,interwar=false){
