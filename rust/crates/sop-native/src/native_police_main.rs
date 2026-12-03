@@ -302,7 +302,7 @@ pub struct Environment<'a, 'b> {
     pub nearby: Option<&'a RefCell<NearbyTiles>>,
 }
 pub struct Transitions<'a> {
-    pub retirement:Option<&'a native_fire_sources::Retirement<'a>>,
+    pub retirement:Option<&'a native_traffic::SourceRetirement<'a>>,
     pub inspector: &'a mut Option<native_police::inspector::Inspector>,
     pub recovery: &'a mut recovery::Recovery,
     pub book: &'a mut Option<Box<native_shared_bikes::NativeSharedBikes>>,

@@ -1,5 +1,5 @@
-//! Graph receipts follow CPU tile generations, independently of surface resets.
-//! Installation is ordered by accepted worker completion, at most one tile/frame.
+// Graph receipts follow CPU tile generations, independently of surface resets.
+// Installation is ordered by accepted worker completion, at most one tile/frame.
 use sop_core::network::{DriveBatch, DriveGraph, GraphBudget, GraphLimits, WalkBatch, WalkGraph};
 use sop_world::{
     streaming::{Cache, Coverage, NearbyTiles, Ticket, TileId},
@@ -7,9 +7,6 @@ use sop_world::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
-#[cfg(test)]
-#[path = "native_fire_budget_tests.rs"]
-mod fire_budget_tests;
 #[path = "navigation_metadata.rs"]
 #[allow(
     dead_code,

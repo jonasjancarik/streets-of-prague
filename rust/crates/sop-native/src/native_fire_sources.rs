@@ -15,7 +15,7 @@ use sop_core::{
     two_wheel::Kind as TwoWheelKind,
 };
 const BYTES: usize = 2 * 1024 * 1024;
-pub(crate) type Retirement<'a> = std::cell::RefCell<dyn FnMut(CityVehicle,bool)->Result<(),NetworkError>+'a>;
+pub(crate) type Retirement<'a> = crate::native_traffic::SourceRetirement<'a>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
     Brigade,

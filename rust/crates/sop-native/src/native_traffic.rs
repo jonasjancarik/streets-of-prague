@@ -51,6 +51,10 @@ const LIFE_RADIUS: f64 = 330.;
 pub enum Profile {
     NativeKnownActors,
 }
+/// Borrowed synchronous Source-object retirement before the same City slot refills.
+/// The receiver either retains this one real lease or drops it at that phase.
+pub type SourceRetirement<'a> = std::cell::RefCell<dyn FnMut(CityVehicle,bool)->Result<(),NetworkError>+'a>;
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Density {
     pub graphics: f64,
