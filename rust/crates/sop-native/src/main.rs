@@ -1771,7 +1771,7 @@ impl App {
             let mut owner=Box::new(native_buses::State::new(bank.clone(),epoch,graph)?);owner.restored=c.player.city_id();bus_candidate=Some(owner);
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
         }else if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Fire){
-            anyhow::ensure!(self.options.fire_brigade&&self.options.rapier_r2,"fire saves require actual medical bank and Rapier R2");
+            anyhow::ensure!(self.options.fire_brigade&&self.options.rapier_r2,"fire saves require actual fire assets and Rapier R2");
             let assets=self.fire.assets.as_ref().context("saved fire bank preparing")?;
             anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.fire_engines_ready(&assets.body)),"saved fire GPU preparing");
             let graph=&self.streaming.as_ref().context("saved fire actual map")?.navigation.drive;
@@ -1937,7 +1937,7 @@ impl App {
         };
         let startup_contacts=if source_startup{
             let nav=&self.streaming.as_ref().context("startup navigation absent")?.navigation;
-            let crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,self.city_ids.as_ref().context("startup IDs absent")?.clone(),usize::from(self.options.crowd),if self.options.trams{16}else{8})?;
+            let crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,self.city_ids.as_ref().context("startup IDs absent")?.clone(),usize::from(self.options.crowd),native_crowd::local_capacity(self.options.trams,self.options.fire_brigade))?;
             let mut contacts=native_motion_bridge::cycles::NativeCycleContacts::new(nav.drive.budget())?;
             let (body,bridge)=motion.as_mut().context("startup Motion absent")?;
             bridge.refresh_poses_owned_with_cycles(body,traffic.as_mut().context("startup Traffic absent")?,&mut player.bodies(&mut prepared.game),&world,&mut contacts).map_err(|e|anyhow::anyhow!("startup candidate pose: {e:?}"))?;
@@ -3128,7 +3128,7 @@ impl App {
                         &stream.navigation.walk,
                         ids,
                         usize::from(self.options.crowd),
-                        if self.options.trams{16}else{8},
+                        native_crowd::local_capacity(self.options.trams,self.options.fire_brigade),
                     )?
                 } else {
                     native_crowd::NativeCrowd::new(&stream.navigation.walk, ids, 1)?
@@ -4692,6 +4692,61 @@ impl App {
                     renderer.install_simple_people(ready, model)?;
                     let ready = renderer.prepare_ground_bags(&source.parts).await?;
                     renderer.install_ground_bags(ready, &source.parts)?;
+                }
+                if let Some(source) = near_source {
+                    match source {
+                        Ok(source) => {
+                            self.near_traffic_source = Some(source.bodies);
+                            match source.formed_sedan_cpu {
+                                Ok(formed) => self.formed_sedan_source = Some(formed),
+                                Err(error) => self.formed_sedan_error = Some(error),
+                            }
+                            match source.formed_coupe_cpu {
+                                Ok(formed) => self.formed_coupe_source = Some(formed),
+                                Err(error) => self.formed_coupe_error = Some(error),
+                            }
+                            match source.drivers {
+                                Ok(drivers) => self.traffic_driver_source = Some(drivers),
+                                Err(error) => {
+                                    tracing::warn!(%error,"traffic driver source unavailable");
+                                    self.traffic_driver_error = Some(error);
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error,"near traffic cache unavailable");
+                            self.near_traffic_error = Some(error);
+                        }
+                    }
+                }
+                self.sky_encoded = sky_encoded;
+                if let Some(seed) = seed {
+                    match Streaming::new_with_physics_mode(
+                        *seed,
+                        &self.options.data,
+                        self.options.facade_cache.as_deref(),
+                        self.profiler.trace.clone(),
+                        self.physics.requested(),
+                        self.options.rapier_r2,
+                    ) {
+                        Ok(mut stream) => {if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
+                        Err(e) => {
+                            self.fail(event_loop, format!("{e:#}"));
+                            return;
+                        }
+                    }
+                    let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target));
+                    if let Some(at) = at {
+                        self.game.walker.x = at[0];
+                        self.game.walker.y = at[1];
+                        if !resume.as_ref().is_some_and(|r| r.is_cycle()) {
+                            self.game.car = sop_core::driving::Car::new(
+                                at[0] - 2.,
+                                at[1] + 5.,
+                                self.game.walker.h,
+                            );
+                        }
+                    }
                 }
                 if let Some(source) = people_source {
                     anyhow::ensure!(!renderer.simple_people_ready(), "two simple-person source owners");
@@ -8170,7 +8225,8 @@ impl ApplicationHandler<Event> for App {
                 }
                 if !self.crowd_visuals.as_ref().zip(civilian_source.as_ref()).is_some_and(|(old,new)|Arc::ptr_eq(&old.prepared,new)){self.crowd_visuals=civilian_source.map(native_crowd_view::CivilianView::new);}
                 if let Some(source) = people_source {
-                    match native_people_view::PeopleView::new(source, &mvp.avatar) {
+                    let result=if let Some(stream)=&self.streaming{native_people_view::PeopleView::new_bounded(source,&mvp.avatar,stream.navigation.drive.budget())}else{native_people_view::PeopleView::new(source,&mvp.avatar)};
+                    match result {
                         Ok(view) => self.people_visuals = Some(view),
                         Err(error) => {
                             self.fail(event_loop, format!("extra Crowd source: {error:#}"));
@@ -8179,75 +8235,13 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
                 if let Some(source) = cycle_source {
-                    match native_cycle_view::CycleView::new(
-                        source,
-                        &mvp.avatar,
-                        self.crowd_visuals
-                            .as_ref()
-                            .expect("cycles require prepared civilian")
-                            .prepared
-                            .clone(),
-                        native_crowd_view::outfit,
-                    ) {
+                    let prepared=self.crowd_visuals.as_ref().expect("cycles require prepared civilian").prepared.clone();
+                    let result=if let Some(stream)=&self.streaming{native_cycle_view::CycleView::new_bounded(source,&mvp.avatar,prepared,native_crowd_view::outfit,stream.navigation.drive.budget())}else{native_cycle_view::CycleView::new(source,&mvp.avatar,prepared,native_crowd_view::outfit)};
+                    match result {
                         Ok(view) => self.cycle_visuals = Some(view),
                         Err(error) => {
                             self.fail(event_loop, format!("cycle source: {error:#}"));
                             return;
-                        }
-                    }
-                }
-                if let Some(source) = near_source {
-                    match source {
-                        Ok(source) => {
-                            self.near_traffic_source = Some(source.bodies);
-                            match source.formed_sedan_cpu {
-                                Ok(formed) => self.formed_sedan_source = Some(formed),
-                                Err(error) => self.formed_sedan_error = Some(error),
-                            }
-                            match source.formed_coupe_cpu {
-                                Ok(formed) => self.formed_coupe_source = Some(formed),
-                                Err(error) => self.formed_coupe_error = Some(error),
-                            }
-                            match source.drivers {
-                                Ok(drivers) => self.traffic_driver_source = Some(drivers),
-                                Err(error) => {
-                                    tracing::warn!(%error,"traffic driver source unavailable");
-                                    self.traffic_driver_error = Some(error);
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error,"near traffic cache unavailable");
-                            self.near_traffic_error = Some(error);
-                        }
-                    }
-                }
-                self.sky_encoded = sky_encoded;
-                if let Some(seed) = seed {
-                    match Streaming::new_with_physics_mode(
-                        *seed,
-                        &self.options.data,
-                        self.options.facade_cache.as_deref(),
-                        self.profiler.trace.clone(),
-                        self.physics.requested(),
-                        self.options.rapier_r2,
-                    ) {
-                        Ok(mut stream) => {if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
-                        Err(e) => {
-                            self.fail(event_loop, format!("{e:#}"));
-                            return;
-                        }
-                    }
-                    let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target));
-                    if let Some(at) = at {
-                        self.game.walker.x = at[0];
-                        self.game.walker.y = at[1];
-                        if !resume.as_ref().is_some_and(|r| r.is_cycle()) {
-                            self.game.car = sop_core::driving::Car::new(
-                                at[0] - 2.,
-                                at[1] + 5.,
-                                self.game.walker.h,
-                            );
                         }
                     }
                 }

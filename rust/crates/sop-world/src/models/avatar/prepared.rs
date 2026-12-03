@@ -27,6 +27,9 @@ pub struct PreparedAvatar {
     pub dye: AvatarDye,
 }
 impl PreparedAvatar {
+    /// Existing authenticated controller ceiling, exposed so a host can
+    /// acquire its actual memory credit before creating an evaluator.
+    pub const CONTROLLER_BYTES:usize=CONTROLLER_RESERVE;
     pub fn prepare(
         choice: AvatarChoice,
         glb: &[u8],

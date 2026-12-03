@@ -31,7 +31,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let ids=CityIds::new(nav.drive.budget(),1024).unwrap();
     let source=ids.allocate().unwrap();
     let traffic=native_traffic::NativeTraffic::new(&nav.drive,ids.clone(),native_traffic::Limits::default()).unwrap();
-    let mut crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids,0,16).unwrap();
+    let mut crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids.clone(),0,16).unwrap();
     let budget=nav.drive.budget().clone();
     let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let assets=crate::assets::Assets::new(public.to_str().unwrap()).unwrap();
@@ -53,6 +53,14 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     const OBSERVED:usize=83_362_059;
     assert!(usage<=OBSERVED,"actual district/Traffic/Crowd must fit observed retained-owner context: {usage}");
     let _observed=budget.reserve_memory(OBSERVED-usage).unwrap();
+    let old_crowd=budget.usage().bytes;
+    drop(crowd);
+    crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids,0,native_crowd::local_capacity(true,true)).unwrap();
+    let crowd_delta=budget.usage().bytes-old_crowd;
+    // Both constructors above already include the new fixed48-person role,
+    // held and contact tables (864B) and callback marker (48B). R30 predates
+    // those912B and the264B contact hold; keep them OUTSIDE its old baseline.
+    let _since_r30=budget.reserve_memory(912+264).unwrap();
     let cancel=std::sync::atomic::AtomicBool::new(false);
     // Sequential preparation matches production; the CPU cache worker credit
     // is separate from the Graph invoice tested here.
@@ -66,6 +74,15 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let _medical_view=native_medical_view::View::new(&budget,1024).unwrap();
     let _fire_view=native_fire_view::View::new(&budget,1024).unwrap();
     let _packets=native_service_packets::Packets::new(&nav.drive).unwrap();
+    let figures=std::fs::read(public.join("figures.glb")).unwrap();
+    let mut model=sop_world::models::Model::decode(&figures,true).unwrap();model.prepare_actions().unwrap();
+    let people_assets=crate::native_people_view::Assets::prepare(&model,&figures).unwrap();
+    let cycle_assets=crate::native_cycle_view::CycleAssets::prepare_with_ridden(&model,&figures,true).unwrap();
+    let civilian=runtime.block_on(crate::native_crowd_view::prepare(&assets)).unwrap();
+    let people=crate::native_people_view::PeopleView::new_bounded(people_assets,&model,&budget).unwrap();
+    let cycles=crate::native_cycle_view::CycleView::new_bounded(cycle_assets,&model,civilian,crate::native_crowd_view::outfit,&budget).unwrap();
+    let view_permits=crate::native_people_view::PeopleView::capacity_bytes()+crate::native_cycle_view::CycleView::capacity_bytes();
+    let view_retained=people.retained_bytes()+cycles.retained_bytes();
     let new=TileId(53,58);
     assert!(!nav.tiles.contains_key(&new));
     nav.reconcile_metadata(index.clone(),1,&[TileId(52,60),new]).unwrap();
@@ -84,7 +101,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let path=police.medical_routes().route_with_foot(&nav,&coverage,from,to,false,None).unwrap().expect("genuine same-road query");
     drop(path);
     let key=native_crowd::SourceBirthKey{epoch:1,stamp:1,source:source.id()};
-    let mut birth=crowd.reserve_source_birth(&nav.walk,key,native_crowd::SourceBirthKind::Base,0).unwrap().unwrap();
+    let mut birth=crowd.reserve_source_birth(&nav.walk,key,native_crowd::SourceBirthKind::FireDriver,0).unwrap().unwrap();
     let point=nav.walk.edges()[0].path().at(2.);
     crowd.begin_source_birth(&mut birth,key,&nav.walk,[point.x,point.y],None).unwrap();
     nav.reconcile_metadata(index.clone(),1,&[TileId(52,60),new,TileId(54,60)]).unwrap();
@@ -94,7 +111,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let finished=work.prepare(raw);
     assert_eq!(nav.complete_metadata(finished).unwrap(),MetadataCompletion::Installed);
     assert!(budget.usage().bytes<=budget.limits().bytes);
-    println!("actual all-service worker={during_worker}, published={after_worker}, second_worker={second_worker}, birth={}B, final={}/{}B",birth.retained_bytes(),budget.usage().bytes,budget.limits().bytes);
+    println!("actual all-service crowd_delta={crowd_delta}, views={view_retained}/{view_permits}B, worker={during_worker}, published={after_worker}, second_worker={second_worker}, birth={}B, final={}/{}B",birth.retained_bytes(),budget.usage().bytes,budget.limits().bytes);
     crowd.cancel_source_birth(birth).unwrap();
     // Insufficient real credit still refuses; this is not a net-only waiver.
     let rest=budget.reserve_memory(budget.limits().bytes-budget.usage().bytes).unwrap();

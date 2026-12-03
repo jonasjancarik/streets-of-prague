@@ -139,6 +139,7 @@ struct Cached {
     look: Option<(SourceLook, AvatarLook)>,
 }
 pub struct PeopleView {
+    _memory:Option<sop_core::network::GraphMemory>,
     pub assets: Arc<Assets>,
     cache: [Option<Cached>; MAX_PEOPLE],
     people: Vec<PersonPose>,
@@ -147,12 +148,22 @@ pub struct PeopleView {
     status: Status,
 }
 impl PeopleView {
+    pub const fn capacity_bytes()->usize{
+        size_of::<Self>()+MAX_PEOPLE*(size_of::<PersonPose>()+2*size_of::<simple_people::Instance>())
+    }
+    pub fn new_bounded(assets:Arc<Assets>,model:&Model,budget:&sop_core::network::GraphBudget)->Result<Self>{
+        let memory=budget.reserve_memory(Self::capacity_bytes())?;
+        let mut view=Self::new(assets,model)?;
+        ensure!(view.retained_bytes()<=Self::capacity_bytes(),"actual Crowd coordinator invoice");
+        view._memory=Some(memory);Ok(view)
+    }
     pub fn new(assets: Arc<Assets>, model: &Model) -> Result<Self> {
         ensure!(
             assets.owns(model),
             "extra Crowd source model owner mismatch"
         );
         Ok(Self {
+            _memory:None,
             assets,
             cache: [None; MAX_PEOPLE],
             people: Vec::with_capacity(MAX_PEOPLE),

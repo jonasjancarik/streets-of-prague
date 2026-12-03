@@ -182,6 +182,7 @@ struct Detailed {
     rebound: Option<(CityActorId, u32, u32)>,
 }
 pub struct CycleView {
+    _memory:Option<sop_core::network::GraphMemory>,
     pub assets: Arc<CycleAssets>,
     slots: Vec<Option<Slot>>,
     poses: Vec<CyclePose>,
@@ -227,6 +228,19 @@ fn lamp_flags(night: bool, loose: bool, braking: bool, speed: f64) -> u32 {
         }
 }
 impl CycleView {
+    pub const fn capacity_bytes()->usize{
+        size_of::<Self>()
+            +MAX_CYCLES*(size_of::<Option<Slot>>()+size_of::<CyclePose>()+size_of::<Selected>()+size_of::<u64>()+size_of::<CycleInstance>())
+            +MAX_COHORT*size_of::<PersonPose>()+MAX_MOUNTED*size_of::<Pending>()
+            +(MAX_COHORT+2)*size_of::<simple_people::Instance>()+128*size_of::<ground_bags::Instance>()
+            +PreparedAvatar::CONTROLLER_BYTES-size_of::<AvatarController>()
+    }
+    pub fn new_bounded(assets:Arc<CycleAssets>,model:&Model,prepared:Arc<PreparedAvatar>,resolver:OutfitResolver,budget:&sop_core::network::GraphBudget)->Result<Self>{
+        let memory=budget.reserve_memory(Self::capacity_bytes())?;
+        let mut view=Self::new(assets,model,prepared,resolver)?;
+        ensure!(view.retained_bytes()<=Self::capacity_bytes(),"actual cycle/cohort coordinator invoice");
+        view._memory=Some(memory);Ok(view)
+    }
     /// Cold controller for the first actual rider ordinal0/seed104729 only.
     /// Other identities retain their source simple figure, even if a future
     /// ordinal happens to select the same catalogue model. No controller pool.
@@ -245,6 +259,7 @@ impl CycleView {
         let mut slots = Vec::with_capacity(MAX_CYCLES);
         slots.resize(MAX_CYCLES, None);
         Ok(Self {
+            _memory:None,
             assets,
             slots,
             poses: Vec::with_capacity(MAX_CYCLES),
