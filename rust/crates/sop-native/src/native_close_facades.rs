@@ -24,6 +24,7 @@ const METADATA_BYTES: usize = 2 * WALLS * std::mem::size_of::<usize>()
     + 2 * (std::mem::size_of::<Vec<Key>>() + 2 * std::mem::size_of::<usize>()
         + WALLS * std::mem::size_of::<Key>())
     + 49 * std::mem::size_of::<Weak<Vec<Key>>>()
+    + 512 // bounded canonical Source-plan refs/tile staging; no geometry copy
     + 128 * 1024
     + building_close::captions::BOROUGH_BYTES
     + WALLS
@@ -640,6 +641,7 @@ impl State {
             .collect::<Vec<_>>();
         let (selected, deferred) = admission::select(candidates, &supported);
         self.admission_deferred = deferred;
+        physics.plan_step_sources(epoch,selected.iter().flat_map(|c|c.flights.iter().map(Arc::as_ref)).chain(supported.iter().map(Arc::as_ref)))?;
         let mut keys = selected
             .iter()
             .map(|c| c.primary.key.clone())

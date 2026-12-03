@@ -25,6 +25,7 @@ impl State {
     pub fn requested(&self) -> bool {
         self.requested
     }
+    pub fn plan_step_sources<'a>(&mut self,_epoch:u64,_flights:impl IntoIterator<Item=&'a sop_world::building_close::Flight>)->Result<()>{super::validate_request(self.requested)}
     pub fn prepare_steps(&mut self,_epoch:u64,_flights:&[Arc<sop_world::building_close::Flight>],_cache:&Cache<PreparedTile>,_walker:Option<[f64;2]>)->Result<bool>{super::validate_request(self.requested)?;Ok(true)}
     pub fn can_retire_step(&self,_epoch:u64,_flight:&sop_world::building_close::Flight,_walker:Option<[f64;2]>)->Result<bool>{super::validate_request(self.requested)?;Ok(true)}
     pub fn step_keys(&self)->impl Iterator<Item=(Ticket,u32,u32,[u8;32])>+'_ {std::iter::empty()}

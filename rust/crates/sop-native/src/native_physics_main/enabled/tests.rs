@@ -12,6 +12,44 @@ use std::{
 struct Files(PathBuf);
 
 #[test]
+fn actual_home_two_page_cleanup_keeps_canonical_southern_flight_source(){
+    let(mut state,cache,game,world)=setup();
+    state.refresh_demands(pose(&game,&world)).unwrap();
+    let work=state.plan(&cache,0).unwrap().unwrap();
+    assert!(state.complete(&cache,work.prepare()).unwrap());
+    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let prepare=|tile,wall|{
+        let mut bytes=ready(TileBytes::fetch(&files,&world.index,tile)).unwrap();
+        ready(bytes.fetch_shell(&files,&world.index,sop_world::building_shell::Request::Requested));
+        let tile=bytes.build_r1(world.index.clone(),None,None,||false).unwrap();
+        let source=tile.shell.as_ref().unwrap().as_ref().unwrap().close.as_ref().unwrap().clone();
+        let key=sop_world::building_close::Key{ticket:Ticket{tile:source.tile,generation:1},wall,generation:1,digest:source.digest};
+        let primary=sop_world::building_close::prepare(source,key).unwrap();
+        let flights=primary.flights(&tile.world).unwrap();
+        (tile,flights)
+    };
+    // These are the two actual pages at the R20 house-approach hold. The
+    // southern complete frontage waits while3330's independent page cleans up.
+    let (_south_owner,south)=prepare(TileId(1,0),47);
+    let (_cleanup_owner,cleanup)=prepare(TileId(1,1),3330);
+    assert!(!south.is_empty()&&south.len()<=16);
+    assert!(cleanup.is_empty());
+    let before=cache.counts().cpu_bytes;
+    state.plan_step_sources(1,south.iter().map(Arc::as_ref)).unwrap();
+    assert!(state.capture_required(TileId(1,0)));
+    assert!(state.prepare_steps(1,&cleanup,&cache,None).unwrap());
+    state.refresh_demands(pose(&game,&world)).unwrap();
+    assert!(state.capture_required(TileId(1,0)),"unrelated successful/empty page cannot revoke the canonical Source intention");
+    assert!(state.step_required.contains(&Some(TileId(1,0))));
+    state.plan_step_sources(1,std::iter::empty()).unwrap();
+    state.refresh_demands(pose(&game,&world)).unwrap();
+    assert!(!state.capture_required(TileId(1,0)),"a genuinely changed canonical selection releases the old preparation demand");
+    assert_eq!(cache.counts().cpu_bytes,before,"planning copies no geometry and borrows no worker credit");
+    assert_eq!(game.elapsed,0.);
+    assert_eq!(state.scene.as_ref().unwrap().steps(),0);
+}
+
+#[test]
 fn sealed_cook_keeps_separate_construction_credit_until_publication() {
     let (mut state, cache, game, world) = setup();
     state.refresh_demands(pose(&game, &world)).unwrap();

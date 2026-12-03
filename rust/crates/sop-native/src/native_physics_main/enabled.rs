@@ -241,6 +241,24 @@ impl State {
     pub fn requested(&self) -> bool {
         self.requested
     }
+    /// One canonical Source intention per close pass. Per-page publication may
+    /// wait or clean up another page without withdrawing this preparation lease.
+    pub fn plan_step_sources<'a>(&mut self,epoch:u64,flights:impl IntoIterator<Item=&'a sop_world::building_close::Flight>)->Result<()>{
+        if !self.requested||self.scene.is_none(){return Ok(());}
+        ensure!(epoch==self.epoch,"doorstep Source plan epoch");
+        let map=self.map.as_ref().context("doorstep actual map absent")?;
+        let mut unique:[Option<&sop_world::building_close::Flight>;16]=[None;16];let mut count=0;
+        let mut wanted=[None;16];let mut tiles=0;
+        for f in flights {
+            ensure!(f.owns_map(map)&&f.key().ticket.generation>0,"doorstep actual Source plan owner");
+            if unique[..count].iter().flatten().any(|o|o.key().ticket.tile==f.key().ticket.tile&&o.key().wall==f.key().wall&&o.ordinal()==f.ordinal()&&o.key().digest==f.key().digest){continue;}
+            ensure!(count<unique.len(),"doorstep canonical flight plan capacity");unique[count]=Some(f);count+=1;
+            if !wanted.contains(&Some(f.key().ticket.tile)){wanted[tiles]=Some(f.key().ticket.tile);tiles+=1;}
+        }
+        self.step_required=wanted;
+        for tile in wanted.into_iter().flatten(){self.add_demand(tile)?;}
+        Ok(())
+    }
     /// Cold close-wall admission. Pending Source tile demands survive ordinary
     /// support refreshes; no visual/cell bank publishes until the entire batch
     /// has actual installed physics source owners.
@@ -266,11 +284,12 @@ impl State {
                 if p.physics.as_ref().ok().and_then(Option::as_ref).is_none_or(|source|!self.scene.as_ref().unwrap().matches_source(resident.ticket,source)){source_ready=false;}
             }else{source_ready=false;}
         }
-        self.step_required=wanted;
+        // The global canonical plan owns step_required. A page-local empty or
+        // successful publication must not cancel another page's Source cook.
         for tile in wanted.into_iter().flatten(){self.add_demand(tile)?;}
         if !source_ready{self.step_wait=Some("source_preparing");self.ready=false;return Ok(false);}
         match self.scene.as_mut().unwrap().prepare_steps(epoch,flights,walker){
-            Ok(())=>{self.step_required=[None;16];self.step_wait=None;Ok(true)},
+            Ok(())=>{self.step_wait=None;Ok(true)},
             Err(crate::native_physics::Error::Support(_))=>{self.step_wait=Some("physics_source_preparing");self.ready=false;Ok(false)},
             Err(crate::native_physics::Error::Pinned(_))=>{self.step_wait=Some("actual_actor_support_retains_flight");Ok(false)},
             Err(e)=>anyhow::bail!("complete Source doorway cluster refused: {e:?}"),

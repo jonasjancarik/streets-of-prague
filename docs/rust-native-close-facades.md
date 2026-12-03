@@ -322,3 +322,31 @@ overlapping colors. Strict World metadata checking passes. The previous Home
 route failure and Praha runtime-pass/appearance-failure receipts remain
 unchanged. Root owns the next combined native candidate and one short positive
 plate TPV/eye appearance check; CPU evidence does not claim GPU acceptance.
+
+## R20 stable Source preparation across pages
+
+The preserved Home R20 house-approach failure is a consumer liveness fault,
+separate from the repaired 1_0 coordinate guard. The canonical selection includes
+southern 1_0 flights, while an unrelated 1_1 page can successfully publish an
+empty flight batch. Previously that last page replaced or cleared the whole
+pending Source-demand array. The next ordinary host support refresh withdrew
+1_0, cancelling its real upgrade even while the selected frontage still needed
+it. Cancellation acknowledgement is repaired separately by the upgrade owner;
+its original failed-source receipt remains unchanged.
+
+Close publication now plans Source preparation once from the same canonical
+selected and support-held flights before iterating pages. At most16 unique
+actual flights feed the existing16 tile-demand slots. A page-local wait or
+successful cleanup cannot overwrite that intention. Only the next canonical
+selection releases an obsolete preparation demand. Actual map/epoch/flight
+identity checks remain, and each page still requires its complete Source,
+material, shade, physics and synchronous publication checks. No collider is
+admitted by planning. There is no new IR producer, worker credit or clock; a
+bounded512B staging envelope joins the existing close metadata charge.
+
+One actual Home case reproduces the two pages from the failed receipt: 1_0
+wall47 contributes real authored flights and 1_1 wall3330 contributes an empty
+batch. The production host retains 1_0 through cleanup and the next real support
+refresh, then releases it after a genuinely empty canonical selection. Cache
+credit and simulation time do not change. Native GPU and ordinary route
+acceptance remain owned by the combined integration candidate.
