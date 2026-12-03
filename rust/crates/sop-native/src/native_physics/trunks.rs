@@ -1207,7 +1207,7 @@ impl Scene {
             let trees = &standing.instances;
             for (i, &matrix) in trees.matrices.iter().enumerate() {
                 if standing.down(i){continue;}
-                let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work).map_err(|error|{tracing::error!(?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),"standing Source query refused");error})?;
+                let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work).inspect_err(|error|{tracing::error!(?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),"standing Source query refused");})?;
                 let kind=match need{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
                 let year=*trees.yearly.get(i).ok_or(Error::Invalid)?;
                 if count == CAPACITY {
