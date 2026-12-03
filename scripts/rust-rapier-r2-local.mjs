@@ -6,8 +6,11 @@ export function checkLocalR2(s,{ready=false}={}){
   if(p.aggregate_owner_record_reservation_bytes!==null)assert(p.aggregate_owner_record_reservation_bytes<=2*1024*1024,'actual aggregate local record reservation');
   if(ready)assert(p.ready&&p.r2_ready&&!p.r2_consumer_wait&&!p.r2_unsupported_trunk,'actual R2 capture readiness');
   if(p.r2?.active){const r=p.r2,e=r.local_envelope;assert.equal(e?.scope,'local_road_police_inspector');
-    assert.deepEqual([e.road_peers,e.chase_peers,e.people,e.actors,e.pair_records,e.host_record_bytes,e.footprint_inputs],[32,16,17,66,2278,192,103]);
-    assert.equal(e.global_city_union,'required_open');assert.equal(r.proxy_slots,e.actors);assert(r.known_record_capacity_bytes<2*1024*1024);assert.equal(r.primitive_shape_capacity_bytes,68*128);assert(p.scene.owned_bytes<2*1024*1024);
+    // Four genuine kinematic rail pieces have separate slots/footprints;
+    // the road/person admission and both host-contact tables are unchanged.
+    const railParts=4;
+    assert.deepEqual([e.road_peers,e.chase_peers,e.people,e.actors,e.pair_records,e.host_record_bytes,e.footprint_inputs],[32,16,17,66,2278,192,32+5+66+railParts]);
+    assert.equal(e.global_city_union,'required_open');assert.equal(r.proxy_slots,e.actors+railParts);assert(r.known_record_capacity_bytes<2*1024*1024);assert.equal(r.primitive_shape_capacity_bytes,(e.actors+railParts+2)*128);assert(p.scene.owned_bytes<2*1024*1024);
     if(s.police?.body_presence)assert.equal(r.original_present,s.police.body_presence.original,'Source retirement and real chassis disagree');}
   return s;
 }
