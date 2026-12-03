@@ -4,6 +4,9 @@ use sop_world::{chunks::Chunk, streaming::Ticket};
 mod replacement;
 pub use replacement::PreparedTileReplacement;
 pub(super) struct Page {
+    pub landmarks:Vec<crate::native_landmarks::GpuModel>,
+    pub landmark_expected:Option<usize>,
+    pub landmark_world:Option<std::sync::Weak<sop_world::bounded::World>>,
     pub close:Option<crate::close_facades::Page>,
     pub trams:Vec<crate::static_tram::GpuPart>,
     pub tram_masks:Vec<crate::static_tram::Mask>,
@@ -57,14 +60,17 @@ impl Page {
             + self.fences.iter().map(crate::mapped_fences::GpuPart::bytes).sum::<u64>()
             + self.trams.iter().map(crate::static_tram::GpuPart::bytes).sum::<u64>()
             + self.tram_masks.iter().map(crate::static_tram::Mask::bytes).sum::<u64>()
+            + self.landmarks.iter().map(crate::native_landmarks::GpuModel::bytes).sum::<u64>()
     }
-    pub(crate) fn buffer_bytes(&self)->u64{self.bytes()-self.tram_masks.iter().map(|m|m.bytes()-16).sum::<u64>()}
+    pub(crate) fn buffer_bytes(&self)->u64{self.bytes()-self.tram_masks.iter().map(|m|m.bytes()-16).sum::<u64>()-self.landmarks.iter().map(crate::native_landmarks::GpuModel::texture_bytes).sum::<u64>()}
     fn commit(&mut self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
         self.check_commit(normal_chunks, stone_chunks)?;
         self.ready = true;
         Ok(())
     }
     fn check_commit(&self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
+        anyhow::ensure!(self.landmark_expected.is_none_or(|n|self.landmarks.len()==n),"incomplete authored landmark page");
+        for model in &self.landmarks{model.check()?;}
         anyhow::ensure!(self.tram_expected.is_none_or(|n|self.trams.len()==n),"incomplete Source tram page");
         anyhow::ensure!(self.trams.iter().all(|p|p.level==0||self.tram_masks.iter().any(|m|m.level==p.level)),"incomplete tram deck masks");
         anyhow::ensure!(self.fence_expected.is_none_or(|n|self.fences.len()==n),"incomplete Source fence page");
@@ -255,7 +261,7 @@ impl Renderer {
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,water_chunks:None,
+            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,
         });
         page.chunks.push(GpuChunk {
             vertices,
@@ -386,7 +392,7 @@ impl Renderer {
             .or_insert(Page {
                 chunks: Vec::new(),
                 stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,water_chunks:None,
+                ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,
             })
             .stone
             .push(ready);
@@ -409,7 +415,7 @@ impl Renderer {
             self.pages.entry(ticket).or_insert(Page {
                 chunks: Vec::new(),
                 stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,water_chunks:None,
+                ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,
             });
         }
         let page = self
@@ -435,7 +441,7 @@ mod tests {
         let mut p = Page {
             chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,water_chunks:None,
+            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,
         };
         assert!(p.commit(1, 0).is_err());
         assert!(!p.ready);

@@ -13,6 +13,7 @@ pub mod physics_budget;
 mod r1_facades;
 
 pub struct TileBytes {
+    landmarks:Option<crate::landmarks::Inputs>,
     source_ground_requested:bool,
     worker_budget:physics_budget::WorkerBudget,
     passages:crate::passages::State,
@@ -120,6 +121,12 @@ impl PreparedTile {
     }
 }
 impl TileBytes {
+    /// Called only after the host has borrowed the real Source worker credit.
+    /// Initial coarse seeds stay unchanged until a complete replacement exists.
+    pub async fn fetch_landmarks(&mut self,assets:&impl AssetSource,index:&Arc<MapIndex>,sources:&crate::tile_sources::TileSources,previous:&[Arc<crate::landmarks::Replacement>])->Result<()> {
+        ensure!(self.landmarks.is_none(),"landmark asset job already requested");
+        self.landmarks=Some(crate::landmarks::Inputs::fetch(assets,index,sources,self.id,previous).await?);self.source_ground_requested=true;Ok(())
+    }
     /// Actual Source ground/render producer without an IR Collector. Required
     /// neighboring support uses the same producer; never a readiness flag alone.
     pub fn with_source_ground(mut self)->Self{self.source_ground_requested=true;self}
@@ -215,6 +222,7 @@ impl TileBytes {
         let declared=declared_passages.get("passages").and_then(serde_json::Value::as_array).map_or(0,Vec::len);
         let passages=crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared);
         Ok(Self {
+            landmarks:None,
             source_ground_requested:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
             passages,
@@ -554,6 +562,7 @@ impl TileBytes {
                 self.levels.as_ref().map_or(0,Vec::capacity),
                 grid.heights.capacity()*8,grid.labels.as_ref().map_or(0,Vec::capacity),
                 capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
+                self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::held_bytes),
                 64*1024,
             ])?
         }else{0};
@@ -620,18 +629,25 @@ impl TileBytes {
         let mut facade_chunks = Vec::new();
         let mut facade_error = self.facades.as_ref().err().cloned();
         let mut captured_ipr = None;
+        let mut landmarks=crate::landmarks::Outcome::default();
         if let Some(counts) = &tile.ipr {
             let bytes = unpack(self.ipr.as_ref().context("missing required IPR bytes")?)?;
+            if let Some(input)=self.landmarks.take(){
+                let held=input.held_bytes();
+                let live=checked_bytes([captured_input,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),levels.iter().map(crate::levels::Level::retained_bytes).sum()])?.checked_sub(held).context("landmark input phase ownership")?;
+                landmarks=input.prepare(&index,sources.as_deref().context("landmark actual manifest context")?,&tile,&bytes,&decoded_metadata,live,worker_bytes);
+            }
             let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
-            roofs = crate::roof_surface::RoofSurface::ipr(&ipr, &bytes)?;
+            roofs = crate::roof_surface::RoofSurface::ipr_filtered(&ipr, &bytes,&landmarks.parents())?;
             building_triangles = ipr.vertices.len() / 3;
-            if capture_physics || self.shell_requested || self.passages.prepared.is_some() {
+            if capture_physics || self.shell_requested || self.passages.prepared.is_some() || landmarks.attempted {
                 // Keep the genuine raw IPR and coarse render input until ALL
                 // source capture/clip scratch is gone. No facade copies yet.
                 captured_ipr = Some(Arc::new(bytes));
             } else if let Ok(Some(cache)) = &self.facades {
                 let result = (|| -> Result<_> {
-                    let prepared = crate::facade_route::prepare(cache, &index, &tile, &bytes)?;
+                    let mut prepared = crate::facade_route::prepare(cache, &index, &tile, &bytes)?;
+                    prepared.exclude_landmark_parents(&landmarks);
                     prepared.check_input(
                         "index.json",
                         self.facade_index
@@ -670,6 +686,7 @@ impl TileBytes {
         } else if matches!(&self.facades, Ok(Some(_))) {
             facade_error = Some("facade cache supplied for a tile without IPR".into());
         }
+        if let Some(input)=self.landmarks.take(){landmarks=input.without_ipr();}
         if tile.ipr.is_none()
             && let Ok(Some(c)) = &mut capture
         {
@@ -680,6 +697,7 @@ impl TileBytes {
             grid,
         };
         let pavement_external=crate::pavement_laying::sum_bytes([
+            landmarks.retained_bytes(),
             metadata_budget,navigation_bytes,parking_bytes,sound_bytes,
             self.metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),
             self.levels.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),
@@ -691,6 +709,7 @@ impl TileBytes {
         let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([physics_budget::CAPTURE_BYTES,self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
+            landmarks,
             shelter_rows,
             pavement_budget:Some(pavement_budget),
             ipr_source:captured_ipr.clone(),
@@ -733,6 +752,7 @@ impl TileBytes {
             )
         };
         world.install_carriageway(carriageway);
+        let landmark_start=if !world.landmarks.replacements.is_empty(){Some(if let Some(span)=ipr_span{span.shell_start(&world.mesh)?}else{shell_start.context("landmark original IPR append location")?})}else{None};
         let passage_start=if world.passages.prepared.is_some(){if let Some(span)=ipr_span{Some(span.shell_start(&world.mesh)?)}else{shell_start}}else{None};
         // Authenticate the ordinary append before any fine policy mutation.
         // R1 already supplies the same captured-source render span.
@@ -778,7 +798,7 @@ impl TileBytes {
             let Some(input)=self.shell.as_ref().map_err(|e|anyhow::anyhow!("{e}"))? else{anyhow::bail!("shell requested input unavailable")};
             let raw=captured_ipr.as_deref().context("shell actual IPR absent")?;
             let start=shell_span.context("shell authenticated span absent")?.shell_start(&world.mesh)?;
-            let mut excluded=facades.as_ref().map_or_else(Vec::new,|f|f.replacement_parents().collect::<Vec<_>>());if let Some(p)=&world.passages.prepared{excluded.extend(p.edits.iter().map(|e|e.parent));}excluded.sort_unstable();excluded.dedup();
+            let mut excluded=facades.as_ref().map_or_else(Vec::new,|f|f.replacement_parents().collect::<Vec<_>>());if let Some(p)=&world.passages.prepared{excluded.extend(p.edits.iter().map(|e|e.parent));}excluded.extend(world.landmarks.parents());excluded.sort_unstable();excluded.dedup();
             let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
                 capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
                 self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
@@ -820,6 +840,15 @@ impl TileBytes {
             p.apply_render(&mut world.mesh,passage_start.context("passage original IPR append location")?).context("Source passage coherent visual publication")?;
         }
         drop(captured_ipr);
+        if let Some(start)=landmark_start{
+            let live=checked_bytes([world.retained_bytes()?,metadata_budget,shell_context_bytes,navigation_bytes,parking_bytes,sound_bytes,
+                render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
+                self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),
+                self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),facade_chunks.iter().map(|p|p.retained_bytes()).sum(),64*1024])?;
+            ensure!(live.checked_add(world.landmarks.render_preparation_bound(&world.mesh)?).is_some_and(|n|n<=worker_bytes),"landmark same actual render worker envelope");
+            world.landmarks.apply_render(&mut world.mesh,start,world.tiles[0].metadata.ipr.as_ref().context("landmark original parent count")?.triangles as usize,world.passages.prepared.as_deref())?;
+            world.building_triangles=world.building_triangles.checked_sub(world.landmarks.parents().len()).and_then(|n|n.checked_add(world.landmarks.replacements.iter().map(|p|p.model.triangles.len()).sum())).context("landmark complete building triangle accounting")?;
+        }
         let chunks = if let Some(parts) = render_parts {
             // Actual live owners stay charged through final normal partition.
             // No new blanket allowance: subtract them from the same384MiB.

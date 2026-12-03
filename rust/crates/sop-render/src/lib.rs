@@ -81,6 +81,7 @@ pub mod native_asphalt;
 pub mod pavement_assets;
 pub mod native_pavement;
 pub mod native_passages;
+pub mod native_landmarks;
 pub mod native_setts;
 pub mod standing_trees;
 pub mod land_use;
@@ -161,6 +162,7 @@ pub struct Renderer {
     native_asphalt: Option<native_asphalt::Ready>,
     native_pavement:Option<native_pavement::Ready>,
     native_passages:Option<native_passages::Ready>,
+    native_landmarks:Option<native_landmarks::Ready>,
     native_setts:Option<native_setts::Ready>,
     standing_trees:Option<standing_trees::Ready>,
     land_use:Option<land_use::Ready>,
@@ -416,6 +418,7 @@ impl Renderer {
             native_asphalt: None,
             native_pavement:None,
             native_passages:None,
+            native_landmarks:None,
             native_setts:None,
             standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,
             native_paint: None,
@@ -997,6 +1000,7 @@ impl Renderer {
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
+            + self.landmark_uniform_bytes()
             + self.land_use_bytes()+ self.static_tram_buffer_bytes()+self.mapped_water_buffer_bytes()
             + self.mapped_fence_uniform_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_BUFFER_BYTES)
@@ -1054,6 +1058,7 @@ impl Renderer {
             + self.retained_native_shop_signs_texture_bytes()
             + self.retained_native_display_texture_bytes()
             + self.retained_native_window_texture_bytes()
+            + self.landmark_texture_bytes()
             + self.retained_near_city_car_texture_bytes()
             + self.retained_police_car_texture_bytes()
             + self.retained_formed_sedan_texture_bytes()

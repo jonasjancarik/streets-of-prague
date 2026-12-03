@@ -22,9 +22,12 @@ pub struct Vertex {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
 }
-const _:()=assert!(size_of::<Vertex>()==32);
+const _: () = assert!(size_of::<Vertex>() == 32);
 pub struct Texture {
     pub jpeg: Vec<u8>,
+    /// Cold, portable atlas decoding. Geometry-only preparation is insufficient
+    /// for visual admission; the original JPEG remains the provenance source.
+    pub rgba: Option<Vec<u8>>,
     pub size: [u32; 2],
     pub digest: [u8; 32],
 }
@@ -59,10 +62,22 @@ pub struct Prepared {
     pub texture: Texture,
     pub roofs: LandmarkRoofs,
     pub bounds: [[f64; 3]; 2],
-    pub preparation_bytes:usize,
+    pub preparation_bytes: usize,
 }
 impl Prepared {
     pub fn custom(index: &Arc<MapIndex>, name: &str, bytes: &[u8]) -> Result<Self> {
+        Self::custom_with_budget(index, name, bytes, PREPARATION_BYTES)
+    }
+    pub fn custom_with_budget(
+        index: &Arc<MapIndex>,
+        name: &str,
+        bytes: &[u8],
+        budget: usize,
+    ) -> Result<Self> {
+        ensure!(
+            budget <= PREPARATION_BYTES,
+            "landmark bounded preparation category"
+        );
         ensure!(
             bytes.len() <= 16 * 1024 * 1024,
             "custom landmark encoded bound"
@@ -72,14 +87,34 @@ impl Prepared {
                 .context("no actual custom landmark override")?;
         let glb = gltf::binary::Glb::from_slice(bytes)?;
         ensure!(
-            glb.json.len() <= 4 * 1024 * 1024
-                && bytes.len() + glb.json.len() * 16 <= PREPARATION_BYTES,
+            glb.json.len() <= 4 * 1024 * 1024 && bytes.len() + glb.json.len() * 16 <= budget,
             "landmark JSON/source decode envelope"
         );
         let json: Value = serde_json::from_slice(&glb.json)?;
-        ensure!(json["asset"]["version"]=="2.0","landmark glTF version");
-        for(key,cap)in[("buffers",1),("bufferViews",4096),("accessors",8192),("nodes",4096),("meshes",4096),("scenes",128),("materials",64),("textures",64),("images",64)]{ensure!(json[key].as_array().is_some_and(|v|!v.is_empty()&&v.len()<=cap),"landmark bounded {key}");}
-        ensure!(json["buffers"].as_array().unwrap().len()==1&&json["buffers"][0].get("uri").is_none(),"single actual embedded landmark buffer");
+        ensure!(json["asset"]["version"] == "2.0", "landmark glTF version");
+        for (key, cap) in [
+            ("buffers", 1),
+            ("bufferViews", 4096),
+            ("accessors", 8192),
+            ("nodes", 4096),
+            ("meshes", 4096),
+            ("scenes", 128),
+            ("materials", 64),
+            ("textures", 64),
+            ("images", 64),
+        ] {
+            ensure!(
+                json[key]
+                    .as_array()
+                    .is_some_and(|v| !v.is_empty() && v.len() <= cap),
+                "landmark bounded {key}"
+            );
+        }
+        ensure!(
+            json["buffers"].as_array().unwrap().len() == 1
+                && json["buffers"][0].get("uri").is_none(),
+            "single actual embedded landmark buffer"
+        );
         let bin = glb.bin.as_deref().context("landmark embedded BIN")?;
         let declared = number(&json["buffers"][0]["byteLength"])?;
         let bin = bin.get(..declared).context("landmark declared BIN range")?;
@@ -150,7 +185,7 @@ impl Prepared {
             )
             .context("landmark cold envelope overflow")?;
         ensure!(
-            envelope <= PREPARATION_BYTES,
+            envelope <= budget,
             "actual full custom landmark cold envelope"
         );
         // The source-qualified preparer validates hierarchy/extensions and exact
@@ -211,8 +246,11 @@ impl Prepared {
             triangles.push(t.map(|v| v as u32));
         }
         let material = &json["materials"][number(&p["material"])?];
-        let map_info=&material["pbrMetallicRoughness"]["baseColorTexture"];
-        ensure!(map_info.get("texCoord").is_none_or(|v|v==0)&&map_info.get("extensions").is_none(),"actual landmark UV0 texture mapping");
+        let map_info = &material["pbrMetallicRoughness"]["baseColorTexture"];
+        ensure!(
+            map_info.get("texCoord").is_none_or(|v| v == 0) && map_info.get("extensions").is_none(),
+            "actual landmark UV0 texture mapping"
+        );
         ensure!(
             material.get("alphaMode").is_none_or(|v| v == "OPAQUE"),
             "opaque custom landmark material"
@@ -242,7 +280,7 @@ impl Prepared {
             .context("landmark image view")?;
         let dimensions = jpeg_dimensions(encoded)?;
         ensure!(
-            dimensions.into_iter().all(|n| (1..=4096).contains(&n)),
+            dimensions.into_iter().all(|n| (256..=4096).contains(&n)),
             "actual landmark image dimensions"
         );
         let out = Self {
@@ -255,22 +293,68 @@ impl Prepared {
             triangles,
             positions,
             texture: Texture {
+                rgba: None,
                 jpeg: encoded.to_vec(),
                 size: dimensions,
                 digest: asset_hash::sha256(encoded),
             },
             roofs,
             bounds,
-            preparation_bytes:envelope,
+            preparation_bytes: envelope,
         };
         ensure!(
-            out.retained_bytes() + bytes.len() + glb.json.len() * 16 <= PREPARATION_BYTES,
+            out.retained_bytes() + bytes.len() + glb.json.len() * 16 <= budget,
             "actual custom landmark source/geometry/roof overlap"
         );
         Ok(out)
     }
     pub fn owns(&self, index: &Arc<MapIndex>) -> bool {
         self.map.ptr_eq(&Arc::downgrade(index)) && self.map.strong_count() > 0
+    }
+    /// Decode the actual single-scan baseline, three-component authored atlas.
+    /// Geometry/roof preparation has ended. The caller supplies its still-live
+    /// input bytes and actual remaining worker credit, not a second permit.
+    #[cfg(any(feature = "landmark-assets", feature = "compat"))]
+    pub fn decode_atlas(&mut self, held: usize, budget: usize) -> Result<()> {
+        ensure!(
+            self.texture.rgba.is_none(),
+            "landmark atlas already decoded"
+        );
+        let rgba = self.texture.rgba_bytes();
+        let phase = self
+            .retained_bytes()
+            .checked_add(held)
+            .and_then(|n| n.checked_add(2 * self.texture.jpeg.len()))
+            // Pinned image0.25.8/zune-jpeg0.4.21: input copy, baseline
+            // component/row scratch, RGB output and simultaneous RGBA output.
+            .and_then(|n| n.checked_add(4 * rgba + 64 * 1024))
+            .context("landmark atlas preparation overflow")?;
+        ensure!(
+            phase <= budget.min(PREPARATION_BYTES),
+            "landmark atlas actual worker envelope"
+        );
+        let mut reader = image::ImageReader::with_format(
+            std::io::Cursor::new(&self.texture.jpeg),
+            image::ImageFormat::Jpeg,
+        );
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(self.texture.size[0]);
+        limits.max_image_height = Some(self.texture.size[1]);
+        limits.max_alloc = Some((4 * rgba) as u64);
+        reader.limits(limits);
+        let decoded = reader.decode().context("authored landmark JPEG")?;
+        ensure!(
+            [decoded.width(), decoded.height()] == self.texture.size,
+            "landmark decoded atlas dimensions"
+        );
+        let pixels = decoded.into_rgba8().into_raw();
+        ensure!(
+            pixels.len() == rgba && pixels.capacity() <= rgba,
+            "landmark retained atlas allocation"
+        );
+        self.texture.rgba = Some(pixels);
+        self.preparation_bytes = self.preparation_bytes.max(phase);
+        Ok(())
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
@@ -279,6 +363,7 @@ impl Prepared {
             + self.positions.capacity() * 24
             + self.triangles.capacity() * 12
             + self.texture.jpeg.capacity()
+            + self.texture.rgba.as_ref().map_or(0, Vec::capacity)
             + self.roofs.retained_bytes()
             - size_of::<LandmarkRoofs>()
             + 2 * size_of::<usize>()
@@ -334,7 +419,14 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<[u32; 2]> {
             "landmark JPEG segment range"
         );
         if matches!(marker, 0xc0..=0xc3) {
-            ensure!(size >= 7, "landmark JPEG frame");
+            ensure!(
+                marker == 0xc0
+                    && size == 17
+                    && bytes[at + 2] == 8
+                    && bytes[at + 7] == 3
+                    && [bytes[at + 9], bytes[at + 12], bytes[at + 15]] == [17, 17, 17],
+                "authored baseline RGB 4:4:4 landmark JPEG profile"
+            );
             return Ok([
                 u32::from(u16::from_be_bytes(bytes[at + 5..at + 7].try_into()?)),
                 u32::from(u16::from_be_bytes(bytes[at + 3..at + 5].try_into()?)),

@@ -1,0 +1,238 @@
+//! Whole authored landmark replacement over authenticated original IPR parents.
+//! Preparation alone never removes the current page; the ordinary Source
+//! World/cook/page transaction admits the complete replacement together.
+use crate::{
+    MapIndex, TileMetadata, asset_hash,
+    bounded::{Polygon, in_polygon},
+    models::landmarks::Prepared,
+    streaming::TileId,
+    tile_sources::LandmarkEntry,
+};
+use anyhow::{Context, Result, ensure};
+use std::{mem::size_of, sync::Arc};
+mod inputs;
+mod raster;
+mod render;
+#[cfg(all(test, feature = "landmark-assets"))]
+mod tests;
+pub use inputs::{Inputs, Outcome};
+pub const MAX_REPLACEMENTS: usize = 19;
+/// Existing cache pays the retained renderer-side handles/weak stamps before
+/// uploading the matching immutable geometry and atlas.
+pub const PAGE_ALLOWANCE: usize = 1024;
+pub struct Replacement {
+    pub tile: TileId,
+    pub model: Arc<Prepared>,
+    pub parents: Vec<u32>,
+    pub solids: Vec<u32>,
+    pub houses: Vec<u32>,
+    pub ipr_digest: [u8; 32],
+    pub digest: [u8; 32],
+}
+impl Replacement {
+    pub fn prepare(
+        index: &Arc<MapIndex>,
+        entry: &LandmarkEntry,
+        tile: &TileMetadata,
+        raw: &[u8],
+        metadata: &[u8],
+        model: Arc<Prepared>,
+    ) -> Result<Self> {
+        let id = TileId(tile.i, tile.j);
+        ensure!(
+            model.owns(index) && model.name.as_ref() == entry.name && entry.home == Some(id),
+            "actual landmark model/map/home ownership"
+        );
+        // Cross-tile authored models need their complete shared publication and
+        // support contract. Keep their genuine old geometry until that exists.
+        ensure!(
+            entry.tiles.as_slice() == [id],
+            "complete multi-tile landmark ownership not yet prepared"
+        );
+        ensure!(
+            model.bounds[0][0] >= tile.r#box[0]
+                && model.bounds[1][0] <= tile.r#box[2]
+                && -model.bounds[1][2] >= tile.r#box[1]
+                && -model.bounds[0][2] <= tile.r#box[3],
+            "whole landmark inside authenticated home tile"
+        );
+        ensure!(
+            model
+                .texture
+                .rgba
+                .as_ref()
+                .is_some_and(|p| p.len() == model.texture.rgba_bytes()),
+            "complete landmark atlas required before replacement"
+        );
+        let counts = tile
+            .ipr
+            .as_ref()
+            .context("landmark original IPR ownership required")?;
+        let validated = crate::Mesh::ipr(raw, [tile.r#box[0], tile.r#box[1]], counts)?;
+        ensure!(counts.triangles <= 32768, "landmark parent envelope");
+        drop(validated);
+        #[derive(serde::Deserialize)]
+        struct House {
+            #[serde(default)]
+            id: Option<String>,
+            rings: Polygon,
+        }
+        #[derive(serde::Deserialize)]
+        struct Houses {
+            buildings: Vec<House>,
+        }
+        ensure!(
+            metadata.len() <= 256 * 1024,
+            "landmark actual metadata decode bound"
+        );
+        let identities = if entry.name == "divadlo" {
+            Some(serde_json::from_slice::<Houses>(metadata)?)
+        } else {
+            None
+        };
+        if let Some(houses) = &identities {
+            ensure!(
+                houses.buildings.len() == tile.buildings.len()
+                    && houses
+                        .buildings
+                        .iter()
+                        .zip(&tile.buildings)
+                        .all(|(a, b)| a.rings == b.rings),
+                "landmark porch original metadata order"
+            );
+        }
+        let porch = identities
+            .as_ref()
+            .map(|houses| {
+                houses
+                    .buildings
+                    .iter()
+                    .find(|b| b.id.as_deref() == Some("way/379386266"))
+                    .map(|b| &b.rings)
+                    .context("actual Theatre carriage porch")
+            })
+            .transpose()?;
+        let hide = |p: [f64; 2]| {
+            entry.polygons.iter().any(|r| in_polygon(r, p[0], p[1]))
+                || porch.is_some_and(|r| in_polygon(r, p[0], p[1]))
+        };
+        let mut parents = Vec::new();
+        parents.try_reserve_exact(counts.triangles as usize)?;
+        for parent in 0..counts.triangles as usize {
+            // Same Source integer-centroid expression, with original IDs.
+            let word = |v: usize, o: usize| {
+                i16::from_le_bytes(
+                    raw[8 + parent * 18 + v * 6 + o..10 + parent * 18 + v * 6 + o]
+                        .try_into()
+                        .unwrap(),
+                ) as i32
+            };
+            let p = [
+                tile.r#box[0] + f64::from(word(0, 0) + word(1, 0) + word(2, 0)) / 300.,
+                tile.r#box[1] + f64::from(word(0, 4) + word(1, 4) + word(2, 4)) / 300.,
+            ];
+            if hide(p) {
+                parents.push(parent as u32);
+            }
+        }
+        let mut solids = Vec::new();
+        let mut houses = Vec::new();
+        let mut edge_work = 0usize;
+        for (row, rings) in tile.solid.iter().enumerate() {
+            let mut crossing = false;
+            for ring in rings {
+                for boundary in entry
+                    .polygons
+                    .iter()
+                    .flat_map(|p| p.iter())
+                    .chain(porch.into_iter().flat_map(|p| p.iter()))
+                {
+                    edge_work = edge_work
+                        .checked_add(
+                            ring.len()
+                                .checked_mul(boundary.len())
+                                .context("landmark ownership edge work overflow")?,
+                        )
+                        .context("landmark ownership edge work overflow")?;
+                    ensure!(
+                        edge_work <= 4_194_304,
+                        "landmark solid ownership work bound"
+                    );
+                    crossing |= ring
+                        .iter()
+                        .zip(ring.iter().cycle().skip(1))
+                        .any(|(&a, &b)| {
+                            boundary
+                                .iter()
+                                .zip(boundary.iter().cycle().skip(1))
+                                .any(|(&c, &d)| proper_cross(a, b, c, d))
+                        });
+                }
+            }
+            let touched = rings.iter().flatten().any(|&p| hide(p))
+                || crossing
+                || entry
+                    .polygons
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .any(|p| in_polygon(rings, p[0], p[1]));
+            if touched {
+                // Refuse ambiguous shared solids rather than clearing another
+                // building's contribution or erasing an arbitrary footprint.
+                ensure!(
+                    !crossing && rings.iter().flatten().all(|&p| hide(p)),
+                    "landmark solid overlaps another original owner"
+                );
+                solids.push(row as u32);
+            }
+        }
+        for (row, b) in tile.buildings.iter().enumerate() {
+            let ring = b.rings.first().context("landmark building ring")?;
+            ensure!(!ring.is_empty(), "landmark building centroid");
+            let p = ring
+                .iter()
+                .fold([0., 0.], |a, p| [a[0] + p[0], a[1] + p[1]])
+                .map(|v| v / ring.len() as f64);
+            if hide(p) {
+                houses.push(row as u32);
+            }
+        }
+        let mut identity = Vec::new();
+        identity.try_reserve_exact(64 + parents.len() * 4 + solids.len() * 4 + houses.len() * 4)?;
+        identity.extend(model.digest);
+        let ipr_digest = asset_hash::sha256(raw);
+        identity.extend(ipr_digest);
+        for &v in parents.iter().chain(&solids).chain(&houses) {
+            identity.extend(v.to_le_bytes());
+        }
+        Ok(Self {
+            tile: id,
+            model,
+            parents,
+            solids,
+            houses,
+            ipr_digest,
+            digest: asset_hash::sha256(&identity),
+        })
+    }
+    pub fn excludes(&self, parent: u32) -> bool {
+        self.parents.binary_search(&parent).is_ok()
+    }
+    pub fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.parents.capacity() * 4
+            + self.solids.capacity() * 4
+            + self.houses.capacity() * 4
+            + self.model.retained_bytes()
+            + 2 * size_of::<usize>()
+    }
+}
+fn proper_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let (ab_c, ab_d, cd_a, cd_b) = (turn(a, b, c), turn(a, b, d), turn(c, d, a), turn(c, d, b));
+    ((ab_c < 0. && ab_d > 0.) || (ab_c > 0. && ab_d < 0.))
+        && ((cd_a < 0. && cd_b > 0.) || (cd_a > 0. && cd_b < 0.))
+}

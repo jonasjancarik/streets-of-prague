@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 [features]
 compat = ["dep:image"]
+landmark-assets = ["dep:image"]
 [dependencies]
 sop-core.workspace = true
 anyhow.workspace = true

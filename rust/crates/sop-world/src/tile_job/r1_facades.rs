@@ -52,6 +52,7 @@ impl TileBytes {
         eprintln!("R1 facade persistent={persistent} phases={_phases:?}");
         let mut prepared = crate::facade_route::prepare(cache, &world.index, tile, ipr)?;
         prepared.exclude_passage_parents(world.passages.prepared.as_deref());
+        prepared.exclude_landmark_parents(&world.landmarks);
         ensure!(
             prepared.retained_bytes() <= plan.retained_bound,
             "R1 facade retained plan mismatch"

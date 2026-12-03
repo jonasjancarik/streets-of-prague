@@ -52,6 +52,7 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub landmarks:crate::landmarks::Outcome,
     pub shelter_rows:Vec<u32>,
     pub passages:crate::passages::State,
     pub ipr_source:Option<Arc<Vec<u8>>>,
@@ -61,6 +62,7 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub landmarks:crate::landmarks::Outcome,
     pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
     /// Actual shared f64 ground/render producer; independent of IR emission.
     pub source_ground:bool,
@@ -373,6 +375,7 @@ impl World {
         };
         let pavement_budget=surfaces.pavement_budget;
         let mut world = Self {
+            landmarks:surfaces.landmarks,
             shelters:None,
             source_ground,
             index,
@@ -404,6 +407,7 @@ impl World {
         };
         let mut passage_state=std::mem::take(&mut world.passages);
         passage_state.verify(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),passage_coverage);world.passages=passage_state;
+        ensure!(world.passages.prepared.as_ref().is_none_or(|p|p.edits.iter().all(|e|!world.landmarks.excludes(e.parent))),"whole landmark and passage original-parent ownership overlap");
         if let Some(p)=&world.passages.prepared{
             let bound=crate::roof_surface::RoofSurface::passage_preparation_bound(p)?;
             let retained=world.retained_bytes()?;
@@ -411,9 +415,9 @@ impl World {
             // INPUT_BYTES bounds the still-live fetched/decoded caller inputs;
             // retained already includes the old lookup during replacement.
             ensure!(retained.checked_add(captured).and_then(|n|n.checked_add(crate::tile_job::physics_budget::INPUT_BYTES)).and_then(|n|n.checked_add(bound)).is_some_and(|n|n<=crate::tile_job::physics_budget::WORKER_BYTES),"same passage roof worker envelope");
-            world.roofs=crate::roof_surface::RoofSurface::ipr_passages(surfaces.ipr_source.as_deref().context("passage roof original IPR")?,p)?;
+            let raw=surfaces.ipr_source.as_deref().context("passage roof original IPR")?;world.roofs=if world.landmarks.replacements.is_empty(){crate::roof_surface::RoofSurface::ipr_passages(raw,p)?}else{crate::roof_surface::RoofSurface::ipr_passages_filtered(raw,p,&world.landmarks.parents())?};
         }
-        if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_passages(raw,counts,world.passages.prepared.as_deref())?;}
+        if let (Some(c),Some(raw),Some(counts))=(capture.as_deref_mut(),surfaces.ipr_source.as_deref(),world.tiles[0].metadata.ipr.as_ref()){c.pristine_ipr_with_landmarks(raw,counts,world.passages.prepared.as_deref(),Some(&world.landmarks))?;}
         let mut buildings = if perimeter {
             None
         } else {
@@ -526,11 +530,11 @@ impl World {
             if m.solid.is_empty() {
                 polys.extend(
                     m.buildings.iter().enumerate()
-                        .filter(|(row,b)|!b.part&&b.minh<0.5&&!surfaces.shelter_rows.contains(&(*row as u32)))
+                        .filter(|(row,b)|!b.part&&b.minh<0.5&&!surfaces.shelter_rows.contains(&(*row as u32))&&!world.landmarks.excludes_house(*row as u32))
                         .map(|(_,b)| &b.rings),
                 );
             } else {
-                polys.extend(&m.solid);
+                polys.extend(m.solid.iter().enumerate().filter(|(row,_)|!world.landmarks.excludes_solid(*row as u32)).map(|(_,p)|p));
             }
             polys.extend(m.areas.get("water").into_iter().flatten());
             if perimeter || world.levels.is_empty() {
@@ -581,6 +585,13 @@ impl World {
             }
         }
         if let Some(passages)=&world.passages.prepared{passages.open_raster(&mut world.cells,world.width,world.height,world.bounds)?;}
+        if !world.landmarks.replacements.is_empty(){
+            let budget=surfaces.pavement_budget.as_ref().context("landmark raster requires actual Source-worker credit")?.as_ref().map_err(|e|anyhow::anyhow!("landmark raster worker: {e:?}"))?;
+            let live=crate::streaming::checked_bytes([world.retained_bytes()?,budget.external_bytes,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),world.landmarks.raster_preparation_bound(&world)?])?;
+            ensure!(budget.phase_limit<=crate::tile_job::physics_budget::WORKER_BYTES&&live<=budget.phase_limit,"landmark raster same actual Source-worker phase");
+        }
+        let landmark_cells=world.landmarks.raster_cells(&world)?;
+        for cell in landmark_cells{world.cells[cell]=1;}
         // Immutable barriers in the MVP. Their visible panels and collision raster
         // share source segments; breakable fence state belongs to the later city port.
         let mut barriers = Mesh::default();
@@ -1107,7 +1118,7 @@ impl World {
     /// Roofs belonging to this world, including faces extending into a neighbour.
     /// The streaming host combines the source 3x3 home-tile neighbourhood.
     pub fn rooftop_owned(&self, x: f64, y: f64) -> f64 {
-        self.roofs.at(x,y).max(self.shelters.as_ref().map_or(f64::NEG_INFINITY,|s|s.roof_at(x,y)))
+        self.roofs.at(x,y).max(self.shelters.as_ref().map_or(f64::NEG_INFINITY,|s|s.roof_at(x,y))).max(self.landmarks.replacements.iter().map(|p|p.model.roofs.at(x,y)).fold(f64::NEG_INFINITY,f64::max))
     }
     pub fn water_at(&self, x: f64, y: f64) -> Option<bool> {
         self.tiles.iter().zip(&self.water).find_map(|(t, w)| {
@@ -1497,6 +1508,7 @@ impl World {
         // Shared MapIndex is counted by the host once. Metadata's serde buffers are
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
+            self.landmarks.retained_bytes(),
             self.shelters.as_deref().map_or(0,crate::stop_shelters::Prepared::retained_bytes),
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
             self.mesh.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>(),

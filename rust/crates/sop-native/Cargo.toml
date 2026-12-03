@@ -11,7 +11,7 @@ name = "compatibility"
 required-features = ["compat"]
 [dependencies]
 sop-core.workspace = true
-sop-world.workspace = true
+sop-world = { workspace = true, features = ["landmark-assets"] }
 sop-app.workspace = true
 sop-render.workspace = true
 rapier3d-f64 = { workspace = true, optional = true }
