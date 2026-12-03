@@ -481,7 +481,16 @@ impl Installed {
                 self.ordinal >= broadleaf && self.ordinal < broadleaf + t.big
             };
             same_kind
-                && s.instances.matrices.get(self.ordinal) == Some(&self.matrix)
+                && s.instances
+                    .matrices
+                    .get(self.ordinal)
+                    .is_some_and(|matrix| {
+                        matrix
+                            .iter()
+                            .zip(self.matrix)
+                            .enumerate()
+                            .all(|(i, (a, b))| i == 13 || *a == b)
+                    })
                 && self.world.standing.as_ref().is_some_and(|old| {
                     old.instances.outlines.get(self.ordinal)
                         == s.instances.outlines.get(self.ordinal)
@@ -679,11 +688,48 @@ impl Trunks {
         }
         Ok(())
     }
-    pub(super) fn replace(&mut self, old: Ticket, new: Ticket, world: &Arc<World>) {
+    pub(super) fn replace(
+        &mut self,
+        old: Ticket,
+        new: Ticket,
+        world: &Arc<World>,
+        backend: &mut Backend,
+    ) {
+        let mut moved = false;
         for s in self.slots.iter_mut().flatten().filter(|s| s.ticket == old) {
-            if let(Some(old),Some(new))=(&s.world.standing,&world.standing){new.inherit_runtime(old).expect("preflighted same Source tree replacement");}
+            if let (Some(old), Some(new)) = (&s.world.standing, &world.standing) {
+                new.inherit_runtime(old)
+                    .expect("preflighted same Source tree replacement");
+            }
+            let matrix = world
+                .standing
+                .as_ref()
+                .and_then(|trees| trees.rest_matrix(s.ordinal))
+                .expect("preflighted same Source tree ordinal");
+            let rise = f64::from(matrix[13]) - f64::from(s.matrix[13]);
+            if rise != 0.
+                && let Some(handle) = s.collider
+            {
+                // Only Source ground elevation changed. The immutable wood
+                // shape is identical; translate the same authority atomically.
+                let collider = &mut backend.world.colliders[handle];
+                collider.set_translation(collider.translation() + Vector::new(0., rise, 0.));
+                let aabb = collider.compute_aabb();
+                backend.world.broad_phase.set_aabb(
+                    &backend.world.integration_parameters,
+                    handle,
+                    aabb,
+                );
+                moved = true;
+            }
+            s.matrix = matrix;
             s.ticket = new;
             s.world = world.clone();
+        }
+        if moved {
+            for (_, body) in backend.world.bodies.iter_mut() {
+                body.wake_up(true);
+            }
         }
         self.contacts = [None; CAPACITY];
         self.last_wall = None;

@@ -13,7 +13,7 @@ use serde::{
 use std::{
     collections::BTreeMap,
     mem::size_of,
-    sync::atomic::{AtomicU16, AtomicU64, Ordering},
+    sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering},
 };
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -94,6 +94,7 @@ struct Fall {
     direction: AtomicU64,
     angle: AtomicU64,
     ground: AtomicU64,
+    base_height: AtomicU32,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Breakable {
@@ -107,6 +108,7 @@ pub struct Prepared {
     pub stats: Stats,
     falls: Vec<Fall>,
     revision: AtomicU64,
+    recipe: [u8; 32],
 }
 impl Prepared {
     /// Immutable Source identity remains separate from the current visual pose.
@@ -179,7 +181,7 @@ impl Prepared {
         true
     }
     pub fn matrix(&self, i: usize) -> Option<[f32; 16]> {
-        let original = *self.instances.matrices.get(i)?;
+        let original = self.rest_matrix(i)?;
         let f = self.falls.get(i)?;
         let direction = f64::from_bits(f.direction.load(Ordering::Acquire));
         if !direction.is_finite() {
@@ -201,15 +203,39 @@ impl Prepared {
                 .map(|v| v as f32),
         )
     }
+    /// A snapped tree retains the exact base height at its real snap. Ordinary
+    /// standing roots may refine with Source ground when coarse pages upgrade.
+    pub fn rest_matrix(&self, i: usize) -> Option<[f32; 16]> {
+        let mut matrix = *self.instances.matrices.get(i)?;
+        if self.down(i) {
+            matrix[13] = f32::from_bits(self.falls[i].base_height.load(Ordering::Acquire));
+        }
+        Some(matrix)
+    }
     /// Synchronous same-source replacement, before any Scene/cache/GPU publish.
-    /// Full original geometry equality refuses transferring a fall to a new tree.
+    /// The immutable placement recipe and all non-height geometry must match.
+    /// Source kerbs refine ground elevation on a captured page; they do not
+    /// change a tree's identity or authorize remapping a fall to another tree.
     pub fn runtime_compatible(&self, old: &Self) -> bool {
-        self.instances.big == old.instances.big
+        self.recipe == old.recipe
+            && self.instances.big == old.instances.big
             && self.instances.shrubs == old.instances.shrubs
             && self.instances.conifers == old.instances.conifers
-            && self.instances.matrices == old.instances.matrices
+            && self.instances.matrices.len() == old.instances.matrices.len()
+            && self
+                .instances
+                .matrices
+                .iter()
+                .zip(&old.instances.matrices)
+                .all(|(a, b)| {
+                    a.iter()
+                        .zip(b)
+                        .enumerate()
+                        .all(|(i, (a, b))| i == 13 || a == b)
+                })
             && self.instances.yearly == old.instances.yearly
             && self.instances.outlines == old.instances.outlines
+            && self.instances.colours == old.instances.colours
     }
     pub fn inherit_runtime(&self, old: &Self) -> Result<()> {
         ensure!(
@@ -218,6 +244,9 @@ impl Prepared {
         );
         for (i, f) in old.falls.iter().enumerate() {
             if old.down(i) {
+                self.falls[i]
+                    .base_height
+                    .store(f.base_height.load(Ordering::Acquire), Ordering::Release);
                 self.falls[i]
                     .ground
                     .store(f.ground.load(Ordering::Acquire), Ordering::Release);
@@ -502,6 +531,7 @@ pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
             direction: AtomicU64::new(f64::NAN.to_bits()),
             angle: AtomicU64::new(0f64.to_bits()),
             ground: AtomicU64::new(ground.to_bits()),
+            base_height: AtomicU32::new(m[13].to_bits()),
         });
     }
     let mut result = Prepared {
@@ -522,6 +552,7 @@ pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
         occupancy,
         falls,
         revision: AtomicU64::new(0),
+        recipe: crate::asset_hash::sha256(raw),
     };
     result.stats.cpu_bytes = result.retained_bytes();
     ensure!(
