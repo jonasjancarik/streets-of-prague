@@ -161,6 +161,7 @@ pub struct Status {
     pub steps: u64,
     pub chunks: usize,
     pub props: usize,
+    pub static_collider_limit: usize,
     pub detached: usize,
     pub sleeping: usize,
     pub fault: bool,
@@ -888,6 +889,7 @@ impl Scene {
             steps: self.steps,
             chunks: self.chunks.len(),
             props: self.props.len(),
+            static_collider_limit: self.limits.colliders,
             detached: self.props.iter().filter(|p| p.detached).count(),
             sleeping: self
                 .props
