@@ -417,7 +417,7 @@ impl Scene {
             self.configure_r2_budget()?;
             // All direct native records, canonical wheel arrays and conservative
             // public body/collider arena capacities stay inside the existing
-            // owner1MiB. Actual backend scratch remains separately unmeasured.
+            // R2 record reservation. Actual backend scratch remains separately unmeasured.
             if self
                 .status()
                 .owned_bytes

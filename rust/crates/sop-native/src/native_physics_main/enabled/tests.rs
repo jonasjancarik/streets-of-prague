@@ -34,6 +34,9 @@ fn r2_scene_credit_is_real_before_allocation_and_retained_until_acknowledged(){
     assert!(scope.scene_credit(&cache).unwrap().is_none());drop(first);
     let restored=scope.scene_credit(&cache).unwrap().unwrap();assert_eq!(restored.bytes(),bytes);
     drop(restored);drop(optional);assert_eq!(cache.counts().cpu_bytes,charged);
+    old.configure(3,scope.clone(),model,&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
+    assert!(old.scene.is_some());assert_eq!(old.status()["reservation_bytes"],bytes);
+    assert_eq!(old.status()["shape_reservation_limit_bytes"],109*1024*1024);old.reset();
     drop(scope);assert_eq!(cache.counts().cpu_bytes,before);
 }
 #[test]

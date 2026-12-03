@@ -674,7 +674,7 @@ impl State {
         home_rows.extend(receipt.instances().iter().map(|r| r.row));
         // All actual consumers preflight before replacing the old CPU owner.
         // The global map/Coverage are shared and separately charged. The actual
-        // Scene pin grid and bounded body/chunk/host records stay inside64MiB.
+        // Scene pin grid and body/chunk/host records fit the declared mode reservation.
         let records = (index.cols as usize)
             .checked_mul(index.rows as usize)
             .and_then(|n| n.checked_add(scene_inline_bytes()))
