@@ -349,7 +349,7 @@ impl State {
         if !scene.actor_bank_ready(){return Ok(false);}
         match scene.retain_boards(epoch,boards,walker){Ok(())=>Ok(true),Err(crate::native_physics::Error::Pinned(_))=>Ok(false),Err(e)=>anyhow::bail!("typed board retirement: {e:?}")}
     }
-    pub fn bench_transaction_needed(&self,sources:&[crate::native_benches::Source<'_>],wanted:&[Arc<sop_world::native_benches::Bench>])->bool{self.scene.as_ref().is_some_and(|s|!s.bench_plan_current(sources,wanted))}
+    pub fn bench_transaction_needed(&self,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>])->bool{self.scene.as_ref().is_some_and(|s|!s.bench_plan_current(sources,wanted))}
     pub fn hold_benches(&mut self,wait:bool){self.benches_wait=wait;}
     pub fn enable_benches(&mut self,enabled:bool){self.benches_enabled=enabled;}
     pub fn bench_capacity(&self)->usize{self.scene.as_ref().map_or(0,Scene::bench_capacity)}
@@ -360,7 +360,7 @@ impl State {
         let Some(s)=&self.scene else{return Ok(None)};let Some(m)=s.bench_pose(epoch,b).map_err(|e|anyhow::anyhow!("bench current pose: {e:?}"))? else{return Ok(None)};Ok(Some((m,s.bench_detached(b).unwrap())))
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn publish_benches(&mut self,epoch:u64,sources:&[crate::native_benches::Source<'_>],wanted:&[Arc<sop_world::native_benches::Bench>],model:&sop_world::models::furniture_benches::PreparedBenches,cache:&Cache<PreparedTile>,scratch:Option<&TemporaryCpu>,publish:impl FnOnce())->Result<bool>{
+    pub fn publish_benches(&mut self,epoch:u64,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>],model:&sop_world::models::furniture_benches::PreparedBenches,cache:&Cache<PreparedTile>,scratch:Option<&TemporaryCpu>,publish:impl FnOnce())->Result<bool>{
         if !self.requested{publish();return Ok(true)}
         let(Some(s),Some(scope))=(&mut self.scene,&self._charge)else{return Ok(false)};
         if s.bench_plan_current(sources,wanted){publish();return Ok(true)}

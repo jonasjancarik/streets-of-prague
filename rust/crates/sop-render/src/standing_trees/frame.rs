@@ -200,7 +200,7 @@ impl Frame {
             tile.seen = true;
             if tile.revision!=data.revision(){tile.revision=data.revision();changed=true;}
             if changed {
-                for i in 0..data.instances.count() {
+                for (i, mask) in tile.mask[..data.instances.count()].iter_mut().enumerate() {
                     let m=data.matrix(i).expect("same admitted Source instance");
                     let x = f64::from(m[12]) - input.camera.eye[0];
                     let z = f64::from(m[14]) - input.camera.eye[2];
@@ -210,7 +210,7 @@ impl Frame {
                             .sqrt(),
                     );
                     let d2 = x * x + z * z;
-                    let keep = if tile.mask[i] > 0 { 6. } else { 0. };
+                    let keep = if *mask > 0 { 6. } else { 0. };
                     let limit = 150. + radius + keep;
                     let forward = if horizontal > 0. {
                         (x * dx + z * dz) / horizontal
@@ -226,7 +226,7 @@ impl Frame {
                         || d2 <= (58. + radius).powi(2)
                         || (forward > -(22. + radius + keep)
                             && side <= forward.max(0.) * half.tan() + 22. + radius + keep);
-                    tile.mask[i] = u8::from(input.detail && d2 <= limit * limit && detailed);
+                    *mask = u8::from(input.detail && d2 <= limit * limit && detailed);
                 }
             }
         });

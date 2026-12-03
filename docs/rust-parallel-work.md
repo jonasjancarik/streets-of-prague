@@ -8,6 +8,8 @@ Current ordered blockers (supersede older assignment snapshots below):
    `91030d28` (source `76a67d6a`). Authored64_51/52 and Home's twelve close OBUV
    views pass. Further same-binary retries reached genuine board retirement and
    sleeping-funicular lag defects; no further rerun until the next complete build.
+   R22 collects all returned bus/bench/tree/sight/wake/compact-contact slices in
+   one build; one warm Main carrier supplies joint and affected ownership checks.
 2. Physics: complete patrol sight-support admission before any fixed-step credit
    and the genuine small breakable-tree fall/render/grid consumer. Next behavior:
    real police/arrest/cell and two-star chase continue without unsupported-tree
@@ -17,10 +19,11 @@ Current ordered blockers (supersede older assignment snapshots below):
    moving-kinematic wake repair (`62c51940`). Next qualified behavior:
    route176 platform demand, F takeover and complete bus lifecycle work together.
    Independent tram R2 contacts/manual driving follows the agreed phase contracts.
-4. Presentation: return complete Source benches with all standing instances,
-   atomic same32-prop knock ownership, sound and practical wiring. Integration
-   batches this with compact car contacts and compatible runtime fixes into one
-   next candidate; it does not freeze each helper separately.
+4. Presentation returned complete Source benches (`11ac4886`/`43f02d84`) with
+   all standing instances, atomic same32-prop knock ownership, sound and practical
+   wiring, including actual birth-tile retirement/return proof. It preflights
+   authentic shelter collision/shatter/presentation at real51_57 next; Home has
+   no Source shelters. Integration owns the combined R22 device acceptance.
 5. Browser touch and shared wheel/pinch/controller zoom are integrated and
    WebGPU/GL2-qualified as `ee0152d004b0`; full browser/mobile/XR/platform remains
    required. Native OS zoom checks join the next combined native batch. Allocate
