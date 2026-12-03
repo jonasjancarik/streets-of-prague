@@ -880,7 +880,10 @@ impl NativeMotionBridge {
                     [g.walker.x, g.walker.y]
                 };
                 match state.begin_step(sequence, dt, eye, world, input) {
-                    Ok(mut effects) => effects
+                    Ok(mut effects) => {
+                        let retain=trams.as_ref().is_some_and(|frame|frame.rigid());
+                        effects.retain_external_contacts(retain);
+                        let result=effects
                         .with_inputs(|input| after_bags(input, game, traffic, motion))
                         .and_then(|()| {
                             motion
@@ -895,8 +898,17 @@ impl NativeMotionBridge {
                                 })
                                 .and_then(|()| {if let Some(frame)=trams.take(){motion.collide_trams(game,&mut Access(traffic),world,&mut effects,frame)}else{Ok(())}})
                                 .map_err(Error::Motion)
-                        }),
-                    Err(e) => Err(Error::Cycle(e)),
+                        });
+                        // Even a fused partial error releases every unused
+                        // pre-solver credit once, after its final Source pass.
+                        let finished=if retain{effects.finish_external_contacts().map_err(Error::Motion)}else{Ok(())};
+                        result.and(finished)
+                    },
+                    Err(e) => {
+                        #[cfg(feature="rapier-physics")]
+                        state.cancel_external(input.crowd).map_err(Error::Cycle)?;
+                        Err(Error::Cycle(e))
+                    },
                 }
             } else {
                 motion
@@ -1284,6 +1296,7 @@ impl NativeMotionBridge {
                 "standing_queries":c.standing_queries,"standing_circles":c.standing_circles,"standing_hits":c.standing_hits,"standing_resolved":c.standing_resolved,"standing_work":c.standing_work},
             "held":motion.loose().iter().filter(|v|v.held()).map(|v|v.vehicle().id()).collect::<Vec<_>>(),
             "external_retired_before_effects":c.external_retired_before_effects,
+            "tram_event_graph_bytes":motion.tram_event_reservation_bytes(),
             "body_states":motion.loose().iter().map(|v|serde_json::json!({"id":v.vehicle().id(),"settled":v.settled(),"held":v.held(),"hold_reason":v.hold_reason().map(|r|format!("{r:?}"))})).collect::<Vec<_>>(),
             "scratch_bytes":self.scratch_bytes()+motion.scratch_bytes()})
     }

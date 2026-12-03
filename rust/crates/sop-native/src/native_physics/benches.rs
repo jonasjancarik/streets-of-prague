@@ -450,7 +450,7 @@ impl Scene {
                     .filter(|p| !matches!(p.source, PropSource::Bench(_)))
                     .count()
                 > self.limits.props
-            || work._scope.bytes() < self.limits.shape_bytes + OWNER_RECORD_BYTES
+            || work._scope.bytes() < self.limits.shape_bytes + self.record_limit()
         {
             return Err(Error::Limit);
         }
@@ -630,7 +630,7 @@ impl Scene {
                 .status()
                 .owned_bytes
                 .checked_add(Self::bench_record_capacity_bytes(self.limits))
-                .is_none_or(|b| b > OWNER_RECORD_BYTES)
+                .is_none_or(|b| b > self.record_limit())
         {
             return Err(Error::Limit);
         }
@@ -1029,7 +1029,7 @@ mod tests {
             + Scene::step_record_capacity_bytes()
             + Scene::board_record_capacity_bytes()
             + Scene::bench_record_capacity_bytes(Limits::default());
-        assert!(joint <= OWNER_RECORD_BYTES);
+        assert!(joint <= R2_OWNER_RECORD_BYTES);
         eprintln!(
             "bench actual row899 damage={} speed={} notice={:?}; Prop={} Bank={} Invoice={} HomeJoint={} Shapes={} descriptor={} dense42Recipe={}",
             fixing.damage,

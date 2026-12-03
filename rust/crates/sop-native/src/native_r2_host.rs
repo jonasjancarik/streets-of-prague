@@ -13,6 +13,34 @@ use sop_core::{
     presentation::car_transform,
 };
 
+/// Borrows the one solve through the later Source tram contact phase. The
+/// service's frozen circle centres/velocity must agree with all three sealed
+/// rigid snapshots; neither a missing group nor an old epoch means no contact.
+pub struct TramContacts<'a>(pub &'a State);
+impl crate::native_motion::trams::RigidContacts for TramContacts<'_>{
+    fn stamp(&self)->std::result::Result<(u64,u64),crate::native_motion::Error>{self.0.r2_contacts_stamp().map_err(|_|crate::native_motion::Error::Sequence)}
+    fn covers(&self,epoch:u32,body:&crate::native_motion::trams::TramBody)->bool{
+        self.0.r2_tram_covers(epoch,body.key.id(),std::array::from_fn(|i|body.circles[i*7+3]),body.velocity)
+    }
+    fn contact(&self,epoch:u32,id:sop_core::trams::TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{
+        let source=match car{Key::Foreground=>None,Key::City(id)=>Some(id)};
+        self.0.r2_contacts().filter(|c|c.source==source&&matches!(c.key,ActorKey::Tram(key) if key.epoch()==epoch&&key.id()==id))
+            .reduce(|old,next|if next.closing_speed>old.closing_speed{next}else{old})
+            .map(|c|sop_core::driving::body_contact::Contact{hit:c.closing_speed,point:[c.point[0],-c.point[2]],normal:[c.normal[0],-c.normal[2]],impulse:c.impulse.into_iter().any(|v|v!=0.)})
+    }
+}
+pub fn tram_shoves(physics:&mut State,trams:Option<&crate::native_tram_service::State>,motion:&mut crate::native_motion::NativeMotion,host:&mut impl crate::native_motion::HostBodies,traffic:&mut crate::native_traffic::NativeTraffic)->Result<()>{
+    for i in 0..motion.tram_events().len(){
+        let event=&motion.tram_events()[i];if !event.rigid_shove{continue;}let key=event.car;
+        let right=trams.and_then(|t|t.rigid_shove_right(&event.tram)).context("actual full-ID Source tram shove frame")?;
+        let source=match key{Key::Foreground=>None,Key::City(id)=>Some(id)};
+        let car=if host.body(key).is_some(){host.car_mut(key).context("actual tram shove hosted car")?}
+            else if let Some(vehicle)=source.and_then(|id|motion.vehicle_mut(id)){&mut vehicle.car}
+            else{&mut traffic.vehicle_mut(source.context("actual tram shove City ID")?).context("actual tram shove Traffic body")?.car};
+        physics.r2_tram_shove(source,car,right)?;
+    }Ok(())
+}
+
 /// A Source arrest/recovery prefix already consumed for this one fixed step.
 /// Streaming retries retain its controls without replaying timers or actions.
 #[derive(Clone, Copy)]
@@ -159,9 +187,14 @@ impl App {
         self.audio_events.r2_prop_preflight(u64::from(self.scene_epoch)).map_err(anyhow::Error::msg)?;
         self.physics.r2_consumer_wait(None);
         if let Some((motion,_))=&mut self.city_motion{motion.prepare_external_capacity().map_err(|e|anyhow::anyhow!("R2 cold receipt capacity: {e:?}"))?;}
+        // Reuse the same charged heap bank through readiness retries and real
+        // fixed ticks. A full-bank rail envelope never creates a giant stack
+        // temporary or allocates another input array every step.
+        let mut input=self.r2_input.take().unwrap_or_default();input.clear();
         macro_rules! hold {
             ($why:expr) => {{
                 self.physics.r2_consumer_wait(Some($why));
+                self.r2_input=Some(input);
                 return Ok(false);
             }};
         }
@@ -226,9 +259,10 @@ impl App {
         let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.physics.r2_ridden_ids(),owned_id,centres,&world){Ok(p)=>p,Err(reason)=>hold!(reason)};
         let mut riders=[None;8];
         let mut rider_count=0;
-        let mut input = Inputs::default();
         let mut peer_centres=[None;crate::native_ridden_host::CAPACITY];
         for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref()).enumerate(){peer_centres[i]=Some(p);}
+        let mut prop_centres=[None;32];
+        for(i,p)in self.physics.r2_prop_centres().enumerate(){ensure!(i<prop_centres.len(),"actual retained prop centre envelope");prop_centres[i]=Some(p);}
         let near = |x: f64, y: f64, v: f64| -> bool {
             centres.into_iter().chain(peer_centres.into_iter().flatten()).any(|at|
                 (x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt())
@@ -394,6 +428,12 @@ impl App {
             if self.gpu.as_ref().is_none_or(|g|self.funicular.prepared.as_ref().is_none_or(|p|!g.renderer.funicular_ready(p))){hold!("actual_funicular_picture_owner");}
             if let Some(reason)=self.funicular.prepare_physics(self.progress.clock.t,&world,&near,&mut input)?{hold!(reason);}
         }
+        if self.options.trams{
+            let Some(trams)=self.tram_service.owner.as_mut()else{hold!("actual_tram_runtime_owner");};
+            if self.gpu.as_ref().is_none_or(|g|g.renderer.trams_admission(&trams.models).is_err()){hold!("actual_tram_picture_owner");}
+            let rail_near=|x:f64,y:f64,v:f64|near(x,y,v)||prop_centres.into_iter().flatten().any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
+            if let Some(reason)=trams.prepare_physics(self.progress.clock.t,&world,&rail_near,&mut input,ridden_plan.len())?{hold!(reason);}
+        }
         let cars = input
             .iter()
             .filter(|p| matches!(p.key, ActorKey::Car(_)))
@@ -467,6 +507,7 @@ impl App {
                     crate::native_motion_bridge::cycles::Error::Limit=>"actual_rider_capacity",
                     _=>"actual_rider_support_or_source_preparation",
                 }));
+                self.r2_input=Some(input);
                 return Ok(false);
             }
         }
@@ -479,6 +520,7 @@ impl App {
         if !self.physics.prepare_r2_original(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired)?
         {
             if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){contacts.cancel_external(crowd)?;}
+            self.r2_input=Some(input);
             return Ok(false);
         }
         crate::native_r2_police::begin(&mut self.police,&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;

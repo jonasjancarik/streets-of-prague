@@ -35,8 +35,11 @@ use sop_world::{
 use std::sync::Arc;
 
 pub const DT: f64 = backend::DT;
-/// Partition of the existing96MiB Scene, not additional cache credit.
+/// Pure R1 retains its prepaid96MiB Scene. R2 requires a real128MiB
+/// reservation from the same768MiB cache before allocating its larger union.
 pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
+pub const R2_OWNER_RECORD_BYTES:usize=19*1024*1024;
+pub const R2_SHAPE_BYTES:usize=109*1024*1024;
 /// Same shared32 props and baseline R1 proxy, independent of R2 actor cuboids.
 fn base_shape_capacity_bytes(limits:Limits)->usize {(limits.props+1)*128}
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -305,9 +308,10 @@ pub struct Scene {
     chunks: Vec<Chunk>,
     props: Vec<Prop>,
     proxy: Option<(Body, [f64; 3])>,
+    r2_budget:bool,
     r2: Option<Box<r2::R2>>,
     r2_ridden_footprints:[Option<pins::Footprint>;actors::CAPACITY],
-    r2_rail_footprints:[Option<pins::Footprint>;actors::contact_capacity::FUNICULAR_PARTS],
+    r2_rail_footprints:[Option<pins::Footprint>;actors::PROXY_CAPACITY],
     r2_walker_support:Option<pins::Footprint>,
     trunks: Option<Box<trunks::Trunks>>,
     doorsteps: Option<Box<steps::Steps>>,
@@ -320,6 +324,7 @@ pub struct Scene {
     fault: bool,
 }
 impl Scene {
+    fn record_limit(&self)->usize{if self.r2_budget{R2_OWNER_RECORD_BYTES}else{OWNER_RECORD_BYTES}}
     pub fn new(
         epoch: u64,
         map: Arc<MapIndex>,
@@ -336,7 +341,7 @@ impl Scene {
             || limits.colliders == 0
             || limits.colliders > 64
             || limits.shape_bytes == 0
-            || limits.shape_bytes > 96 * 1024 * 1024
+            || limits.shape_bytes > R2_SHAPE_BYTES
         {
             return Err(Error::Limit);
         }
@@ -355,9 +360,10 @@ impl Scene {
             chunks: Vec::with_capacity(limits.chunks),
             props: Vec::with_capacity(limits.props),
             proxy: None,
+            r2_budget:false,
             r2: None,
             r2_ridden_footprints:[None;actors::CAPACITY],
-            r2_rail_footprints:[None;actors::contact_capacity::FUNICULAR_PARTS],
+            r2_rail_footprints:[None;actors::PROXY_CAPACITY],
             r2_walker_support:None,
             trunks: None,
             doorsteps: None,

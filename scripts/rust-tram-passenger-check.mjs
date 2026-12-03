@@ -3,8 +3,22 @@ import assert from 'node:assert/strict';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
 export const STOP=[-4364.306406795208,2322.3117727721074];
 export const NEXT=[-4380.737711616551,2728.916337569068];
+export function rigidTrams(s,id){
+ if(!s.physics?.r2_requested)return;
+ const r=s.trams.runtime,p=r.physics,scene=s.physics.r2;
+ assert(s.physics.r2_ready&&scene?.active&&Number.isFinite(p?.clock),'actual sealed R2 tram frame must be ready');
+ assert.equal(s.motion?.tram_event_graph_bytes,29732*112,'complete pre-RNG local/full-bank tram event credit');
+ assert.equal(s.physics.aggregate_owner_record_reservation_bytes<=s.physics.owner_record_reservation_bytes,true);
+ const rows=(scene.proxies??[]).filter(row=>row.key.Tram),bodies=scene.tram_readbacks??[],frozen=p.frozen.flatMap(t=>t.parts);
+ assert.equal(rows.length,frozen.length);assert.equal(bodies.length,frozen.length);assert.equal(frozen.length%3,0);
+ for(const row of frozen){const key=row.key.Tram;assert(key&&key.epoch===r.epoch&&Number.isSafeInteger(key.id)&&key.part>=0&&key.part<3);
+  const actual=bodies.find(b=>b.key.epoch===key.epoch&&b.key.id===key.id&&b.key.part===key.part);assert(actual,'every selected logical part must retain its same-epoch actual body');
+  assert(actual.matrix.flat().every((value,i)=>Number.isFinite(value)&&Math.abs(value-row.matrix.flat()[i])<1e-6),'actual collision proxy must retain sealed Source pre-Traffic pose');
+ }
+ assert.equal(frozen.filter(row=>row.key.Tram.id===id).length,3,'occupied tram must own all three actual logical parts');
+}
 export function tram(s){const t=s.trams;assert(t?.requested&&t.ready&&t.runtime,'actual scheduled service unavailable');assert(['native_known_praha_line_14_ref_15','native_known_all_source_tram_services'].includes(t.profile));assert(!t.error&&!t.gpu_error&&!t.runtime.fault);assert.equal(t.runtime.epoch,s.pause_menu.scene_epoch);assert(t.runtime.actors.length>0&&t.runtime.actors.length<=(t.profile==='native_known_all_source_tram_services'?442:12));assert.equal(new Set(t.runtime.actors.map(a=>a.id)).size,t.runtime.actors.length);if(t.profile==='native_known_all_source_tram_services'){assert(t.runtime.lines.length>0&&t.runtime.lines.length<=64);assert(t.runtime.actors.every(a=>Number.isInteger(a.line)&&a.line>=0&&a.line<t.runtime.lines.length));}return t;}
-export function passenger(s,id){const t=tram(s),r=t.runtime;assert(r.active&&r.vehicle===id);const a=r.actors.find(a=>a.id===id);assert(a?.rider&&a.parts.length===3&&a.parts.every(p=>[p.x,p.y,p.angle].every(Number.isFinite)));assert(!s.game.driving&&!s.game.boarding.play);assert(Math.hypot(s.game.walker.x-a.parts[1].x,s.game.walker.y-a.parts[1].y)<1e-6,'seat must use SAME actual middle rail part');return a;}
+export function passenger(s,id){const t=tram(s),r=t.runtime;assert(r.active&&r.vehicle===id);const a=r.actors.find(a=>a.id===id);assert(a?.rider&&a.parts.length===3&&a.parts.every(p=>[p.x,p.y,p.angle].every(Number.isFinite)));assert(!s.game.driving&&!s.game.boarding.play);assert(Math.hypot(s.game.walker.x-a.parts[1].x,s.game.walker.y-a.parts[1].y)<1e-6,'seat must use SAME actual middle rail part');rigidTrams(s,id);return a;}
 export function boardingPoint(a,point){assert(a.parts.length===3&&a.parts.every(p=>[p.x,p.y,p.angle].every(Number.isFinite)));return a.parts.map((p,part)=>({part,goal:[p.x+Math.sin(p.angle)*2.5,p.y-Math.cos(p.angle)*2.5]})).sort((a,b)=>Math.hypot(a.goal[0]-point[0],a.goal[1]-point[1])-Math.hypot(b.goal[0]-point[0],b.goal[1]-point[1]))[0];}
 export function doorInterrupted(s,id){const a=s.trams.runtime.actors.find(a=>a.id===id);return !a?'retired':a.dwell<=0?'departed':!a.pictured?'picture_preparing':null;}
 // Landing is an event receipt; the returned Walker is after the whole ordinary

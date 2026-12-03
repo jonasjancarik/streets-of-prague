@@ -11,6 +11,35 @@ use std::{
 };
 struct Files(PathBuf);
 #[test]
+fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
+    assert_eq!((record_budget(false),shape_budget(false)),(2*1024*1024,94*1024*1024));
+    assert_eq!((record_budget(true),shape_budget(true)),(19*1024*1024,109*1024*1024));
+    assert_eq!(record_budget(false)+shape_budget(false),SCENE_RESERVATION);assert_eq!(record_budget(true)+shape_budget(true),super::super::R2_SCENE_RESERVATION);
+    assert!(scene_inline_bytes()>=std::mem::size_of::<Scene>());
+}
+#[test]
+fn r2_scene_credit_is_real_before_allocation_and_retained_until_acknowledged(){
+    let(mut old,cache,game,_)=setup();
+    let r1=old.map_scope.as_ref().unwrap().clone();old.reset();old.enable_r2(true).unwrap();
+    let model=Arc::new(PreparedBins::prepare().unwrap());let before=cache.counts().cpu_bytes;
+    assert!(old.configure(2,r1.clone(),model.clone(),&game.car,LegacyHatchRole::NullControl,&cache).is_err());
+    assert!(old.scene.is_none());assert_eq!(cache.counts().cpu_bytes,before,"96MiB cannot be relabelled as128MiB");
+    let scope=MapScope::prepare_for_mode(r1.index().clone(),r1.coverage().clone(),cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone(),r1._catalogue.clone(),&cache,true).unwrap();
+    let bytes=super::super::R2_SCENE_RESERVATION;
+    assert_eq!(scope.scene_reservation_bytes(),bytes);assert_eq!(cache.counts().cpu_bytes,before+scope.bytes()+bytes);
+    let first=scope.scene_credit(&cache).unwrap().unwrap();let charged=cache.counts().cpu_bytes;
+    let overlap=scope.scene_credit(&cache).unwrap().unwrap();assert_eq!(overlap.bytes(),bytes);
+    assert_eq!(cache.counts().cpu_bytes,charged+bytes,"escaping old work needs another real128MiB");drop(overlap);
+    let optional=cache.reserve_temporary_cpu(cache.cpu_headroom()-1024).unwrap();
+    assert!(scope.scene_credit(&cache).unwrap().is_none());drop(first);
+    let restored=scope.scene_credit(&cache).unwrap().unwrap();assert_eq!(restored.bytes(),bytes);
+    drop(restored);drop(optional);assert_eq!(cache.counts().cpu_bytes,charged);
+    old.configure(3,scope.clone(),model,&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
+    assert!(old.scene.is_some());assert_eq!(old.status()["reservation_bytes"],bytes);
+    assert_eq!(old.status()["shape_reservation_limit_bytes"],109*1024*1024);old.reset();
+    drop(scope);assert_eq!(cache.counts().cpu_bytes,before);
+}
+#[test]
 fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_work() {
     let (mut state, mut cache, _game, world) = setup();
     let home = cache.resident(HOME).unwrap();
@@ -288,15 +317,15 @@ fn actual_northern_rider_boundary_install_budget() {
     assert_eq!(historical, 68_137_456);
     assert!(historical > 63 * 1024 * 1024);
     assert!(shape_sum < historical);
-    assert!(shape_sum <= SHAPES);
-    let mut scene = Scene::new(1, index, assets, crate::native_physics::Limits { shape_bytes: SHAPES, ..Default::default() }).unwrap();
+    assert!(shape_sum <= shape_budget(false));
+    let mut scene = Scene::new(1, index, assets, crate::native_physics::Limits { shape_bytes: shape_budget(false), ..Default::default() }).unwrap();
     for (tile, cooked) in cooked {
         let ticket = Ticket { tile, generation: 1 };
         scene.expect(1, ticket).unwrap();
         eprintln!("before {tile:?}: {:?}; candidate {:?}", scene.status(), cooked.stats());
         scene.install(1, ticket, cooked).unwrap();
     }
-    assert!(scene.status().shape_reservation_bytes <= SHAPES);
+    assert!(scene.status().shape_reservation_bytes <= shape_budget(false));
 }
 
 #[test]
@@ -335,7 +364,7 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     assert_eq!(h.construction_reservation_bytes, 32_441_888);
     assert_eq!(w.construction_reservation_bytes, 33_548_608);
     assert_eq!(w.converted_input_bytes, 3_724_704);
-    assert!(h.shape_reservation_bytes + w.shape_reservation_bytes <= SHAPES);
+    assert!(h.shape_reservation_bytes + w.shape_reservation_bytes <= shape_budget(false));
     // Preserve the original 64 MiB Scene diagnostic explicitly; the current
     // native partition is larger, while conversion still has its own charge.
     let historical_shapes = 63 * 1024 * 1024;
