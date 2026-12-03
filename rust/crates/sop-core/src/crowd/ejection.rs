@@ -206,6 +206,20 @@ impl Crowd {
         p.animation.play(Clip::Fall, true, 0.08);
         Ok(())
     }
+    /// Actual Source Crowd.scare; the three shared RNG draws occur only for
+    /// eligible walking/rejoining/held people, in existing actor order.
+    pub fn source_scare(&mut self,point:[f64;2],radius:f64,random:&mut dyn FnMut()->f64)->Result<(),Error>{
+        if self.fault.is_some()||!point.into_iter().chain([radius]).all(f64::is_finite)||radius<0.{return Err(Error::Invalid("Source Crowd scare"));}
+        for actual in &mut self.people{
+            let p=&mut actual.data;
+            if !matches!(p.state,State::Walk|State::Rejoin|State::Hold){continue;}
+            let dx=p.x-point[0];let dy=p.y-point[1];if dx.hypot(dy)>radius{continue;}
+            let mut draw=||{let value=random();if value.is_finite()&&(0. ..1.).contains(&value){Ok(value)}else{Err(Error::Invalid("Source Crowd scare random"))}};
+            let angle=dy.atan2(dx)+(draw()?-0.5)*0.8;let pace=5.+draw()?;let time=2.5+draw()?*2.;
+            p.state=State::Flee;p.time=time;p.vx=angle.cos()*pace;p.vy=angle.sin()*pace;
+        }
+        Ok(())
+    }
     pub fn revive(&mut self, id: CityActorId) -> Result<(), Error> {
         if let Some(e) = self.fault {
             return Err(e);

@@ -7,6 +7,7 @@ pub enum Intent {
     Traffic(MotionIntent),
     Police(Option<Controls>),
     Medical(Option<Controls>),
+    Fire(Option<Controls>),
 }
 #[derive(Clone, Copy)]
 pub struct Planned {

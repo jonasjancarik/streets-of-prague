@@ -82,6 +82,7 @@ pub enum Mutation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum ExternalOwner {
     Medic,
+    Fighter,
     #[allow(
         dead_code,
         reason = "Actual police owner is wired with the complete arrest feature"
@@ -373,7 +374,7 @@ impl NativePersonContacts {
             let velocity=[hit.velocity[0]*0.9+hit.normal[0]*2.,hit.velocity[1]*0.9+hit.normal[1]*2.];
             owner.knock(hit.person,velocity)?;
             self.mutation(Mutation::ExternalKnock{person:hit.person,car:hit.car,velocity})?;
-            self.event(Event::PersonCrash{car:hit.car,point:p.point,speed:hit.speed,mass:hit.capsule.mass})?;
+            if !matches!(hit.person.owner,ExternalOwner::Medic|ExternalOwner::Fighter){self.event(Event::PersonCrash{car:hit.car,point:p.point,speed:hit.speed,mass:hit.capsule.mass})?;}
             if owner.host().controls(hit.car){owner.hit_by_player(hit.person,p.point,crowd,random)?;}
         }
         // Rapier already supplied the physical response. Only the established
@@ -864,12 +865,12 @@ impl NativePersonContacts {
                             car: body.key,
                             velocity,
                         })?;
-                        self.event(Event::PersonCrash {
+                        if !matches!(key.owner,ExternalOwner::Medic|ExternalOwner::Fighter){self.event(Event::PersonCrash {
                             car: body.key,
                             point: p.point,
                             speed: body.capsule.speed,
                             mass: body.capsule.mass,
-                        })?;
+                        })?;}
                         if body.role == Role::Player {
                             owner.hit_by_player(key, p.point, crowd, random)?;
                         }

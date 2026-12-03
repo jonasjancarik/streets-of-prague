@@ -85,6 +85,9 @@ const _: () = assert!(
         <= 32 * 1024
 );
 impl State {
+    /// Serialise actual cold responder-bank recipes without reserving two
+    /// simultaneous208MiB workers. The shared cache/permit remains the owner.
+    pub(crate) fn compact_for_services(&self)->bool{self.assets.is_some()&&self.compact&&self.pending.is_none()}
     pub fn pending(&self) -> bool {
         self.credit.is_some()
     }
@@ -638,6 +641,7 @@ impl App {
                 false,
             )?;
         }
+        if let Some(other)=&self.fire.owner { for r in other.rigs() { inspect(Some(r.vehicle.id()),&r.vehicle.car,&r.vehicle.support,false)?; } }
         for r in owner.rigs() {
             inspect(
                 Some(r.vehicle.id()),

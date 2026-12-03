@@ -78,7 +78,7 @@ impl Riders {
             if let Some(p) = p {
                 let id = p.vehicle.id();
                 RigidPose::from_matrix(p.matrix)?;
-                if !admitted(&p.vehicle.car)
+                if !admitted_for(&p.vehicle.car,epoch,id)
                     || input[..i].iter().flatten().any(|q| q.vehicle.id() == id)
                 {
                     return Err(Error::ForeignSource);
@@ -195,12 +195,17 @@ impl Riders {
 /// Ordinary normalized pedals/steering. Speed error affects bounded drive/brake
 /// forces through the existing controller; it never replaces solver velocity.
 pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Controls>, Error> {
+    if car.burnt==Some(true)&&!live_burn_profile(car){return Err(Error::ForeignSource);}
     let i = match intent {None=>return Ok(None),Some(Intent::Police(controls))=>{
         if !police_profile(car){return Err(Error::ForeignSource);}
         if controls.is_some_and(|c|![c.throttle,c.steer].into_iter().chain(c.cap).chain(c.aim.into_iter().flat_map(|a|[a.h,a.mag])).all(f64::is_finite)){return Err(Error::Invalid);}
         return Ok(controls);
     },Some(Intent::Medical(controls))=>{
-        if !sop_core::traffic::CityVehicle::supported_ambulance_body(car){return Err(Error::ForeignSource);}
+        if !medical_profile(car){return Err(Error::ForeignSource);}
+        if controls.is_some_and(|c|![c.throttle,c.steer].into_iter().chain(c.cap).chain(c.aim.into_iter().flat_map(|a|[a.h,a.mag])).all(f64::is_finite)){return Err(Error::Invalid);}
+        return Ok(controls);
+    },Some(Intent::Fire(controls))=>{
+        if !fire_profile(car){return Err(Error::ForeignSource);}
         if controls.is_some_and(|c|![c.throttle,c.steer].into_iter().chain(c.cap).chain(c.aim.into_iter().flat_map(|a|[a.h,a.mag])).all(f64::is_finite)){return Err(Error::Invalid);}
         return Ok(controls);
     },Some(Intent::Traffic(i))=>i};
@@ -249,17 +254,23 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
     }))
 }
 pub(crate) fn admitted(car:&Car)->bool{
-    responder_profile(car) || (car.physical.is_none() && match car.kind(){
+    live_burn_profile(car)||responder_profile(car) || (car.physical.is_none() && match car.kind(){
         sop_core::driving::VehicleKind::TwoWheel(_)=>true,
         sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
     })
 }
+fn admitted_for(car:&Car,epoch:u64,id:CityActorId)->bool{
+    if car.burnt==Some(true){u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::City(id)))}else{admitted(car)}
+}
+pub(super) fn live_burn_profile(car:&Car)->bool{car.source_burn_owner().is_some()}
 
-pub(crate) fn responder_profile(car:&Car)->bool{police_profile(car)||sop_core::traffic::CityVehicle::supported_ambulance_body(car)}
+pub(crate) fn responder_profile(car:&Car)->bool{police_profile(car)||medical_profile(car)||fire_profile(car)}
+pub(crate) fn medical_profile(car:&Car)->bool{sop_core::traffic::CityVehicle::supported_ambulance_body(car)||live_burn_profile(car)&&car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Ambulance)}
+pub(crate) fn fire_profile(car:&Car)->bool{sop_core::traffic::CityVehicle::supported_fire_body(car)||live_burn_profile(car)&&car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Fire)}
 
 /// Exact Source police profiles only; player/Bus admission is unchanged.
 pub(crate) fn police_profile(car:&Car)->bool {
-    car.burnt!=Some(true)&&car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Police&&c.variant.is_none()
+    (car.burnt!=Some(true)||live_burn_profile(car))&&car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Police&&c.variant.is_none()
         &&matches!(c.body_style,sop_core::vehicle::BodyStyle::Default|sop_core::vehicle::BodyStyle::PoliceCity))&&sop_core::vehicle::matches_car(car)
 }
 

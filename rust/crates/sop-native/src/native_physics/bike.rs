@@ -42,7 +42,7 @@ impl Bike {
         Self::insert_policy(backend,car,matrix,sequence,false)
     }
     pub fn insert_ridden(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
-        if car.cycle_rider().is_none(){return Err(Error::ForeignSource);}
+        if car.cycle_rider().is_none()&&!super::ridden::live_burn_profile(car){return Err(Error::ForeignSource);}
         Self::insert_policy(backend,car,matrix,sequence,true)
     }
     fn insert_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64,npc:bool)->Result<Self,Error>{
@@ -52,7 +52,7 @@ impl Bike {
             || car.physical.is_some()
             || car
                 .two_wheel()
-                .is_none_or(|s| s.wheels.is_some() && !npc || s.fell.is_some() || s.tipped.is_some())
+                .is_none_or(|s| s.wheels.is_some() && !npc || (s.fell.is_some() || s.tipped.is_some())&&!super::ridden::live_burn_profile(car))
         {
             return Err(Error::ForeignSource);
         }
@@ -329,6 +329,10 @@ impl Bike {
         Ok(())
     }
     pub fn publish(&mut self, backend: &Backend, epoch: u64, car: &mut Car) -> Result<(), Error> {
+        self.readback(backend,epoch,car,true)
+    }
+    pub(super) fn refresh_source_effect(&mut self,backend:&Backend,epoch:u64,car:&mut Car)->Result<(),Error>{self.readback(backend,epoch,car,false)}
+    fn readback(&mut self,backend:&Backend,epoch:u64,car:&mut Car,advance:bool)->Result<(),Error>{
         let s = self
             .vehicle
             .snapshot_after_step(&backend.world)
@@ -346,7 +350,7 @@ impl Bike {
         if !m.is_finite() || !v.is_finite() {
             return Err(Error::Backend);
         }
-        self.sequence = self.sequence.checked_add(1).ok_or(Error::Limit)?;
+        if advance{self.sequence = self.sequence.checked_add(1).ok_or(Error::Limit)?;}
         car.physical = None;
         car.origin = pose.origin;
         car.axes = pose.axes;

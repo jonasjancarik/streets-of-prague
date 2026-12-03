@@ -36,7 +36,7 @@ fn fire_lamp_output(i:u32,p:vec4<f32>,uv:vec2<f32>,halo:bool)->FireLampOutput{
  var o:FireLampOutput;o.clip=camera.view_projection*p;o.depth=o.clip.w;o.uv=uv;o.colour=select(core,corona,halo);o.on=select(pose.control.w,pose.control.z,bar.y>0.);return o;
 }
 @vertex fn vs_fire_led(@builtin(vertex_index)v:u32,@builtin(instance_index)i:u32)->FireLampOutput{
- let corners=array<vec3<f32>,6>(vec3(-1.,-1.,-1.),vec3(1.,-1.,-1.),vec3(1.,1.,-1.),vec3(-1.,1.,-1.),vec3(-1.,-1.,1.),vec3(1.,-1.,1.),vec3(1.,1.,1.),vec3(-1.,1.,1.));
+ let corners=array<vec3<f32>,8>(vec3(-1.,-1.,-1.),vec3(1.,-1.,-1.),vec3(1.,1.,-1.),vec3(-1.,1.,-1.),vec3(-1.,-1.,1.),vec3(1.,-1.,1.),vec3(1.,1.,1.),vec3(-1.,1.,1.));
  let indices=array<u32,36>(0u,2u,1u,0u,3u,2u,4u,5u,6u,4u,6u,7u,0u,1u,5u,0u,5u,4u,3u,7u,6u,3u,6u,2u,0u,4u,7u,0u,7u,3u,1u,2u,6u,1u,6u,5u);
  let bar=FIRE_BARS[i%6u];let scale=select(vec3(1.34,.58,.69),vec3(.09,.29,.45),bar.z< -1.);let offset=corners[indices[v]]*vec3(.13,.07,.15)*scale;
  let local=vec3(bar.x,3.2+bar.z,-bar.y*1.25)+offset;return fire_lamp_output(i,fire_poses[i/6u].model*vec4(local,1.),vec2(0.),false);

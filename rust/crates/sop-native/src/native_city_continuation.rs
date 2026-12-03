@@ -2,8 +2,11 @@
 //! Each Source consumer retains its own opaque choice/contact cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
+    Brigade,
     Medical,
+    Cannon,
     Contacts,
+    Fires,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CityContinuation {

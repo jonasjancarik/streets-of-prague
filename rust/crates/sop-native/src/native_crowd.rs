@@ -36,6 +36,8 @@ mod shared_admission;
 #[path="native_crowd/medical.rs"]
 #[allow(dead_code,reason="Whole ambulance owner wiring is in progress in this feature tree")]
 mod medical;
+#[path="native_crowd/fire_effects.rs"]
+mod fire_effects;
 #[cfg(feature="rapier-physics")]
 #[path="native_crowd/rigid_contacts.rs"]
 pub(crate) mod rigid_contacts;

@@ -86,6 +86,7 @@ impl Fighter {
         self.policy.knock(velocity)?;
         self.changed()
     }
+    #[allow(clippy::too_many_arguments,reason="Actual Source person, environment, support and shared RNG remain separately borrowed")]
     pub fn step(
         &mut self,
         memo: Memo,

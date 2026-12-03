@@ -21,7 +21,7 @@ pub const LONG_SPRAY: f64 = 26.;
 pub const ON_FOOT: f64 = 70.;
 mod fighter;
 pub use fighter::{
-    CrewPlacement, EngineCar, Fighter, FighterFrame, FootEnvironment, crew_placements,
+    CrewPlacement, EngineCar, Fighter, FighterFrame, FootEnvironment, crew_placements,spot as crew_spot,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

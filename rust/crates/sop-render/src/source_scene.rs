@@ -1192,6 +1192,7 @@ impl Renderer {
         self.check_fire_people_source()?;
         if let Some(body)=&self.fire_service{body.check(self)?;}
         if let Some(gear)=&self.fire_gear{gear.check(self)?;}
+        if let Some(particles)=&self.fire_particles{particles.check(self)?;}
         if let Some(body)=&self.ambulance_service { body.check(self)?; }
         if packet.metro_ride {
             let ride=self.metro_ride.as_ref().context("Metro picture bank unavailable")?;
@@ -1905,6 +1906,7 @@ impl Renderer {
                 ride.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
             }
             if let Some(chips)=&self.shelter_chips&&chips.count>0{pass.set_pipeline(&source.chip_pipeline);pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);pass.set_vertex_buffer(0,source.chip_vertices.slice(..));pass.draw(0..chips.count,0..1);stats.shelter_crumb_draws+=1;stats.shelter_crumbs+=u64::from(chips.count)/18;stats.triangles+=u64::from(chips.count)/3;}
+            if let Some(particles)=&self.fire_particles{pass.set_bind_group(0,&self.bind,&[]);particles.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
             if let Some(input)=packet.precipitation {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&mut stats);}
         }
         let display_start = self.profiling.then(Instant::now);

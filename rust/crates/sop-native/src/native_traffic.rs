@@ -896,6 +896,7 @@ impl NativeTraffic {
         self.vehicle(id)?.police_body_key()?;
         self.traffic.detach(id)
     }
+    pub(crate) fn release_source_fire(&mut self,id:CityActorId)->Option<CityVehicle>{self.traffic.detach(id)}
     pub fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle> {
         self.traffic.detach_after_body_contact(id)
     }

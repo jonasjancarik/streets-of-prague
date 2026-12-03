@@ -21,7 +21,7 @@ impl FireCrew {
     ) -> Result<(), NetworkError> {
         if self.car != vehicle.id()
             || !vehicle.has_city_owner(&self.ids)
-            || !CityVehicle::supported_fire_body(&vehicle.car)
+            || !occupied_source_body(vehicle)
             || !matches!(vehicle.cabin, CabinProvenance::FireCrewAboard)
             || people
                 .iter()
@@ -43,13 +43,18 @@ impl FireCrew {
     pub fn board(&mut self, vehicle: &mut CityVehicle) -> Result<(), NetworkError> {
         if self.car != vehicle.id()
             || !vehicle.has_city_owner(&self.ids)
-            || !CityVehicle::supported_fire_body(&vehicle.car)
+            || !occupied_source_body(vehicle)
         {
             return Err(NetworkError::Invalid("fire actual crew return authority"));
         }
         vehicle.cabin = CabinProvenance::FireCrewAboard;
         Ok(())
     }
+}
+fn occupied_source_body(vehicle:&CityVehicle)->bool{
+    let c=&vehicle.car;
+    c.four_wheel().is_some_and(|p|p.class==FourWheelClass::Fire&&p.body_style==crate::vehicle::BodyStyle::Default&&p.variant.is_none())&&crate::vehicle::matches_car(c)
+        &&(c.burnt!=Some(true)||c.source_burn_owner().is_some_and(|(_,key)|key==crate::fire::Key::City(vehicle.id())))
 }
 impl CityVehicle {
     pub const SOURCE_FIRE_PAINT: &'static str = "#c4161c";

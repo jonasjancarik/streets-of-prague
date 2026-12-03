@@ -1,0 +1,604 @@
+//! Actual Source onIgnite/onBlast/onSpread consumers. All car references resolve
+//! to their existing mutable owner. The single chosen driver constructor waits
+//! in Birth; an IO retry never repeats health, crime, RNG or a car impulse.
+use crate::{
+    native_crowd::{NativeCrowd, SourceBirth, SourceBirthKey, SourceBirthKind},
+    native_fire, native_fire_main, native_fire_particles,
+    native_fire_sources::{self, Sources},
+    native_fires::{self, Body},
+    native_inspector,
+    native_motion::{HostBodies, NativeMotion},
+    native_physics_main, native_police,
+    native_traffic::NativeTraffic,
+    navigation::Navigation,
+    recovery,
+};
+use sop_app::progress::Progress;
+use sop_core::{
+    brigade::Target,
+    crowd::{Person, Wardrobe},
+    driving::{Car, cycle::RiderLook},
+    fire::{self, Blaze, Burn, Key},
+    network::NetworkError,
+    play::Ground,
+};
+use sop_world::streaming::Coverage;
+
+#[derive(Default)]
+pub(crate) struct Birth {
+    key: Option<SourceBirthKey>,
+    cursor: Option<SourceBirth>,
+}
+impl Birth {
+    pub fn pending(&self) -> bool {
+        self.cursor.is_some()
+    }
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.cursor.as_ref().map_or(0, SourceBirth::retained_bytes)
+    }
+    pub fn cancel(&mut self, crowd: &mut NativeCrowd) -> Result<(), NetworkError> {
+        if let Some(cursor) = self.cursor.take() {
+            crowd.cancel_source_birth(cursor)?;
+        }
+        self.key = None;
+        Ok(())
+    }
+}
+pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
+    pub cannon:Option<sop_core::cannon::Jet>,
+    pub epoch: u32,
+    pub stamp: u64,
+    pub bodies: &'a mut native_police::Bodies<'b, H>,
+    pub sources: &'a mut Sources,
+    pub traffic: &'a mut NativeTraffic,
+    pub motion: &'a mut NativeMotion,
+    pub crowd: &'a mut NativeCrowd,
+    pub inspector: Option<&'a mut native_inspector::Inspector>,
+    pub environment: &'a E,
+    pub fire_environment: &'a native_fire_main::Environment<'a, 'a>,
+    pub navigation: &'a Navigation,
+    pub coverage: &'a Coverage,
+    pub dim: f64,
+    pub physics: &'a mut native_physics_main::State,
+    pub particles: &'a mut native_fire_particles::Particles,
+    pub birth: &'a mut Birth,
+    pub wardrobe: Wardrobe,
+    pub ready_picture: &'a mut dyn FnMut(&Person) -> bool,
+    pub recovery: &'a mut recovery::Recovery,
+    pub progress: &'a mut Progress,
+    pub shake: &'a mut f64,
+    pub riding: bool,
+    pub sound: Option<&'a mut crate::audio::Sound>,
+    pub ear: Option<sop_app::sound::EarRight>,
+}
+fn invalid(_: impl std::fmt::Display) -> NetworkError {
+    NetworkError::Invalid("Fire actual retained Source callback")
+}
+fn away(origin: [f64; 2], p: [f64; 2], speed: f64) -> [f64; 2] {
+    let d = (p[0] - origin[0]).hypot(p[1] - origin[1]);
+    let d = if d == 0. { 1. } else { d };
+    [
+        (p[0] - origin[0]) * speed / d,
+        (p[1] - origin[1]) * speed / d,
+    ]
+}
+fn near(origin: [f64; 2], p: [f64; 2]) -> f64 {
+    1. - (p[0] - origin[0]).hypot(p[1] - origin[1]) / fire::BLAST
+}
+impl<H: HostBodies, E: native_police::Environment> Events<'_, '_, H, E> {
+    fn car(&self, key: Key) -> Result<&Car, NetworkError> {
+        self.sources
+            .car(key, &*self.bodies, self.traffic, self.motion)
+            .ok_or(NetworkError::Invalid("Fire actual full-key body missing"))
+    }
+    fn target(&self, key: Key) -> Result<Target, NetworkError> {
+        use native_fire::Targets;
+        self.sources
+            .target(key)?
+            .map(|v| v.0)
+            .ok_or(NetworkError::Invalid("Fire actual call target missing"))
+    }
+    fn call(&mut self, key: Key) -> Result<(), NetworkError> {
+        let t = self.target(key)?;
+        if let Some(f) = self.bodies.fire.as_deref_mut() {
+            f.call(t, self.sources)?;
+        }
+        Ok(())
+    }
+    fn release(&mut self, key: Key) -> Result<(), NetworkError> {
+        if let Key::City(id) = key
+            && self.traffic.vehicle(id).is_some()
+        {
+            self.motion
+                .release_source_fire(self.traffic, id, self.environment.world())
+                .map_err(invalid)?;
+        }
+        Ok(())
+    }
+    fn within(&self, key: Key, other: Key, gap: f64) -> Result<bool, NetworkError> {
+        let a = self.car(key)?;
+        let b = self.car(other)?;
+        if b.burnt == Some(true) || matches!(b.two_wheel(), Some(sop_core::two_wheel::Kind::Bike)) {
+            return Ok(false);
+        }
+        let ca = a
+            .collision_circles()
+            .map_err(|_| NetworkError::Invalid("Fire Source circles"))?;
+        let cb = b
+            .collision_circles()
+            .map_err(|_| NetworkError::Invalid("Fire Source circles"))?;
+        let reach = (ca.radius + cb.radius + gap).powi(2);
+        Ok(cb.points().iter().any(|b| {
+            ca.points()
+                .iter()
+                .any(|a| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) <= reach)
+        }))
+    }
+    fn same_level(&self, a: Key, b: Key) -> bool {
+        let az = self.sources.body(a).map(|b| b.ground);
+        let bz = self.sources.body(b).map(|b| b.ground);
+        !sop_core::driving::body_contact::apart(az, bz)
+    }
+    fn crime(
+        &mut self,
+        crime: sop_core::police::Crime,
+        at: [f64; 2],
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        if let Some(p) = self.bodies.police.as_deref_mut() {
+            p.crime(
+                crime,
+                at,
+                None,
+                self.environment,
+                self.traffic,
+                self.motion,
+                self.crowd,
+                self.navigation,
+                self.coverage,
+                self.dim,
+                random,
+            )?;
+        }
+        Ok(())
+    }
+}
+impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events<'_, '_, H, E> {
+    fn body(&self, key: Key) -> Result<Option<Body>, NetworkError> {
+        Ok(self.sources.body(key))
+    }
+    fn candidates(
+        &self,
+        visit: &mut dyn FnMut(Body) -> Result<(), NetworkError>,
+    ) -> Result<(), NetworkError> {
+        for b in self.sources.bodies() {
+            visit(b)?;
+        }
+        Ok(())
+    }
+    fn awaited(&self, key: Key) -> Result<bool, NetworkError> {
+        let t = self.target(key)?;
+        self.bodies
+            .fire
+            .as_deref()
+            .map_or(Ok(false), |f| f.awaited(t, self.sources))
+    }
+    fn preflight(
+        &mut self,
+        b: Body,
+        first_ignition: bool,
+        explosion: bool,
+    ) -> Result<bool, NetworkError> {
+        use native_fire::Environment;
+        if explosion {
+            if !self.fire_environment.scope(b.point, b.point, fire::BLAST)? {
+                return Ok(false);
+            }
+            if let Some(p) = self.bodies.police.as_deref()
+                && let Some(point) = p.sight_support(
+                    self.traffic,
+                    self.environment.world(),
+                    self.coverage,
+                    b.point,
+                    self.crowd,
+                )?
+            {
+                self.fire_environment.scope(point, point, 0.)?;
+                return Ok(false);
+            }
+            // Every possible actual car transfer is count-checked before the
+            // burn token/health/RNG. Source blast creates no driver births.
+            let search = fire::BLAST.max(b.length / 2. + fire::BLAST_IGNITION_GAP + 2.);
+            self.sources.near(self.traffic, b.point, search)?;
+            let mut n = 0;
+            while let Some(key) = self.sources.near_key(n) {
+                n += 1;
+                if key != b.key
+                    && self.same_level(b.key, key)
+                    && near(b.point, self.sources.body(key).unwrap().point) > 0.
+                    && let Key::City(id) = key
+                    && self.traffic.vehicle(id).is_some()
+                {
+                    self.motion.fire_release_ready(id).map_err(invalid)?;
+                }
+            }
+        }
+        if first_ignition
+            && let Key::City(id) = b.key
+            && self.traffic.vehicle(id).is_some()
+            && native_fire_sources::car_key(b.key) != self.bodies.controlled_key()
+        {
+            let key = SourceBirthKey {
+                epoch: self.epoch,
+                stamp: self.stamp,
+                source: id,
+            };
+            if self.birth.cursor.is_none() {
+                self.motion.fire_release_ready(id).map_err(invalid)?;
+                let protected = self.traffic.mounted_riders()
+                    + self.motion.mounted_riders()
+                    + self.crowd.future_actor_obligations();
+                let Some(cursor) = self.crowd.reserve_source_birth(
+                    &self.navigation.walk,
+                    key,
+                    SourceBirthKind::FireDriver,
+                    protected,
+                )?
+                else {
+                    return Ok(false);
+                };
+                let car=self.car(b.key)?;let point=[car.x-car.h.sin()*1.6,car.y+car.h.cos()*1.6];let rider=car.rider.map(|look|RiderLook{look,seed:car.rider_seed});
+                let mut cursor=cursor;self.crowd.begin_source_birth(&mut cursor,key,&self.navigation.walk,point,rider)?;
+                self.birth.key = Some(key);
+                self.birth.cursor = Some(cursor);
+            } else if self.birth.key != Some(key) {
+                return Err(NetworkError::Invalid(
+                    "Fire pending driver belongs to another event",
+                ));
+            }
+        }
+        Ok(true)
+    }
+    fn ignite(&mut self, key: Key, random: &mut impl FnMut() -> f64) -> Result<bool, NetworkError> {
+        // The birth remains parked until both the one actual constructor and
+        // the SAME Traffic→Motion destination are ready. No fuse redraw.
+        if let Some(birth_key) = self.birth.key {
+            if key != Key::City(birth_key.source) {
+                return Err(NetworkError::Invalid("Fire actual ignition birth full key"));
+            }
+            let car = self.car(key)?;
+            let left = [-car.h.sin(), car.h.cos()];
+            let point = [car.x + left[0] * 1.6, car.y + left[1] * 1.6];
+            let rider = car.rider.map(|look| RiderLook {
+                look,
+                seed: car.rider_seed,
+            });
+            let environment = self.fire_environment;
+            let mut support_error = None;
+            let mut support = |bounds: [[f64; 2]; 2]| {
+                use native_fire::Environment;
+                match environment.scope(bounds[0], bounds[1], 0.) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        support_error = Some(e);
+                        false
+                    }
+                }
+            };
+            let ready = self.crowd.advance_source_birth(
+                self.birth.cursor.as_mut().unwrap(),
+                birth_key,
+                &self.navigation.walk,
+                self.environment.world(),
+                point,
+                rider,
+                self.wardrobe,
+                random,
+                &mut support,
+                self.ready_picture,
+            )?;
+            if let Some(e) = support_error {
+                return Err(e);
+            }
+            if !ready {
+                return Ok(false);
+            }
+            self.release(key)?;
+            self.crowd.publish_source_birth_flee(
+                self.birth.cursor.as_mut().unwrap(),
+                birth_key,
+                self.environment.world(),
+                [left[0] * 5., left[1] * 5.],
+                3.,
+            )?;
+            self.birth.cursor = None;
+            self.birth.key = None;
+        }
+        if !self.sources.is_reserved(key) {
+            self.call(key)?;
+        }
+        Ok(true)
+    }
+    fn burn(&mut self, key: Key, proof: Burn) -> Result<(), NetworkError> {
+        if proof.epoch() != self.epoch || proof.key() != key || proof.stamp() != self.stamp {
+            return Err(NetworkError::Invalid("Fire changed burn token owner"));
+        }
+        let physics = &mut self.physics;
+        let stamp = self.stamp;
+        self.sources
+            .mutate(key, self.bodies, self.traffic, self.motion, |car| {
+                if car.external_motion.is_some() {
+                    #[cfg(feature = "rapier-physics")]
+                    {
+                        physics.r2_source_burn(proof, car, stamp).map_err(invalid)?;
+                    }
+                    #[cfg(not(feature = "rapier-physics"))]
+                    {
+                        let _ = (physics, stamp, proof);
+                        return Err(NetworkError::Invalid("finite Source burn requires Rapier"));
+                    }
+                } else {
+                    let spin = proof.spin();
+                    car.burn_from_source(proof)?;
+                    car.w += spin;
+                }
+                Ok(())
+            })
+    }
+    fn blast(
+        &mut self,
+        key: Key,
+        blamed: bool,
+        added: &mut Vec<(Body, bool)>,
+        random: &mut impl FnMut() -> f64,
+    ) -> Result<bool, NetworkError> {
+        let body = self
+            .sources
+            .body(key)
+            .ok_or(NetworkError::Invalid("Fire blast body missing"))?;
+        let origin = body.point;
+        let player = self.bodies.game();
+        let occupied = player.driving || player.boarding.active();
+        let controlled = self.bodies.controlled_key();
+        let p = if occupied {
+            [player.car.x, player.car.y]
+        } else {
+            [player.walker.x, player.walker.y]
+        };
+        let d = (origin[0] - p[0]).hypot(origin[1] - p[1]);
+        if let Some(sound) = self.sound.as_deref_mut() {
+            sound.boom(d, origin[0] - p[0], origin[1] - p[1], self.ear);
+        }
+        *self.shake = (*self.shake + 1.4 * 30. / (30. + d)).min(1.6);
+        let damage = if occupied && native_fire_sources::car_key(key) == controlled {
+            100.
+        } else if occupied {
+            25. * near(origin, p).max(0.)
+        } else if !self.riding {
+            95. * near(origin, p).max(0.)
+        } else {
+            0.
+        };
+        if !occupied && !self.riding && near(origin, p) > 0. && self.bodies.game().walker.down <= 0.
+        {
+            let v = away(origin, p, 3. + 7. * near(origin, p));
+            self.bodies.game_mut().walker.knock(v[0], v[1]);
+        }
+        if damage > 0. {
+            self.recovery
+                .hurt_with_random(self.bodies.game_mut(), self.progress, random, damage)
+                .map_err(invalid)?;
+        }
+        // Source order: Crowd, Medical, scare, officers, brigade, call,
+        // Inspector, then spatially ordered actual cars and blamed crime.
+        for i in 0..self.crowd.poses().len() {
+            let p = self.crowd.poses()[i];
+            let at = [p.x, p.y];
+            let k = near(origin, at);
+            if k > 0. && p.state != sop_core::crowd::State::Down {
+                self.crowd.fire_knock(
+                    p.id,
+                    away(origin, at, 3. + 7. * k),
+                    if k > 0.6 {
+                        2
+                    } else if k > 0.35 {
+                        1
+                    } else {
+                        0
+                    },
+                    random,
+                )?;
+            }
+        }
+        if let Some(m) = self.bodies.medical.as_deref_mut() {
+            for p in m.crew_mut() {
+                let k = near(origin, p.policy.point);
+                if k > 0. && p.policy.down <= 0. {
+                    p.knock(away(origin, p.policy.point, 3. + 7. * k))?;
+                }
+            }
+        }
+        self.crowd.fire_scare(origin, 45., random)?;
+        if let Some(police) = self.bodies.police.as_deref_mut() {
+            for p in police.officers_mut() {
+                let k = near(origin, p.actor.point);
+                if k > 0. && p.state.down <= 0. {
+                    p.state
+                        .knock(&mut p.actor, away(origin, p.actor.point, 3. + 7. * k))?;
+                }
+            }
+        }
+        if let Some(f) = self.bodies.fire.as_deref_mut() {
+            for p in f.crew_mut() {
+                let k = near(origin, p.policy.point);
+                if k > 0. && p.policy.down <= 0. {
+                    p.knock(away(origin, p.policy.point, 3. + 7. * k))?;
+                }
+            }
+        }
+        self.call(key)?;
+        if let Some(i) = self.inspector.as_deref_mut()
+            && let Some(p) = i.core.person.as_ref()
+        {
+            let k = near(origin, p.point);
+            if k > 0. && p.down <= 0. {
+                i.core.knock(away(origin, p.point, 3. + 7. * k))?;
+            }
+        }
+        self.sources.near(
+            self.traffic,
+            origin,
+            fire::BLAST.max(body.length / 2. + fire::BLAST_IGNITION_GAP + 2.),
+        )?;
+        let mut i = 0;
+        while let Some(other) = self.sources.near_key(i) {
+            i += 1;
+            if other == key || !self.same_level(key, other) {
+                continue;
+            }
+            let b = self.sources.body(other).unwrap();
+            let k = near(origin, b.point);
+            let ignites = self.within(key, other, fire::BLAST_IGNITION_GAP)?;
+            if k <= 0. && !ignites {
+                continue;
+            }
+            if k > 0. {
+                self.release(other)?;
+            }
+            let physics = &mut self.physics;
+            let epoch = u64::from(self.epoch);
+            self.sources
+                .mutate(other, self.bodies, self.traffic, self.motion, |car| {
+                    if k > 0. {
+                        let v = away(origin, b.point, 8. * k * 1500. / car.mass());
+                        let spin = (random() - 0.5) * 3. * k;
+                        if car.external_motion.is_some() {
+                            #[cfg(feature = "rapier-physics")]
+                            {
+                                physics
+                                    .r2_source_fire_motion(epoch, other, car, v, spin)
+                                    .map_err(invalid)?;
+                            }
+                            #[cfg(not(feature = "rapier-physics"))]
+                            {
+                                let _ = (physics, epoch);
+                                return Err(NetworkError::Invalid(
+                                    "finite Source blast requires Rapier",
+                                ));
+                            }
+                        } else {
+                            car.vx += v[0];
+                            car.vy += v[1];
+                            car.w += spin;
+                        }
+                        car.damage += 120. * k;
+                    }
+                    if ignites {
+                        car.damage = car.damage.max(fire::BURNING);
+                    }
+                    Ok(())
+                })?;
+            if added.len() == added.capacity() {
+                return Err(NetworkError::Limit("Fire actual added callback union"));
+            }
+            added.push((self.sources.body(other).unwrap(), blamed));
+        }
+        if blamed {
+            let cop = self.car(key)?.logical_key() == "police";
+            self.crime(
+                if cop {
+                    sop_core::police::Crime::BlowUpCop
+                } else {
+                    sop_core::police::Crime::BlowUp
+                },
+                origin,
+                random,
+            )?;
+        }
+        Ok(true)
+    }
+    fn spread(
+        &mut self,
+        key: Key,
+        blamed: bool,
+        added: &mut Vec<(Body, bool)>,
+        _: &mut impl FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        let b = self
+            .sources
+            .body(key)
+            .ok_or(NetworkError::Invalid("Fire spread body"))?;
+        self.sources
+            .near(self.traffic, b.point, b.length / 2. + fire::FLAME_GAP + 2.)?;
+        let mut i = 0;
+        while let Some(other) = self.sources.near_key(i) {
+            i += 1;
+            if other == key
+                || !self.same_level(key, other)
+                || self.sources.body(other).unwrap().state.damage >= fire::BURNING
+                || !self.within(key, other, fire::FLAME_GAP)?
+            {
+                continue;
+            }
+            self.sources
+                .mutate(other, self.bodies, self.traffic, self.motion, |car| {
+                    car.damage = fire::BURNING;
+                    Ok(())
+                })?;
+            if added.len() == added.capacity() {
+                return Err(NetworkError::Limit("Fire actual spread union"));
+            }
+            added.push((self.sources.body(other).unwrap(), blamed));
+        }
+        Ok(())
+    }
+    fn emit(
+        &mut self,
+        b: Body,
+        blaze: &mut Blaze,
+        dt: f64,
+        fire: f64,
+        thick: f64,
+        r: &mut impl FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        self.particles.emit(b, blaze, dt, fire, thick, r);
+        Ok(())
+    }
+    fn steam(
+        &mut self,
+        b: Body,
+        blaze: &mut Blaze,
+        dt: f64,
+        r: &mut impl FnMut() -> f64,
+    ) -> Result<(), NetworkError> {
+        self.particles.steam(b, blaze, dt, r);
+        Ok(())
+    }
+    fn fireball(&mut self, b: Body, r: &mut impl FnMut() -> f64) -> Result<(), NetworkError> {
+        self.particles.fireball(b, r);
+        Ok(())
+    }
+    fn particles(&mut self, dt: f64) -> Result<(), NetworkError> {
+        let world = self.environment.world();
+        self.particles.advance(dt, |key, p| {
+            if !world.ready(p[0], p[1]) {
+                return None;
+            }
+            let level = self.sources.level(key)?;
+            let z = world.level_height(p[0], p[1], level);
+            z.is_finite().then_some(z)
+        })?;
+        let jets=self.bodies.fire.as_deref().into_iter().flat_map(|f|f.jets(world));
+        let cannon=self.cannon.map(|j|(native_fire_sources::source_key(self.bodies.controlled_key()),j));
+        self.particles.water(dt,jets.chain(cannon));Ok(())
+    }
+    fn retired(&mut self, key: Key) -> Result<(), NetworkError> {
+        let referenced = self
+            .bodies
+            .fire
+            .as_deref()
+            .is_some_and(|f| f.references(key));
+        self.sources.retire_unreferenced(key, referenced);
+        Ok(())
+    }
+}

@@ -77,6 +77,7 @@ pub struct DrawStats {
     pub world_culled: u64,
     pub world_hidden: u64,
     pub actor_draws: u64,
+    pub fire_particle_instances:u64,
     pub frontage_board_draws:u64,
     pub city_car_draws: u64,
     pub city_car_instances: u64,

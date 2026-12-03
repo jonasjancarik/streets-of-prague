@@ -237,6 +237,14 @@ impl State {
     pub fn r2_contacts(&self)->impl Iterator<Item=&crate::native_physics::actors::Contact>{self.scene.iter().flat_map(|s|s.r2_contacts())}
     pub fn r2_tram_covers(&self,epoch:u32,id:sop_core::trams::TramId,roots:[[f64;2];3],velocity:[f64;2])->bool{self.scene.as_ref().is_some_and(|s|s.r2_tram_covers(epoch,id,roots,velocity))}
     pub fn r2_tram_shove(&mut self,key:Option<sop_core::city_identity::CityActorId>,car:&mut Car,right:[f64;2])->Result<()>{self.scene.as_mut().context("R2 tram shove Scene absent")?.r2_tram_shove(key,car,right).map_err(|e|anyhow::anyhow!("R2 actual Source tram shove: {e:?}"))}
+    pub fn r2_source_burn(&mut self,proof:sop_core::fire::Burn,car:&mut Car,source_stamp:u64)->Result<()>{
+        ensure!(self.r2_requested&&u64::from(proof.epoch())==self.epoch,"actual Source burn retained Scene prefix");
+        self.scene.as_mut().context("actual Source burn Scene absent")?.commit_source_burn(proof,car,source_stamp).map_err(|e|anyhow::anyhow!("Source burn same finite body: {e:?}"))
+    }
+    pub fn r2_source_fire_motion(&mut self,epoch:u64,key:sop_core::fire::Key,car:&mut Car,delta:[f64;2],spin:f64)->Result<()>{
+        ensure!(self.r2_requested&&epoch==self.epoch,"actual Source fire motion retained Scene prefix");
+        self.scene.as_mut().context("actual Source fire motion Scene absent")?.apply_source_fire_motion(epoch,key,car,delta,spin).map_err(|e|anyhow::anyhow!("Source fire motion same finite body: {e:?}"))
+    }
     pub fn new(requested: bool) -> Self {
         Self {
             requested,

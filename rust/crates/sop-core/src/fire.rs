@@ -32,7 +32,7 @@ impl Body {
         !self.burnt && !self.pedal_bike && self.damage >= SMOKING
     }
 }
-#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct Blaze {
     pub fuse: f64,
     pub time: f64,
@@ -43,6 +43,10 @@ pub struct Blaze {
     pub rate: f64,
     pub held: f64,
     pub spread: f64,
+    #[serde(skip)]
+    burn_issued:bool,
+    #[serde(skip)]
+    explosion_spin:Option<f64>,
 }
 impl Default for Blaze {
     fn default() -> Self {
@@ -56,6 +60,8 @@ impl Default for Blaze {
             rate: 1.,
             held: 0.,
             spread: SPREAD_INTERVAL,
+            burn_issued:false,
+            explosion_spin:None,
         }
     }
 }
@@ -77,6 +83,16 @@ pub struct Step {
     pub steam: bool,
 }
 impl Blaze {
+    /// Linear authority for one actual explode transition. Native retains it
+    /// across required-support holds and checks its full key/Scene sequence
+    /// before touching the one existing controller. It is not Source save data.
+    pub fn take_burn(&mut self,epoch:u32,key:Key,stamp:u64)->Result<Burn,NetworkError>{
+        if epoch==0||self.burn_issued||self.explosion_spin.is_none(){
+            return Err(NetworkError::Invalid("fire burn transition not pending"));
+        }
+        self.burn_issued=true;
+        Ok(Burn{epoch,key,stamp,spin:self.explosion_spin.take().unwrap()})
+    }
     pub fn on_fire(&self, burnt: bool) -> bool {
         if burnt {
             self.time < SMOULDER / 2. && self.wet < DOUSE / 2.
@@ -159,6 +175,7 @@ impl Blaze {
             if self.fuse <= 0. {
                 out.explode = true;
                 out.spin = (unit(random)? - 0.5) * 3.;
+                self.explosion_spin=Some(out.spin);
                 self.time = 0.;
                 return Ok(out);
             }
@@ -206,6 +223,38 @@ impl Blaze {
             return Ok(Some(body.damage.min(BURNING - 1.)));
         }
         Ok(None)
+    }
+}
+/// Not Clone: an actual Source callback can consume its transition only once.
+#[derive(Debug)]
+pub struct Burn{epoch:u32,key:Key,stamp:u64,spin:f64}
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct BurnIdentity{epoch:u32,key:Key,shape:u16}
+impl Burn{
+    pub fn epoch(&self)->u32{self.epoch}
+    pub fn key(&self)->Key{self.key}
+    pub fn stamp(&self)->u64{self.stamp}
+    pub fn spin(&self)->f64{self.spin}
+    pub fn accepts(&self,car:&crate::driving::Car)->bool{car.burnt!=Some(true)&&shape(car).is_some()}
+    pub(crate) fn bind(self,car:&crate::driving::Car)->Result<BurnIdentity,NetworkError>{
+        if car.burnt==Some(true){return Err(NetworkError::Invalid("Source body already burned"));}
+        Ok(BurnIdentity{epoch:self.epoch,key:self.key,shape:shape(car).ok_or(NetworkError::Invalid("Source burn canonical body"))?})
+    }
+}
+impl BurnIdentity{
+    pub(crate) fn owner(self,car:&crate::driving::Car)->Option<(u32,Key)>{self.matches(car,self.epoch,self.key).then_some((self.epoch,self.key))}
+    pub(crate) fn matches(self,car:&crate::driving::Car,epoch:u32,key:Key)->bool{
+        self.epoch==epoch&&self.key==key&&car.burnt==Some(true)&&shape(car)==Some(self.shape)
+    }
+}
+fn shape(car:&crate::driving::Car)->Option<u16>{
+    match car.kind(){
+        crate::driving::VehicleKind::TwoWheel(crate::two_wheel::Kind::Moto)=>{
+            let d=crate::two_wheel::profile(crate::two_wheel::Kind::Moto).dimensions();
+            (car.interaction_geometry.length==d.length&&car.interaction_geometry.width==d.width&&car.interaction_geometry.doors.is_empty()).then_some(u16::MAX)
+        }
+        crate::driving::VehicleKind::TwoWheel(_)=>None,
+        crate::driving::VehicleKind::FourWheel(_)=>crate::vehicle::canonical_index(car),
     }
 }
 fn unit(random: &mut impl FnMut() -> f64) -> Result<f64, NetworkError> {

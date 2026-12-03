@@ -710,7 +710,7 @@ impl App {
                 return;
             };
             let result = (|| -> Result<_> {
-                let snapshot_capacity = if self.options.ambulances {
+                let snapshot_capacity = if self.options.ambulances||self.options.fire_brigade {
                     traffic.police_ids().capacity()
                 } else { 17 };
                 let snapshot_memory = stream.navigation.drive.budget().reserve_memory(
@@ -792,7 +792,7 @@ impl App {
             y: 0.,
             vx: 0.,
             vy: 0.,
-        }; native_police::MAX_CARS+sop_core::ambulance::RETAINED_RIGS+1];
+        }; native_police::MAX_CARS+sop_core::ambulance::RETAINED_RIGS+sop_core::brigade::RETAINED_ENGINES+1];
         let mut len = 0;
         if let Some(owner) = &self.police.owner {
             for c in owner.cars().iter().filter(|c| !c.calm && !c.wrecked) {
@@ -812,6 +812,10 @@ impl App {
             for r in medical.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::ambulance::Phase::Go){let c=&r.vehicle.car;sources[len]=audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
         }
         if self.game.driving&&sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+        if let Some(fire)=&self.fire.owner{
+            for r in fire.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::brigade::Phase::Go){let c=&r.vehicle.car;sources[len]=audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+        }
+        if self.game.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
         sound.sirens(audio::SirenFrame {
             sources: &sources[..len],
             listener: audio::SirenListener {
@@ -865,7 +869,7 @@ pub fn target(
         in_car: game.driving,
         air: game.walker.flight.is_some() || level == sop_core::support::ROOFTOP,
         riding: false,
-        duty: game.driving && sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car),
+        duty: game.driving && (sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&game.car)),
     };
     result.validate()?;
     Ok(result)

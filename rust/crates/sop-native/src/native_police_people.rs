@@ -15,6 +15,7 @@ pub struct ContactOwner<'a, 'b, H: HostBodies, E: Environment> {
 impl<H: HostBodies, E: Environment> ContactOwner<'_, '_, H, E> {
     #[cfg(feature="rapier-physics")]
     pub(crate) fn r2_key(&self,id:CityActorId)->Option<ExternalKey>{
+        if self.bodies.fire.as_deref().is_some_and(|f|f.r2_people.contains(id)){return Some(ExternalKey{id,owner:ExternalOwner::Fighter});}
         if self.bodies.medical.as_deref().is_some_and(|m|m.r2_people.contains(id)){Some(ExternalKey{id,owner:ExternalOwner::Medic})}
         else if self.inspector.as_deref().is_some_and(|i|i.r2_people.contains(id)){Some(ExternalKey{id,owner:ExternalOwner::Inspector})}
         else if self.bodies.police.as_deref().is_some_and(|p|p.r2_people.contains(id)){Some(ExternalKey{id,owner:ExternalOwner::Officer})}
@@ -23,6 +24,7 @@ impl<H: HostBodies, E: Environment> ContactOwner<'_, '_, H, E> {
     #[cfg(feature="rapier-physics")]
     pub(crate) fn consume_r2(&mut self,stamp:(u64,u64),key:ExternalKey,live:bool)->Result<crate::native_crowd::rigid_contacts::Outcome,NetworkError>{
         match key.owner{
+            ExternalOwner::Fighter=>self.bodies.fire.as_deref_mut().ok_or(NetworkError::Invalid("R2 Fire witness absent"))?.r2_people.consume(stamp,key.id,live),
             ExternalOwner::Medic=>self.bodies.medical.as_deref_mut().ok_or(NetworkError::Invalid("R2 medical witness absent"))?.r2_people.consume(stamp,key.id,live),
             ExternalOwner::Inspector=>self.inspector.as_deref_mut().ok_or(NetworkError::Invalid("R2 Inspector witness absent"))?.r2_people.consume(stamp,key.id,live),
             ExternalOwner::Officer=>self.bodies.police.as_deref_mut().ok_or(NetworkError::Invalid("R2 officer witness absent"))?.r2_people.consume(stamp,key.id,live),
@@ -70,9 +72,11 @@ impl<'a, H: HostBodies, E: Environment> crate::native_person_contacts::PeopleHos
             })?;
         }
         if let Some(medical)=self.bodies.medical.as_deref(){for m in medical.crew(){visitor(ExternalKey{id:m.id(),owner:ExternalOwner::Medic})?;}}
+        if let Some(fire)=self.bodies.fire.as_deref(){for f in fire.crew(){visitor(ExternalKey{id:f.id(),owner:ExternalOwner::Fighter})?;}}
         Ok(())
     }
     fn person(&self, key: ExternalKey) -> Option<ExternalPerson> {
+        if key.owner==ExternalOwner::Fighter{let f=self.bodies.fire.as_deref()?.crew().iter().find(|f|f.id()==key.id)?;return Some(ExternalPerson{point:f.policy.point,height:f.support.height?,down:f.policy.down,held:false});}
         if key.owner==ExternalOwner::Medic{let m=self.bodies.medical.as_deref()?.crew().iter().find(|m|m.id()==key.id)?;return Some(ExternalPerson{point:m.policy.point,height:m.support.height?,down:m.policy.down,held:false});}
         if key.owner == ExternalOwner::Inspector {
             let i = self.inspector.as_deref()?;
@@ -97,6 +101,7 @@ impl<'a, H: HostBodies, E: Environment> crate::native_person_contacts::PeopleHos
         })
     }
     fn knock(&mut self, key: ExternalKey, velocity: Point) -> Result<(), NetworkError> {
+        if key.owner==ExternalOwner::Fighter{return self.bodies.fire.as_deref_mut().ok_or(NetworkError::Invalid("Fire effect owner absent"))?.crew_mut().iter_mut().find(|f|f.id()==key.id).ok_or(NetworkError::Invalid("stale actual Fighter"))?.knock(velocity);}
         if key.owner==ExternalOwner::Medic{return self.bodies.medical.as_deref_mut().ok_or(NetworkError::Invalid("medical effect owner absent"))?.crew_mut().iter_mut().find(|m|m.id()==key.id).ok_or(NetworkError::Invalid("stale actual medic"))?.knock(velocity);}
         if key.owner == ExternalOwner::Inspector {
             let i = self
@@ -113,6 +118,7 @@ impl<'a, H: HostBodies, E: Environment> crate::native_person_contacts::PeopleHos
         o.state.knock(&mut o.actor, velocity)
     }
     fn push(&mut self, key: ExternalKey, to: Point) -> Result<(), NetworkError> {
+        if key.owner==ExternalOwner::Fighter{return self.bodies.fire.as_deref_mut().ok_or(NetworkError::Invalid("Fire effect owner absent"))?.crew_mut().iter_mut().find(|f|f.id()==key.id).ok_or(NetworkError::Invalid("stale actual Fighter"))?.push(to,self.environment.world());}
         if key.owner==ExternalOwner::Medic{return self.bodies.medical.as_deref_mut().ok_or(NetworkError::Invalid("medical effect owner absent"))?.crew_mut().iter_mut().find(|m|m.id()==key.id).ok_or(NetworkError::Invalid("stale actual medic"))?.push(to,self.environment.world());}
         if key.owner == ExternalOwner::Inspector {
             let i = self
@@ -159,10 +165,13 @@ impl<'a, H: HostBodies, E: Environment> crate::native_person_contacts::PeopleHos
         crowd: &NativeCrowd,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<(), NetworkError> {
-        let kind = if key.owner==ExternalOwner::Medic {
-            if self.bodies.medical.as_deref().is_none_or(|m|!m.crew().iter().any(|m|m.id()==key.id)){return Err(NetworkError::Invalid("stale actual medic crash"));}
-            Crime::Knock
-        }else if key.owner == ExternalOwner::Inspector {
+        if matches!(key.owner,ExternalOwner::Medic|ExternalOwner::Fighter){
+            if self.person(key).is_none(){return Err(NetworkError::Invalid("stale actual service crash"));}
+            // Source main.ts only knocks these service roles; unlike officers
+            // and Inspector it emits neither crash audio nor a Knock crime.
+            return Ok(());
+        }
+        let kind = if key.owner == ExternalOwner::Inspector {
             if self
                 .inspector
                 .as_deref()

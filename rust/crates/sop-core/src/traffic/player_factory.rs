@@ -50,7 +50,7 @@ impl CityVehicle {
         support: &Support,
         paint: &str,
     ) -> Result<(), NetworkError> {
-        if !(Self::supported_player_four_wheel(car)||Self::supported_bus_body(car)||Self::supported_ambulance_body(car))
+        if !(Self::supported_player_four_wheel(car)||Self::supported_bus_body(car)||Self::supported_ambulance_body(car)||Self::supported_fire_body(car))
             || crate::driving::body_contact::validate(car).is_err()
             || car.physical.is_some()
             || car.tree_escape.is_some()
@@ -95,6 +95,7 @@ impl CityVehicle {
                 && paint != Self::PLAYER_TAXI_PAINT)
             || (Self::supported_bus_body(car)&&paint!=Self::SOURCE_BUS_PAINT)
             || (Self::supported_ambulance_body(car)&&paint!=Self::SOURCE_AMBULANCE_PAINT)
+            || (Self::supported_fire_body(car)&&paint!=Self::SOURCE_FIRE_PAINT)
         {
             return Err(NetworkError::Invalid(
                 "unsupported restored four-wheel paint",
