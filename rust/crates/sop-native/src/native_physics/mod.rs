@@ -498,6 +498,7 @@ impl Scene {
         {
             return Err(Error::ForeignSource);
         }
+        if let Some(source)=&cooked.world.shelters{source.bind_scene(&cooked.world,self.epoch).map_err(|_|Error::ForeignSource)?;}
         if let Some(i)=old{match(&self.chunks[i].world.shelters,&cooked.world.shelters){(Some(old),Some(new))=>new.transfer_runtime(old).map_err(|_|Error::ForeignSource)?,(Some(_),None)=>return Err(Error::ForeignSource),_=>{}}}
         if self.chunks.iter().enumerate().filter(|(i,_)|Some(*i)!=old).map(|(_,c)|c.panes.len()).sum::<usize>()+cooked.panes.len()>shelters::CAPACITY{return Err(Error::Limit);}
         if let Some(i) = old

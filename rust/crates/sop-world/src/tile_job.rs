@@ -43,6 +43,10 @@ impl WorldPin {
             // A worker can outlive Streaming's shared map scope. Its real
             // World→MapIndex pin remains conservatively charged until drop.
             world.index.retained_bytes()?,
+            // Same map-owned shelter keys/bitset can escape with this World.
+            // Regular residents charge it once through TileSources; this is
+            // only the separately reserved asynchronous source-owner pin.
+            world.shelters.as_ref().map_or(0,|s|s.shared_runtime_bytes()),
             2 * std::mem::size_of::<usize>(),
             decoded_metadata_bytes
                 .checked_mul(16)
@@ -788,7 +792,8 @@ impl TileBytes {
             let live=checked_bytes([metadata_budget,world.retained_bytes()?,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),facade_chunks.iter().map(|c|c.retained_bytes()).sum(),self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),64*1024])?;
             let budget=worker_bytes.checked_sub(live).context("shelter same actual worker envelope")?.min(crate::stop_shelters::PREPARATION_BYTES);
             let sky=self.shell.as_ref().ok().and_then(Option::as_ref);
-            let mut prepared=shelter_inputs.prepare(&world,sky,self.shell_requested,budget,&cancelled)?;
+            let runtime=sources.as_ref().context("Source shelter map runtime context")?.shelter_runtime();
+            let mut prepared=shelter_inputs.prepare(&world,sky,self.shell_requested,runtime,budget,&cancelled)?;
             facade_chunks.try_reserve_exact(prepared.chunks.len())?;
             facade_chunks.extend(std::mem::take(&mut prepared.chunks).into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::Shelter,geometry}));
             world.shelters=Some(Box::new(prepared));

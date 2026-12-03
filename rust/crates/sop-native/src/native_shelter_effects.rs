@@ -102,7 +102,7 @@ impl State {
             .context("actual shelter pane identity")?;
         // The sealed Scene receipt already retains its actual Source ground;
         // an unrelated visual-cache retirement cannot erase that evidence.
-        let ground = world.ground(hit.point[0], -hit.point[2]);
+        let ground = hit.ground;
         ensure!(
             pane.broken() && ground.is_finite(),
             "actual shatter and Source ground"

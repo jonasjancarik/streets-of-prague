@@ -2,6 +2,8 @@
 //! ownership and a counted glass-only grid overlay. Glass intentionally has no
 //! draw, matching `stopShelters.ts`; fragments are cosmetic, never rigid props.
 mod source;
+mod runtime;
+pub use runtime::Runtime;
 pub mod chips;
 use crate::{
     MapIndex, Vertex,
@@ -18,7 +20,6 @@ use std::{
     mem::size_of,
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
@@ -209,6 +210,7 @@ impl Inputs {
         world: &World,
         sky: Option<&crate::building_shell::Inputs>,
         picture: bool,
+        runtime:&Arc<Runtime>,
         available: usize,
         cancelled: impl Fn() -> bool,
     ) -> Result<Prepared> {
@@ -260,7 +262,7 @@ impl Inputs {
             let building = &self.raw.buildings[row as usize];
             let base = building.rings[0]
                 .iter()
-                .map(|p| world.ground(p[0], p[1]))
+                .map(|p| world.capture_height(p[0], p[1]))
                 .fold(f64::INFINITY, f64::min);
             ensure!(base.is_finite(), "shelter actual Source ground");
             let parts = shape.parts();
@@ -325,7 +327,8 @@ impl Inputs {
                 base,
                 cells: start..cells.len(),
                 released,
-                broken: AtomicBool::new(false),
+                slot:runtime.register(&world.index,&building.id,&building.rings)?,
+                runtime:runtime.clone(),
             });
             ensure!(
                 self.bytes
@@ -343,7 +346,7 @@ impl Inputs {
             let building = &self.raw.buildings[row as usize];
             let base = building.rings[0]
                 .iter()
-                .map(|p| world.ground(p[0], p[1]))
+                .map(|p| world.capture_height(p[0], p[1]))
                 .fold(f64::INFINITY, f64::min);
             roofs.push(Roof {
                 row,
@@ -413,7 +416,6 @@ impl Inputs {
             panes,
             cells,
             index,
-            revision: AtomicU64::new(0),
             chunks,
             roofs,
             work,
@@ -440,14 +442,15 @@ pub struct Pane {
     pub base: f64,
     cells: std::ops::Range<usize>,
     released: usize,
-    broken: AtomicBool,
+    slot:u16,
+    runtime:Arc<Runtime>,
 }
 impl Pane {
     pub fn breakable(&self) -> bool {
         self.released > 0
     }
     pub fn broken(&self) -> bool {
-        self.broken.load(Ordering::Acquire)
+        self.runtime.broken(self.slot)
     }
 }
 #[derive(Clone, Copy)]
@@ -466,7 +469,6 @@ pub struct Prepared {
     panes: Vec<Pane>,
     cells: Vec<Cell>,
     index: Vec<(u32, u32)>,
-    revision: AtomicU64,
     pub chunks: Vec<StoneChunk>,
     roofs: Vec<Roof>,
     pub work: u64,
@@ -521,8 +523,10 @@ impl Prepared {
             .fold(f64::NEG_INFINITY, f64::max)
     }
     pub fn revision(&self) -> u64 {
-        self.revision.load(Ordering::Acquire)
+        self.panes.first().map_or(0,|p|p.runtime.revision())
     }
+    pub fn shared_runtime_bytes(&self)->usize{self.panes.first().map_or(0,|p|p.runtime.retained_bytes())}
+    pub fn bind_scene(&self,world:&World,epoch:u64)->Result<()>{ensure!(self.owns(world),"Source shelter Scene World");if let Some(p)=self.panes.first(){p.runtime.bind_scene(&world.index,epoch)?;}Ok(())}
     pub fn overlay_cell(&self, base: u8, x: f64, y: f64, level: i32) -> u8 {
         if base == 255 || level != 0 {
             return base;
@@ -547,16 +551,13 @@ impl Prepared {
     }
     /// Only the checked same-source Scene transaction calls this after its full
     /// collider replacement is ready; false never changes current publication.
-    pub fn shatter(&self, pane: usize) -> bool {
+    pub fn shatter(&self, pane: usize,epoch:u64) -> bool {
         let Some(p) = self.panes.get(pane) else {
             return false;
         };
-        if !p.breakable() || p.broken.swap(true, Ordering::AcqRel) {
-            return false;
-        }
-        self.revision.fetch_add(1, Ordering::Release);
-        true
+        p.breakable() && p.runtime.shatter(p.slot,epoch)
     }
+    pub fn check_scene(&self,epoch:u64)->Result<()>{ensure!(self.panes.iter().all(|p|p.runtime.epoch()==epoch),"stale Source shelter scene authority");Ok(())}
     pub fn transfer_runtime(&self, old: &Self) -> Result<()> {
         ensure!(
             self.tile == old.tile
@@ -572,10 +573,7 @@ impl Prepared {
                 "shelter actual pane identity"
             );
         }
-        for (a, b) in self.panes.iter().zip(&old.panes) {
-            a.broken.store(b.broken(), Ordering::Release);
-        }
-        self.revision.store(old.revision(), Ordering::Release);
+        ensure!(self.panes.iter().zip(&old.panes).all(|(a,b)|a.slot==b.slot&&Arc::ptr_eq(&a.runtime,&b.runtime)),"shelter map-lifetime identity owner changed");
         Ok(())
     }
     pub fn collision(&self, pane: usize, keepers: bool) -> Result<Collision> {
@@ -681,7 +679,7 @@ impl Prepared {
         Some((cells * 8 + roof * 8, cells * 12 + roof * 10))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"tile":self.tile,"digest":self.digest,"metadata_hash":self.metadata_hash,"offered":self.panes.len(),"opaque":self.roofs.len(),"revision":self.revision(),"retained_bytes":self.retained_bytes(),"work":self.work,"owned_cells":self.cells.iter().filter(|c|c.owned).count(),"other_cells":self.cells.iter().filter(|c|!c.owned).count(),"panes":self.panes.iter().enumerate().map(|(i,p)|serde_json::json!({"pane":i,"row":p.row,"osm":p.id,"shape":p.shape,"base":p.base,"broken":p.broken(),"breakable":p.breakable(),"cells":p.cells.len(),"source_released_cells":p.released,"whole":self.collision_counts(i,false),"keepers":self.collision_counts(i,true)})).collect::<Vec<_>>()})
+        serde_json::json!({"tile":self.tile,"digest":self.digest,"metadata_hash":self.metadata_hash,"offered":self.panes.len(),"opaque":self.roofs.len(),"revision":self.revision(),"retained_bytes":self.retained_bytes(),"work":self.work,"runtime":self.panes.first().map(|p|p.runtime.status()),"owned_cells":self.cells.iter().filter(|c|c.owned).count(),"other_cells":self.cells.iter().filter(|c|!c.owned).count(),"panes":self.panes.iter().enumerate().map(|(i,p)|serde_json::json!({"pane":i,"row":p.row,"osm":p.id,"shape":p.shape,"base":p.base,"broken":p.broken(),"breakable":p.breakable(),"cells":p.cells.len(),"source_released_cells":p.released,"whole":self.collision_counts(i,false),"keepers":self.collision_counts(i,true)})).collect::<Vec<_>>()})
     }
 }
 pub struct Collision {
@@ -753,7 +751,7 @@ fn emit(shape: Shape, base: f64, world: &World) -> Result<(Vec<Vertex>, Vec<[f32
                         0.,
                     ]
                 } else {
-                    [0., (v[2] - world.ground(v[0], v[1])) as f32, 0., 5.]
+                    [0., (v[2] - world.capture_height(v[0], v[1])) as f32, 0., 5.]
                 });
             }
         }

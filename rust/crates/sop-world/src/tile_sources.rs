@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 #[derive(Default)]
 pub struct TileSources {
+    shelters:std::sync::Arc<crate::stop_shelters::Runtime>,
     known: bool,
     hus: Vec<Hus>,
     solid: Vec<SolidLandmark>,
@@ -42,6 +43,7 @@ impl TileSources {
     pub fn decode(bytes: Option<&[u8]>) -> Result<Self> {
         let Some(bytes) = bytes else {
             return Ok(Self {
+                shelters:Default::default(),
                 known: true,
                 hus: Vec::new(),
                 solid: Vec::new(),
@@ -147,12 +149,13 @@ impl TileSources {
             }
         }
         let result = Self {
+            shelters:Default::default(),
             known: true,
             hus,
             solid,
         };
         ensure!(
-            result.retained_bytes() <= 16 * bytes.len() + std::mem::size_of::<Self>(),
+            result.retained_bytes() <= 16 * bytes.len() + std::mem::size_of::<Self>()+crate::stop_shelters::Runtime::reservation_bytes(),
             "landmark retained capacity budget"
         );
         Ok(result)
@@ -173,8 +176,10 @@ impl TileSources {
         Ok(self.solid.iter().filter(move|s|s.tiles.contains(&id)).flat_map(|s|&s.polygons))
     }
     pub(crate) fn shelter_porch(&self,id:TileId)->bool{self.solid.iter().any(|s|s.divadlo&&s.tiles.contains(&id))}
+    pub(crate) fn shelter_runtime(&self)->&std::sync::Arc<crate::stop_shelters::Runtime>{&self.shelters}
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            +self.shelters.retained_bytes()
             + self.solid.capacity() * std::mem::size_of::<SolidLandmark>()
             + self
                 .solid
