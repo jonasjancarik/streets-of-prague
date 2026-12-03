@@ -4,7 +4,7 @@ use super::ModelIdentity;
 use crate::asset_hash::sha256;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
-use std::{mem::size_of, sync::Arc};
+use std::{io::Read, mem::size_of, sync::Arc};
 
 pub const MAX_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub const PREPARATION_PEAK_BYTES: usize = 128 * 1024 * 1024;
@@ -79,6 +79,21 @@ pub struct PreparedAmbulance {
     identity: ModelIdentity,
 }
 impl PreparedAmbulance {
+    pub fn prepare() -> Result<Self> {
+        let mut raw = Vec::new();
+        raw.try_reserve_exact(MAX_CACHE_BYTES + 1)?;
+        flate2::read::GzDecoder::new(
+            include_bytes!("../../../../assets/ambulance-service-v1.bin.gz").as_slice(),
+        )
+        .take((MAX_CACHE_BYTES + 1) as u64)
+        .read_to_end(&mut raw)?;
+        ensure!(
+            raw.len() <= MAX_CACHE_BYTES,
+            "ambulance encoded expansion bound"
+        );
+        Self::decode(Arc::from(raw))
+    }
+
     pub fn decode(cache: Arc<[u8]>) -> Result<Self> {
         ensure!(
             (64..=MAX_CACHE_BYTES).contains(&cache.len()) && &cache[..8] == b"SOPAMB01",

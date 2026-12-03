@@ -418,3 +418,7 @@ fn check_dt(dt: f64) -> Result<(), NetworkError> {
 fn distance(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
+
+#[path = "ambulance/medic.rs"]
+mod medic;
+pub use medic::{FootEnvironment, Medic, MedicFrame, MedicalCar};
