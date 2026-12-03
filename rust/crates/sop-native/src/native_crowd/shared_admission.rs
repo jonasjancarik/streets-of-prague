@@ -71,4 +71,40 @@ mod tests{
         assert!(c.retire(alighter));assert!(!c.shared_role_live(Role::Stop));assert_eq!(c.shared_rider_admission(true,true,0),5);
         assert!(c.core.people().iter().any(|a|a.id()==ambient));assert_eq!(c.capacity,8);
     }
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn existing_pending_ambient_admits_before_same_five_rider_reservations(){
+        let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();
+        let mut graph=WalkGraph::default();let _batch=graph.add_batch(serde_json::from_value(fixture["cases"][0]["definition"]["edges"].clone()).unwrap()).unwrap();
+        let ids=CityIds::new(graph.budget(),32).unwrap();let base_graph=graph.budget().usage().bytes;
+        let mut c=NativeCrowd::new_with_capacity(&graph,ids.clone(),1,8).unwrap();
+        let p=graph.edges()[0].path().at(2.);
+        let stop=c.waiting_spawn(&graph,&Clear,[p.x,p.y],[0.,1.],Wardrobe::default(),6,&mut||0.4,&mut|_|true).unwrap().unwrap();
+        let mut draws=0;c.prepare_first(&graph,&Clear,[p.x,p.y],Wardrobe::default(),&mut||{draws+=1;0.4}).unwrap();
+        let drawn=draws;let candidate=c.pending().unwrap().clone();let before=ids.available();
+        let leases:Vec<_>=(0..5).map(|_|ids.allocate().unwrap()).collect();
+        let mut car=Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,p.x,p.y,0.).unwrap();car.seat_cycle(crowd::Look::SOURCE_SELF).unwrap();
+        let requests=std::array::from_fn(|i|leases.get(i).map(|lease|rider_reservation::Request{id:lease.id(),rider:car.cycle_rider().unwrap(),region:[[p.x-0.1,p.y-0.1],[p.x+0.1,p.y+0.1]],bag:false}));
+        assert_eq!(c.spare_ejections(),0);
+        assert!(c.reserve_r2_ejections((7,1),&graph,&Clear,&requests,&mut|_|panic!("pending capacity refuses before support queries")).is_err());
+        c.prepare_r2_pending(&Clear,&mut|_|false).unwrap();
+        assert_eq!(c.pending().unwrap().appearance,candidate.appearance);assert_eq!(ids.available(),before-5);
+        let before_park=graph.budget().usage().bytes;
+        c.prepare_r2_pending(&Clear,&mut|p|{assert_eq!(p.appearance,candidate.appearance);true}).unwrap();
+        assert_eq!(graph.budget().usage().bytes,before_park+std::mem::size_of::<crowd::ParkedPerson>()+64);
+        assert_eq!(draws,drawn);assert!(c.core.pending().is_none()&&c.ambient_pending.is_some());
+        assert_eq!(ids.available(),before-5);assert_eq!(c.core.people().len(),1);assert_eq!(c.future_actor_obligations(),1);
+        assert_eq!(c.spare_ejections(),6);assert_eq!(c.shared_rider_admission(true,true,5),5);
+        let (token,_)=c.reserve_r2_ejections((7,1),&graph,&Clear,&requests,&mut|_|true).unwrap();
+        assert_eq!(c.spare_ejections(),1);assert!(c.core.people().iter().any(|p|p.id()==stop));
+        c.prepare_first(&graph,&Clear,[p.x,p.y],Wardrobe::default(),&mut||panic!("restoring a ready constructor cannot draw again")).unwrap();
+        assert!(c.ambient_pending.is_none());
+        assert_eq!(graph.budget().usage().bytes,before_park);
+        let ambient=c.admit(&Clear,&mut|p|{assert_eq!(p.appearance,candidate.appearance);true}).unwrap().unwrap();
+        assert_ne!(ambient,stop);assert_eq!(ids.available(),before-6-5);
+        c.release_r2_ejections(token).unwrap();assert_eq!(c.spare_ejections(),6);
+        assert!(c.retire(ambient));c.prepare_first(&graph,&Clear,[p.x,p.y],Wardrobe::default(),&mut||0.4).unwrap();
+        c.prepare_r2_pending(&Clear,&mut|_|true).unwrap();assert!(c.ambient_pending.is_some());
+        drop(c);assert_eq!(ids.available(),32-leases.len());assert_eq!(graph.budget().usage().bytes,base_graph);
+    }
 }

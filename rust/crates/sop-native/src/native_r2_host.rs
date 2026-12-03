@@ -169,6 +169,16 @@ impl App {
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
         let mvp = self.mvp.as_ref().context("R2 actual world absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        // A constructor already drawn at the prior Source crowd phase can
+        // await its real support/look while the next fixed prefix is held.
+        // Park that exact, ready constructor before reserving ejections;
+        // tick_city restores it and publishes birth at the original phase.
+        // No ID, actor/contact or new constructor is published here.
+        if self.gpu.as_ref().is_some_and(|g|g.renderer.city_avatars_ready())
+            && let (Some(crowd),Some(view))=(&mut self.city_crowd,&self.crowd_visuals)
+        {
+            crowd.prepare_r2_pending(&world,&mut|p|view.ready_person(p))?;
+        }
         let source_at=self.player_vehicle.body(&self.game,Key::Foreground).map_or([self.game.walker.x,self.game.walker.y],|(c,_)|[c.x,c.y]);
         let source_owned=self.player_vehicle.city_id().and_then(|id|self.player_vehicle.body(&self.game,Key::City(id))).map_or(source_at,|(c,_)|[c.x,c.y]);
         crate::native_r2_police::return_far(&mut self.physics,self.police.owner.as_mut(),self.city_motion.as_mut().map(|m|&mut m.0),[source_at,source_owned],&world,u64::from(self.scene_epoch))?;
