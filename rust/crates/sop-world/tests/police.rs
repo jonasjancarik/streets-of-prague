@@ -88,6 +88,7 @@ fn actual_source_single_person_uniform_keeps_its_real_rig_maps_and_arrest_action
         .find(|m| m.name.ends_with("_body"))
         .unwrap();
     assert_eq!(asset.source.images[body.color_image].encoded, uniform);
+    assert_eq!(asset.source.images[body.color_image].name, "police-male-adult-10", "live police renderer role contract");
     assert_eq!(
         asset
             .clips
