@@ -960,6 +960,32 @@ mod tests {
         assert_eq!(recipe.rows().len(), 42);
         assert_eq!(recipe.positions().len(), 42 * 8);
         assert_eq!(recipe.triangles().len(), 42 * 12);
+        // Coupled source-ticket lifecycle: the already detached body sleeps on
+        // REAL neighboring Source support while its birth World is destroyed.
+        // This is an explicit ownership setup, not an ordinary driving claim.
+        let birth=Arc::downgrade(world);
+        let neighbor=TileId(2,2);
+        let p=ready(TileBytes::fetch(&files,&index,neighbor)).unwrap().build_r1(index.clone(),dense.source_context.clone(),Some(bench.catalogue().clone()),||false).unwrap();
+        cache.reconcile([Demand{tile:home,priority:0,required:true},Demand{tile:neighbor,priority:0,required:true}]).unwrap();let next=cache.requests()[0];
+        let cooked=Cooked::prepare(p.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap();let bytes=p.cpu_budget_bytes;assert!(cache.finish(next,Ok((p,bytes))));scene.expect(1,next).unwrap();scene.prepare_install(1,next,cooked).unwrap().publish();
+        let n=cache.resident(neighbor).unwrap().payload.as_ref().unwrap();let ground=n.world.ground(80.,10.);assert!(ground.is_finite());
+        scene.backend.world.bodies[body].set_translation(Vector::new(80.,ground+0.6,-10.),true);scene.backend.world.bodies[body].set_linvel(Vector::ZERO,true);scene.backend.world.bodies[body].set_angvel(Vector::ZERO,true);scene.backend.world.bodies[body].sleep();scene.prepare_pins(None,None).unwrap();
+        assert!(scene.pins.requires(neighbor)&&!scene.pins.requires(home));assert_eq!(scene.retire(1,next),Err(Error::Pinned(neighbor)),"sleeping body's CURRENT support is mandatory");
+        scene.retire(1,ticket).unwrap();cache.reconcile([Demand{tile:neighbor,priority:0,required:true}]).unwrap();assert!(birth.upgrade().is_none(),"independent detached actor must not retain its birth World");
+        let n=cache.resident(neighbor).unwrap().payload.as_ref().unwrap();let nr=n.benches.as_ref().unwrap().as_ref().unwrap();
+        scene.prepare_benches(1,&[Source{ticket:next,receipt:nr,world:&n.world}],&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
+        assert_eq!(scene.props[0].body.body,body);assert!(scene.props[0].detached);
+        let p=ready(TileBytes::fetch(&files,&index,home)).unwrap().build_r1(index.clone(),dense.source_context.clone(),Some(bench.catalogue().clone()),||false).unwrap();assert_eq!(p.source_digest,bench.source_digest());
+        cache.reconcile([Demand{tile:home,priority:0,required:true},Demand{tile:neighbor,priority:0,required:true}]).unwrap();let returned=cache.requests()[0];assert_ne!(returned,ticket);
+        let cooked=Cooked::prepare(p.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap();let bytes=p.cpu_budget_bytes;assert!(cache.finish(returned,Ok((p,bytes))));scene.expect(1,returned).unwrap();scene.prepare_install(1,returned,cooked).unwrap().publish();
+        let n=cache.resident(neighbor).unwrap().payload.as_ref().unwrap();let h=cache.resident(home).unwrap().payload.as_ref().unwrap();let hr=h.benches.as_ref().unwrap().as_ref().unwrap();let nr=n.benches.as_ref().unwrap().as_ref().unwrap();
+        assert!(!bench.owns_world(&h.world)&&!bench.owns_receipt(hr));
+        let returning_recipe=hr.collision(&h.world,returned,&model,&props).unwrap();assert_eq!(returning_recipe.excluded(),[899]);assert_eq!(returning_recipe.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[907]);
+        scene.prepare_benches(1,&[Source{ticket:next,receipt:nr,world:&n.world},Source{ticket:returned,receipt:hr,world:&h.world}],&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
+        assert_eq!(scene.bench_count(),1);assert_eq!(scene.props[0].body.body,body);assert!(scene.props[0].detached);assert_eq!(scene.benches.as_ref().unwrap().excluded.iter().filter(|e|e.tile==home&&e.row==899).count(),1);
+        let position=scene.backend.pose(scene.props[0].body).0;assert_eq!(position,[80.,ground+0.6,-10.]);let rigid=bench.pose(scene.bench_pose(1,&bench).unwrap().unwrap(),true).unwrap();assert!(rigid.detached());assert_eq!(rigid.source().row(),899);
+        let old=hr.instances().iter().find(|r|r.row==899).unwrap();assert_eq!(hr.standing_cell(0,old.spot[0],old.spot[1],0,|row|row==bench.row()&&scene.bench_detached(&bench)==Some(true)),0,"returning birth standing cells must stay withdrawn");
+        eprintln!("bench coupled birth retirement/return: old={ticket:?} new={returned:?} body={body:?} sleeping={} rows907only=true birthWorldDropped=true",scene.backend.world.bodies[body].is_sleeping());
         let joint = index.cols as usize * index.rows as usize
             + 64 * 1024
             + 128 * 1024
