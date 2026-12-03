@@ -8,11 +8,13 @@ use sop_world::models::{
 };
 use std::{mem::size_of, sync::Arc};
 
-/// Base eight-person Crowd/ejection envelope plus eight lifetime-tagged tram people, including a
+/// Base eight-person Crowd/ejection envelope plus tagged tram and Fire driver people, including a
 /// non-default ambient refill. These are instances of the shared FigureKit;
 /// admission belongs to NativeCrowd. Immutable models and the existing shared
 /// GPU instance envelope are reused.
-pub const MAX_PEOPLE: usize = 16;
+pub const MAX_PEOPLE: usize = crate::native_crowd::MAX_CIVILIANS;
+/// Same shared stream also retains every already-admitted mounted person.
+pub const MAX_PRESENTED_PEOPLE: usize = MAX_PEOPLE + 7;
 
 /// Only the real FigureKit part sidecar. The existing model/VAT stays with Mvp;
 /// preparing this owner does not prepare cycles, bags, M013 or another atlas.
@@ -137,6 +139,7 @@ struct Cached {
     look: Option<(SourceLook, AvatarLook)>,
 }
 pub struct PeopleView {
+    _memory:Option<sop_core::network::GraphMemory>,
     pub assets: Arc<Assets>,
     cache: [Option<Cached>; MAX_PEOPLE],
     people: Vec<PersonPose>,
@@ -145,12 +148,22 @@ pub struct PeopleView {
     status: Status,
 }
 impl PeopleView {
+    pub const fn capacity_bytes()->usize{
+        size_of::<Self>()+MAX_PEOPLE*(size_of::<PersonPose>()+2*size_of::<simple_people::Instance>())
+    }
+    pub fn new_bounded(assets:Arc<Assets>,model:&Model,budget:&sop_core::network::GraphBudget)->Result<Self>{
+        let memory=budget.reserve_memory(Self::capacity_bytes())?;
+        let mut view=Self::new(assets,model)?;
+        ensure!(view.retained_bytes()<=Self::capacity_bytes(),"actual Crowd coordinator invoice");
+        view._memory=Some(memory);Ok(view)
+    }
     pub fn new(assets: Arc<Assets>, model: &Model) -> Result<Self> {
         ensure!(
             assets.owns(model),
             "extra Crowd source model owner mismatch"
         );
         Ok(Self {
+            _memory:None,
             assets,
             cache: [None; MAX_PEOPLE],
             people: Vec::with_capacity(MAX_PEOPLE),

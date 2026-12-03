@@ -23,7 +23,7 @@ impl Hatch {
         m: [[f64; 4]; 4],
         sequence: u64,
     ) -> Result<Self, Error> {
-        if !super::super::ridden::responder_profile(car) {
+        if !(super::super::ridden::responder_profile(car)||super::super::ridden::live_burn_profile(car)) {
             return Err(Error::ForeignSource);
         }
         let frame = car
@@ -90,7 +90,7 @@ impl Hatch {
             };
         }
         if !self.matches(car)
-            || !super::super::ridden::responder_profile(car)
+            || !(super::super::ridden::responder_profile(car)||super::super::ridden::live_burn_profile(car))
             || car.external_motion.is_some()
         {
             return Err(Error::ForeignSource);

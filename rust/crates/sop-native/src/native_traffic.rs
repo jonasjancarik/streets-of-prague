@@ -896,6 +896,7 @@ impl NativeTraffic {
         self.vehicle(id)?.police_body_key()?;
         self.traffic.detach(id)
     }
+    pub(crate) fn release_source_fire(&mut self,id:CityActorId)->Option<CityVehicle>{self.traffic.detach(id)}
     pub fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle> {
         self.traffic.detach_after_body_contact(id)
     }
@@ -1617,13 +1618,14 @@ impl NativeTraffic {
         id: CityActorId,
         reason: Recycle,
         receipt: &mut Receipt,
+        on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,
     ) -> Result<(), NetworkError> {
         self.event(Event::Recycled { actor: id, reason })?;
-        drop(
+        on_retired(
             self.traffic
                 .detach(id)
                 .ok_or(NetworkError::Invalid("native traffic recycled identity"))?,
-        );
+        )?;
         receipt.recycled += 1;
         Ok(())
     }
@@ -1817,7 +1819,7 @@ impl NativeTraffic {
                         id: v.id(),
                         kind,
                         courier: c.courier,
-                        paint: color,
+                        paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                         x: c.x,
                         y: c.y,
                         h: c.h,
@@ -1836,7 +1838,7 @@ impl NativeTraffic {
                 VehicleKind::FourWheel(class) => self.next_poses.push(Pose {
                     id: v.id(),
                     class,
-                    paint: color,
+                    paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                     x: c.x,
                     y: c.y,
                     h: c.h,

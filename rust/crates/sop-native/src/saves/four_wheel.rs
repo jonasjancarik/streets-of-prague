@@ -36,7 +36,7 @@ pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
             data.field_value(&["car", "type"])?
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .as_deref(),
-            Some("van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance")
+            Some("van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire")
         ),
         "captured ordinary type mismatch"
     );
@@ -62,7 +62,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
                 | FourWheelClass::Pickup
                 | FourWheelClass::Taxi
                 | FourWheelClass::Bus | FourWheelClass::Minibus
-                | FourWheelClass::Ambulance
+                | FourWheelClass::Ambulance | FourWheelClass::Fire
         ),
         "owned four-wheel class is not prepared"
     );
@@ -71,7 +71,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
         p.body_style == BodyStyle::Default
             && match class {
                 FourWheelClass::Sedan => true,
-                FourWheelClass::Van | FourWheelClass::Bus | FourWheelClass::Minibus | FourWheelClass::Ambulance => p.variant.is_none(),
+                FourWheelClass::Van | FourWheelClass::Bus | FourWheelClass::Minibus | FourWheelClass::Ambulance | FourWheelClass::Fire => p.variant.is_none(),
                 FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
                 FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
                 FourWheelClass::Coupe => p.variant.as_ref().is_some_and(|v| v.id == "flat6"),
@@ -92,7 +92,7 @@ pub fn qualify(car: &Car, paint: &str) -> Result<()> {
         "saved four-wheel paint is not prepared"
     );
     ensure!(
-        (sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||CityVehicle::supported_ambulance_body(car)),
+        (sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||CityVehicle::supported_ambulance_body(car)||CityVehicle::supported_fire_body(car)),
         "actual four-wheel profile differs from source catalogue"
     );
     ensure!(
@@ -102,6 +102,7 @@ pub fn qualify(car: &Car, paint: &str) -> Result<()> {
         "actual Taxi owner paint must be source canonical yellow"
     );
     ensure!(!CityVehicle::supported_bus_body(car)||paint==CityVehicle::SOURCE_BUS_PAINT,"actual Source bus paint is fixed");
+    ensure!(!CityVehicle::supported_fire_body(car)||paint==CityVehicle::SOURCE_FIRE_PAINT,"actual Source Fire paint is fixed");
     ensure!(!CityVehicle::supported_ambulance_body(car)||paint==CityVehicle::SOURCE_AMBULANCE_PAINT,"actual Source ambulance paint is fixed");
     ensure!(
         car.courier.is_none(),
@@ -139,6 +140,15 @@ pub(super) fn read(
         car.damage=candidate.damage;car.restore_dents(super::damage::read(data)?).map_err(|e|anyhow::anyhow!("saved ambulance dents: {e:?}"))?;
         qualify(&car,CityVehicle::SOURCE_AMBULANCE_PAINT)?;
         return Ok(Some(Restored{car,support:Support::default(),paint:CityVehicle::SOURCE_AMBULANCE_PAINT.into()}));
+    }
+    if data.field_raw(&["car","type"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v=="fire")){
+        ensure!(data.field_raw(&["car","box"])?.is_none(),"saved fire box is not prepared; original retained");
+        // TYPES fixes paint and has no VARIANTS. Ignore requested opaque fields
+        // exactly like Source, retaining the original document until capture.
+        let mut car=Car::from_profile(profile(FourWheelClass::Fire,None)?,target[0],target[1],plan.car_heading).context("saved Source fire pose")?;
+        car.damage=candidate.damage;car.restore_dents(super::damage::read(data)?).map_err(|e|anyhow::anyhow!("saved fire dents: {e:?}"))?;
+        qualify(&car,CityVehicle::SOURCE_FIRE_PAINT)?;
+        return Ok(Some(Restored{car,support:Support::default(),paint:CityVehicle::SOURCE_FIRE_PAINT.into()}));
     }
     // Source TYPES.bus/minibus force colour and have no VARIANTS records.
     // Ignore these requested fields without decoding opaque UTF16 paint/name;
@@ -305,3 +315,9 @@ pub(super) fn ambulance_capture_baseline(data:&SaveData,descriptor:sop_app::pers
 #[cfg(test)]
 #[path="four_wheel/ambulance_tests.rs"]
 mod ambulance_tests;
+
+pub(super) fn fire_capture_baseline(data:&SaveData,descriptor:sop_app::persistence::live::QualifiedCarDescriptor<'_>)->Result<SaveData>{
+    ensure!(descriptor.type_key=="fire"&&descriptor.paint==CityVehicle::SOURCE_FIRE_PAINT&&descriptor.model.is_none(),"actual fire descriptor is not qualified");
+    ensure!(data.field_raw(&["car","type"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v=="fire")),"fire normalization cannot repair a foreign baseline");
+    Ok(data.patched([SavePatch::set(&["car","paint"],serde_json::json!(CityVehicle::SOURCE_FIRE_PAINT)),SavePatch::set(&["car","variant"],serde_json::json!(null))])?)
+}

@@ -128,7 +128,7 @@ impl ControlledMotion {
                     .chain([&input.heading, &input.steering, &input.forward_speed])
                     .chain(input.travel.iter())
                     .all(|v| v.is_finite())
-                && input.lamps < 128,
+                && input.lamps < 256,
             "controlled motion input invalid"
         );
         ensure!(

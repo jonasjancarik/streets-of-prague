@@ -302,6 +302,7 @@ pub struct Environment<'a, 'b> {
     pub nearby: Option<&'a RefCell<NearbyTiles>>,
 }
 pub struct Transitions<'a> {
+    pub retirement:Option<&'a native_fire_sources::Retirement<'a>>,
     pub inspector: &'a mut Option<native_police::inspector::Inspector>,
     pub recovery: &'a mut recovery::Recovery,
     pub book: &'a mut Option<Box<native_shared_bikes::NativeSharedBikes>>,
@@ -400,6 +401,8 @@ impl native_police::arrest::Transitions for Transitions<'_> {
             && p.vehicle().car.share.is_some()
         {
             police.retired_logical.push(proof.take().unwrap());
+        } else if let Some(Retired::City(city))=proof.take(){
+            if let Some(retirement)=self.retirement{(retirement.borrow_mut())(city.into_vehicle(),false)?;}
         } else {
             drop(proof.take());
         }
@@ -536,7 +539,11 @@ impl App {
             radius: self.overhead_zoom.offscreen_radius(camera.fov, aspect)?,
             nearby: Some(nearby),
         };
+        let retirement=std::cell::RefCell::new(|vehicle:sop_core::traffic::CityVehicle,driven:bool|{
+            if let(Some(sources),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
+        });
         let mut transition = Transitions {
+            retirement:Some(&retirement),
             inspector: &mut self.police.inspector,
             recovery: &mut self.recovery,
             book: &mut self.shared_bikes,
@@ -710,7 +717,7 @@ impl App {
                 return;
             };
             let result = (|| -> Result<_> {
-                let snapshot_capacity = if self.options.ambulances {
+                let snapshot_capacity = if self.options.ambulances||self.options.fire_brigade {
                     traffic.police_ids().capacity()
                 } else { crate::native_people_view::MAX_PEOPLE+9 };
                 let snapshot_memory = stream.navigation.drive.budget().reserve_memory(
@@ -792,7 +799,7 @@ impl App {
             y: 0.,
             vx: 0.,
             vy: 0.,
-        }; native_police::MAX_CARS+sop_core::ambulance::RETAINED_RIGS+1];
+        }; native_police::MAX_CARS+sop_core::ambulance::RETAINED_RIGS+sop_core::brigade::RETAINED_ENGINES+1];
         let mut len = 0;
         if let Some(owner) = &self.police.owner {
             for c in owner.cars().iter().filter(|c| !c.calm && !c.wrecked) {
@@ -812,6 +819,10 @@ impl App {
             for r in medical.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::ambulance::Phase::Go){let c=&r.vehicle.car;sources[len]=audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
         }
         if self.game.driving&&sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+        if let Some(fire)=&self.fire.owner{
+            for r in fire.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::brigade::Phase::Go){let c=&r.vehicle.car;sources[len]=audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+        }
+        if self.game.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
         sound.sirens(audio::SirenFrame {
             sources: &sources[..len],
             listener: audio::SirenListener {
@@ -865,7 +876,7 @@ pub fn target(
         in_car: game.driving,
         air: game.walker.flight.is_some() || level == sop_core::support::ROOFTOP,
         riding: false,
-        duty: game.driving && sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car),
+        duty: game.driving && (sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&game.car)),
     };
     result.validate()?;
     Ok(result)

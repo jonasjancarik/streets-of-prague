@@ -85,6 +85,9 @@ const _: () = assert!(
         <= 32 * 1024
 );
 impl State {
+    /// Serialise actual cold responder-bank recipes without reserving two
+    /// simultaneous208MiB workers. The shared cache/permit remains the owner.
+    pub(crate) fn compact_for_services(&self)->bool{self.assets.is_some()&&self.compact&&self.pending.is_none()}
     pub fn pending(&self) -> bool {
         self.credit.is_some()
     }
@@ -335,6 +338,7 @@ impl App {
         let eye = matches!(self.cockpit.map(|c| c.body), Some(CockpitBody::Medical(_)));
         view.update(
             owner,
+            self.service_packets.as_mut().context("same global service packet scratch")?,
             motion,
             &self.player_vehicle,
             &self.game,
@@ -537,6 +541,7 @@ impl App {
         if self.medical.owner.is_none()
             && let Some(traffic) = &self.city_traffic
         {
+            if self.service_packets.as_ref().is_none_or(|p|!p.owns(&stream.navigation.drive)){self.service_packets=Some(native_service_packets::Packets::new(&stream.navigation.drive)?);}
             let owner = native_medical::State::new(&stream.navigation, traffic, assets)?;
             let view = native_medical_view::View::new(
                 stream.navigation.drive.budget(),
@@ -638,6 +643,7 @@ impl App {
                 false,
             )?;
         }
+        if let Some(other)=&self.fire.owner { for r in other.rigs() { inspect(Some(r.vehicle.id()),&r.vehicle.car,&r.vehicle.support,false)?; } }
         for r in owner.rigs() {
             inspect(
                 Some(r.vehicle.id()),
@@ -715,6 +721,7 @@ impl App {
         let protected =
             traffic.mounted_riders() + motion.mounted_riders() + crowd.future_actor_obligations();
         let frame = native_medical::Frame {
+            retirement:None,
             environment: &env,
             navigation: &stream.navigation,
             coverage: &stream.coverage,

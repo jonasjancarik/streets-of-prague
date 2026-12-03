@@ -176,6 +176,8 @@ pub struct Car {
     /// a real burn transition owns setting it. It is not a damage threshold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burnt: Option<bool>,
+    #[serde(skip)]
+    source_burn:Option<crate::fire::BurnIdentity>,
     pub steer: f64,
     pub roll: f64,
     pub pitch: f64,
@@ -194,6 +196,17 @@ pub struct Car {
     pub tree_escape: Option<crate::tree_escape::TreeEscape>,
 }
 impl Car {
+    pub fn source_burn_matches(&self,epoch:u32,key:crate::fire::Key)->bool{
+        self.source_burn.is_some_and(|p|p.matches(self,epoch,key))
+    }
+    pub fn source_burn_owner(&self)->Option<(u32,crate::fire::Key)>{self.source_burn.and_then(|p|p.owner(self))}
+    /// Same body and immutable Source profile. Native checks the actual Scene
+    /// readback before consuming this linear token; this performs no movement.
+    pub fn burn_from_source(&mut self,proof:crate::fire::Burn)->Result<(),crate::network::NetworkError>{
+        let identity=proof.bind(self)?;
+        self.source_burn=Some(identity);self.burnt=Some(true);self.braking=false;self.rider=None;
+        Ok(())
+    }
     pub fn rollover(&self) -> Option<&crate::rollover::Rollover> {
         self.four_wheel().and_then(|c| c.rollover.as_ref())
     }
@@ -399,6 +412,7 @@ impl Car {
             skid_back: 0.,
             damage: 0.,
             burnt: None,
+            source_burn:None,
             steer: 0.,
             roll: 0.,
             pitch: 0.,

@@ -27,13 +27,14 @@ pub(crate) struct View {
     _memory: GraphMemory,
 }
 impl View {
+    pub const fn capacity_bytes(population:usize)->usize{population * (std::mem::size_of::<Wheel>() + std::mem::size_of::<Instance>())
+            + std::mem::size_of::<Self>()}
     pub fn new(budget: &GraphBudget, population: usize) -> Result<Self> {
         ensure!(
             population > 0 && population <= ambulance_service::CAPACITY,
             "medical actual City draw envelope"
         );
-        let bytes = population * (std::mem::size_of::<Wheel>() + std::mem::size_of::<Instance>())
-            + std::mem::size_of::<Self>();
+        let bytes=Self::capacity_bytes(population);
         let memory = budget.reserve_memory(bytes)?;
         Ok(Self {
             wheels: Vec::with_capacity(population),
@@ -48,6 +49,7 @@ impl View {
     pub fn update(
         &mut self,
         state: &mut State,
+        packets:&mut crate::native_service_packets::Packets,
         motion: &NativeMotion,
         player: &NativePlayerVehicle,
         game: &Game,
@@ -70,7 +72,7 @@ impl View {
             state.vehicle(w.id).is_some()
                 || motion
                     .vehicle(w.id)
-                    .is_some_and(|v| CityVehicle::supported_ambulance_body(&v.car))
+                    .is_some_and(|v| crate::native_medical::source_body(v.id(),&v.car))
                 || player.city_id() == Some(w.id)
         });
         for r in state.rigs() {
@@ -93,7 +95,7 @@ impl View {
         }
         for loose in motion.loose() {
             let v = loose.vehicle();
-            if CityVehicle::supported_ambulance_body(&v.car) && visible([v.car.x, v.car.y]) {
+            if crate::native_medical::source_body(v.id(),&v.car) && visible([v.car.x, v.car.y]) {
                 let transform = presentation::car_transform(&v.car, &v.support, ground)
                     .map_err(|e| anyhow::anyhow!("actual loose ambulance view: {e:?}"))?;
                 self.body(
@@ -108,8 +110,8 @@ impl View {
                 )?;
             }
         }
-        if CityVehicle::supported_ambulance_body(&game.car)
-            && let Some(id) = player.city_id()
+        if let Some(id)=player.city_id()
+            && crate::native_medical::source_body(id,&game.car)
         {
             let transform = presentation::car_transform(&game.car, &game.car_support, ground)
                 .map_err(|e| anyhow::anyhow!("actual owned ambulance view: {e:?}"))?;
@@ -129,12 +131,12 @@ impl View {
             )?;
         }
         renderer.update_ambulances(&state.assets().body, &self.input)?;
-        state.refresh_pictures(street, |m| visible(m.policy.point))?;
         for member in 0..2 {
+            state.pictures_into(member,street,|m|visible(m.policy.point),packets)?;
             renderer.update_medical_packets(
                 member,
                 &state.assets().medics[member].source,
-                state.pictures(member),
+                &packets.entries,
             )?;
         }
         Ok(())
@@ -155,7 +157,7 @@ impl View {
         night: bool,
     ) -> Result<()> {
         ensure!(
-            CityVehicle::supported_ambulance_body(car)
+            crate::native_medical::source_body(id,car)
                 && !self.input.iter().any(|i| i.id == id)
                 && self.input.len() < self.input.capacity(),
             "medical actual draw body/full-ID capacity"
@@ -210,8 +212,8 @@ impl View {
                 None,
             )
         };
-        let on = night && (physical || car.speed() >= 0.5);
-        let lamps = u32::from(car.damage_state().map_or(0, |d| d.broken()))
+        let on = car.burnt!=Some(true)&&night && (physical || car.speed() >= 0.5);
+        let lamps = if car.burnt==Some(true){128}else{0}+u32::from(car.damage_state().map_or(0, |d| d.broken()))
             + if on { 16 } else { 0 }
             + if car.braking {
                 64
@@ -230,9 +232,9 @@ impl View {
             id,
             pose,
             external,
-            street,
+            street:street&&car.burnt!=Some(true),
             hide_glass,
-            flash,
+            flash:if car.burnt==Some(true){[0.;2]}else{flash},
         });
         Ok(())
     }

@@ -7,13 +7,15 @@ pub(super) enum Controller {
     Bike(Bike),
 }
 impl Controller {
+    pub fn source_reference(&self,b:&Backend)->rapier3d_f64::math::Vector{match self{Self::FourWheel(h)=>h.source_reference(b),Self::Bike(v)=>b.world.bodies[v.body()].position().translation}}
+    pub fn refresh_source_effect(&mut self,b:&Backend,epoch:u64,c:&mut Car)->Result<(),Error>{match self{Self::FourWheel(v)=>v.refresh_source_effect(b,epoch,c),Self::Bike(v)=>v.refresh_source_effect(b,epoch,c)}}
     pub fn insert_source_loose(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
         Ok(Self::Bike(Bike::insert_source_loose(b,c,m,sequence)?))
     }
     pub fn insert_near(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
         match c.kind(){
             sop_core::driving::VehicleKind::TwoWheel(_)=>Ok(Self::Bike(Bike::insert_ridden(b,c,m,sequence)?)),
-            sop_core::driving::VehicleKind::FourWheel(_) if super::ridden::responder_profile(c)=>Ok(Self::FourWheel(Hatch::insert_responder(b,c,m,sequence)?)),
+            sop_core::driving::VehicleKind::FourWheel(_) if super::ridden::responder_profile(c)||super::ridden::live_burn_profile(c)=>Ok(Self::FourWheel(Hatch::insert_responder(b,c,m,sequence)?)),
             sop_core::driving::VehicleKind::FourWheel(_) if super::ridden::admitted(c)=>Ok(Self::FourWheel(Hatch::insert_owned_four_wheel(b,c,m,sequence)?)),
             _=>Err(Error::ForeignSource),
         }
@@ -29,7 +31,7 @@ impl Controller {
         match self {Self::FourWheel(v)=>Some(v.class()),Self::Bike(_)=>None}
     }
     pub fn matches(&self,car:&Car)->bool{
-        match self {Self::FourWheel(v)=>v.matches(car)&&(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||super::ridden::responder_profile(car)),Self::Bike(v)=>car.kind()==sop_core::driving::VehicleKind::TwoWheel(v.kind())}
+        match self {Self::FourWheel(v)=>v.matches(car)&&(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||super::ridden::responder_profile(car)||super::ridden::live_burn_profile(car)),Self::Bike(v)=>car.kind()==sop_core::driving::VehicleKind::TwoWheel(v.kind())}
     }
     pub fn insert(
         b: &mut Backend,

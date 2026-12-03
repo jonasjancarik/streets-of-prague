@@ -18,6 +18,7 @@ pub enum FourWheelClass {
     Bus,
     Minibus,
     Ambulance,
+    Fire,
 }
 impl FourWheelClass {
     pub const fn body_key(self) -> &'static str {
@@ -34,6 +35,7 @@ impl FourWheelClass {
             Self::Bus => "bus",
             Self::Minibus => "minibus",
             Self::Ambulance => "ambulance",
+            Self::Fire => "fire",
         }
     }
 }
@@ -224,8 +226,16 @@ pub fn profiles() -> impl Iterator<Item = Profile> {
 /// Authenticate an existing borrowed body without constructing an owned profile.
 /// Live physics/presentation admission must not allocate variant or door storage.
 pub fn matches_car(car: &crate::driving::Car) -> bool {
-    let Some(c) = car.four_wheel() else { return false };
-    CATALOG.iter().chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter()).any(|r| {
+    canonical_index(car).is_some()
+}
+/// Stable within the compiled immutable Source catalogue. Only transient
+/// same-body burn provenance uses this allocation-free index; saves do not.
+/// Read-only same-catalogue identity for a retained Source phase. This is not
+/// a constructor/admission permit or a persistent save/model identifier.
+pub fn canonical_profile_stamp(car:&crate::driving::Car)->Option<u16>{canonical_index(car)}
+pub(crate) fn canonical_index(car:&crate::driving::Car)->Option<u16>{
+    let c = car.four_wheel()?;
+    CATALOG.iter().chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter()).position(|r| {
         r.class == c.class
             && r.body_style == c.body_style
             && r.variant.map(|v| v.0) == c.variant.as_ref().map(|v| v.id.as_str())
@@ -236,7 +246,7 @@ pub fn matches_car(car: &crate::driving::Car) -> bool {
             && r.length == car.interaction_geometry.length
             && r.width == car.interaction_geometry.width
             && r.doors == car.interaction_geometry.doors
-    })
+    }).and_then(|i|u16::try_from(i).ok()).filter(|i|*i<u16::MAX)
 }
 /// Actual source weather input, supplied explicitly by a host with that state.
 /// A parked/loose car has driven=false; no weather producer is inferred here.

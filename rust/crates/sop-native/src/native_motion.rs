@@ -546,6 +546,22 @@ impl NativeMotion {
         result
     }
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Actual R2 borrowed movement authority; legacy default wrappers stay unchanged"))]
+    /// Source onIgnite/onBlast only, after the actual callback's resource proof.
+    /// Retain the same Traffic lease/finite body; this is neither a contact
+    /// vacancy certificate nor a second motion step.
+    pub(crate) fn fire_release_ready(&self,id:CityActorId)->Result<(),Error>{
+        if self.fatal.is_some()||self.advanced||self.standing_pending||self.index(id).is_some(){return Err(Error::Sequence);}
+        if id.slot() as usize>=self.indices.len()||self.loose.len()+self.reserved_returns()>=self.limits.loose{return Err(Error::Limit);}Ok(())
+    }
+    pub(crate) fn release_source_fire(&mut self,traffic:&mut crate::native_traffic::NativeTraffic,id:CityActorId,ground:&impl Ground)->Result<(),Error>{
+        self.fire_release_ready(id)?;
+        let vehicle=traffic.vehicle(id).ok_or(Error::MissingBody)?;
+        let transform=presentation::car_transform(&vehicle.car,&vehicle.support,ground).map_err(|_|Error::MissingBody)?;
+        let vehicle=traffic.release_source_fire(id).ok_or(Error::Provider)?;
+        let i=self.loose.len();
+        self.loose.push(LooseVehicle{vehicle,settled:false,held:false,transform:Some(transform),active:false,already_advanced:true});
+        self.indices[id.slot() as usize]=Some(i);Ok(())
+    }
     pub fn vehicles_mut(&mut self)->impl Iterator<Item=&mut CityVehicle>{self.loose.iter_mut().map(|b|&mut b.vehicle)}
     pub fn loose(&self) -> &[LooseVehicle] {
         &self.loose

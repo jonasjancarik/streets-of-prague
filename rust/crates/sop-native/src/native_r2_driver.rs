@@ -9,6 +9,7 @@ pub enum Intent {
     Traffic(MotionIntent),
     Police(Option<Controls>),
     Medical(Option<Controls>),
+    Fire(Option<Controls>),
     /// Actual Motion-owned bare cycle, selected by finite contact closure.
     /// This imports its Source pose once and supplies no driving controls.
     SourceLoose,
@@ -47,12 +48,44 @@ impl Plan {
 #[derive(Clone,Copy)]
 pub struct ContactCandidate<'a>{pub vehicle:&'a CityVehicle,pub intent:Option<Intent>,pub loose:bool}
 
-fn contact_reachable(a:&Car,ah:Option<f64>,b:&Car,bh:Option<f64>)->bool{
-    let bound=|car:&Car|{let d=car.dimensions();let r=(d.length*d.length/4.+d.width*d.width/4.+d.height*d.height).sqrt();let spin=car.external_motion.map_or(car.w.abs(),|v|glam::DVec3::from_array(v.angular_velocity).length());r+(2.5*car.speed()+spin*r)/60.+0.05};
-    let radius=bound(a)+bound(b);if !radius.is_finite(){return false;}
-    let dx=a.x-b.x;let dy=a.y-b.y;if dx.abs()>radius||dy.abs()>radius{return false;}
-    let az=a.external_motion.map(|_|a.origin[2]).or(ah);let bz=b.external_motion.map(|_|b.origin[2]).or(bh);
-    let dz=az.zip(bz).map_or(0.,|(a,b)|a-b);dx*dx+dy*dy+dz*dz<=radius*radius
+/// Whole body plus its suspension rays, swept for the same fixed-step closure.
+/// Source dimensions enclose wheel hardpoints/ray span; rotation is spherical.
+pub fn contact_radius(car: &Car) -> f64 {
+    let d = car.dimensions();
+    let r = (d.length * d.length / 4. + d.width * d.width / 4. + d.height * d.height).sqrt();
+    let spin = car.external_motion.map_or(car.w.abs(), |v| {
+        glam::DVec3::from_array(v.angular_velocity).length()
+    });
+    let speed = car.external_motion.map_or(car.speed(), |v| {
+        glam::DVec3::from_array(v.linear_velocity).length()
+    });
+    r + (2.5 * speed + spin * r) / 60. + 0.05
+}
+pub fn contact_reachable(a: &Car, ah: Option<f64>, b: &Car, bh: Option<f64>) -> bool {
+    let radius = contact_radius(a) + contact_radius(b);
+    if !radius.is_finite() {
+        return false;
+    }
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    if dx.abs() > radius || dy.abs() > radius {
+        return false;
+    }
+    let az = a.external_motion.map(|_| a.origin[2]).or(ah);
+    let bz = b.external_motion.map(|_| b.origin[2]).or(bh);
+    let dz = az.zip(bz).map_or(0., |(a, b)| a - b);
+    dx * dx + dy * dy + dz * dz <= radius * radius
+}
+/// Proxies are needed by actual finite contacts/queries, not by each retained
+/// peer's broad Source CPU neighbourhood. Unknown height stays conservative.
+pub fn proxy_relevant<'a>(
+    candidate: &Car,
+    height: Option<f64>,
+    finite: impl IntoIterator<Item = (&'a Car, Option<f64>)>,
+) -> bool {
+    finite
+        .into_iter()
+        .any(|(car, h)| contact_reachable(car, h, candidate, height))
 }
 
 impl Plan {

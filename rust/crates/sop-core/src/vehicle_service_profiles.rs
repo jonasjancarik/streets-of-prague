@@ -45,4 +45,20 @@ const SERVICE_CATALOG: &[Record] = &[Record {
             real: false,
         },
     ],
+},Record {
+    class:FourWheelClass::Fire,
+    body_style:BodyStyle::Default,
+    variant:None,
+    spec:PhysicalSpec{
+        height:3.2,mass:14000.,accel:2.4,vmax:25.,grip:7.,drive:Drive::Rwd,
+        brake:8.,radius:14.024999999999999,response:60.,drag:0.4,reverse:0.2,
+        weather:1.15,cabin:None,
+    },
+    toughness:6.,
+    axles:Axles{front:2.67,rear:-2.33,track:2.125,radius:0.42},
+    length:8.5,width:2.5,
+    doors:&[
+        Door{n:1,side:1.,front:3.55,back:2.55,real:false},
+        Door{n:2,side:-1.,front:3.55,back:2.55,real:false},
+    ],
 }];

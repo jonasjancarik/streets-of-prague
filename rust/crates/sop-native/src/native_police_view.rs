@@ -135,8 +135,8 @@ impl View {
         if !physical {
             wheels.roll[3] = wheels.roll[3].abs();
         }
-        let on = night && (occupied || car.speed() >= 0.5);
-        let lamps = if on { 16 } else { 0 }
+        let on = car.burnt!=Some(true)&&night && (occupied || car.speed() >= 0.5);
+        let lamps = if car.burnt==Some(true){128}else{0}+if on { 16 } else { 0 }
             + if car.braking && occupied {
                 64
             } else if on {

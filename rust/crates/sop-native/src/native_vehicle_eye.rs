@@ -24,6 +24,7 @@ pub enum Cabin<'a> {
     Hatch(&'a PreparedHatch),
     Sedan(&'a PreparedFormedSedan),
     Ambulance(&'a sop_world::models::ambulance_service::PreparedAmbulance),
+    Fire(&'a sop_world::models::fire_service::PreparedFire),
     Bus(&'a sop_world::models::bus_service::PreparedBuses),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,11 +67,12 @@ pub fn frame(game: &Game, cabin: Cabin<'_>, body: Transform) -> Result<Frame, Er
     }
     let chassis = game.car.four_wheel().ok_or(Error::UnsupportedBody)?;
     if chassis.body_style != BodyStyle::Default
-        || !matches!(chassis.class, FourWheelClass::Hatch | FourWheelClass::Sedan | FourWheelClass::Ambulance | FourWheelClass::Bus | FourWheelClass::Minibus)
+        || !matches!(chassis.class, FourWheelClass::Hatch | FourWheelClass::Sedan | FourWheelClass::Ambulance | FourWheelClass::Bus | FourWheelClass::Minibus | FourWheelClass::Fire)
         || (chassis.class == FourWheelClass::Sedan
             && !sop_core::traffic::CityVehicle::supported_player_four_wheel(&game.car))
         || (chassis.class==FourWheelClass::Ambulance&&!sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car))
         || (matches!(chassis.class,FourWheelClass::Bus|FourWheelClass::Minibus)&&!sop_core::traffic::CityVehicle::supported_bus_body(&game.car))
+        || (chassis.class==FourWheelClass::Fire&&!sop_core::traffic::CityVehicle::supported_fire_body(&game.car))
     {
         return Err(Error::UnsupportedBody);
     }
@@ -86,6 +88,10 @@ pub fn frame(game: &Game, cabin: Cabin<'_>, body: Transform) -> Result<Frame, Er
         Cabin::Ambulance(p) if chassis.class==FourWheelClass::Ambulance=>{
             if p.metadata.vr_cab!=[1.85,1.95]||p.metadata.pages.iter().any(|page|page.driver_seat.is_some()){return Err(Error::InvalidCabin);}
             // Genuine Source VR_CAB, independent of a driver-seat/cabin mesh.
+            let d=game.car.dimensions();[d.length/2.-p.metadata.vr_cab[0],p.metadata.vr_cab[1],-(d.width/2.-0.6)]
+        }
+        Cabin::Fire(p) if chassis.class==FourWheelClass::Fire=>{
+            if p.metadata.vr_cab!=[0.95,2.4]||p.metadata.pages.iter().any(|page|page.part.driver_seat.is_some()){return Err(Error::InvalidCabin);}
             let d=game.car.dimensions();[d.length/2.-p.metadata.vr_cab[0],p.metadata.vr_cab[1],-(d.width/2.-0.6)]
         }
         Cabin::Bus(p) if matches!(chassis.class,FourWheelClass::Bus|FourWheelClass::Minibus)=>{

@@ -27,6 +27,9 @@ pub struct PreparedAvatar {
     pub dye: AvatarDye,
 }
 impl PreparedAvatar {
+    /// Existing authenticated controller ceiling, exposed so a host can
+    /// acquire its actual memory credit before creating an evaluator.
+    pub const CONTROLLER_BYTES:usize=CONTROLLER_RESERVE;
     pub fn prepare(
         choice: AvatarChoice,
         glb: &[u8],
@@ -65,6 +68,13 @@ impl PreparedAvatar {
     pub fn prepare_medic_member(member:u8,glb:&[u8],uniform:&[u8],motion:&[u8],actions:&[u8])->Result<Self> {
         ensure!(member<2,"actual Source medic member");
         Self::prepare_inner(AvatarChoice::new(if member==0{10}else{2})?,glb,motion,actions,
+            AvatarAppearance{look:None,outfit:-1},Some(uniform))
+    }
+    /// Source brigade.render supplies f.member; fire uniforms alternate male10,
+    /// male17, male10 for the three real engine members. No City-ID parity.
+    pub fn prepare_fire_member(member:u8,glb:&[u8],uniform:&[u8],motion:&[u8],actions:&[u8])->Result<Self> {
+        ensure!(member<3,"actual Source fire member");
+        Self::prepare_inner(AvatarChoice::new(if member.is_multiple_of(2){10}else{12})?,glb,motion,actions,
             AvatarAppearance{look:None,outfit:-1},Some(uniform))
     }
     fn prepare_inner(

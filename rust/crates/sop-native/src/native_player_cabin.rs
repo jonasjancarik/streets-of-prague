@@ -17,10 +17,10 @@ impl NativePlayerVehicle {
         look: Look,
     ) -> Result<(Support, presentation::Transform), Error> {
         self.validate_adoption_state(game, look)?;
-        if !(vehicle.has_empty_cabin() || vehicle.empty_source_bus() || vehicle.empty_source_ambulance()) {
+        if !(vehicle.has_empty_cabin() || vehicle.empty_source_bus() || vehicle.empty_source_ambulance() || vehicle.empty_source_fire()) {
             return Err(Error::Occupied);
         }
-        if !(CityVehicle::supported_player_four_wheel(&vehicle.car) || vehicle.empty_source_bus() || vehicle.empty_source_ambulance()) {
+        if !(CityVehicle::supported_player_four_wheel(&vehicle.car) || vehicle.empty_source_bus() || vehicle.empty_source_ambulance() || vehicle.empty_source_fire()) {
             return Err(Error::InvalidGame);
         }
         if self.original_present() && self.retained_transform(Key::Foreground).is_none() {
@@ -90,6 +90,31 @@ impl NativePlayerVehicle {
         self.return_motion.source_index=Some(motion.loose().len());self.return_motion.transform=Some(pose);
         self.self_look=Some(look);game.car_support=support;
         assert!(game.interact(world),"preflighted actual ambulance entry changed");Ok(())
+    }
+    pub fn preflight_fire_entry(&self,game:&Game,vehicle:&CityVehicle,world:&impl Ground,look:Look)->Result<(),Error>{
+        self.validate_adoption_state(game,look)?;
+        if !CityVehicle::supported_fire_body(&vehicle.car){return Err(Error::InvalidGame);}
+        if self.original_present()&&self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
+        native_car::readiness(&vehicle.car,world,0.05).map_err(|_|Error::Unready)?;
+        let support=super::seat::tracked(&vehicle.car,&vehicle.support,world)?;
+        game.interaction_plan_for_car(&vehicle.car,&support,world).ok_or(Error::Unreachable)?;
+        Ok(())
+    }
+    /// Actual fire service released all three real crew before this transfer.
+    /// Logical Source doors remain real=false; no donor driver is manufactured.
+    #[allow(clippy::result_large_err)]
+    pub fn enter_fire(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{
+        let prepared=(||{
+            if !transfer.vehicle().empty_source_fire(){return Err(Error::Occupied);}
+            let (support,pose)=self.prepare_cabin(game,transfer.vehicle(),world,look)?;
+            game.interaction_plan_for_car(&transfer.vehicle().car,&support,world).ok_or(Error::Unreachable)?;
+            Ok((support,pose))
+        })();
+        let (support,pose)=match prepared{Ok(v)=>v,Err(error)=>return Err(RejectedControl{error,transfer})};
+        self.take_control_for_phase(game,transfer,motion,ControlPhase::Entering)?;
+        self.return_motion.source_index=Some(motion.loose().len());self.return_motion.transform=Some(pose);
+        self.self_look=Some(look);game.car_support=support;
+        assert!(game.interact(world),"preflighted actual fire entry changed");Ok(())
     }
     pub fn bus_driver_released(&mut self,driver:sop_core::traffic::BusDriver)->Result<(),Error>{
         self.city.as_mut().ok_or(Error::NotControlled)?.release_bus_driver(driver).map_err(|_|Error::InvalidGame)

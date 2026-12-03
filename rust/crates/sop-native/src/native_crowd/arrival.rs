@@ -8,10 +8,12 @@ pub struct Receipt {
     pub kept: usize,
     pub unpicked: usize,
     pub held: usize,
-    moved_ids: [Option<CityActorId>; 16],
+    #[serde(serialize_with="serialize_ids")]
+    moved_ids: [Option<CityActorId>; super::MAX_CIVILIANS],
     #[serde(skip)]
     owner: std::sync::Arc<()>,
 }
+fn serialize_ids<S:serde::Serializer>(ids:&[Option<CityActorId>;super::MAX_CIVILIANS],serializer:S)->Result<S::Ok,S::Error>{ids.as_slice().serialize(serializer)}
 impl Receipt {
     pub fn moved_ids(&self) -> impl Iterator<Item = CityActorId> + '_ {
         self.moved_ids.iter().flatten().copied()
@@ -48,7 +50,7 @@ impl NativeCrowd {
         }
         let graph = sampler.graph();
         let kept = self.mission.as_ref().and_then(|r| r.active);
-        let mut actors = [None; 16];
+        let mut actors = [None; super::MAX_CIVILIANS];
         for (i, p) in self.core.people().iter().enumerate() {
             actors[i] = Some(p.id());
         }
@@ -63,7 +65,7 @@ impl NativeCrowd {
             kept: 0,
             unpicked: 0,
             held: 0,
-            moved_ids: [None; 16],
+            moved_ids: [None; super::MAX_CIVILIANS],
             owner: self.mission_owner.clone(),
         };
         for id in actors.into_iter().flatten() {

@@ -52,6 +52,8 @@ impl CityRetired {
     pub fn vehicle(&self) -> &CityVehicle {
         &self.vehicle
     }
+    pub(crate) fn vehicle_mut(&mut self)->&mut CityVehicle{&mut self.vehicle}
+    pub(crate) fn into_vehicle(self)->CityVehicle{self.vehicle}
 }
 #[derive(Debug)]
 #[allow(

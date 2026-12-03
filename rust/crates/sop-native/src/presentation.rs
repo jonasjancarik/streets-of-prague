@@ -96,14 +96,14 @@ impl HatchInput {
         Self::from_body(&game.car, game.driving, night)
     }
     pub fn from_body(car: &sop_core::driving::Car, driven: bool, night: bool) -> Self {
-        let on = night && (driven || car.speed() >= 0.5);
+        let on = car.burnt!=Some(true)&&night && (driven || car.speed() >= 0.5);
         Self {
             position: [car.x, car.y],
             heading: car.h,
             steering: car.steer,
             travel: car.travel,
             external:car.external_motion,
-            lamps: u32::from(car.damage_state().map_or(0,|d|d.broken())) + if on { 16 } else { 0 }
+            lamps: if car.burnt==Some(true){128}else{0}+u32::from(car.damage_state().map_or(0,|d|d.broken())) + if on { 16 } else { 0 }
                 + if car.braking && driven {
                     64
                 } else if on {

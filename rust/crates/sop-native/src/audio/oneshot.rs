@@ -379,6 +379,7 @@ impl Filter {
             z: [0.0; 2],
         }
     }
+    pub(super) fn retune_lowpass(&mut self,hz:f64,q_db:f64){let f=Self::lowpass(hz,q_db);self.b=f.b;self.a=f.a;}
     pub(super) fn clear(&mut self) {
         self.z = [0.0; 2];
     }
