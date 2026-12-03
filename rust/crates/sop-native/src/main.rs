@@ -3276,6 +3276,8 @@ impl App {
             )?;
         }
         if initialized {
+            #[cfg(feature="rapier-physics")]
+            let tram_rigid_contacts=native_r2_host::TramContacts(&self.physics);
             let figures = self.people_visuals.as_ref().map(|p|&p.assets.figures)
                 .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures));
             if (!cycle_consumers || !receipt.updated)
@@ -3353,7 +3355,12 @@ impl App {
                             }
                             Ok(())
                         },
-                        self.tram_service.owner.as_ref().map(|t|t.contact_frame()),
+                        self.tram_service.owner.as_ref().map(|t|{
+                            let frame=t.contact_frame();
+                            #[cfg(feature="rapier-physics")]
+                            let frame=if self.options.rapier_r2{frame.with_rigid(&tram_rigid_contacts)}else{frame};
+                            frame
+                        }),
                     )
                     .map_err(|e| anyhow::anyhow!("native cycle contacts: {e:?}"))?;
                 if receipt.updated
@@ -3368,6 +3375,8 @@ impl App {
                     .collide_owned_without_cycles(motion, traffic, &mut bodies, &world)
                     .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
             }
+            #[cfg(feature="rapier-physics")]
+            if receipt.updated&&self.options.rapier_r2{native_r2_host::tram_shoves(&mut self.physics,self.tram_service.owner.as_ref(),motion,&mut bodies,traffic)?;}
             if receipt.updated&&let Some(frame)=self.funicular.contact_frame(){
                 let sequence=if self.options.rapier_r2{
                     #[cfg(feature="rapier-physics")]

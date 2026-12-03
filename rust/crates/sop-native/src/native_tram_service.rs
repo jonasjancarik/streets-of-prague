@@ -11,6 +11,12 @@ use sop_core::{
 };
 use sop_world::{models::tram_service::PreparedTrams, tram_service::PreparedService};
 use std::{mem::size_of, sync::Arc};
+#[cfg(all(test,feature="rapier-physics"))]
+#[path="native_tram_physics_tests.rs"]
+mod physics_tests;
+#[cfg(feature="rapier-physics")]
+#[path="native_tram_physics.rs"]
+mod physics;
 /// Fixed native runtime envelope for the authenticated 442-actor/2,552-halt bank.
 /// Additional candidate storage is charged while it coexists with the live owner.
 pub const RUNTIME_STAGING_BYTES: usize = 16 * 1024 * 1024;
@@ -29,6 +35,8 @@ pub struct Seat {
     pub velocity: [f64; 2],
 }
 pub struct State {
+    #[cfg(feature="rapier-physics")]
+    physics:physics::Physics,
     epoch: u32,
     scope: Arc<()>,
     serial: u32,
@@ -81,6 +89,8 @@ impl State {
         let obstacles = Vec::with_capacity(MAX_TRAMS * 21);
         let audio_rows = Vec::with_capacity(MAX_TRAMS);
         let board = sop_core::trams::board::Board::new_all(prepared.lines.clone(), budget)?;
+        #[cfg(feature="rapier-physics")]
+        let physics=physics::Physics::new(&models,budget)?;
         ensure!(
             size_of::<Self>()
                 + bodies.capacity() * size_of::<Body>()
@@ -91,6 +101,7 @@ impl State {
                 + board.retained_bytes()
                 - size_of::<sop_core::trams::board::Board>()
                 + Service::reservation_bytes(&prepared.lines)?
+                + {#[cfg(feature="rapier-physics")]{physics.heap_bytes()}#[cfg(not(feature="rapier-physics"))]{0}}
                 <= RUNTIME_STAGING_BYTES,
             "tram runtime constructor peak exceeds reserved capacity"
         );
@@ -101,6 +112,8 @@ impl State {
         })?;
         let constructor_population = service.actors().len();
         Ok(Self {
+            #[cfg(feature="rapier-physics")]
+            physics,
             epoch,
             scope: Arc::new(()),
             serial,
@@ -140,6 +153,7 @@ impl State {
             + self.board.retained_bytes()
             - size_of::<sop_core::trams::board::Board>()
             + 32
+            + {#[cfg(feature="rapier-physics")]{self.physics.heap_bytes()}#[cfg(not(feature="rapier-physics"))]{0}}
     }
     pub fn epoch(&self) -> u32 {
         self.epoch
@@ -148,6 +162,8 @@ impl State {
         self.epoch = epoch;
         self.bodies.clear();
         self.obstacles.clear();
+        #[cfg(feature="rapier-physics")]
+        self.physics.reset();
     }
     pub fn active(&self) -> bool {
         self.ride.vehicle.is_some()
@@ -172,6 +188,21 @@ impl State {
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
     }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn rigid_shove_right(&self,key:&Key)->Option<[f64;2]>{
+        if !key.owns(&self.scope,self.epoch){return None;}
+        self.bodies.iter().find(|b|b.key.id()==key.id()).map(|b|[b.parts[2].angle.sin(),-b.parts[2].angle.cos()])
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn prepare_physics(&mut self,clock:f64,world:&impl sop_core::play::Ground,near:&impl Fn(f64,f64,f64)->bool,input:&mut crate::native_physics::actors::Inputs,reserved:usize)->Result<Option<&'static str>>{
+        self.physics.prepare(&self.service,self.epoch,self.ride.vehicle,clock,world,near,input,reserved)
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn physics_needed(&self)->impl Iterator<Item=[f64;4]>+'_ {self.physics.needed.iter().copied()}
+    #[cfg(feature="rapier-physics")]
+    fn body_height(&self,id:TramId,part:usize)->Option<f64>{self.physics.height(id,part).or_else(||self.pictures.height(id,part))}
+    #[cfg(not(feature="rapier-physics"))]
+    fn body_height(&self,id:TramId,part:usize)->Option<f64>{self.pictures.height(id,part)}
     /// Exactly Source trams.bodies before Traffic: all 21 actual circles and old
     /// velocity hold through this step even though the same live tram later moves.
     pub fn freeze_bodies(&mut self, at: [f64; 2], radius: f64) -> Result<u64> {
@@ -185,7 +216,10 @@ impl State {
         self.obstacles.clear();
         for v in self.service.actors() {
             let p = v.parts[1];
-            if (p.x - at[0]).hypot(p.y - at[1]) > radius {
+            let retained=false;
+            #[cfg(feature="rapier-physics")]
+            let retained=retained||self.physics.contains(v.id);
+            if (p.x - at[0]).hypot(p.y - at[1]) > radius&&!retained {
                 continue;
             }
             let mut circles = [[0.; 2]; 21];
@@ -194,14 +228,15 @@ impl State {
                     circles[n * 7 + i] = [p.x + p.angle.cos() * d, p.y + p.angle.sin() * d];
                 }
             }
+            let height=self.body_height(v.id,1);let heights=std::array::from_fn(|i|self.body_height(v.id,i));
             self.bodies.push(Body {
                 key: Key::new(self.scope.clone(), self.epoch, v.id),
                 point: [p.x, p.y],
                 velocity: [p.angle.cos() * v.speed, p.angle.sin() * v.speed],
-                height: self.pictures.height(v.id, 1),
+                height,
                 circles,
                 parts: v.parts,
-                heights: std::array::from_fn(|i| self.pictures.height(v.id, i)),
+                heights,
                 shove: v.shove,
                 shove_count: v.shove_count,
             });
@@ -413,6 +448,10 @@ impl State {
         Ok(&self.audio_rows)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":self.service.actors(),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"wait_scale":self.wait_scale,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["tram_driving_F","ambient_stop_queues","rapier_tram_proxies"]})
+        #[cfg(not(feature="rapier-physics"))]
+        let physics=serde_json::Value::Null;
+        #[cfg(feature="rapier-physics")]
+        let physics=self.physics.status();
+        serde_json::json!({"profile":"native_known_all_source_tram_services","physics":physics,"epoch":self.epoch,"scope":self.serial,"lines":self.service.lines().iter().map(|l|serde_json::json!({"ref":l.reference,"from":l.from,"to":l.to,"colour":l.colour,"halts":l.halts.len()})).collect::<Vec<_>>(),"population_capacity":self.prepared.population_capacity,"constructor_population":self.constructor_population,"constructor_draws":self.constructor_draws,"constructor_clock":self.constructor_clock,"last_landing":self.last_landing,"destination_at":self.ride.vehicle.and_then(|id|self.service.actor(id)).and_then(|v|self.ride.destination.and_then(|h|{let line=self.service.line_for(v);line.halts.get(h).map(|halt|{let p=line.at(halt.station);serde_json::json!({"route":v.line,"halt":h,"name":halt.name,"point":[p.x,p.y]})})})),"actors":self.service.actors(),"active":self.active(),"vehicle":self.ride.vehicle,"destination":self.ride.destination,"scale":self.ride.scale,"waiting":self.ride.waiting,"held":self.ride.held,"pid":self.pid.state.map(|s|match s{sop_core::money::PidState::Ticket=>"ticket",sop_core::money::PidState::Grace=>"grace",sop_core::money::PidState::Dodging=>"dodging",sop_core::money::PidState::Checked=>"checked"}),"grace":self.pid.left,"wait_scale":self.wait_scale,"board":self.board.selected().map(|(i,h)|serde_json::json!({"route":self.board.selected_route(),"halt":i,"name":h.name,"platform":h.platform,"mine":self.board.mine.is_finite().then_some(self.board.mine),"next":self.board.next.is_finite().then_some(self.board.next),"rows":self.board.rows()})),"body_sequence":self.body_sequence,"world_steps":self.world_steps,"real_frames":self.real_frames,"boardings":self.boardings,"alightings":self.alightings,"pictures":self.pictures.status(),"fault":self.fault,"gaps":["tram_driving_F","ambient_stop_queues","rapier_tram_proxies"]})
     }
 }

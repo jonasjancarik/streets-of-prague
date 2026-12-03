@@ -159,6 +159,7 @@ impl State {
         self.scene.as_mut().context("R2 police return Scene absent")?.return_police_to_legacy(epoch,id,car,ground).map_err(|e|anyhow::anyhow!("R2 police genuine return: {e:?}"))
     }
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.scene.iter().flat_map(|s|s.r2_ridden_ids())}
+    pub fn r2_prop_centres(&self)->impl Iterator<Item=[f64;2]>+'_ {self.scene.iter().flat_map(|s|s.r2_prop_centres())}
     pub fn r2_owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.scene.as_ref().and_then(Scene::r2_owned_id)}
     pub fn prepare_r2_pair(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,
         owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>)->Result<bool>{
@@ -224,6 +225,8 @@ impl State {
     pub fn r2_contacts_stamp(&self)->Result<(u64,u64)>{self.scene.as_ref().context("R2 Scene absent")?.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("R2 actual contact stamp: {e:?}"))}
     pub fn r2_next_sequence(&self)->Result<u64>{self.scene.as_ref().context("R2 Scene absent")?.steps().checked_add(1).context("R2 sequence exhausted")}
     pub fn r2_contacts(&self)->impl Iterator<Item=&crate::native_physics::actors::Contact>{self.scene.iter().flat_map(|s|s.r2_contacts())}
+    pub fn r2_tram_covers(&self,epoch:u32,id:sop_core::trams::TramId,roots:[[f64;2];3],velocity:[f64;2])->bool{self.scene.as_ref().is_some_and(|s|s.r2_tram_covers(epoch,id,roots,velocity))}
+    pub fn r2_tram_shove(&mut self,key:Option<sop_core::city_identity::CityActorId>,car:&mut Car,right:[f64;2])->Result<()>{self.scene.as_mut().context("R2 tram shove Scene absent")?.r2_tram_shove(key,car,right).map_err(|e|anyhow::anyhow!("R2 actual Source tram shove: {e:?}"))}
     pub fn new(requested: bool) -> Self {
         Self {
             requested,

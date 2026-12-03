@@ -27,6 +27,24 @@ impl RailKey {
     pub fn car(self)->usize{usize::from(self.car)}
     pub fn part(self)->usize{usize::from(self.part)}
 }
+/// A separate rail namespace. Split words preserve every Source u64 ID bit
+/// without inflating the enum to u64 alignment; map epochs retire old scenes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TramKey { epoch:u32, id:[u32;2], part:u8 }
+impl TramKey {
+    pub(crate) fn for_prepared_actor(epoch:u32,id:sop_core::trams::TramId,part:usize)->Option<Self>{
+        (epoch>0&&id.0>0&&part<3).then_some(Self{epoch,id:[id.0 as u32,(id.0>>32)as u32],part:part as u8})
+    }
+    pub fn epoch(self)->u32{self.epoch}
+    pub fn id(self)->sop_core::trams::TramId{sop_core::trams::TramId(u64::from(self.id[0])|(u64::from(self.id[1])<<32))}
+    pub fn part(self)->usize{usize::from(self.part)}
+}
+impl serde::Serialize for TramKey {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
+        use serde::ser::SerializeStruct;
+        let mut v=s.serialize_struct("TramKey",3)?;v.serialize_field("epoch",&self.epoch)?;v.serialize_field("id",&self.id().0)?;v.serialize_field("part",&self.part)?;v.end()
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Key {
     Car(Option<CityActorId>),
@@ -34,9 +52,10 @@ pub enum Key {
     ExternalPerson(CityActorId),
     Walker,
     Funicular(RailKey),
+    Tram(TramKey),
 }
 impl Key {
-    fn city_id(self)->Option<CityActorId>{match self{Self::Car(id)=>id,Self::Person(id)|Self::ExternalPerson(id)=>Some(id),Self::Walker|Self::Funicular(_)=>None}}
+    fn city_id(self)->Option<CityActorId>{match self{Self::Car(id)=>id,Self::Person(id)|Self::ExternalPerson(id)=>Some(id),Self::Walker|Self::Funicular(_)|Self::Tram(_)=>None}}
 }
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub enum Primitive {
@@ -164,7 +183,7 @@ pub fn legacy_car_consumer_with_riders(
     Ok(None)
 }
 pub struct Inputs {
-    values: [Option<Snapshot>; PROXY_CAPACITY],
+    values: Box<[Option<Snapshot>; PROXY_CAPACITY]>,
     len: usize,
     cars: usize,
     people: usize,
@@ -172,7 +191,7 @@ pub struct Inputs {
 impl Default for Inputs {
     fn default() -> Self {
         Self {
-            values: [None; PROXY_CAPACITY],
+            values: vec![None; PROXY_CAPACITY].into_boxed_slice().try_into().expect("fixed Source input bank length"),
             len: 0,
             cars: 0,
             people: 0,
@@ -180,6 +199,19 @@ impl Default for Inputs {
     }
 }
 impl Inputs {
+    pub const fn heap_capacity_bytes()->usize{PROXY_CAPACITY*std::mem::size_of::<Option<Snapshot>>()}
+    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;}
+    pub fn remaining(&self)->usize{PROXY_CAPACITY-self.len}
+    pub fn push_tram_group(&mut self,group:[Snapshot;3])->Result<(),Error>{
+        if self.remaining()<3{return Err(Error::Limit);}
+        let Key::Tram(first)=group[0].key else{return Err(Error::ForeignSource);};
+        for(i,s)in group.iter().enumerate(){
+            s.validate()?;
+            if !matches!(s.key,Key::Tram(k)if k.epoch()==first.epoch()&&k.id()==first.id()&&k.part()==i)
+                ||self.iter().any(|old|old.key==s.key){return Err(Error::ForeignSource);}
+        }
+        for s in group{self.values[self.len]=Some(s);self.len+=1;}Ok(())
+    }
     pub fn push(&mut self, s: Snapshot) -> Result<(), Error> {
         s.validate()?;
         if self.values[..self.len]
@@ -231,7 +263,7 @@ pub struct Contact {
     pub other_velocity:[f64;3],
 }
 pub(super) struct Proxies {
-    slots: [Option<Slot>; PROXY_CAPACITY],
+    slots: Box<[Option<Slot>; PROXY_CAPACITY]>,
     // Keep the fixed pair bank off the event thread's stack, including its
     // constructor temporary. Box::new([None; N]) would still build it inline.
     contacts: Box<[Option<Contact>; CONTACT_CAPACITY]>,
@@ -241,7 +273,7 @@ pub(super) struct Proxies {
 impl Default for Proxies {
     fn default() -> Self {
         Self {
-            slots: [None; PROXY_CAPACITY],
+            slots: vec![None; PROXY_CAPACITY].into_boxed_slice().try_into().unwrap_or_else(|_|panic!("fixed Source proxy bank length")),
             contacts: vec![None; CONTACT_CAPACITY]
                 .into_boxed_slice()
                 .try_into()
@@ -253,11 +285,11 @@ impl Default for Proxies {
 }
 impl Proxies {
     pub(super) const fn heap_capacity_bytes() -> usize {
-        CONTACT_CAPACITY * std::mem::size_of::<Option<Contact>>()
+        CONTACT_CAPACITY * std::mem::size_of::<Option<Contact>>()+PROXY_CAPACITY*std::mem::size_of::<Option<Slot>>()
     }
     pub(super) fn retire_car(&mut self,b:&mut Backend,id:Option<CityActorId>)->usize{
         let key=Key::Car(id);let mut removed=0;
-        for s in &mut self.slots{if s.is_some_and(|s|s.source.key==key){b.remove(s.take().unwrap().body);removed+=1;}}
+        for s in self.slots.iter_mut(){if s.is_some_and(|s|s.source.key==key){b.remove(s.take().unwrap().body);removed+=1;}}
         let mut n=0;
         for i in 0..self.len{if let Some(c)=self.contacts[i]&&c.source!=id&&c.key!=key{self.contacts[n]=Some(c);n+=1;}}
         self.contacts[n..self.len].fill(None);self.len=n;removed
@@ -271,7 +303,7 @@ impl Proxies {
         for s in input.iter() {
             s.validate()?;
         }
-        for slot in &mut self.slots {
+        for slot in self.slots.iter_mut() {
             if slot.is_some_and(|s| {
                 !input
                     .iter()
@@ -491,11 +523,25 @@ impl Proxies {
     pub fn snapshots(&self) -> impl Iterator<Item = &Snapshot> {
         self.slots.iter().flatten().map(|s| &s.source)
     }
+    /// Source trams use the frozen begin-frame body/old velocity at their car
+    /// contact phase. Rapier may integrate this collision-only proxy internally;
+    /// restore that sealed pose before receipts/queries/publication. Service
+    /// remains the sole mover and performs its actual update at the later phase.
+    pub(super) fn restore_frozen_trams(&self,b:&mut Backend)->Result<(),Error>{
+        for s in self.slots.iter().flatten().filter(|s|matches!(s.source.key,Key::Tram(_))){
+            let pose=s.source.pose();b.world.bodies[s.body.body].set_position(pose,false);
+            let collider=&mut b.world.colliders[s.body.collider];let local=*collider.position_wrt_parent().ok_or(Error::Backend)?;
+            collider.set_position(pose*local);let aabb=collider.compute_aabb();b.world.broad_phase.set_aabb(&b.world.integration_parameters,s.body.collider,aabb);
+        }Ok(())
+    }
     pub fn contacts(&self) -> impl Iterator<Item = &Contact> {
         self.contacts[..self.len].iter().flatten()
     }
     pub(super) fn rail_readbacks<'a>(&'a self,b:&'a Backend)->impl Iterator<Item=(RailKey,[[f64;4];4])>+'a{
         self.slots.iter().flatten().filter_map(|s|{let Key::Funicular(key)=s.source.key else{return None;};let p=b.world.bodies[s.body.body].position();Some((key,glam::DMat4::from_rotation_translation(glam::DQuat::from_array(p.rotation.to_array()),glam::DVec3::from_array(p.translation.to_array())).to_cols_array_2d()))})
+    }
+    pub(super) fn tram_readbacks<'a>(&'a self,b:&'a Backend)->impl Iterator<Item=(TramKey,[[f64;4];4])>+'a{
+        self.slots.iter().flatten().filter_map(|s|{let Key::Tram(key)=s.source.key else{return None;};let p=b.world.bodies[s.body.body].position();Some((key,glam::DMat4::from_rotation_translation(glam::DQuat::from_array(p.rotation.to_array()),glam::DVec3::from_array(p.translation.to_array())).to_cols_array_2d()))})
     }
     pub fn acknowledge(&mut self) {
         self.pending = false;
@@ -505,6 +551,36 @@ impl Proxies {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn authentic_tram_three_part_frozen_solve_keeps_velocity_full_id_and_atomic_groups(){
+        std::thread::Builder::new().name("actual-tram-solve-1MiB".into()).stack_size(1024*1024).spawn(authentic_tram_three_part_body).unwrap().join().unwrap();
+    }
+    fn authentic_tram_three_part_body(){
+        let Some(bank)=std::env::var_os("SOP_NATIVE_TRAM_BANK")else{eprintln!("qualified carrier supplies authentic SOP_NATIVE_TRAM_BANK");return;};
+        let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let models=sop_world::models::tram_service::PreparedTrams::decode(&std::fs::read(bank).unwrap(),&std::fs::read(public.join("trams.glb")).unwrap(),&std::fs::read(public.join("car-drivers.glb")).unwrap()).unwrap();
+        let model=&models.metadata.kinds[0];assert_eq!(model.name,"15T");
+        let bottom=model.sections.iter().map(|s|s.layout["bottom"].as_f64().unwrap()).fold(f64::INFINITY,f64::min);
+        let roof=model.sections.iter().map(|s|s.layout["roof"].as_f64().unwrap()).fold(f64::NEG_INFINITY,f64::max);
+        let full_id=sop_core::trams::TramId((1u64<<50)+17);
+        let group=std::array::from_fn(|part|Snapshot{key:Key::Tram(TramKey::for_prepared_actor(7,full_id,part).unwrap()),primitive:Primitive::Box{half:[sop_core::trams::SECTION/2.,(roof-bottom)/2.,1.25],offset:[0.,(roof+bottom)/2.,0.]},matrix:glam::DMat4::from_translation(glam::dvec3((part as f64-1.)*sop_core::trams::STEP,0.,0.)).to_cols_array_2d(),velocity:[10.,0.,0.],angular_velocity:[0.;3],mass:0.});
+        let mut malformed=group;malformed[2].key=group[1].key;
+        let mut input=Inputs::default();assert_eq!(input.push_tram_group(malformed),Err(Error::ForeignSource));assert_eq!(input.len(),0);
+        input.push_tram_group(group).unwrap();assert_eq!(input.push_tram_group(group),Err(Error::ForeignSource));assert_eq!(input.len(),3);
+        let run=|speed:f64|{
+            let mut input=Inputs::default();input.push_tram_group(group.map(|mut row|{row.velocity=[speed,0.,0.];row})).unwrap();
+            let mut b=Backend::new();b.world.gravity=Vector::ZERO;let mut proxies=Proxies::default();proxies.prepare(&mut b,&input).unwrap();
+            let car=sop_core::driving::Car::new(0.,0.,0.);let d=car.dimensions();let x=sop_core::trams::STEP+sop_core::trams::SECTION/2.+d.length/2.-0.1;
+            let(body,collider)=b.world.insert(RigidBodyBuilder::dynamic().translation(Vector::new(x,1.4,0.)),ColliderBuilder::cuboid(d.length/2.,d.height/2.,d.width/2.).mass(car.mass()));
+            proxies.before(&mut b,&input).unwrap();let v=b.world.bodies[body].linvel();let w=b.world.bodies[body].angvel();b.step();proxies.restore_frozen_trams(&mut b).unwrap();proxies.after(&b,collider,v,w).unwrap();
+            for slot in proxies.slots.iter().flatten(){assert_eq!(b.world.bodies[slot.body.body].position(),&slot.source.pose());assert_eq!(b.world.bodies[slot.body.body].linvel().x,speed);assert_eq!(b.world.colliders[slot.body.collider].position(),&(slot.source.pose()* *b.world.colliders[slot.body.collider].position_wrt_parent().unwrap()));}
+            let hit=proxies.contacts().copied().max_by(|a,b|a.closing_speed.total_cmp(&b.closing_speed));
+            if let Some(hit)=hit{assert!(matches!(hit.key,Key::Tram(key)if key.id()==full_id&&key.epoch()==7&&key.part()==2));}assert!(b.finite());
+            (b.world.bodies[body].linvel().x,hit)
+        };
+        let(moving,hit)=run(10.);let hit=hit.expect("actual moving tram must emit its solved normal receipt");let(stationary,_)=run(0.);
+        assert!(hit.closing_speed>9.&&glam::DVec3::from_array(hit.impulse).length()>0.);assert!(moving>stationary+1.);
+    }
     #[test]
     fn authentic_funicular_rest_to_motion_reactivates_same_kinematic_body(){
         let Some(bank)=std::env::var_os("SOP_NATIVE_FUNI_BANK")else{eprintln!("actual funicular bank not supplied; qualified carrier supplies SOP_NATIVE_FUNI_BANK");return;};
@@ -542,7 +618,7 @@ mod tests {
                 input.push(Snapshot{key:Key::Funicular(RailKey::for_prepared_car(1,id,part).unwrap()),primitive:Primitive::Box{half,offset},matrix:matrix.to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.}).unwrap();
             }
         }
-        assert_eq!(input.len(),4);assert!(std::mem::size_of::<Key>()<=16);assert_eq!(std::mem::size_of::<Option<Contact>>(),168);
+        assert_eq!(input.len(),4);assert_eq!(std::mem::size_of::<Key>(),20);assert_eq!(std::mem::size_of::<Option<Contact>>(),176);
         let mut b=Backend::new();b.world.gravity=Vector::ZERO;let mut proxies=Proxies::default();proxies.prepare(&mut b,&input).unwrap();
         let first=input.iter().next().unwrap();let m=glam::DMat4::from_cols_array_2d(&first.matrix);let(_,q,_)=m.to_scale_rotation_translation();
         let position=m.transform_point3(glam::dvec3(0.,1.4,3.));let velocity=q*glam::dvec3(0.,0.,-6.);

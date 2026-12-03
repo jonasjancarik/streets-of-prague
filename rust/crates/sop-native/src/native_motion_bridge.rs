@@ -880,7 +880,10 @@ impl NativeMotionBridge {
                     [g.walker.x, g.walker.y]
                 };
                 match state.begin_step(sequence, dt, eye, world, input) {
-                    Ok(mut effects) => effects
+                    Ok(mut effects) => {
+                        let retain=trams.as_ref().is_some_and(|frame|frame.rigid());
+                        effects.retain_external_contacts(retain);
+                        let result=effects
                         .with_inputs(|input| after_bags(input, game, traffic, motion))
                         .and_then(|()| {
                             motion
@@ -895,8 +898,17 @@ impl NativeMotionBridge {
                                 })
                                 .and_then(|()| {if let Some(frame)=trams.take(){motion.collide_trams(game,&mut Access(traffic),world,&mut effects,frame)}else{Ok(())}})
                                 .map_err(Error::Motion)
-                        }),
-                    Err(e) => Err(Error::Cycle(e)),
+                        });
+                        // Even a fused partial error releases every unused
+                        // pre-solver credit once, after its final Source pass.
+                        let finished=if retain{effects.finish_external_contacts().map_err(Error::Motion)}else{Ok(())};
+                        result.and(finished)
+                    },
+                    Err(e) => {
+                        #[cfg(feature="rapier-physics")]
+                        state.cancel_external(input.crowd).map_err(Error::Cycle)?;
+                        Err(Error::Cycle(e))
+                    },
                 }
             } else {
                 motion

@@ -264,7 +264,11 @@ impl State {
             let p = o.service.line_for(v).at(v.station + i as f64 * 60.);
             Some(([p.x, p.y], [p.x, p.y]))
         });
-        missing.into_iter().chain(ahead)
+        #[cfg(feature="rapier-physics")]
+        let physics=self.owner.iter().flat_map(|o|o.physics_needed()).map(|b|([b[0],b[1]],[b[2],b[3]]));
+        #[cfg(not(feature="rapier-physics"))]
+        let physics=std::iter::empty();
+        missing.into_iter().chain(ahead).chain(physics)
     }
     pub fn rows(
         &mut self,
