@@ -169,7 +169,7 @@ impl Mask {
         ensure!(
             limits.input_vertices <= 1_048_576
                 && limits.output_vertices <= 1_048_576
-                && limits.footprints <= 4096
+                && limits.footprints <= 8192
                 && limits.bytes <= 128 * 1024 * 1024
                 && limits.work <= SOURCE_GROUND_WORK,
             "stair ground admitted limits"

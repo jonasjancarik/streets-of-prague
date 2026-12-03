@@ -250,7 +250,7 @@ fn cell(x: f64) -> i32 {
     (x / 16.).floor() as i32
 }
 impl Index {
-    fn retained_bytes(&self) -> usize {
+    pub(crate) fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.prisms.capacity() * std::mem::size_of::<Prism>()
             + self

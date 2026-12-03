@@ -4,6 +4,7 @@ use crate::bounded::Polygon;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 mod sound_patio;
+pub(crate) mod effective_areas;
 const CELL: f64 = 16.0;
 const MAX_POINTS: usize = 1_048_576;
 const MAX_REFERENCES: usize = 1_048_576;
@@ -137,6 +138,43 @@ impl SoundTile {
             }
         }
         serde_json::from_slice(&raw).map_err(|_| Error::Invalid)
+    }
+    fn apply_patches(&mut self) -> Result<[bool;5]> {
+        self.validate()?;
+        let mut dry=Vec::new();let mut lush=Vec::new();
+        for p in &self.plots {
+            let h=sound_patio::hash(&format!("{}/lawn",p.b));
+            if h<0.3 {dry.push(vec![p.ring.clone()]);}
+            else if h>0.75 {lush.push(vec![p.ring.clone()]);}
+        }
+        let mut changed=[false,self.patches.bed.is_some(),self.patches.pool.is_some(),!dry.is_empty(),!lush.is_empty()];
+        let mut patios = sound_patio::patios(self)?;
+        if let Some(mut p) = self.patches.paving.take() {
+            p.append(&mut patios);
+            patios = p;
+        }
+        changed[0] = !patios.is_empty();
+        if !patios.is_empty() {
+            self.areas
+                .entry("square".into())
+                .or_default()
+                .append(&mut patios);
+        }
+        if let Some(mut bed) = self.patches.bed.take() {
+            self.areas
+                .entry("worn".into())
+                .or_default()
+                .append(&mut bed);
+        }
+        if let Some(pool) = self.patches.pool.take() {
+            self.areas.insert("pool".into(), pool);
+        }
+        if !dry.is_empty(){self.areas.insert("plot_dry".into(),dry);}
+        if !lush.is_empty(){self.areas.insert("plot_lush".into(),lush);}
+        // Both existing consumers may call this cold helper. Consumed Source
+        // offers cannot append the same patio or patch a second time.
+        self.plots.clear();
+        Ok(changed)
     }
     fn validate(&self) -> Result<()> {
         if self.areas.len() + self.roads.len() > 1024
@@ -391,26 +429,7 @@ impl PreparedTile {
             return Err(Error::Missing(Missing::SourceOverrides));
         }
         tile.validate()?;
-        let mut patios = sound_patio::patios(&tile)?;
-        if let Some(mut p) = tile.patches.paving.take() {
-            p.append(&mut patios);
-            patios = p;
-        }
-        if !patios.is_empty() {
-            tile.areas
-                .entry("square".into())
-                .or_default()
-                .append(&mut patios);
-        }
-        if let Some(mut bed) = tile.patches.bed.take() {
-            tile.areas
-                .entry("worn".into())
-                .or_default()
-                .append(&mut bed);
-        }
-        if let Some(pool) = tile.patches.pool.take() {
-            tile.areas.insert("pool".into(), pool);
-        }
+        tile.apply_patches()?;
         let mut foot = Regions::default();
         fn add(
             out: &mut Regions,

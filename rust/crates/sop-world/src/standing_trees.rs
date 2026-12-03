@@ -408,6 +408,13 @@ impl Environment for Ground<'_> {
     }
 }
 pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
+    prepare_source(world,raw,bytes,None)
+}
+pub(crate) fn prepare_with_effective_areas(world:&World,raw:&[u8],bytes:usize,patches:&crate::sound_surface::effective_areas::Receipt)->Result<Prepared>{
+    patches.check(world,raw)?;
+    prepare_source(world,raw,bytes,Some(patches))
+}
+fn prepare_source(world:&World,raw:&[u8],bytes:usize,patches:Option<&crate::sound_surface::effective_areas::Receipt>)->Result<Prepared>{
     ensure!(
         bytes <= PREPARATION_BYTES && raw.len() <= 16 * 1024 * 1024,
         "standing source preparation budget"
@@ -417,6 +424,7 @@ pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
         .checked_mul(12)
         .and_then(|n| n.checked_add(65536))
         .context("standing source bound")?;
+    let source_bytes=crate::streaming::checked_bytes([source_bytes,if patches.is_some(){crate::sound_surface::effective_areas::areas_bytes(&world.tiles[0].metadata.areas)?}else{0}])?;
     // The existing16MiB phase now also escrows ALL source cell counters and
     // per-instance fall state before Canvas/placement or runtime allocation.
     // This is a staging bound; only real capacities enter cache retained bytes.
@@ -439,6 +447,9 @@ pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
         size: [d.bounds[2] - d.bounds[0], d.bounds[3] - d.bounds[1]],
         origin: [-d.bounds[0], -d.bounds[1]],
     };
+    let areas=if patches.is_some(){
+        world.tiles[0].metadata.areas.clone()
+    }else{
     ensure!(
         d.plots.is_empty(),
         "standing Source plot/patio producer unavailable"
@@ -459,6 +470,8 @@ pub fn prepare(world: &World, raw: &[u8], bytes: usize) -> Result<Prepared> {
     if let Some(p) = d.patches.get("pool") {
         areas.insert("pool".into(), p.clone());
     }
+        areas
+    };
     let solid = d.solid.filter(|_| world.tiles[0].metadata.ipr.is_some());
     let mut buildings = d
         .buildings

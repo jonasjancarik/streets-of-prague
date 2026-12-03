@@ -460,7 +460,7 @@ impl TileBytes {
         let coverage_bytes=checked_bytes(coverage.iter().map(crate::native_wires::Coverage::temporary_bytes))?;
         let shell_input_bytes=self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes));
         metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),shell_input_bytes])?;
-        let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
+        let mut tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
         let hides=sources.as_deref().map(|s|s.shelter_hides(self.id).map(|v|v.collect::<Vec<_>>())).transpose()?.unwrap_or_default();
         let shelter_inputs=crate::stop_shelters::Inputs::decode(&index,self.id,&decoded_metadata,&hides,sources.as_ref().is_some_and(|s|s.shelter_porch(self.id)),crate::stop_shelters::PREPARATION_BYTES)?.source_digest(source_digest);
         if shelter_inputs.has_glass(){ensure!(sources.as_ref().is_some_and(|s|s.known()),"Source shelter requires actual effective landmark context");}
@@ -534,12 +534,14 @@ impl TileBytes {
             let source = sources
                 .as_ref()
                 .context("effective source context is not ready")?;
-            let tile = crate::sound_surface::SoundTile::decode(&decoded_metadata)?;
-            Ok((source, tile))
+            let mut sound_tile = crate::sound_surface::SoundTile::decode(&decoded_metadata)?;
+            let available=physics_budget::INPUT_BYTES.checked_sub(metadata_budget).context("effective patches remaining input category")?;
+            let patches=crate::sound_surface::effective_areas::Receipt::apply(&mut sound_tile,&mut tile,&index,&decoded_metadata,available)?;
+            Ok((source, sound_tile, patches))
         })()
         .map_err(|e| format!("{e:#}"));
-        let (sound, carriageway) = match fields {
-            Ok((source, tile)) => {
+        let (sound, carriageway, effective_patches) = match fields {
+            Ok((source, tile, patches)) => {
                 // Current native profile disables bridge preview. The source
                 // Hus/withPatches changes do not touch these five road groups.
                 // Prepare independently of foot/passage success on the same
@@ -561,10 +563,12 @@ impl TileBytes {
                         .prepare_sound(self.id, tile)
                         .map_err(|e| format!("{e:#}")),
                     road,
+                    Ok(patches),
                 )
             }
-            Err(error) => (Err(error.clone()), Err(error)),
+            Err(error) => (Err(error.clone()), Err(error.clone()), Err(error)),
         };
+        metadata_budget=checked_bytes([metadata_budget,effective_patches.as_ref().map_or_else(|e|e.capacity(),|p|p.added_bytes)])?;
         let sound_bytes = sound.as_ref().map_or_else(
             |e| e.capacity(),
             crate::sound_surface::PreparedTile::retained_bytes,
@@ -922,7 +926,7 @@ impl TileBytes {
             self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facade_staging_bytes,
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
         let tree_budget=worker_bytes.checked_sub(tree_live).map(|n|n.min(crate::standing_trees::PREPARATION_BYTES));
-        match tree_budget.map_or_else(||Err(anyhow::anyhow!("standing actual worker phase unavailable")),|budget|crate::standing_trees::prepare(&world,&decoded_metadata,budget)){
+        match tree_budget.map_or_else(||Err(anyhow::anyhow!("standing actual worker phase unavailable")),|budget|match effective_patches.as_ref(){Ok(p)=>crate::standing_trees::prepare_with_effective_areas(&world,&decoded_metadata,budget,p),Err(_)=>crate::standing_trees::prepare(&world,&decoded_metadata,budget)}){
             Ok(prepared)=>world.standing=Some(prepared),Err(error)=>world.standing_error=Some(format!("{error:#}")),
         }
         }
@@ -1039,7 +1043,12 @@ impl TileBytes {
             let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);
             (||->Result<Option<crate::land_use::Prepared>>{
                 let preparation_bytes=worker_bytes.checked_sub(live).context("land final phase budget")?.min(crate::land_use::PREPARATION_BYTES);
-                let extra_peak=crate::land_use::validate_extra(&self.metadata,preparation_bytes)?;
+                let extra_peak=match effective_patches.as_ref(){
+                    Ok(p)=>{p.check(&world,&decoded_metadata)?;p.preparation_peak},
+                    // Preserve the existing raw/no-extra profile. A missing
+                    // producer still refuses genuine nonempty plot/patch data.
+                    Err(_)=>crate::land_use::validate_extra(&decoded_metadata,preparation_bytes)?,
+                };
                 // The96MiB packet contract belongs to the captured R1 builder.
                 // Ordinary packets retain their existing layout and are charged
                 // in full by Streaming's residency admission. Their land output

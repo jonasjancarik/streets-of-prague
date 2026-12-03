@@ -71,6 +71,8 @@ pub const SPECS: &[Spec] = &[
     spec!("ipr_meadow", 13, [110, 138, 78], 2),
     spec!("ipr_shrubs", 15, [93, 107, 60], 3),
     spec!("ipr_bed", 25, [111, 91, 67], 0),
+    Spec{name:"plot_dry",pattern:0,rgb:[184,168,104],alpha:0.2,season:0},
+    Spec{name:"plot_lush",pattern:0,rgb:[58,92,42],alpha:0.22,season:0},
     Spec {
         name: "worn_edge",
         pattern: 8,
@@ -89,6 +91,7 @@ pub const SPECS: &[Spec] = &[
     spec!("wood", 6, [57, 74, 43], 0),
     spec!("wood_clearing", 13, [110, 138, 78], 2),
     spec!("pitch", 7, [98, 138, 80], 4),
+    spec!("pool", 0, [98, 174, 194], 0),
 ];
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -176,8 +179,10 @@ pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
 // Ujezd1_2 consumes79.6M before its requested dry land layers even start;
 // the former100M total could permanently refuse ordinary walking residency.
 // Keep a finite shared bound for the complete candidate, with every prior
-// and land operation still billed. This is not a frame-time qualification.
-pub const WORK: u64 = 200_000_000;
+// and land operation still billed. Actual complete55_54 needs220,719,776
+// after its125,994,280 prior Source operations. This is not a frame-time
+// qualification; packet/phase/cancellation bounds are unchanged.
+pub const WORK: u64 = 250_000_000;
 const MAX_PARTS: usize = 2048;
 #[derive(Clone, Copy)]
 pub struct Budget {
@@ -234,13 +239,16 @@ fn bounds(p: impl Iterator<Item = [f64; 2]>) -> [f64; 4] {
 fn mesh_bytes(m: &Mesh) -> usize {
     pavement_laying::mesh_bytes(m)
 }
+// Dense real Source55_54 park needs more than262144 raw corners; the
+// complete layer still fits64MiB including old/new Vec overlap. Draws retain
+// the same8192-triangle chunks and2048-part guard.
 fn append(out: &mut Mesh, t: [[f64; 3]; 3]) -> Result<()> {
     ensure!(
-        out.vertices.len() + 3 <= 262144,
+        out.vertices.len() + 3 <= 524288,
         "land complete layer corners"
     );
     if out.vertices.capacity() < out.vertices.len() + 3 {
-        let n = (out.vertices.capacity().max(64) * 2).min(262144);
+        let n = (out.vertices.capacity().max(64) * 2).min(524288);
         out.vertices.try_reserve_exact(n - out.vertices.len())?;
     }
     out.triangle(
@@ -395,7 +403,7 @@ pub fn prepare(
                 let first = output.vertices.len();
                 authored.intersect_source_cancellable(&candidates, Some(cancel), |t| {
                     let next = if output.vertices.capacity() < output.vertices.len() + 3 {
-                        (output.vertices.capacity().max(64) * 2).min(262144)
+                        (output.vertices.capacity().max(64) * 2).min(524288)
                             * size_of::<GeneralVertex>()
                     } else {
                         0

@@ -76,7 +76,7 @@ impl Inputs {
             }
             let raw = source.read(&format!("tiles/{i}_{j}.json")).await?;
             ensure!(
-                raw.len() <= 256 * 1024,
+                raw.len() <= 512 * 1024,
                 "shell actual neighbor encoded bound"
             );
             ensure!(
