@@ -66,6 +66,7 @@ fn carried_parcel_uses_the_same_ground_list_and_refuses_unready_drop_atomically(
     assert_eq!(carried.carried(), Some(BagColour::Parcel));
 }
 impl Ground for World {
+    fn ready_region(&self,b:[[f64;2];2])->bool{b.iter().flatten().all(|v|v.is_finite())&&(0..2).all(|a|b[0][a]<=b[1][a])&&(!self.edge||b[1][0]<20.)}
     fn height(&self, _: f64, _: f64) -> f64 {
         0.
     }

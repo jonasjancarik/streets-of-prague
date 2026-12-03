@@ -4,8 +4,8 @@ use super::*;
 use crate::driving::cycle::RiderLook;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SpawnAt {
-    point: [f64; 2],
-    rider: Option<RiderLook>,
+    pub(super) point: [f64; 2],
+    pub(super) rider: Option<RiderLook>,
 }
 pub(super) fn revive(p: &mut Person) {
     p.hurt = None;

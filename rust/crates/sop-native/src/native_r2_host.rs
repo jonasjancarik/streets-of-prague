@@ -274,23 +274,24 @@ impl App {
             .chain(self.city_motion.iter().flat_map(|m|m.0.loose()).map(|v|&v.vehicle().car).filter(|c|near(c.x,c.y,c.speed())))
             .map(|c|{let spin=c.external_motion.map_or(c.w.abs(),|m|glam::DVec3::from_array(m.angular_velocity).length());c.speed().max(c.vmax())+spin*c.dimensions().length}).fold(0.,f64::max);
         ensure!(peer_speed.is_finite(),"R2 actual incoming rider velocity bound");
+        // Reserve real civilian/Look/bag obligations for every mounted Source
+        // peer, including far legacy peers. This does not admit extra bodies or
+        // demand speculative birth geometry before an actual contact occurs.
+        for (v,held) in self.city_traffic.iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()))))
+            .chain(self.city_motion.iter().flat_map(|m|m.0.loose().iter().map(|a|(a.vehicle(),a.held())))) {
+            if Some(v.id())==owned_id||held{continue;}
+            if let Some(rider)=v.car.cycle_rider(){
+                if rider_count==riders.len(){hold!("actual_rider_capacity");}
+                riders[rider_count]=Some(crate::native_crowd::rider_reservation::Request{id:v.id(),rider,bag:v.car.courier.is_some(),region:[[v.car.x,v.car.y];2]});rider_count+=1;
+            }
+        }
+        let _=peer_speed;
         if let Some(traffic) = &self.city_traffic {
             for a in traffic.agents() {
                 let v = a.vehicle();
                 if Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||near(v.car.x, v.car.y, v.car.speed())) {
                     let held=traffic.actor_held(v.id());
                     if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
-                    if !held && let Some(rider)=v.car.cycle_rider(){
-                        if v.support.level!=Some(0)||v.support.height.is_none(){hold!("actual_rider_level_support");}
-                        if rider_count==riders.len(){hold!("actual_rider_capacity");}
-                        let d=v.car.dimensions();
-                        let speed=v.car.speed().max(v.car.vmax()).max(peer_speed*2.5+3.);
-                        let reach=d.width/2.+0.5+speed*0.05+3.2+1.;
-                        riders[rider_count]=Some(crate::native_crowd::rider_reservation::Request{
-                            id:v.id(),rider,bag:v.car.courier.is_some(),
-                            region:[[v.car.x-reach,v.car.y-reach],[v.car.x+reach,v.car.y+reach]],
-                        });rider_count+=1;
-                    }
                     if ridden_plan.contains(v.id()){continue;}
                     let pose = if held { traffic.poses().iter().find(|p|p.id==v.id()).map(|p|p.transform)
                         .or_else(||traffic.cycle_poses().iter().find(|p|p.id==v.id()).map(|p|p.transform))

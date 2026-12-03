@@ -8469,6 +8469,8 @@ impl ApplicationHandler<Event> for App {
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]]))
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
+                    #[cfg(feature="rapier-physics")]
+                    stream.set_rider_support(self.cycle_contacts.as_ref().and_then(|c|c.support_region()));
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,
                         StreamView {
