@@ -40,7 +40,7 @@ const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<Option<[[f64;2];2]>>()+32*10
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>()
-    +std::mem::size_of::<worker_pool::SourceWorkerPool>()
+    +std::mem::size_of::<worker_pool::SourceWorkerPool>()+std::mem::size_of::<Option<Ticket>>() /* required Source-credit hold */
     +std::mem::size_of::<Option<Arc<TrackedAssets>>>()+std::mem::size_of::<TrackedAssets>()+2*std::mem::size_of::<usize>()+4096
     +51*(std::mem::size_of::<Vec<usize>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<std::sync::Weak<World>>>());
 pub struct StreamView {
@@ -645,7 +645,7 @@ impl Streaming {
             // A refused mandatory actor transaction needs residency room, not
             // the source cooker's entire worker reservation. The typed exact
             // byte request remains with its real owner until admission.
-            let mandatory_residency=self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.rider_support.is_some();
+            let mandatory_residency=self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.rider_support.is_some();
             if mandatory_residency {
                 demand.retain(|d| d.required);
             }

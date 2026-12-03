@@ -689,13 +689,14 @@ impl State {
             .payload
             .as_ref()
             .context("R1 actual Home World unavailable")?;
-        let source = tile
-            .physics
-            .as_ref()
-            .map_err(|e| anyhow::anyhow!("R1 actual Home source: {e}"))?
-            .as_ref()
-            .context("R1 actual Home source capture absent")?;
-        source.check_world(&index, &tile.world, home, tile.source_digest)?;
+        // A genuine coarse Home can arrive before its Source capture. Create
+        // only the prepaid, unsolved Scene now so its required Home demand can
+        // select that capture. sources_ready stays false until the exact IR is
+        // installed; an actual failed/foreign capture remains an error.
+        if let Some(source) = tile.physics.as_ref()
+            .map_err(|e| anyhow::anyhow!("R1 actual Home source: {e}"))?.as_ref() {
+            source.check_world(&index, &tile.world, home, tile.source_digest)?;
+        }
         let receipt = tile
             .bins
             .as_ref()
