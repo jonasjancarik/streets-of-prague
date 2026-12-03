@@ -531,20 +531,22 @@ impl World {
                 polys.extend(
                     m.buildings.iter().enumerate()
                         .filter(|(row,b)|!b.part&&b.minh<0.5&&!surfaces.shelter_rows.contains(&(*row as u32))&&!world.landmarks.excludes_house(*row as u32))
-                        .map(|(_,b)| &b.rings),
+                        .map(|(_,b)| (&b.rings,None)),
                 );
             } else {
-                polys.extend(m.solid.iter().enumerate().filter(|(row,_)|!world.landmarks.excludes_solid(*row as u32)).map(|(_,p)|p));
+                polys.extend(m.solid.iter().enumerate().filter(|(row,_)|!world.landmarks.replacements.iter().any(|p|p.tile==crate::streaming::TileId(m.i,m.j)&&p.solids.binary_search(&(*row as u32)).is_ok())).map(|(row,p)|(p,Some((crate::streaming::TileId(m.i,m.j),row as u32)))));
             }
-            polys.extend(m.areas.get("water").into_iter().flatten());
+            polys.extend(m.areas.get("water").into_iter().flatten().map(|p|(p,None)));
             if perimeter || world.levels.is_empty() {
                 for s in &m.structures {
-                    polys.extend(&s.polys);
+                    polys.extend(s.polys.iter().map(|p|(p,None)));
                 }
             }
         }
         // Rasterize source rings with holes using even-odd scan lines, like Grid in geo.ts.
-        for p in polys {
+        let mut landmark_cut_work=0usize;
+        for (p,owner) in polys {
+            let cut=owner.map_or(0,|(tile,row)|world.landmarks.partial_solid_work(tile,row));
             let mut y0 = f64::INFINITY;
             let mut y1 = f64::NEG_INFINITY;
             for ring in p {
@@ -579,7 +581,7 @@ impl World {
                     let end = (((pair[1] - bounds[0]) * 2. - 0.5).floor() as isize)
                         .min(width as isize - 1);
                     if end >= start as isize {
-                        world.cells[row * width + start..=row * width + end as usize].fill(1);
+                        if cut==0{world.cells[row * width + start..=row * width + end as usize].fill(1);}else{let(tile,solid)=owner.expect("typed partial solid owner");for col in start..=end as usize{landmark_cut_work=landmark_cut_work.checked_add(cut).context("landmark partial raster work overflow")?;ensure!(landmark_cut_work<=16_777_216,"landmark partial raster work bound");let x=bounds[0]+(col as f64+0.5)/2.;if !world.landmarks.excludes_solid_cell(tile,solid,[x,y]){world.cells[row*width+col]=1;}}}
                     }
                 }
             }

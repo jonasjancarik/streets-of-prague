@@ -41,6 +41,25 @@ impl Outcome {
             .iter()
             .any(|p| p.solids.binary_search(&row).is_ok())
     }
+    pub(crate) fn partial_solid_work(&self, tile: TileId, row: u32) -> usize {
+        self.replacements
+            .iter()
+            .filter(|p| p.tile == tile && p.partial_solids.binary_search(&row).is_ok())
+            .flat_map(|p| p.footprints.iter())
+            .flat_map(|p| p.iter())
+            .map(Vec::len)
+            .sum()
+    }
+    pub(crate) fn excludes_solid_cell(&self, tile: TileId, row: u32, point: [f64; 2]) -> bool {
+        self.replacements
+            .iter()
+            .filter(|p| p.tile == tile && p.partial_solids.binary_search(&row).is_ok())
+            .any(|p| {
+                p.footprints
+                    .iter()
+                    .any(|poly| in_polygon(poly, point[0], point[1]))
+            })
+    }
     pub fn excludes_house(&self, row: u32) -> bool {
         self.replacements
             .iter()
@@ -50,7 +69,10 @@ impl Outcome {
         // The reused ordered mip helper owns one4B zero-flip uniform through
         // its submission. Keep this conservative cold overlap charged with the
         // page, independently of the exact retained renderer byte counters.
-        self.replacements.iter().map(|p| p.model.gpu_bytes()+4).sum()
+        self.replacements
+            .iter()
+            .map(|p| p.model.gpu_bytes() + 4)
+            .sum()
     }
     pub fn retained_bytes(&self) -> usize {
         self.replacements.capacity() * size_of::<Arc<Replacement>>()
@@ -241,6 +263,7 @@ impl Inputs {
                         n.checked_add(tile.ipr.as_ref().map_or(0, |p| p.triangles as usize) * 136)
                     })
                     .and_then(|n| n.checked_add(64 * 1024))
+                    .and_then(|n| n.checked_add(footprint_preparation_bytes(entry).ok()?))
                     .context("landmark complete plan envelope overflow")?;
                 ensure!(
                     plan <= crate::models::landmarks::PREPARATION_BYTES

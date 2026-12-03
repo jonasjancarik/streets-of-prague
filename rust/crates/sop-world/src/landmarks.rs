@@ -25,6 +25,8 @@ pub struct Replacement {
     pub model: Arc<Prepared>,
     pub parents: Vec<u32>,
     pub solids: Vec<u32>,
+    pub partial_solids: Vec<u32>,
+    pub footprints: Vec<Polygon>,
     pub houses: Vec<u32>,
     pub ipr_digest: [u8; 32],
     pub digest: [u8; 32],
@@ -136,6 +138,7 @@ impl Replacement {
             }
         }
         let mut solids = Vec::new();
+        let mut partial_solids = Vec::new();
         let mut houses = Vec::new();
         let mut edge_work = 0usize;
         for (row, rings) in tile.solid.iter().enumerate() {
@@ -178,13 +181,11 @@ impl Replacement {
                     .flatten()
                     .any(|p| in_polygon(rings, p[0], p[1]));
             if touched {
-                // Refuse ambiguous shared solids rather than clearing another
-                // building's contribution or erasing an arbitrary footprint.
-                ensure!(
-                    !crossing && rings.iter().flatten().all(|&p| hide(p)),
-                    "landmark solid overlaps another original owner"
-                );
-                solids.push(row as u32);
+                if !crossing && rings.iter().flatten().all(|&p| hide(p)) {
+                    solids.push(row as u32);
+                } else {
+                    partial_solids.push(row as u32);
+                }
             }
         }
         for (row, b) in tile.buildings.iter().enumerate() {
@@ -198,19 +199,51 @@ impl Replacement {
                 houses.push(row as u32);
             }
         }
+        let footprints = if partial_solids.is_empty() {
+            Vec::new()
+        } else {
+            let mut p = entry.polygons.clone();
+            if let Some(porch) = porch {
+                p.push(porch.clone());
+            }
+            p
+        };
         let mut identity = Vec::new();
-        identity.try_reserve_exact(64 + parents.len() * 4 + solids.len() * 4 + houses.len() * 4)?;
+        identity.try_reserve_exact(
+            128 + parents.len() * 4
+                + solids.len() * 4
+                + houses.len() * 4
+                + partial_solids.len() * 4
+                + footprint_preparation_bytes(entry)?,
+        )?;
         identity.extend(model.digest);
         let ipr_digest = asset_hash::sha256(raw);
         identity.extend(ipr_digest);
         for &v in parents.iter().chain(&solids).chain(&houses) {
             identity.extend(v.to_le_bytes());
         }
+        identity.extend((partial_solids.len() as u64).to_le_bytes());
+        for &row in &partial_solids {
+            identity.extend(row.to_le_bytes());
+        }
+        for polygon in &footprints {
+            identity.extend((polygon.len() as u64).to_le_bytes());
+            for ring in polygon {
+                identity.extend((ring.len() as u64).to_le_bytes());
+                for point in ring {
+                    for v in point {
+                        identity.extend(v.to_bits().to_le_bytes());
+                    }
+                }
+            }
+        }
         Ok(Self {
             tile: id,
             model,
             parents,
             solids,
+            partial_solids,
+            footprints,
             houses,
             ipr_digest,
             digest: asset_hash::sha256(&identity),
@@ -223,10 +256,42 @@ impl Replacement {
         size_of::<Self>()
             + self.parents.capacity() * 4
             + self.solids.capacity() * 4
+            + self.partial_solids.capacity() * 4
+            + self.footprints.capacity() * size_of::<Polygon>()
+            + self
+                .footprints
+                .iter()
+                .map(|p| {
+                    p.capacity() * size_of::<Vec<[f64; 2]>>()
+                        + p.iter().map(|r| r.capacity() * 16).sum::<usize>()
+                })
+                .sum::<usize>()
             + self.houses.capacity() * 4
             + self.model.retained_bytes()
             + 2 * size_of::<usize>()
     }
+}
+pub(crate) fn footprint_preparation_bytes(entry: &LandmarkEntry) -> Result<usize> {
+    let points = entry
+        .polygons
+        .iter()
+        .flat_map(|p| p.iter())
+        .map(Vec::len)
+        .sum::<usize>();
+    ensure!(points <= 262_144, "landmark footprint vertex bound");
+    points
+        .checked_mul(48)
+        .and_then(|n| {
+            n.checked_add(
+                entry
+                    .polygons
+                    .iter()
+                    .map(|p| p.len() * 72 + 72)
+                    .sum::<usize>(),
+            )
+        })
+        .and_then(|n| n.checked_add(1024))
+        .context("landmark footprint clone/identity envelope")
 }
 fn proper_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {

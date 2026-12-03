@@ -13,6 +13,7 @@ use std::{
     sync::{Arc, Weak},
 };
 pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
+pub const ATLAS_2K_BYTES: usize = 96 * 1024 * 1024;
 pub const MAX_VERTICES: usize = 200_000;
 pub const MAX_TRIANGLES: usize = 200_000;
 #[repr(C)]
@@ -330,7 +331,12 @@ impl Prepared {
             .and_then(|n| n.checked_add(4 * rgba + 64 * 1024))
             .context("landmark atlas preparation overflow")?;
         ensure!(
-            phase <= budget.min(PREPARATION_BYTES),
+            phase
+                <= budget.min(if self.texture.size.into_iter().all(|n| n <= 2048) {
+                    ATLAS_2K_BYTES
+                } else {
+                    PREPARATION_BYTES
+                }),
             "landmark atlas actual worker envelope"
         );
         let mut reader = image::ImageReader::with_format(
