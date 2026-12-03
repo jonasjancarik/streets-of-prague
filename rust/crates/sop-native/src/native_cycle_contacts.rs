@@ -64,7 +64,14 @@ struct ActualThrow {
     position: [f64; 3],
     prepared: Option<ejection::PreparedThrow>,
 }
+#[cfg(feature="rapier-physics")]
+#[path="native_cycle_support.rs"]
+mod contact_support;
 pub struct NativeCycleContacts {
+    #[cfg(feature="rapier-physics")]
+    contact_scope: Option<(u64,u64)>,
+    #[cfg(feature="rapier-physics")]
+    contact_support: Option<contact_support::Hold>,
     #[cfg(feature = "rapier-physics")]
     actual: Option<ActualThrow>,
     #[cfg(feature = "rapier-physics")]
@@ -119,6 +126,8 @@ impl NativeCycleContacts {
             {
                 std::mem::size_of::<Option<ActualThrow>>()
                     + std::mem::size_of::<Option<[[f64; 2]; 2]>>()
+                    + std::mem::size_of::<Option<contact_support::Hold>>()
+                    + std::mem::size_of::<Option<(u64,u64)>>()
             }
             #[cfg(not(feature = "rapier-physics"))]
             {
@@ -170,6 +179,8 @@ impl NativeCycleContacts {
                 .map_err(Error::Ejection)?;
         }
         self.support = None;
+        self.contact_support=None;
+        self.contact_scope=None;
         if let Some((token, _)) = self.external.take() {
             crowd.release_r2_ejections(token).map_err(Error::Crowd)?;
         }
@@ -228,6 +239,10 @@ impl NativeCycleContacts {
         Ok(Self {
             #[cfg(feature = "rapier-physics")]
             actual: None,
+            #[cfg(feature="rapier-physics")]
+            contact_scope: None,
+            #[cfg(feature="rapier-physics")]
+            contact_support: None,
             #[cfg(feature = "rapier-physics")]
             support: None,
             _actual_charge: budget
@@ -251,16 +266,19 @@ impl NativeCycleContacts {
     }
     #[cfg(feature = "rapier-physics")]
     pub(crate) fn held(&self) -> bool {
-        self.actual.is_some()
+        self.actual.is_some() || self.contact_support.is_some()
     }
     #[cfg(feature = "rapier-physics")]
     pub(crate) fn support_region(&self) -> Option<[[f64; 2]; 2]> {
-        self.support
+        match (self.support,self.contact_support.as_ref().map(|h|h.region)){
+            (Some(a),Some(b))=>Some([[a[0][0].min(b[0][0]),a[0][1].min(b[0][1])],[a[1][0].max(b[1][0]),a[1][1].max(b[1][1])]]),
+            (a,b)=>a.or(b),
+        }
     }
     pub(crate) fn held_scope(&self) -> Option<(u64, u64)> {
         #[cfg(feature = "rapier-physics")]
         {
-            self.actual.as_ref().map(|a| a.stamp)
+            self.actual.as_ref().map(|a| a.stamp).or_else(||self.contact_support.as_ref().map(|h|h.scope()))
         }
         #[cfg(not(feature = "rapier-physics"))]
         {
@@ -380,7 +398,7 @@ impl NativeCycleContacts {
     pub(super) fn retains_external(&self) -> bool {
         #[cfg(feature = "rapier-physics")]
         {
-            self.external.is_some()
+            self.external.is_some() || self.contact_scope.is_some()
         }
         #[cfg(not(feature = "rapier-physics"))]
         {
@@ -449,15 +467,33 @@ impl NativeCycleContacts {
             serde_json::Value::Null
         }
     }
+    fn contact_support_status(&self)->serde_json::Value{
+        #[cfg(feature="rapier-physics")]
+        {self.contact_support.as_ref().map_or(serde_json::Value::Null,contact_support::Hold::status)}
+        #[cfg(not(feature="rapier-physics"))]
+        {serde_json::Value::Null}
+    }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"actual_birth":self.actual_status(),"last_external_refusal":self.last_external_refusal.map(|e|format!("{e:?}")),"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground","courier_cycle_box_transfer"]})
+        serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"actual_birth":self.actual_status(),"contact_support":self.contact_support_status(),"last_external_refusal":self.last_external_refusal.map(|e|format!("{e:?}")),"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground","courier_cycle_box_transfer"]})
     }
 }
 impl<G: Ground> CycleEffects for Step<'_, '_, G> {
+    #[cfg(feature="rapier-physics")]
+    fn contact_support_pending(&self)->bool{self.owner.contact_support.is_some()}
+    #[cfg(feature="rapier-physics")]
+    fn prepare_contact_support(&mut self,bodies:&[(Key,native_motion::Body<'_>)])->Result<(),native_motion::Error>{
+        self.owner.prepare_contact_support(self.world,bodies)
+    }
     fn begin_external_contacts(
         &mut self,
         stamp: Option<(u64, u64)>,
     ) -> Result<(), native_motion::Error> {
+        #[cfg(feature="rapier-physics")]
+        if let Some(scope)=stamp {
+            if self.owner.contact_scope.is_some_and(|old|old!=scope){return Err(native_motion::Error::Sequence);}
+            self.owner.contact_scope=Some(scope);
+            self.owner.source_open=true;
+        }
         #[cfg(feature = "rapier-physics")]
         if let Some((_, expected)) = &self.owner.external {
             if stamp != Some(*expected) {

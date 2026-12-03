@@ -176,6 +176,19 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
             (None, None) => self.base.pair_mut(a, b),
         }
     }
+    fn resume_contact_support(&mut self,key:Key,world:&impl Ground)->Result<(),Error>{
+        if let Some(i)=self.medical_index(key){
+            let r=&self.medical.as_deref().unwrap().rigs()[i];
+            if !sop_core::play::native_car::ready(&r.vehicle.car,world,0.05){return Err(Error::Unready);}
+            presentation::car_transform(&r.vehicle.car,&r.vehicle.support,world).map_err(|_|Error::MissingBody)?;return Ok(());
+        }
+        if let Some(i)=self.index(key){
+            let c=&mut self.cars_mut()[i];
+            if !sop_core::play::native_car::ready(&c.vehicle.car,world,0.05){return Err(Error::Unready);}
+            let pose=presentation::car_transform(&c.vehicle.car,&c.vehicle.support,world).map_err(|_|Error::MissingBody)?;
+            c.held=false;c.transform=pose;Ok(())
+        }else{self.base.resume_contact_support(key,world)}
+    }
     fn refresh_transform(&mut self, key: Key, world: &impl Ground) -> Result<(), Error> {
         if let Some(i)=self.medical_index(key){let r=&mut self.medical.as_deref_mut().unwrap().rigs_mut()[i];r.transform=presentation::car_transform(&r.vehicle.car,&r.vehicle.support,world).map_err(|_|Error::Unready)?;return Ok(());}
         if let Some(i) = self.index(key) {

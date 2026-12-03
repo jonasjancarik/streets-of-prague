@@ -325,6 +325,19 @@ impl HostBodies for Bodies<'_> {
             None
         }
     }
+    fn resume_contact_support(&mut self,key:Key,world:&impl Ground)->Result<(),native_motion::Error>{
+        let body=HostBodies::body(self,key).ok_or(native_motion::Error::MissingBody)?;
+        if !body.held{return Ok(());}
+        if !native_car::ready(body.car,world,0.05){return Err(native_motion::Error::Unready);}
+        let (support,pose)=ready_pose(body.car,body.support,world).map_err(|_|native_motion::Error::MissingBody)?;
+        if key==self.controlled_key(){
+            self.game.car_support=support;self.game.car_held=false;
+            let motion=if self.player.city.is_some(){&mut self.player.return_motion}else{&mut self.player.original_motion};
+            motion.held=false;motion.transform=Some(pose);
+        }else if key==Key::Foreground&&let Some(p)=&mut self.player.parked{p.support=support;p.motion.held=false;p.motion.transform=Some(pose);}
+        else{return Err(native_motion::Error::MissingBody);}
+        Ok(())
+    }
     fn refresh_transform(
         &mut self,
         key: Key,

@@ -54,3 +54,21 @@ Source save, rolling E, menu reload and a fresh process. R2's complete required
 terrain/static union must be ready; the observer does not waive support or
 collision limits. Native haptic output and global circulation/density remain
 separate required work.
+
+Late Source car/tram contacts retain their existing Contacts cursor when the
+actual car footprint is temporarily absent. The witness stores at most two full
+body keys, canonical poses/dimensions and the sealed owner/sequence; it pins no
+World or GPU resource. Only the exact current readiness region becomes mandatory
+residency. It does not reserve a Source cook worker or advance a movement clock.
+
+This also works for a zero-rider batch: loading support is not an ejection and
+requires no invented rider token. Resume revalidates the same body, clears only
+its support hold, then delivers the original contact once. Rider-choice support
+can coexist with this body support under the same prefix; cancellation clears
+both. GPU recreation preserves CPU state, while a semantic reset discards it.
+
+The focused CPU replay uses the R31 SUV83:g2/tram401 pose and canonical SUV
+geometry on analytic NativeKnown support. It checks the missing tile 51_62 footprint,
+three unchanged retries, no RNG/birth/lease/clock replay, one contact and duplicate
+rejection. Real terrain and ordinary-control acceptance remain with the existing
+line 9 observer. The failed R31 receipt 1796328263417-21808 remains failed.

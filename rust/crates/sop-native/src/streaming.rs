@@ -644,7 +644,7 @@ impl Streaming {
             // A refused mandatory actor transaction needs residency room, not
             // the source cooker's entire worker reservation. The typed exact
             // byte request remains with its real owner until admission.
-            let mandatory_residency=self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some();
+            let mandatory_residency=self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.rider_support.is_some();
             if mandatory_residency {
                 demand.retain(|d| d.required);
             }

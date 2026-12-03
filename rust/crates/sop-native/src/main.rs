@@ -3503,7 +3503,7 @@ impl App {
                     self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population});
                     self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Contacts});
                     #[cfg(feature="rapier-physics")]
-                    self.physics.r2_consumer_wait(Some("actual_rider_source_birth"));
+                    self.physics.r2_consumer_wait(Some("actual_contact_source_readiness"));
                     self.streaming.as_mut().context("actual held navigation")?.navigation.hold_city(scope)?;
                     return Ok(());
                 }
