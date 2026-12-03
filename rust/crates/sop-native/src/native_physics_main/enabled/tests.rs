@@ -89,7 +89,7 @@ fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
 #[test]
 fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
     assert_eq!((record_budget(false),shape_budget(false)),(2*1024*1024,94*1024*1024));
-    assert_eq!((record_budget(true),shape_budget(true)),(19*1024*1024,109*1024*1024));
+    assert_eq!((record_budget(true),shape_budget(true)),(19*1024*1024,125*1024*1024));
     assert_eq!(record_budget(false)+shape_budget(false),SCENE_RESERVATION);assert_eq!(record_budget(true)+shape_budget(true),super::super::R2_SCENE_RESERVATION);
     assert!(scene_inline_bytes()>=std::mem::size_of::<Scene>());
 }
@@ -99,20 +99,20 @@ fn r2_scene_credit_is_real_before_allocation_and_retained_until_acknowledged(){
     let r1=old.map_scope.as_ref().unwrap().clone();old.reset();old.enable_r2(true).unwrap();
     let model=Arc::new(PreparedBins::prepare().unwrap());let before=cache.counts().cpu_bytes;
     assert!(old.configure(2,r1.clone(),model.clone(),&game.car,LegacyHatchRole::NullControl,&cache).is_err());
-    assert!(old.scene.is_none());assert_eq!(cache.counts().cpu_bytes,before,"96MiB cannot be relabelled as128MiB");
+    assert!(old.scene.is_none());assert_eq!(cache.counts().cpu_bytes,before,"96MiB cannot be relabelled as the larger R2 mode reservation");
     let scope=MapScope::prepare_for_mode(r1.index().clone(),r1.coverage().clone(),cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone(),r1._catalogue.clone(),&cache,true).unwrap();
     let bytes=super::super::R2_SCENE_RESERVATION;
     assert_eq!(scope.scene_reservation_bytes(),bytes);assert_eq!(cache.counts().cpu_bytes,before+scope.bytes()+bytes);
     let first=scope.scene_credit(&cache).unwrap().unwrap();let charged=cache.counts().cpu_bytes;
     let overlap=scope.scene_credit(&cache).unwrap().unwrap();assert_eq!(overlap.bytes(),bytes);
-    assert_eq!(cache.counts().cpu_bytes,charged+bytes,"escaping old work needs another real128MiB");drop(overlap);
+    assert_eq!(cache.counts().cpu_bytes,charged+bytes,"escaping old work needs another complete mode reservation");drop(overlap);
     let optional=cache.reserve_temporary_cpu(cache.cpu_headroom()-1024).unwrap();
     assert!(scope.scene_credit(&cache).unwrap().is_none());drop(first);
     let restored=scope.scene_credit(&cache).unwrap().unwrap();assert_eq!(restored.bytes(),bytes);
     drop(restored);drop(optional);assert_eq!(cache.counts().cpu_bytes,charged);
     old.configure(3,scope.clone(),model,&game.car,LegacyHatchRole::NullControl,&cache).unwrap();
     assert!(old.scene.is_some());assert_eq!(old.status()["reservation_bytes"],bytes);
-    assert_eq!(old.status()["shape_reservation_limit_bytes"],109*1024*1024);old.reset();
+    assert_eq!(old.status()["shape_reservation_limit_bytes"],125*1024*1024);old.reset();
     drop(scope);assert_eq!(cache.counts().cpu_bytes,before);
 }
 #[test]
@@ -451,6 +451,36 @@ fn actual_northern_rider_boundary_install_budget() {
         scene.install(1, ticket, cooked).unwrap();
     }
     assert!(scene.status().shape_reservation_bytes <= shape_budget(false));
+}
+
+#[test]
+fn actual_six_tile_tram_support_cooks_and_installs_complete_source_geometry() {
+    let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let assets = Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene = Scene::new(2, index.clone(), assets,
+        crate::native_physics::Limits { shape_bytes: shape_budget(true), ..Default::default() }).unwrap();
+    scene.configure_r2_budget().unwrap();
+    let mut shapes = 0;
+    let mut layers = 0;
+    for tile in [TileId(52,61), TileId(51,61), TileId(51,60), TileId(52,62), TileId(52,60), TileId(51,62)] {
+        let tile = ready(TileBytes::fetch(&files, &index, tile)).unwrap()
+            .build_r1(index.clone(), Some(sources.clone()), None, || false).unwrap();
+        let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let cooked = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+        shapes += cooked.stats().shape_reservation_bytes;
+        layers += cooked.stats().layers;
+        let ticket = Ticket { tile: source.tile(), generation: 1 };
+        eprintln!("actual tram support {ticket:?}: {:?}; accumulated shapes={shapes} layers={layers}", cooked.stats());
+        scene.expect(2, ticket).unwrap();
+        scene.install(2, ticket, cooked).unwrap();
+    }
+    assert!(shapes > 109*1024*1024, "captured route genuinely exceeds the previous R2 allowance");
+    assert_eq!(scene.status().chunks, 6);
+    assert!(scene.status().shape_reservation_bytes <= shape_budget(true));
+    assert_eq!(scene.steps(), 0);
+    eprintln!("actual six support sum={shapes} layers={layers}; installed={:?}", scene.status());
 }
 
 #[test]
