@@ -23,6 +23,16 @@ fn cache() -> Cache<&'static str> {
     .unwrap()
 }
 #[test]
+fn completed_phase_returns_only_unused_same_owner_cpu_credit(){
+    let c=cache();let foreign=cache();let mut phase=c.reserve_temporary_cpu(80).unwrap();
+    assert!(c.owns_temporary_cpu(&phase));assert!(!foreign.owns_temporary_cpu(&phase));assert_eq!(c.counts().cpu_bytes,80);
+    assert!(phase.shrink_to(81).is_err());assert_eq!(phase.bytes(),80);assert_eq!(c.counts().cpu_bytes,80);
+    phase.shrink_to(30).unwrap();assert_eq!(phase.bytes(),30);assert_eq!(c.counts().cpu_bytes,30);assert!(c.owns_temporary_cpu(&phase));
+    let worker=c.reserve_temporary_cpu(70).unwrap();assert_eq!(c.counts().cpu_bytes,100);
+    phase.shrink_to(30).unwrap();assert_eq!(c.counts().cpu_bytes,100);
+    drop(phase);assert_eq!(c.counts().cpu_bytes,70);drop(worker);assert_eq!(c.counts().cpu_bytes,0);assert_eq!(foreign.counts().cpu_bytes,0);
+}
+#[test]
 fn subsystem_reservation_precedes_claim_without_blocking_ordinary_world_jobs() {
     let mut c = cache();
     c.reconcile([demand(0, true), demand(1, false), demand(2, false)])
