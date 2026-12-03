@@ -79,6 +79,96 @@ impl State {
         aspect: f32,
         street: bool,
     ) -> Result<()> {
+        let result = self.advance(
+            epoch, cache, physics, renderer, model, camera, aspect, street,
+        );
+        if result.is_err() {
+            // Bins have already published the FINAL camera and shared matrix
+            // prefix. A refused cold transition must still refresh our current
+            // admitted actors/standing publication against that exact prefix.
+            // The original error/physics hold remains; no candidate is admitted.
+            self.refresh_published_frame(
+                epoch, cache, physics, renderer, model, camera, aspect, street,
+            )
+            .context("retained bench current-camera frame")?;
+        }
+        result
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Same final camera, current owners and existing shared matrix prefix"
+    )]
+    fn refresh_published_frame(
+        &self,
+        epoch: u64,
+        cache: &Cache<PreparedTile>,
+        physics: &crate::native_physics_main::State,
+        renderer: &mut Renderer,
+        model: &PreparedBenches,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+    ) -> Result<()> {
+        if !renderer.furniture_benches_ready(model) {
+            return Ok(());
+        }
+        ensure!(self.epoch == epoch, "retained bench current epoch");
+        ensure!(
+            self._metadata.is_some() || (self.kept.is_empty() && self.published.is_empty()),
+            "retained bench frame metadata owner"
+        );
+        let mut rigid = Vec::with_capacity(self.kept.len());
+        for kept in &self.kept {
+            let (matrix, detached) = physics
+                .bench_pose(epoch, &kept.source)?
+                .context("retained bench current Scene authority")?;
+            rigid.push(kept.source.pose(matrix, detached)?);
+        }
+        let mut views = Vec::with_capacity(self.published.len());
+        for &ticket in &self.published {
+            // Normal tile retirement may have removed a standing page. Never
+            // revive it from a stale receipt or replace it with a new ticket.
+            let Some(tile) = cache
+                .resident(ticket.tile)
+                .filter(|r| {
+                    r.ticket == ticket && matches!(r.readiness, Readiness::Coarse | Readiness::Fine)
+                })
+                .and_then(|r| r.payload.as_ref())
+            else {
+                continue;
+            };
+            let receipt = tile
+                .benches
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("retained standing bench Source: {e}"))?
+                .as_ref()
+                .context("retained standing bench receipt")?;
+            ensure!(
+                receipt.owns(&tile.world, receipt.catalogue()),
+                "retained standing bench current Source owner"
+            );
+            views.push(TileView { ticket, receipt });
+        }
+        renderer
+            .prepare_bench_frame(model, camera, aspect, street, 1., views, &rigid)?
+            .publish();
+        Ok(())
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One real frame and its Source, Scene and draw owners"
+    )]
+    fn advance(
+        &mut self,
+        epoch: u64,
+        cache: &Cache<PreparedTile>,
+        physics: &mut crate::native_physics_main::State,
+        renderer: &mut Renderer,
+        model: &PreparedBenches,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+    ) -> Result<()> {
         if !renderer.furniture_benches_ready(model) {
             return Ok(());
         }
@@ -91,7 +181,9 @@ impl State {
         if self._metadata.is_none() {
             // Includes both cold/retained actor vectors and every borrowed
             // bounded frame/admission list below, before any such allocation.
-            let bytes = model.retained_bytes()+renderer.retained_furniture_bench_cpu_bytes()+size_of::<Self>()
+            let bytes = model.retained_bytes()
+                + renderer.retained_furniture_bench_cpu_bytes()
+                + size_of::<Self>()
                 + 2 * ACTORS
                     * (size_of::<Kept>()
                         + size_of::<Arc<Bench>>()
@@ -252,7 +344,7 @@ impl State {
             },
         )?;
         if !admitted {
-            return Ok(());
+            anyhow::bail!("bench actual Scene/body preparation wait");
         }
         self.kept
             .retain(|k| wanted.iter().any(|b| Arc::ptr_eq(&k.source, b)));

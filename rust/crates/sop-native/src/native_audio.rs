@@ -472,6 +472,7 @@ impl Events {
         self.prop_sequence=Some(batch.sequence());Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="Actual sealed Source board invocation, listener and same audio owner")]
+    #[cfg(feature="rapier-physics")]
     pub fn tree_knock(
         &mut self,
         key: audio::crash::TreeKey,
