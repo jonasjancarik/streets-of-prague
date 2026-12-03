@@ -76,6 +76,14 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         index: Arc::downgrade(&index),
     };
     assert!(!key.current(8, &cache));
+    let cancel=Arc::new(AtomicBool::new(false));
+    let pending=Pending{key:key.clone(),cancel:cancel.clone(),candidate:None,gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false};
+    assert!(pending.current(7,&cache,true));
+    assert!(!pending.current(7,&cache,false)); // genuine Source demand leaves
+    cancel.store(true,Ordering::Release); // update seals worker cancellation
+    assert!(key.current(7,&cache)); // SAME old World/ticket still exists
+    assert!(!pending.current(7,&cache,true),"returning demand cannot turn the cancelled worker acknowledgement into permanent data failure");
+    assert_eq!(cache.resident(id).unwrap().ticket,ticket);
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
     let scope=crate::native_physics_main::MapScope::prepare(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue,&cache).unwrap();
     let shared_bytes=scope.bytes();

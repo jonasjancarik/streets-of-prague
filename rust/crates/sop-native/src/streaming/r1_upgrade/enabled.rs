@@ -61,6 +61,13 @@ struct Pending {
     gpu_bytes: usize,
     charged: bool,
 }
+impl Pending {
+    /// Cancellation is sealed even if demand returns before the worker's ack.
+    /// Both update and completion must use this SAME live ownership predicate.
+    fn current(&self,epoch:u64,cache:&Cache<PreparedTile>,required:bool)->bool{
+        !self.cancel.load(Ordering::Acquire)&&required&&self.key.current(epoch,cache)
+    }
+}
 #[derive(Default)]
 pub(crate) struct State {
     epoch: u64,
@@ -259,8 +266,8 @@ impl Streaming {
             return Ok(());
         };
         let outcome = (|| -> Result<bool> {
-            let current = pending.key.current(physics.epoch(), &self.cache)
-                && physics.capture_required(pending.key.replacement.old().tile);
+            let current = pending.current(physics.epoch(),&self.cache,
+                physics.capture_required(pending.key.replacement.old().tile));
             if !current {
                 pending.cancel.store(true, Ordering::Release);
                 // Still-running workers retain their real shared slot/permit
@@ -593,12 +600,17 @@ impl Streaming {
         if !matching {
             return Ok(());
         }
-        let current = done.key.current(physics.epoch(), &self.cache);
+        let current = self.upgrades.pending.as_ref().unwrap().current(physics.epoch(),&self.cache,
+            physics.capture_required(done.key.replacement.old().tile));
         if !current {
             self.cache.cancel_replacement(&done.key.replacement);
             self.upgrades.pending = None;
             self.upgrades.cancelled += 1;
             physics.cancel_upgrade(done.key.epoch, done.key.replacement.next())?;
+            // Drop rejected data/cook output BEFORE returning its shared credit.
+            // A cancellation is not a permanent source failure or ticket latch.
+            drop(done.result);drop(done.permit);drop(done.map_scope);
+            self.upgrades.wait=Some("cancelled_source_retry");
             return Ok(());
         }
         match done.result {
