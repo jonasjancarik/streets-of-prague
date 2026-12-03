@@ -7,33 +7,42 @@ Current ordered blockers (supersede older assignment snapshots below):
 R22c is frozen as `d48e24ee`/`1b211f98`; all builds pass, six practical receipts
 remain failed. R23 combines genuine tree-elevation publication, completed stop-bank
 and dropped shell-input credit, and current admitted bench-frame repair. Main
-reuses unchanged warm joint/bench/audio/zoom evidence and reruns the affected routes
-once this batch is built. No GPU or native Cargo job is currently running.
+reuses unchanged warm joint/bench/audio/zoom evidence. R23b is now frozen as
+`e6e3dedc`/`68fb3258`; all remaining builds pass. Its affected routes run serially.
+One-star reaches actual crime, all arrest phases, paused GPU recovery and cell
+views; final AI car/wheel coverage still fails. Two-star's moving-patrol approach
+also fails. Preserve both receipts and distinguish working behavior from acceptance.
 
-1. Integration: finish Home board/house and funicular ordinary checks on frozen
-   `91030d28` (source `76a67d6a`). Authored64_51/52 and Home's twelve close OBUV
-   views pass. Further same-binary retries reached genuine board retirement and
-   sleeping-funicular lag defects; no further rerun until the next complete build.
-   R22 collects all returned bus/bench/tree/sight/wake/compact-contact slices in
-   one build; one warm Main carrier supplies joint and affected ownership checks.
-2. Physics: complete patrol sight-support admission before any fixed-step credit
-   and the genuine small breakable-tree fall/render/grid consumer. Next behavior:
-   real police/arrest/cell and two-star chase continue without unsupported-tree
-   or missing sight-support failures. Ambulance/fire follows these blockers.
+1. Integration owns the shared `e6e3dedc` bus/Home/funicular checks and final
+   police coverage diagnosis. Reuse accepted passages, plates, close OBUV views
+   and unchanged vehicle/save lifecycles. Integrate the next compatible whole
+   responder/tram/shelter batch; no release rebuild for an observer-only repair.
+2. Physics returned the real sight/tree consumers and Source-height refinement.
+   It now owns the complete ambulance, dispatch, genuine medics, treatment,
+   theft/return, presentation, audio, saves and practical wiring; fire follows.
+   Actual role10/action evaluator reuse passes. Do not cut global crew identity.
 3. Transit returned the complete parked constructor/FigureKit/picture-cohort fix
    (integrated `1d9f1169`; Crowd8, mounted7, actual1,024B owner delta) and genuine
    moving-kinematic wake repair (`62c51940`). Next qualified behavior:
    route176 platform demand, F takeover and complete bus lifecycle work together.
-   Independent tram R2 contacts/manual driving follows the agreed phase contracts.
+   Its independent whole tram R2 uses all442 Source identities/1326 parts, not
+   a37-route population assumption. The measured R2-only19MiB records/77MiB
+   shape partition keeps the same96MiB total; geometry still needs actual
+   admission. Complete contacts/phase/token/event ownership, then manual driving.
 4. Presentation returned complete Source benches (`11ac4886`/`43f02d84`) with
    all standing instances, atomic same32-prop knock ownership, sound and practical
    wiring, including actual birth-tile retirement/return proof. It preflights
-   authentic shelter collision/shatter/presentation at real51_57 next; Home has
-   no Source shelters. Integration owns the combined R22 device acceptance.
+   actual ordinary bench899 run-up now exposes a genuine post-contact backend
+   failure, owned with a focused continuation of the existing actual-data case.
+   Authentic real51_57 shelters now connect geometry, worker-cooked glass/keeper
+   colliders, shatter/audio and900 alpha-fading cosmetic chips. Whole invoice and
+   Anděl ordinary acceptance remain. Home has no Source shelters.
 5. Browser touch and shared wheel/pinch/controller zoom are integrated and
    WebGPU/GL2-qualified as `ee0152d004b0`; full browser/mobile/XR/platform remains
-   required. Native OS zoom checks join the next combined native batch. Allocate
-   the next independent end-to-end slice after the current native blockers.
+   required. Native OS zoom checks passed R22c. Root's isolated XR adapter compiles
+   and real Chrome GL/wgpu stereo with synthetic tracking passes ordinary walking,
+   pause/reset/visibility/end plus shared save/audio/recovery. Physical headset,
+   remaining Source VR controls and wider browser parity remain required.
 
 Keep all stages4–10 and the secondary browser/platform track in scope. The
 lists below retain preceding checkpoints; the current order above governs work.

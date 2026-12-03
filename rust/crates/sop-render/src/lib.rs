@@ -1065,6 +1065,19 @@ impl Renderer {
         height: u32,
         frame: Option<u64>,
     ) -> DrawStats {
+        self.draw_projected_frame(view,depth,CameraUniform::new(camera,width as f32/height as f32),width,height,frame)
+    }
+    /// Host-provided eye projection for XR. The same retained scene, pipelines
+    /// and80-byte camera record serve ordinary and headset views.
+    pub fn draw_projected_frame(
+        &self,
+        view:&wgpu::TextureView,
+        depth:&wgpu::TextureView,
+        camera_uniform:CameraUniform,
+        width:u32,
+        height:u32,
+        frame:Option<u64>,
+    )->DrawStats{
         let profile = self.profiling && frame.is_some();
         self.check_native_wires_source()
             .expect("native wire bank must belong to this renderer and scene");
@@ -1078,7 +1091,6 @@ impl Renderer {
         } else {
             None
         };
-        let camera_uniform = CameraUniform::new(camera, width as f32 / height as f32);
         let camera_matrix = camera_uniform.view_projection;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera_uniform));
@@ -1119,6 +1131,8 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            pass.set_viewport(0.,0.,width as f32,height as f32,0.,1.);
+            pass.set_scissor_rect(0,0,width,height);
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind, &[]);
             let world_start = profile.then(Instant::now);

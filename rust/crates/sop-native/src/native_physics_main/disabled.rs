@@ -37,6 +37,7 @@ impl State {
     pub fn bench_source_current(&self,_ticket:Ticket,_tile:&PreparedTile)->bool{false}
     pub fn bench_tickets(&self)->impl Iterator<Item=Ticket> {std::iter::empty()}
     pub fn bench_pose(&self,_epoch:u64,_b:&sop_world::native_benches::Bench)->Result<Option<([[f64;4];4],bool)>>{Ok(None)}
+    pub fn bench_preparation_bytes(&self,_epoch:u64,_sources:&[sop_world::native_benches::LiveSource<'_>],_wanted:&[Arc<sop_world::native_benches::Bench>],_model:&sop_world::models::furniture_benches::PreparedBenches)->Result<usize>{Ok(0)}
     pub fn bench_transaction_needed(&self,_sources:&[sop_world::native_benches::LiveSource<'_>],_wanted:&[Arc<sop_world::native_benches::Bench>])->bool{false}
     #[allow(clippy::too_many_arguments)]
     pub fn publish_benches(&mut self,_epoch:u64,_sources:&[sop_world::native_benches::LiveSource<'_>],_wanted:&[Arc<sop_world::native_benches::Bench>],_model:&sop_world::models::furniture_benches::PreparedBenches,_cache:&Cache<PreparedTile>,_scratch:Option<&sop_world::streaming::TemporaryCpu>,publish:impl FnOnce())->Result<bool>{super::validate_request(self.requested)?;publish();Ok(true)}

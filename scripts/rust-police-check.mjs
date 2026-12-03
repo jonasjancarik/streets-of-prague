@@ -79,6 +79,18 @@ export function finitePoliceProof(){
       if(stamp?.owner===m.owner&&stamp.sequence===m.sequence&&stamp.ids.some(id=>id&&key(id)===k)){
         const ai=stamp.next_controls.filter(v=>key(v.id)===k);assert(ai.length<=1);if(ai.length){assert.equal(ai[0].legacy_solver,false,'Source AI kept a second live solver');proof.ai=true;}
       }
+      // Traffic owns a real patrol before enlistment into Chase. Its same-ID
+      // external wheel stamp is the sole-solver witness for that phase.
+      const traffic=(s.traffic?.poses??[]).filter(p=>key(p.id)===k);
+      if(traffic.length){
+        assert.equal(traffic.length,1);const p=traffic[0],w=p.wheel_picture;
+        if(p.class==='police'&&p.loose===false&&(s.police.runtime.patrols??[]).some(p=>key(p.id)===k)
+          &&!(s.police.runtime.cars??[]).some(p=>key(p.id)===k)&&!(s.motion?.poses??[]).some(p=>key(p.id)===k)){
+          assert.equal(w?.physical,false,'Traffic patrol retained a second live solver');
+          assert.equal(w?.external?.owner,m.owner);assert.equal(w.external.sequence,m.sequence);
+          proof.ai=true;
+        }
+      }
       const plates=(s.police.render?.cars?.plates??[]).filter(p=>p&&key(p.id)===k);assert(plates.length<=1);
       if(plates.length){const p=plates[0];assert(Number.isInteger(p.registration)&&p.registration>=100000&&p.registration<=999999);if(proof.registration!==null)assert.equal(p.registration,proof.registration);proof.registration=p.registration;proof.drawn||=p.external===true;}
     }
@@ -173,7 +185,19 @@ export async function observePolice(c,{twoStars=false}={}){const {call,step:adva
       if(!aligned){const a=way.points[segment-1],b=way.points[segment],h=Math.atan2(b[1]-a[1],b[0]-a[0]);if(Math.abs(wrap(h-s.game.car.h))>Math.PI/2){({s}=await alignOrdinary(s,h,a,{advance:step,mark,ordinal:'police'}));way=null;aligned=true;continue;}aligned=true;}
     }
     const cursor=routeProgress(s,way,segment);segment=cursor.segment;assert(cursor.cross_track<18,'ordinary police approach left actual road corridor');
-    const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:22,turnSpeed:4,arrival:2,earlyCornerBrake:true});if(control.reached){segment++;continue;}
+    let control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:22,turnSpeed:4,arrival:2,earlyCornerBrake:true});
+    if(control.reached){
+      if(!twoStars){segment++;continue;}
+      // Road directions end at their authenticated projection, not necessarily
+      // at a moving patrol. Finish that bounded local approach with ordinary
+      // controls over the still-required real Scene, rather than issuing the
+      // identical read-only query repeatedly without a Source tick.
+      if(segment===way.points.length-1){
+        if(Math.hypot(s.game.car.x-at[0],s.game.car.y-at[1])>27){way=null;s=await step({handbrake:true},1);steps++;continue;}
+        assert(!s.physics?.r2_requested||s.physics.ready&&!s.physics.scene?.fault,'local patrol approach lacks actual Scene support');
+        control=Math.hypot(s.game.car.x-at[0],s.game.car.y-at[1])>.05?pursuit(s,0,[s.game.car.x,s.game.car.y],[at],{cruise:6,turnSpeed:2,arrival:.05}):{input:{handbrake:true}};
+      }else{segment++;continue;}
+    }
     const near=Math.hypot(s.game.car.x-at[0],s.game.car.y-at[1])<100,count=cruiseStepCount(s,way.points[segment],control.input,near?1:6);
     s=await step(control.input,count);steps+=count;if(s.police.runtime.last_notice?.crime==='hit_cop')hitCopNotice=structuredClone(s.police.runtime.last_notice);if(Math.hypot(s.game.car.x-best[0],s.game.car.y-best[1])>.1){best=[s.game.car.x,s.game.car.y];stalled=0;}else stalled+=count;
     assert(stalled<600,'ordinary police approach obstructed');if(rows.length===96)rows.shift();if(steps%30<count)rows.push({steps,point:[s.game.car.x,s.game.car.y],speed:speed(s),input:control.input,target:at,cursor,notice:s.police.runtime.last_notice});
@@ -234,4 +258,9 @@ function finitePoliceSelfTest(){
   for(const change of [s=>s.physics.r2.nearby_four_wheel[0].readback.mass=0,s=>s.physics.r2.nearby_four_wheel[0].readback.owner++,s=>s.physics.r2.proxies.push({key:{Car:id}}),s=>s.police.runtime.r2_motion.next_controls[0].legacy_solver=true]){const bad=structuredClone(s);change(bad);assert.throws(()=>finitePoliceProof().read(bad));}
   const bad=structuredClone(s);bad.police.render.cars.plates[0].registration++;assert.throws(()=>proof.read(bad));
   const undrawn=structuredClone(s);undrawn.police.render.cars.plates[0].external=false;const pending=finitePoliceProof();pending.read(undrawn);assert.throws(()=>pending.finish(true));
+  const patrol=structuredClone(s);patrol.police.runtime.r2_motion.next_controls=[];patrol.police.runtime.patrols=[{id}];patrol.police.runtime.cars=[];
+  patrol.traffic={poses:[{id,class:'police',loose:false,wheel_picture:{physical:false,external:{owner:2,sequence:3}}}]};
+  const trafficProof=finitePoliceProof();trafficProof.read(patrol);assert.equal(trafficProof.finish(true).length,1);
+  for(const change of [s=>s.traffic.poses[0].wheel_picture.external.sequence++,s=>s.traffic.poses[0].wheel_picture.physical=true]){const bad=structuredClone(patrol);change(bad);assert.throws(()=>finitePoliceProof().read(bad));}
+  const loose=structuredClone(patrol);loose.traffic.poses[0].loose=true;const looseProof=finitePoliceProof();looseProof.read(loose);assert.throws(()=>looseProof.finish(true));
 }

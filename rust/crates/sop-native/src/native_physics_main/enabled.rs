@@ -357,6 +357,7 @@ impl State {
         if !scene.actor_bank_ready(){return Ok(false);}
         match scene.retain_boards(epoch,boards,walker){Ok(())=>Ok(true),Err(crate::native_physics::Error::Pinned(_))=>Ok(false),Err(e)=>anyhow::bail!("typed board retirement: {e:?}")}
     }
+    pub fn bench_preparation_bytes(&self,epoch:u64,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>],model:&sop_world::models::furniture_benches::PreparedBenches)->Result<usize>{self.scene.as_ref().context("bench actual Scene absent")?.bench_preparation_bytes(epoch,sources,wanted,model).map_err(|e|anyhow::anyhow!("bench current Source cold invoice: {e:?}"))}
     pub fn bench_transaction_needed(&self,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>])->bool{self.scene.as_ref().is_some_and(|s|!s.bench_plan_current(sources,wanted))}
     pub fn hold_benches(&mut self,wait:bool){self.benches_wait=wait;}
     pub fn enable_benches(&mut self,enabled:bool){self.benches_enabled=enabled;}

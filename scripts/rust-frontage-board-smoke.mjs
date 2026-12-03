@@ -22,6 +22,11 @@ export async function boardScenario({call,step,valid,mark,recordWalkRoute,onObst
  await step({},30);s=await call({op:'status'});board=requireSource(s);assert(board.detached);assert(Math.hypot(...board.centre.map((v,i)=>v-centre[i]))>.01||board.rotation.some((v,i)=>Math.abs(v-[0,0,0,1][i])>.01),'actual board pose must move');
  assert(s.audio.boards.observed>before,'typed timber receipt absent');const receipt=s.audio.boards.recent.find(r=>r.source.wall===1888&&r.source.bay===6);assert(receipt&&receipt.mass===12&&receipt.speed>=1.2,'actual Source first-knock timber parameters');
  mark('actual-Restaurant-board-ordinary-foot-knock',s);await capture('Restaurant-board-knocked',board.centre);
+ // The fallen board can finish directly under the player's eye. Step back
+ // along the genuine sidewalk before checking its visible recovery draw; the
+ // ordinary Eye pitch clamp cannot look vertically through our own feet.
+ const viewingPoint=[board.centre[0]+normal[0]*2.5,-board.centre[2]-normal[2]*2.5];
+ paths.push(await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:viewingPoint,goalLevel:0,label:'actual-Restaurant-board-viewing-distance',endpointGap:.25,onObstruction,arrived:s=>Math.hypot(s.game.walker.x-viewingPoint[0],s.game.walker.y-viewingPoint[1])<.2,guard:valid}));
  // Recreate only GPU resources while the same real body is paused. No birth
  // page residency requirement is imposed on this independently retained actor.
  await call({op:'view',view:'eye'});s=await step({},6);board=source(s);
@@ -31,6 +36,6 @@ export async function boardScenario({call,step,valid,mark,recordWalkRoute,onObst
  await call({op:'gpu_destroy'});const recoveredUntil=Date.now()+90000;let recovered=false;
  while(Date.now()<recoveredUntil){s=await call({op:'status'});if(s.graphics.ready&&!s.graphics.initializing&&s.graphics.generation>generation&&s.ground_ready&&s.close_facades.authoritative_boards>0&&s.close_facades.board_gpu_bytes>0&&s.close_facades.board_materials_ready&&s.window_material?.ready){assert(s.game.paused);assert.deepEqual({clock:s.progress.clock,walker:s.game.walker,board:source(s),steps:s.physics.scene.steps},held,'GPU recreation changed the paused real board authority/pose');recovered=true;break;}await new Promise(r=>setTimeout(r,30));}
  assert(recovered,'bounded actual board GPU recovery');assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');
- const path=join(out,'Restaurant-board-paused-recovered-eye.png');await call({op:'capture',path});const raw=JSON.parse(read(join(out,'Restaurant-board-paused-recovered-eye.json')));assert(raw.game.paused);assert(raw.capture_draw.frontage_board_draws>0,'current-pose independent board draw missing after recovery');assert.deepEqual(source(raw),held.board);pictures.push({label:'Restaurant-board-paused-recovered-eye',camera:raw.camera,draw:raw.capture_draw,board:source(raw),graphics:raw.graphics});mark('actual-Restaurant-board-paused-current-pose-recovery',raw);
+ const path=join(out,'Restaurant-board-paused-recovered-eye.png');await call({op:'capture',path});const raw=JSON.parse(read(join(out,'Restaurant-board-paused-recovered-eye.json')));assert(raw.game.paused);assert(raw.capture_draw.frontage_board_draws>0,'current-pose independent board draw missing after recovery');assert.deepEqual(source(raw),held.board);pictures.push({label:'Restaurant-board-paused-recovered-eye',camera:raw.camera,draw:raw.capture_draw,board:source(raw),graphics:raw.graphics});mark('actual-Restaurant-board-paused-current-pose-recovery',s);
  s=await call({op:'pause_menu',action:'close'});valid(s);
 }
