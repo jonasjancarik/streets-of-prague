@@ -203,37 +203,109 @@ fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
         .with_land_use_request(crate::land_use::Request::Requested)
         .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
         .with_static_tram_request(crate::static_tram::Request::Requested)
-        .build_r1(index.clone(), Some(sources), Some(catalogue), || false)
+        .build_r1(
+            index.clone(),
+            Some(sources.clone()),
+            Some(catalogue.clone()),
+            || false,
+        )
         .unwrap();
     let world = &tile.world;
     let bank = &world.landmarks;
+    assert!(bank.attempted,"current-World unsupported offers must settle before optional replanning");
     assert_eq!(
         bank.replacements
             .iter()
             .map(|p| p.model.name.as_ref())
             .collect::<Vec<_>>(),
-        ["hus", "sloup"]
+        ["radnice", "mikulas", "hus", "sloup"]
     );
     assert_eq!(
         bank.errors.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(),
-        ["tyn", "radnice", "mikulas"]
+        ["tyn"]
     );
     assert!(bank.errors[0].1.contains("multi-tile"));
-    assert!(
-        bank.errors[1..]
-            .iter()
-            .all(|e| e.1.contains("atlas actual worker envelope"))
-    );
-    assert!(
-        bank.parents().is_empty(),
-        "none of these two Source monuments owns an original IPR face"
-    );
-    assert!(bank.replacements[0].houses.is_empty());
-    assert_eq!(bank.replacements[1].houses, [101]);
+    assert_eq!(bank.parents().len(), 1717);
+    assert_eq!(bank.replacements[0].parents.len(), 893);
+    assert_eq!(bank.replacements[1].parents.len(), 824);
+    assert_eq!(bank.replacements[0].partial_solids, [12]);
+    assert_eq!(bank.replacements[1].partial_solids, [7]);
+    assert!(bank.replacements[2].houses.is_empty());
+    assert_eq!(bank.replacements[3].houses, [101]);
     assert!(
         bank.replacements
             .iter()
             .all(|p| p.solids.is_empty() && p.model.owns(&index))
+    );
+    let baseline = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .with_standing_request(crate::standing_trees::Request::Requested)
+        .with_land_use_request(crate::land_use::Request::Requested)
+        .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+        .with_static_tram_request(crate::static_tram::Request::Requested)
+        .build_r1(index.clone(), Some(sources), Some(catalogue), || false)
+        .unwrap();
+    let m = &world.tiles[0].metadata;
+    let mut outside = [0usize; 2];
+    let mut inside = [0usize; 2];
+    let mut kept_other_rows = 0;
+    let mut overlapping = 0;
+    for r in 0..500 {
+        for c in 0..500 {
+            let p = [
+                m.r#box[0] + (c as f64 + 0.5) / 2.,
+                m.r#box[1] + (r as f64 + 0.5) / 2.,
+            ];
+            for (n, owner) in bank.replacements[..2].iter().enumerate() {
+                let row = owner.partial_solids[0] as usize;
+                if !crate::bounded::in_polygon(&m.solid[row], p[0], p[1]) {
+                    continue;
+                }
+                let cut = owner
+                    .footprints
+                    .iter()
+                    .any(|poly| crate::bounded::in_polygon(poly, p[0], p[1]));
+                if cut {
+                    inside[n] += 1;
+                    let other =
+                        m.solid.iter().enumerate().any(|(i, poly)| {
+                            i != row && crate::bounded::in_polygon(poly, p[0], p[1])
+                        });
+                    if other {
+                        overlapping += 1;
+                        assert!(
+                            world.solid(p[0], p[1]),
+                            "other overlapping Source row was erased {p:?}"
+                        );
+                    }
+                } else {
+                    outside[n] += 1;
+                    assert!(
+                        world.solid(p[0], p[1]),
+                        "neighbor part of genuine shared solid was erased {p:?}"
+                    );
+                }
+            }
+            let cut = bank.replacements.iter().any(|owner| {
+                owner
+                    .footprints
+                    .iter()
+                    .any(|poly| crate::bounded::in_polygon(poly, p[0], p[1]))
+            });
+            if !cut && baseline.world.solid(p[0], p[1]) {
+                kept_other_rows += 1;
+                assert!(
+                    world.solid(p[0], p[1]),
+                    "other Source contribution erased {p:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(inside, [6084, 4095]);
+    assert_eq!(outside, [7008, 4992]);
+    assert!(kept_other_rows > 12000);
+    eprintln!(
+        "Square partial solid integrity inside={inside:?} outside={outside:?} preserved_other={kept_other_rows} overlapping_other_rows={overlapping}"
     );
     let ir = tile.physics.as_ref().unwrap().as_ref().unwrap();
     assert_eq!(
@@ -242,7 +314,7 @@ fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
             .filter(|l| l.provenance() == crate::physics_source::Provenance::PristineIpr)
             .map(|l| l.triangles().len())
             .sum::<usize>(),
-        16234
+        14517
     );
     assert_eq!(
         ir.layers()
@@ -250,7 +322,7 @@ fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
             .filter(|l| l.provenance() == crate::physics_source::Provenance::Landmark)
             .map(|l| l.triangles().len())
             .sum::<usize>(),
-        43394
+        62245
     );
     assert_eq!(world.passages.declared, 19);
     assert!(world.passages.prepared.is_none());
@@ -278,7 +350,7 @@ fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
     }
     assert!(tile.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES);
     eprintln!(
-        "Square whole Source PASS ready=Hus+Column fallback=Tyn+Radnice+Mikulas CPU={} modelGPU={} sourceT={} sourceV={}",
+        "Square whole Source PASS ready=Radnice+Mikulas+Hus+Column fallback=Tyn CPU={} modelGPU={} sourceT={} sourceV={}",
         tile.cpu_budget_bytes,
         bank.gpu_bytes(),
         ir.stats().triangles,
