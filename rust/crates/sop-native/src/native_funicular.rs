@@ -487,6 +487,7 @@ impl App {
             || self.police.active()
             || self.tram_service.active()
             || self.bus_service.active()
+            || self.ferries.active()
             || self.recovery.state.frozen > 0.
             || self.progress.health.dead()
         {

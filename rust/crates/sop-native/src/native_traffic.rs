@@ -739,6 +739,7 @@ impl NativeTraffic {
     pub fn agents(&self) -> &[traffic::Agent] {
         self.traffic.agents()
     }
+    pub fn set_standing_passenger(&mut self,riding:bool){self.funicular_passenger=riding;}
     pub fn set_funicular(&mut self,frame:Option<sop_core::funicular::contact::Frame>,riding:bool,at:[f64;2],budget:&sop_core::network::GraphBudget)->Result<(),NetworkError>{
         if self.funicular_memory.is_none(){
             let charge=budget.reserve_memory(96*std::mem::size_of::<Obstacle>())?;let mut values=Vec::new();values.try_reserve_exact(96).map_err(|_|NetworkError::Limit("funicular traffic snapshot allocation"))?;

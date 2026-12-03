@@ -172,6 +172,7 @@ mod native_stop_bank;
 mod native_stop_bank_io;
 mod native_stop_waiting;
 mod native_funicular;
+mod native_ferries;
 mod native_funicular_passenger;
 mod native_stream_wires;
 mod native_traffic;
@@ -313,6 +314,11 @@ struct Options {
     /// Actual Petřín and NH funicular passenger services, one common transit clock.
     #[arg(long,requires_all=["police","funicular_model_cache","source_atmosphere"])]
     funiculars:bool,
+    /// Genuine PID ferries using the same clock, water and passenger controls.
+    #[arg(long,requires_all=["police","ferry_model_cache","source_atmosphere"])]
+    ferries:bool,
+    #[arg(long)]
+    ferry_model_cache:Option<PathBuf>,
     /// Real stop queues on the existing bounded civilian/identity owner.
     #[arg(long, requires_all=["crowd","police"])]
     stop_waiting:bool,
@@ -451,6 +457,7 @@ enum Event {
     StopBankPrepared(Box<native_stop_bank_io::Completed>),
     StopImagePrepared(Box<native_stop_bank::Completed>),
     FunicularPrepared(Box<native_funicular::Completed>),
+    FerriesPrepared(Box<native_ferries::Completed>),
     BusCaptionPrepared(Box<native_bus_captions::Completed>),
     MenuLoadRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
     MenuLoadWritten(
@@ -794,6 +801,7 @@ struct App {
     stop_sign_source: Option<Arc<sop_world::models::stop_signs::PreparedStopSigns>>,
     stop_bank:native_stop_bank_io::State,
     funicular:native_funicular::State,
+    ferries:native_ferries::State,
     stop_waiting:native_stop_waiting::State,
     city_traffic: Option<native_traffic::NativeTraffic>,
     traffic_signals: native_signals_io::State,
@@ -1002,7 +1010,7 @@ impl App {
     fn play_options(&self) -> sop_core::play::PlayOptions {
         let weather = self.progress.weather.conditions();
         let mut options = sop_core::play::PlayOptions {
-            external_walker_motion:self.police.scripted()||self.tram_service.active()||self.bus_service.active()||self.funicular.active(),
+            external_walker_motion:self.police.scripted()||self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()),
             canopy_ready: self
                 .gpu
                 .as_ref()
@@ -1033,9 +1041,10 @@ impl App {
         if self.bus_service.driver.is_some() && self.game.boarding.walking(){self.bus_cancel_entry()?;return Ok(true);}
         if self.bus_interact()?{return Ok(true)}
         if self.funicular_interact()?{return Ok(true)}
+        if self.ferry_interact()?{return Ok(true)}
         if self.tram_interact()?{return Ok(true)}
         self.flush_controlled_return()?;
-        if self.funicular.active(){return Ok(true);}
+        if self.funicular.active()||self.ferries.active(){return Ok(true);}
         if self.missions.as_ref().is_some_and(|runtime|runtime.has_pedestrian_handoff())
             && self.mission_request(MissionRequest::Exchange)? {
             return Ok(true);
@@ -1337,7 +1346,7 @@ impl App {
             let fitted=self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).context("actual commercial donor bounds")?.put_at(seat,0,false,pose.render_matrix_f64(),None)?;
             body.bus_seat=Some(sop_world::models::avatar::AvatarSeat{seat:fitted,door:[0.;2],elapsed:0.,duration:0.62});
         }
-        if self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.police.arrest.as_ref().is_some_and(|a|!a.visible){body.frame.actors[0].visible=false;}
+        if self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active())||self.police.arrest.as_ref().is_some_and(|a|!a.visible){body.frame.actors[0].visible=false;}
         Ok(body)
     }
     fn player_vehicle_status(&self) -> serde_json::Value {
@@ -2081,7 +2090,7 @@ impl App {
         self.cycle_error = None;
         self.departures.reset_scene();
         self.stop_bank.reset_scene();
-        self.funicular.reset_scene(epoch);
+        self.funicular.reset_scene(epoch);self.ferries.reset_scene(epoch);
         self.stop_waiting.reset_scene(epoch);
         if let Some(metro) = &mut self.metro
             && let Err(error) = metro.reset_scene()
@@ -2158,7 +2167,7 @@ impl App {
         self.follow_error = None;
         self.tram_service.rebind(next_epoch);
         self.bus_service.rebind(next_epoch);
-        self.funicular.epoch=next_epoch;self.stop_waiting.rebind(next_epoch);
+        self.funicular.epoch=next_epoch;self.ferries.epoch=next_epoch;self.stop_waiting.rebind(next_epoch);
         self.scene_epoch = next_epoch;
         self.medical.rebind_presentation(next_epoch)?;self.city_continuation=None;self.contact_prefix=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
@@ -2651,7 +2660,7 @@ impl App {
             }
         }
     }
-    fn tick_game(&mut self,dt:f64)->Result<bool>{if (self.options.trams||self.options.buses||self.options.funiculars)&&!self.photo.active()&&!self.metro_trip.active()&&!self.navigation_map.active(){self.tick_tram_frame(dt)}else{self.tick_world_step(dt)}}
+    fn tick_game(&mut self,dt:f64)->Result<bool>{if (self.options.trams||self.options.buses||self.options.funiculars||self.options.ferries)&&!self.photo.active()&&!self.metro_trip.active()&&!self.navigation_map.active(){self.tick_tram_frame(dt)}else{self.tick_world_step(dt)}}
     fn tick_world_step(&mut self, dt: f64) -> Result<bool> {
         if let Some(continuation)=self.city_continuation{
             if self.game.paused{self.physics.discard_wall_debt();return Ok(true);}
@@ -2888,7 +2897,7 @@ impl App {
         if let Some(contact) =
             self.audio_events
                 .walk_contact(dt, metres, w.jumping() || w.flight.is_some())
-            && self.audio_clock.on() && !self.tram_service.active() && !self.bus_service.active() && !self.funicular.active()
+            && self.audio_clock.on() && !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active())
         {
             use sop_world::sound_surface::{self, Error, Footing, Missing};
             let base = if w.perch > 0.25 {
@@ -3163,7 +3172,8 @@ impl App {
         if !tail_resume{
         traffic.set_bus_passenger(self.bus_service.owner.as_ref().map(|o|&o.ride))?;
         if let Some(trams)=&mut self.tram_service.owner{trams.freeze_bodies(at,430.)?;traffic.set_trams(trams.obstacles(),&trams.ride)?;}
-        if self.options.funiculars{traffic.set_funicular(self.funicular.contact_frame(),self.funicular.active(),at,stream.navigation.drive.budget())?;}
+        if self.options.funiculars{traffic.set_funicular(self.funicular.contact_frame(),(self.funicular.active()||self.ferries.active()),at,stream.navigation.drive.budget())?;}
+        traffic.set_standing_passenger(self.funicular.active()||self.ferries.active());
         }
         let initialized=contact_frame.map_or_else(||traffic.initialized(),|f|f.initialized);
         let season = sop_core::season::Season::at(self.progress.season_day)
@@ -3207,7 +3217,7 @@ impl App {
                     if result.is_ok()&&arrest.active(){
                         if let Some(tram)=&mut self.tram_service.owner{tram.interrupted();}
                         if let Some(bus)=&mut self.bus_service.owner{bus.interrupted(traffic)?;}
-                        self.bus_service.pid.leave();self.funicular.owner.leave();self.funicular.pid.leave();self.funicular.permit=None;
+                        self.bus_service.pid.leave();if let Some(o)=&mut self.ferries.owner{o.leave();}self.ferries.pid.leave();self.ferries.permit=None;self.ferries.standing=None;self.funicular.owner.leave();self.funicular.pid.leave();self.funicular.permit=None;
                     }result
                 })?;
                 #[cfg(feature="rapier-physics")]
@@ -3215,7 +3225,7 @@ impl App {
         }
         if !city_resume&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
             let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
-            inspector.update_with_transit(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,self.tram_service.active()||self.bus_service.active(),self.tram_service.active()||self.bus_service.active()||self.funicular.active(),false)?;self.police.inspector_updated=true;
+            inspector.update_with_transit(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,self.tram_service.active()||self.bus_service.active(),self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()),false)?;self.police.inspector_updated=true;
         }
         if !tail_resume&&initialized&&self.options.ambulances{
             let (Some(medical),Some(assets),Some(police),Some(crowd))=(&mut self.medical.owner,&self.medical.assets,&mut self.police.owner,&mut self.city_crowd)else{anyhow::bail!("medical precredited actual owners absent");};
@@ -3373,6 +3383,7 @@ impl App {
         }
         if !contacts_resume{
         self.funicular.step(bodies.game_mut(),&world,self.progress.clock.t)?;
+        self.ferries.update(bodies.game_mut(),&world,self.progress.clock.t,self.progress.season_day,dt)?;
         if let Some(bus)=&mut self.bus_service.owner{bus.remember_runs(traffic);}
         if let Some(bus)=&self.bus_service.owner&&bus.active()&&!bus.ride.lost(traffic.core_traffic())?{let seat=bus.ride.seat(traffic.core_traffic())?;let game=bodies.game_mut();[game.walker.x,game.walker.y]=seat.position;game.walker.h=seat.heading;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.position[0],seat.position[1]);}
         }
@@ -3424,7 +3435,7 @@ impl App {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
-                    busy:self.tram_service.active() || self.bus_service.active() || self.funicular.active() || bodies.player_scripted() || bodies.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                    busy:self.tram_service.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()) || bodies.player_scripted() || bodies.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
                         || self.recovery.pending.is_some() || self.progress.health.dead()
                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
                         || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
@@ -3467,7 +3478,7 @@ impl App {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
-                                    busy:self.tram_service.active() || self.bus_service.active() || self.funicular.active() || host.player_scripted() || host.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                                    busy:self.tram_service.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()) || host.player_scripted() || host.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
                                         || self.recovery.pending.is_some() || self.progress.health.dead()
                                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
                                         || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
@@ -3600,7 +3611,7 @@ impl App {
         if let Some((crowd, contacts)) = self.city_crowd.as_mut().zip(self.person_contacts.as_mut())
         {
             contacts.set_bus_passenger(self.bus_service.owner.as_ref().and_then(|o|o.ride.vehicle));
-            contacts.set_funicular_passenger(self.funicular.passenger(),self.scene_epoch)?;
+            contacts.set_funicular_passenger(self.funicular.passenger().or_else(||self.ferries.passenger()),self.scene_epoch)?;
             contacts.set_funicular_frame(self.funicular.contact_frame(),self.scene_epoch)?;
             let mut person_owner=native_police::ContactOwner{inspector:self.police.inspector.as_mut(),bodies:&mut bodies,environment:&police_environment,traffic,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark)};
             contacts.step_owner_with_trams(
@@ -3764,7 +3775,7 @@ impl App {
                 self.car_key(),
             )?
         };
-        if let Some(anchor)=self.funicular.capture_anchor(){snapshot=snapshot.with_funicular_anchor(anchor)?;}
+        if let Some(anchor)=self.funicular.capture_anchor().or_else(||self.ferries.capture_anchor()){snapshot=snapshot.with_funicular_anchor(anchor)?;}
         if self.game.driving
             && self.game.car.two_wheel().is_none()
             && let Some((key, _, data)) = &self.radio_remembered
@@ -5113,7 +5124,7 @@ impl App {
         record["near_traffic"] = self.near_traffic_status();
         record["cycles"] = self.cycle_status();
         record["departures"] = self.departures_status();
-        record["funicular"]=self.funicular_status();
+        record["funicular"]=self.funicular_status();record["ferry"]=self.ferry_status();
         record["stop_waiting"]=self.stop_waiting.status();record["stop_waiting"]["requested"]=self.options.stop_waiting.into();
         record["player_vehicle"] = self.player_vehicle_status();
         record["minimap"] = self.minimap_status();
@@ -5540,7 +5551,7 @@ impl App {
             .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))
             .context("all passenger appearances are preparing")?;
         let season = sop_core::season::Season::at(self.progress.season_day).context("mission season")?;
-        let busy = self.tram_service.active() || self.bus_service.active() || self.funicular.active() || self.game.paused || (self.pending_restore.is_some() || self.cold_startup.is_some()) || self.menu_loading
+        let busy = self.tram_service.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()) || self.game.paused || (self.pending_restore.is_some() || self.cold_startup.is_some()) || self.menu_loading
             || self.recovery.pending.is_some() || self.progress.health.dead() || self.police.active() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide)
             || self.transfer.is_open() || self.audio_settings.is_open() || self.first_person_settings.is_open() || self.pause_menu.is_open();
         let ground = GroundView::new(&mvp.world,Some(stream));
@@ -5793,6 +5804,7 @@ impl App {
                 .horn(false, &self.game, self.sound.as_mut());
         }
         if state == ElementState::Pressed && !repeat {
+            match self.ferry_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"ferry input unavailable");return},Ok(false)=>{}}
             match self.funicular_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"funicular input unavailable");return},Ok(false)=>{}}
             if (self.city_continuation.is_some()||self.tram_service.takeover.is_some())&&matches!(key,KeyCode::KeyE|KeyCode::KeyF|KeyCode::KeyR){return;}
             if self.medical_key(key){return;}
@@ -6099,6 +6111,7 @@ impl App {
         if let Err(error)=self.prepare_tram_service(){self.tram_service.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_bus_service(){self.bus_service.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_stop_bank(){self.stop_bank.error=Some(format!("{error:#}"));}
+        if let Err(error)=self.prepare_ferries(){self.ferries.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_funicular(){self.funicular.error=Some(format!("{error:#}"));}
         self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}
@@ -6283,11 +6296,11 @@ impl App {
                         pitch: g.orbit_pitch,
                         dt: camera_dt,
                         aspect,
-                        wall_probe: !self.tram_service.active() && !self.bus_service.active() && !self.funicular.active() && w.flight.is_none()
+                        wall_probe: !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()) && w.flight.is_none()
                             && g.walker_support.level != Some(sop_core::support::ROOFTOP)
                             && w.perch < 0.4,
-                        gait_active: !self.tram_service.active() && !self.bus_service.active() && !self.funicular.active() && self.audio_events.gait_active(),
-                        motion: !self.tram_service.active() && !self.bus_service.active() && !self.funicular.active(),
+                        gait_active: !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()) && self.audio_events.gait_active(),
+                        motion: !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()),
                         rise: motion[0],
                         sway: motion[1],
                     },
@@ -6542,7 +6555,8 @@ impl App {
         let progress_hud = self.progress.hud();
         let clock = &self.progress.clock;
         if let Some(poses) = &mut self.poses {
-            poses.funicular_floor=self.funicular.standing;
+            poses.transit_floor=self.funicular.standing.or(self.ferries.standing);
+            poses.hidden_transit_avatar=self.ferries.active();
             poses
                 .update_with_bodies(&mut gpu.renderer, mvp, &bodies)
                 .expect("foreground evaluator/input ownership checked at readiness");
@@ -6645,6 +6659,7 @@ impl App {
             if let Err(error)=result{self.stop_bank.error=Some(format!("stop bank presentation: {error:#}"));}
             if let Some(stream)=&self.streaming{for _ in 0..2{match owner.work(&stream.cache){Ok(Some(work))=>{let proxy=self.proxy.clone();self.runtime.spawn_blocking(move||{let done=work.run();let _=proxy.send_event(Event::StopImagePrepared(Box::new(done)));});},Ok(None)=>break,Err(e)=>{self.stop_bank.error=Some(format!("stop image reservation: {e:#}"));break;}}}}
         }
+        if self.options.ferries&&let Err(e)=self.ferries.picture(&mut gpu.renderer,&world,self.camera.unwrap(),render_detail){self.ferries.gpu_error=Some(format!("{e:#}"));}
         if self.options.funiculars&&let Err(e)=self.funicular.picture(&mut gpu.renderer,&world,self.progress.clock.t,self.camera.unwrap(),render_detail){self.funicular.gpu_error=Some(format!("{e:#}"));}
         let c = &g.car;
         if self.controls_help.is_open() {
@@ -6701,6 +6716,7 @@ impl App {
             if let Some(rows)=self.police.rows(self.pause_menu.status().language){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if let Some(rows)=self.police.inspector_rows(self.pause_menu.status().language,&self.progress.wallet){
             gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+        } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y]){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if self.funicular.active()||(!g.driving&&g.walker.flight.is_none()&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if (g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car))||self.bus_service.active() || (!self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some())&&self.bus_service.owner.as_ref().is_some_and(|o|o.board.selected.is_some())) {
             if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,self.pause_menu.status().language,self.progress.wallet.balance,self.player_vehicle.city_id().filter(|_|g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car)).map(|id|(id,g.car.speed(),self.stop_waiting.driven_doors_open(id)))){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
@@ -7051,7 +7067,7 @@ impl App {
             value["near_traffic"] = self.near_traffic_status();
             value["cycles"] = self.cycle_status();
             value["departures"] = self.departures_status();
-            value["funicular"]=self.funicular_status();
+            value["funicular"]=self.funicular_status();value["ferry"]=self.ferry_status();
             value["stop_waiting"]=self.stop_waiting.status();value["stop_waiting"]["requested"]=self.options.stop_waiting.into();
             value["player_vehicle"] = self.player_vehicle_status();
             value["minimap"] = self.minimap_status();value["satnav"]=self.satnav.status();value["navigation_map"]=self.navigation_map_status();value["navigation_line"]=self.navigation_line.status();value["navigation_line"]["error"]=serde_json::json!(self.navigation_line_error);value["navigation_line"]["render"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.navigation_route_status()));
@@ -7290,6 +7306,7 @@ impl App {
         if self.metro_trip.active() && matches!(command,Command::Reset|Command::Place{..}|Command::Travel{..}|Command::View{..}) {
             return serde_json::json!({"error":"Finish the Metro ride or return to the street first","metro_trip":self.metro_trip_status()});
         }
+        if let Command::Ferry{key}=command {let error=self.ferry_command(key).err().map(|e|e.to_string());let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;}
         if let Command::Funicular{key}=command {let error=self.funicular_command(key).err().map(|e|e.to_string());let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;}
         if let Command::Bus{key}=command {
             let error=self.bus_command(key).err().map(|e|e.to_string());let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;
@@ -7541,7 +7558,7 @@ impl App {
                     error = Some("invalid step or controls".into());
                 }
             }
-            Command::Tram {..}|Command::Bus {..}|Command::Funicular{..}=>unreachable!("handled before ordinary commands"),
+            Command::Tram {..}|Command::Bus {..}|Command::Funicular{..}|Command::Ferry{..}=>unreachable!("handled before ordinary commands"),
             Command::Metro {..} => unreachable!("handled before ordinary commands"),
             Command::Photo {..} |Command::Map{..}|Command::MapPointer{..} => unreachable!("handled before ordinary commands"),
             Command::PadStep {..} => unreachable!("handled before ordinary commands"),
@@ -7555,8 +7572,8 @@ impl App {
                 Err(e) => error = Some(format!("{e:#}")),
             },
             Command::Pause { value } => self.game.paused = value.unwrap_or(!self.game.paused),
-            Command::Place{..} if self.tram_service.active()||self.bus_service.active()||self.funicular.active()=>{error=Some("Get off public transport before replacing the player".into());},
-            Command::Reset if self.tram_service.active()||self.bus_service.active()||self.funicular.active()=>{error=Some("Get off public transport before resetting".into());},
+            Command::Place{..} if self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active())=>{error=Some("Get off public transport before replacing the player".into());},
+            Command::Reset if self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active())=>{error=Some("Get off public transport before resetting".into());},
             Command::Reset => {
                 if let Err(error) = self.stop_missions_for_scene() {
                     return serde_json::json!({"error":format!("reset mission cleanup: {error:#}")});
@@ -7962,6 +7979,7 @@ impl ApplicationHandler<Event> for App {
             Event::BusServicePrepared(done)=>{self.bus_service.complete(*done,self.streaming.as_ref().map(|s|s.index()),self.scene_epoch);}
             Event::StopBankPrepared(done)=>{self.stop_bank.complete(*done,self.streaming.as_ref().map(|s|s.index()));}
             Event::StopImagePrepared(done)=>{self.stop_bank.image_complete(*done);}
+            Event::FerriesPrepared(done)=>{if let Err(error)=self.finish_ferry_preparation(*done){self.ferries.error=Some(format!("{error:#}"));}}
             Event::FunicularPrepared(done)=>{self.funicular.complete(*done,self.streaming.as_ref().map(|s|s.index()));}
             Event::BusCaptionPrepared(done)=>{if let Some(o)=&mut self.bus_service.owner&&let Err(error)=o.caption_complete(*done){self.bus_service.error=Some(format!("{error:#}"));}}
             Event::TramServicePrepared(done)=>{self.tram_service.complete(*done,self.streaming.as_ref().map(|s|s.index()),self.scene_epoch);}
@@ -8705,7 +8723,7 @@ impl ApplicationHandler<Event> for App {
                             .chain(self.medical.owner.iter().flat_map(|m|m.rigs()).map(|r|{let c=&r.vehicle.car;([c.x,c.y],[c.x+c.vx*3.,c.y+c.vy*3.])}))
                             .chain(self.medical.owner.iter().flat_map(|m|m.crew()).map(|p|(p.policy.point,p.policy.point)))
                             .chain(self.tram_service.interests())
-                            .chain(self.bus_service.interests()).chain(self.funicular.interests())
+                            .chain(self.bus_service.interests()).chain(self.funicular.interests()).chain(self.ferries.interests())
                             .chain(self.startup_stock.iter().flat_map(|s|[s.position(),s.needed_position()]).flatten().map(|p|(p,p)))
                             .chain(self.player_vehicle.parked().map(|p| {
                                 let c = &p.car;
@@ -8722,7 +8740,7 @@ impl ApplicationHandler<Event> for App {
                         return;
                     }
                 }
-                if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!self.funicular.active()&&!self.metro_trip.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
+                if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active())&&!self.metro_trip.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
                 self.maybe_prepare_hospital();
@@ -9635,6 +9653,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         stop_sign_source: None,
         stop_bank:Default::default(),
         funicular:Default::default(),
+        ferries:Default::default(),
         stop_waiting:Default::default(),
         city_traffic: None,
         traffic_signals: Default::default(),

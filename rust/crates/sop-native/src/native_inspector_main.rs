@@ -111,7 +111,7 @@ impl App {
             &mut self.progress.wallet,
             pay,
             self.tram_service.active()||self.bus_service.active(),
-            self.tram_service.active()||self.bus_service.active()||self.funicular.active(),
+            self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()),
             run_now,
         )?;
         inspector.forgive_debt_if_clear(owner.wanted.stars());

@@ -65,7 +65,8 @@ pub fn carried_bag_instance(
     }))
 }
 pub struct ForegroundPoses {
-    pub funicular_floor: Option<sop_world::models::funicular::Standing>,
+    pub transit_floor: Option<sop_world::models::funicular::Standing>,
+    pub hidden_transit_avatar:bool,
     avatar: PoseEvaluator,
     car: PoseEvaluator,
     hatch: Option<HatchState>,
@@ -141,7 +142,8 @@ impl ForegroundPoses {
     }
     pub fn new(mvp: &Mvp, input: HatchInput) -> Result<Self> {
         let mut poses = Self {
-            funicular_floor: None,
+            transit_floor: None,
+            hidden_transit_avatar:false,
             avatar: mvp.avatar.evaluator(),
             car: mvp.car.evaluator(),
             hatch: None,
@@ -279,6 +281,7 @@ impl ForegroundPoses {
             .detailed
             .as_mut()
             .context("detailed controller absent")?;
+        if self.hidden_transit_avatar {renderer.detailed_avatar_visible(false)?;controller.release(&prepared.source)?;return Ok(());}
         if game.view == View::Overhead {
             renderer.detailed_avatar_visible(false)?;
             controller.release(&prepared.source)?;
@@ -407,7 +410,7 @@ impl ForegroundPoses {
             game.walker_support.view(ground)
         };
         let mut floor = |x: f64, z: f64| {
-            if let Some(floor)=self.funicular_floor{return floor.height_at(x,-z).unwrap_or(f64::NAN);}
+            if let Some(floor)=self.transit_floor{return floor.height_at(x,-z).unwrap_or(f64::NAN);}
             if ground.ready(x, -z) {
                 view.height(x, -z)
             } else {
