@@ -570,7 +570,7 @@ impl Scene {
     fn commit_install(&mut self, ticket: Ticket, cooked: Cooked, old: Option<usize>) {
         if let Some(i)=old&&let Some(b)=self.benches.as_mut(){b.replace(self.chunks[i].ticket,ticket,&cooked.world);}
         if let Some(i)=old && let Some(trunks)=self.trunks.as_mut(){
-            trunks.replace(self.chunks[i].ticket,ticket,&cooked.world);
+            trunks.replace(self.chunks[i].ticket,ticket,&cooked.world,&mut self.backend);
         }
         if let Some(i)=old && let Some(steps)=self.doorsteps.as_mut(){steps.replace(self.chunks[i].ticket,ticket);}
         let mut colliders = Vec::with_capacity(cooked.colliders.len());

@@ -4,6 +4,12 @@
 
 Current ordered blockers (supersede older assignment snapshots below):
 
+R22c is frozen as `d48e24ee`/`1b211f98`; all builds pass, six practical receipts
+remain failed. R23 combines genuine tree-elevation publication, completed stop-bank
+and dropped shell-input credit, and current admitted bench-frame repair. Main
+reuses unchanged warm joint/bench/audio/zoom evidence and reruns the affected routes
+once this batch is built. No GPU or native Cargo job is currently running.
+
 1. Integration: finish Home board/house and funicular ordinary checks on frozen
    `91030d28` (source `76a67d6a`). Authored64_51/52 and Home's twelve close OBUV
    views pass. Further same-binary retries reached genuine board retirement and

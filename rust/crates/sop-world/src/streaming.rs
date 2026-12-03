@@ -111,6 +111,17 @@ pub struct TemporaryCpu {
 }
 impl TemporaryCpu {
     pub fn bytes(&self)->usize { self.bytes }
+    /// Return a completed phase's unused credit while retaining the SAME
+    /// cache owner. This cannot grow/relabel a loan and requires exclusive
+    /// ownership, before a retained receipt is shared with workers/readers.
+    pub fn shrink_to(&mut self,bytes:usize)->Result<()> {
+        ensure!(bytes<=self.bytes,"temporary CPU credit cannot grow during phase transfer");
+        let released=self.bytes-bytes;
+        let previous=self.used.fetch_sub(released,Ordering::AcqRel);
+        debug_assert!(previous>=released);
+        self.bytes=bytes;
+        Ok(())
+    }
 }
 impl Drop for TemporaryCpu {
     fn drop(&mut self) {

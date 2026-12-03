@@ -2,6 +2,30 @@
 
 ## Playable integration checkpoint, 3 December
 
+R22c builds pass and immutable `d48e24ee` (source `1b211f98`) is preserved.
+Its six-route batch remains failed. Police `1796272073219-20572` and
+`1796272197526-22140` expose an overly strict tree publication guard: six of84
+unchanged52_60 trees differ only by a real12cm kerb elevation refinement. Repair
+`fa419f82` authenticates the unchanged recipe/non-height data, translates the same
+live collider at publication and preserves a fallen tree's original base/pivot.
+
+Bus `1796272320821-19128` is short1,874,478B of worker credit. Two measured
+lifetime fixes preserve all content: `d032610b` returns33,266,750B of completed
+stop-bank preparation credit while retaining all3102 signs/4657 images and the
+complete runtime cohort; `a09ffd4d` stops billing4,335,968B of actually dropped
+shell inputs across its four tiles. Recipe, actor and cache ceilings stay intact.
+
+Funicular `1796272554576-11988` exposes stale bench frame/camera bindings after a
+refused cold transaction. `a09ffd4d` refreshes only the current admitted standing
+and moving bench state against the final camera/bin prefix, retaining the actual
+hold/error and exact ownership checks. Home `1796272452040-3084` also holds; its
+old last.json saved only the last successful reply, so its cause is unproven.
+The existing observer now retains actual held replies. Bench startup missed the
+existing R1 flag (`71e8dee6`); the same-binary retry then exposes a genuine tree
+blocking the first walking connector. The owner is preparing a reachable ordinary
+Source startup. Failed evidence is unchanged. These compatible streaming/frame
+repairs form the next batch; unchanged joint/bench/audio/OS-zoom evidence is reused.
+
 R22 now collects these complete slices in one candidate: authentic mapped
 benches and overhead board retention (`11ac4886`/`43f02d84`), actual police
 sight readiness and Source small-tree fall/render/grid/timber (`c5c6271d`),
