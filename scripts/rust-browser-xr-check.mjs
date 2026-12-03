@@ -45,7 +45,8 @@ export async function observeXR(page,out,record){
   const gl=__xrProbe.gl,old=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);gl.bindFramebuffer(gl.READ_FRAMEBUFFER,__xrProbe.framebuffer);
   const bytes=new Uint8Array(960*640*4);gl.readPixels(0,0,960,640,gl.RGBA,gl.UNSIGNED_BYTE,bytes);gl.bindFramebuffer(gl.READ_FRAMEBUFFER,old);
   const error=gl.getError(),colours=new Set();for(let i=0;i<bytes.length;i+=160)colours.add(`${bytes[i]},${bytes[i+1]},${bytes[i+2]}`);
-  const canvas=document.createElement('canvas');canvas.width=960;canvas.height=640;canvas.id='xr-compositor-probe';canvas.style='position:fixed;inset:0;z-index:10000';canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer),960,640),0,0);document.body.append(canvas);
+  const source=document.createElement('canvas');source.width=960;source.height=640;source.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer),960,640),0,0);
+  const canvas=document.createElement('canvas');canvas.width=960;canvas.height=640;canvas.id='xr-compositor-probe';canvas.style='position:fixed;inset:0;z-index:10000';const ctx=canvas.getContext('2d');ctx.translate(0,640);ctx.scale(1,-1);ctx.drawImage(source,0,0);document.body.append(canvas);
   return{error,colours:colours.size};
  });assert.equal(pixels.error,0);assert(pixels.colours>8,'actual compositor pixels blank');
  await page.locator('#xr-compositor-probe').screenshot({path:join(out,'xr-synthetic-stereo.png')});await page.evaluate(()=>document.querySelector('#xr-compositor-probe').remove());
@@ -54,6 +55,13 @@ export async function observeXR(page,out,record){
  await page.evaluate(()=>{__xrProbe.session.visibilityState='visible';__xrProbe.session.dispatchEvent(new Event('visibilitychange'));});
  await page.waitForFunction(f=>__rust.xrStatus().eyes>f,hidden);after=await page.evaluate(()=>__rust.status());assert.deepEqual(after.progress,held.progress,'visibility discarded explicit pause');
  await page.evaluate(async()=>await __rust.endXR());xr=await page.evaluate(()=>__rust.xrStatus());assert(!xr.active&&!xr.busy&&!xr.error);
- after=await page.evaluate(()=>__rust.step(1));assert.deepEqual(after.progress,held.progress);assert.equal(after.view,before.view);record('synthetic-XR-real-wgpu-compositor',after);
+ after=await page.evaluate(()=>__rust.step(1));assert.deepEqual(after.progress,held.progress);assert.equal(after.game.view,before.game.view);record('synthetic-XR-real-wgpu-compositor',after);
+ // A second real GL context is disposable: losing it must return to the
+ // retained ordinary renderer without moving the paused shared Game.
+ await page.evaluate(()=>__rust.pause(false));await page.locator('#vr').click();
+ await page.waitForFunction(()=>__rust.xrStatus().active&&__rust.status().xr?.eye_frames>2);
+ const lost=await page.evaluate(()=>{__rust.pause(true);const state=__rust.status();const ext=__xrProbe.gl.getExtension('WEBGL_lose_context');if(!ext)throw Error('real XR context-loss extension unavailable');ext.loseContext();return{game:state.game,progress:state.progress};});
+ await page.waitForFunction(()=>!__rust.xrStatus().active&&!__rust.xrStatus().busy);
+ after=await page.evaluate(()=>__rust.step(1));assert.deepEqual(after.game,{...lost.game,view:before.game.view});assert.deepEqual(after.progress,lost.progress);assert(after.graphics.ready&&!after.graphics.lost);
  return{passed:true,scope:'Synthetic headset tracking/layer; actual Chrome GL framebuffer, same retained wgpu per-eye rendering, ordinary controller walking, pause/reset/visibility/end and same Source progress. No physical WebXR/session/headset/hand/controller/haptics qualification.',physical_device_qualified:false,pixels};
 }
