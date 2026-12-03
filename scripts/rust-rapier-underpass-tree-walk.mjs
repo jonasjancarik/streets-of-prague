@@ -3,13 +3,14 @@
 import assert from 'node:assert/strict';
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
-export function alternatives(from,previous,next){
+export function alternatives(from,previous,next,{reach=4}={}){
+  assert(reach===4||reach===9,'fixed local tree/doorstep rejoin envelopes');
   const d=distance(from,next),length=distance(previous,next);
   assert(d>.5&&length>0,'actual current WalkingWay segment required');
   const along=next.map((v,a)=>(v-previous[a])/length),normal=[-along[1],along[0]],
     projected=Math.max(0,Math.min(length,(from[0]-previous[0])*along[0]+(from[1]-previous[1])*along[1])),
-    at=Math.min(length,projected+4),rejoin=previous.map((v,i)=>v+along[i]*at),advance=Math.min(3,at-projected-.25);
-  assert(advance>0&&distance(from,rejoin)<=6,'bounded on-segment rejoin unavailable');
+    at=Math.min(length,projected+reach),rejoin=previous.map((v,i)=>v+along[i]*at),advance=Math.min(reach-1,at-projected-.25);
+  assert(advance>0&&distance(from,rejoin)<=reach+2,'bounded on-segment rejoin unavailable');
   const out=[];
   // Keep the original six candidates first. Near a real segment corner their
   // sideways vector can enter a trunk cell before clearing it. Two short
@@ -24,21 +25,36 @@ export function alternatives(from,previous,next){
   }
   return out;
 }
-export function treeDetours(){
+export function doorstepDetours(){return treeDetours({doorsteps:true});}
+export function treeDetours({doorsteps=false}={}){
  const receipts=[];
  async function onObstruction({call,advance,status,check,mark,way,index}){
   let s=status();const w=s.game.walker,level=s.game.walker_support.level,
     from=[w.x,w.y],next=way.points[index],previous=index?way.points[index-1]:[way.from.x,way.from.y];
   if(level!==0||w.down>0||w.flight!==null||w.perch>.05||Math.abs(w.z)>.05)return false;
-  const tree=s.standing_trees?.nearest?.find(t=>t.tile?.length===2&&Number.isInteger(t.ordinal)&&t.distance<=2);
-  if(!tree)return false;
+  const tree=doorsteps?null:s.standing_trees?.nearest?.find(t=>t.tile?.length===2&&Number.isInteger(t.ordinal)&&t.distance<=2);
+  const flight=doorsteps?s.physics?.doorsteps?.active?.find(f=>f.descriptor_alive&&f.source?.tile?.length===2&&Number.isInteger(f.source.ordinal)&&f.ticket?.tile?.every((v,i)=>v===f.source.tile[i])&&f.bounds?.length===2&&
+    Math.hypot(Math.max(f.bounds[0][0]-w.x,0,w.x-f.bounds[1][0]),Math.max(f.bounds[0][2]+w.y,0,-w.y-f.bounds[1][2]))<=1&&
+    s.game.walker_support.gz>=f.bounds[0][1]-.6&&s.game.walker_support.gz<=f.bounds[1][1]+.6):null;
+  if(!(tree||flight))return false;
+  if(flight){
+    // The real current five-point body stencil must actually meet a blocking
+    // surface. A nearby descriptor alone cannot authorize an invented bypass.
+    const h=Math.atan2(next[1]-w.y,next[0]-w.x),ahead=[w.x+Math.cos(h)*.1,w.y+Math.sin(h)*.1];let blocked=false;
+    for(const [dx,dy]of [[0,0],[.3,0],[-.3,0],[0,.3],[0,-.3]]){
+      check();const p=await call({op:'surface',x:ahead[0]+dx,y:ahead[1]+dy,level});
+      if(!(p.ready&&p.level===level&&Number.isFinite(p.height)))return false;
+      blocked ||= p.cell!==0;
+    }
+    if(!blocked)return false;
+  }
   assert(receipts.length<4,'bounded Western local-tree detour count exhausted');
-  const receipt={kind:'ordinary local walking; not a WalkingWay/access certificate',tree:structuredClone(tree),
+  const receipt={kind:'ordinary local walking; not a WalkingWay/access certificate',...(flight?{source_step:structuredClone(flight)}:{tree:structuredClone(tree)}),
     source_way:{revision:way.revision,index,previous,next},from,level,candidates:[],selected:null,
     surface_queries:0,steps:0,controls:[],finish:null};
   receipts.push(receipt);const until=Date.now()+30000;
   try{
-  for(const candidate of alternatives(from,previous,next)){
+  for(const candidate of alternatives(from,previous,next,{reach:flight?9:4})){
     let a=from,refusal=null,lastHeight=null;
     for(const b of candidate.points){const n=Math.max(1,Math.ceil(distance(a,b)/.2));
       for(let i=0;i<=n&&!refusal;i++){
@@ -77,7 +93,7 @@ export function treeDetours(){
   // The host invalidates the old route and obtains a NEW genuine Core route
   // from the actual reached point to its exact unchanged source goal.
   return true;
-  }finally{mark('western-local-standing-obstacle',{...status(),courier_walk:{local_tree_detour:receipt}});}
+  }finally{mark(flight?'funicular-local-source-doorstep':'western-local-standing-obstacle',{...status(),courier_walk:{[flight?'local_step_detour':'local_tree_detour']:receipt}});}
  }
  return{receipts,onObstruction};
 }
@@ -101,4 +117,14 @@ export async function selfTest(){
    call:async c=>{assert.equal(c.op,'surface');return{ready:true,level:0,cell:1,height:53.};},advance:()=>{advanced++;throw Error('refused preflight moved actor');},
    mark:(_label,s)=>{marked=s.courier_walk;}}),/no real supported local foot corridor/);
  assert.equal(advanced,0);assert.equal(driver.receipts[0].candidates.length,18);assert(marked.local_tree_detour.candidates.every(c=>c.refusal));
+ const stepFrom=[-4212.677601398647,2393.4733081868226],stepPrevious=[-4211.23,2393.8],stepNext=[-4251.69,2391.61],
+   flight={descriptor_alive:true,source:{tile:[52,61],wall:1024,ordinal:0},ticket:{generation:1,tile:[52,61]},bounds:[[-4215.316910233805,13.35195654644987,-2393.8695295787834],[-4213.038538732124,13.850394067541588,-2392.938849211524]]},
+   stepState={game:{walker:{x:stepFrom[0],y:stepFrom[1],h:3.189318333830694,z:0,perch:0,down:0,flight:null},walker_support:{level:0,gz:13.414742350312736}},physics:{doorsteps:{active:[flight]}}};
+ const paths=alternatives(stepFrom,stepPrevious,stepNext,{reach:9});assert(paths.length===18&&paths.every(c=>c.length<=14&&c.rejoin.fraction>0&&c.rejoin.fraction<=1));
+ let probes=0;const stepContext={status:()=>stepState,check:()=>{},way:{points:[stepPrevious,stepNext],revision:25},index:1,mark:()=>{},
+   call:async c=>{assert.equal(c.op,'surface');probes++;return{ready:true,level:0,cell:0,height:13.4};},advance:()=>assert.fail('unblocked/dead source step cannot move walker')};
+ assert.equal(await doorstepDetours().onObstruction(stepContext),false);assert.equal(probes,5);
+ flight.descriptor_alive=false;probes=0;assert.equal(await doorstepDetours().onObstruction(stepContext),false);assert.equal(probes,0);
+ flight.descriptor_alive=true;stepContext.call=async c=>{assert.equal(c.op,'surface');return{ready:true,level:0,cell:255,height:13.4};};
+ await assert.rejects(doorstepDetours().onObstruction(stepContext),/no real supported local foot corridor/);
 }
