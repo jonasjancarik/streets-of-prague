@@ -229,6 +229,8 @@ impl NativeMotionBridge {
             .and_then(|_| motion.advance_cycle_presentation(dt).map_err(Error::Motion));
         self.latch(result)
     }
+    #[cfg(test)]
+    #[allow(dead_code, reason="Standalone body-picture integration carriers exercise this test-only getter")]
     pub fn loose_poses(&self) -> &[Pose] {
         &self.poses
     }
@@ -930,7 +932,7 @@ impl NativeMotionBridge {
                     [g.walker.x, g.walker.y]
                 };
                 let resume=self.contact_phase.is_some();
-                let retain=state.retains_external()||trams.as_ref().is_some_and(|frame|frame.rigid());
+                let retain=state.retains_external()||motion.external_contact_scope().is_some()||trams.as_ref().is_some_and(|frame|frame.rigid());
                 let step=if resume{state.resume_step(sequence,world,input)}else{state.begin_step(sequence,dt,eye,world,input)};
                 match step{
                     Ok(mut effects)=>{

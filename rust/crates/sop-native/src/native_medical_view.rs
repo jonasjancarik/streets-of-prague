@@ -170,7 +170,7 @@ impl View {
                 "medical retained wheel owner capacity"
             );
             let c = source.metadata.visual_wheels.street.centres;
-            let mounts = std::array::from_fn(|i| c[i / 3][i % 3]);
+            let mounts = std::array::from_fn(|i| if i % 4 < 3 { c[i / 4][i % 4] } else { 0. });
             self.wheels.push(Wheel {
                 id,
                 motion: HatchMotion::from_mounts(&mounts, [car.x, car.y])?,
@@ -253,4 +253,36 @@ fn flash(time: f64) -> [f32; 2] {
         }
     };
     [on(p), on(p - 0.5)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actual_ambulance_cold_body_and_retained_wheel_history_publish_without_a_device() {
+        let source = sop_world::models::ambulance_service::PreparedAmbulance::prepare().unwrap();
+        let budget = GraphBudget::new(Default::default());
+        let ids = sop_core::city_identity::CityIds::new(&budget, 4).unwrap();
+        let lease = ids.allocate().unwrap();
+        let profile = sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Ambulance, None).unwrap();
+        let mut car = Car::from_profile(profile, 1., -179., 0.).unwrap();
+        let mut view = View::new(&budget, 4).unwrap();
+        let transform = |car: &Car| Transform {
+            origin: [car.x, car.y, 0.],
+            axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+        };
+        view.body(&source, lease.id(), &car, transform(&car), [1., 0.], true, false, false).unwrap();
+        assert_eq!(view.input.len(), 1);
+        assert_eq!(view.input[0].id, lease.id());
+        assert_eq!(view.wheels.len(), 1);
+        let first = view.input[0].pose.roll;
+        view.input.clear();
+        car.x += 2.;
+        view.body(&source, lease.id(), &car, transform(&car), [0., 1.], true, false, false).unwrap();
+        assert_eq!(view.wheels.len(), 1, "same actual City ID keeps its wheel history");
+        assert_ne!(view.input[0].pose.roll, first);
+        assert!(view.input[0].pose.roll.iter().all(|v| v.is_finite()));
+        assert_eq!(view.input[0].flash, [0., 1.]);
+    }
 }

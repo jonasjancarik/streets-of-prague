@@ -119,6 +119,10 @@ mod native_medical_people;
 #[path="../src/native_medical.rs"]
 mod native_medical;
 
+#[allow(dead_code)]
+#[path="../src/native_medical_view.rs"]
+mod native_medical_view;
+
 #[test]
 fn actual_source_medic_members_have_distinct_roles_and_bounded_resources(){
     use std::sync::atomic::AtomicBool;

@@ -1,5 +1,7 @@
 //! Existing Source AI phases feed the same finite controller.
 //! No new policy, movement, step or synthetic actor is introduced here.
+use sop_core::driving::Car;
+use sop_core::traffic::CityVehicle;
 use sop_core::{city_identity::CityActorId, driving::Controls, traffic::MotionIntent};
 pub const CAPACITY: usize = super::actors::contact_capacity::CARS;
 #[derive(Clone, Copy, Debug)]
@@ -8,6 +10,9 @@ pub enum Intent {
     Police(Option<Controls>),
     Medical(Option<Controls>),
     Fire(Option<Controls>),
+    /// Actual Motion-owned bare cycle, selected by finite contact closure.
+    /// This imports its Source pose once and supplies no driving controls.
+    SourceLoose,
 }
 #[derive(Clone, Copy)]
 pub struct Planned {
@@ -37,5 +42,92 @@ impl Plan {
     }
     pub fn len(&self) -> usize {
         self.values.iter().flatten().count()
+    }
+}
+
+#[derive(Clone,Copy)]
+pub struct ContactCandidate<'a>{pub vehicle:&'a CityVehicle,pub intent:Option<Intent>,pub loose:bool}
+
+fn contact_reachable(a:&Car,ah:Option<f64>,b:&Car,bh:Option<f64>)->bool{
+    let bound=|car:&Car|{let d=car.dimensions();let r=(d.length*d.length/4.+d.width*d.width/4.+d.height*d.height).sqrt();let spin=car.external_motion.map_or(car.w.abs(),|v|glam::DVec3::from_array(v.angular_velocity).length());r+(2.5*car.speed()+spin*r)/60.+0.05};
+    let radius=bound(a)+bound(b);if !radius.is_finite(){return false;}
+    let dx=a.x-b.x;let dy=a.y-b.y;if dx.abs()>radius||dy.abs()>radius{return false;}
+    let az=a.external_motion.map(|_|a.origin[2]).or(ah);let bz=b.external_motion.map(|_|b.origin[2]).or(bh);
+    let dz=az.zip(bz).map_or(0.,|(a,b)|a-b);dx*dx+dy*dy+dz*dz<=radius*radius
+}
+
+impl Plan {
+    /// Complete contact-connected finite leases before any body is proxied.
+    /// Source provider order is stable, no movement/RNG/query runs here.
+    pub fn admit_contacts<'a,I:Iterator<Item=ContactCandidate<'a>>,E:From<&'static str>>(&mut self,sources:impl Fn()->I,owned:Option<CityActorId>,primaries:[Option<(&Car,f64)>;2],mut select:impl FnMut(&mut Self,ContactCandidate<'a>)->Result<(),E>)->Result<(),E>{
+        for candidate in sources(){
+            if Some(candidate.vehicle.id())==owned||self.contains(candidate.vehicle.id()){continue;}
+            if primaries.into_iter().flatten().any(|(car,height)|contact_reachable(car,Some(height),&candidate.vehicle.car,candidate.vehicle.support.height)){
+                select(self,candidate)?;
+            }
+        }
+        let mut head=0;
+        while head<self.len(){
+            let id=self.values[head].ok_or("actual_finite_closure_order")?.id;
+            let finite=sources().find(|c|c.vehicle.id()==id).ok_or("actual_finite_closure_owner")?.vehicle;
+            for candidate in sources(){
+                let other=candidate.vehicle.id();if Some(other)==owned||self.contains(other){continue;}
+                if contact_reachable(&finite.car,finite.support.height,&candidate.vehicle.car,candidate.vehicle.support.height){
+                    select(self,candidate)?;
+                }
+            }
+            head+=1;
+        }
+        Ok(())
+    }
+}
+
+/// Same actual R2 prefix owns this full-ID support request until retry/reset.
+#[derive(Clone,Copy,PartialEq)]
+pub struct AdmissionSupport {
+    pub id:CityActorId,
+    pub region:[[f64;2];2],
+    pose:[f64;9],
+    dimensions:[f64;4],
+    kind:sop_core::driving::VehicleKind,
+    level:Option<i32>,
+    external:Option<(u64,u64)>,
+}
+impl AdmissionSupport {
+    pub fn new(v:&CityVehicle)->Result<Self,sop_core::play::native_car::Error>{
+        let c=&v.car;let d=c.dimensions();
+        Ok(Self{id:v.id(),region:sop_core::play::native_car::readiness_region(c,1./60.)?,pose:[c.x,c.y,c.h,c.vx,c.vy,c.w,c.pitch,c.roll,c.lean()],dimensions:[d.length,d.width,d.height,c.mass()],kind:c.kind(),level:v.support.level,external:c.external_motion.map(|s|(s.owner,s.sequence))})
+    }
+    pub fn matches(self,v:&CityVehicle)->bool{Self::new(v).is_ok_and(|now|self==now)}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle::{self,FourWheelClass}};
+    #[test]
+    fn captured_retained_sedan_admits_contact_moto_outside_primary_and_seals_actual_support(){
+        let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,64).unwrap();
+        let mut leases:Vec<_>=(0..39).map(|_|Some(ids.allocate().unwrap())).collect();
+        let car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,None).unwrap(),-4365.344428791128,2333.5966250844263,0.2625).unwrap();
+        let mut support=Support::default();support.height=Some(12.568);support.level=Some(0);
+        let sedan=CityVehicle::from_restored_four_wheel(&graph,&ids,car,support,"#123456").unwrap();
+        drop(leases[7].take());
+        let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Moto,-4367.114052558466,2335.566699666949,-1.4664054016347992).unwrap();
+        let mut support=Support::default();support.height=Some(12.568);support.level=Some(0);
+        let mut moto=CityVehicle::from_restored_cycle(&graph,&ids,car,support,"#123456").unwrap();moto.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
+        moto.car.vx=0.16432528072982677;moto.car.vy= -1.5684115901058249;
+        assert_eq!((sedan.id().slot(),sedan.id().generation()),(39,1));assert_eq!((moto.id().slot(),moto.id().generation()),(7,2));
+        let walker=[-4354.436700981168,2315.6489420652356];
+        assert!((moto.car.y-walker[1]).abs()>16.+moto.car.speed()/60.);
+        let mut plan=Plan::default();plan.values[0]=Some(Planned{id:sedan.id(),intent:None});
+        plan.admit_contacts(||[ContactCandidate{vehicle:&moto,intent:None,loose:false},ContactCandidate{vehicle:&sedan,intent:None,loose:false}].into_iter(),None,[None;2],|plan,c|->Result<(),&'static str>{let n=plan.len();if n==CAPACITY{return Err("capacity");}plan.values[n]=Some(Planned{id:c.vehicle.id(),intent:c.intent});Ok(())}).unwrap();
+        assert_eq!(plan.ids().collect::<Vec<_>>(),[sedan.id(),moto.id()]);
+        let witness=AdmissionSupport::new(&moto).unwrap();assert_eq!(witness.region,[[moto.car.x-8.,moto.car.y-8.],[moto.car.x+8.,moto.car.y+8.]]);
+        for _ in 0..3{assert!(witness.matches(&moto));}moto.car.vx+=1.;assert!(!witness.matches(&moto));moto.car.vx-=1.;
+        assert!(witness.matches(&moto));let old=moto.id();drop(moto);
+        let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Moto,-4367.114052558466,2335.566699666949,-1.4664054016347992).unwrap();
+        let next=CityVehicle::from_restored_cycle(&graph,&ids,car,Support::default(),"#123456").unwrap();assert_eq!(next.id().slot(),old.slot());assert_ne!(next.id(),old);assert!(!witness.matches(&next));
+        eprintln!("captured finite closure39:g1 ->7:g2; witness={}B, records={}B",std::mem::size_of::<Option<AdmissionSupport>>(),super::super::Scene::r2_record_capacity_bytes(Default::default()));
     }
 }

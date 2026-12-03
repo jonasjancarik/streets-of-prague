@@ -75,11 +75,15 @@ struct Velocity {
     vy: f64,
 }
 #[derive(Clone, Copy)]
-struct HostVelocities {
+struct HostVelocities<'a> {
     original: Option<[f64; 2]>,
     city: Option<(CityActorId, [f64; 2])>,
     original_threat: Option<Threat>,
+    external_count: usize,
+    external: &'a ExternalVelocity<'a>,
 }
+type ExternalVelocity<'a> =
+    dyn Fn(usize) -> Result<(CityActorId, [f64; 2]), NetworkError> + 'a;
 struct NativeEnvironment<'a, G> {
     ground: &'a G,
     traffic: Option<&'a NativeTraffic>,
@@ -670,6 +674,19 @@ impl NativeCrowd {
                 vx: car.vx,
                 vy: car.vy,
             });
+        // The frozen Traffic picture also contains responder-owned bodies.
+        // Borrow their SAME current full identities/velocities, without a new
+        // car table or treating an absent owner as a stationary obstacle.
+        let external = |index| {
+            let key = host.external_key(index)
+                .ok_or(NetworkError::Invalid("crowd external body key"))?;
+            let crate::native_motion::Key::City(id) = key else {
+                return Err(NetworkError::Invalid("crowd external city identity"));
+            };
+            let body = host.body(key)
+                .ok_or(NetworkError::Invalid("crowd external body absent"))?;
+            Ok((id, [body.car.vx, body.car.vy]))
+        };
         self.update_impl(
             graph,
             ground,
@@ -687,6 +704,8 @@ impl NativeCrowd {
                 original: original.map(|car| [car.vx, car.vy]),
                 city,
                 original_threat,
+                external_count: host.external_count(),
+                external: &external,
             }),
         )
     }
@@ -705,7 +724,7 @@ impl NativeCrowd {
         random: &mut dyn FnMut() -> f64,
         seen: &mut dyn FnMut(f64, f64) -> bool,
         defer_pose: bool,
-        host: Option<HostVelocities>,
+        host: Option<HostVelocities<'_>>,
     ) -> Result<Receipt, NetworkError> {
         if let Some(e) = self.fault() {
             return Err(e);
@@ -754,6 +773,13 @@ impl NativeCrowd {
                 }
             }
             if let Some(h) = host {
+                if h.external_count > self.velocities.len() {
+                    return Err(NetworkError::Limit("crowd external body slots"));
+                }
+                for index in 0..h.external_count {
+                    let (id, [vx, vy]) = (h.external)(index)?;
+                    self.velocity(id, vx, vy)?;
+                }
                 if let Some((id, v)) = h.city {
                     self.velocity(id, v[0], v[1])?;
                 }

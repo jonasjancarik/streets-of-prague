@@ -559,12 +559,15 @@ impl Streaming {
             if scene!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));
             let pending=!p.world.passages.pending_ground_neighbors().is_empty();
-            let landmark_needed=renderer.native_landmarks_ready()&&self.landmark_assets.is_some()&&!p.world.landmarks.attempted&&self.sources.as_ref().is_some_and(|sources|sources.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|e.home==Some(r.ticket.tile))));
-            let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile));
+            let landmark_needed=renderer.native_landmarks_ready()&&self.landmark_assets.is_some()&&(!p.world.landmarks.attempted||!self.landmark_neighbors_current(p))&&self.sources.as_ref().is_some_and(|sources|sources.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|e.home==Some(r.ticket.tile))));
+            let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile))
+                ||renderer.native_landmarks_ready()&&self.landmark_ground_required(r.ticket.tile);
             if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket)){continue;}
             let capture=scene||matches!(&p.physics,Ok(Some(_)));
-            let neighbors=ground_neighbors(&self.cache,p)?;
-            let Some((pins,stamps))=neighbors.or_else(||(!p.world.source_ground||needs_ir||landmark_needed).then(||(Vec::new(),Vec::new())))else{self.upgrades.wait=Some("actual_passage_neighbor_ground");continue;};
+            let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
+            let neighbors=ground_neighbors(&self.cache,p,landmark_coupled)?;
+            let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(r.ticket.tile))));
+            let Some((pins,stamps))=neighbors.or_else(||(!requires_landmark_donor&&(!p.world.source_ground||needs_ir||landmark_needed)).then(||(Vec::new(),Vec::new())))else{self.upgrades.wait=Some("actual_source_neighbor_ground");continue;};
             selected=Some((r.ticket,p.source_digest,Arc::downgrade(&p.world),Arc::downgrade(&p.chunks),pins,stamps,capture,scene));break;
         }
         if selected.is_some(){break;}
@@ -600,7 +603,7 @@ impl Streaming {
         };
         let key = Key {
             capture,scene,
-            passage_admitted:!neighbors.is_empty()||self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.passages.prepared.is_some()),
+            passage_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.passages.prepared.is_some()||!p.world.passages.required_ground_neighbors().is_empty()),
             neighbors,
             epoch: physics::epoch(physics,self.source_epoch),
             replacement,
@@ -655,7 +658,7 @@ impl Streaming {
                         let overlap=sop_world::streaming::checked_bytes([bytes.landmark_input_bytes()?,old_world.landmarks.retained_bytes(),16*1024*1024,index.retained_bytes()?,context.retained_bytes(),64*1024])?;
                         ensure!(overlap<=work.permit.bytes(),"landmark IO/model pins exceed actual Source-worker credit");
                         old_world.landmarks.replacements.clone()};
-                    bytes.fetch_landmarks(&super::super::landmarks::Capped(assets),&index,context,&previous).await?;
+                    bytes.fetch_landmarks_with_neighbors(&super::super::landmarks::Capped(assets),&crate::native_physics_io::Capped(&source),&index,context,&previous,&work.neighbors).await?;
                 }
                 if let Some(cache) = facades {
                     bytes.fetch_facades(&*cache, &*source).await;

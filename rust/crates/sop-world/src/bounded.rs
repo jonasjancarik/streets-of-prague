@@ -85,6 +85,7 @@ pub struct World {
     pub structure_triangles: usize,
     pub bounds: [f64; 4],
     cells: Vec<u8>,
+    base_grid_digest:[u8;32],
     width: usize,
     height: usize,
     perimeter: bool,
@@ -392,6 +393,7 @@ impl World {
             bounds,
             standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),static_tram_request:Default::default(),
             cells: vec![0; width * height],
+            base_grid_digest:[0;32],
             width,
             height,
             perimeter,
@@ -900,6 +902,7 @@ impl World {
                 world.mesh.triangle([points[3], points[2], points[0]], c);
             }
         }
+        world.base_grid_digest=crate::asset_hash::sha256(&world.cells);
         Ok(world)
     }
     fn surface_triangle(
@@ -1248,7 +1251,8 @@ impl World {
         Ok(())
     }
     pub fn standing_tree_blocked(&self,x:f64,y:f64,level:i32)->bool{level==0&&self.standing.as_ref().is_some_and(|s|s.occupancy.blocked(x,y))}
-    pub fn blocked(&self,x:f64,y:f64)->bool{self.base_blocked(x,y)||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
+    pub fn blocked(&self,x:f64,y:f64)->bool{self.blocked_with_base(x,y,None)}
+    pub fn blocked_with_base(&self,x:f64,y:f64,base:Option<bool>)->bool{base.unwrap_or_else(||self.base_blocked(x,y))||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
     fn base_blocked(&self, x: f64, y: f64) -> bool {
         let margin = if self.perimeter { 0.5 } else { 0. };
         if !x.is_finite()
@@ -1263,6 +1267,11 @@ impl World {
         let col = ((x - self.bounds[0]) * 2.) as usize;
         let row = ((y - self.bounds[1]) * 2.) as usize;
         row >= self.height || col >= self.width || self.cells[row * self.width + col] != 0
+    }
+    pub(crate) fn landmark_base_grid(&self) -> &[u8] { &self.cells }
+    pub fn landmark_base_grid_digest(&self)->[u8;32]{self.base_grid_digest}
+    pub fn cell_at_with_base(&self, x:f64,y:f64,level:i32,z:f64,base:Option<bool>)->u8 {
+        self.cell_at_base(x,y,level,z,base)
     }
     pub fn level_height(&self, x: f64, y: f64, number: i32) -> f64 {
         if number == sop_core::support::ROOFTOP {
@@ -1476,6 +1485,9 @@ impl World {
         }
     }
     pub fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+        self.cell_at_base(x,y,level,z,None)
+    }
+    fn cell_at_base(&self,x:f64,y:f64,level:i32,z:f64,base:Option<bool>)->u8 {
         if level == sop_core::support::ROOFTOP {
             return if (self.rooftop_owned(x, y) - z).abs() <= sop_core::support::CLIMB {
                 0
@@ -1484,7 +1496,7 @@ impl World {
             };
         }
         if self.standing_tree_blocked(x,y,level){return 255;}
-        let cell = if self.base_blocked(x, y) { 255 } else { 0 };
+        let cell = if base.unwrap_or_else(||self.base_blocked(x,y)) { 255 } else { 0 };
         let cell=self.shelters.as_ref().map_or(cell,|s|s.overlay_cell(cell,x,y,level));
         if level == 0 && cell == 0 {
             return 0;

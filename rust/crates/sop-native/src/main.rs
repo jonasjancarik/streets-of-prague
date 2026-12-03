@@ -2804,7 +2804,7 @@ impl App {
             let ctl=self.recovery.before_arrest(&mut self.progress,self.input,dt);
             self.step_police_arrest(dt,false)?;
             let ctl=self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?;
-            if self.options.rapier_r2 {self.r2_prefix=Some(native_r2_host::Prefix{epoch:self.scene_epoch,dt,controls:ctl});}
+            if self.options.rapier_r2 {self.r2_prefix=Some(native_r2_host::Prefix{epoch:self.scene_epoch,dt,controls:ctl,support:None});}
             ctl
         };
         #[cfg(not(feature="rapier-physics"))]
@@ -3599,7 +3599,7 @@ impl App {
                     self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population});
                     self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Contacts});
                     #[cfg(feature="rapier-physics")]
-                    self.physics.r2_consumer_wait(Some("actual_rider_source_birth"));
+                    self.physics.r2_consumer_wait(Some("actual_contact_source_readiness"));
                     self.streaming.as_mut().context("actual held navigation")?.navigation.hold_city(scope)?;
                     return Ok(());
                 }
@@ -6529,6 +6529,14 @@ impl App {
         if self.game.view==View::Eye&&let Some(owner)=self.tram_service.owner.as_ref().filter(|o|o.driving()){
             match owner.driver_eye(&world){Ok(Some(eye))=>{let v=owner.ride.actual(&owner.service).expect("actual cab owner");let h=v.parts[2].angle+self.game.orbit_yaw;let pitch=self.game.orbit_pitch;let mut camera=self.camera.unwrap();camera.eye=eye;camera.target=[eye[0]+h.cos()*pitch.cos(),eye[1]+pitch.sin(),eye[2]-h.sin()*pitch.cos()];camera.up=[0.,1.,0.];self.camera=Some(camera);},Ok(None)=>{self.camera=previous_camera;return;},Err(e)=>{self.tram_service.gpu_error=Some(format!("{e:#}"));self.camera=previous_camera;return;}}
         }
+        // Source upgrades can replace a Scene ticket while an unrelated car
+        // still awaits presentation support. Publish the matching bench/static
+        // generation first, against this FINAL camera. Otherwise ready() waits
+        // for benches which the car-picture early return can never advance.
+        // The surface remains retained until every later consumer completes.
+        self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
+        let Some(mvp) = &self.mvp else { return; };
+        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         if let Some((motion, bridge)) = &mut self.city_motion {
             let bodies = self.player_vehicle.bodies(&mut self.game);
             if let Some(traffic) = &mut self.city_traffic {
@@ -7017,7 +7025,6 @@ impl App {
         if let Err(error)=self.refresh_fire_view(){self.fire.gpu_error=Some(format!("{error:#}"));}
         self.street_lamps.error=self.update_street_lamps(camera_dt).err().map(|e|format!("{e:#}"));
         self.standing_view_error=self.standing_tree_cut().and_then(|cut|self.update_standing_trees(cut)).err().map(|e|format!("{e:#}"));
-        self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         if let (Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){
             let result=stream.shelter_effects.refresh(self.scene_epoch,camera,gpu.config.width as f32/gpu.config.height as f32,&mut gpu.renderer);
             stream.shelter_effects.error=result.err().map(|e|format!("{e:#}"));
@@ -8808,7 +8815,7 @@ impl ApplicationHandler<Event> for App {
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
                     let tram_region=self.tram_service.takeover.as_ref().and_then(|t|t.support_region()).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
-                    let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or(tram_region);
+                    let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
                     stream.set_rider_support(tram_region);
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,
@@ -8825,22 +8832,17 @@ impl ApplicationHandler<Event> for App {
                         },
                         self.city_traffic
                             .iter()
-                            .flat_map(|t| t.poses())
-                            .chain(self.city_motion.iter().flat_map(|(_, b)| b.loose_poses()))
-                            .filter(|p| Some(p.id) != self.player_vehicle.city_id())
-                            .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.]))
-                            .chain(
-                                self.city_traffic
-                                    .iter()
-                                    .flat_map(|t| t.cycle_poses())
-                                    .chain(
-                                        self.city_motion
-                                            .iter()
-                                            .flat_map(|(_, b)| b.loose_cycle_poses()),
-                                    )
-                                    .filter(|p| Some(p.id) != self.player_vehicle.city_id())
-                                    .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.])),
-                            )
+                            // During a held Contacts prefix, draw poses still
+                            // describe the previous frame. Support follows the
+                            // actual bodies which Population must finish.
+                            .flat_map(|t| t.agents().iter().map(|a| a.vehicle()))
+                            .chain(self.city_motion.iter().flat_map(|(m, _)|
+                                m.loose().iter().map(|a| a.vehicle())))
+                            .filter(|v| Some(v.id()) != self.player_vehicle.city_id())
+                            .map(|v| {
+                                let c = &v.car;
+                                ([c.x, c.y], [c.x + c.vx * 3., c.y + c.vy * 3.])
+                            })
                             .chain(
                                 self.city_crowd
                                     .iter()

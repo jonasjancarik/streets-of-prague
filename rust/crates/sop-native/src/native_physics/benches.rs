@@ -726,7 +726,9 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let scope = cache.reserve_temporary_cpu(96 * 1024 * 1024).unwrap();
+        // This fixture reaches the real R2 Hatch/bench solve. Its shared owner
+        // must fund the complete R2 mode before that owner is constructed.
+        let scope = cache.reserve_temporary_cpu(super::super::R2_SHAPE_BYTES + super::super::R2_OWNER_RECORD_BYTES).unwrap();
         let _inputs = cache
             .reserve_temporary_cpu(
                 catalogue.retained_bytes()
@@ -772,11 +774,12 @@ mod tests {
             index.clone(),
             assets,
             Limits {
-                shape_bytes: 94 * 1024 * 1024,
+                shape_bytes: super::super::R2_SHAPE_BYTES,
                 ..Default::default()
             },
         )
         .unwrap();
+        scene.configure_r2_budget().unwrap();
         scene.expect(1, ticket).unwrap();
         scene.prepare_install(1, ticket, cooked).unwrap().publish();
         let sources = [Source {
@@ -916,9 +919,8 @@ mod tests {
         assert!((fixing.damage - fixing.fixing_speed.unwrap() * GIVE * 0.5 * 0.85).abs() < 1e-10);
         assert_eq!(scene.bench_detached(&bench), Some(true));
         assert!(scene.bench_pose(1, &bench).unwrap().is_some());
-        assert!(
-            matches!(scene.prepare_benches(1,&sources,&[],&model,Work::prepare(&cache,&scope,&scratch).unwrap()),Err(Error::Pinned(t))if t==home)
-        );
+        let refusal=scene.prepare_benches(1,&sources,&[],&model,Work::prepare(&cache,&scope,&scratch).unwrap()).err();
+        assert!(matches!(refusal,Some(Error::Pinned(t))if t==home), "same real detached bench must pin home: {refusal:?}");
         // Explicit downward-velocity fixture on the SAME genuine bench and
         // captured Source ground, separate from the ordinary car-hit claim.
         let chassis = scene.r2_body().unwrap();
@@ -1016,8 +1018,11 @@ mod tests {
         let cooked=Cooked::prepare(p.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap();let bytes=p.cpu_budget_bytes;assert!(cache.finish(returned,Ok((p,bytes))));scene.expect(1,returned).unwrap();scene.prepare_install(1,returned,cooked).unwrap().publish();
         let n=cache.resident(neighbor).unwrap().payload.as_ref().unwrap();let h=cache.resident(home).unwrap().payload.as_ref().unwrap();let hr=h.benches.as_ref().unwrap().as_ref().unwrap();let nr=n.benches.as_ref().unwrap().as_ref().unwrap();
         assert!(!bench.owns_world(&h.world)&&!bench.owns_receipt(hr));
+        assert_ne!(returned, ticket, "real reloaded Source has a new full ticket");
+        assert!(!scene.benches_current(), "new Source cannot reuse retired bench generation");
         let returning_recipe=hr.collision(&h.world,returned,&model,&props).unwrap();assert_eq!(returning_recipe.excluded(),[899]);assert_eq!(returning_recipe.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[907]);
         scene.prepare_benches(1,&[Source{ticket:next,receipt:nr,world:&n.world},Source{ticket:returned,receipt:hr,world:&h.world}],&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
+        assert!(scene.benches_current(), "matching real Source bench publication unblocks readiness");
         assert_eq!(scene.bench_count(),1);assert_eq!(scene.props[0].body.body,body);assert!(scene.props[0].detached);assert_eq!(scene.benches.as_ref().unwrap().excluded.iter().filter(|e|e.tile==home&&e.row==899).count(),1);
         let position=scene.backend.pose(scene.props[0].body).0;assert_eq!(position,[80.,ground+0.6,-10.]);let rigid=bench.pose(scene.bench_pose(1,&bench).unwrap().unwrap(),true).unwrap();assert!(rigid.detached());assert_eq!(rigid.source().row(),899);
         let old=hr.instances().iter().find(|r|r.row==899).unwrap();assert_eq!(hr.standing_cell(0,old.spot[0],old.spot[1],0,|row|row==bench.row()&&scene.bench_detached(&bench)==Some(true)),0,"returning birth standing cells must stay withdrawn");

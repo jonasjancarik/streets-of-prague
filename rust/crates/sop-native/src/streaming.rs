@@ -302,7 +302,7 @@ impl Streaming {
     }
     pub fn shelter_status(&self)->serde_json::Value{serde_json::json!({"effects":self.shelter_effects.status(),"tiles":self.cache.residents().filter_map(|r|r.payload.as_ref().and_then(|p|p.world.shelters.as_ref().map(|s|serde_json::json!({"ticket":r.ticket,"source":s.status(),"cpu_bytes":p.cpu_budget_bytes})))).collect::<Vec<_>>()})}
     pub fn passage_status(&self)->Vec<serde_json::Value>{self.cache.residents().filter_map(|r|r.payload.as_ref().filter(|t|t.world.passages.declared>0).map(|t|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"source":t.world.passages.status(),"source_ground":t.world.source_ground,"world_bytes":t.cpu_budget_bytes}))).collect()}
-    pub fn landmark_status(&self)->serde_json::Value{serde_json::json!({"asset_source":self.landmark_assets.is_some(),"tiles":self.cache.residents().filter_map(|r|r.payload.as_ref().filter(|p|p.world.landmarks.attempted).map(|p|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"source_ground":p.world.source_ground,"errors":p.world.landmarks.errors,"models":p.world.landmarks.replacements.iter().map(|m|serde_json::json!({"name":m.model.name,"digest":m.model.digest,"parents":m.parents.len(),"solid_rows":m.solids,"partial_solid_rows":m.partial_solids,"house_rows":m.houses,"vertices":m.model.vertices.len(),"triangles":m.model.triangles.len(),"bounds":m.model.bounds,"cpu_bytes":m.retained_bytes(),"gpu_bytes":m.model.gpu_bytes(),"roof_bytes":m.model.roofs.retained_bytes(),"current_owner":m.model.owns(&self.index)})).collect::<Vec<_>>(),"cpu_bytes":p.cpu_budget_bytes}))).collect::<Vec<_>>()})}
+    pub fn landmark_status(&self)->serde_json::Value{serde_json::json!({"asset_source":self.landmark_assets.is_some(),"tiles":self.cache.residents().filter_map(|r|r.payload.as_ref().filter(|p|p.world.landmarks.attempted).map(|p|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"source_ground":p.world.source_ground,"errors":p.world.landmarks.errors,"models":p.world.landmarks.replacements.iter().map(|m|serde_json::json!({"name":m.model.name,"digest":m.model.digest,"authority_home":m.home,"neighbor_grids":m.neighbors.iter().map(|n|self.landmark_neighbor_status(n)).collect::<Vec<_>>(),"parents":m.parents.len(),"solid_rows":m.solids,"partial_solid_rows":m.partial_solids,"house_rows":m.houses,"vertices":m.model.vertices.len(),"triangles":m.model.triangles.len(),"bounds":m.model.bounds,"cpu_bytes":m.retained_bytes(),"gpu_bytes":m.model.gpu_bytes(),"roof_bytes":m.model.roofs.retained_bytes(),"current_owner":m.model.owns(&self.index)})).collect::<Vec<_>>(),"cpu_bytes":p.cpu_budget_bytes}))).collect::<Vec<_>>()})}
     pub fn facade_status(&self) -> serde_json::Value {
         let mut tiles = Vec::new();
         let mut errors = Vec::new();
@@ -584,6 +584,8 @@ impl Streaming {
             support_target,
         } = view;
         let mut bytes_left = 4 * 1024 * 1024;
+        let landmark_walker=(!game.driving&&game.boarding.play.is_none()&&game.walker_support.level.unwrap_or(0)==0&&game.walker.flight.is_none()&&!options.external_walker_motion&&self.rider_support.is_none()).then_some([game.walker.x,game.walker.y]);
+        if let Some(p)=physics.as_deref_mut(){self.refresh_landmark_physics(p,landmark_walker)?;}
         let cpu_needed = physics.as_deref().is_some_and(|p| p.needs_cpu_preparation(&self.cache));
         let busy = !self.physics_jobs.is_empty() || self.upgrades.active()
             || physics.as_deref().is_some_and(|p| p.pending_jobs() != 0);
@@ -609,7 +611,7 @@ impl Streaming {
             .last_demand
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
         {
-            let mut demand = actor_demands(
+            let mut demand = actor_demands_with_current_support(
                 &self.coverage,
                 game,
                 StreamView {
@@ -621,6 +623,7 @@ impl Streaming {
                 },
                 city,
                 options,
+                |tile| self.rider_support.is_some() && self.cache.playable(tile),
             )?;
             if let Some(p)=physics.as_deref() {
                 for needed in p.demands() {
@@ -635,13 +638,14 @@ impl Streaming {
                     let tile=TileId(i,j);if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});}
                 }}
             }
+            self.add_landmark_source_demands(&mut demand,physics.as_deref(),landmark_walker)?;
             self.add_passage_ground_demands(&mut demand)?;
             // These are normal retirement tickets, not discarded actors. All
             // actual support and Source owner pins above remain required.
             // A refused mandatory actor transaction needs residency room, not
             // the source cooker's entire worker reservation. The typed exact
             // byte request remains with its real owner until admission.
-            let mandatory_residency=self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some();
+            let mandatory_residency=self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.rider_support.is_some();
             if mandatory_residency {
                 demand.retain(|d| d.required);
             }
@@ -864,7 +868,7 @@ impl Streaming {
         self.coverage
             .at([x, y])
             .is_none_or(|id| !self.cache.playable(id))
-            || self.world(x, y).is_none_or(|w| w.blocked(x, y))
+            || match self.landmark_base_cell(x,y){landmarks::BaseCell::Unready=>true,landmarks::BaseCell::Unchanged=>self.world(x,y).is_none_or(|w|w.blocked(x,y)),landmarks::BaseCell::Authored(blocked)=>self.world(x,y).is_none_or(|w|w.blocked_with_base(x,y,Some(blocked)))}
     }
     #[allow(dead_code, reason = "Legacy host wrapper preserves default readiness")]
     pub fn can_tick(&self, g: &sop_core::play::Game) -> bool {
@@ -1115,12 +1119,24 @@ fn required_footprint(
     }
     Ok(())
 }
+#[cfg(test)]
 fn actor_demands(
     coverage: &Coverage,
     game: &sop_core::play::Game,
     view: StreamView,
     city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
     options: sop_core::play::PlayOptions,
+) -> Result<Vec<sop_world::streaming::Demand>> {
+    actor_demands_with_current_support(coverage, game, view, city, options, |_| false)
+}
+
+fn actor_demands_with_current_support(
+    coverage: &Coverage,
+    game: &sop_core::play::Game,
+    view: StreamView,
+    city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
+    options: sop_core::play::PlayOptions,
+    retain_current: impl Fn(TileId) -> bool,
 ) -> Result<Vec<sop_world::streaming::Demand>> {
     let StreamView {
         eye,
@@ -1224,7 +1240,11 @@ fn actor_demands(
                         demand.push(sop_world::streaming::Demand {
                             tile,
                             priority: tier,
-                            required: false,
+                            // A held Source prefix still owes Population's
+                            // support tracking for these actual current actors.
+                            // Keep only already-playable current support; far
+                            // unknown bodies and predicted tiles stay optional.
+                            required: tier == 1500 && retain_current(tile),
                         });
                     }
                 }
@@ -1408,7 +1428,7 @@ impl Ground for Streaming {
         if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}
         let Some(lo)=self.coverage.at(bounds[0])else{return false;};let Some(hi)=self.coverage.at(bounds[1])else{return false;};
         if u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)>16{return false;}
-        (lo.0..=hi.0).all(|i|(lo.1..=hi.1).all(|j|self.cache.playable(TileId(i,j))))
+        (lo.0..=hi.0).all(|i|(lo.1..=hi.1).all(|j|self.cache.playable(TileId(i,j))&&self.landmark_tile_ready(TileId(i,j))))
     }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         self.world(x, y).and_then(|w| w.road_at(x, y))
@@ -1445,7 +1465,7 @@ impl Ground for Streaming {
     fn ready(&self, x: f64, y: f64) -> bool {
         self.coverage
             .at([x, y])
-            .is_some_and(|id| self.cache.playable(id))
+            .is_some_and(|id| self.cache.playable(id))&&!matches!(self.landmark_base_cell(x,y),landmarks::BaseCell::Unready)
     }
     fn height(&self, x: f64, y: f64) -> f64 {
         self.ground(x, y)
@@ -1487,9 +1507,11 @@ impl Ground for Streaming {
                 255
             };
         }
-        self.benches.overlay_cell(&self.cache,self.close.overlay_cell(self.world(x,y).map_or(255,|w|w.cell_at(x,y,level,z)),x,y,level),x,y,level)
+        let base=match self.landmark_base_cell(x,y){landmarks::BaseCell::Unready=>return 255,landmarks::BaseCell::Unchanged=>None,landmarks::BaseCell::Authored(blocked)=>Some(blocked)};
+        self.benches.overlay_cell(&self.cache,self.close.overlay_cell(self.world(x,y).map_or(255,|w|w.cell_at_with_base(x,y,level,z,base)),x,y,level),x,y,level)
     }
     fn revision(&self, x: f64, y: f64) -> u64 {
+        if self.coverage.at([x,y]).is_some_and(|id|self.landmark_ground_required(id)){return self.joined;}
         self.coverage
             .at([x, y])
             .and_then(|id| self.cache.resident(id))
@@ -1746,6 +1768,53 @@ mod tests {
         assert!(cache.resident(TileId(0, 0)).unwrap().payload.is_some());
         assert!(cache.coarse_ready(home, 1));
         assert!(actors_playable(&coverage, &cache, &game, local()));
+    }
+
+    #[test]
+    fn held_contact_keeps_current_actor_floor_while_admitting_its_missing_neighbor() {
+        let coverage = test_coverage(7, 1, 100.);
+        let mut game = Game::default();
+        game.walker.x = 50.; game.walker.y = 50.;
+        game.car.x = 550.; game.car.y = 50.;
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 7, jobs: 7, cpu_bytes: 32, gpu_bytes: 32,
+        }).unwrap();
+        cache.reconcile([0,4,5].map(|i| Demand {
+            tile: TileId(i,0), priority: 1500, required: false,
+        })).unwrap();
+        for ticket in cache.requests() {
+            assert!(cache.finish(ticket, Ok(((),1))));
+            assert!(cache.coarse_ready(ticket,1));
+        }
+        let floor = cache.resident(TileId(4,0)).unwrap().ticket;
+        let held = |cache: &Cache<()>| {
+            let mut rows = actor_demands_with_current_support(
+                &coverage, &game, view(),
+                [([450.,50.],[550.,50.]),([650.,50.],[650.,50.])],
+                local(), |tile| cache.playable(tile),
+            ).unwrap();
+            // Same mandatory-residency pruning as a real held contact.
+            rows.push(Demand { tile: TileId(2,0), priority: 0, required: true });
+            rows.retain(|d| d.required);
+            rows
+        };
+        for _ in 0..3 {
+            let retired = cache.reconcile(held(&cache)).unwrap();
+            assert!(!retired.contains(&floor));
+            assert_eq!(cache.resident(floor.tile).unwrap().ticket, floor);
+            assert!(cache.playable(floor.tile));
+            assert!(cache.resident(TileId(5,0)).is_none(), "known prediction is still optional");
+            assert!(cache.resident(TileId(6,0)).is_none(), "unknown actors do not acquire a hold");
+        }
+        for ticket in cache.requests() {
+            assert_eq!(ticket.tile, TileId(2,0));
+            assert!(cache.finish(ticket, Ok(((),1))));
+            assert!(cache.coarse_ready(ticket,1));
+        }
+        assert!(cache.playable(TileId(2,0)) && cache.playable(floor.tile));
+        let ordinary = actor_demands(&coverage,&game,view(),[],local()).unwrap();
+        assert!(cache.reconcile(ordinary).unwrap().contains(&floor));
+        assert!(cache.resident(floor.tile).is_none(), "no source-floor pin after actor/hold release");
     }
 
     #[test]

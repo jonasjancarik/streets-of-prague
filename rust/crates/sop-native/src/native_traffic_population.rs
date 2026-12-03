@@ -344,8 +344,19 @@ impl NativeTraffic {
             }
         }
         let mask = &self.held_mask;
-        self.traffic
-            .track_support_guarded(world, &mut |a| !held(mask, a.vehicle().id()))?;
+        let support = self.traffic
+            .track_support_guarded(world, &mut |a| !held(mask, a.vehicle().id()));
+        support.inspect_err(|error| {
+            for a in self.traffic.agents() {
+                let v = a.vehicle();
+                if !held(mask, v.id()) && !world.ready(v.car.x, v.car.y) {
+                    tracing::error!(?error,id=?v.id(),x=v.car.x,y=v.car.y,
+                        height=?v.support.height,level=?v.support.level,
+                        r2=v.car.external_motion.is_some(),
+                        "deferred population lost actual Source support");
+                }
+            }
+        })?;
 
         Ok(())
     }

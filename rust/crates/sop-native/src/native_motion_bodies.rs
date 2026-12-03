@@ -63,6 +63,13 @@ pub trait HostBodies {
     }
     fn car_mut(&mut self, key: Key) -> Option<&mut Car>;
     fn pair_mut(&mut self, a: Key, b: Key) -> Option<(&mut Car, &mut Car)>;
+    /// Called only after the actual retained contact has authenticated current
+    /// full support. Other ownership/parking flags are untouched.
+    fn resume_contact_support(&mut self,key:Key,world:&impl Ground)->Result<(),Error>{
+        let body=self.body(key).ok_or(Error::MissingBody)?;
+        if body.held||!native_car::ready(body.car,world,0.05){return Err(Error::Unready);}
+        Ok(())
+    }
     fn refresh_transform(&mut self, key: Key, world: &impl Ground) -> Result<(), Error>;
     fn record_impact(&mut self, a: Key, b: Key, hit: f64);
     fn controls(&self, key: Key) -> bool {
@@ -95,6 +102,12 @@ impl HostBodies for Game {
     }
     fn pair_mut(&mut self, _: Key, _: Key) -> Option<(&mut Car, &mut Car)> {
         None
+    }
+    fn resume_contact_support(&mut self,key:Key,world:&impl Ground)->Result<(),Error>{
+        if key!=Key::Foreground{return Err(Error::MissingBody);}
+        if !native_car::ready(&self.car,world,0.05){return Err(Error::Unready);}
+        presentation::car_transform(&self.car,&self.car_support,world).map_err(|_|Error::MissingBody)?;
+        self.car_held=false;Ok(())
     }
     fn refresh_transform(&mut self, key: Key, world: &impl Ground) -> Result<(), Error> {
         if key != Key::Foreground {

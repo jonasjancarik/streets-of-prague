@@ -2,7 +2,141 @@
 
 ## Playable integration checkpoint, 3 December
 
-**Current integrated gameplay:** R29 `1b6b21f0`, native source`15abebd7`,
+**R32:** frozen`e740b457`/source`5fb2878c` passes combined strict/default/release/
+shared Wasm (51.62/38.78/191.10/16.33s). Whole Týn eastern route
+`1796332340958-22388` PASSES all five Square models, genuine footway/support,
+subject draws and paused recovery. Five Eye/TPV/top views reviewed: bounded
+night coverage with original texture detail; daylight/full19/8 remains open.
+Clinical`1796332198332-11652` next exposes a missing responder velocity in Crowd's
+existing frozen-car lookup. The fix borrows all actual HostBodies external cars
+into the existing full-ID table, preserving absent/duplicate-owner errors and
+adding no actor table or movement; affected all-target strict passes.
+Manual`1796332225888-25716` now identifies the real standing refusal: loose
+Bike7:g2 speed106.2529m/s and Sedan39:g1 spin22.7393rad/s give6.5426m conservative
+sweep, above the5m bound. No cap or velocity is clamped; Transit traces authority/
+sweep semantics. Scheduled`1796332274312-24536` separately fails deferred
+population with unready Traffic support. Those failed receipts stay unchanged.
+
+The scheduled capture has a held Nav/Contacts prefix but only two ready Worlds
+after mandatory residency pruned the prior actor support. Streaming now keeps
+already-playable current actor footprints during that hold; unknown/predicted
+interests remain optional. Interests use authoritative Traffic/Motion bodies,
+not prior-frame draw poses. The real Cache lifecycle check preserves the SAME
+floor ticket through three retries, admits the missing neighbor, then retires
+the floor on release (CPU1.858s); production-bin strict passes. No controller,
+RNG or clock is replayed. Failure-only Population diagnostics identify any
+remaining actual lost-support body. Live scheduled acceptance remains pending.
+
+`34fd7dfb` integrates complete Malá Strana/Fantova producers, two typed retained
+source homes, all eight authored portable assets and ordinary observers. Actual
+Fantova north ground needs128,293,969 operations/216ms; measured generic150M
+Source-ground work keeps the same8MiB mask/384MiB worker/96MiB packet. Source
+geometry/retirement/false-digest checks pass; new device routes are pending.
+
+Whole Týn is integrated as `4463ebea` (returned aggregate `2d193e56`): one home
+mesh/collider plus authenticated eastern base-grid completion and persistent
+physics support. Cold and same-five-model recapture, genuine eastern Core walk,
+donor retire/return and strict/default/test-declaration checks pass in the lane.
+The complete five-model packet is100,373,362B within96MiB; actual six-collider
+cook and177,706,767B construction overlap fit unchanged limits. New ordinary
+eastern views/recovery remain pending the shared R32 candidate. Reuse accepted
+R31 four-model night coverage; all19/8 landmarks remain required.
+
+`fdce9dd8` also integrates the complete late tram/car support continuation. The
+captured SUV83:g2/tram401 check passes exact8m support, three unchanged retries,
+zero-rider scope retention and once-only contact/duplicate rejection. Mandatory
+residency needs no cooker reservation. Existing Car/Standing/Tram cursors and
+full identity/epoch order are retained; real line9 acceptance belongs to R32.
+
+**R31 integrated result:** `24a6a142`/source`c2057958` passes feature/default
+all-target strict, release and shared Wasm (49.82/22.10/174.24/6.68s). Whole four-model
+Square`1796328391058-27428` PASSES the real approach, Radnice/Mikuláš frontage
+walks, subject-specific Eye/TPV/top draws and paused same-owner recovery. Night
+Eye and overhead views are reviewed; daylight appearance/full19/8 scope remains open.
+The authentic source photogrammetry/textures and surrounding neighbor contributions
+are retained. Reuse earlier full funicular, Bus, Theatre, Andel and browser evidence.
+
+The ambulance wheel crash is repaired; clinical`1796328224965-27532` now reaches
+62.15s with genuine injury/dispatch, then fails`R2 local vehicle owner absent`.
+The pre-solve peer census omitted Medical's existing owner lookup despite the
+same Plan already selecting that rig. Root adds that lookup and its dedicated
+four-car medical partition, matching the existing Plan without raising a cap.
+Clinical care/carry/theft/restore still requires live acceptance.
+
+Manual`1796328263417-21808` now fails`Motion(Unready)`: a genuine far tram401 /
+loose SUV83:g2 contact needs missing51_62 support. Transit owns the exact retained
+contact cursor/support witness and mandatory residency before effects, preserving
+full IDs/Source order and avoiding a second world step or skipped collision.
+Scheduled`1796328335942-27540` instead fails a standing preflight Limit. The actual
+last-state974-tree/five-body CPU replay uses12614/65536 work with conservative1.3m
+sweeps and no required/unsupported tree; it does NOT reproduce the next-step limit.
+Failure-only sweep/query diagnostics will identify its real category; no query,
+shape or tree cap is raised and no unproved optimization is claimed.
+
+Existing bench ownership check initially failed BEFORE new generation assertions:
+its96MiB fixture switched to R2's19MiB records without real R2 credit. Test-only
+`8a85ef53` funds144/125/configureR2 before first publication; the SAME actual car
+hit/damage/Pinned/home-retirement/sleeping-body/full-ID/generation1→3 checks PASS
+0.81s, including current bench false→true. The old failed receipt stays unchanged;
+this test-only correction does not require another production executable.
+
+Týn's complete fifth Square model/eastern owner-side base grid is in the World
+lane; actual cold+same-five-Arc recapture candidate100,373,362B fits unchanged96MiB
+with all source land/fence/static-tram/Shell content, and current owner support /
+retirement wiring is finishing. Fire is end-to-end in its lane. Its full32-driver
+source-birth envelope and exact Graph/Scene overlap are being measured; one shared
+1024 packet presentation scratch avoids duplicating5.53MB while keeping every
+actor/role. Neither planned family is claimed installed by these CPU results.
+
+**Current native candidate:** R30 `5d5cef4c`, source`c2948171`, passes
+feature/default all-target strict, release and shared Wasm (92.61/42.70/192.71/19.43s).
+Whole funicular receipt`1796325615024-28276` PASSES genuine car0 boarding,
+travel via the middle station to Petřín, exact fare, supported alighting, paused
+same-owner GPU recovery and Source menu/fresh saves. Its410 Source seconds take
+141 wall seconds including IO/views/restores: accelerated correctness, no10x or
+performance claim. Source car1 middle-stop limitation, station-passage walkout,
+rail contacts, audible hardware and global density remain separate open coverage.
+The real boarded interior Eye was reviewed.
+
+Complete manual tram takeover/driver/X passenger wave/cab/bell/track controls/
+rolling exit/Source saves are integrated`c2948171` with actual lane CPU/default/
+feature metadata evidence. Ordinary manual`1796325756598-6792` and scheduled
+passenger routes still FAIL readiness. At the manual hold Scene has four Source
+chunks but only three current bench records;52_60 Scene generation149 retains
+old bench generation128. The late bench preparation is gated behind unrelated
+whole-traffic presentation support; Transit owns the narrow same-camera move
+before that gate, preserving the retained surface and final frame publication.
+The stale police-sight wait label is not evidence that LOS is the sole blocker.
+
+Clinical cold receipt`1796325610735-24288` failed only the observer's old800MiB
+assumption before Scene allocation;`c77c8e6c` checks the actual declared125MiB
+shape mode and retries the SAME executable. Retry`1796326268799-26512` gets past
+the solved-receipt bug to genuine injury/dispatch46.55s, then CRASHES at the first
+visible ambulance: native_medical_view indexed four wheel centres with stride3
+while constructing four16B mounts. The corrected stride4 cold body and retained
+same-ID wheel-history check now pass against the actual prepared model. This
+is not clinical device acceptance; the failed panic receipt stays preserved.
+
+Column/Hus Square`1796325135816-28144` PASSES the same R29 executable after
+actual supported egress around BOTH the parked Hatch and genuine starter Bike
+capsule. Night Eye/overhead and paused recovery execute; this is NIGHT-only visual
+coverage, not a daylight/material/global claim.`9d835e56` additionally integrates
+the complete Radnice/Mikuláš authenticated partial-solid family for the next binary:
+82,722,531B complete candidate,65,257,172B page,153,938,743B candidate+IR conversion+
+64MiB cook construction within384MiB. Exact other-contribution/neighbor preservation
+and actual six-collider cook pass; whole-four ordinary views remain pending.
+Týn cross-tile and all remaining19/8 authentic assets stay required.
+
+Current browser feedback also PASSES actual Chrome WebGPU`1796324696335-28440`
+and WebGL2`1796324882738-29268`: genuine shared controlled collision reaches
+130ms rumble/Source phone pattern, pause cancellation/preferences and Source saves,
+with graphics recovery per receipt. Frozen host`ed0e6a8b3ca3` retains exact inputs.
+Optional device readings are synthetic; physical hardware/full B1 and remaining
+native/browser/content/audio/platform/performance gates stay open. See
+[browser feedback](rust-browser-haptics.md). Whole Bus/Theatre/Andel/bench/one-star
+and unaffected accepted evidence are reused instead of repeated for these fixes.
+
+**Earlier R29 integration:** R29 `1b6b21f0`, native source`15abebd7`,
 builds feature/default all-target strict, release and shared Wasm in one batch
 (108.97/50.59/181.98/19.79s). Authentic Theatre porch walking, textured Eye/TPV/top
 and paused same-state GPU recovery pass `1796296446443-25412`; four views reviewed.

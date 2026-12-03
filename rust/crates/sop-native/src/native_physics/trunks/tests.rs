@@ -6,12 +6,12 @@ use std::{
 };
 struct Files(PathBuf);
 #[test]
-#[ignore = "uses the preserved R27 funicular actual-state receipt; no device or simulation"]
+#[ignore = "uses a preserved funicular or scheduled-tram actual-state receipt; no device or simulation"]
 fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limit(){
     let path=std::env::var_os("SOP_FUNI_STANDING_RECEIPT").expect("preserved last.json");
     let raw=std::fs::read(path).unwrap();assert!(raw.len()<=16*1024*1024);
     let record:serde_json::Value=serde_json::from_slice(&raw).unwrap();let last=&record["last"];
-    assert_eq!(last["physics"]["scene"]["steps"],16890);
+    let old=last["physics"]["scene"]["steps"]==16890;assert!(old||last["physics"]["scene"]["steps"]==5034);
     let r2=&last["physics"]["r2"];
     let mut bodies=Vec::new();
     let mut add=|value:&serde_json::Value,d:sop_core::vehicle::Dimensions|{
@@ -23,19 +23,20 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     add(&r2["readback"],sop_core::driving::Car::new(0.,0.,0.).dimensions());
     for row in r2["nearby_four_wheel"].as_array().unwrap(){
         let mass=row["readback"]["mass"].as_f64().unwrap();
-        let dims=sop_core::vehicle::profiles().filter(|p|p.class==sop_core::vehicle::FourWheelClass::Sedan&&p.body_style==sop_core::vehicle::BodyStyle::Default&&p.spec.mass==mass).map(|p|sop_core::driving::Car::from_profile(p,0.,0.,0.).unwrap().dimensions()).reduce(|a,b|sop_core::vehicle::Dimensions{length:a.length.max(b.length),width:a.width.max(b.width),height:a.height.max(b.height)}).unwrap();
+        let class=serde_json::from_value(row["class"].clone()).unwrap();
+        let dims=sop_core::vehicle::profiles().filter(|p|p.class==class&&p.body_style==sop_core::vehicle::BodyStyle::Default&&p.spec.mass==mass).map(|p|sop_core::driving::Car::from_profile(p,0.,0.,0.).unwrap().dimensions()).reduce(|a,b|sop_core::vehicle::Dimensions{length:a.length.max(b.length),width:a.width.max(b.width),height:a.height.max(b.height)}).unwrap();
         add(&row["readback"],dims);
     }
     for row in r2["ridden_bikes"].as_array().unwrap(){let kind=match row["readback"]["kind"].as_str().unwrap(){"bike"=>sop_core::two_wheel::Kind::Bike,"moto"=>sop_core::two_wheel::Kind::Moto,_=>panic!("actual source two-wheel")};add(&row["readback"],sop_core::driving::Car::from_two_wheel(kind,0.,0.,0.).unwrap().dimensions());}
-    assert_eq!(bodies.len(),8);
+    let roots=bodies.len();assert_eq!(roots,if old{8}else{5});
     let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let source=PreparedTrees::prepare().unwrap();let templates=[Template::prepare(&source,4).unwrap(),Template::prepare(&source,5).unwrap()];
     let(mut work,mut total,mut needed,mut unsupported)=(0,0,0,0);let query=body_query(&mut bodies,&mut work).unwrap();
     for row in last["physics"]["installed"].as_array().unwrap(){let pair:[u32;2]=serde_json::from_value(row["tile"].clone()).unwrap();let tile=ready(TileBytes::fetch(&files,&index,TileId(pair[0],pair[1]))).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested).build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let standing=tile.world.standing.as_ref().unwrap();total+=standing.instances.count();for i in 0..standing.instances.count(){match required_tree(&source,&templates,&standing.instances,i,&query,&mut work).unwrap_or_else(|e|panic!("tile{pair:?} row{i} work{work}: {e:?}")){TreeNeed::Unused=>{},TreeNeed::Required(_)=>needed+=1,TreeNeed::Unsupported=>unsupported+=1}}}
-    assert_eq!(total,2726);assert!(work<=65536);
-    eprintln!("actual five-world funicular standing reader: {total} source rows,8 actual body roots with conservative Source-class dimensions/1.3m sweeps, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",Trunks::records_bytes());
+    assert_eq!(total,if old{2726}else{974});assert!(work<=65536);
+    eprintln!("actual captured standing reader: {total} source rows,{roots} actual body roots with conservative Source-class dimensions/1.3m sweeps, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",Trunks::records_bytes());
 }
 #[test]
 fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {

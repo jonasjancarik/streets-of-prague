@@ -382,8 +382,8 @@ impl NativeMotion {
         if !touching && rigid_contact.is_none() {
             return Ok(());
         }
-        if body.held || !native_car::ready(car, world, 0.05) {
-            return Err(Error::Unready);
+        if body.held || !native_car::ready(car, world, 0.05) || effects.contact_support_pending() {
+            effects.prepare_contact_support(&[(key,body)])?;
         }
         presentation::car_transform(car, body.support, world).map_err(|_| Error::MissingBody)?;
         if if frame.rigid.is_some() {
@@ -423,6 +423,9 @@ impl NativeMotion {
             let car = &mut self.loose[i].vehicle.car;
             effects.throw_rider(key, car, t.velocity, 0)?;
         }
+        // Only a support-held body reaches here after the same canonical
+        // footprint/pose was authenticated; resume no movement clock.
+        if host.body(key).is_some(){host.resume_contact_support(key,world)?;}
         let controlled = host.controls(key);
         let car = if host.body(key).is_some() {
             host.car_mut(key).ok_or(Error::Provider)?
@@ -485,6 +488,7 @@ impl NativeMotion {
         }
         if let Some(i) = index {
             let v = &mut self.loose[i];
+            v.held = false;
             v.settled = false;
             v.transform = Some(
                 presentation::car_transform(&v.vehicle.car, &v.vehicle.support, world)

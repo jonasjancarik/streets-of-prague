@@ -75,7 +75,7 @@ pub fn ready(car: &Car, world: &impl Ground, dt: f64) -> bool {
 /// Distinguish genuinely missing world data from invalid bodies/resource bounds.
 /// Callers holding one parked actor must not turn every invalid state into a
 /// streaming hold. The compatibility ready() predicate remains unchanged.
-pub fn readiness(car: &Car, world: &impl Ground, dt: f64) -> Result<(), Error> {
+fn readiness_radius(car: &Car, dt: f64) -> Result<f64, Error> {
     body_contact::validate(car).map_err(Error::Motion)?;
     if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
         return Err(Error::Invalid);
@@ -86,6 +86,15 @@ pub fn readiness(car: &Car, world: &impl Ground, dt: f64) -> Result<(), Error> {
     if radius > 16. {
         return Err(Error::Invalid);
     }
+    Ok(radius)
+}
+/// The exact canonical footprint tested by readiness(), without querying or moving.
+pub fn readiness_region(car: &Car, dt: f64) -> Result<[[f64; 2]; 2], Error> {
+    let r = readiness_radius(car, dt)?;
+    Ok([[car.x-r,car.y-r],[car.x+r,car.y+r]])
+}
+pub fn readiness(car: &Car, world: &impl Ground, dt: f64) -> Result<(), Error> {
+    let radius = readiness_radius(car, dt)?;
     if [-radius, 0., radius].into_iter().all(|dx| {
         [-radius, 0., radius]
             .into_iter()

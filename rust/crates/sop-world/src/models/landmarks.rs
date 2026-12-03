@@ -24,6 +24,15 @@ pub struct Vertex {
     pub uv: [f32; 2],
 }
 const _: () = assert!(size_of::<Vertex>() == 32);
+/// Positions already exist as authoritative f64 source data. Retain the other
+/// immutable display attributes once and downcast positions only at upload.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Attributes {
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+}
+const _: () = assert!(size_of::<Attributes>() == 20);
 pub struct Texture {
     pub jpeg: Vec<u8>,
     /// Cold, portable atlas decoding. Geometry-only preparation is insufficient
@@ -55,7 +64,7 @@ pub struct Prepared {
     pub digest: [u8; 32],
     pub identity: ModelIdentity,
     map: Weak<MapIndex>,
-    pub vertices: Vec<Vertex>,
+    pub vertices: Vec<Attributes>,
     pub triangles: Vec<[u32; 3]>,
     /// Authored positions transformed before display downcast. Renderer meshes
     /// never become physical input.
@@ -178,7 +187,7 @@ impl Prepared {
         );
         let envelope = crate::roof_surface::RoofSurface::landmark_preparation_bound(ix.count / 3)?
             .checked_add(
-                pos.count * size_of::<Vertex>()
+                pos.count * size_of::<Attributes>()
                     + pos.count * 24
                     + ix.count * 4
                     + bytes.len() * 2
@@ -226,8 +235,7 @@ impl Prepared {
                 bounds[1][axis] = bounds[1][axis].max(position[axis]);
             }
             positions.push(position);
-            vertices.push(Vertex {
-                position: position.map(|v| v as f32),
+            vertices.push(Attributes {
                 normal: n.as_vec3().to_array(),
                 uv: tex.map(|v| v as f32),
             });
@@ -312,6 +320,14 @@ impl Prepared {
     pub fn owns(&self, index: &Arc<MapIndex>) -> bool {
         self.map.ptr_eq(&Arc::downgrade(index)) && self.map.strong_count() > 0
     }
+    pub fn display_vertex(&self, at: usize) -> Option<Vertex> {
+        let attributes = self.vertices.get(at)?;
+        Some(Vertex {
+            position: self.positions.get(at)?.map(|v| v as f32),
+            normal: attributes.normal,
+            uv: attributes.uv,
+        })
+    }
     /// Decode the actual single-scan baseline, three-component authored atlas.
     /// Geometry/roof preparation has ended. The caller supplies its still-live
     /// input bytes and actual remaining worker credit, not a second permit.
@@ -365,7 +381,7 @@ impl Prepared {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + self.name.len()
-            + self.vertices.capacity() * size_of::<Vertex>()
+            + self.vertices.capacity() * size_of::<Attributes>()
             + self.positions.capacity() * 24
             + self.triangles.capacity() * 12
             + self.texture.jpeg.capacity()

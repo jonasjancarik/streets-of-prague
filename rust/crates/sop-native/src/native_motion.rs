@@ -122,6 +122,10 @@ impl Candidates {
 /// Real source rider side effects, owned outside the car controller. Admission
 /// must reserve the required person/visual/bag resources before the same shunt.
 pub trait CycleEffects {
+    fn contact_support_pending(&self)->bool{false}
+    /// A native sealed contact can retain its exact candidate until real support
+    /// arrives. Legacy wrappers keep their existing explicit refusal.
+    fn prepare_contact_support(&mut self, _bodies: &[(Key, Body<'_>)]) -> Result<(), Error> { Err(Error::Unready) }
     fn prepare_throw(&mut self,_key:Key,_car:&sop_core::driving::Car,_velocity:[f64;2],_hurt:u8)->Result<(),Error>{Ok(())}
     fn begin_external_contacts(&mut self,_stamp:Option<(u64,u64)>)->Result<(),Error>{Ok(())}
     fn end_external_contacts(&mut self)->Result<(),Error>{Ok(())}
@@ -563,6 +567,7 @@ impl NativeMotion {
         &self.loose
     }
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
+    pub(crate) fn external_contact_scope(&self)->Option<(u64,u64)>{self.last_external}
     pub fn has_external_contacts(&self)->bool{self.external_contacts.iter().any(Option::is_some)||self.external_falls.iter().any(Option::is_some)}
     /// Only the actual Source retirement consumer calls this. Unrelated solved
     /// pairs retain their exact order and can still be delivered in this phase.
@@ -1102,8 +1107,9 @@ impl NativeMotion {
         let (b, bsupport) = (body.car, body.support);
         if b.external_motion.is_some(){return Ok(());}
         let kinematic_b = body.held;
-        if !native_car::ready(&a.car, ground, 0.05) {
-            return Err(Error::Unready);
+        if !native_car::ready(&a.car, ground, 0.05) || effects.contact_support_pending() {
+            if kinematic_b{effects.prepare_contact_support(&[(Key::City(hit.actor),Body{car:&a.car,support:&a.support,held:false,transform:None})])?;}
+            else{effects.prepare_contact_support(&[(Key::City(hit.actor),Body{car:&a.car,support:&a.support,held:false,transform:None}),(hit.body,body)])?;}
         }
         if kinematic_b {
             if bsupport.height.is_none_or(|z| !z.is_finite()) || body.transform.is_none() {
@@ -1111,7 +1117,7 @@ impl NativeMotion {
             }
         } else {
             if !native_car::ready(b, ground, 0.05) {
-                return Err(Error::Unready);
+                effects.prepare_contact_support(&[(Key::City(hit.actor),Body{car:&a.car,support:&a.support,held:false,transform:None}),(hit.body,body)])?;
             }
             presentation::car_transform(b, bsupport, ground).map_err(|_| Error::MissingBody)?;
         }
@@ -1281,8 +1287,10 @@ impl NativeMotion {
             return Ok(());
         }
         if self.guarded {
-            if (!ar_ready && !kinematic_a) || (!br_ready && !kinematic_b) {
-                return Err(Error::Unready);
+            if (!ar_ready && !kinematic_a) || (!br_ready && !kinematic_b) || effects.contact_support_pending() {
+                if kinematic_a{effects.prepare_contact_support(&[(b,bbody)])?;}
+                else if kinematic_b{effects.prepare_contact_support(&[(a,abody)])?;}
+                else{effects.prepare_contact_support(&[(a,abody),(b,bbody)])?;}
             }
             for (body, z, kinematic) in [(abody, az, kinematic_a), (bbody, bz, kinematic_b)] {
                 if kinematic

@@ -307,6 +307,14 @@ impl Scene {
         };
         self.step_supported(s.bounds, walker).map(|p| !p)
     }
+    /// Static authored source ownership follows real bodies, including bodies
+    /// asleep beyond the geographical tile holding the whole source mesh.
+    pub fn landmark_supported(&self,epoch:u64,map:&Arc<MapIndex>,bounds:[[f64;3];2],walker:Option<[f64;2]>)->Result<bool,Error>{
+        self.check_epoch(epoch)?;
+        if !Arc::ptr_eq(map,&self.map){return Err(Error::ForeignMap);}
+        if !bounds.iter().flatten().all(|v|v.is_finite())||(0..3).any(|i|bounds[0][i]>bounds[1][i]){return Err(Error::Invalid);}
+        self.step_supported(bounds,walker)
+    }
     /// Full cluster validates/cooks before any installed shape is removed or
     /// exposed. Visual generation does not replace an unchanged Source flight.
     pub fn prepare_steps(

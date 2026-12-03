@@ -54,3 +54,51 @@ Source save, rolling E, menu reload and a fresh process. R2's complete required
 terrain/static union must be ready; the observer does not waive support or
 collision limits. Native haptic output and global circulation/density remain
 separate required work.
+
+Late Source car/tram contacts retain their existing Contacts cursor when the
+actual car footprint is temporarily absent. The witness stores at most two full
+body keys, canonical poses/dimensions and the sealed owner/sequence; it pins no
+World or GPU resource. Only the exact current readiness region becomes mandatory
+residency. It does not reserve a Source cook worker or advance a movement clock.
+
+This also works for a zero-rider batch: loading support is not an ejection and
+requires no invented rider token. Resume revalidates the same body, clears only
+its support hold, then delivers the original contact once. Rider-choice support
+can coexist with this body support under the same prefix; cancellation clears
+both. GPU recreation preserves CPU state, while a semantic reset discards it.
+
+The focused CPU replay uses the R31 SUV83:g2/tram401 pose and canonical SUV
+geometry on analytic NativeKnown support. It checks the missing tile 51_62 footprint,
+three unchanged retries, no RNG/birth/lease/clock replay, one contact and duplicate
+rejection. Real terrain and ordinary-control acceptance remain with the existing
+line 9 observer. The failed R31 receipt 1796328263417-21808 remains failed.
+
+R32 finite-contact admission also follows retained finite bodies. The captured
+Sedan 39:g1 remained finite outside the player's primary square, while its real
+Moto 7:g2 collision peer was still a kinematic proxy. The resulting legacy relay
+launched the Moto to 106.25 m/s. The roster now closes over contact-reachable
+canonical leases in the same Traffic/Motion/Police/Medical order before solving.
+It retains the existing road/responder caps and refuses an oversized local union;
+this is not a global density qualification or a wider standing-sweep allowance.
+
+A Motion-owned bare/ejected cycle can enter through a narrow SourceLoose import.
+Its actual matrix, velocity, tip/fall and lease survive the transfer into the
+existing finite controller; ordinary player/mounted admission stays unchanged.
+An admitted rider's later ejection keeps that same body. One full-ID canonical
+support witness lives in the existing pre-solve R2 prefix, revalidates the body on
+retry and requests its exact readiness footprint. It holds no World/GPU owner and
+reset uses the existing prefix cancellation. The retained 184 B witness and 184 B
+transactional slot are explicitly included in the R2 record invoice.
+
+The focused CPU check uses the captured pair/velocities with real profile/lease
+factories and analytic ground. Contact closure admits 7:g2 beside retained 39:g1;
+the finite pair reaches 21.63 m/s rather than the old 106.25 m/s proxy relay, preserves
+both masses and the same body through Source rider release/tip. A separate narrow
+import check rejects mounted or already externally owned cycles. Full-ID/pose
+support retries and slot-reuse rejection are covered. This is a CPU authority
+check; ordinary line 9/manual-F acceptance still uses the existing combined
+observer. R32 failed receipts 1796332225888-25716 and 1796332274312-24536 are preserved.
+The current production R2 record formula is 18,853,065 B, up 368 B from the preserved
+R32 layout. Its same-map aggregate is 19,101,660 B of 19,922,944 B, leaving 821,284 B;
+actor, shape and contact capacities are unchanged. This measured fit does not
+qualify larger future local unions or alter the standing sweep guard.

@@ -11,17 +11,30 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::{mem::size_of, sync::Arc};
 mod inputs;
+mod neighbors;
 mod raster;
 mod render;
+pub use neighbors::NeighborGrid;
 #[cfg(all(test, feature = "landmark-assets"))]
 mod tests;
 pub use inputs::{Inputs, Outcome};
 pub const MAX_REPLACEMENTS: usize = 19;
+/// Exactly the two authored Source profiles whose complete neighboring-grid
+/// contract is implemented; survey/more complex aliases remain explicit fallback.
+pub const COUPLED_HOMES: usize = 2;
+pub fn coupled_neighbor(entry: &LandmarkEntry) -> Option<TileId> {
+    match (entry.name.as_str(), entry.home, entry.tiles.as_slice()) {
+        ("tyn", Some(TileId(56, 64)), [TileId(56, 64), TileId(57, 64)]) => Some(TileId(57, 64)),
+        ("fantova", Some(TileId(60, 62)), [TileId(60, 62), TileId(60, 63)]) => Some(TileId(60, 63)),
+        _ => None,
+    }
+}
 /// Existing cache pays the retained renderer-side handles/weak stamps before
 /// uploading the matching immutable geometry and atlas.
 pub const PAGE_ALLOWANCE: usize = 1024;
 pub struct Replacement {
     pub tile: TileId,
+    pub home: TileId,
     pub model: Arc<Prepared>,
     pub parents: Vec<u32>,
     pub solids: Vec<u32>,
@@ -30,6 +43,7 @@ pub struct Replacement {
     pub houses: Vec<u32>,
     pub ipr_digest: [u8; 32],
     pub digest: [u8; 32],
+    pub neighbors: Vec<NeighborGrid>,
 }
 impl Replacement {
     pub fn prepare(
@@ -42,21 +56,37 @@ impl Replacement {
     ) -> Result<Self> {
         let id = TileId(tile.i, tile.j);
         ensure!(
-            model.owns(index) && model.name.as_ref() == entry.name && entry.home == Some(id),
+            model.owns(index) && model.name.as_ref() == entry.name && entry.tiles.contains(&id),
             "actual landmark model/map/home ownership"
         );
-        // Cross-tile authored models need their complete shared publication and
-        // support contract. Keep their genuine old geometry until that exists.
+        let home = entry.home.context("actual landmark Source home")?;
         ensure!(
-            entry.tiles.as_slice() == [id],
+            entry.tiles.as_slice() == [id] || coupled_neighbor(entry).is_some(),
             "complete multi-tile landmark ownership not yet prepared"
         );
+        let bounds = entry.tiles.iter().fold(
+            [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
+            |mut b, t| {
+                let x = f64::from(t.0) * index.tile - index.origin[0];
+                let y = f64::from(t.1) * index.tile - index.origin[1];
+                b[0] = b[0].min(x);
+                b[1] = b[1].min(y);
+                b[2] = b[2].max(x + index.tile);
+                b[3] = b[3].max(y + index.tile);
+                b
+            },
+        );
         ensure!(
-            model.bounds[0][0] >= tile.r#box[0]
-                && model.bounds[1][0] <= tile.r#box[2]
-                && -model.bounds[1][2] >= tile.r#box[1]
-                && -model.bounds[0][2] <= tile.r#box[3],
-            "whole landmark inside authenticated home tile"
+            model.bounds[0][0] >= bounds[0]
+                && model.bounds[1][0] <= bounds[2]
+                && -model.bounds[1][2] >= bounds[1]
+                && -model.bounds[0][2] <= bounds[3],
+            "whole landmark inside authenticated Source tile family"
         );
         ensure!(
             model
@@ -118,9 +148,7 @@ impl Replacement {
             entry.polygons.iter().any(|r| in_polygon(r, p[0], p[1]))
                 || porch.is_some_and(|r| in_polygon(r, p[0], p[1]))
         };
-        let mut parents = Vec::new();
-        parents.try_reserve_exact(counts.triangles as usize)?;
-        for parent in 0..counts.triangles as usize {
+        let owns_parent = |parent: usize| {
             // Same Source integer-centroid expression, with original IDs.
             let word = |v: usize, o: usize| {
                 i16::from_le_bytes(
@@ -133,10 +161,20 @@ impl Replacement {
                 tile.r#box[0] + f64::from(word(0, 0) + word(1, 0) + word(2, 0)) / 300.,
                 tile.r#box[1] + f64::from(word(0, 4) + word(1, 4) + word(2, 4)) / 300.,
             ];
-            if hide(p) {
-                parents.push(parent as u32);
-            }
-        }
+            hide(p)
+        };
+        // Keep only actual original IDs, including zero allocation for models
+        // owning no IPR faces. The bounded second pass reads immutable bytes.
+        let count = (0..counts.triangles as usize)
+            .filter(|&p| owns_parent(p))
+            .count();
+        let mut parents = Vec::new();
+        parents.try_reserve_exact(count)?;
+        parents.extend(
+            (0..counts.triangles as usize)
+                .filter(|&p| owns_parent(p))
+                .map(|p| p as u32),
+        );
         let mut solids = Vec::new();
         let mut partial_solids = Vec::new();
         let mut houses = Vec::new();
@@ -239,6 +277,7 @@ impl Replacement {
         }
         Ok(Self {
             tile: id,
+            home,
             model,
             parents,
             solids,
@@ -247,6 +286,7 @@ impl Replacement {
             houses,
             ipr_digest,
             digest: asset_hash::sha256(&identity),
+            neighbors: Vec::new(),
         })
     }
     pub fn excludes(&self, parent: u32) -> bool {
@@ -268,6 +308,12 @@ impl Replacement {
                 .sum::<usize>()
             + self.houses.capacity() * 4
             + self.model.retained_bytes()
+            + self.neighbors.capacity() * size_of::<NeighborGrid>()
+            + self
+                .neighbors
+                .iter()
+                .map(NeighborGrid::heap_bytes)
+                .sum::<usize>()
             + 2 * size_of::<usize>()
     }
 }

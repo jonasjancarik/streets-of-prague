@@ -9,6 +9,9 @@ pub(super) enum Controller {
 impl Controller {
     pub fn source_reference(&self,b:&Backend)->rapier3d_f64::math::Vector{match self{Self::FourWheel(h)=>h.source_reference(b),Self::Bike(v)=>b.world.bodies[v.body()].position().translation}}
     pub fn refresh_source_effect(&mut self,b:&Backend,epoch:u64,c:&mut Car)->Result<(),Error>{match self{Self::FourWheel(v)=>v.refresh_source_effect(b,epoch,c),Self::Bike(v)=>v.refresh_source_effect(b,epoch,c)}}
+    pub fn insert_source_loose(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        Ok(Self::Bike(Bike::insert_source_loose(b,c,m,sequence)?))
+    }
     pub fn insert_near(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
         match c.kind(){
             sop_core::driving::VehicleKind::TwoWheel(_)=>Ok(Self::Bike(Bike::insert_ridden(b,c,m,sequence)?)),
