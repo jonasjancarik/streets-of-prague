@@ -1016,8 +1016,11 @@ mod tests {
         let cooked=Cooked::prepare(p.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap();let bytes=p.cpu_budget_bytes;assert!(cache.finish(returned,Ok((p,bytes))));scene.expect(1,returned).unwrap();scene.prepare_install(1,returned,cooked).unwrap().publish();
         let n=cache.resident(neighbor).unwrap().payload.as_ref().unwrap();let h=cache.resident(home).unwrap().payload.as_ref().unwrap();let hr=h.benches.as_ref().unwrap().as_ref().unwrap();let nr=n.benches.as_ref().unwrap().as_ref().unwrap();
         assert!(!bench.owns_world(&h.world)&&!bench.owns_receipt(hr));
+        assert_ne!(returned, ticket, "real reloaded Source has a new full ticket");
+        assert!(!scene.benches_current(), "new Source cannot reuse retired bench generation");
         let returning_recipe=hr.collision(&h.world,returned,&model,&props).unwrap();assert_eq!(returning_recipe.excluded(),[899]);assert_eq!(returning_recipe.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[907]);
         scene.prepare_benches(1,&[Source{ticket:next,receipt:nr,world:&n.world},Source{ticket:returned,receipt:hr,world:&h.world}],&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
+        assert!(scene.benches_current(), "matching real Source bench publication unblocks readiness");
         assert_eq!(scene.bench_count(),1);assert_eq!(scene.props[0].body.body,body);assert!(scene.props[0].detached);assert_eq!(scene.benches.as_ref().unwrap().excluded.iter().filter(|e|e.tile==home&&e.row==899).count(),1);
         let position=scene.backend.pose(scene.props[0].body).0;assert_eq!(position,[80.,ground+0.6,-10.]);let rigid=bench.pose(scene.bench_pose(1,&bench).unwrap().unwrap(),true).unwrap();assert!(rigid.detached());assert_eq!(rigid.source().row(),899);
         let old=hr.instances().iter().find(|r|r.row==899).unwrap();assert_eq!(hr.standing_cell(0,old.spot[0],old.spot[1],0,|row|row==bench.row()&&scene.bench_detached(&bench)==Some(true)),0,"returning birth standing cells must stay withdrawn");
