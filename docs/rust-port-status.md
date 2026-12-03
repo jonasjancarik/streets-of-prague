@@ -21,6 +21,19 @@ landmark observer explicitly requires R2. Focused owner CPU/strict checks pass;
 combined build and live acceptance remain pending. Reuse accepted Tyn NIGHT,
 Bus/funicular/Theatre/Andel and unchanged browser evidence.
 
+First combined R34 build68d96758 fails only at its strict all-target stage:
+app-only Fire budget tests were registered in navigation.rs, which standalone
+fixtures include without application view modules. The owner returns a narrow
+Main-only registration wrapper; this failed build receipt is retained.
+
+The genuine owned ambulance autosave from1796337129815-15604 is unchanged.
+Continuing it on R33 fails before stepping: the cold body factory rejects its
+valid saved dents under a bus-only guard. Root8da8bf39 admits validated ambulance
+and Fire dents while retaining canonical profiles, fresh state and private cabin
+ownership. Seven affected Core tests pass (0.06s execution). A small existing-runner
+continuation skips repeated random injury setup and reuses the actual snapshot;
+new live owned drive/save/return still needs the corrected combined executable.
+
 Critical path: Integration qualifies this compatible batch and finishes clinical
 owned driving/save/return; Physics diagnoses the actual scheduled-tram hold;
 World completes Vysehrad and the remaining real landmark families; Transit owns
