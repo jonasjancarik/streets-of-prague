@@ -198,7 +198,7 @@ impl State {
         }
         if self.driver_record_budget.as_ref().is_none_or(|old|!old.same_owner(budget)){self.driver_record_memory=None;self.driver_record_budget=None;}
         if self.driver_record_memory.is_none(){
-            let bytes=std::mem::size_of::<Option<crate::native_tram_driver_main::Takeover>>()+std::mem::size_of::<Option<crate::native_tram_driver_main::Target>>()+std::mem::size_of::<Option<GraphMemory>>();
+            let bytes=std::mem::size_of::<Option<crate::native_tram_driver_main::Takeover>>()+std::mem::size_of::<Option<crate::native_tram_driver_main::Target>>()+std::mem::size_of::<Option<GraphMemory>>()+std::mem::size_of::<Option<GraphBudget>>();
             self.driver_record_memory=match budget.reserve_memory(bytes){Ok(credit)=>Some(credit),Err(_)=>{self.hold=Some("tram_driver_record_credit");return Ok(None);}};
             self.driver_record_budget=Some(budget.clone());
         }
