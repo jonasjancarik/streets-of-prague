@@ -568,6 +568,7 @@ impl NativeMotion {
         self.loose.push(LooseVehicle{vehicle,settled:false,held:false,transform:Some(transform),active:false,already_advanced:true});
         self.indices[id.slot() as usize]=Some(i);Ok(())
     }
+    #[cfg(feature="rapier-physics")]
     pub fn vehicles_mut(&mut self)->impl Iterator<Item=&mut CityVehicle>{self.loose.iter_mut().map(|b|&mut b.vehicle)}
     pub fn loose(&self) -> &[LooseVehicle] {
         &self.loose
