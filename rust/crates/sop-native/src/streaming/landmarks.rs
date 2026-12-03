@@ -46,7 +46,9 @@ impl Streaming {
         self.landmark_assets.is_some()
             && self.sources.as_ref().is_some_and(|s| {
                 s.landmark_entries(id).is_ok_and(|mut rows| {
-                    rows.any(|e| e.name == "tyn" && e.home != Some(id) && e.tiles.len() == 2)
+                    rows.any(|e| {
+                        sop_world::landmarks::coupled_neighbor(e).is_some() && e.home != Some(id)
+                    })
                 })
             })
     }
@@ -74,7 +76,9 @@ impl Streaming {
         let Ok(entries) = sources.landmark_entries(id) else {
             return BaseCell::Unready;
         };
-        for entry in entries.filter(|e| e.name == "tyn" && e.home != Some(id)) {
+        for entry in entries
+            .filter(|e| sop_world::landmarks::coupled_neighbor(e).is_some() && e.home != Some(id))
+        {
             let Some(home) = entry.home.and_then(|home| self.cache.resident(home)) else {
                 continue;
             };
@@ -169,18 +173,22 @@ impl Streaming {
         physics: &mut crate::native_physics_main::State,
         walker: Option<[f64; 2]>,
     ) -> Result<()> {
-        let mut home = None;
+        let mut homes = [TileId(0, 0); sop_world::landmarks::COUPLED_HOMES];
+        let mut count = 0;
         if let Some(sources) = self.sources.as_ref() {
             for entry in sources
-                .landmark_entries(TileId(56, 64))?
-                .filter(|e| e.name == "tyn" && e.tiles.len() == 2)
+                .all_landmark_entries()?
+                .filter(|e| sop_world::landmarks::coupled_neighbor(e).is_some())
             {
                 if self.landmark_supports(entry, Some(physics), walker)? {
-                    home = entry.home;
+                    let home = entry.home.context("authored actual home")?;
+                    ensure!(count < homes.len(), "all admitted authored source homes");
+                    homes[count] = home;
+                    count += 1;
                 }
             }
         }
-        physics.plan_landmark_source(&self.index, home)
+        physics.plan_landmark_sources(&self.index, &homes[..count])
     }
     pub(super) fn add_landmark_source_demands(
         &self,
@@ -198,8 +206,8 @@ impl Streaming {
             .map(|d| d.tile)
             .collect::<std::collections::BTreeSet<_>>();
         for entry in sources
-            .landmark_entries(TileId(56, 64))?
-            .filter(|e| e.name == "tyn" && e.tiles.len() == 2)
+            .all_landmark_entries()?
+            .filter(|e| sop_world::landmarks::coupled_neighbor(e).is_some())
         {
             let supported = self.landmark_supports(entry, physics, walker)?;
             let viewed = entry.tiles.iter().any(|id| base.contains(id));
@@ -211,7 +219,7 @@ impl Streaming {
                     row.required |= supported;
                     row.priority = row.priority.min(if supported { 0 } else { 100 });
                 } else {
-                    ensure!(demand.len() < 49, "whole Tyn Source family residency limit");
+                    ensure!(demand.len() < 49, "whole authored Source family residency limit");
                     demand.push(Demand {
                         tile,
                         priority: if supported { 0 } else { 100 },

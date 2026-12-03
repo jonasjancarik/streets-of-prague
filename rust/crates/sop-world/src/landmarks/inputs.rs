@@ -173,13 +173,13 @@ impl Inputs {
                 !files.iter().any(|e: &Named| e.name == entry.name),
                 "duplicate Source landmark name/home"
             );
-            let coupled = entry.name == "tyn"
-                && entry.home == Some(id)
-                && entry.tiles.as_slice() == [TileId(56, 64), TileId(57, 64)]
-                && donors.iter().any(|d| {
-                    d.provenance().ticket.tile == TileId(57, 64)
-                        && d.world().source_ground
-                        && Arc::ptr_eq(&d.world().index, index)
+            let coupled = entry.home == Some(id)
+                && coupled_neighbor(entry).is_some_and(|neighbor| {
+                    donors.iter().any(|d| {
+                        d.provenance().ticket.tile == neighbor
+                            && d.world().source_ground
+                            && Arc::ptr_eq(&d.world().index, index)
+                    })
                 });
             let input = if entry.tiles.as_slice() != [id] && !coupled {
                 Input::Refused("complete multi-tile landmark ownership pending".into())
@@ -250,12 +250,12 @@ impl Inputs {
                 continue;
             }
             ensure!(
-                entry.name == "tyn" && self.neighbors.is_empty(),
-                "bounded genuine Tyn neighbor inputs"
+                coupled_neighbor(entry).is_some() && self.neighbors.is_empty(),
+                "bounded genuine authored neighbor inputs"
             );
             let donor = donors
                 .iter()
-                .find(|d| d.provenance().ticket.tile == TileId(57, 64))
+                .find(|d| Some(d.provenance().ticket.tile) == coupled_neighbor(entry))
                 .context("multi-tile landmark actual donor missing")?;
             let identity = donor.provenance();
             let bytes =

@@ -87,9 +87,9 @@ fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
         let tyn=sources.landmark_entries(TileId(56,64)).unwrap().find(|e|e.name=="tyn").unwrap().home.unwrap();
         let mut game=sop_core::play::Game::default();game.car=car.clone();
         let anchor=pose(&game,&cache.resident(home).unwrap().payload.as_ref().unwrap().world);
-        state.plan_landmark_source(&index,Some(tyn)).unwrap();
+        state.plan_landmark_sources(&index,&[tyn]).unwrap();
         for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(state.capture_required(tyn));assert!(state.demands().iter().any(|d|d.tile==tyn&&d.required));}
-        state.plan_landmark_source(&index,None).unwrap();state.refresh_demands(anchor).unwrap();assert!(!state.capture_required(tyn));
+        let fantova=sources.landmark_entries(TileId(60,62)).unwrap().find(|e|e.name=="fantova").unwrap().home.unwrap();state.plan_landmark_sources(&index,&[tyn,fantova]).unwrap();for _ in 0..3{state.refresh_demands(anchor).unwrap();assert!(state.capture_required(tyn)&&state.capture_required(fantova));}state.plan_landmark_sources(&index,&[]).unwrap();state.refresh_demands(anchor).unwrap();assert!(!state.capture_required(tyn)&&!state.capture_required(fantova));state.plan_landmark_sources(&index,&[tyn,fantova]).unwrap();state.reset();assert!(state.landmark_required.iter().all(Option::is_none));state.configure(2,scope.clone(),model.clone(),&car,LegacyHatchRole::NullControl,&cache).unwrap();
         eprintln!("actual Praha52_61 configure r2={r2} StateInline={} SceneInline={} sceneOwned={} reservedRecords={} reservation={} tileBytes={tile_bytes}",std::mem::size_of::<State>(),std::mem::size_of::<Scene>(),state.scene.as_ref().unwrap().status().owned_bytes,record_budget(r2),scene_reservation(r2));
         drop(state);drop(scope);assert_eq!(cache.counts().cpu_bytes,baseline,"actual State+MapScope drop returns all mode credit");
     }

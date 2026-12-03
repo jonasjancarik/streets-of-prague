@@ -19,6 +19,16 @@ pub use neighbors::NeighborGrid;
 mod tests;
 pub use inputs::{Inputs, Outcome};
 pub const MAX_REPLACEMENTS: usize = 19;
+/// Exactly the two authored Source profiles whose complete neighboring-grid
+/// contract is implemented; survey/more complex aliases remain explicit fallback.
+pub const COUPLED_HOMES: usize = 2;
+pub fn coupled_neighbor(entry: &LandmarkEntry) -> Option<TileId> {
+    match (entry.name.as_str(), entry.home, entry.tiles.as_slice()) {
+        ("tyn", Some(TileId(56, 64)), [TileId(56, 64), TileId(57, 64)]) => Some(TileId(57, 64)),
+        ("fantova", Some(TileId(60, 62)), [TileId(60, 62), TileId(60, 63)]) => Some(TileId(60, 63)),
+        _ => None,
+    }
+}
 /// Existing cache pays the retained renderer-side handles/weak stamps before
 /// uploading the matching immutable geometry and atlas.
 pub const PAGE_ALLOWANCE: usize = 1024;
@@ -51,10 +61,7 @@ impl Replacement {
         );
         let home = entry.home.context("actual landmark Source home")?;
         ensure!(
-            entry.tiles.as_slice() == [id]
-                || entry.name == "tyn"
-                    && home == TileId(56, 64)
-                    && entry.tiles.as_slice() == [TileId(56, 64), TileId(57, 64)],
+            entry.tiles.as_slice() == [id] || coupled_neighbor(entry).is_some(),
             "complete multi-tile landmark ownership not yet prepared"
         );
         let bounds = entry.tiles.iter().fold(

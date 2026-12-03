@@ -18,7 +18,7 @@ pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile,lan
     let mut needed=home.world.passages.required_ground_neighbors().to_vec();
     if landmarks && let Some(source)=home.source_context.as_ref(){
         let id=TileId(home.world.tiles[0].metadata.i,home.world.tiles[0].metadata.j);
-        for entry in source.landmark_entries(id)?.filter(|e|e.name=="tyn"&&e.home==Some(id)&&e.tiles.len()==2){
+        for entry in source.landmark_entries(id)?.filter(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(id)){
             for &neighbor in entry.tiles.iter().filter(|&&tile|tile!=id){if !needed.contains(&neighbor){needed.push(neighbor);}}
         }
     }

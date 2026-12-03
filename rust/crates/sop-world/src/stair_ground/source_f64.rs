@@ -156,12 +156,10 @@ impl Mask {
                     // corners contains their whole face. Its internal Earcut
                     // edges cannot change the union's inside/outside result;
                     // avoid arranging those artificial divisions.
-                    if inside {
-                        checked(self.budget.take(12))?;
-                        if p.into_iter().all(|q|m.contains(q)) {
-                            wholly_covered = true;
-                            break;
-                        }
+                    checked(self.budget.take(12))?;
+                    if p.into_iter().all(|q|m.contains(q)) {
+                        wholly_covered = true;
+                        break;
                     }
                     let need = candidates.len() + 1;
                     reserve(
@@ -268,6 +266,9 @@ mod tests {
         mask.intersect_source_cancellable(&[source],None,|t|{output.push(t);Ok(())})?;
         assert_eq!(output,[source]);
         assert!(mask.work()<1_000,"whole contained face must not expand an arrangement");
+        let before=mask.work();
+        mask.clip_source(&[source],|_|panic!("fully covered subtraction emitted"))?;
+        assert!(mask.work()-before<1_000,"whole contained subtraction must not expand artificial planes");
         assert!(mask.intersect_source_cancellable(&[source],Some(&||true),|_|panic!("cancelled face emitted")).is_err());
         Ok(())
     }

@@ -89,6 +89,13 @@ impl Coverage {
     pub fn provenance(&self) -> Provenance {
         self.provenance
     }
+    pub(crate) fn duplicate_pin(&self) -> Self {
+        Self {
+            world: self.world.clone(),
+            provenance: self.provenance,
+            bytes: self.bytes,
+        }
+    }
 }
 pub struct Receipt {
     pub geometry: tram_wires::PreparedWires,

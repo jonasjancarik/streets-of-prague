@@ -14,6 +14,9 @@ use std::{
 };
 mod index;
 mod source_f64;
+/// Measured whole Source-ground cold phase; ordinary Mask defaults stay100M.
+/// Actual60_63 requires128,293,969 operations without changing its8MiB mask.
+pub(crate) const SOURCE_GROUND_WORK:u64=150_000_000;
 #[derive(Clone, Copy)]
 /// Hard preparation caps. Vertex counts apply to each replacement mesh; bytes
 /// and work are shared across all replacements made with this mask.
@@ -168,7 +171,7 @@ impl Mask {
                 && limits.output_vertices <= 1_048_576
                 && limits.footprints <= 4096
                 && limits.bytes <= 128 * 1024 * 1024
-                && limits.work <= 100_000_000,
+                && limits.work <= SOURCE_GROUND_WORK,
             "stair ground admitted limits"
         );
         let mut out = Self {

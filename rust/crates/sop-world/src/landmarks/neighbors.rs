@@ -1,4 +1,4 @@
-//! Týn retains one authored home mesh/collider. Its genuine eastern tile has no
+//! Each admitted authored profile retains one home mesh/collider. Its alias has no
 //! replaced IPR faces; this cold sidecar changes only authenticated base cells.
 //! Runtime trees, shelters, levels and detached furniture stay separate.
 use super::*;
@@ -90,14 +90,32 @@ impl NeighborGrid {
             "multi-tile landmark donor Source bytes changed"
         );
         // The donor itself is not a neighboring height provider to its own
-        // duplicate. This actual two-tile recipe needs no further donors.
+        // duplicate. Preserve other authentic passage/ground donors.
         ensure!(
-            coverage.len() == 1 && coverage[0].provenance().ticket == ticket,
-            "Tyn donor requires its authenticated single-neighbor recipe"
+            coverage.len() <= 8
+                && coverage
+                    .iter()
+                    .any(|d| d.provenance().ticket == ticket && d.owns_world(&old)),
+            "authored donor requires its authenticated actual coverage pin"
+        );
+        let count = coverage
+            .iter()
+            .filter(|d| d.provenance().ticket.tile != ticket.tile)
+            .count();
+        let mut extra = Vec::new();
+        extra.try_reserve_exact(count)?;
+        let available = available
+            .checked_sub(extra.capacity() * size_of::<crate::native_wires::Coverage>())
+            .context("authored donor coverage vector budget")?;
+        extra.extend(
+            coverage
+                .iter()
+                .filter(|d| d.provenance().ticket.tile != ticket.tile)
+                .map(crate::native_wires::Coverage::duplicate_pin),
         );
         let candidate = input
             .with_landmark_alias(model.clone())
-            .build_landmark_neighbor(index.clone(), context.clone(), &[], available)?;
+            .build_landmark_neighbor(index.clone(), context.clone(), &extra, available)?;
         ensure!(
             candidate.source_digest == digest && candidate.world.bounds == old.bounds,
             "multi-tile landmark complete donor Source identity"
@@ -114,7 +132,7 @@ impl NeighborGrid {
                 && alias.tile == ticket.tile
                 && Arc::ptr_eq(&alias.model, &model)
                 && alias.parents.is_empty(),
-            "multi-tile landmark eastern tile unexpectedly owns IPR faces"
+            "multi-tile landmark alias unexpectedly owns IPR faces"
         );
         let base = old.landmark_base_grid();
         let next = candidate.world.landmark_base_grid();

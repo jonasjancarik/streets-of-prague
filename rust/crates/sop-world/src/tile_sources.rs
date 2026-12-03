@@ -194,6 +194,9 @@ impl TileSources {
         ensure!(self.known,"actual landmark manifest unavailable");
         Ok(self.solid.iter().filter(move|entry|entry.tiles.contains(&id)))
     }
+    pub fn all_landmark_entries(&self)->Result<impl Iterator<Item=&LandmarkEntry>>{
+        ensure!(self.known,"actual landmark manifest unavailable");Ok(self.solid.iter())
+    }
     pub(crate) fn shelter_hides(&self,id:TileId)->Result<impl Iterator<Item=&Polygon>>{
         ensure!(self.known,"shelter actual landmark manifest unavailable");
         Ok(self.solid.iter().filter(move|s|s.tiles.contains(&id)).flat_map(|s|&s.polygons))

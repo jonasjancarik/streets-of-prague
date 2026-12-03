@@ -3,7 +3,7 @@
 //! surfaces; no collision geometry is recovered from a display Mesh.
 use super::*;
 use crate::physics_source::{Collector, Kind, Provenance, Role, kerbs};
-use crate::stair_ground::{Limits, Mask};
+use crate::stair_ground::{Limits, Mask, SOURCE_GROUND_WORK};
 mod render_parts;
 pub(crate) use render_parts::RenderParts;
 pub(super) const TRIANGLES: usize = 131_072;
@@ -559,7 +559,7 @@ impl World {
             ordered.iter().map(|(_, p)| *p),
             &upper,
             cancel,
-            100_000_000 - work,
+            SOURCE_GROUND_WORK - work,
             None,
         )
         .context("R1 terrain coverage")?;
@@ -621,7 +621,7 @@ impl World {
             ];
             for p in input.iter().flatten() {
                 work += 8;
-                ensure!(work <= 100_000_000, "R1 road input bounds work");
+                ensure!(work <= SOURCE_GROUND_WORK, "R1 road input bounds work");
                 bounds = [
                     bounds[0].min(p[0]),
                     bounds[1].min(p[1]),
@@ -633,7 +633,7 @@ impl World {
                 ordered[i + 1..].iter().map(|(_, p)| *p),
                 &upper,
                 cancel,
-                100_000_000 - work,
+                SOURCE_GROUND_WORK - work,
                 Some(bounds),
             )
             .with_context(|| format!("R1 {name} coverage {i}; prior work={work}"))?;
@@ -651,7 +651,7 @@ impl World {
                     .with_context(|| format!("R1 actual road {name} polygon {i}"))?;}
                 render(&mut out.road, t, color, true)
             })
-            .with_context(|| format!("R1 {name} subtraction {i}"))?;
+            .with_context(|| format!("R1 {name} subtraction {i}; prior work={work}, scans={scans}, mask work={}, mask peak={} /8MiB",mask.work(),mask.peak_bytes()))?;
             if matches!(*name,"road"|"pavement"|"pavement_asphalt"|"sett"|"parking") && out.road.vertices.len() > render_first {
                 out.road.materials.try_reserve(1)?;
                 out.road.materials.push(crate::MaterialRange {vertices:render_first..out.road.vertices.len(),family:match *name {"pavement"=>crate::MaterialFamily::Pavement,"sett"=>crate::MaterialFamily::Setts,_=>crate::MaterialFamily::Asphalt}});
@@ -660,7 +660,7 @@ impl World {
         }
         if let Some(c)=c.as_deref_mut(){c.complete(Kind::Road)?;}
         let (mut stair_mask, scans) =
-            coverage(std::iter::empty(), stairs, cancel, 100_000_000 - work, None)?;
+            coverage(std::iter::empty(), stairs, cancel, SOURCE_GROUND_WORK - work, None)?;
         let mut input = Vec::new();
         for t in tops {
             self.surface_source(t.map(|p| [p[0], p[1]]), 0., cut, &mut |t| {
@@ -673,7 +673,7 @@ impl World {
             render(&mut out.kerb, t, granite, true)
         })?;
         work += scans + stair_mask.work();
-        ensure!(work <= 100_000_000, "R1 aggregate ground work");
+        ensure!(work <= SOURCE_GROUND_WORK, "R1 aggregate ground work");
         // Authored two-sided vertical faces are retained, not welded or moved.
         k.faces_with_normal(
             |x, y| {

@@ -566,7 +566,7 @@ impl Streaming {
             let capture=scene||matches!(&p.physics,Ok(Some(_)));
             let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
             let neighbors=ground_neighbors(&self.cache,p,landmark_coupled)?;
-            let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|e.name=="tyn"&&e.home==Some(r.ticket.tile)&&e.tiles.len()==2)));
+            let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(r.ticket.tile))));
             let Some((pins,stamps))=neighbors.or_else(||(!requires_landmark_donor&&(!p.world.source_ground||needs_ir||landmark_needed)).then(||(Vec::new(),Vec::new())))else{self.upgrades.wait=Some("actual_source_neighbor_ground");continue;};
             selected=Some((r.ticket,p.source_digest,Arc::downgrade(&p.world),Arc::downgrade(&p.chunks),pins,stamps,capture,scene));break;
         }
