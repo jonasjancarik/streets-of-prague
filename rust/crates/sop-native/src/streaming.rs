@@ -611,7 +611,7 @@ impl Streaming {
             .last_demand
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
         {
-            let mut demand = actor_demands(
+            let mut demand = actor_demands_with_current_support(
                 &self.coverage,
                 game,
                 StreamView {
@@ -623,6 +623,7 @@ impl Streaming {
                 },
                 city,
                 options,
+                |tile| self.rider_support.is_some() && self.cache.playable(tile),
             )?;
             if let Some(p)=physics.as_deref() {
                 for needed in p.demands() {
@@ -1118,12 +1119,24 @@ fn required_footprint(
     }
     Ok(())
 }
+#[cfg(test)]
 fn actor_demands(
     coverage: &Coverage,
     game: &sop_core::play::Game,
     view: StreamView,
     city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
     options: sop_core::play::PlayOptions,
+) -> Result<Vec<sop_world::streaming::Demand>> {
+    actor_demands_with_current_support(coverage, game, view, city, options, |_| false)
+}
+
+fn actor_demands_with_current_support(
+    coverage: &Coverage,
+    game: &sop_core::play::Game,
+    view: StreamView,
+    city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
+    options: sop_core::play::PlayOptions,
+    retain_current: impl Fn(TileId) -> bool,
 ) -> Result<Vec<sop_world::streaming::Demand>> {
     let StreamView {
         eye,
@@ -1227,7 +1240,11 @@ fn actor_demands(
                         demand.push(sop_world::streaming::Demand {
                             tile,
                             priority: tier,
-                            required: false,
+                            // A held Source prefix still owes Population's
+                            // support tracking for these actual current actors.
+                            // Keep only already-playable current support; far
+                            // unknown bodies and predicted tiles stay optional.
+                            required: tier == 1500 && retain_current(tile),
                         });
                     }
                 }
@@ -1751,6 +1768,53 @@ mod tests {
         assert!(cache.resident(TileId(0, 0)).unwrap().payload.is_some());
         assert!(cache.coarse_ready(home, 1));
         assert!(actors_playable(&coverage, &cache, &game, local()));
+    }
+
+    #[test]
+    fn held_contact_keeps_current_actor_floor_while_admitting_its_missing_neighbor() {
+        let coverage = test_coverage(7, 1, 100.);
+        let mut game = Game::default();
+        game.walker.x = 50.; game.walker.y = 50.;
+        game.car.x = 550.; game.car.y = 50.;
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 7, jobs: 7, cpu_bytes: 32, gpu_bytes: 32,
+        }).unwrap();
+        cache.reconcile([0,4,5].map(|i| Demand {
+            tile: TileId(i,0), priority: 1500, required: false,
+        })).unwrap();
+        for ticket in cache.requests() {
+            assert!(cache.finish(ticket, Ok(((),1))));
+            assert!(cache.coarse_ready(ticket,1));
+        }
+        let floor = cache.resident(TileId(4,0)).unwrap().ticket;
+        let held = |cache: &Cache<()>| {
+            let mut rows = actor_demands_with_current_support(
+                &coverage, &game, view(),
+                [([450.,50.],[550.,50.]),([650.,50.],[650.,50.])],
+                local(), |tile| cache.playable(tile),
+            ).unwrap();
+            // Same mandatory-residency pruning as a real held contact.
+            rows.push(Demand { tile: TileId(2,0), priority: 0, required: true });
+            rows.retain(|d| d.required);
+            rows
+        };
+        for _ in 0..3 {
+            let retired = cache.reconcile(held(&cache)).unwrap();
+            assert!(!retired.contains(&floor));
+            assert_eq!(cache.resident(floor.tile).unwrap().ticket, floor);
+            assert!(cache.playable(floor.tile));
+            assert!(cache.resident(TileId(5,0)).is_none(), "known prediction is still optional");
+            assert!(cache.resident(TileId(6,0)).is_none(), "unknown actors do not acquire a hold");
+        }
+        for ticket in cache.requests() {
+            assert_eq!(ticket.tile, TileId(2,0));
+            assert!(cache.finish(ticket, Ok(((),1))));
+            assert!(cache.coarse_ready(ticket,1));
+        }
+        assert!(cache.playable(TileId(2,0)) && cache.playable(floor.tile));
+        let ordinary = actor_demands(&coverage,&game,view(),[],local()).unwrap();
+        assert!(cache.reconcile(ordinary).unwrap().contains(&floor));
+        assert!(cache.resident(floor.tile).is_none(), "no source-floor pin after actor/hold release");
     }
 
     #[test]

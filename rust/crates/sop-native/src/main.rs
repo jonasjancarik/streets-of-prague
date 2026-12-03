@@ -8679,22 +8679,17 @@ impl ApplicationHandler<Event> for App {
                         },
                         self.city_traffic
                             .iter()
-                            .flat_map(|t| t.poses())
-                            .chain(self.city_motion.iter().flat_map(|(_, b)| b.loose_poses()))
-                            .filter(|p| Some(p.id) != self.player_vehicle.city_id())
-                            .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.]))
-                            .chain(
-                                self.city_traffic
-                                    .iter()
-                                    .flat_map(|t| t.cycle_poses())
-                                    .chain(
-                                        self.city_motion
-                                            .iter()
-                                            .flat_map(|(_, b)| b.loose_cycle_poses()),
-                                    )
-                                    .filter(|p| Some(p.id) != self.player_vehicle.city_id())
-                                    .map(|p| ([p.x, p.y], [p.x + p.vx * 3., p.y + p.vy * 3.])),
-                            )
+                            // During a held Contacts prefix, draw poses still
+                            // describe the previous frame. Support follows the
+                            // actual bodies which Population must finish.
+                            .flat_map(|t| t.agents().iter().map(|a| a.vehicle()))
+                            .chain(self.city_motion.iter().flat_map(|(m, _)|
+                                m.loose().iter().map(|a| a.vehicle())))
+                            .filter(|v| Some(v.id()) != self.player_vehicle.city_id())
+                            .map(|v| {
+                                let c = &v.car;
+                                ([c.x, c.y], [c.x + c.vx * 3., c.y + c.vy * 3.])
+                            })
                             .chain(
                                 self.city_crowd
                                     .iter()

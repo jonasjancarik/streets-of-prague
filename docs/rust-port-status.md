@@ -17,6 +17,22 @@ sweep, above the5m bound. No cap or velocity is clamped; Transit traces authorit
 sweep semantics. Scheduled`1796332274312-24536` separately fails deferred
 population with unready Traffic support. Those failed receipts stay unchanged.
 
+The scheduled capture has a held Nav/Contacts prefix but only two ready Worlds
+after mandatory residency pruned the prior actor support. Streaming now keeps
+already-playable current actor footprints during that hold; unknown/predicted
+interests remain optional. Interests use authoritative Traffic/Motion bodies,
+not prior-frame draw poses. The real Cache lifecycle check preserves the SAME
+floor ticket through three retries, admits the missing neighbor, then retires
+the floor on release (CPU1.858s); production-bin strict passes. No controller,
+RNG or clock is replayed. Failure-only Population diagnostics identify any
+remaining actual lost-support body. Live scheduled acceptance remains pending.
+
+`34fd7dfb` integrates complete Malá Strana/Fantova producers, two typed retained
+source homes, all eight authored portable assets and ordinary observers. Actual
+Fantova north ground needs128,293,969 operations/216ms; measured generic150M
+Source-ground work keeps the same8MiB mask/384MiB worker/96MiB packet. Source
+geometry/retirement/false-digest checks pass; new device routes are pending.
+
 Whole Týn is integrated as `4463ebea` (returned aggregate `2d193e56`): one home
 mesh/collider plus authenticated eastern base-grid completion and persistent
 physics support. Cold and same-five-model recapture, genuine eastern Core walk,

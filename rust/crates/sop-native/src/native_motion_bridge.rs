@@ -229,6 +229,7 @@ impl NativeMotionBridge {
             .and_then(|_| motion.advance_cycle_presentation(dt).map_err(Error::Motion));
         self.latch(result)
     }
+    #[cfg(test)]
     pub fn loose_poses(&self) -> &[Pose] {
         &self.poses
     }

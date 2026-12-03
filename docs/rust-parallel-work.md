@@ -13,6 +13,13 @@ Fire remains end-to-end with actual lifetime/Graph/Scene integration; World owns
 remaining Malá Strana/Fantova authored closures, then full19/8 survey coverage.
 Batch these fixes/ready slices; reuse accepted Týn/four-model/funicular/Bus routes.
 
+Ready for the next compatible candidate: whole Malá Strana/Fantova34fd7dfb,
+Crowd responder velocityc9, and Root's current-body support retention through
+held Contacts/Population (actual Cache lifecycle and production strict pass).
+Transit owns finite admission closure including real SourceLoose ejected cycles;
+Fire owns final charged48/55 presentation and complete feature wiring/scenario.
+World now advances the six single-tile survey profiles; remaining five stay required.
+
 R31`24a6a142`/source`c2057958` passes strict/default/release/sharedWasm.
 Four-model Square1796328391058-27428 passes actual frontage/night views/recovery.
 Whole funicular`1796325615024-28276` now works through Petřín/alight/GPU/menu/fresh.
