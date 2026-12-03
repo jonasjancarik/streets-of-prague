@@ -45,3 +45,37 @@ application source or local access. Its draft-spec inferences were not treated
 as device evidence. Independent primary checks confirm sparse arrays and the
 possible policy `SecurityError`: [getGamepads](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/getGamepads),
 [Using the Gamepad API](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API).
+
+## Browser thumb and pedal controls, 3 December
+
+The bounded browser MVP now has ordinary on-screen entry/exit, walking, pedals,
+handbrake, jump, camera and pause/resume controls. They appear for a coarse pointer,
+the first touch, or `?touch`. Source thumb dead zone/travel, control precedence and
+one-hand reversing thresholds live in `sop_app::touch`; the host submits intent to
+the existing Core movement. The existing `touchDrive` preference key selects
+pedals or one-hand stick driving. Physical remains the only handling mode.
+
+Pointer cancellation, capture loss, blur, hidden state, pause, loading and graphics
+recovery release held intent. Entering/exiting also releases obsolete pedals and
+handbrake. Real HTML buttons provide keyboard activation. Responsive HTML hints
+replace the fixed desktop bitmap instructions; small nonblocking notifications
+preserve the scene view on a phone. Native HUD behavior is unchanged.
+
+The shared Source-policy check, strict Wasm and release build pass. Actual Chrome
+WebGPU `1796264484393-23788` and WebGL2 `1796264523521-744` pass the combined
+ordinary movement, touch, Source saves, existing audio gate and graphics recovery
+flow; the latter also restores the real canvas context. Reviewed390x844 portrait,
+760x390 landscape, eye-height and overhead views are readable. The touch flow
+uses real browser-automated pointer handlers, not state/position mutation. It
+approaches the actual reconstructed car door using the existing model geometry.
+
+The initial observer assumed the former parked car survived the Source-save
+reconstruction and failed (`1796263010113-11188`). Intermediate raw software
+passes (`1796263190913-3168`, `1796263206194-4300`) have rejected phone appearance:
+overlapping hints, a large toast and an observer resize-before-render capture.
+Those receipts stay unchanged; the corrected presentation passes are separate.
+
+Run the existing `scripts/rust-browser-smoke.mjs --touch --audio --source-saves
+--recovery`, adding `--webgl2 --context-loss` for fallback. Physical phone/tablet
+input, pinch/overhead zoom, haptics, XR, complete localization/accessibility, full
+streamed content/Rapier and broader audio/browser release gates remain required.

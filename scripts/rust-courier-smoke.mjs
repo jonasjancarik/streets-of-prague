@@ -35,7 +35,10 @@ export function checkSeed(seed,index){
   return proj4('EPSG:4326',projection(index),[seed.lon,seed.lat]);
 }
 export function nearestFrontDoor(s){
-  originalHatch(s,{occupied:false});const c=s.game.car,w=s.game.walker,g=c.interaction_geometry;
+  originalHatch(s,{occupied:false});return frontDoorPoint(s.game.car,s.game.walker);
+}
+export function frontDoorPoint(c,w){
+  const g=c.interaction_geometry;
   assert(g&&Number.isFinite(g.width)&&g.width>0&&g.doors?.length<=256);
   const doors=g.doors.filter(d=>d.real&&[1,2].includes(d.n)).map(d=>{
     assert([d.front,d.back,d.side].every(Number.isFinite));

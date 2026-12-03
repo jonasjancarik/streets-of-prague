@@ -37,6 +37,7 @@ pub struct WebGame {
     audio: crate::audio::Audio,
     pad: sop_app::gamepad::State,
     jump_pending: bool,
+    touch: sop_app::touch::Raw,
 }
 
 #[wasm_bindgen]
@@ -68,6 +69,7 @@ impl WebGame {
         self.audio.clear();
         if paused {self.pad.focus_lost();} else {self.pad.suspend();}
         self.jump_pending = false;
+        self.touch = Default::default();
     }
 
     /// Browser device sampling is an adapter; the native host uses this same
@@ -98,7 +100,17 @@ impl WebGame {
     pub fn gamepad_suspend(&mut self) {
         self.pad.focus_lost();
         self.jump_pending = false;
+        self.touch = Default::default();
     }
+
+    pub fn touch_state(&mut self, x:f64, y:f64, pedal:f64, brake:bool, stick_only:bool) -> Result<(),JsValue> {
+        let raw=sop_app::touch::Raw{x,y,pedal,brake,stick_only};
+        if !raw.valid() { return Err(js_error("invalid bounded touch intent")); }
+        self.touch=if self.game.paused {Default::default()} else {raw};
+        Ok(())
+    }
+
+    pub fn driving(&self) -> bool { self.game.driving }
 
     pub fn keyboard_used(&mut self) {
         self.pad.keyboard_used();
@@ -212,6 +224,7 @@ impl WebGame {
         self.accumulator = 0.;
         self.pad.focus_lost();
         self.jump_pending = false;
+        self.touch = Default::default();
         Ok(())
     }
     pub fn save_slot(&mut self, slot: &str, at: f64) -> Result<String, JsValue> {
@@ -302,6 +315,7 @@ impl WebGame {
             audio: crate::audio::Audio::default(),
             pad: sop_app::gamepad::State::default(),
             jump_pending: false,
+            touch: Default::default(),
         })
     }
 
@@ -353,6 +367,8 @@ impl WebGame {
                     jump: std::mem::take(&mut self.jump_pending),
                     ..Default::default()
                 });
+                let car=&self.game.car;
+                controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
                 controls.throttle = controls.throttle.clamp(-1., 1.);
                 controls.steer = controls.steer.clamp(-1., 1.);
                 self.game.tick(self.mvp.world.as_ref(), controls, 1. / 60.);
@@ -414,16 +430,9 @@ impl WebGame {
         gpu.renderer.avatar_visible(frame.actors[0].visible);
         gpu.renderer.original_hatch_visible(frame.actors[1].visible);
         gpu.renderer.canopy_pose(frame.canopy)?;
-        gpu.renderer.hud(
-            &[
-                "STREETS OF PRAGUE".into(),
-                "WASD MOVE  SHIFT RUN  E ENTER/EXIT".into(),
-                "P PAUSE  V CAMERA  F5 SAVE".into(),
-                "PHYSICAL".into(),
-            ],
-            gpu.config.width,
-            gpu.config.height,
-        );
+        // Host HTML supplies responsive, accessible input hints. The fixed
+        // desktop bitmap instructions otherwise overlap phone controls.
+        gpu.renderer.hud(&[], gpu.config.width, gpu.config.height);
         let camera = self.game.camera(
             self.mvp.world.as_ref(),
             if self.game.paused { 0. } else { dt },
