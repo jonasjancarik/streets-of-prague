@@ -51,6 +51,7 @@ pub enum Provenance {
     SurveyedStair,
     PristineIpr,
     PassageLining,
+    Landmark,
     Barrier,
     BridgeDeck,
     BridgeWall,
@@ -66,7 +67,7 @@ impl Provenance {
             Self::Kerb => Kind::Kerb,
             Self::StepWall => Kind::StepWall,
             Self::SurveyedStair => Kind::SurveyedStair,
-            Self::PristineIpr | Self::PassageLining => Kind::Building,
+            Self::PristineIpr | Self::PassageLining | Self::Landmark => Kind::Building,
             Self::Barrier => Kind::Barrier,
             Self::BridgeDeck => Kind::BridgeDeck,
             Self::BridgeWall => Kind::BridgeWall,
@@ -635,6 +636,9 @@ impl<'a> Collector<'a> {
     /// lengths and metadata counts are checked; original winding is retained.
     pub fn pristine_ipr(&mut self, bytes: &[u8], counts: &IprCounts) -> Result<()> {self.pristine_ipr_with_passages(bytes,counts,None)}
     pub fn pristine_ipr_with_passages(&mut self,bytes:&[u8],counts:&IprCounts,passages:Option<&crate::passages::Prepared>)->Result<()> {
+        self.pristine_ipr_with_landmarks(bytes,counts,passages,None)
+    }
+    pub fn pristine_ipr_with_landmarks(&mut self,bytes:&[u8],counts:&IprCounts,passages:Option<&crate::passages::Prepared>,landmarks:Option<&crate::landmarks::Outcome>)->Result<()> {
         let result = (|| {
             self.take(1)?;
             if bytes.len() < 8 || bytes.len() > crate::MAX_ASSET_BYTES {
@@ -659,10 +663,11 @@ impl<'a> Collector<'a> {
                 return Err(Error::Invalid("IPR header/payload"));
             }
             self.ipr_counts = Some((counts.triangles, counts.buildings));
-            if n == 0 {
+            if n == 0 && landmarks.is_none_or(|p|p.replacements.is_empty()) {
                 return self.absent(Kind::Building);
             }
             for t in 0..n {
+                if landmarks.is_some_and(|p|p.excludes(t as u32)){continue;}
                 let points = std::array::from_fn(|v| {
                     let at = 8 + t * 18 + v * 6;
                     let word = |o| {
@@ -683,6 +688,10 @@ impl<'a> Collector<'a> {
                 }
                 for t in l.portal_position.as_chunks::<9>().0{self.triangle_inner(Kind::Building,Provenance::PassageLining,0,Role::Solid,std::array::from_fn(|v|[t[v*3],-t[v*3+2],t[v*3+1]]))?;}
             }
+            if let Some(landmarks)=landmarks{for source in &landmarks.replacements{let model=&source.model;for tri in &model.triangles{
+                let points=tri.map(|i|{let p=model.positions[i as usize];[p[0],-p[2],p[1]]});
+                self.triangle_inner(Kind::Building,Provenance::Landmark,0,Role::Solid,points)?;
+            }}}
             self.complete(Kind::Building)
         })();
         self.reject(result)

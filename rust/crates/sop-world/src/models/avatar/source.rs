@@ -840,7 +840,10 @@ impl AvatarSource {
         let body:Vec<_>=self.materials.iter().enumerate().filter(|(_,m)|m.name.ends_with("_body")).map(|(i,_)|i).collect();
         ensure!(body.len()==1,"source uniform body material is ambiguous");
         let body=body[0];let old=self.materials[body].color_image;
-        let image=AvatarImage{name:format!("uniform-{}",self.choice.id()),encoded:bytes.to_vec(),info};
+        // The existing police renderer uses this donor label as its role
+        // contract. Generalizing service members must preserve that identity.
+        let name=if self.choice.index()==10{"police-male-adult-10".into()}else{format!("uniform-{}",self.choice.id())};
+        let image=AvatarImage{name,encoded:bytes.to_vec(),info};
         if self.materials.iter().enumerate().any(|(i,m)|i!=body&&(m.color_image==old||m.normal_image==Some(old))){
             self.materials[body].color_image=self.images.len();self.images.push(image);
         }else{self.images[old]=image;}

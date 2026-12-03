@@ -1,0 +1,171 @@
+use crate::{AssetSource, MapIndex, streaming::TileId, tile_job::TileBytes};
+use std::{
+    future::Future,
+    path::PathBuf,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+};
+struct Files(PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+        crate::validate_path(p)?;
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+fn ready<F: Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        Poll::Pending => panic!("immediate actual Source files"),
+    }
+}
+#[test]
+fn actual_theatre_world_replaces_exact_ipr_roof_and_porch_with_complete_authored_ir() {
+    use sop_core::play::Ground;
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files(public.join("data/praha_now"));
+    let assets = Files(public);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let id = TileId(54, 61);
+    let old = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .build_with_sources(index.clone(), Some(sources.clone()))
+        .unwrap();
+    assert!(old.world.landmarks.replacements.is_empty());
+    let mut bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap();
+    ready(bytes.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+    ready(bytes.fetch_landmarks(&assets, &index, &sources, &[])).unwrap();
+    let candidate = bytes
+        .build_r1(index.clone(), Some(sources.clone()), None, || false)
+        .unwrap();
+    assert!(
+        candidate.world.landmarks.errors.is_empty(),
+        "{:?}",
+        candidate.world.landmarks.errors
+    );
+    let models = &candidate.world.landmarks.replacements;
+    assert_eq!(models.len(), 1);
+    let p = &models[0];
+    assert_eq!(p.model.name.as_ref(), "divadlo");
+    assert_eq!(p.parents, (0..710).collect::<Vec<_>>());
+    assert_eq!(p.solids, [3]);
+    assert_eq!(p.houses, [3, 41, 42]);
+    let ir = candidate.physics.as_ref().unwrap().as_ref().unwrap();
+    let authored = ir
+        .layers()
+        .iter()
+        .filter(|l| l.provenance() == crate::physics_source::Provenance::Landmark)
+        .collect::<Vec<_>>();
+    assert_eq!(authored.len(), 1);
+    assert_eq!(
+        authored[0].triangles().len() + authored[0].degenerate_triangles(),
+        p.model.triangles.len()
+    );
+    assert!(candidate.world.rooftop_owned(-3728., 2355.).is_finite());
+    // Authentic carriage porch. The old survey/outline obstruction remains in
+    // the still-held old World while the authored entrance can become walkable.
+    let samples = (0..23)
+        .flat_map(|i| (0..24).map(move |j| [-3757. + j as f64 * 0.5, 2386. + i as f64 * 0.5]))
+        .filter(|p| old.world.solid(p[0], p[1]) && !candidate.world.solid(p[0], p[1]))
+        .collect::<Vec<_>>();
+    for p in [
+        [-3754., 2390.],
+        [-3752., 2392.],
+        [-3750., 2392.],
+        [-3749., 2393.],
+    ] {
+        eprintln!(
+            "PORCH {:?} old={} new={} ground={} roof={}",
+            p,
+            old.world.solid(p[0], p[1]),
+            candidate.world.solid(p[0], p[1]),
+            candidate.world.ground(p[0], p[1]),
+            candidate.world.rooftop_owned(p[0], p[1])
+        );
+    }
+    assert!(!samples.is_empty(), "actual Theatre porch opening absent");
+    let wall_faces = p
+        .model
+        .triangles
+        .iter()
+        .filter(|ids| {
+            let v = ids.map(|i| p.model.positions[i as usize]);
+            let x = v.iter().map(|p| p[0]).sum::<f64>() / 3.;
+            let y = -v.iter().map(|p| p[2]).sum::<f64>() / 3.;
+            let floor = candidate.world.ground(x, y);
+            let lo = v.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+            let hi = v.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+            hi - lo > 1. && lo < floor + 1.5 && hi > floor + 0.2 && candidate.world.solid(x, y)
+        })
+        .count();
+    assert!(
+        wall_faces > 0,
+        "actual low authored wall triangles lost their raster collision"
+    );
+    for (x, y) in [(-3752., 2392.), (-3750., 2392.)] {
+        assert!(
+            !candidate.world.solid(x, y),
+            "actual carriage passage must remain clear"
+        );
+        assert!(candidate.world.rooftop_owned(x, y) > candidate.world.ground(x, y) + 4.);
+    }
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&ready(files.read("tiles/54_61.json")).unwrap()).unwrap();
+    let edge = metadata["walk"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "1548825606>1548825608>0")
+        .unwrap();
+    let points = edge["pts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+        .collect::<Vec<_>>();
+    for segment in points.windows(2) {
+        let length = (segment[1][0] - segment[0][0]).hypot(segment[1][1] - segment[0][1]);
+        let steps = (length * 4.).ceil() as usize;
+        for n in 0..=steps {
+            let f = n as f64 / steps as f64;
+            let p = std::array::from_fn::<_, 2, _>(|k| {
+                segment[0][k] + (segment[1][k] - segment[0][k]) * f
+            });
+            assert!(
+                !sop_core::play::foot_blocked(&candidate.world, p[0], p[1]),
+                "actual Source porch walk footprint blocked at {p:?}"
+            );
+        }
+    }
+    assert!(candidate.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES);
+    assert!(old.world.landmarks.replacements.is_empty());
+    eprintln!(
+        "Theatre whole Source PASS parents={} modelTriangles={} candidateCPU={} modelCPU={} modelGPU={} porch_clear={:?} shell={:?}",
+        p.parents.len(),
+        p.model.triangles.len(),
+        candidate.cpu_budget_bytes,
+        p.model.retained_bytes(),
+        p.model.gpu_bytes(),
+        samples.first(),
+        candidate.shell.as_ref().map(|p| p.is_some())
+    );
+    // A later source recapture reuses the admitted immutable model; its genuine
+    // atlas/geometry is also what GPU recovery uploads, without another decode.
+    let mut next = ready(TileBytes::fetch(&files, &index, id)).unwrap();
+    ready(next.fetch_landmarks(&assets, &index, &sources, models)).unwrap();
+    let next = next.build_r1(index, Some(sources), None, || false).unwrap();
+    assert_eq!(next.world.landmarks.replacements.len(), 1);
+    assert!(Arc::ptr_eq(
+        &p.model,
+        &next.world.landmarks.replacements[0].model
+    ));
+    assert_eq!(p.digest, next.world.landmarks.replacements[0].digest);
+}

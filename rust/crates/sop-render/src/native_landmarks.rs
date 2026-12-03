@@ -1,0 +1,534 @@
+//! Authored static landmark atlases. World-space source vertices, original UVs
+//! and normals share the established camera, cutaway, Lambert light and fog.
+use anyhow::{Context, Result, ensure};
+use sop_world::{bounded::World, landmarks::Replacement, streaming::Ticket};
+use std::{
+    sync::{Arc, Weak},
+    time::Duration,
+};
+pub mod shader;
+#[derive(serde::Serialize)]
+pub struct LandmarkPagesStatus {
+    ready: bool,
+    pages: Vec<LandmarkPageStatus>,
+}
+#[derive(serde::Serialize)]
+pub struct LandmarkPageStatus {
+    ticket: Ticket,
+    ready: bool,
+    models: Vec<LandmarkModelStatus>,
+}
+#[derive(serde::Serialize)]
+pub struct LandmarkModelStatus {
+    name: Option<String>,
+    current_owner: bool,
+    indices: u32,
+    bytes: u64,
+}
+pub const PAGE_ALLOWANCE: usize = sop_world::landmarks::PAGE_ALLOWANCE;
+pub(crate) struct Ready {
+    owner: Arc<()>,
+    shared: Arc<()>,
+    samples: u32,
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    cut: wgpu::Buffer,
+    sampler: wgpu::Sampler,
+}
+pub(crate) struct GpuModel {
+    pub ticket: Ticket,
+    source: Weak<Replacement>,
+    world: Weak<World>,
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+    _texture: wgpu::Texture,
+    bind: wgpu::BindGroup,
+    bounds: [[f32; 3]; 2],
+    texture_bytes: u64,
+}
+impl GpuModel {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.buffer_bytes() + self.texture_bytes
+    }
+    pub(crate) fn buffer_bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size()
+    }
+    pub(crate) fn texture_bytes(&self) -> u64 {
+        self.texture_bytes
+    }
+    pub(crate) fn check(&self) -> Result<()> {
+        let world = self
+            .world
+            .upgrade()
+            .context("landmark page source World retired")?;
+        let source = self
+            .source
+            .upgrade()
+            .context("landmark page source replacement retired")?;
+        ensure!(
+            source.tile == self.ticket.tile
+                && source.model.owns(&world.index)
+                && world
+                    .landmarks
+                    .replacements
+                    .iter()
+                    .any(|p| Arc::ptr_eq(p, &source)),
+            "landmark page actual map/ticket ownership"
+        );
+        Ok(())
+    }
+    pub(crate) fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
+        sop_world::chunks::Chunk {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            bounds: self.bounds,
+            double_sided: false,
+            visibility: Default::default(),
+            material: Default::default(),
+            role: Default::default(),
+        }
+        .visible(matrix)
+    }
+}
+impl Ready {
+    pub(crate) fn check(&self, r: &crate::Renderer) -> Result<()> {
+        let atmosphere = r
+            .shared_atmosphere
+            .as_ref()
+            .context("landmark actual atmosphere")?;
+        let scene = r
+            .source_scene
+            .as_ref()
+            .context("landmark actual HDR scene")?;
+        ensure!(
+            Arc::ptr_eq(&self.owner, &r.lighting_owner)
+                && Arc::ptr_eq(&self.shared, &atmosphere.token)
+                && self.samples == scene.sample_count(),
+            "landmark renderer/atmosphere/sample owner"
+        );
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        Ok(())
+    }
+    pub(crate) fn upload_frame(
+        &self,
+        queue: &wgpu::Queue,
+        frame: &crate::native_windows::NativeWindowFrame,
+    ) {
+        queue.write_buffer(&self.cut, 0, &frame.uniform_bytes()[..16]);
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        models: impl Iterator<Item = &'a GpuModel>,
+        matrix: [[f32; 4]; 4],
+        stats: &mut crate::diagnostics::DrawStats,
+    ) {
+        pass.set_pipeline(&self.pipeline);
+        for model in models {
+            if !model.visible(matrix) {
+                stats.landmark_culled += 1;
+                continue;
+            }
+            pass.set_bind_group(1, &model.bind, &[]);
+            pass.set_vertex_buffer(0, model.vertices.slice(..));
+            pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..model.count, 0, 0..1);
+            stats.landmark_draws += 1;
+            stats.landmark_triangles += u64::from(model.count) / 3;
+            stats.triangles += u64::from(model.count) / 3;
+        }
+    }
+}
+impl crate::Renderer {
+    pub async fn prepare_native_landmarks(&mut self, samples: u32) -> Result<()> {
+        let generation = self.next_source_generation()?;
+        ensure!(
+            self.native_landmarks.is_none() && [1, 2, 4, 8].contains(&samples),
+            "landmark pipeline initial preparation"
+        );
+        ensure!(self.native_windows_ready(),"landmark actual Source cutaway consumer unavailable; retain original IPR");
+        let shared = self
+            .shared_atmosphere
+            .as_ref()
+            .context("landmark shared atmosphere")?;
+        let light = self
+            .shared_lighting
+            .as_ref()
+            .context("landmark actual light")?;
+        shared.check(&self.lighting_owner, light.atmosphere_resources().3)?;
+        ensure!(
+            self.device.limits().max_texture_dimension_2d >= 1024,
+            "landmark texture device dimension"
+        );
+        crate::building_plaster_mips::validate_format(
+            self.adapter
+                .get_texture_format_features(wgpu::TextureFormat::Rgba8UnormSrgb),
+            self.adapter.get_downlevel_capabilities().flags,
+        )?;
+        let code = shader::shader()?;
+        self.poll_device_loss()?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("authored landmark atlas and shared cutaway"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: std::num::NonZeroU64::new(16),
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let cut = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("landmark same Source cutaway"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("authored glTF repeat trilinear anisotropy4"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let empty = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("landmark unused group2"),
+                entries: &[],
+            });
+        let pipeline_layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("landmark same camera/light/fog"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&layout),
+                    Some(&empty),
+                    Some(&shared.layout),
+                ],
+                immediate_size: 0,
+            });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("authored static landmark Lambert atlas"),
+                source: wgpu::ShaderSource::Wgsl(code.into()),
+            });
+        let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
+        let pipeline = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("authored landmark opaque HDR"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: 32,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attrs,
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_landmark"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: crate::source_scene::SCENE_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                multiview_mask: None,
+                cache: None,
+            });
+        let submission = self.queue.submit([]);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let polled = self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(Duration::from_secs(30)),
+        });
+        let validation = validation.await;
+        let oom = oom.await;
+        polled?;
+        self.poll_device_loss()?;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "landmark pipeline prepare {validation:?} {oom:?}"
+        );
+        self.native_landmarks = Some(Ready {
+            owner: self.lighting_owner.clone(),
+            shared: shared.token.clone(),
+            samples,
+            pipeline,
+            layout,
+            cut,
+            sampler,
+        });
+        self.source_generation = generation;
+        Ok(())
+    }
+    pub fn native_landmarks_ready(&self) -> bool {
+        self.native_landmarks.is_some()
+    }
+    pub fn landmark_pages_status(&self) -> LandmarkPagesStatus {
+        LandmarkPagesStatus {
+            ready: self.native_landmarks_ready(),
+            pages: self
+                .pages
+                .iter()
+                .filter(|(_, p)| !p.landmarks.is_empty())
+                .map(|(&ticket, p)| LandmarkPageStatus {
+                    ticket,
+                    ready: p.ready,
+                    models: p
+                        .landmarks
+                        .iter()
+                        .map(|m| LandmarkModelStatus {
+                            name: m.source.upgrade().map(|p| p.model.name.to_string()),
+                            current_owner: m.check().is_ok(),
+                            indices: m.count,
+                            bytes: m.bytes(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn landmark_uniform_bytes(&self) -> u64 {
+        if self.native_landmarks.is_some() {
+            16
+        } else {
+            0
+        }
+    }
+    pub fn landmark_texture_bytes(&self) -> u64 {
+        self.pages
+            .values()
+            .flat_map(|p| &p.landmarks)
+            .map(GpuModel::texture_bytes)
+            .sum()
+    }
+    pub fn expect_tile_landmarks(&mut self, ticket: Ticket, world: &Arc<World>) -> Result<()> {
+        let n = world.landmarks.replacements.len();
+        ensure!(
+            n <= sop_world::landmarks::MAX_REPLACEMENTS,
+            "all landmark page offers exceed family bound"
+        );
+        if n != 0 {
+            self.native_landmarks
+                .as_ref()
+                .context("landmark complete pipeline absent")?
+                .check(self)?;
+        }
+        let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
+            landmarks: Vec::new(),
+            landmark_expected: None,
+            landmark_world: None,
+            close: None,
+            trams: Vec::new(),
+            tram_masks: Vec::new(),
+            tram_expected: None,
+            tram_source: false,
+            tram_identity: None,
+            chunks: Vec::new(),
+            stone: Vec::new(),
+            ready: false,
+            water_chunks: None,
+            land: Vec::new(),
+            land_expected: None,
+            land_source: false,
+            fences: Vec::new(),
+            fence_expected: None,
+            fence_source: false,
+            fence_identity: None,
+        });
+        let weak = Arc::downgrade(world);
+        ensure!(
+            !page.ready
+                && page.landmark_expected.is_none_or(|old| old == n)
+                && page
+                    .landmark_world
+                    .as_ref()
+                    .is_none_or(|old| old.ptr_eq(&weak)),
+            "landmark exact Source expectation changed"
+        );
+        ensure!(
+            page.landmarks.len() <= n,
+            "landmark page actual count exceeds expectation"
+        );
+        page.landmark_expected = Some(n);
+        page.landmark_world = Some(weak);
+        page.landmarks.try_reserve_exact(n - page.landmarks.len())?;
+        ensure!(
+            page.landmarks.capacity() * std::mem::size_of::<GpuModel>() <= n * PAGE_ALLOWANCE,
+            "landmark actual page metadata capacity"
+        );
+        Ok(())
+    }
+    pub fn upload_landmark_model(
+        &mut self,
+        ticket: Ticket,
+        world: &Arc<World>,
+        at: usize,
+    ) -> Result<()> {
+        let page = self
+            .pages
+            .get(&ticket)
+            .context("landmark expectation before upload")?;
+        ensure!(
+            !page.ready
+                && page.landmarks.len() == at
+                && page
+                    .landmark_world
+                    .as_ref()
+                    .is_some_and(|p| p.ptr_eq(&Arc::downgrade(world))),
+            "landmark actual current upload owner/order"
+        );
+        let source = world
+            .landmarks
+            .replacements
+            .get(at)
+            .context("landmark actual upload ordinal")?;
+        let model = self.prepare_landmark_model(ticket, world, source)?;
+        self.pages
+            .get_mut(&ticket)
+            .context("landmark page retired during upload")?
+            .landmarks
+            .push(model);
+        Ok(())
+    }
+    pub(crate) fn prepare_landmark_model(
+        &self,
+        ticket: Ticket,
+        world: &Arc<World>,
+        source: &Arc<Replacement>,
+    ) -> Result<GpuModel> {
+        let kit = self
+            .native_landmarks
+            .as_ref()
+            .context("landmark pipeline not prepared")?;
+        kit.check(self)?;
+        ensure!(
+            source.tile == ticket.tile && source.model.owns(&world.index),
+            "landmark current Source map/ticket"
+        );
+        let model = &source.model;
+        let pixels = model
+            .texture
+            .rgba
+            .as_ref()
+            .context("landmark actual decoded atlas")?;
+        ensure!(
+            pixels.len() == model.texture.rgba_bytes()
+                && model
+                    .texture
+                    .size
+                    .into_iter()
+                    .all(|n| n <= self.device.limits().max_texture_dimension_2d),
+            "landmark actual texture resource limits"
+        );
+        self.poll_device_loss()?;
+        let vertices = crate::buffer_upload::create(
+            &self.device,
+            "authored landmark vertices",
+            bytemuck::cast_slice(&model.vertices),
+            wgpu::BufferUsages::VERTEX,
+        )?;
+        let indices = crate::buffer_upload::create(
+            &self.device,
+            "authored landmark original indices",
+            bytemuck::cast_slice(&model.triangles),
+            wgpu::BufferUsages::INDEX,
+        )?;
+        let texture = crate::native_asphalt::image::prepare_image(
+            &self.device,
+            &self.queue,
+            pixels,
+            model.texture.size[0],
+            model.texture.size[1],
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            4,
+        );
+        let view = texture.create_view(&Default::default());
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("whole authored landmark atlas"),
+            layout: &kit.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&kit.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: kit.cut.as_entire_binding(),
+                },
+            ],
+        });
+        self.poll_device_loss()?;
+        Ok(GpuModel {
+            ticket,
+            source: Arc::downgrade(source),
+            world: Arc::downgrade(world),
+            vertices,
+            indices,
+            count: u32::try_from(model.triangles.len() * 3)?,
+            _texture: texture,
+            bind,
+            bounds: model.bounds.map(|p| p.map(|v| v as f32)),
+            texture_bytes: model.texture.mip_bytes() as u64,
+        })
+    }
+}
+const _: () = assert!(std::mem::size_of::<GpuModel>() <= PAGE_ALLOWANCE);

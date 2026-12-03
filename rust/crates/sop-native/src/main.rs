@@ -4488,6 +4488,7 @@ impl App {
                         if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,4).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,4).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
                         if let Err(error)=native_passages_main::prepare(&mut renderer,&mut passage_source,&material_assets,4).await{passage_error=Some(format!("{error:#}"));tracing::warn!(%error,"native passage material unavailable; retaining blocked coarse scope");}
+                        if let Err(error)=renderer.prepare_native_landmarks(4).await{tracing::warn!(%error,"native authored landmarks unavailable; retaining actual coarse IPR");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,4).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(4).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready()&&let Err(error)=native_water_main::prepare(&mut renderer,&mut water_source,&material_assets,4).await{water_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped water unavailable");}
@@ -5143,6 +5144,8 @@ impl App {
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
         record["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
+        record["landmarks"]=self.streaming.as_ref().map(|s|s.landmark_status()).into();
+        record["landmark_pages"]=serde_json::to_value(r.landmark_pages_status()).expect("serializable landmark page status");
         record["close_facades"]=self.streaming.as_ref().map_or(serde_json::Value::Null,|s|s.close.status(&s.cache));
         if record["close_facades"].is_object(){record["close_facades"]["board_gpu_bytes"]=r.frontage_board_buffer_bytes().into();record["close_facades"]["board_materials_ready"]=r.close_materials_ready().into();}
         record["paint_material"] = self.paint_status();
@@ -7073,6 +7076,8 @@ impl App {
             value["standing_trees"]=self.standing_tree_status();
             value["foot_shade"] = self.foot_shade_status();
             value["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
+            value["landmarks"]=self.streaming.as_ref().map(|s|s.landmark_status()).into();
+            value["landmark_pages"]=serde_json::to_value(self.gpu.as_ref().map(|g|g.renderer.landmark_pages_status())).expect("serializable landmark page status");
             value["close_facades"]=self.streaming.as_ref().map_or(serde_json::Value::Null,|s|s.close.status(&s.cache));
             if value["close_facades"].is_object(){value["close_facades"]["board_gpu_bytes"]=self.gpu.as_ref().map_or(0,|g|g.renderer.frontage_board_buffer_bytes()).into();value["close_facades"]["board_materials_ready"]=self.gpu.as_ref().is_some_and(|g|g.renderer.close_materials_ready()).into();}
             value["paint_material"] = self.paint_status();
@@ -8068,7 +8073,7 @@ impl ApplicationHandler<Event> for App {
                         self.physics.requested(),
                         self.options.rapier_r2,
                     ) {
-                        Ok(stream) => self.streaming = Some(stream),
+                        Ok(mut stream) => {if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));
                             return;

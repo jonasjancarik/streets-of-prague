@@ -15,21 +15,31 @@ pub struct TileSources {
     shelters:std::sync::Arc<crate::stop_shelters::Runtime>,
     known: bool,
     hus: Vec<Hus>,
-    solid: Vec<SolidLandmark>,
+    solid: Vec<LandmarkEntry>,
 }
 
 #[derive(Deserialize)]
 struct Landmark {
     name: String,
+    #[serde(default)]
+    home:Option<String>,
+    #[serde(default)]
+    file:Option<String>,
+    #[serde(default)]
+    plain:bool,
     tiles: Vec<String>,
     polygons: Vec<Polygon>,
     solid: Option<bool>,
 }
-struct SolidLandmark {
+pub struct LandmarkEntry {
+    pub name:String,
+    pub home:Option<TileId>,
+    pub file:Option<String>,
+    pub plain:bool,
     solid:bool,
     divadlo:bool,
-    tiles: Vec<TileId>,
-    polygons: Vec<Polygon>,
+    pub tiles: Vec<TileId>,
+    pub polygons: Vec<Polygon>,
 }
 struct Hus {
     tiles: Vec<TileId>,
@@ -141,8 +151,15 @@ impl TileSources {
                                 && r.iter().flatten().all(|v| v.is_finite() && v.abs() <= 1e9))),
                     "invalid solid landmark geometry"
                 );
-                solid.push(SolidLandmark {
-                    solid:record.solid==Some(true),divadlo:record.name=="divadlo",
+                let home=record.home.as_deref().map(|key|->Result<TileId>{let(i,j)=key.split_once('_').ok_or_else(||anyhow::anyhow!("landmark home tile"))?;let id=TileId(i.parse()?,j.parse()?);ensure!(tiles.contains(&id)&&key==format!("{}_{}",id.0,id.1),"actual landmark home membership");Ok(id)}).transpose()?;
+                if let Some(file)=&record.file{crate::validate_path(file)?;ensure!(file.len()<=256&&file.ends_with(".glb"),"actual landmark model path");}
+                solid.push(LandmarkEntry {
+                    divadlo:record.name=="divadlo",
+                    name:record.name,
+                    home,
+                    file:record.file,
+                    plain:record.plain,
+                    solid:record.solid==Some(true),
                     tiles,
                     polygons: record.polygons,
                 });
@@ -171,6 +188,12 @@ impl TileSources {
     pub fn known(&self) -> bool {
         self.known
     }
+    /// Full ordered manifest metadata is shared once, including entries whose
+    /// authored/survey producer is still unavailable. Nothing is hidden here.
+    pub fn landmark_entries(&self,id:TileId)->Result<impl Iterator<Item=&LandmarkEntry>>{
+        ensure!(self.known,"actual landmark manifest unavailable");
+        Ok(self.solid.iter().filter(move|entry|entry.tiles.contains(&id)))
+    }
     pub(crate) fn shelter_hides(&self,id:TileId)->Result<impl Iterator<Item=&Polygon>>{
         ensure!(self.known,"shelter actual landmark manifest unavailable");
         Ok(self.solid.iter().filter(move|s|s.tiles.contains(&id)).flat_map(|s|&s.polygons))
@@ -180,12 +203,13 @@ impl TileSources {
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             +self.shelters.retained_bytes()
-            + self.solid.capacity() * std::mem::size_of::<SolidLandmark>()
+            + self.solid.capacity() * std::mem::size_of::<LandmarkEntry>()
             + self
                 .solid
                 .iter()
                 .map(|s| {
-                    s.tiles.capacity() * std::mem::size_of::<TileId>()
+                    s.name.capacity()+s.file.as_ref().map_or(0,String::capacity)
+                        +s.tiles.capacity() * std::mem::size_of::<TileId>()
                         + s.polygons.capacity() * std::mem::size_of::<Polygon>()
                         + s.polygons
                             .iter()
