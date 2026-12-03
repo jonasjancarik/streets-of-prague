@@ -28,6 +28,7 @@ pub struct MapScope {
     charge: TemporaryCpu,
 }
 impl MapScope {
+    #[cfg(test)]
     pub fn prepare(
         index: Arc<MapIndex>,
         coverage: Arc<Coverage>,
@@ -35,6 +36,12 @@ impl MapScope {
         catalogue: Arc<Catalogue>,
         cache: &Cache<PreparedTile>,
     ) -> Result<Arc<Self>> {
+        Self::prepare_for_mode(index,coverage,sources,catalogue,cache,false)
+    }
+    pub fn prepare_for_mode(
+        index:Arc<MapIndex>,coverage:Arc<Coverage>,sources:Option<Arc<TileSources>>,
+        catalogue:Arc<Catalogue>,cache:&Cache<PreparedTile>,r2:bool,
+    )->Result<Arc<Self>> {
         ensure!(
             catalogue.uses_map(&index),
             "R1 shared catalogue/map owner differs"
@@ -67,7 +74,7 @@ impl MapScope {
         // asset consumers. State borrows this SAME charge, never a duplicate.
         let scene_credit = Arc::new(
             cache
-                .reserve_temporary_cpu(super::SCENE_RESERVATION)
+                .reserve_temporary_cpu(super::scene_reservation(r2))
                 .context("R1 required Scene reservation exceeds cache CPU budget")?,
         );
         let scope = Arc::new(Self {
@@ -100,6 +107,7 @@ impl MapScope {
     pub fn bytes(&self) -> usize {
         self.bytes
     }
+    pub fn scene_reservation_bytes(&self)->usize{self.scene_credit.bytes()}
     #[cfg(feature = "rapier-physics")]
     pub(super) fn scene_credit(
         &self,
@@ -119,7 +127,7 @@ impl MapScope {
         // Cancelled/old Scene work still owns the original charge. Actual
         // overlapping storage needs separately charged credit or a real hold.
         Ok(cache
-            .reserve_temporary_cpu(super::SCENE_RESERVATION)
+            .reserve_temporary_cpu(self.scene_credit.bytes())
             .map(Arc::new))
     }
     #[cfg(feature = "rapier-physics")]
@@ -137,6 +145,6 @@ impl MapScope {
         Ok((Arc::strong_count(&self.scene_credit) == 1).then(|| self.scene_credit.clone()))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"bytes":self.bytes(),"index_bytes":self.index_bytes,"coverage_bytes_bound":self.coverage_bytes,"source_bytes":self.source_bytes,"catalogue_bytes":self.catalogue_bytes,"counted_by":"StreamingMapScope","required_scene_reservation_bytes":self.scene_credit.bytes(),"required_scene_credit_lent":Arc::strong_count(&self.scene_credit)>1})
+        serde_json::json!({"bytes":self.bytes(),"index_bytes":self.index_bytes,"coverage_bytes_bound":self.coverage_bytes,"source_bytes":self.source_bytes,"catalogue_bytes":self.catalogue_bytes,"counted_by":"StreamingMapScope","required_scene_reservation_bytes":self.scene_reservation_bytes(),"required_scene_credit_lent":Arc::strong_count(&self.scene_credit)>1})
     }
 }

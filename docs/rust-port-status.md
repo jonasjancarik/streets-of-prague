@@ -2,6 +2,97 @@
 
 ## Playable integration checkpoint, 3 December
 
+**Complete one-star police lifecycle passes** on immutable `e6e3dedc`, receipt
+`1796277101897-24244` (64.95s). Genuine Traffic-owned finite police, canonical
+registration/external wheels, crime, arrest/confiscation, cell transfer,
+pause/GPU recovery and Source menu/fresh saves run through ordinary controls.
+Cell Eye and officer Overhead views were reviewed. Failed prior receipts remain.
+
+The same Home run now completes real board knock, current-pose drawing and
+paused GPU recovery; its later house-approach WalkingWay fails. Two-star's
+helper still needs to retain its local endpoint approach instead of alternating
+back to the old road endpoint. These scenario failures remain separate from the
+working one-star and board behavior; neither whole route is marked passed.
+
+`65e092db` replaces the bench's blanket64MiB cold permit with authenticated
+actual recipe construction: failed bus four-tile rows11/5/1/2 require96,068B,
+which fits its17,341,495B free credit. Tight Home and retirement/return CPU cases
+pass. Mandatory bench capacity refusal now has typed residency priority without
+reserving the368MiB Source worker. `266612be` fixes the independently proven
+32-bit contact-reader limit against pinned Rapier255-point clusters; actual live
+Backend reproduction remains open, with precise phase diagnostics preserved.
+These join the full scheduled-tram/128MiB R2 candidate before one shared build.
+
+R23b now builds and freezes as `e6e3dedc` (source `68fb3258`). Rapier strict
+checking is reused from R23; the default-only test warning is corrected, default
+strict, actual same-owner phase-credit check, release and shared Wasm pass.
+Unchanged R22c joint/contact/bench/audio/zoom results are reused. The affected
+serial batch reaches genuine one-star crime, arrest/cuff/lead/return, paused
+GPU recovery and cell views; its final AI chassis/wheel coverage assertion still
+fails (`1796275877666-22472`). Two-star moving-patrol directions exhaust
+(`1796275934169-22228`). These receipts remain failed; bus/Home/funicular continue.
+
+The ordinary bench run-up now reaches a real post-contact R2 Backend failure
+(`1796275780083-25516`), rather than the previous low-speed miss. The owner is
+continuing the existing actual Home899 CPU lifecycle through its next landing
+step, checking the pinned Rapier merged-contact bounds. No contact waiver,
+artificial game pose or repeated full release is used to qualify the observer.
+
+Browser XR source `08729b11` compiles and its synthetic tracking/compositor
+check `1796275860492-25260` passes using actual Chrome GL, retained wgpu stereo
+pixels and one shared Rust Game: walking, pause/reset/visibility/session exit,
+plus the existing shared save/audio/context-recovery checks. This is adapter
+integration evidence; actual headset, remaining Source VR controls and full B1
+world/Rapier/platform acceptance remain required.
+
+XR adapter and lifecycle record are now integrated as `49bc1fbb`/`c20dcaef`;
+immutable browser bundle `06bb4b08ed76` retains9 files/77 canonical assets and
+7,838,879B Wasm. Follow-up WebGPU-host `1796276674620-11168` also passes actual
+disposable XR GL-context loss and ordinary-renderer return. The synthetic stereo
+image was reviewed upright. Its earlier final comparison failure is preserved
+and corrected explicitly for intentional restoration of the previous camera.
+See [bounded XR scope and remaining controls](rust-browser-xr.md).
+
+R23 bus now reaches more prepared Source tiles, but benches' blanket64MiB cold
+permit blocks with only17,341,495B free. No jobs are actually running: its old
+`shared_job_slots` wait text is stale. The bench owner is measuring the actual
+authenticated cold recipe before allocation. Funicular exposes a separate real
+final geometry limit: five required tiles need more than the accepted94MiB shape
+share; no source or collision is discarded. These are implementation blockers.
+
+Home reaches genuine board knock and recreated current geometry. Its recovery
+view was aimed at a board directly under the eye, beyond the ordinary pitch
+clamp; the observer now walks to a real sidewalk viewing distance first. The
+police proof now accepts same-ID Traffic-owned external motion as well as Chase,
+and the final moving-patrol endpoint approach issues real ordinary controls
+instead of repeating identical queries without ticking. Neither observer repair
+changes native physics or relabels the failed receipts. Focused owner contracts
+pass; affected ordinary checks follow on the same immutable executable.
+
+R22c builds pass and immutable `d48e24ee` (source `1b211f98`) is preserved.
+Its six-route batch remains failed. Police `1796272073219-20572` and
+`1796272197526-22140` expose an overly strict tree publication guard: six of84
+unchanged52_60 trees differ only by a real12cm kerb elevation refinement. Repair
+`fa419f82` authenticates the unchanged recipe/non-height data, translates the same
+live collider at publication and preserves a fallen tree's original base/pivot.
+
+Bus `1796272320821-19128` is short1,874,478B of worker credit. Two measured
+lifetime fixes preserve all content: `d032610b` returns33,266,750B of completed
+stop-bank preparation credit while retaining all3102 signs/4657 images and the
+complete runtime cohort; `a09ffd4d` stops billing4,335,968B of actually dropped
+shell inputs across its four tiles. Recipe, actor and cache ceilings stay intact.
+
+Funicular `1796272554576-11988` exposes stale bench frame/camera bindings after a
+refused cold transaction. `a09ffd4d` refreshes only the current admitted standing
+and moving bench state against the final camera/bin prefix, retaining the actual
+hold/error and exact ownership checks. Home `1796272452040-3084` also holds; its
+old last.json saved only the last successful reply, so its cause is unproven.
+The existing observer now retains actual held replies. Bench startup missed the
+existing R1 flag (`71e8dee6`); the same-binary retry then exposes a genuine tree
+blocking the first walking connector. The owner is preparing a reachable ordinary
+Source startup. Failed evidence is unchanged. These compatible streaming/frame
+repairs form the next batch; unchanged joint/bench/audio/OS-zoom evidence is reused.
+
 R22 now collects these complete slices in one candidate: authentic mapped
 benches and overhead board retention (`11ac4886`/`43f02d84`), actual police
 sight readiness and Source small-tree fall/render/grid/timber (`c5c6271d`),

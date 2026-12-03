@@ -19,6 +19,17 @@ struct Prepared {
     images: PathBuf,
     index: Arc<MapIndex>,
 }
+impl Prepared {
+    fn retained_credit(&self)->Result<usize>{
+        // The entire admitted32-label/16-print decoded cohort is22,544,384B.
+        // The existing24MiB runtime allowance also covers its bounded owner,
+        // lease/slot/frame records. Each in-flight decoder separately retains
+        // its original2MiB credit; GPU textures/mips/upload credit are unchanged.
+        let bytes=self.bank.retained_bytes()+self.template.retained_bytes()+24*1024*1024;
+        anyhow::ensure!(bytes<=PREPARE_CREDIT,"stop bank retained CPU residency credit");
+        Ok(bytes)
+    }
+}
 pub struct Completed {
     scope: Arc<()>,
     result: Result<(Prepared, TemporaryCpu), String>,
@@ -93,7 +104,7 @@ impl State {
         }
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_complete_source_stop_bank","preparing":self.pending.is_some(),"decode_jobs":self.workers.pending(),"error":self.error,"gpu_error":self.gpu_error,"map_signs":self.prepared.as_ref().map(|p|p.bank.signs.len()),"metadata_bytes":self.prepared.as_ref().map(|p|p.bank.retained_bytes()),"cpu_reservation":self.cpu.as_ref().map(|_|PREPARE_CREDIT),"runtime":self.owner.as_ref().map(|o|o.status()),"gpu":r.and_then(|r|r.stop_residency_status()),"required_gaps":["ambient_stop_queues","falling_post_physics","device_appearance_acceptance"]})
+        serde_json::json!({"profile":"native_known_complete_source_stop_bank","preparing":self.pending.is_some(),"decode_jobs":self.workers.pending(),"error":self.error,"gpu_error":self.gpu_error,"map_signs":self.prepared.as_ref().map(|p|p.bank.signs.len()),"metadata_bytes":self.prepared.as_ref().map(|p|p.bank.retained_bytes()),"cold_cpu_reservation":PREPARE_CREDIT,"cpu_reservation":self.cpu.as_ref().map(|credit|credit.bytes()),"runtime":self.owner.as_ref().map(|o|o.status()),"gpu":r.and_then(|r|r.stop_residency_status()),"required_gaps":["ambient_stop_queues","falling_post_physics","device_appearance_acceptance"]})
     }
 }
 impl Drop for State {
@@ -179,7 +190,7 @@ impl App {
             && self.stop_bank.pending.is_none()
             && self.stop_bank.error.is_none()
             && let Some(job) = self.stop_bank.workers.reserve()
-            && let Some(cpu) = stream.cache.reserve_temporary_cpu(PREPARE_CREDIT)
+            && let Some(mut cpu) = stream.cache.reserve_temporary_cpu(PREPARE_CREDIT)
         {
             let scope = self.stop_bank.scope.clone();
             let cancel = Arc::new(AtomicBool::new(false));
@@ -190,9 +201,12 @@ impl App {
             let handle = self.runtime.handle().clone();
             self.runtime.spawn_blocking(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    handle
-                        .block_on(prepare(&data, &cache, index, &cancel))
-                        .map(|p| (p, cpu))
+                    let p=handle.block_on(prepare(&data,&cache,index,&cancel))?;
+                    // Raw route/manifest/decoder preparation buffers are gone.
+                    // Transfer this exact loan to its retained phase before
+                    // publishing/sharing it; stale completions still drop it.
+                    cpu.shrink_to(p.retained_credit()?)?;
+                    Ok::<_,anyhow::Error>((p,cpu))
                 }))
                 .map_err(|_| "stop bank worker panicked".to_owned())
                 .and_then(|r| r.map_err(|e| format!("{e:#}")));

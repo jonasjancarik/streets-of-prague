@@ -6,6 +6,130 @@ use std::{
 };
 struct Files(PathBuf);
 #[test]
+fn actual_coarse_tree_ground_upgrade_preserves_live_shape_and_fallen_pose() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let fetch = || {
+        ready(TileBytes::fetch(&files, &index, TileId(52, 60)))
+            .unwrap()
+            .with_standing_request(sop_world::standing_trees::Request::Requested)
+    };
+    let coarse = fetch()
+        .build_with_sources(index.clone(), Some(context.clone()))
+        .unwrap();
+    let captured = fetch()
+        .build_r1(index, Some(context), None, || false)
+        .unwrap();
+    assert_eq!(coarse.source_digest, captured.source_digest);
+    let old = coarse.world.standing.as_ref().unwrap();
+    let new = captured.world.standing.as_ref().unwrap();
+    assert!(new.runtime_compatible(old));
+    let changed = old
+        .instances
+        .matrices
+        .iter()
+        .zip(&new.instances.matrices)
+        .enumerate()
+        .filter(|(_, (a, b))| a[13] != b[13])
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    assert_eq!(changed.len(), 6);
+    let fallen = changed[0];
+    let live = changed[1];
+    assert!(old.breakable_broadleaf(fallen).is_some());
+    let raw = ready(files.read("tiles/52_60.json")).unwrap();
+    let mut foreign = sop_world::standing_trees::prepare(
+        &captured.world,
+        &raw,
+        sop_world::standing_trees::PREPARATION_BYTES,
+    )
+    .unwrap();
+    foreign.instances.matrices[live][12] += 1.;
+    assert!(
+        !foreign.runtime_compatible(old),
+        "a different tree cannot inherit the fall"
+    );
+    let source = Arc::new(PreparedTrees::prepare().unwrap());
+    let mut bank = Trunks::prepare(&source).unwrap();
+    let mut backend = Backend::new();
+    let ticket = Ticket {
+        tile: TileId(52, 60),
+        generation: 1,
+    };
+    for (slot, ordinal) in [fallen, live].into_iter().enumerate() {
+        let candidate = Candidate {
+            chunk: 0,
+            ticket,
+            ordinal,
+            matrix: old.instances.matrices[ordinal],
+            year: old.instances.yearly[ordinal],
+            kind: 0,
+        };
+        let collider = bank.templates[0]
+            .cook(&source, &candidate, old.instances.outlines[ordinal])
+            .unwrap();
+        let handle = backend.insert_static(collider);
+        bank.slots[slot] = Some(Installed {
+            ticket,
+            world: coarse.world.clone(),
+            ordinal,
+            matrix: candidate.matrix,
+            year: candidate.year,
+            digest: coarse.source_digest,
+            kind: 0,
+            collider: Some(handle),
+            fall_s: None,
+        });
+    }
+    // Controlled Source fall state tests publication continuity. The ordinary
+    // row4 contact test separately proves the solver owns the actual snap.
+    assert!(old.snap_broadleaf(fallen, 0.7));
+    assert!(old.set_fall_angle(fallen, 0.4));
+    bank.slots[0].as_mut().unwrap().fall_s = Some(0.5);
+    let pose = old.matrix(fallen).unwrap();
+    let pivot = old.ground(fallen);
+    let live_handle = bank.slots[1].as_ref().unwrap().collider.unwrap();
+    let live_shape = backend.world.colliders[live_handle].shared_shape().clone();
+    let live_position = backend.world.colliders[live_handle].translation();
+    let bytes = bank.bytes();
+    bank.check_replace(ticket, &captured.world).unwrap();
+    bank.replace(
+        ticket,
+        Ticket {
+            generation: 2,
+            ..ticket
+        },
+        &captured.world,
+        &mut backend,
+    );
+    assert_eq!(new.matrix(fallen), Some(pose));
+    assert_eq!(new.ground(fallen), pivot);
+    assert_eq!(new.rest_matrix(fallen), old.rest_matrix(fallen));
+    assert_eq!(bank.slots[0].as_ref().unwrap().fall_s, Some(0.5));
+    assert_eq!(
+        bank.slots[1].as_ref().unwrap().matrix,
+        new.instances.matrices[live]
+    );
+    let rise =
+        f64::from(new.instances.matrices[live][13]) - f64::from(old.instances.matrices[live][13]);
+    assert_eq!(
+        backend.world.colliders[live_handle].translation(),
+        live_position + Vector::new(0., rise, 0.)
+    );
+    assert!(std::ptr::eq(
+        live_shape.as_ref(),
+        backend.world.colliders[live_handle].shared_shape().as_ref()
+    ));
+    assert_eq!(backend.world.colliders.len(), 2);
+    assert_eq!(bank.bytes(), bytes);
+    eprintln!(
+        "actual52_60 coarse/source: 84 same recipes, 6 genuine root refinements; live shape/handle retained, fallen pose/pivot/timer exact; runtime={}B",
+        new.runtime_bytes()
+    );
+}
+#[test]
 fn actual_mature_crown_uses_one_full_wood_collider_and_existing_wall_relay() {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
@@ -160,7 +284,7 @@ fn actual_mature_crown_uses_one_full_wood_collider_and_existing_wall_relay() {
     );
     assert!(matches!(scene.retire(1, ticket), Err(Error::Pinned(_))));
     assert!(scene.status().shape_reservation_bytes <= 94 * 1024 * 1024);
-    assert!(scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES);
+    assert!(scene.status().owned_bytes < super::super::R2_OWNER_RECORD_BYTES);
     eprintln!(
         "actual full crown target={target:?} contact={:?} speed={} impulse={:?} shapes={} records={} tree_records={}",
         hit.point,
@@ -487,7 +611,7 @@ fn actual_mature_pair_uses_canonical_stems_one_scene_and_real_wall_damage() {
     let shape = scene.status().shape_reservation_bytes;
     let handles = scene.trunks.as_ref().unwrap().handles();
     assert!(
-        scene.status().owned_bytes < super::super::OWNER_RECORD_BYTES && shape < 63 * 1024 * 1024
+        scene.status().owned_bytes < super::super::R2_OWNER_RECORD_BYTES && shape < 63 * 1024 * 1024
     );
     assert!(
         matches!(scene.retire(1, ticket), Err(Error::Pinned(_))),

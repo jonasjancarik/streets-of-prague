@@ -38,6 +38,14 @@ pub struct TramBody {
     pub shove: [Option<CarKey>; 64],
     pub shove_count: usize,
 }
+/// A borrowed view of the sole sealed rigid solve. No rail/car receipt is
+/// copied into a second queue, and absent contacts are distinct from an absent
+/// three-part proxy group.
+pub trait RigidContacts {
+    fn stamp(&self) -> Result<(u64,u64),Error>;
+    fn covers(&self,epoch:u32,body:&TramBody)->bool;
+    fn contact(&self,epoch:u32,id:TramId,car:Key)->Option<body_contact::Contact>;
+}
 #[derive(Clone, Copy)]
 pub struct Frame<'a> {
     scope: &'a Arc<()>,
@@ -45,6 +53,7 @@ pub struct Frame<'a> {
     sequence: u64,
     bodies: &'a [TramBody],
     rider: Option<TramId>,
+    rigid:Option<&'a dyn RigidContacts>,
 }
 impl<'a> Frame<'a> {
     pub fn bodies(&self) -> &'a [TramBody] {
@@ -53,6 +62,8 @@ impl<'a> Frame<'a> {
     pub fn riding(&self) -> bool {
         self.rider.is_some()
     }
+    pub fn with_rigid(mut self,rigid:&'a dyn RigidContacts)->Self{self.rigid=Some(rigid);self}
+    pub fn rigid(&self)->bool{self.rigid.is_some()}
     pub(crate) fn new(
         scope: &'a Arc<()>,
         epoch: u32,
@@ -66,6 +77,7 @@ impl<'a> Frame<'a> {
             sequence,
             bodies,
             rider,
+            rigid:None,
         }
     }
 }
@@ -77,6 +89,9 @@ pub struct Contact {
     pub detached: Option<CityActorId>,
     pub mass: f64,
     pub controlled: bool,
+    /// Applied by the same rigid owner after the original Source contact
+    /// phase. The legacy branch has already applied its own lateral velocity.
+    pub rigid_shove:bool,
 }
 fn car_key(key: Key) -> CarKey {
     CarKey(match key {
@@ -86,20 +101,27 @@ fn car_key(key: Key) -> CarKey {
 }
 impl NativeMotion {
     pub fn prepare_trams(&mut self, budget: &sop_core::network::GraphBudget) -> Result<(), Error> {
-        if self.tram_charge.is_some() {
+        self.prepare_tram_events(budget,self.limits.events)
+    }
+    pub fn prepare_rigid_trams(&mut self,budget:&sop_core::network::GraphBudget)->Result<(),Error>{
+        let capacity=MAX_TRAMS.checked_mul(contact_capacity::HOST_CAR_BODIES).and_then(|n|n.checked_add(self.limits.events)).ok_or(Error::Limit)?;
+        self.prepare_tram_events(budget,capacity)
+    }
+    pub fn tram_event_reservation_bytes(&self)->usize{self.tram_events.capacity()*std::mem::size_of::<Contact>()}
+    fn prepare_tram_events(&mut self,budget:&sop_core::network::GraphBudget,capacity:usize)->Result<(),Error>{
+        if self.tram_charge.is_some()&&self.tram_events.capacity()>=capacity {
             return Ok(());
         }
-        let bytes = self
-            .limits
-            .events
+        if !self.tram_events.is_empty(){return Err(Error::Sequence);}
+        let bytes = capacity
             .checked_mul(std::mem::size_of::<Contact>())
             .ok_or(Error::Limit)?;
         let charge = budget.reserve_memory(bytes).map_err(|_| Error::Limit)?;
         let mut events = Vec::new();
         events
-            .try_reserve_exact(self.limits.events)
+            .try_reserve_exact(capacity)
             .map_err(|_| Error::Limit)?;
-        if events.capacity() > self.limits.events {
+        if events.capacity() > capacity {
             return Err(Error::Limit);
         }
         self.tram_events = events;
@@ -134,6 +156,11 @@ impl NativeMotion {
         if host.game().paused {
             return Ok(());
         }
+        let rigid_stamp=frame.rigid.map(|rigid|rigid.stamp()).transpose()?;
+        if rigid_stamp.is_some_and(|(owner,sequence)|owner!=u64::from(frame.epoch)||sequence==0){return Err(Error::Sequence);}
+        // The sealed rigid batch, rather than a newly minted Source view, owns
+        // once-only effects under R2. Legacy keeps its original body sequence.
+        let contact_sequence=rigid_stamp.map_or(frame.sequence,|(_,sequence)|sequence);
         if self.phase_generation == 0
             || self.advanced
             || self.standing_pending
@@ -144,7 +171,7 @@ impl NativeMotion {
                 .is_some_and(|(scope, epoch, sequence)| {
                     Arc::ptr_eq(scope, frame.scope)
                         && (*epoch > frame.epoch
-                            || *epoch == frame.epoch && *sequence >= frame.sequence)
+                            || *epoch == frame.epoch && *sequence >= contact_sequence)
                 })
         {
             return Err(Error::Sequence);
@@ -175,8 +202,9 @@ impl NativeMotion {
                 return Err(Error::Provider);
             }
         }
-        self.last_tram = Some((frame.scope.clone(), frame.epoch, frame.sequence));
+        self.last_tram = Some((frame.scope.clone(), frame.epoch, contact_sequence));
         self.tram_events.clear();
+        if rigid_stamp.is_some(){effects.begin_external_contacts(rigid_stamp)?;}
         let result = (|| {
             for t in frame.bodies {
                 self.candidates.values.clear();
@@ -220,9 +248,13 @@ impl NativeMotion {
                     {
                         continue;
                     }
-                    if car.external_motion.is_some() {
-                        return Err(Error::Provider);
-                    } // Required real Rapier tram proxy is not installed.
+                    let rigid_contact=if let Some(motion)=car.external_motion {
+                        let rigid=frame.rigid.ok_or(Error::Provider)?;
+                        if rigid.stamp()? != (motion.owner,motion.sequence)
+                            || motion.owner!=u64::from(frame.epoch)
+                            || !rigid.covers(frame.epoch,t) {return Err(Error::Sequence);}
+                        match rigid.contact(frame.epoch,t.key.id(),key){Some(contact)=>Some(contact),None=>continue}
+                    }else{None};
                     let circles = car.collision_circles().map_err(Error::Contact)?;
                     let touching = t.circles.iter().any(|a| {
                         circles
@@ -242,10 +274,10 @@ impl NativeMotion {
                     let closing = ((t.velocity[0] - car.vx) * (car.x - t.point[0])
                         + (t.velocity[1] - car.vy) * (car.y - t.point[1]))
                         / if d == 0. { 1. } else { d };
-                    if is_traffic && (!touching || closing < 1. && !shove) {
+                    if is_traffic && rigid_contact.map_or(!touching || closing < 1. && !shove,|hit|hit.hit<1.&&!shove) {
                         continue;
                     }
-                    if !touching {
+                    if !touching && rigid_contact.is_none() {
                         continue;
                     }
                     if body.held || !native_car::ready(car, world, 0.05) {
@@ -253,7 +285,7 @@ impl NativeMotion {
                     }
                     presentation::car_transform(car, body.support, world)
                         .map_err(|_| Error::MissingBody)?;
-                    if self.events.len() + self.tram_events.len() == self.limits.events {
+                    if if frame.rigid.is_some(){self.tram_events.len()==self.tram_events.capacity()}else{self.events.len()+self.tram_events.len()==self.limits.events} {
                         return Err(Error::Limit);
                     }
                     if is_traffic {
@@ -298,7 +330,7 @@ impl NativeMotion {
                     } else {
                         Role::Loose
                     };
-                    let contact = body_contact::resolve_tram(
+                    let contact = if let Some(contact)=rigid_contact{contact}else{body_contact::resolve_tram(
                         body_contact::KinematicTram {
                             position: t.point,
                             velocity: t.velocity,
@@ -308,12 +340,13 @@ impl NativeMotion {
                         role,
                         &circles,
                     )
-                    .map_err(Error::Contact)?;
+                    .map_err(Error::Contact)?};
                     if contact.hit >= 1. && !controlled {
                         car.tip_cycle(car.x - contact.point[0], car.y - contact.point[1])
                             .map_err(|_| Error::Provider)?;
                     }
-                    if contact.hit > 0. && shove {
+                    let rigid_shove=rigid_contact.is_some()&&contact.hit>0.&&shove;
+                    if contact.hit > 0. && shove && rigid_contact.is_none() {
                         let ang = t.parts[2].angle;
                         let right = [ang.sin(), -ang.cos()];
                         let lat = car.vx * right[0] + car.vy * right[1];
@@ -331,6 +364,7 @@ impl NativeMotion {
                             detached,
                             mass,
                             controlled,
+                            rigid_shove,
                         });
                     }
                     if controlled {
@@ -354,6 +388,7 @@ impl NativeMotion {
             }
             Ok(())
         })();
+        let result=result.and_then(|()|if frame.rigid.is_some(){effects.end_external_contacts()}else{Ok(())});
         if let Err(e) = result {
             self.fatal = Some(e)
         }

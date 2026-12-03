@@ -10,6 +10,7 @@ use sop_core::{
 use sop_render::actors::Pose;
 use sop_world::models::{ActionSample, BakedSample, PoseEvaluator};
 use wasm_bindgen::prelude::*;
+mod xr;
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
@@ -40,6 +41,7 @@ pub struct WebGame {
     touch: sop_app::touch::Raw,
     overhead_zoom: sop_app::overhead_zoom::State,
     last_camera: Option<sop_core::Camera>,
+    xr_graphics: Option<Box<xr::Graphics>>,
 }
 
 #[wasm_bindgen]
@@ -131,6 +133,7 @@ impl WebGame {
     }
 
     pub fn driving(&self) -> bool { self.game.driving }
+    pub fn paused(&self) -> bool { self.game.paused }
 
     pub fn keyboard_used(&mut self) {
         self.pad.keyboard_used();
@@ -241,6 +244,12 @@ impl WebGame {
         self.session
             .restore(&self.mvp, &mut self.game, raw)
             .map_err(js_error)?;
+        if let Some(x)=self.xr_graphics.as_mut(){
+            // Source saves replace gameplay, not the live headset/eye owner.
+            self.game.view=View::Eye;x.seat_turn=0.;x.driving=self.game.driving;
+            x.foot_heading=self.game.walker.h-x.head_heading;
+            x.anchor_heading=if x.driving{self.game.car.h-x.head_heading}else{x.foot_heading};
+        }
         self.accumulator = 0.;
         self.pad.focus_lost();
         self.jump_pending = false;
@@ -338,6 +347,7 @@ impl WebGame {
             touch: Default::default(),
             overhead_zoom: Default::default(),
             last_camera: None,
+            xr_graphics: None,
         })
     }
 
@@ -366,8 +376,7 @@ impl WebGame {
             "invalid controls"
         );
         ensure!(!self.destroyed_by_host, "graphics device was destroyed");
-        self.gpu
-            .as_ref()
+        self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_ref())
             .context("graphics recovery in progress")?
             .renderer
             .poll_device_loss()?;
@@ -379,7 +388,7 @@ impl WebGame {
                     "movement awaits collision support"
                 );
                 use sop_app::gamepad::KeyCode;
-                let mut controls = self.pad.merge(Controls {
+                let raw_controls = Controls {
                     throttle: throttle + f64::from(self.pad.key_down(KeyCode::ArrowUp))
                         - f64::from(self.pad.key_down(KeyCode::ArrowDown)),
                     steer: steer + f64::from(self.pad.key_down(KeyCode::ArrowLeft)),
@@ -388,7 +397,8 @@ impl WebGame {
                     strafe,
                     jump: std::mem::take(&mut self.jump_pending),
                     ..Default::default()
-                });
+                };
+                let mut controls=if self.xr_graphics.is_some(){raw_controls}else{self.pad.merge(raw_controls)};
                 let car=&self.game.car;
                 controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
                 controls.throttle = controls.throttle.clamp(-1., 1.);
@@ -404,7 +414,8 @@ impl WebGame {
             .advance_presentation(if self.game.paused { 0. } else { dt });
         let frame = sop_core::presentation::try_extract(&self.game, self.mvp.world.as_ref())
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?;
-        let gpu = self.gpu.as_mut().context("graphics recovery in progress")?;
+        let immersive=self.xr_graphics.is_some();
+        let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("graphics recovery in progress")?;
         for actor in frame.actors {
             let a = actor.animation;
             let (slot, bones, sample) = match (actor.model, a.action) {
@@ -462,6 +473,7 @@ impl WebGame {
         let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
         self.last_camera=Some(camera);
         self.audio.doors(door_events, &self.game, camera)?;
+        if immersive {return Ok(());}
         match gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(output)
             | wgpu::CurrentSurfaceTexture::Suboptimal(output) => {
@@ -500,7 +512,7 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()}}),
+            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
         )?)
     }
 }

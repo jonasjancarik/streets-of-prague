@@ -437,7 +437,7 @@ pub(super) fn exercise_scene_fixture(
         event.contact.damage,
         event.contact.closing_speed
     );
-    assert!(scene.status().owned_bytes < super::OWNER_RECORD_BYTES);
+    assert!(scene.status().owned_bytes < super::R2_OWNER_RECORD_BYTES);
     drop(scene);
     assert!(ids.is_live(id));
     drop(vehicle);

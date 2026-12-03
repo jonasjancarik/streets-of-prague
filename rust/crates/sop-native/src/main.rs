@@ -276,8 +276,8 @@ struct Options {
     /// Bounded one-star real patrol/officer/arrest profile; higher responses open.
     #[arg(long, requires_all=["cycles","near_traffic_cache"])]
     police: bool,
-    /// NativeKnown real scheduled line15 passenger service.
-    #[arg(long,requires_all=["police","tram_model_cache"],conflicts_with_all=["rapier_r1","rapier_r2"])]
+    /// NativeKnown actual complete scheduled tram passenger service.
+    #[arg(long,requires_all=["police","tram_model_cache"])]
     trams:bool,
     /// NativeKnown actual complete-feed Bus/Minibus passenger service.
     #[arg(long,requires_all=["police","departures","bus_model_cache"])]
@@ -285,7 +285,7 @@ struct Options {
     /// Existing authentic two-body and complete compressed route-caption bank.
     #[arg(long,requires="buses")]
     bus_model_cache:Option<PathBuf>,
-    /// Complete source-generated five-kind line15 cache.
+    /// Complete source-generated five-kind/full-route tram cache.
     #[arg(long,requires="trams")]
     tram_model_cache:Option<PathBuf>,
     /// Optional source-generated close traffic pages; missing/rejected keeps far bodies.
@@ -3292,6 +3292,8 @@ impl App {
             )?;
         }
         if initialized {
+            #[cfg(feature="rapier-physics")]
+            let tram_rigid_contacts=native_r2_host::TramContacts(&self.physics);
             let figures = self.people_visuals.as_ref().map(|p|&p.assets.figures)
                 .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures));
             if (!cycle_consumers || !receipt.updated)
@@ -3369,7 +3371,12 @@ impl App {
                             }
                             Ok(())
                         },
-                        self.tram_service.owner.as_ref().map(|t|t.contact_frame()),
+                        self.tram_service.owner.as_ref().map(|t|{
+                            let frame=t.contact_frame();
+                            #[cfg(feature="rapier-physics")]
+                            let frame=if self.options.rapier_r2{frame.with_rigid(&tram_rigid_contacts)}else{frame};
+                            frame
+                        }),
                     )
                     .map_err(|e| anyhow::anyhow!("native cycle contacts: {e:?}"))?;
                 if receipt.updated
@@ -3384,6 +3391,8 @@ impl App {
                     .collide_owned_without_cycles(motion, traffic, &mut bodies, &world)
                     .map_err(|e| anyhow::anyhow!("native city contacts: {e:?}"))?;
             }
+            #[cfg(feature="rapier-physics")]
+            if receipt.updated&&self.options.rapier_r2{native_r2_host::tram_shoves(&mut self.physics,self.tram_service.owner.as_ref(),motion,&mut bodies,traffic)?;}
             if receipt.updated&&let Some(frame)=self.funicular.contact_frame(){
                 let sequence=if self.options.rapier_r2{
                     #[cfg(feature="rapier-physics")]
@@ -7885,12 +7894,13 @@ impl ApplicationHandler<Event> for App {
                 }
                 self.sky_encoded = sky_encoded;
                 if let Some(seed) = seed {
-                    match Streaming::new_with_physics(
+                    match Streaming::new_with_physics_mode(
                         *seed,
                         &self.options.data,
                         self.options.facade_cache.as_deref(),
                         self.profiler.trace.clone(),
                         self.physics.requested(),
+                        self.options.rapier_r2,
                     ) {
                         Ok(stream) => self.streaming = Some(stream),
                         Err(e) => {

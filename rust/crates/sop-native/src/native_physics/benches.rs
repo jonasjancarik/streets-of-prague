@@ -175,20 +175,18 @@ pub(super) fn landing(
             if n.y >= -0.25 {
                 continue;
             }
-            let mut seen = 0u32;
+            let mut seen = super::backend::SolverPoints::default();
             for sc in &manifold.data.solver_contacts {
                 let i = (sc.contact_id[0] & 0x7fff_ffff) as usize;
-                if i >= 32 || i >= manifold.points.len() {
-                    return Err(Error::Backend);
-                }
-                if seen & (1 << i) != 0 {
+                if !seen.insert(i, manifold.points.len())
+                    .map_err(|e| e.at("benches solver contact index"))?
+                {
                     continue;
                 }
-                seen |= 1 << i;
                 let p = &manifold.points[i];
                 let lambda = p.data.impulse;
                 if !lambda.is_finite() || lambda < 0. {
-                    return Err(Error::Backend);
+                    return Err(Error::BackendAt("benches solver impulse/finite state"));
                 }
                 if lambda == 0. {
                     continue;
@@ -228,7 +226,7 @@ pub(super) fn landing(
         || !hit.impulse.is_finite()
         || !speed.is_finite()
     {
-        return Err(Error::Backend);
+        return Err(Error::BackendAt("benches solver impulse/finite state"));
     }
     Ok(Some(hit))
 }
@@ -305,6 +303,38 @@ impl Prepared<'_> {
     }
 }
 impl Scene {
+    fn bench_cold_metadata_bytes(&self) -> usize {
+        Self::bench_record_capacity_bytes(self.limits)
+            + self.limits.chunks * size_of::<New>()
+            + 32 * (size_of::<Arc<Bench>>() + size_of::<Excluded>())
+    }
+    /// Read-only invoice from the SAME current Source rows/exclusions and
+    /// pinned cooker recipe. Reused static banks require no mesh construction.
+    /// Summing every new layer conservatively covers all retained old/new
+    /// shapes plus the currently decoded recipe and Parry construction scratch.
+    pub fn bench_preparation_bytes(&self,epoch:u64,sources:&[Source<'_>],wanted:&[Arc<Bench>],model:&PreparedBenches)->Result<usize,Error>{
+        self.check_epoch(epoch)?;
+        if sources.len()>self.limits.chunks||wanted.len()>self.limits.props{return Err(Error::Limit);}
+        let mut bytes=self.bench_cold_metadata_bytes();
+        for (i,input) in sources.iter().enumerate(){
+            if input.ticket.generation==0||sources[..i].iter().any(|s|s.ticket.tile==input.ticket.tile)||!input.receipt.owns(input.world,input.receipt.catalogue())||!self.chunks.iter().any(|c|c.ticket==input.ticket&&c.digest==input.receipt.source_digest()&&Arc::ptr_eq(&c.world,input.world)){return Err(Error::ForeignSource);}
+            let selected=wanted.iter().filter(|b|b.ticket().tile==input.ticket.tile);
+            let count=selected.clone().count();
+            if count>32||selected.clone().any(|b|!b.owns_map(&self.map)||!b.owns_model(model)||b.source_digest()!=input.receipt.source_digest()||!input.receipt.instances().iter().any(|r|r.row==b.row())){return Err(Error::ForeignSource);}
+            let old=self.benches.as_ref().and_then(|bank|bank.records.iter().find(|r|r.ticket==input.ticket&&r.digest==input.receipt.source_digest()&&r.world.ptr_eq(&Arc::downgrade(input.world))&&model.owns(&r.model)));
+            let unchanged=old.is_some()&&self.benches.as_ref().is_some_and(|bank|bank.excluded.iter().filter(|e|e.tile==input.ticket.tile).count()==count&&selected.clone().all(|b|bank.excluded.contains(&Excluded{tile:input.ticket.tile,row:b.row()})));
+            if unchanged{continue;}
+            let standing=input.receipt.instances().len().checked_sub(count).ok_or(Error::ForeignSource)?;
+            // collision() reserves these exact real Source8V/12T boxes, row
+            // spans and selected IDs. Its DTO remains alive during conversion.
+            let recipe=size_of::<sop_world::native_benches::Collision>()
+                +standing*(8*size_of::<[f64;3]>()+12*size_of::<[u32;3]>()+size_of::<(u32,std::ops::Range<u32>)>())
+                +count*size_of::<u32>();
+            let construction=if standing==0{0}else{super::cook::layer_construction_bytes(standing*8,standing*12).map_err(|_|Error::Limit)?};
+            bytes=bytes.checked_add(recipe).and_then(|v|v.checked_add(construction)).ok_or(Error::Limit)?;
+        }
+        Ok(bytes)
+    }
     pub fn bench_record_capacity_bytes(limits: Limits) -> usize {
         2 * (size_of::<Bank>() + limits.chunks * size_of::<Record>() + 32 * size_of::<Excluded>())
             + 32 * 16
@@ -420,7 +450,7 @@ impl Scene {
                     .filter(|p| !matches!(p.source, PropSource::Bench(_)))
                     .count()
                 > self.limits.props
-            || work._scope.bytes() < self.limits.shape_bytes + OWNER_RECORD_BYTES
+            || work._scope.bytes() < self.limits.shape_bytes + self.record_limit()
         {
             return Err(Error::Limit);
         }
@@ -458,9 +488,8 @@ impl Scene {
                 retire[i] = true;
             }
         }
-        let cold_meta = Self::bench_record_capacity_bytes(self.limits)
-            + self.limits.chunks * size_of::<New>()
-            + 32 * (size_of::<Arc<Bench>>() + size_of::<Excluded>());
+        let cold_meta = self.bench_cold_metadata_bytes();
+        if self.bench_preparation_bytes(epoch,sources,wanted,model)? > work.scratch.bytes(){return Err(Error::Limit);}
         if cold_meta > work.scratch.bytes() {
             return Err(Error::Limit);
         }
@@ -601,7 +630,7 @@ impl Scene {
                 .status()
                 .owned_bytes
                 .checked_add(Self::bench_record_capacity_bytes(self.limits))
-                .is_none_or(|b| b > OWNER_RECORD_BYTES)
+                .is_none_or(|b| b > self.record_limit())
         {
             return Err(Error::Limit);
         }
@@ -755,7 +784,9 @@ mod tests {
             receipt: &receipt,
             world,
         }];
-        let scratch = cache.reserve_temporary_cpu(64 * 1024 * 1024).unwrap();
+        let cold_bytes=scene.bench_preparation_bytes(1,&sources,&[],&model).unwrap();
+        let scratch=cache.reserve_temporary_cpu(cold_bytes).unwrap();
+        eprintln!("actual Home2_1 full standing bench cold construction invoice={cold_bytes}");
         let base = scene.status().shape_reservation_bytes;
         scene
             .prepare_benches(
@@ -839,26 +870,30 @@ mod tests {
         );
         // A genuine Source-ground R2 Hatch approaches the actual bench. Contact
         // and detachment come solely from its real solver pair and Source rule.
-        let mut car = sop_core::driving::Car::new(c[0] - 5.5, -c[2], 0.);
-        car.vx = 7.;
+        let mut car = sop_core::driving::Car::new(77.3889562505586,-163.21171982361324,1.6079293791713634);
+        car.vx = -0.0011400164631048266;car.vy=0.000112461248389538;
+        let approach=[car.x,car.y];let target=[78.8,-156.6];let mut after_hit=0;
         let mut support = sop_core::support::Support::default();
         let input = actors::Inputs::default();
         let mut fixing = None;
-        for _ in 0..120 {
+        for _ in 0..600 {
             support.track(&**world, car.x, car.y);
             let m = sop_core::presentation::car_transform(&car, &support, &**world)
                 .unwrap()
                 .render_matrix_f64()
                 .to_cols_array_2d();
+            let controls=Some(if fixing.is_some(){sop_core::driving::Controls{handbrake:true,..Default::default()}}else{
+                        let dx=target[0]-approach[0];let dy=target[1]-approach[1];let t=(((car.x-approach[0])*dx+(car.y-approach[1])*dy)/(dx*dx+dy*dy)).clamp(0.,1.);
+                        let mut at=[approach[0]+dx*t,approach[1]+dy*t];let d=(target[0]-at[0]).hypot(target[1]-at[1]);if d>=6.{at=[at[0]+(target[0]-at[0])*6./d,at[1]+(target[1]-at[1])*6./d];}else{at=target;}
+                        let v=car.vx.hypot(car.vy);let distance=(at[0]-car.x).hypot(at[1]-car.y);let error=((at[1]-car.y).atan2(at[0]-car.x)-car.h).sin().atan2(((at[1]-car.y).atan2(at[0]-car.x)-car.h).cos());let curve=2.*error.sin()/distance.max(3.);let range=(2.42_f64/5.28).atan().min(0.065+(2.42*12./(v*v+1.)).atan());
+                        sop_core::driving::Controls{throttle:(((if error.abs()>0.3{3.}else{8.})-v)*0.8).clamp(-1.,1.),steer:(((2.42*curve).atan()+0.0027*v*v*curve)/range).clamp(-1.,1.),..Default::default()}
+                    });
             scene.prepare_r2(1, &car, m, &input).unwrap();
             scene
                 .run_r2(
                     1,
                     &mut car,
-                    Some(sop_core::driving::Controls {
-                        throttle: 0.4,
-                        ..Default::default()
-                    }),
+                    controls,
                     &input,
                     Default::default(),
                 )
@@ -871,9 +906,7 @@ mod tests {
                 }
             }
             scene.acknowledge_r2(1).unwrap();
-            if fixing.is_some() {
-                break;
-            }
+            if fixing.is_some(){after_hit+=1;if after_hit>=90{break;}}
         }
         let fixing = fixing.expect("actual R2 Hatch never contacted genuine bench899");
         assert!(fixing.fixing_speed.unwrap() > TOUGH);
@@ -973,7 +1006,10 @@ mod tests {
         assert!(scene.pins.requires(neighbor)&&!scene.pins.requires(home));assert_eq!(scene.retire(1,next),Err(Error::Pinned(neighbor)),"sleeping body's CURRENT support is mandatory");
         scene.retire(1,ticket).unwrap();cache.reconcile([Demand{tile:neighbor,priority:0,required:true}]).unwrap();assert!(birth.upgrade().is_none(),"independent detached actor must not retain its birth World");
         let n=cache.resident(neighbor).unwrap().payload.as_ref().unwrap();let nr=n.benches.as_ref().unwrap().as_ref().unwrap();
-        scene.prepare_benches(1,&[Source{ticket:next,receipt:nr,world:&n.world}],&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
+        let neighbor_sources=[Source{ticket:next,receipt:nr,world:&n.world}];
+        let neighbor_bytes=scene.bench_preparation_bytes(1,&neighbor_sources,&props,&model).unwrap();let scratch=cache.reserve_temporary_cpu(neighbor_bytes).unwrap();
+        eprintln!("actual Home2_2 complete standing bench cold construction invoice={neighbor_bytes}");
+        scene.prepare_benches(1,&neighbor_sources,&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
         assert_eq!(scene.props[0].body.body,body);assert!(scene.props[0].detached);
         let p=ready(TileBytes::fetch(&files,&index,home)).unwrap().build_r1(index.clone(),dense.source_context.clone(),Some(bench.catalogue().clone()),||false).unwrap();assert_eq!(p.source_digest,bench.source_digest());
         cache.reconcile([Demand{tile:home,priority:0,required:true},Demand{tile:neighbor,priority:0,required:true}]).unwrap();let returned=cache.requests()[0];assert_ne!(returned,ticket);
@@ -993,7 +1029,7 @@ mod tests {
             + Scene::step_record_capacity_bytes()
             + Scene::board_record_capacity_bytes()
             + Scene::bench_record_capacity_bytes(Limits::default());
-        assert!(joint <= OWNER_RECORD_BYTES);
+        assert!(joint <= R2_OWNER_RECORD_BYTES);
         eprintln!(
             "bench actual row899 damage={} speed={} notice={:?}; Prop={} Bank={} Invoice={} HomeJoint={} Shapes={} descriptor={} dense42Recipe={}",
             fixing.damage,

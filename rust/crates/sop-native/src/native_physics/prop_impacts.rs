@@ -88,7 +88,7 @@ impl Motion {
             omega: r.angvel(),
         };
         if !out.velocity.length_squared().is_finite() || !out.omega.length_squared().is_finite() {
-            return Err(Error::Backend);
+            return Err(Error::BackendAt("rigid velocity sample"));
         }
         Ok(out)
     }
@@ -127,20 +127,19 @@ pub(super) fn solved(
     let mut other_incoming=Vector::ZERO;
     for m in pair.solver_manifolds() {
         let n = m.data.normal * if first { 1. } else { -1. };
-        let (mut seen, mut sum) = (0u32, 0.);
+        let mut seen = super::backend::SolverPoints::default();
+        let mut sum = 0.;
         for sc in &m.data.solver_contacts {
             let i = (sc.contact_id[0] & 0x7fff_ffff) as usize;
-            if i >= 32 || i >= m.points.len() {
-                return Err(Error::Backend);
-            }
-            if seen & (1 << i) != 0 {
+            if !seen.insert(i, m.points.len())
+                .map_err(|e| e.at("prop_impacts solver contact index"))?
+            {
                 continue;
             }
-            seen |= 1 << i;
             let p = &m.points[i];
             let lambda = p.data.impulse;
             if !lambda.is_finite() || lambda < 0. {
-                return Err(Error::Backend);
+                return Err(Error::BackendAt("prop solver impulse/finite state"));
             }
             if lambda == 0. {
                 continue;
@@ -186,7 +185,7 @@ pub(super) fn solved(
         || !out.impulse.is_finite()
         || !out.closing.is_finite()
     {
-        return Err(Error::Backend);
+        return Err(Error::BackendAt("prop solver impulse/finite state"));
     }
     Ok(Some(out))
 }

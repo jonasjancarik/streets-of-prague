@@ -1048,3 +1048,25 @@ fn actual_rail_contact_preserves_city_lease_no_smash_and_rejects_replayed_frame(
     let after=serde_json::to_value(&body.car).unwrap();
     assert_eq!(motion.collide_trams_without_cycles(&mut game,&mut traffic,&Flat,Frame::new(&scope,7,1,&bodies,None)),Err(Error::Sequence));assert_eq!(serde_json::to_value(&motion.vehicle(id).unwrap().car).unwrap(),after);assert_eq!(motion.tram_events().len(),1);
 }
+#[test]
+fn rigid_tram_receipt_keeps_solved_car_pose_and_velocity_and_rejects_new_view_of_same_batch(){
+    use native_motion::trams::{TramKey,TramBody,Frame,RigidContacts};
+    use sop_core::trams::{TramId,Part};
+    struct Solved;
+    impl RigidContacts for Solved{
+        fn stamp(&self)->Result<(u64,u64),Error>{Ok((7,1))}
+        fn covers(&self,epoch:u32,body:&TramBody)->bool{epoch==7&&body.key.id()==TramId((1<<63)+17)}
+        fn contact(&self,_:u32,_:TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{(car==Key::Foreground).then_some(sop_core::driving::body_contact::Contact{hit:5.,point:[0.,0.],normal:[1.,0.],impulse:true})}
+    }
+    let(graph,_batch,_ids,mut traffic,id)=setup();traffic.vehicle_mut(id).unwrap().car.x=100.;
+    let mut game=player(2.);game.car.external_motion=Some(sop_core::driving::ExternalMotion{wheel_count:4,owner:7,sequence:1,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+    let mut motion=NativeMotion::new(Default::default()).unwrap();motion.prepare_trams(graph.budget()).unwrap();motion.preflight_external_contacts(0).unwrap();motion.queue_car_contacts_iter(7,1,std::iter::empty()).unwrap();
+    motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();motion.collide_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
+    let scope=std::sync::Arc::new(());let parts=[-10.45,0.,10.45].map(|x|Part{x,y:0.,angle:0.});
+    let circles=std::array::from_fn(|i|[parts[i/7].x+[-3.85,-2.57,-1.28,0.,1.28,2.57,3.85][i%7],0.]);
+    let bodies=[TramBody{key:TramKey::new(scope.clone(),7,TramId((1<<63)+17)),point:[0.,0.],velocity:[0.,5.],height:Some(0.),circles,parts,heights:[Some(0.);3],shove:[None;64],shove_count:0}];
+    let before=serde_json::to_value(&game.car).unwrap();
+    motion.collide_trams_without_cycles(&mut game,&mut traffic,&Flat,Frame::new(&scope,7,9,&bodies,None).with_rigid(&Solved)).unwrap();
+    assert_eq!(serde_json::to_value(&game.car).unwrap(),before,"later Source effects cannot resolve the car again");assert_eq!(game.last_impact,5.);assert_eq!(motion.tram_events().len(),1);assert_eq!(motion.tram_events()[0].tram.id(),TramId((1<<63)+17));
+    assert_eq!(motion.collide_trams_without_cycles(&mut game,&mut traffic,&Flat,Frame::new(&scope,7,10,&bodies,None).with_rigid(&Solved)),Err(Error::Sequence));assert_eq!(motion.tram_events().len(),1);assert_eq!(serde_json::to_value(&game.car).unwrap(),before);
+}

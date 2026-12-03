@@ -74,8 +74,19 @@ pub struct Step<'a, 'b, G> {
     owner: &'a mut NativeCycleContacts,
     world: &'a G,
     input: &'a mut Inputs<'b>,
+    retain_external:bool,
 }
 impl<'b, G> Step<'_, 'b, G> {
+    /// Only the combined rigid car/standing/tram bridge extends this scope.
+    /// It retains the original pre-solver token; no new reservation is made.
+    pub(super) fn retain_external_contacts(&mut self,retain:bool){self.retain_external=retain;}
+    pub(super) fn finish_external_contacts(&mut self)->Result<(),native_motion::Error>{
+        self.retain_external=false;
+        #[cfg(feature="rapier-physics")]
+        self.owner.cancel_external(self.input.crowd).map_err(|_|native_motion::Error::Sequence)?;
+        self.owner.external_active=false;
+        Ok(())
+    }
     /// Reborrow the same real Crowd/RNG only after begin_step completed Bags.
     /// Bridge ends this borrow before either body pass can eject a rider.
     pub(super) fn with_inputs<T>(&mut self, f: impl FnOnce(&mut Inputs<'b>) -> T) -> T {
@@ -274,6 +285,7 @@ impl NativeCycleContacts {
             owner: self,
             world,
             input,
+            retain_external:false,
         })
     }
     /// One post-contact CPU packet extraction. Newly dropped bags are age0 and
@@ -330,9 +342,9 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
     }
     fn end_external_contacts(&mut self) -> Result<(), native_motion::Error> {
         #[cfg(feature = "rapier-physics")]
-        self.owner
+        if !self.retain_external{self.owner
             .cancel_external(self.input.crowd)
-            .map_err(|_| native_motion::Error::Sequence)?;
+            .map_err(|_| native_motion::Error::Sequence)?;}
         self.owner.external_active = false;
         Ok(())
     }

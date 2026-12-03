@@ -25,7 +25,9 @@ const HOME: TileId = TileId(2, 1);
 // The real Home/northern boundary alone retains 68,137,456 shape bytes.
 // Reserve this native Scene share from the existing 768 MiB cache before
 // optional scenery; do not lower collider fidelity or increase that cache.
+#[cfg(test)]
 use super::SCENE_RESERVATION;
+use super::scene_reservation;
 fn cook_worker_bytes(
     tile: &PreparedTile,
     source: &sop_world::physics_source::Prepared,
@@ -43,7 +45,9 @@ fn cook_worker_bytes(
     );
     Ok(bytes)
 }
-const SHAPES: usize = SCENE_RESERVATION - crate::native_physics::OWNER_RECORD_BYTES;
+fn record_budget(r2:bool)->usize{if r2{crate::native_physics::R2_OWNER_RECORD_BYTES}else{crate::native_physics::OWNER_RECORD_BYTES}}
+fn shape_budget(r2:bool)->usize{scene_reservation(r2)-record_budget(r2)}
+fn scene_inline_bytes()->usize{std::mem::size_of::<Scene>().max(64*1024)}
 // Final shape topology plus bounded host records. Sealed-worker conversion
 // overlap is separately charged beside its escaping source pin. Backend opaque
 // allocator scratch is reported separately as unknown, never as RSS proof.
@@ -58,6 +62,7 @@ struct Pending {
     cancel: Arc<AtomicBool>,
     source_bytes: usize,
     conversion_bytes: usize,
+    scene_reservation_bytes:usize,
 }
 enum CookPin {
     Fresh { _permit:TemporaryCpu },
@@ -161,6 +166,7 @@ impl State {
         self.scene.as_mut().context("R2 police return Scene absent")?.return_police_to_legacy(epoch,id,car,ground).map_err(|e|anyhow::anyhow!("R2 police genuine return: {e:?}"))
     }
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.scene.iter().flat_map(|s|s.r2_ridden_ids())}
+    pub fn r2_prop_centres(&self)->impl Iterator<Item=[f64;2]>+'_ {self.scene.iter().flat_map(|s|s.r2_prop_centres())}
     pub fn r2_owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.scene.as_ref().and_then(Scene::r2_owned_id)}
     pub fn prepare_r2_pair(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,
         owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>)->Result<bool>{
@@ -226,6 +232,8 @@ impl State {
     pub fn r2_contacts_stamp(&self)->Result<(u64,u64)>{self.scene.as_ref().context("R2 Scene absent")?.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("R2 actual contact stamp: {e:?}"))}
     pub fn r2_next_sequence(&self)->Result<u64>{self.scene.as_ref().context("R2 Scene absent")?.steps().checked_add(1).context("R2 sequence exhausted")}
     pub fn r2_contacts(&self)->impl Iterator<Item=&crate::native_physics::actors::Contact>{self.scene.iter().flat_map(|s|s.r2_contacts())}
+    pub fn r2_tram_covers(&self,epoch:u32,id:sop_core::trams::TramId,roots:[[f64;2];3],velocity:[f64;2])->bool{self.scene.as_ref().is_some_and(|s|s.r2_tram_covers(epoch,id,roots,velocity))}
+    pub fn r2_tram_shove(&mut self,key:Option<sop_core::city_identity::CityActorId>,car:&mut Car,right:[f64;2])->Result<()>{self.scene.as_mut().context("R2 tram shove Scene absent")?.r2_tram_shove(key,car,right).map_err(|e|anyhow::anyhow!("R2 actual Source tram shove: {e:?}"))}
     pub fn new(requested: bool) -> Self {
         Self {
             requested,
@@ -349,6 +357,7 @@ impl State {
         if !scene.actor_bank_ready(){return Ok(false);}
         match scene.retain_boards(epoch,boards,walker){Ok(())=>Ok(true),Err(crate::native_physics::Error::Pinned(_))=>Ok(false),Err(e)=>anyhow::bail!("typed board retirement: {e:?}")}
     }
+    pub fn bench_preparation_bytes(&self,epoch:u64,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>],model:&sop_world::models::furniture_benches::PreparedBenches)->Result<usize>{self.scene.as_ref().context("bench actual Scene absent")?.bench_preparation_bytes(epoch,sources,wanted,model).map_err(|e|anyhow::anyhow!("bench current Source cold invoice: {e:?}"))}
     pub fn bench_transaction_needed(&self,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>])->bool{self.scene.as_ref().is_some_and(|s|!s.bench_plan_current(sources,wanted))}
     pub fn hold_benches(&mut self,wait:bool){self.benches_wait=wait;}
     pub fn enable_benches(&mut self,enabled:bool){self.benches_enabled=enabled;}
@@ -665,14 +674,15 @@ impl State {
         home_rows.extend(receipt.instances().iter().map(|r| r.row));
         // All actual consumers preflight before replacing the old CPU owner.
         // The global map/Coverage are shared and separately charged. The actual
-        // Scene pin grid and bounded body/chunk/host records stay inside64MiB.
+        // Scene pin grid and body/chunk/host records fit the declared mode reservation.
         let records = (index.cols as usize)
             .checked_mul(index.rows as usize)
-            .and_then(|n| n.checked_add(64 * 1024))
+            .and_then(|n| n.checked_add(scene_inline_bytes()))
             .and_then(|n| n.checked_add(128 * 1024))
             .context("R1 owner-record bound overflow")?;
         ensure!(records <= crate::native_physics::OWNER_RECORD_BYTES, "R1 owner-record reservation limit");
-        ensure!(records.checked_add(if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}).and_then(|n|n.checked_add(Scene::step_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::board_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default()))).is_some_and(|n|n<=crate::native_physics::OWNER_RECORD_BYTES),"full local Scene/host/doorstep record reservation limit");
+        ensure!(records.checked_add(if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}).and_then(|n|n.checked_add(Scene::step_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::board_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default()))).is_some_and(|n|n<=record_budget(self.r2_requested)),"full local Scene/host/doorstep record reservation limit");
+        ensure!(scope.scene_reservation_bytes()==scene_reservation(self.r2_requested),"Scene mode requires its actual prepaid cache reservation before allocation");
         let Some(charge)=scope.scene_credit(cache)? else{self.ready=false;return Ok(());};
         let assets = Arc::new(bins::Assets::prepare(model)?);
         for &row in &home_rows {
@@ -683,11 +693,12 @@ impl State {
             index.clone(),
             assets.clone(),
             crate::native_physics::Limits {
-                shape_bytes: SHAPES,
+                shape_bytes: shape_budget(self.r2_requested),
                 ..Default::default()
             },
         )
         .map_err(|e| anyhow::anyhow!("R1 scene: {e:?}"))?;
+        if self.r2_requested{scene.configure_r2_budget().map_err(|e|anyhow::anyhow!("R2 budget before owner allocation: {e:?}"))?;}
         if !self.r2_requested {let (car,role)=legacy.context("R1 requires its actual original body")?; scene
             .prepare_legacy_hatch(epoch, car, role)
             .map_err(|e| anyhow::anyhow!("R1 original Hatch: {e:?}"))?; }
@@ -698,7 +709,10 @@ impl State {
         failed.try_reserve_exact(64)?;
         let mut last_knocks = Vec::new();
         last_knocks.try_reserve_exact(32)?;
-        let actual_records = std::mem::size_of::<Self>()
+        // State embeds Option<Scene>; Scene::status already includes the SAME
+        // Scene payload. Keep only the surrounding State bytes here, then its
+        // sole Scene invoice and the genuinely separate retained heap owners.
+        let actual_records = std::mem::size_of::<Self>()-std::mem::size_of::<Scene>()
             + scene.status().owned_bytes
             + assets.owned_bytes()
             + nearby.retained_bytes()
@@ -707,7 +721,7 @@ impl State {
             + home_rows.capacity() * std::mem::size_of::<u32>()
             + last_knocks.capacity() * std::mem::size_of::<crate::native_physics::Knock>();
         ensure!(
-            actual_records + 128 * 1024 <= records,
+            actual_records <= records,
             "R1 actual owner records exceed reserved category"
         );
         if let Some(p) = &self.pending {
@@ -946,6 +960,7 @@ impl State {
                 cancel: cancel.clone(),
                 source_bytes: p.cpu_budget_bytes,
                 conversion_bytes,
+                scene_reservation_bytes:self._charge.as_ref().unwrap().bytes(),
             });
             return Ok(Some(Work {
                 key,
@@ -1143,6 +1158,6 @@ impl State {
         !self.requested || (self.ready && !self.support_unready && (!self.benches_enabled||(!self.benches_wait&&self.scene.as_ref().is_some_and(Scene::benches_current))))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_ref().map(Scene::step_status),"boards":self.scene.as_ref().map(Scene::board_status),"benches":self.scene.as_ref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"owner_record_reservation_bytes":crate::native_physics::OWNER_RECORD_BYTES,"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+64*1024+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default())),"shape_reservation_limit_bytes":SHAPES,"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|_|CookLimits::default().reservation_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_ref().map(Scene::step_status),"boards":self.scene.as_ref().map(Scene::board_status),"benches":self.scene.as_ref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":self._charge.as_ref().map_or(0,|c|c.bytes()),"owner_record_reservation_bytes":record_budget(self.r2_requested),"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+scene_inline_bytes()+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default())),"shape_reservation_limit_bytes":shape_budget(self.r2_requested),"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|_|CookLimits::default().reservation_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {p.scene_reservation_bytes}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

@@ -354,6 +354,12 @@ impl Streaming {
     pub fn new_with_physics(
         seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,
     )->Result<Self> {
+        Self::new_with_physics_mode(seed,location,facade_cache,trace,physics,false)
+    }
+    pub fn new_with_physics_mode(
+        seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,r2:bool,
+    )->Result<Self> {
+        anyhow::ensure!(!r2||physics,"R2 Scene reservation requires physics");
         let shell_request=if seed.shell_requested{sop_world::building_shell::Request::Requested}else{Default::default()};let standing_request=seed.world.standing_request;let land_use_request=seed.world.land_use_request;let mapped_fences_request=seed.world.mapped_fences_request;let static_tram_request=seed.world.static_tram_request;
         let index = seed.world.index.clone();
         let sources = seed.source_context.clone();
@@ -371,8 +377,8 @@ impl Streaming {
         })?;
         let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
         let map_scope=if physics {
-            Some(crate::native_physics_main::MapScope::prepare(index.clone(),coverage.clone(),sources.clone(),
-                bin_catalogue.clone().ok_or_else(||anyhow::anyhow!("R1 mapped catalogue unavailable: {:?}",bin_catalogue_error))?,&cache)?)
+            Some(crate::native_physics_main::MapScope::prepare_for_mode(index.clone(),coverage.clone(),sources.clone(),
+                bin_catalogue.clone().ok_or_else(||anyhow::anyhow!("R1 mapped catalogue unavailable: {:?}",bin_catalogue_error))?,&cache,r2)?)
         }else{None};
         let bin_catalogue_charge = bin_catalogue.as_ref().filter(|_|!physics)
             .map(|catalogue| {
@@ -599,14 +605,18 @@ impl Streaming {
             self.add_passage_ground_demands(&mut demand)?;
             // These are normal retirement tickets, not discarded actors. All
             // actual support and Source owner pins above remain required.
-            if self.worker_pool.priority() {
+            // A refused mandatory actor transaction needs residency room, not
+            // the source cooker's entire worker reservation. The typed exact
+            // byte request remains with its real owner until admission.
+            let mandatory_residency=self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some();
+            if mandatory_residency {
                 demand.retain(|d| d.required);
             }
             // Optional wall anchors can cross a source tile edge. They may use
             // spare residency only; they never displace actor/camera demand.
             let mut wanted: std::collections::BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
             for neighbor in self.wires.neighbor_demands(&self.cache) {
-                if self.worker_pool.priority() {
+                if mandatory_residency {
                     break;
                 }
                 if wanted.contains(&neighbor.tile) || wanted.len() >= 49 {

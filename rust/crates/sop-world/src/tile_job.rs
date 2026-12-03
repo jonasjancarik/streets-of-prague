@@ -421,7 +421,8 @@ impl TileBytes {
             .checked_mul(16)
             .context("metadata budget overflow")?;
         let coverage_bytes=checked_bytes(coverage.iter().map(crate::native_wires::Coverage::temporary_bytes))?;
-        metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes))])?;
+        let shell_input_bytes=self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes));
+        metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),shell_input_bytes])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
         let source_ground_inputs=(||->Result<()>{
             if !capture_physics&&!self.source_ground_requested&&self.passages.prepared.is_none(){return Ok(());}
@@ -775,6 +776,10 @@ impl TileBytes {
             facade_chunks.append(&mut chunks);Ok(Some(Box::new(receipt)))
         })().map_err(|e|format!("{e:#}"));
         self.shell=Ok(None);
+        // The temporary nine-tile footprints/map rays have actually dropped.
+        // The retained close Source/walls are independently charged below.
+        // Preserve the full input overlap during preparation, not residency.
+        metadata_budget=metadata_budget.checked_sub(shell_input_bytes).context("dropped shell input accounting")?;
         let shell_context_bytes=shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_deref().map_or(0,crate::building_shell::Receipt::retained_context_bytes));
         if let Some(p)=world.passages.prepared.clone(){
             let live=checked_bytes([world.retained_bytes()?,metadata_budget,shell_context_bytes,navigation_bytes,parking_bytes,sound_bytes,
