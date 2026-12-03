@@ -11,11 +11,15 @@ paused shared game. Native OpenXR is not a substitute for this browser path.
 
 Initial tracking orientation is aligned to the game heading. Reference resets
 recenter the tracking origin; headset motion never teleports the player body.
-Current controls are keyboard fallback and xr-standard left-stick movement /
-driving, squeeze handbrake, right select interaction and left select jump.
-The remaining Source phone/standard-controller turning, hands-free look-down
-walking, experimental Daydream adapter, haptics, headset UX and eye/head collision
-still need implementation/acceptance. Full browser city/Rapier/audio remain
+Current controls include keyboard and standard-controller fallback, xr-standard
+left-stick movement/driving, smooth right-stick turning, squeeze handbrake,
+right select interaction and left select jump. Source phone fallback toggles
+hands-free walking after looking down for one second without controller input;
+pause/visibility clear that walking latch. `?daydream` offers the existing
+experimental Bluetooth19-byte controller protocol, app-run and30-degree volume
+turns, with permission/disconnection handling. These controls are being checked;
+physical controller/Daydream, haptics, headset UX and eye/head collision still
+need acceptance/implementation. Full browser city/Rapier/audio remain
 separate required B1 work. This adapter does not close those gates.
 
 ## Checked integration, 3 December

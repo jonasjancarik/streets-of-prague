@@ -13,7 +13,7 @@ function clearCamera(){drag=null;fingers.clear();spread=0;}
 function setView(v){if(xr.active||xr.busy)return;clearCamera();game.view(v);}
 const audio=new BrowserAudio(document.querySelector('#sound'));
 const touch=new BrowserTouch(document.querySelector('#touch'),{force:query.has('touch'),allowed:()=>!!game&&!paused&&!recovering&&!contextLost&&!xrPreparing&&!stopped&&!xr.active,activate:e=>void audio.activate(e),interact:()=>game.interact(),jump:()=>game.jump(),view:()=>{viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);},pause:()=>{if(game&&!recovering&&!contextLost&&!xrPreparing)pause(!paused);}});
-const xr=new BrowserXR(document.querySelector('#vr'),{game:()=>game,controls,notify,
+const xr=new BrowserXR(document.querySelector('#vr'),{game:()=>game,controls,pollPad,notify,
  hold:()=>{xrPreparing=true;cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();},
  prepared:()=>{xrPreparing=false;audioGate();},
  visibility:()=>{keys.clear();touch.clear();game.gamepad_suspend();game.pause(paused||xr.session?.visibilityState!=='visible');audioGate();},
@@ -34,7 +34,7 @@ function save(){if(recovering||contextLost||xrPreparing)throw Error('Graphics ar
 function load(){touch.clear();clearCamera();if(recovering||contextLost||xrPreparing)throw Error('Graphics are restoring');const slot=localStorage.getItem('rust-browser:last-slot')||'auto';game.load_slot(slot);previous=undefined;notify('Loaded');return slot;}
 document.querySelector('#save').addEventListener('click',()=>{try{save();}catch(e){notify(String(e));}});
 document.querySelector('#load').addEventListener('click',()=>{try{load();}catch(e){notify(String(e));}});
-function pause(value){if(xrPreparing)return;paused=value;touch.paused(value);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();if(!recovering&&!contextLost&&!xrPreparing)game.pause(value);}
+function pause(value){if(xrPreparing)return;paused=value;xr.clearInput();touch.paused(value);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();if(!recovering&&!contextLost&&!xrPreparing)game.pause(value);}
 function controls(){return [Number(keys.has('KeyW')||keys.has('ArrowUp'))-Number(keys.has('KeyS')||keys.has('ArrowDown')),Number(keys.has('KeyA')||keys.has('ArrowLeft'))-Number(keys.has('KeyD')||keys.has('ArrowRight')),keys.has('Space'),keys.has('ShiftLeft')||keys.has('ShiftRight'),keys.has('AltLeft')||keys.has('AltRight')];}
 function pollPad(dt){
  let raw=null;
@@ -45,7 +45,7 @@ function pollPad(dt){
   if(![...axes,...triggers].every(Number.isFinite)||axes.some(x=>Math.abs(x)>1)||triggers.some(x=>x<0||x>1))continue;
   raw={id:i,axes,triggers,buttons:p.buttons.slice(0,16).reduce((bits,b,j)=>bits|(b.pressed?1<<j:0),0)};break;
  }
- const state=JSON.parse(game.gamepad(JSON.stringify(raw),document.hasFocus()&&!document.hidden,dt));
+ const state=JSON.parse(game.gamepad(JSON.stringify(raw),xr.active?xr.session?.visibilityState==='visible':document.hasFocus()&&!document.hidden,dt));
  for(const change of state.changes){if(!change.down)continue;
   if(change.key==='KeyE'&&!paused)game.interact();
   if(change.key==='Space'&&!paused)game.jump();

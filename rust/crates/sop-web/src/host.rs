@@ -133,6 +133,7 @@ impl WebGame {
     }
 
     pub fn driving(&self) -> bool { self.game.driving }
+    pub fn paused(&self) -> bool { self.game.paused }
 
     pub fn keyboard_used(&mut self) {
         self.pad.keyboard_used();
@@ -243,6 +244,12 @@ impl WebGame {
         self.session
             .restore(&self.mvp, &mut self.game, raw)
             .map_err(js_error)?;
+        if let Some(x)=self.xr_graphics.as_mut(){
+            // Source saves replace gameplay, not the live headset/eye owner.
+            self.game.view=View::Eye;x.seat_turn=0.;x.driving=self.game.driving;
+            x.foot_heading=self.game.walker.h-x.head_heading;
+            x.anchor_heading=if x.driving{self.game.car.h-x.head_heading}else{x.foot_heading};
+        }
         self.accumulator = 0.;
         self.pad.focus_lost();
         self.jump_pending = false;
@@ -381,7 +388,7 @@ impl WebGame {
                     "movement awaits collision support"
                 );
                 use sop_app::gamepad::KeyCode;
-                let mut controls = self.pad.merge(Controls {
+                let raw_controls = Controls {
                     throttle: throttle + f64::from(self.pad.key_down(KeyCode::ArrowUp))
                         - f64::from(self.pad.key_down(KeyCode::ArrowDown)),
                     steer: steer + f64::from(self.pad.key_down(KeyCode::ArrowLeft)),
@@ -390,7 +397,8 @@ impl WebGame {
                     strafe,
                     jump: std::mem::take(&mut self.jump_pending),
                     ..Default::default()
-                });
+                };
+                let mut controls=if self.xr_graphics.is_some(){raw_controls}else{self.pad.merge(raw_controls)};
                 let car=&self.game.car;
                 controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
                 controls.throttle = controls.throttle.clamp(-1., 1.);

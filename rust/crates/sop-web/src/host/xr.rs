@@ -8,10 +8,11 @@ pub(super) struct Graphics {
     pub(super) eye_frames:u64,
     view:View,
     origin:DVec3,
-    foot_heading:f64,
-    anchor_heading:f64,
-    driving:bool,
-    head_heading:f64,
+    pub(super) foot_heading:f64,
+    pub(super) anchor_heading:f64,
+    pub(super) driving:bool,
+    pub(super) head_heading:f64,
+    pub(super) seat_turn:f64,
 }
 fn matrix(raw:&js_sys::Float32Array)->Result<DMat4>{
     ensure!(raw.length()==16,"XR matrix length");
@@ -33,9 +34,9 @@ impl WebGame {
     pub fn xr_head(&mut self,head:js_sys::Float32Array)->Result<(),JsValue>{
         let head=transform(&head).map_err(js_error)?;
         let x=self.xr_graphics.as_mut().ok_or_else(||js_error("XR renderer absent"))?;
-        if x.driving&&!self.game.driving{x.foot_heading=x.anchor_heading;}
+        if x.driving!=self.game.driving{if x.driving{x.foot_heading=x.anchor_heading;}x.seat_turn=0.;}
         x.driving=self.game.driving;
-        x.anchor_heading=if x.driving{self.game.car.h-x.head_heading}else{x.foot_heading};
+        x.anchor_heading=if x.driving{self.game.car.h-x.head_heading+x.seat_turn}else{x.foot_heading};
         let forward=DQuat::from_rotation_y(x.anchor_heading-std::f64::consts::FRAC_PI_2)*head.transform_vector3(-DVec3::Z);
         let heading=(-forward.z).atan2(forward.x);
         let body=if self.game.driving{self.game.car.h}else{self.game.walker.h};
@@ -46,6 +47,13 @@ impl WebGame {
         self.draw_xr_eye(projection,eye,width,height).map_err(js_error)
     }
     pub fn xr_lost(&self)->bool{self.xr_graphics.as_ref().is_some_and(|x|x.gpu.renderer.device_loss().is_lost())}
+    pub fn xr_turn(&mut self,angle:f64)->Result<(),JsValue>{
+        if !angle.is_finite()||angle.abs()>std::f64::consts::FRAC_PI_2{return Err(js_error("invalid bounded XR turn"));}
+        if self.game.paused{return Ok(());}
+        let x=self.xr_graphics.as_mut().ok_or_else(||js_error("XR renderer absent"))?;
+        if self.game.driving{x.seat_turn+=angle;}else{x.foot_heading+=angle;}
+        x.anchor_heading+=angle;Ok(())
+    }
     pub fn xr_recenter(&mut self,head:js_sys::Float32Array)->Result<(),JsValue>{
         let head=transform(&head).map_err(js_error)?;
         let forward=head.transform_vector3(-DVec3::Z);
@@ -53,7 +61,7 @@ impl WebGame {
         let x=self.xr_graphics.as_mut().ok_or_else(||js_error("XR renderer absent"))?;
         x.origin=head.w_axis.truncate();
         x.head_heading=(-forward.z).atan2(forward.x)-std::f64::consts::FRAC_PI_2;
-        x.anchor_heading=heading-x.head_heading;x.foot_heading=x.anchor_heading;
+        x.anchor_heading=heading-x.head_heading;x.foot_heading=x.anchor_heading;x.seat_turn=0.;
         Ok(())
     }
     pub fn xr_end(&mut self){
@@ -73,7 +81,7 @@ impl WebGame {
         let forward=head.transform_vector3(-DVec3::Z);
         let head_heading=(-forward.z).atan2(forward.x)-std::f64::consts::FRAC_PI_2;
         let anchor_heading=heading-head_heading;
-        self.xr_graphics=Some(Box::new(Graphics{gpu,eye_frames:0,view:self.game.view,origin:head.w_axis.truncate(),foot_heading:anchor_heading,anchor_heading,head_heading,driving:self.game.driving}));
+        self.xr_graphics=Some(Box::new(Graphics{gpu,eye_frames:0,view:self.game.view,origin:head.w_axis.truncate(),foot_heading:anchor_heading,anchor_heading,head_heading,seat_turn:0.,driving:self.game.driving}));
         self.game.view=View::Eye;
         Ok(())
     }
