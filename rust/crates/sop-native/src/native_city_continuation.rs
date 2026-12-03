@@ -3,10 +3,6 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
     Medical,
-    #[allow(
-        dead_code,
-        reason = "The peer-owned actual ejection continuation installs this same agreed phase"
-    )]
     Contacts,
 }
 #[derive(Clone, Copy, Debug)]
@@ -14,4 +10,28 @@ pub(crate) struct CityContinuation {
     pub epoch: u32,
     pub dt: f64,
     pub phase: Phase,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct ContactFrame {
+    pub epoch: u32,
+    pub dt: f64,
+    pub scope: (u64, u64),
+    pub at: [f64; 2],
+    pub camera: sop_core::Camera,
+    pub radius: f64,
+    pub receipt: crate::native_traffic::Receipt,
+    pub initialized: bool,
+}
+/// The same linear life/refill token waits behind the actual contact cursor.
+/// It is never cloned, discarded on a readiness hold or reconstructed later.
+pub(crate) struct ContactPrefix {
+    pub frame: ContactFrame,
+    pub population: Option<crate::native_traffic::Population>,
+}
+
+pub(crate) fn contact_record_bytes() -> usize {
+    std::mem::size_of::<Option<ContactPrefix>>()
+        + std::mem::size_of::<Option<sop_core::network::GraphMemory>>()
+        + crate::native_motion::NativeMotion::continuation_bytes()
+        + crate::native_motion_bridge::NativeMotionBridge::continuation_bytes()
 }

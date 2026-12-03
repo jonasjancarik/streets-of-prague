@@ -42,9 +42,9 @@ pub struct TramBody {
 /// copied into a second queue, and absent contacts are distinct from an absent
 /// three-part proxy group.
 pub trait RigidContacts {
-    fn stamp(&self) -> Result<(u64,u64),Error>;
-    fn covers(&self,epoch:u32,body:&TramBody)->bool;
-    fn contact(&self,epoch:u32,id:TramId,car:Key)->Option<body_contact::Contact>;
+    fn stamp(&self) -> Result<(u64, u64), Error>;
+    fn covers(&self, epoch: u32, body: &TramBody) -> bool;
+    fn contact(&self, epoch: u32, id: TramId, car: Key) -> Option<body_contact::Contact>;
 }
 #[derive(Clone, Copy)]
 pub struct Frame<'a> {
@@ -53,7 +53,7 @@ pub struct Frame<'a> {
     sequence: u64,
     bodies: &'a [TramBody],
     rider: Option<TramId>,
-    rigid:Option<&'a dyn RigidContacts>,
+    rigid: Option<&'a dyn RigidContacts>,
 }
 impl<'a> Frame<'a> {
     pub fn bodies(&self) -> &'a [TramBody] {
@@ -62,8 +62,13 @@ impl<'a> Frame<'a> {
     pub fn riding(&self) -> bool {
         self.rider.is_some()
     }
-    pub fn with_rigid(mut self,rigid:&'a dyn RigidContacts)->Self{self.rigid=Some(rigid);self}
-    pub fn rigid(&self)->bool{self.rigid.is_some()}
+    pub fn with_rigid(mut self, rigid: &'a dyn RigidContacts) -> Self {
+        self.rigid = Some(rigid);
+        self
+    }
+    pub fn rigid(&self) -> bool {
+        self.rigid.is_some()
+    }
     pub(crate) fn new(
         scope: &'a Arc<()>,
         epoch: u32,
@@ -77,7 +82,7 @@ impl<'a> Frame<'a> {
             sequence,
             bodies,
             rider,
-            rigid:None,
+            rigid: None,
         }
     }
 }
@@ -91,7 +96,7 @@ pub struct Contact {
     pub controlled: bool,
     /// Applied by the same rigid owner after the original Source contact
     /// phase. The legacy branch has already applied its own lateral velocity.
-    pub rigid_shove:bool,
+    pub rigid_shove: bool,
 }
 fn car_key(key: Key) -> CarKey {
     CarKey(match key {
@@ -99,20 +104,41 @@ fn car_key(key: Key) -> CarKey {
         Key::City(id) => id.encoded(),
     })
 }
+#[derive(Clone, Copy, Default)]
+pub(super) struct Cursor {
+    tram: usize,
+    candidate: usize,
+    foreground: bool,
+    retry: Option<Key>,
+}
 impl NativeMotion {
     pub fn prepare_trams(&mut self, budget: &sop_core::network::GraphBudget) -> Result<(), Error> {
-        self.prepare_tram_events(budget,self.limits.events)
+        self.prepare_tram_events(budget, self.limits.events)
     }
-    pub fn prepare_rigid_trams(&mut self,budget:&sop_core::network::GraphBudget)->Result<(),Error>{
-        let capacity=MAX_TRAMS.checked_mul(contact_capacity::HOST_CAR_BODIES).and_then(|n|n.checked_add(self.limits.events)).ok_or(Error::Limit)?;
-        self.prepare_tram_events(budget,capacity)
+    pub fn prepare_rigid_trams(
+        &mut self,
+        budget: &sop_core::network::GraphBudget,
+    ) -> Result<(), Error> {
+        let capacity = MAX_TRAMS
+            .checked_mul(contact_capacity::HOST_CAR_BODIES)
+            .and_then(|n| n.checked_add(self.limits.events))
+            .ok_or(Error::Limit)?;
+        self.prepare_tram_events(budget, capacity)
     }
-    pub fn tram_event_reservation_bytes(&self)->usize{self.tram_events.capacity()*std::mem::size_of::<Contact>()}
-    fn prepare_tram_events(&mut self,budget:&sop_core::network::GraphBudget,capacity:usize)->Result<(),Error>{
-        if self.tram_charge.is_some()&&self.tram_events.capacity()>=capacity {
+    pub fn tram_event_reservation_bytes(&self) -> usize {
+        self.tram_events.capacity() * std::mem::size_of::<Contact>()
+    }
+    fn prepare_tram_events(
+        &mut self,
+        budget: &sop_core::network::GraphBudget,
+        capacity: usize,
+    ) -> Result<(), Error> {
+        if self.tram_charge.is_some() && self.tram_events.capacity() >= capacity {
             return Ok(());
         }
-        if !self.tram_events.is_empty(){return Err(Error::Sequence);}
+        if !self.tram_events.is_empty() {
+            return Err(Error::Sequence);
+        }
         let bytes = capacity
             .checked_mul(std::mem::size_of::<Contact>())
             .ok_or(Error::Limit)?;
@@ -156,11 +182,15 @@ impl NativeMotion {
         if host.game().paused {
             return Ok(());
         }
-        let rigid_stamp=frame.rigid.map(|rigid|rigid.stamp()).transpose()?;
-        if rigid_stamp.is_some_and(|(owner,sequence)|owner!=u64::from(frame.epoch)||sequence==0){return Err(Error::Sequence);}
+        let rigid_stamp = frame.rigid.map(|rigid| rigid.stamp()).transpose()?;
+        if rigid_stamp
+            .is_some_and(|(owner, sequence)| owner != u64::from(frame.epoch) || sequence == 0)
+        {
+            return Err(Error::Sequence);
+        }
         // The sealed rigid batch, rather than a newly minted Source view, owns
         // once-only effects under R2. Legacy keeps its original body sequence.
-        let contact_sequence=rigid_stamp.map_or(frame.sequence,|(_,sequence)|sequence);
+        let contact_sequence = rigid_stamp.map_or(frame.sequence, |(_, sequence)| sequence);
         if self.phase_generation == 0
             || self.advanced
             || self.standing_pending
@@ -171,7 +201,9 @@ impl NativeMotion {
                 .is_some_and(|(scope, epoch, sequence)| {
                     Arc::ptr_eq(scope, frame.scope)
                         && (*epoch > frame.epoch
-                            || *epoch == frame.epoch && *sequence >= contact_sequence)
+                            || *epoch == frame.epoch
+                                && (*sequence > contact_sequence
+                                    || *sequence == contact_sequence && self.tram_cursor.is_none()))
                 })
         {
             return Err(Error::Sequence);
@@ -202,196 +234,259 @@ impl NativeMotion {
                 return Err(Error::Provider);
             }
         }
-        self.last_tram = Some((frame.scope.clone(), frame.epoch, contact_sequence));
-        self.tram_events.clear();
-        if rigid_stamp.is_some(){effects.begin_external_contacts(rigid_stamp)?;}
+        let fresh = self.tram_cursor.is_none();
+        if fresh {
+            self.last_tram = Some((frame.scope.clone(), frame.epoch, contact_sequence));
+            self.tram_events.clear();
+            if rigid_stamp.is_some() {
+                effects.begin_external_contacts(rigid_stamp)?;
+            }
+        }
+        let mut cursor = self.tram_cursor.take().unwrap_or_default();
         let result = (|| {
-            for t in frame.bodies {
-                self.candidates.values.clear();
-                traffic.candidates(t.point, 20., &mut self.candidates)?;
-                self.seen.fill(None);
-                let mut foreground = false;
-                for ci in 0..self.candidates.values.len() {
-                    let key = self.candidates.values[ci];
-                    match key {
-                        Key::Foreground => {
-                            if foreground {
-                                continue;
-                            }
-                            foreground = true;
-                        }
-                        Key::City(id) => {
-                            let slot = id.slot() as usize;
-                            if slot >= self.seen.len() {
-                                return Err(Error::Provider);
-                            }
-                            if self.seen[slot] == Some(id) {
-                                continue;
-                            }
-                            self.seen[slot] = Some(id);
-                        }
-                    }
-                    // Genuine retired snapshot members are skipped only through the existing
-                    // exact full-ID retirement witness, never inferred missing-body success.
-                    if let Key::City(id) = key
-                        && traffic.retired_before_contacts(id)
-                        && self.index(id).is_none()
-                        && host.body(key).is_none()
-                    {
-                        continue;
-                    }
-                    let body = self.actual_body(host, traffic, key)?;
-                    let car = body.car;
-                    if (car.x - t.point[0]).abs() >= 22.
-                        || (car.y - t.point[1]).abs() >= 22.
-                        || body_contact::apart(body.support.height, t.height)
-                    {
-                        continue;
-                    }
-                    let rigid_contact=if let Some(motion)=car.external_motion {
-                        let rigid=frame.rigid.ok_or(Error::Provider)?;
-                        if rigid.stamp()? != (motion.owner,motion.sequence)
-                            || motion.owner!=u64::from(frame.epoch)
-                            || !rigid.covers(frame.epoch,t) {return Err(Error::Sequence);}
-                        match rigid.contact(frame.epoch,t.key.id(),key){Some(contact)=>Some(contact),None=>continue}
-                    }else{None};
-                    let circles = car.collision_circles().map_err(Error::Contact)?;
-                    let touching = t.circles.iter().any(|a| {
-                        circles
-                            .points()
-                            .iter()
-                            .any(|b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.25 + circles.radius)
-                    });
-                    let city = if let Key::City(id) = key {
-                        Some(id)
-                    } else {
-                        None
-                    };
-                    let loose = city.and_then(|id| self.index(id));
-                    let is_traffic = host.body(key).is_none() && loose.is_none();
-                    let shove = t.shove[..t.shove_count].contains(&Some(car_key(key)));
-                    let d = (car.x - t.point[0]).hypot(car.y - t.point[1]);
-                    let closing = ((t.velocity[0] - car.vx) * (car.x - t.point[0])
-                        + (t.velocity[1] - car.vy) * (car.y - t.point[1]))
-                        / if d == 0. { 1. } else { d };
-                    if is_traffic && rigid_contact.map_or(!touching || closing < 1. && !shove,|hit|hit.hit<1.&&!shove) {
-                        continue;
-                    }
-                    if !touching && rigid_contact.is_none() {
-                        continue;
-                    }
-                    if body.held || !native_car::ready(car, world, 0.05) {
-                        return Err(Error::Unready);
-                    }
-                    presentation::car_transform(car, body.support, world)
-                        .map_err(|_| Error::MissingBody)?;
-                    if if frame.rigid.is_some(){self.tram_events.len()==self.tram_events.capacity()}else{self.events.len()+self.tram_events.len()==self.limits.events} {
-                        return Err(Error::Limit);
-                    }
-                    if is_traffic {
-                        if self.loose.len() + self.reserved_returns() == self.limits.loose {
-                            return Err(Error::Limit);
-                        }
-                        effects.preflight(key, car)?;
-                    }
-                    let mut index = loose;
-                    let mut detached = None;
-                    if is_traffic {
-                        let id = city.ok_or(Error::Provider)?;
-                        let vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
-                        if vehicle.id() != id {
-                            return Err(Error::Provider);
-                        }
-                        let i = self.loose.len();
-                        self.loose.push(LooseVehicle {
-                            vehicle,
-                            settled: false,
-                            held: false,
-                            transform: None,
-                            active: false,
-                            already_advanced: false,
-                        });
-                        self.indices[id.slot() as usize] = Some(i);
-                        index = Some(i);
-                        detached = Some(id);
-                        let car = &mut self.loose[i].vehicle.car;
-                        effects.throw_rider(key, car, t.velocity, 0)?;
-                    }
-                    let controlled = host.controls(key);
-                    let car = if host.body(key).is_some() {
-                        host.car_mut(key).ok_or(Error::Provider)?
-                    } else if let Some(i) = index {
-                        &mut self.loose[i].vehicle.car
-                    } else {
-                        return Err(Error::Provider);
-                    };
-                    let role = if controlled {
-                        Role::Player
-                    } else {
-                        Role::Loose
-                    };
-                    let contact = if let Some(contact)=rigid_contact{contact}else{body_contact::resolve_tram(
-                        body_contact::KinematicTram {
-                            position: t.point,
-                            velocity: t.velocity,
-                            circles: &t.circles,
-                        },
-                        car,
-                        role,
-                        &circles,
-                    )
-                    .map_err(Error::Contact)?};
-                    if contact.hit >= 1. && !controlled {
-                        car.tip_cycle(car.x - contact.point[0], car.y - contact.point[1])
-                            .map_err(|_| Error::Provider)?;
-                    }
-                    let rigid_shove=rigid_contact.is_some()&&contact.hit>0.&&shove;
-                    if contact.hit > 0. && shove && rigid_contact.is_none() {
-                        let ang = t.parts[2].angle;
-                        let right = [ang.sin(), -ang.cos()];
-                        let lat = car.vx * right[0] + car.vy * right[1];
-                        if lat < 1.2 {
-                            car.vx += right[0] * (1.2 - lat);
-                            car.vy += right[1] * (1.2 - lat);
-                        }
-                    }
-                    let mass = 30000f64.max(car.mass());
-                    if contact.hit > 0. {
-                        self.tram_events.push(Contact {
-                            tram: t.key.clone(),
-                            car: key,
-                            contact,
-                            detached,
-                            mass,
-                            controlled,
-                            rigid_shove,
-                        });
-                    }
-                    if controlled {
-                        host.game_mut().last_impact = host.game().last_impact.max(contact.hit);
-                    }
-                    if host.body(key).is_some() {
-                        host.refresh_transform(key, world)?;
-                    }
-                    if let Some(i) = index {
-                        let v = &mut self.loose[i];
-                        v.settled = false;
-                        v.transform = Some(
-                            presentation::car_transform(&v.vehicle.car, &v.vehicle.support, world)
-                                .map_err(|_| Error::MissingBody)?,
-                        );
-                        if detached.is_some() {
-                            v.vehicle.complete_source_contact_release();
-                        }
-                    }
+            while cursor.tram < frame.bodies.len() {
+                let t = &frame.bodies[cursor.tram];
+                if cursor.candidate == 0 && cursor.retry.is_none() {
+                    self.candidates.values.clear();
+                    traffic.candidates(t.point, 20., &mut self.candidates)?;
+                    self.seen.fill(None);
+                    cursor.foreground = false;
                 }
+                while cursor.candidate < self.candidates.values.len() {
+                    let key = if let Some(key) = cursor.retry {
+                        key
+                    } else {
+                        let key = self.candidates.values[cursor.candidate];
+                        match key {
+                            Key::Foreground => {
+                                if cursor.foreground {
+                                    cursor.candidate += 1;
+                                    continue;
+                                }
+                                cursor.foreground = true;
+                            }
+                            Key::City(id) => {
+                                let slot = id.slot() as usize;
+                                if slot >= self.seen.len() {
+                                    return Err(Error::Provider);
+                                }
+                                if self.seen[slot] == Some(id) {
+                                    cursor.candidate += 1;
+                                    continue;
+                                }
+                                self.seen[slot] = Some(id);
+                            }
+                        }
+                        cursor.retry = Some(key);
+                        key
+                    };
+                    self.tram_candidate(host, traffic, world, effects, frame, t, key)?;
+                    cursor.retry = None;
+                    cursor.candidate += 1;
+                }
+                cursor.tram += 1;
+                cursor.candidate = 0;
+            }
+            if frame.rigid.is_some() {
+                effects.end_external_contacts()?;
             }
             Ok(())
         })();
-        let result=result.and_then(|()|if frame.rigid.is_some(){effects.end_external_contacts()}else{Ok(())});
-        if let Err(e) = result {
-            self.fatal = Some(e)
+        if matches!(result, Err(Error::Held)) {
+            self.tram_cursor = Some(cursor);
+        } else if let Err(e) = result {
+            self.fatal = Some(e);
         }
         result
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Same Source tram callback owners and frozen body"
+    )]
+    fn tram_candidate(
+        &mut self,
+        host: &mut impl HostBodies,
+        traffic: &mut impl TrafficAccess,
+        world: &impl Ground,
+        effects: &mut impl CycleEffects,
+        frame: Frame<'_>,
+        t: &TramBody,
+        key: Key,
+    ) -> Result<(), Error> {
+        // Genuine retired snapshot members are skipped only through the existing
+        // exact full-ID retirement witness, never inferred missing-body success.
+        if let Key::City(id) = key
+            && traffic.retired_before_contacts(id)
+            && self.index(id).is_none()
+            && host.body(key).is_none()
+        {
+            return Ok(());
+        }
+        let body = self.actual_body(host, traffic, key)?;
+        let car = body.car;
+        if (car.x - t.point[0]).abs() >= 22.
+            || (car.y - t.point[1]).abs() >= 22.
+            || body_contact::apart(body.support.height, t.height)
+        {
+            return Ok(());
+        }
+        let rigid_contact = if let Some(motion) = car.external_motion {
+            let rigid = frame.rigid.ok_or(Error::Provider)?;
+            if rigid.stamp()? != (motion.owner, motion.sequence)
+                || motion.owner != u64::from(frame.epoch)
+                || !rigid.covers(frame.epoch, t)
+            {
+                return Err(Error::Sequence);
+            }
+            match rigid.contact(frame.epoch, t.key.id(), key) {
+                Some(contact) => Some(contact),
+                None => return Ok(()),
+            }
+        } else {
+            None
+        };
+        let circles = car.collision_circles().map_err(Error::Contact)?;
+        let touching = t.circles.iter().any(|a| {
+            circles
+                .points()
+                .iter()
+                .any(|b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.25 + circles.radius)
+        });
+        let city = if let Key::City(id) = key {
+            Some(id)
+        } else {
+            None
+        };
+        let loose = city.and_then(|id| self.index(id));
+        let is_traffic = host.body(key).is_none() && loose.is_none();
+        let shove = t.shove[..t.shove_count].contains(&Some(car_key(key)));
+        let d = (car.x - t.point[0]).hypot(car.y - t.point[1]);
+        let closing = ((t.velocity[0] - car.vx) * (car.x - t.point[0])
+            + (t.velocity[1] - car.vy) * (car.y - t.point[1]))
+            / if d == 0. { 1. } else { d };
+        if is_traffic
+            && rigid_contact.map_or(!touching || closing < 1. && !shove, |hit| {
+                hit.hit < 1. && !shove
+            })
+        {
+            return Ok(());
+        }
+        if !touching && rigid_contact.is_none() {
+            return Ok(());
+        }
+        if body.held || !native_car::ready(car, world, 0.05) {
+            return Err(Error::Unready);
+        }
+        presentation::car_transform(car, body.support, world).map_err(|_| Error::MissingBody)?;
+        if if frame.rigid.is_some() {
+            self.tram_events.len() == self.tram_events.capacity()
+        } else {
+            self.events.len() + self.tram_events.len() == self.limits.events
+        } {
+            return Err(Error::Limit);
+        }
+        if is_traffic {
+            if self.loose.len() + self.reserved_returns() == self.limits.loose {
+                return Err(Error::Limit);
+            }
+            effects.preflight(key, car)?;
+            effects.prepare_throw(key, car, t.velocity, 0)?;
+        }
+        let mut index = loose;
+        let mut detached = None;
+        if is_traffic {
+            let id = city.ok_or(Error::Provider)?;
+            let vehicle = traffic.take_for_shunt(id).ok_or(Error::Provider)?;
+            if vehicle.id() != id {
+                return Err(Error::Provider);
+            }
+            let i = self.loose.len();
+            self.loose.push(LooseVehicle {
+                vehicle,
+                settled: false,
+                held: false,
+                transform: None,
+                active: false,
+                already_advanced: false,
+            });
+            self.indices[id.slot() as usize] = Some(i);
+            index = Some(i);
+            detached = Some(id);
+            let car = &mut self.loose[i].vehicle.car;
+            effects.throw_rider(key, car, t.velocity, 0)?;
+        }
+        let controlled = host.controls(key);
+        let car = if host.body(key).is_some() {
+            host.car_mut(key).ok_or(Error::Provider)?
+        } else if let Some(i) = index {
+            &mut self.loose[i].vehicle.car
+        } else {
+            return Err(Error::Provider);
+        };
+        let role = if controlled {
+            Role::Player
+        } else {
+            Role::Loose
+        };
+        let contact = if let Some(contact) = rigid_contact {
+            contact
+        } else {
+            body_contact::resolve_tram(
+                body_contact::KinematicTram {
+                    position: t.point,
+                    velocity: t.velocity,
+                    circles: &t.circles,
+                },
+                car,
+                role,
+                &circles,
+            )
+            .map_err(Error::Contact)?
+        };
+        if contact.hit >= 1. && !controlled {
+            car.tip_cycle(car.x - contact.point[0], car.y - contact.point[1])
+                .map_err(|_| Error::Provider)?;
+        }
+        let rigid_shove = rigid_contact.is_some() && contact.hit > 0. && shove;
+        if contact.hit > 0. && shove && rigid_contact.is_none() {
+            let ang = t.parts[2].angle;
+            let right = [ang.sin(), -ang.cos()];
+            let lat = car.vx * right[0] + car.vy * right[1];
+            if lat < 1.2 {
+                car.vx += right[0] * (1.2 - lat);
+                car.vy += right[1] * (1.2 - lat);
+            }
+        }
+        let mass = 30000f64.max(car.mass());
+        if contact.hit > 0. {
+            self.tram_events.push(Contact {
+                tram: t.key.clone(),
+                car: key,
+                contact,
+                detached,
+                mass,
+                controlled,
+                rigid_shove,
+            });
+        }
+        if controlled {
+            host.game_mut().last_impact = host.game().last_impact.max(contact.hit);
+        }
+        if host.body(key).is_some() {
+            host.refresh_transform(key, world)?;
+        }
+        if let Some(i) = index {
+            let v = &mut self.loose[i];
+            v.settled = false;
+            v.transform = Some(
+                presentation::car_transform(&v.vehicle.car, &v.vehicle.support, world)
+                    .map_err(|_| Error::MissingBody)?,
+            );
+            if detached.is_some() {
+                v.vehicle.complete_source_contact_release();
+            }
+        }
+
+        Ok(())
     }
 }

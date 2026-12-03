@@ -25,7 +25,15 @@ struct TileReceipt {
     worlds: usize,
     metadata: bool,
 }
+const CITY_WORLD_RECEIPTS: usize = 49;
+struct CityHold {
+    stamp: Option<(u64,u64)>,
+    retired: Vec<TileId>,
+    finished: Option<MetadataFinished>,
+    _memory: sop_core::network::GraphMemory,
+}
 pub struct Navigation {
+    city_hold: CityHold,
     pub drive: DriveGraph,
     pub walk: WalkGraph,
     budget: GraphBudget,
@@ -52,7 +60,10 @@ impl Default for Navigation {
             bytes: 128 * 1024 * 1024,
             ..Default::default()
         });
+        let hold_memory=budget.reserve_memory(std::mem::size_of::<CityHold>()+CITY_WORLD_RECEIPTS*std::mem::size_of::<TileId>()).expect("fixed native city hold metadata");
+        let city_hold=CityHold{stamp:None,retired:Vec::with_capacity(CITY_WORLD_RECEIPTS),finished:None,_memory:hold_memory};
         Self {
+            city_hold,
             drive: DriveGraph::with_budget(budget.clone()),
             walk: WalkGraph::with_budget(budget.clone()),
             budget,
@@ -69,6 +80,27 @@ impl Default for Navigation {
     }
 }
 impl Navigation {
+    pub(crate) fn city_hold_ready(&self)->bool {self.receipts.len()<=CITY_WORLD_RECEIPTS}
+    pub(crate) fn hold_city(&mut self,stamp:(u64,u64))->anyhow::Result<()> {
+        anyhow::ensure!(stamp.0!=0&&stamp.1!=0&&self.city_hold_ready(),"actual city navigation prefix envelope");
+        anyhow::ensure!(self.city_hold.stamp.is_none_or(|old|old==stamp),"foreign city navigation prefix");
+        self.city_hold.stamp=Some(stamp);Ok(())
+    }
+    pub(crate) fn release_city(&mut self,stamp:(u64,u64))->anyhow::Result<()> {
+        anyhow::ensure!(self.city_hold.stamp==Some(stamp),"stale city navigation prefix release");
+        self.city_hold.stamp=None;
+        while let Some(tile)=self.city_hold.retired.pop(){self.release_unowned(tile);}
+        if let Some(finished)=self.city_hold.finished.take(){let _=self.complete_metadata(finished)?;}
+        Ok(())
+    }
+    pub(crate) fn cancel_city(&mut self){
+        self.cancel_metadata();self.city_hold.stamp=None;
+        if let Some(finished)=self.city_hold.finished.take(){let key=finished.key();drop(finished);self.metadata.acknowledge_discarded(key);}
+        self.city_hold.retired.clear();
+        // Recompute actual ownership on THIS graph. Never apply saved old-epoch
+        // retirement keys to a replacement graph or restore a retired World.
+        loop{let tile=self.tiles.iter().find(|(_,r)|r.worlds==0&&!r.metadata).map(|(tile,_)|*tile);let Some(tile)=tile else{break;};self.release_unowned(tile);}
+    }
     /// Read-only loaded subset in the source TileWorld.around/receipt order.
     /// Borrowed edges only: no retained Arc, graph mutation, I/O or allocation.
     #[allow(dead_code, reason = "Native minimap host wiring lands separately")]
@@ -221,6 +253,13 @@ impl Navigation {
         }
     }
     fn release_unowned(&mut self, tile: TileId) {
+        if self.city_hold.stamp.is_some(){
+            if self.tiles.get(&tile).is_some_and(|r|r.worlds==0&&!r.metadata)&&!self.city_hold.retired.contains(&tile){
+                assert!(self.city_hold.retired.len()<CITY_WORLD_RECEIPTS,"only pre-hold World receipts can retire");
+                self.city_hold.retired.push(tile);
+            }
+            return;
+        }
         if self
             .tiles
             .get(&tile)
@@ -251,6 +290,7 @@ impl Navigation {
         }
     }
     pub fn install_next(&mut self, cache: &Cache<PreparedTile>) {
+        if self.city_hold.stamp.is_some(){return;}
         let Some(ticket) = self.pending.pop_front() else {
             return;
         };
@@ -347,7 +387,7 @@ impl Navigation {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"revision":self.revision,"retired_revision":self.retired_revision,"ready_tiles":self.tiles.len(),"world_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"metadata":self.metadata_status(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
+        serde_json::json!({"revision":self.revision,"retired_revision":self.retired_revision,"ready_tiles":self.tiles.len(),"world_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"metadata":self.metadata_status(),"city_hold":self.city_hold.stamp,"city_deferred_world_releases":self.city_hold.retired.len(),"city_deferred_metadata":self.city_hold.finished.is_some(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
     }
 }
 
@@ -479,6 +519,22 @@ pub(crate) mod tests {
         let p = payload(id, false);
         let input = p.navigation.as_ref().unwrap();
         serde_json::to_vec(&serde_json::json!({"i":id.0,"j":id.1,"box":p.world.tiles[0].metadata.r#box,"drive":input.drive,"walk":input.walk})).unwrap()
+    }
+    #[test]
+    fn sealed_population_holds_topology_but_not_world_retirement_and_acknowledges_owned_metadata(){
+        eprintln!("actual city topology hold fixed bytes={}",std::mem::size_of::<CityHold>()+CITY_WORLD_RECEIPTS*std::mem::size_of::<TileId>());
+        let mut c=cache();c.reconcile([demand(0)]).unwrap();let t=c.requests()[0];let p=payload(t.tile,false);let index=p.world.index.clone();let weak=Arc::downgrade(&p.world);c.finish(t,Ok((p,1)));
+        let mut nav=Navigation::default();nav.queue(t);nav.install_next(&c);nav.reconcile_metadata(index.clone(),5,&[TileId(1,0)]).unwrap();let work=nav.next_metadata_work().unwrap().unwrap();
+        let graph=nav.drive.edges().len();let revision=nav.revision();nav.hold_city((5,7)).unwrap();
+        for old in c.reconcile([]).unwrap(){nav.retire(old);}
+        assert!(weak.upgrade().is_none(),"held topology cannot retain rendered World");assert_eq!(nav.drive.edges().len(),graph);assert_eq!(nav.revision(),revision);
+        assert_eq!(nav.complete_metadata(work.prepare(metadata_bytes(TileId(1,0)))).unwrap(),MetadataCompletion::Deferred);assert_eq!(nav.pending_metadata_jobs(),1);assert!(nav.next_metadata_work().unwrap().is_none());
+        assert!(nav.release_city((6,7)).is_err());assert_eq!(nav.drive.edges().len(),graph);
+        nav.release_city((5,7)).unwrap();assert_eq!(nav.pending_metadata_jobs(),0);assert!(!nav.tiles.contains_key(&TileId(0,0)));assert!(nav.metadata_ready());assert!(nav.revision()>revision);
+        // A cancelled owned completion drops data/work before acknowledging its
+        // slot; it never installs an old epoch's result into another prefix.
+        nav.reconcile_metadata(index,6,&[TileId(0,0)]).unwrap();let work=nav.next_metadata_work().unwrap().unwrap();nav.hold_city((6,8)).unwrap();assert_eq!(nav.complete_metadata(work.prepare(metadata_bytes(TileId(0,0)))).unwrap(),MetadataCompletion::Deferred);
+        nav.cancel_city();assert_eq!(nav.pending_metadata_jobs(),0);assert!(nav.city_hold.finished.is_none());assert!(!nav.tiles.contains_key(&TileId(0,0)));assert!(nav.release_city((6,8)).is_err());
     }
     #[test]
     fn metadata_and_world_share_one_receipt_through_real_cache_generations_and_retirement() {
@@ -799,7 +855,7 @@ pub(crate) mod tests {
             "retired actor edge escaped accounting"
         );
         drop(held);
-        assert_eq!(nav.budget.usage().bytes, 0);
+        assert_eq!(nav.budget.usage().bytes,std::mem::size_of::<CityHold>()+CITY_WORLD_RECEIPTS*std::mem::size_of::<TileId>(),"only the actual preallocated city hold owner remains");
         cache.reconcile([demand(0)]).unwrap();
         let fresh = cache.requests()[0];
         assert_ne!(fresh, tickets[0]);
