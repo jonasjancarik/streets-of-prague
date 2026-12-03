@@ -1189,6 +1189,9 @@ impl Renderer {
         self.check_city_avatars_source()?;
         self.check_police_people_source()?;
         self.check_medical_people_source()?;
+        self.check_fire_people_source()?;
+        if let Some(body)=&self.fire_service{body.check(self)?;}
+        if let Some(gear)=&self.fire_gear{gear.check(self)?;}
         if let Some(body)=&self.ambulance_service { body.check(self)?; }
         if packet.metro_ride {
             let ride=self.metro_ride.as_ref().context("Metro picture bank unavailable")?;
@@ -1779,6 +1782,7 @@ impl Renderer {
             }
             if let Some(buses)=&self.bus_service{buses.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(body)=&self.ambulance_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(body)=&self.fire_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(trams) = &self.tram_service {
                 trams.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
                 pass.set_bind_group(1,&source.empty,&[]);
@@ -1822,6 +1826,12 @@ impl Renderer {
                 people.draw(&mut pass,&mut stats,true);
                 pass.set_bind_group(2,&source.empty,&[]);
             }
+            for people in self.fire_people.iter().flatten() {
+                stats.fire_person_instances+=people.status().visible as u64;
+                people.draw(&mut pass,&mut stats,true);
+                pass.set_bind_group(2,&source.empty,&[]);
+            }
+            if let Some(gear)=&self.fire_gear{gear.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
                 pass.set_bind_group(1, &canopy.bind, &[]);
                 for (i, b) in [&canopy.wing, &canopy.cords].into_iter().enumerate() {

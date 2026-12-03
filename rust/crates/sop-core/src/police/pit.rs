@@ -245,7 +245,7 @@ fn pit_target(car: &Car) -> bool {
     match car.kind() {
         VehicleKind::TwoWheel(_) => false,
         VehicleKind::FourWheel(class) => match class {
-            FourWheelClass::Bus | FourWheelClass::Minibus => false,
+            FourWheelClass::Bus | FourWheelClass::Minibus | FourWheelClass::Fire => false,
             FourWheelClass::Hatch
             | FourWheelClass::Sedan
             | FourWheelClass::Suv

@@ -18,6 +18,7 @@ pub enum FourWheelClass {
     Bus,
     Minibus,
     Ambulance,
+    Fire,
 }
 impl FourWheelClass {
     pub const fn body_key(self) -> &'static str {
@@ -34,6 +35,7 @@ impl FourWheelClass {
             Self::Bus => "bus",
             Self::Minibus => "minibus",
             Self::Ambulance => "ambulance",
+            Self::Fire => "fire",
         }
     }
 }
