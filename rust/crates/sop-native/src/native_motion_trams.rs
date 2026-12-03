@@ -186,6 +186,7 @@ impl NativeMotion {
         if rigid_stamp
             .is_some_and(|(owner, sequence)| owner != u64::from(frame.epoch) || sequence == 0)
         {
+            tracing::error!(?rigid_stamp,epoch=frame.epoch,"tram rigid frame epoch mismatch");
             return Err(Error::Sequence);
         }
         // The sealed rigid batch, rather than a newly minted Source view, owns
@@ -206,6 +207,7 @@ impl NativeMotion {
                                     || *sequence == contact_sequence && self.tram_cursor.is_none()))
                 })
         {
+            tracing::error!(generation=self.phase_generation,advanced=self.advanced,standing=self.standing_pending,body_sequence=frame.sequence,contact_sequence,last=?self.last_tram.as_ref().map(|(_,e,s)|(*e,*s)),resume=self.tram_cursor.is_some(),"tram Source contact phase or replay mismatch");
             return Err(Error::Sequence);
         }
         if self.tram_charge.is_none() || frame.bodies.len() > MAX_TRAMS {
@@ -330,28 +332,34 @@ impl NativeMotion {
         {
             return Ok(());
         }
+        let circles = car.collision_circles().map_err(Error::Contact)?;
+        let touching = t.circles.iter().any(|a| {
+            circles.points().iter().any(|b| (a[0]-b[0]).hypot(a[1]-b[1])<1.25+circles.radius)
+        });
         let rigid_contact = if let Some(motion) = car.external_motion {
             let rigid = frame.rigid.ok_or(Error::Provider)?;
-            if rigid.stamp()? != (motion.owner, motion.sequence)
-                || motion.owner != u64::from(frame.epoch)
-                || !rigid.covers(frame.epoch, t)
-            {
+            let stamp=rigid.stamp()?;
+            if stamp != (motion.owner, motion.sequence)||motion.owner != u64::from(frame.epoch){
+                tracing::error!(?key,tram=?t.key.id(),?stamp,car_owner=motion.owner,car_sequence=motion.sequence,epoch=frame.epoch,"tram car receipt phase mismatch");
                 return Err(Error::Sequence);
             }
-            match rigid.contact(frame.epoch, t.key.id(), key) {
+            let contact=rigid.contact(frame.epoch,t.key.id(),key);
+            // Source's 22m near query is broadphase only. Neither its circles
+            // nor the sole rigid solve found contact: no rail body is needed
+            // for this unrelated candidate. Actual Source or solved contacts
+            // still require the complete same-frame three-part proxy group.
+            if !touching&&contact.is_none(){return Ok(());}
+            if !rigid.covers(frame.epoch,t){
+                tracing::error!(?key,tram=?t.key.id(),?stamp,touching,solved=contact.is_some(),car=?[car.x,car.y],tram_centre=?t.point,"tram contact missing same-frame three-part coverage");
+                return Err(Error::Sequence);
+            }
+            match contact {
                 Some(contact) => Some(contact),
                 None => return Ok(()),
             }
         } else {
             None
         };
-        let circles = car.collision_circles().map_err(Error::Contact)?;
-        let touching = t.circles.iter().any(|a| {
-            circles
-                .points()
-                .iter()
-                .any(|b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1.25 + circles.radius)
-        });
         let city = if let Key::City(id) = key {
             Some(id)
         } else {
