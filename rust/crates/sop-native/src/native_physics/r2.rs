@@ -34,6 +34,10 @@ mod person_witness;
 /// actual new primitive is <=128B including its shared-shape Arc header; the
 /// fixed full capacity remains charged even with fewer live peer slots.
 pub(super) const SHAPE_CAPACITY_BYTES: usize = (actors::PROXY_CAPACITY + 2) * 128;
+/// Logical static-source envelope inside the already prepaid collider arena.
+/// R33's five required tiles need 44 cooked layers,16 real stairs and5 bench banks.
+/// R1 retains64; R2's body+static union still rounds to the same2048 slots.
+pub(super) const STATIC_COLLIDERS: usize = 128;
 pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     use rapier3d_f64::{
         control::Wheel,
@@ -111,15 +115,33 @@ fn readback(car: &Car) -> Result<Readback, Error> {
     })
 }
 impl Scene {
-    /// Repartition only unused capacity within the prepaid128MiB R2 owner. Actual
+    /// Repartition only unused capacity within the prepaid144MiB R2 owner. Actual
     /// retained shapes must fit first; the host must reserve real R2 cache
     /// credit before constructing/promoting this owner. No oversized allocation yet.
-    pub fn configure_r2_budget(&mut self)->Result<(),Error>{
-        if self.r2.is_some(){return Ok(());}
-        let target=self.limits.shape_bytes.min(super::R2_SHAPE_BYTES);let status=self.status();
-        if status.shape_reservation_bytes.checked_add(SHAPE_CAPACITY_BYTES).is_none_or(|n|n>target)
-            ||status.owned_bytes.checked_add(records_capacity_bytes(self.limits)).is_none_or(|n|n>super::R2_OWNER_RECORD_BYTES){return Err(Error::Limit);}
-        self.limits.shape_bytes=target;self.r2_budget=true;Ok(())
+    pub fn configure_r2_budget(&mut self) -> Result<(), Error> {
+        if self.r2.is_some() {
+            return Ok(());
+        }
+        let limits = Limits {
+            colliders: STATIC_COLLIDERS,
+            shape_bytes: self.limits.shape_bytes.min(super::R2_SHAPE_BYTES),
+            ..self.limits
+        };
+        let status = self.status();
+        if status
+            .shape_reservation_bytes
+            .checked_add(SHAPE_CAPACITY_BYTES)
+            .is_none_or(|n| n > limits.shape_bytes)
+            || status
+                .owned_bytes
+                .checked_add(records_capacity_bytes(limits))
+                .is_none_or(|n| n > super::R2_OWNER_RECORD_BYTES)
+        {
+            return Err(Error::Limit);
+        }
+        self.limits = limits;
+        self.r2_budget = true;
+        Ok(())
     }
     /// Every retained body, including a sleeping/detached one, participates in
     /// rail selection. Visibility and the active player never retire support.
@@ -1015,6 +1037,45 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn r2_required_static_sources_use_the_same_prepaid_collider_arena() {
+        let r1 = Limits::default();
+        let r2 = Limits {
+            colliders: STATIC_COLLIDERS,
+            ..r1
+        };
+        let bodies = r1.props + 1 + actors::PROXY_CAPACITY + 2;
+        assert_eq!(r1.colliders, 64);
+        assert_eq!(bodies, 1519);
+        assert_eq!(bodies + r2.colliders, 1647);
+        assert_eq!((bodies + r1.colliders).next_power_of_two(), 2048);
+        assert_eq!((bodies + r2.colliders).next_power_of_two(), 2048);
+        assert_eq!(records_capacity_bytes(r1), records_capacity_bytes(r2));
+        // Actual R33 receipt1796337260366-21996: all five sources are required;
+        // none of these genuine static owners may be dropped to make room.
+        let required = [9, 6, 10, 10, 9].into_iter().sum::<usize>() + 16 + 5;
+        assert_eq!(required, 65);
+        assert!(required > r1.colliders && required <= r2.colliders);
+        let index = Arc::new(MapIndex::decode(br#"{"format":2,"area":"r2-static-budget","built":"primitive","size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        let model = Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        );
+        let assets = Arc::new(bins::Assets::prepare(model).unwrap());
+        assert!(
+            matches!(Scene::new(1, index.clone(), assets.clone(), r2), Err(Error::Limit)),
+            "ordinary R1 construction retains its64 guard"
+        );
+        let mut scene = Scene::new(1, index, assets, r1).unwrap();
+        assert_eq!(scene.status().static_collider_limit, 64);
+        scene.configure_r2_budget().unwrap();
+        assert_eq!(scene.status().static_collider_limit, STATIC_COLLIDERS);
+        assert_eq!(scene.steps(), 0);
+        assert!(
+            scene.r2.is_none(),
+            "budget promotion neither creates nor advances a body"
+        );
+        eprintln!("R33 static admission: required={required} logical={} bodies={bodies} body+static={} arena=2048 records={}", scene.limits.colliders, bodies + scene.limits.colliders, records_capacity_bytes(scene.limits));
+    }
     #[test]
     fn full_proxy_capacity_and_real_western_headroom_stay_inside_existing_scene() {
         let records = records_capacity_bytes(Limits::default());
