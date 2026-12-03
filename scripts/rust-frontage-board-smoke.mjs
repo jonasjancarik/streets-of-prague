@@ -22,6 +22,11 @@ export async function boardScenario({call,step,valid,mark,recordWalkRoute,onObst
  await step({},30);s=await call({op:'status'});board=requireSource(s);assert(board.detached);assert(Math.hypot(...board.centre.map((v,i)=>v-centre[i]))>.01||board.rotation.some((v,i)=>Math.abs(v-[0,0,0,1][i])>.01),'actual board pose must move');
  assert(s.audio.boards.observed>before,'typed timber receipt absent');const receipt=s.audio.boards.recent.find(r=>r.source.wall===1888&&r.source.bay===6);assert(receipt&&receipt.mass===12&&receipt.speed>=1.2,'actual Source first-knock timber parameters');
  mark('actual-Restaurant-board-ordinary-foot-knock',s);await capture('Restaurant-board-knocked',board.centre);
+ // The fallen board can finish directly under the player's eye. Step back
+ // along the genuine sidewalk before checking its visible recovery draw; the
+ // ordinary Eye pitch clamp cannot look vertically through our own feet.
+ const viewingPoint=[board.centre[0]+normal[0]*2.5,-board.centre[2]-normal[2]*2.5];
+ paths.push(await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:viewingPoint,goalLevel:0,label:'actual-Restaurant-board-viewing-distance',endpointGap:.25,onObstruction,arrived:s=>Math.hypot(s.game.walker.x-viewingPoint[0],s.game.walker.y-viewingPoint[1])<.2,guard:valid}));
  // Recreate only GPU resources while the same real body is paused. No birth
  // page residency requirement is imposed on this independently retained actor.
  await call({op:'view',view:'eye'});s=await step({},6);board=source(s);

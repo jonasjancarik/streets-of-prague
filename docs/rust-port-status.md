@@ -2,6 +2,52 @@
 
 ## Playable integration checkpoint, 3 December
 
+R23b now builds and freezes as `e6e3dedc` (source `68fb3258`). Rapier strict
+checking is reused from R23; the default-only test warning is corrected, default
+strict, actual same-owner phase-credit check, release and shared Wasm pass.
+Unchanged R22c joint/contact/bench/audio/zoom results are reused. The affected
+serial batch reaches genuine one-star crime, arrest/cuff/lead/return, paused
+GPU recovery and cell views; its final AI chassis/wheel coverage assertion still
+fails (`1796275877666-22472`). Two-star moving-patrol directions exhaust
+(`1796275934169-22228`). These receipts remain failed; bus/Home/funicular continue.
+
+The ordinary bench run-up now reaches a real post-contact R2 Backend failure
+(`1796275780083-25516`), rather than the previous low-speed miss. The owner is
+continuing the existing actual Home899 CPU lifecycle through its next landing
+step, checking the pinned Rapier merged-contact bounds. No contact waiver,
+artificial game pose or repeated full release is used to qualify the observer.
+
+Browser XR source `08729b11` compiles and its synthetic tracking/compositor
+check `1796275860492-25260` passes using actual Chrome GL, retained wgpu stereo
+pixels and one shared Rust Game: walking, pause/reset/visibility/session exit,
+plus the existing shared save/audio/context-recovery checks. This is adapter
+integration evidence; actual headset, remaining Source VR controls and full B1
+world/Rapier/platform acceptance remain required.
+
+XR adapter and lifecycle record are now integrated as `49bc1fbb`/`c20dcaef`;
+immutable browser bundle `06bb4b08ed76` retains9 files/77 canonical assets and
+7,838,879B Wasm. Follow-up WebGPU-host `1796276674620-11168` also passes actual
+disposable XR GL-context loss and ordinary-renderer return. The synthetic stereo
+image was reviewed upright. Its earlier final comparison failure is preserved
+and corrected explicitly for intentional restoration of the previous camera.
+See [bounded XR scope and remaining controls](rust-browser-xr.md).
+
+R23 bus now reaches more prepared Source tiles, but benches' blanket64MiB cold
+permit blocks with only17,341,495B free. No jobs are actually running: its old
+`shared_job_slots` wait text is stale. The bench owner is measuring the actual
+authenticated cold recipe before allocation. Funicular exposes a separate real
+final geometry limit: five required tiles need more than the accepted94MiB shape
+share; no source or collision is discarded. These are implementation blockers.
+
+Home reaches genuine board knock and recreated current geometry. Its recovery
+view was aimed at a board directly under the eye, beyond the ordinary pitch
+clamp; the observer now walks to a real sidewalk viewing distance first. The
+police proof now accepts same-ID Traffic-owned external motion as well as Chase,
+and the final moving-patrol endpoint approach issues real ordinary controls
+instead of repeating identical queries without ticking. Neither observer repair
+changes native physics or relabels the failed receipts. Focused owner contracts
+pass; affected ordinary checks follow on the same immutable executable.
+
 R22c builds pass and immutable `d48e24ee` (source `1b211f98`) is preserved.
 Its six-route batch remains failed. Police `1796272073219-20572` and
 `1796272197526-22140` expose an overly strict tree publication guard: six of84
