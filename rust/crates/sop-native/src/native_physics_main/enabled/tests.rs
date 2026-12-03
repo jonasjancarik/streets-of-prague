@@ -28,6 +28,30 @@ fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_wo
         tile: HOME,
         generation: home.ticket.generation + 1,
     };
+    // Real cold publication ordering: the initial required cache Source has
+    // not installed or expected a Scene ticket. Its checked staging must be
+    // usable BEFORE the publisher's final GPU-ready expect(next).
+    let old = cache.resident(HOME).unwrap().ticket;
+    assert!(cache.coarse_ready(old, 0));
+    let key = cache.begin_replacement(old, 0).unwrap();
+    assert_eq!(key.next(), next);
+    let bytes = cache.resident(HOME).unwrap().cpu_bytes;
+    let mut permit = cache.reserve_temporary_cpu(368 * 1024 * 1024).unwrap();
+    {
+        let mut transaction = cache
+            .prepare_reserved_replacement(&key, bytes, 0, &mut permit)
+            .unwrap();
+        let (view, backing) = transaction.staging();
+        let budget = sop_world::tile_job::physics_budget::WorkerBudget::Generated;
+        assert_eq!(
+            state
+                .preparation_after_staged_upgrade(view, next, &cooked, budget, &backing)
+                .unwrap(),
+            0
+        );
+    }
+    drop(permit);
+    assert!(cache.cancel_replacement(&key));
     state.expect_upgrade(1, next).unwrap();
     let budget = sop_world::tile_job::physics_budget::WorkerBudget::Generated;
     assert_eq!(
