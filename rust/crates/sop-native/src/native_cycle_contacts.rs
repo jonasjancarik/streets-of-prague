@@ -59,9 +59,9 @@ pub struct Inputs<'a> {
 struct ActualThrow {
     key: Key,
     stamp: (u64, u64),
-    velocity:[f64;2],
-    hurt:u8,
-    position:[f64;3],
+    velocity: [f64; 2],
+    hurt: u8,
+    position: [f64; 3],
     prepared: Option<ejection::PreparedThrow>,
 }
 pub struct NativeCycleContacts {
@@ -113,16 +113,34 @@ impl<'b, G> Step<'_, 'b, G> {
     }
 }
 impl NativeCycleContacts {
-    fn actual_record_bytes()->usize{
-        std::mem::size_of::<bool>()+std::mem::size_of::<sop_core::network::GraphMemory>()+{
-            #[cfg(feature="rapier-physics")]{std::mem::size_of::<Option<ActualThrow>>()+std::mem::size_of::<Option<[[f64;2];2]>>()}
-            #[cfg(not(feature="rapier-physics"))]{0}
+    fn actual_record_bytes() -> usize {
+        std::mem::size_of::<bool>() + std::mem::size_of::<sop_core::network::GraphMemory>() + {
+            #[cfg(feature = "rapier-physics")]
+            {
+                std::mem::size_of::<Option<ActualThrow>>()
+                    + std::mem::size_of::<Option<[[f64; 2]; 2]>>()
+            }
+            #[cfg(not(feature = "rapier-physics"))]
+            {
+                0
+            }
         }
     }
-    fn actual_bytes(&self)->usize{
-        Self::actual_record_bytes()+{
-            #[cfg(feature="rapier-physics")]{self.actual.as_ref().and_then(|a|a.prepared.as_ref()).map_or(0,|p|p.retained_bytes()-std::mem::size_of::<ejection::PreparedThrow>())}
-            #[cfg(not(feature="rapier-physics"))]{0}
+    fn actual_bytes(&self) -> usize {
+        Self::actual_record_bytes() + {
+            #[cfg(feature = "rapier-physics")]
+            {
+                self.actual
+                    .as_ref()
+                    .and_then(|a| a.prepared.as_ref())
+                    .map_or(0, |p| {
+                        p.retained_bytes() - std::mem::size_of::<ejection::PreparedThrow>()
+                    })
+            }
+            #[cfg(not(feature = "rapier-physics"))]
+            {
+                0
+            }
         }
     }
     fn external_bytes(&self) -> usize {
@@ -145,10 +163,11 @@ impl NativeCycleContacts {
     #[cfg(feature = "rapier-physics")]
     pub(crate) fn cancel_external(&mut self, crowd: &mut NativeCrowd) -> Result<(), Error> {
         if let Some(mut pending) = self.actual.take()
-            && let Some(prepared) = pending.prepared.take() {
-                crowd
-                    .cancel_actual_r2_ejection(prepared)
-                    .map_err(Error::Ejection)?;
+            && let Some(prepared) = pending.prepared.take()
+        {
+            crowd
+                .cancel_actual_r2_ejection(prepared)
+                .map_err(Error::Ejection)?;
         }
         self.support = None;
         if let Some((token, _)) = self.external.take() {
@@ -211,7 +230,9 @@ impl NativeCycleContacts {
             actual: None,
             #[cfg(feature = "rapier-physics")]
             support: None,
-            _actual_charge:budget.reserve_memory(Self::actual_record_bytes()).map_err(|_|Error::Limit)?,
+            _actual_charge: budget
+                .reserve_memory(Self::actual_record_bytes())
+                .map_err(|_| Error::Limit)?,
             #[cfg(feature = "rapier-physics")]
             external: None,
             external_active: false,
@@ -236,9 +257,15 @@ impl NativeCycleContacts {
     pub(crate) fn support_region(&self) -> Option<[[f64; 2]; 2]> {
         self.support
     }
-    pub(crate) fn held_scope(&self)->Option<(u64,u64)>{
-        #[cfg(feature="rapier-physics")]{self.actual.as_ref().map(|a|a.stamp)}
-        #[cfg(not(feature="rapier-physics"))]{None}
+    pub(crate) fn held_scope(&self) -> Option<(u64, u64)> {
+        #[cfg(feature = "rapier-physics")]
+        {
+            self.actual.as_ref().map(|a| a.stamp)
+        }
+        #[cfg(not(feature = "rapier-physics"))]
+        {
+            None
+        }
     }
     pub fn fault(&self) -> Option<Error> {
         self.fault
@@ -298,7 +325,8 @@ impl NativeCycleContacts {
         self.bags.retained_bytes()
             + self.events.capacity() * std::mem::size_of::<Event>()
             + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<BagPose>()
-            + self.external_bytes()+self.actual_bytes()
+            + self.external_bytes()
+            + self.actual_bytes()
     }
     /// Bridge invokes only for an actual new successful Traffic step, after Crowd
     /// update and before both body passes. Initialization/Held never ages bags.
@@ -365,7 +393,11 @@ impl NativeCycleContacts {
         world: &'a G,
         input: &'a mut Inputs<'b>,
     ) -> Result<Step<'a, 'b, G>, Error> {
-        if self.fault.is_some() || self.stamp != Some(stamp) || !self.retains_external() || !self.source_open {
+        if self.fault.is_some()
+            || self.stamp != Some(stamp)
+            || !self.retains_external()
+            || !self.source_open
+        {
             return Err(Error::Sequence);
         }
         Ok(Step {
@@ -407,9 +439,15 @@ impl NativeCycleContacts {
         std::mem::swap(&mut self.poses, &mut self.next);
         Ok(())
     }
-    fn actual_status(&self)->serde_json::Value{
-        #[cfg(feature="rapier-physics")]{self.actual.as_ref().map_or(serde_json::Value::Null,|a|serde_json::json!({"car":format!("{:?}",a.key),"scope":a.stamp,"source_work":a.prepared.as_ref().map_or(0,|p|p.work()),"ready_candidate":a.prepared.as_ref().is_some_and(|p|p.complete()),"support":self.support,"retained_bytes":self.actual_bytes()}))}
-        #[cfg(not(feature="rapier-physics"))]{serde_json::Value::Null}
+    fn actual_status(&self) -> serde_json::Value {
+        #[cfg(feature = "rapier-physics")]
+        {
+            self.actual.as_ref().map_or(serde_json::Value::Null,|a|serde_json::json!({"car":format!("{:?}",a.key),"scope":a.stamp,"source_work":a.prepared.as_ref().map_or(0,|p|p.work()),"ready_candidate":a.prepared.as_ref().is_some_and(|p|p.complete()),"support":self.support,"retained_bytes":self.actual_bytes()}))
+        }
+        #[cfg(not(feature = "rapier-physics"))]
+        {
+            serde_json::Value::Null
+        }
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"actual_birth":self.actual_status(),"last_external_refusal":self.last_external_refusal.map(|e|format!("{e:?}")),"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground","courier_cycle_box_transfer"]})
@@ -504,12 +542,19 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
                 self.owner.actual = Some(ActualThrow {
                     key,
                     stamp: *stamp,
-                    velocity,hurt,position:[car.x,car.y,car.h],
+                    velocity,
+                    hurt,
+                    position: [car.x, car.y, car.h],
                     prepared: None,
                 });
             }
             let pending = self.owner.actual.as_mut().unwrap();
-            if pending.key != key || pending.stamp != *stamp || pending.velocity!=velocity || pending.hurt!=hurt || pending.position!=[car.x,car.y,car.h] {
+            if pending.key != key
+                || pending.stamp != *stamp
+                || pending.velocity != velocity
+                || pending.hurt != hurt
+                || pending.position != [car.x, car.y, car.h]
+            {
                 return Err(native_motion::Error::Sequence);
             }
             let mut input = EjectionInput {

@@ -40,7 +40,7 @@ pub struct SpawnAtCursor {
 }
 impl SpawnAtCursor {
     pub fn retained_bytes(&self) -> usize {
-        std::mem::size_of::<Self>()+self.bytes
+        std::mem::size_of::<Self>() + self.bytes
     }
     pub fn work(&self) -> usize {
         self.work
@@ -81,7 +81,7 @@ impl Crowd {
             .map(|e| graph.adjacent(&e.raw().u).len() + graph.adjacent(&e.raw().v).len())
             .sum::<usize>();
         let bytes = self.indexed.len()
-                * (std::mem::size_of::<Arc<WalkEdge>>() + std::mem::size_of::<[Adjacency; 2]>())
+            * (std::mem::size_of::<Arc<WalkEdge>>() + std::mem::size_of::<[Adjacency; 2]>())
             + links * std::mem::size_of::<(Arc<WalkEdge>, bool)>();
         let memory = self.graph_budget.reserve_memory(bytes)?;
         let mut indexed = Vec::new();

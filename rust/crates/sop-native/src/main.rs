@@ -3151,7 +3151,7 @@ impl App {
             .city_motion
             .as_mut()
             .context("city motion owner absent")?;
-        if !medical_resume&&let Some(bus)=&mut self.bus_service.owner{
+        if !city_resume&&let Some(bus)=&mut self.bus_service.owner{
             bus.prepare_navigation(traffic,&stream.navigation,&stream.coverage,dt)?;
             if bus.pending_origin().is_some_and(|o|o!=native_buses::Origin::Refill){bus.publish_pending(traffic,&stream.navigation,&stream.coverage,&world,&gpu.renderer,&mut random)?;}
             if traffic.initialized()&&bus.initial_left>0&&bus.can_select(&gpu.renderer){let edges=stream.navigation.traffic_edges(&stream.coverage,at,&mut sop_world::streaming::NearbyTiles::new(128)?)?;let mut avoid=|x:f64,y:f64|(x-camera.eye[0]).hypot(y+camera.eye[2])>radius&&(!world.ready(x,y)||world.base_cell(x,y)!=255);if !bus.select_random(traffic.core_traffic(),graph,&edges,&mut random,&mut avoid,native_buses::Origin::Initial)?{bus.initial_left-=1;}}
@@ -3179,11 +3179,11 @@ impl App {
             sop_core::driving::VehicleKind::FourWheel(class) => mvp.traffic_bodies.as_ref().is_some_and(|b|b.get(class).is_some()),
             sop_core::driving::VehicleKind::TwoWheel(_) => cycle_ready,
         };
-        if !medical_resume&&let Some(crowd) = &mut self.city_crowd {
+        if !city_resume&&let Some(crowd) = &mut self.city_crowd {
             crowd.prepare_frame(&world)?;
         }
-        if !medical_resume&&initialized {motion.advance_loose_guarded(&world,dt,base_bodies.game().paused).map_err(|e|anyhow::anyhow!("native loose movement: {e:?}"))?;}
-        if !medical_resume&&initialized && self.options.police
+        if !city_resume&&initialized {motion.advance_loose_guarded(&world,dt,base_bodies.game().paused).map_err(|e|anyhow::anyhow!("native loose movement: {e:?}"))?;}
+        if !city_resume&&initialized && self.options.police
             && let (Some(police),Some(arrest),Some(nearby),Some(crowd))=(&mut self.police.owner,&mut self.police.arrest,&self.police.nearby,&mut self.city_crowd){
                 let stamp=motion.source_frame_stamp().context("actual police pre-snapshot stamp")?;
                 let environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
@@ -3209,7 +3209,7 @@ impl App {
                 #[cfg(feature="rapier-physics")]
                 if self.options.rapier_r2 {native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}
         }
-        if !medical_resume&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
+        if !city_resume&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
             let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
             inspector.update_with_transit(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,self.tram_service.active()||self.bus_service.active(),self.tram_service.active()||self.bus_service.active()||self.funicular.active(),false)?;self.police.inspector_updated=true;
         }
@@ -3231,7 +3231,9 @@ impl App {
         }
         if !contacts_resume&&self.options.stop_waiting&&let Some(c)=&mut self.city_crowd{c.waiting_traffic_snapshot(&world,traffic);}
         let civilian_people:&[native_traffic::PersonObstacle]=self.city_crowd.as_ref().map_or(&[],|c|c.pre_traffic());
-        let people=if let Some(police)=&self.police.owner{police.traffic_people(civilian_people,&mut self.police.people_snapshot)?;
+        // The original Traffic frame already consumed this snapshot. Contact
+        // continuation must not rebuild any earlier actor phase.
+        let people=if contacts_resume{self.police.people_snapshot.as_slice()}else if let Some(police)=&self.police.owner{police.traffic_people(civilian_people,&mut self.police.people_snapshot)?;
         if let Some(i)=&self.police.inspector&&let (Some(id),Some(p))=(i.id(),i.core.person.as_ref()){
             anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|p|p.id!=id),"inspector actual snapshot identity/capacity");
             self.police.people_snapshot.push(native_traffic::PersonObstacle{id,x:p.point[0],y:p.point[1],height:i.support.height,vx:p.velocity[0],vy:p.velocity[1]});

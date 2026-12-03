@@ -95,7 +95,7 @@ impl Navigation {
     }
     pub(crate) fn cancel_city(&mut self){
         self.cancel_metadata();self.city_hold.stamp=None;
-        if let Some(finished)=self.city_hold.finished.take(){let key=finished.key();drop(finished);if self.metadata.pending.as_ref().is_some_and(|p|p.key==key){self.metadata.pending=None;}}
+        if let Some(finished)=self.city_hold.finished.take(){let key=finished.key();drop(finished);self.metadata.acknowledge_discarded(key);}
         self.city_hold.retired.clear();
         // Recompute actual ownership on THIS graph. Never apply saved old-epoch
         // retirement keys to a replacement graph or restore a retired World.
@@ -522,6 +522,7 @@ pub(crate) mod tests {
     }
     #[test]
     fn sealed_population_holds_topology_but_not_world_retirement_and_acknowledges_owned_metadata(){
+        eprintln!("actual city topology hold fixed bytes={}",std::mem::size_of::<CityHold>()+CITY_WORLD_RECEIPTS*std::mem::size_of::<TileId>());
         let mut c=cache();c.reconcile([demand(0)]).unwrap();let t=c.requests()[0];let p=payload(t.tile,false);let index=p.world.index.clone();let weak=Arc::downgrade(&p.world);c.finish(t,Ok((p,1)));
         let mut nav=Navigation::default();nav.queue(t);nav.install_next(&c);nav.reconcile_metadata(index.clone(),5,&[TileId(1,0)]).unwrap();let work=nav.next_metadata_work().unwrap().unwrap();
         let graph=nav.drive.edges().len();let revision=nav.revision();nav.hold_city((5,7)).unwrap();

@@ -18,6 +18,9 @@ mod native_person_contacts;
 #[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
+#[allow(dead_code)]
+#[path = "../src/native_city_continuation.rs"]
+mod native_city_continuation;
 use native_crowd::NativeCrowd;
 use native_motion::NativeMotion;
 use native_motion_bridge::{NativeMotionBridge, PresentationReadiness, cycles};
@@ -309,8 +312,9 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
         .unwrap();
     let hook_calls=Cell::new(0usize);
     #[cfg(feature="rapier-physics")]
-    if mode==4{
+    if mode==4||mode==5{
         let before_elapsed=game.elapsed;let before_sequence=traffic.step_sequence();let before_ids=ids.available();
+        let before_graph=budget.usage().bytes;
         let mut last_draws=None;
         for _ in 0..2{
             let error=bridge.collide_owned_with_cycles_after_bags(&mut motion,&mut traffic,&mut game,&world,&mut state,&mut cycles::Inputs{crowd:&mut crowd,graph:&walk,wardrobe,random:&mut r,ready:&mut |_|false},|_,_,_,_|{hook_calls.set(hook_calls.get()+1);Ok(())}).unwrap_err();
@@ -322,6 +326,21 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
             if let Some(draws_before)=last_draws{assert_eq!(draws.get(),draws_before,"held birth cannot reroll Source choices");}last_draws=Some(draws.get());
         }
         assert_eq!(hook_calls.get(),1,"Bags/mission prefix executes once");
+        if mode==5{
+            assert!(crowd.pending().is_some());
+            let held_bytes=budget.usage().bytes;
+            state.cancel_external(&mut crowd).unwrap();
+            assert!(crowd.pending().is_none()&&!state.held());
+            assert_eq!(ids.available(),before_ids+1,"unused original lease returns on cancellation");
+            assert!(budget.usage().bytes<held_bytes&&budget.usage().bytes<=before_graph);
+            assert!(traffic.vehicle(id).unwrap().car.rider.is_some());
+            assert!(motion.loose().is_empty()&&state.events().is_empty()&&state.bags().is_empty());
+            state.cancel_external(&mut crowd).unwrap();
+            assert_eq!(ids.available(),before_ids+1,"cancellation acknowledges once");
+            drop(state);drop(bridge);drop(motion);drop(traffic);drop(crowd);
+            assert_eq!(ids.available(),1024);return;
+        }
+        eprintln!("actual contact phase record={}B motionCursor={}B bridgeCursor={}B heldGraphDelta={}B actualBirth={}",native_city_continuation::contact_record_bytes(),NativeMotion::continuation_bytes(),NativeMotionBridge::continuation_bytes(),budget.usage().bytes-before_graph,state.status()["actual_birth"]);
     }
     bridge
         .collide_owned_with_cycles_after_bags(
@@ -648,3 +667,7 @@ fn r2_solved_moto_both_pair_orders_and_natural_fall_preserve_source_rider_and_bo
 #[cfg(feature="rapier-physics")]
 #[test]
 fn actual_held_r2_birth_resumes_original_pair_without_replaying_prefix_or_rng(){std::thread::Builder::new().stack_size(1024*1024).spawn(||cycle_contact_mode(false,true,4)).unwrap().join().unwrap();}
+
+#[cfg(feature="rapier-physics")]
+#[test]
+fn cancelled_actual_r2_birth_releases_pending_person_graph_and_unused_lease_once(){cycle_contact_mode(false,true,5);}

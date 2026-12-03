@@ -48,6 +48,11 @@ pub(super) struct State {
     backpressure: bool,
 }
 impl State {
+    pub(super) fn acknowledge_discarded(&mut self, key: MetadataKey) {
+        if self.pending.as_ref().is_some_and(|p| p.key == key) {
+            self.pending = None;
+        }
+    }
     pub(super) fn clear_error(&mut self, tile: TileId) {
         self.errors.remove(&tile);
     }
