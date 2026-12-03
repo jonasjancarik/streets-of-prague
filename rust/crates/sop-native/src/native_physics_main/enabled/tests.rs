@@ -11,6 +11,13 @@ use std::{
 };
 struct Files(PathBuf);
 #[test]
+fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
+    assert_eq!((record_budget(false),shape_budget(false)),(2*1024*1024,94*1024*1024));
+    assert_eq!((record_budget(true),shape_budget(true)),(19*1024*1024,77*1024*1024));
+    assert_eq!(record_budget(false)+shape_budget(false),SCENE_RESERVATION);assert_eq!(record_budget(true)+shape_budget(true),SCENE_RESERVATION);
+    assert!(scene_inline_bytes()>=std::mem::size_of::<Scene>());
+}
+#[test]
 fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_work() {
     let (mut state, mut cache, _game, world) = setup();
     let home = cache.resident(HOME).unwrap();
@@ -288,15 +295,15 @@ fn actual_northern_rider_boundary_install_budget() {
     assert_eq!(historical, 68_137_456);
     assert!(historical > 63 * 1024 * 1024);
     assert!(shape_sum < historical);
-    assert!(shape_sum <= SHAPES);
-    let mut scene = Scene::new(1, index, assets, crate::native_physics::Limits { shape_bytes: SHAPES, ..Default::default() }).unwrap();
+    assert!(shape_sum <= shape_budget(false));
+    let mut scene = Scene::new(1, index, assets, crate::native_physics::Limits { shape_bytes: shape_budget(false), ..Default::default() }).unwrap();
     for (tile, cooked) in cooked {
         let ticket = Ticket { tile, generation: 1 };
         scene.expect(1, ticket).unwrap();
         eprintln!("before {tile:?}: {:?}; candidate {:?}", scene.status(), cooked.stats());
         scene.install(1, ticket, cooked).unwrap();
     }
-    assert!(scene.status().shape_reservation_bytes <= SHAPES);
+    assert!(scene.status().shape_reservation_bytes <= shape_budget(false));
 }
 
 #[test]
@@ -335,7 +342,7 @@ fn actual_western_pair_accounts_separate_conversion_and_retained_shapes() {
     assert_eq!(h.construction_reservation_bytes, 32_441_888);
     assert_eq!(w.construction_reservation_bytes, 33_548_608);
     assert_eq!(w.converted_input_bytes, 3_724_704);
-    assert!(h.shape_reservation_bytes + w.shape_reservation_bytes <= SHAPES);
+    assert!(h.shape_reservation_bytes + w.shape_reservation_bytes <= shape_budget(false));
     // Preserve the original 64 MiB Scene diagnostic explicitly; the current
     // native partition is larger, while conversion still has its own charge.
     let historical_shapes = 63 * 1024 * 1024;

@@ -374,7 +374,7 @@ impl State {
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
         #[cfg(not(feature="rapier-physics"))] let fixed_remainder:Option<f64>=None;
-        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["F_driving","ambient_stop_queues","rapier_tram_proxies"]})
+        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["F_driving","ambient_stop_queues","rapier_tram_interoperability_acceptance"]})
     }
 }
 impl App {
@@ -923,11 +923,8 @@ impl App {
             .as_mut()
             .unwrap()
             .prepare_trams(stream.navigation.drive.budget())?;
-        self.city_motion
-            .as_mut()
-            .unwrap()
-            .0
-            .prepare_trams(stream.navigation.drive.budget())
+        let motion=&mut self.city_motion.as_mut().unwrap().0;
+        if self.options.rapier_r2{motion.prepare_rigid_trams(stream.navigation.drive.budget())}else{motion.prepare_trams(stream.navigation.drive.budget())}
             .map_err(|e| anyhow::anyhow!("tram contact reservation: {e:?}"))?;
         if self.tram_service.owner.is_none() {
             let budget = stream.navigation.drive.budget();
@@ -945,9 +942,8 @@ impl App {
             self.tram_service.owner = Some(owner);
             self.tram_service.hold = None;
         }
-        if !self.tram_service.cpu_compact
-            && let Some(cpu) = stream.cache.reserve_temporary_cpu(
-                prepared.retained_bytes()?
+        if !self.tram_service.cpu_compact {
+            let retained=prepared.retained_bytes()?
                     + self
                         .tram_service
                         .owner
@@ -959,10 +955,11 @@ impl App {
                         .rows
                         .iter()
                         .map(String::capacity)
-                        .sum::<usize>(),
-            )
-        {
-            self.tram_service.cpu = Some(cpu);
+                        .sum::<usize>();
+            // GPU preparation and Source construction staging have finished.
+            // Keep the SAME cache loan/identity and exact retained owners; a
+            // second temporary reservation could block its own compaction.
+            self.tram_service.cpu.as_mut().context("tram actual cold CPU credit absent")?.shrink_to(retained)?;
             self.tram_service.cpu_compact = true;
         }
         Ok(())

@@ -24,7 +24,7 @@ const savePath=(profile,slot)=>join(profile,`kv-${Buffer.from(`save:${slot}`).to
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,value){const raw=JSON.stringify(value,null,2);assert(Buffer.byteLength(raw)<=16*1024*1024,'evidence bound');writeFileSync(p,raw);}
 export async function main(argv){
-  const nightLights=argv.includes('--night-lights'),allServices=argv.includes('--all-services')||nightLights;argv=argv.filter(a=>a!=='--all-services'&&a!=='--night-lights');
+  const rapier=argv.includes('--rapier-r2'),nightLights=argv.includes('--night-lights'),allServices=argv.includes('--all-services')||nightLights;argv=argv.filter(a=>a!=='--all-services'&&a!=='--night-lights'&&a!=='--rapier-r2');
   assert(argv.every(a=>/^--(?:binary|data|near-traffic-cache|tram-model-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported tram passenger option; this is silent fixed1/60 correctness');
   const option=k=>argv.find(a=>a.startsWith(`--${k}=`))?.slice(k.length+3);
   assert(option('near-traffic-cache'),'--near-traffic-cache=FILE required');
@@ -59,6 +59,7 @@ export async function main(argv){
   async function start(slot,label){bound();assert(!child);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
     const args=['--stream','--traffic','--crowd','--cycles','--police','--trams','--tram-model-cache',tramCache,'--near-traffic-cache',near,'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640'];
+    if(rapier)args.push('--rapier-r1','--rapier-r2');
     const process=spawn(binary,args,{cwd:root,windowsHide:true,env:{...globalThis.process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}}),a=child={process,args,port,number:runs.length,exited:false,confirmed:false,log:''};runs.push(a);
     a.done=new Promise(r=>{process.once('error',e=>{a.exited=true;r({error:String(e)});});process.once('exit',(code,signal)=>{a.exited=true;a.exit={code,signal};r(a.exit);});});
     for(const stream of [process.stdout,process.stderr])stream.on('data',b=>{if(Buffer.byteLength(a.log)+b.length>4*1024*1024){a.overflow=true;process.kill();}else a.log+=b;});a.timer=setTimeout(()=>{a.timeout=true;process.kill();},480000);

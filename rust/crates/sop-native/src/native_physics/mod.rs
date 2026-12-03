@@ -37,6 +37,8 @@ use std::sync::Arc;
 pub const DT: f64 = backend::DT;
 /// Partition of the existing96MiB Scene, not additional cache credit.
 pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
+pub const R2_OWNER_RECORD_BYTES:usize=19*1024*1024;
+pub const R2_SHAPE_BYTES:usize=77*1024*1024;
 /// Same shared32 props and baseline R1 proxy, independent of R2 actor cuboids.
 fn base_shape_capacity_bytes(limits:Limits)->usize {(limits.props+1)*128}
 #[derive(Clone, Copy, Debug, PartialEq)]

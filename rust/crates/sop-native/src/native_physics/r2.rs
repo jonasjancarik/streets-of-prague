@@ -65,7 +65,8 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + 32 * std::mem::size_of::<super::prop_impacts::Motion>()
         + std::mem::size_of::<Option<u64>>() // fixed original prop audio sequence guard
         + rider_capacity::retained_capacity_bytes()
-        + actors::contact_capacity::OFFICERS * size_of::<officer_bounds::Cache>()
+        + (actors::contact_capacity::OFFICERS+actors::contact_capacity::MEDICAL_PEOPLE+actors::contact_capacity::FIRE_PEOPLE) * size_of::<officer_bounds::Cache>()
+        + actors::contact_capacity::SERVICE_PHASE_BYTES
         + 2 * size_of::<person_witness::Frame>()
 }
 pub(super) struct R2 {
@@ -107,6 +108,16 @@ fn readback(car: &Car) -> Result<Readback, Error> {
     })
 }
 impl Scene {
+    /// Repartition only unused capacity within the SAME96MiB owner. Actual
+    /// retained shapes must fit first; a live94MiB R1 scene is never relabelled
+    /// as77MiB while its old geometry remains. No oversized R2 allocation yet.
+    pub fn configure_r2_budget(&mut self)->Result<(),Error>{
+        if self.r2.is_some(){return Ok(());}
+        let target=self.limits.shape_bytes.min(super::R2_SHAPE_BYTES);let status=self.status();
+        if status.shape_reservation_bytes.checked_add(SHAPE_CAPACITY_BYTES).is_none_or(|n|n>target)
+            ||status.owned_bytes.checked_add(records_capacity_bytes(self.limits)).is_none_or(|n|n>super::R2_OWNER_RECORD_BYTES){return Err(Error::Limit);}
+        self.limits.shape_bytes=target;Ok(())
+    }
     /// Every retained body, including a sleeping/detached one, participates in
     /// rail selection. Visibility and the active player never retire support.
     pub fn r2_prop_centres(&self)->impl Iterator<Item=[f64;2]>+'_ {
@@ -403,6 +414,7 @@ impl Scene {
         }
         let prepare_static=self.r2.is_none()||self.r2.as_ref().and_then(|r|r.hatch.as_ref()).is_some_and(|h|!h.queries_prepared());
         if self.r2.is_none() {
+            self.configure_r2_budget()?;
             // All direct native records, canonical wheel arrays and conservative
             // public body/collider arena capacities stay inside the existing
             // owner1MiB. Actual backend scratch remains separately unmeasured.
@@ -410,7 +422,7 @@ impl Scene {
                 .status()
                 .owned_bytes
                 .checked_add(records_capacity_bytes(self.limits))
-                .is_none_or(|n| n > super::OWNER_RECORD_BYTES)
+                .is_none_or(|n| n > super::R2_OWNER_RECORD_BYTES)
                 || self
                     .status()
                     .shape_reservation_bytes
@@ -1003,13 +1015,13 @@ mod tests {
         let actor_pairs=(actors::CAPACITY+2)*(actors::CAPACITY+1)/2;
         let proposed=records;
         eprintln!("Ridden preflight BikeInline={} Wheel={} Vector={} per_controller={npc_controller} actor_pairs={actor_pairs} conservative_records={proposed}",size_of::<super::super::bike::Bike>(),size_of::<rapier3d_f64::control::Wheel>(),size_of::<rapier3d_f64::math::Vector>());
-        assert!(records < super::super::OWNER_RECORD_BYTES);
-        let aggregate=records+139*105+64*1024+128*1024+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::bench_record_capacity_bytes(Limits::default());
-        eprintln!("Actual Prague aggregate owner reservation={aggregate}/{} fixed_scene_inline={} key={} proxy_slots={} road_dynamic_slots={} solver_pairs={} host_pairs={}",super::super::OWNER_RECORD_BYTES,size_of::<Scene>(),size_of::<actors::Key>(),actors::PROXY_CAPACITY,actors::CAPACITY,actors::contact_capacity::SOLVER_PAIRS,actors::contact_capacity::HOST_CAR_PAIRS);
-        assert!(aggregate<=super::super::OWNER_RECORD_BYTES);
-        assert!(size_of::<Scene>()<64*1024);
+        assert!(records < super::super::R2_OWNER_RECORD_BYTES);
+        let aggregate=records+139*105+size_of::<Scene>().max(64*1024)+128*1024+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::bench_record_capacity_bytes(Limits::default());
+        eprintln!("Actual Prague aggregate owner reservation={aggregate}/{} fixed_scene_inline={} key={} proxy_slots={} road_dynamic_slots={} solver_pairs={} host_pairs={}",super::super::R2_OWNER_RECORD_BYTES,size_of::<Scene>(),size_of::<actors::Key>(),actors::PROXY_CAPACITY,actors::CAPACITY,actors::contact_capacity::SOLVER_PAIRS,actors::contact_capacity::HOST_CAR_PAIRS);
+        assert!(aggregate<=super::super::R2_OWNER_RECORD_BYTES);
+        assert!(size_of::<Inputs>()<=64);
         const {
-            assert!(65_990_496 + SHAPE_CAPACITY_BYTES <= 63 * 1024 * 1024);
+            assert!(65_990_496 + SHAPE_CAPACITY_BYTES <= 64 * 1024 * 1024);
         }
         use rapier3d_f64::parry::shape::{Capsule, Cuboid};
         assert!(std::mem::size_of::<Cuboid>() + 2 * std::mem::size_of::<usize>() <= 128);

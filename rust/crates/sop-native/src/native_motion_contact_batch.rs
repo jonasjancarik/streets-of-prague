@@ -10,13 +10,13 @@ fn payload(source:Key,other:Key,n:usize)->CarContact{
 fn full_real_car_id_union_fits_exact_private_tables_and_keeps_order_through_retirement(){
     let budget=GraphBudget::new(Default::default());
     let ids=CityIds::new(&budget,contact_capacity::HOST_CAR_BODIES).unwrap();
-    // One foreground, one actual owned City body, all32 road and16 cop slots.
+    // One foreground, one actual owned City body, all32 road/16 cop and the reserved4medical/4fire slots.
     let mut vehicles:Vec<_>=(0..contact_capacity::HOST_CAR_BODIES-1).map(|i|
         CityVehicle::from_restored_four_wheel(&budget,&ids,sop_core::driving::Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Van,None).unwrap(),i as f64*10.,0.,0.).unwrap(),Default::default(),"#123456").unwrap()).collect();
     // The fixture uses genuine canonical Van bodies; the storage contract is class-independent.
     let keys:Vec<_>=std::iter::once(Key::Foreground).chain(vehicles.iter().map(|v|Key::City(v.id()))).collect();
     let mut records=Vec::new();for i in 0..keys.len(){for j in i+1..keys.len(){records.push(payload(keys[i],keys[j],records.len()));}}
-    assert_eq!(keys.len(),50);assert_eq!(records.len(),EXTERNAL_CONTACT_CAPACITY);
+    assert_eq!(keys.len(),contact_capacity::HOST_CAR_BODIES);assert_eq!(records.len(),EXTERNAL_CONTACT_CAPACITY);
     let mut motion=NativeMotion::new(Limits{slots:128,loose:contact_capacity::HOST_CAR_BODIES,events:EXTERNAL_CONTACT_CAPACITY,..Default::default()}).unwrap();
     motion.prepare_external_capacity().unwrap();motion.preflight_external_contacts(EXTERNAL_CONTACT_CAPACITY).unwrap();
     let capacities=(motion.external_contacts.capacity(),motion.external_scratch.capacity());
@@ -33,7 +33,7 @@ fn full_real_car_id_union_fits_exact_private_tables_and_keeps_order_through_reti
     let replacement=CityVehicle::from_restored_four_wheel(&budget,&ids,sop_core::driving::Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Van,None).unwrap(),0.,20.,0.).unwrap(),Default::default(),"#123456").unwrap();
     assert_eq!(replacement.id().slot(),old.slot());assert_ne!(replacement.id().generation(),old.generation());
     assert!(!motion.external_contacts.iter().flatten().any(|r|r.source==Key::City(replacement.id())||r.other==Key::City(replacement.id())));
-    motion.retire_external_body(Key::City(old));assert_eq!(motion.counters.external_retired_before_effects,49);
+    motion.retire_external_body(Key::City(old));assert_eq!(motion.counters.external_retired_before_effects,keys.len()-1);
     assert_eq!(motion.queue_car_contacts_iter(11,8,std::iter::empty()),Err(Error::Sequence));
     assert_eq!(motion.last_external,Some((11,7)));
     for v in vehicles.drain(..){let id=v.id();drop(v);motion.retire_external_body(Key::City(id));}

@@ -20,6 +20,8 @@ fn actual_source_body(){
     let bytes=std::fs::read(root.join("lines.json")).unwrap();let document=sop_world::timetables::parse_trams(&bytes,Default::default()).unwrap();
     let prepared=PreparedService::prepare_all(index,&document,&bytes,&budget,&||false).unwrap();
     let models=Arc::new(PreparedTrams::decode(&std::fs::read(bank).unwrap(),&std::fs::read(public.join("trams.glb")).unwrap(),&std::fs::read(public.join("car-drivers.glb")).unwrap()).unwrap());
+    let mut motion=crate::native_motion::NativeMotion::new(Default::default()).unwrap();motion.prepare_rigid_trams(&budget).unwrap();
+    assert_eq!(motion.tram_event_reservation_bytes(),(sop_core::trams::MAX_TRAMS*crate::native_physics::actors::contact_capacity::HOST_CAR_BODIES+4096)*112);
     let baseline=budget.usage().bytes;let clock=Clock{t:127303.80063653598,linked_time:false};let mut draws=0;
     let mut owner=State::new(7,1,prepared,models,&budget,&clock,&mut||{draws+=1;0.5}).unwrap();
     assert!(owner.retained_bytes()<=RUNTIME_STAGING_BYTES);assert_eq!(draws,37+2*owner.constructor_population);
@@ -30,6 +32,14 @@ fn actual_source_body(){
     let mut input=crate::native_physics::actors::Inputs::default();
     assert_eq!(owner.prepare_physics(clock.t,&Flat{ready:false},&near,&mut input,0).unwrap(),Some("actual_tram_bogie_support"));assert_eq!(input.len(),0);assert!(!owner.physics.needed.is_empty());
     assert_eq!(owner.prepare_physics(clock.t,&Flat{ready:true},&near,&mut input,0).unwrap(),None);assert!(input.len()>0&&input.len().is_multiple_of(3));
+    // Cold full-capacity Scene construction and its sole selected-rail step
+    // run on this SAME1MiB stack. No dynamic actor/floor is fabricated: the
+    // existing no-Original kinematic path needs no invented support surface.
+    let assets=Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=crate::native_physics::Scene::new(7,owner.prepared.index.clone(),assets,crate::native_physics::Limits{shape_bytes:crate::native_physics::R2_SHAPE_BYTES,..Default::default()}).unwrap();
+    scene.configure_r2_budget().unwrap();scene.prepare_r2_original(7,None,&input).unwrap();
+    let mut riders=std::array::from_fn(|_|None);scene.run_r2_without_original(7,None,&input,Default::default(),&mut riders).unwrap();assert_eq!(scene.steps(),1);assert!(scene.status().owned_bytes<=crate::native_physics::R2_OWNER_RECORD_BYTES);
+    let _=scene.take_r2_prop_impacts(7).unwrap();scene.acknowledge_r2(7).unwrap();drop(scene);
     let sealed=owner.physics.status();let count=input.len();owner.freeze_bodies(at,430.).unwrap();
     for row in input.iter(){let crate::native_physics::actors::Key::Tram(key)=row.key else{panic!("only actual rail groups")};assert_eq!(key.epoch(),7);assert!(owner.bodies.iter().any(|b|b.key.id()==key.id()));}
     let mut rejected=crate::native_physics::actors::Inputs::default();

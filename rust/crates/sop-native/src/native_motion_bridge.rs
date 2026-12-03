@@ -1296,6 +1296,7 @@ impl NativeMotionBridge {
                 "standing_queries":c.standing_queries,"standing_circles":c.standing_circles,"standing_hits":c.standing_hits,"standing_resolved":c.standing_resolved,"standing_work":c.standing_work},
             "held":motion.loose().iter().filter(|v|v.held()).map(|v|v.vehicle().id()).collect::<Vec<_>>(),
             "external_retired_before_effects":c.external_retired_before_effects,
+            "tram_event_graph_bytes":motion.tram_event_reservation_bytes(),
             "body_states":motion.loose().iter().map(|v|serde_json::json!({"id":v.vehicle().id(),"settled":v.settled(),"held":v.held(),"hold_reason":v.hold_reason().map(|r|format!("{r:?}"))})).collect::<Vec<_>>(),
             "scratch_bytes":self.scratch_bytes()+motion.scratch_bytes()})
     }

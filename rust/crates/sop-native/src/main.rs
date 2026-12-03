@@ -264,8 +264,8 @@ struct Options {
     /// Bounded one-star real patrol/officer/arrest profile; higher responses open.
     #[arg(long, requires_all=["cycles","near_traffic_cache"])]
     police: bool,
-    /// NativeKnown real scheduled line15 passenger service.
-    #[arg(long,requires_all=["police","tram_model_cache"],conflicts_with_all=["rapier_r1","rapier_r2"])]
+    /// NativeKnown actual complete scheduled tram passenger service.
+    #[arg(long,requires_all=["police","tram_model_cache"])]
     trams:bool,
     /// NativeKnown actual complete-feed Bus/Minibus passenger service.
     #[arg(long,requires_all=["police","departures","bus_model_cache"])]
@@ -273,7 +273,7 @@ struct Options {
     /// Existing authentic two-body and complete compressed route-caption bank.
     #[arg(long,requires="buses")]
     bus_model_cache:Option<PathBuf>,
-    /// Complete source-generated five-kind line15 cache.
+    /// Complete source-generated five-kind/full-route tram cache.
     #[arg(long,requires="trams")]
     tram_model_cache:Option<PathBuf>,
     /// Optional source-generated close traffic pages; missing/rejected keeps far bodies.

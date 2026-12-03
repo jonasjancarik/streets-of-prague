@@ -101,20 +101,27 @@ fn car_key(key: Key) -> CarKey {
 }
 impl NativeMotion {
     pub fn prepare_trams(&mut self, budget: &sop_core::network::GraphBudget) -> Result<(), Error> {
-        if self.tram_charge.is_some() {
+        self.prepare_tram_events(budget,self.limits.events)
+    }
+    pub fn prepare_rigid_trams(&mut self,budget:&sop_core::network::GraphBudget)->Result<(),Error>{
+        let capacity=MAX_TRAMS.checked_mul(contact_capacity::HOST_CAR_BODIES).and_then(|n|n.checked_add(self.limits.events)).ok_or(Error::Limit)?;
+        self.prepare_tram_events(budget,capacity)
+    }
+    pub fn tram_event_reservation_bytes(&self)->usize{self.tram_events.capacity()*std::mem::size_of::<Contact>()}
+    fn prepare_tram_events(&mut self,budget:&sop_core::network::GraphBudget,capacity:usize)->Result<(),Error>{
+        if self.tram_charge.is_some()&&self.tram_events.capacity()>=capacity {
             return Ok(());
         }
-        let bytes = self
-            .limits
-            .events
+        if !self.tram_events.is_empty(){return Err(Error::Sequence);}
+        let bytes = capacity
             .checked_mul(std::mem::size_of::<Contact>())
             .ok_or(Error::Limit)?;
         let charge = budget.reserve_memory(bytes).map_err(|_| Error::Limit)?;
         let mut events = Vec::new();
         events
-            .try_reserve_exact(self.limits.events)
+            .try_reserve_exact(capacity)
             .map_err(|_| Error::Limit)?;
-        if events.capacity() > self.limits.events {
+        if events.capacity() > capacity {
             return Err(Error::Limit);
         }
         self.tram_events = events;
@@ -278,7 +285,7 @@ impl NativeMotion {
                     }
                     presentation::car_transform(car, body.support, world)
                         .map_err(|_| Error::MissingBody)?;
-                    if self.events.len() + self.tram_events.len() == self.limits.events {
+                    if if frame.rigid.is_some(){self.tram_events.len()==self.tram_events.capacity()}else{self.events.len()+self.tram_events.len()==self.limits.events} {
                         return Err(Error::Limit);
                     }
                     if is_traffic {

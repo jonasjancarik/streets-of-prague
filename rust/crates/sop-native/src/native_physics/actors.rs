@@ -402,7 +402,9 @@ impl Proxies {
                 .broad_phase
                 .set_aabb(&b.world.integration_parameters, slot.body.collider, aabb);
         }
-        self.contacts.fill(None);
+        // Only the preceding sealed prefix was ever occupied. Keep the full
+        // hard-bound bank reserved without clearing14MiB for a sparse frame.
+        self.contacts[..self.len].fill(None);
         self.len = 0;
         Ok(())
     }
@@ -562,7 +564,7 @@ mod tests {
         let model=&models.metadata.kinds[0];assert_eq!(model.name,"15T");
         let bottom=model.sections.iter().map(|s|s.layout["bottom"].as_f64().unwrap()).fold(f64::INFINITY,f64::min);
         let roof=model.sections.iter().map(|s|s.layout["roof"].as_f64().unwrap()).fold(f64::NEG_INFINITY,f64::max);
-        let full_id=sop_core::trams::TramId((1u64<<50)+17);
+        let full_id=sop_core::trams::TramId((1u64<<63)+17);
         let group=std::array::from_fn(|part|Snapshot{key:Key::Tram(TramKey::for_prepared_actor(7,full_id,part).unwrap()),primitive:Primitive::Box{half:[sop_core::trams::SECTION/2.,(roof-bottom)/2.,1.25],offset:[0.,(roof+bottom)/2.,0.]},matrix:glam::DMat4::from_translation(glam::dvec3((part as f64-1.)*sop_core::trams::STEP,0.,0.)).to_cols_array_2d(),velocity:[10.,0.,0.],angular_velocity:[0.;3],mass:0.});
         let mut malformed=group;malformed[2].key=group[1].key;
         let mut input=Inputs::default();assert_eq!(input.push_tram_group(malformed),Err(Error::ForeignSource));assert_eq!(input.len(),0);
