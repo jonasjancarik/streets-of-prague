@@ -2,7 +2,55 @@
 
 ## Playable integration checkpoint, 3 December
 
-**Current integrated gameplay:** R29 `1b6b21f0`, native source`15abebd7`,
+**Current native candidate:** R30 `5d5cef4c`, source`c2948171`, passes
+feature/default all-target strict, release and shared Wasm (92.61/42.70/192.71/19.43s).
+Whole funicular receipt`1796325615024-28276` PASSES genuine car0 boarding,
+travel via the middle station to Petřín, exact fare, supported alighting, paused
+same-owner GPU recovery and Source menu/fresh saves. Its410 Source seconds take
+141 wall seconds including IO/views/restores: accelerated correctness, no10x or
+performance claim. Source car1 middle-stop limitation, station-passage walkout,
+rail contacts, audible hardware and global density remain separate open coverage.
+The real boarded interior Eye was reviewed.
+
+Complete manual tram takeover/driver/X passenger wave/cab/bell/track controls/
+rolling exit/Source saves are integrated`c2948171` with actual lane CPU/default/
+feature metadata evidence. Ordinary manual`1796325756598-6792` and scheduled
+passenger routes still FAIL readiness. At the manual hold Scene has four Source
+chunks but only three current bench records;52_60 Scene generation149 retains
+old bench generation128. The late bench preparation is gated behind unrelated
+whole-traffic presentation support; Transit owns the narrow same-camera move
+before that gate, preserving the retained surface and final frame publication.
+The stale police-sight wait label is not evidence that LOS is the sole blocker.
+
+Clinical cold receipt`1796325610735-24288` failed only the observer's old800MiB
+assumption before Scene allocation;`c77c8e6c` checks the actual declared125MiB
+shape mode and retries the SAME executable. Retry`1796326268799-26512` gets past
+the solved-receipt bug to genuine injury/dispatch46.55s, then CRASHES at the first
+visible ambulance: native_medical_view indexed four wheel centres with stride3
+while constructing four16B mounts. The corrected stride4 cold body and retained
+same-ID wheel-history check now pass against the actual prepared model. This
+is not clinical device acceptance; the failed panic receipt stays preserved.
+
+Column/Hus Square`1796325135816-28144` PASSES the same R29 executable after
+actual supported egress around BOTH the parked Hatch and genuine starter Bike
+capsule. Night Eye/overhead and paused recovery execute; this is NIGHT-only visual
+coverage, not a daylight/material/global claim.`9d835e56` additionally integrates
+the complete Radnice/Mikuláš authenticated partial-solid family for the next binary:
+82,722,531B complete candidate,65,257,172B page,153,938,743B candidate+IR conversion+
+64MiB cook construction within384MiB. Exact other-contribution/neighbor preservation
+and actual six-collider cook pass; whole-four ordinary views remain pending.
+Týn cross-tile and all remaining19/8 authentic assets stay required.
+
+Current browser feedback also PASSES actual Chrome WebGPU`1796324696335-28440`
+and WebGL2`1796324882738-29268`: genuine shared controlled collision reaches
+130ms rumble/Source phone pattern, pause cancellation/preferences and Source saves,
+with graphics recovery per receipt. Frozen host`ed0e6a8b3ca3` retains exact inputs.
+Optional device readings are synthetic; physical hardware/full B1 and remaining
+native/browser/content/audio/platform/performance gates stay open. See
+[browser feedback](rust-browser-haptics.md). Whole Bus/Theatre/Andel/bench/one-star
+and unaffected accepted evidence are reused instead of repeated for these fixes.
+
+**Earlier R29 integration:** R29 `1b6b21f0`, native source`15abebd7`,
 builds feature/default all-target strict, release and shared Wasm in one batch
 (108.97/50.59/181.98/19.79s). Authentic Theatre porch walking, textured Eye/TPV/top
 and paused same-state GPU recovery pass `1796296446443-25412`; four views reviewed.

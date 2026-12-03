@@ -4,41 +4,40 @@
 
 Current ordered blockers (older assignments below are historical):
 
-R29`1b6b21f0` passes the whole owned Bus/driver cab/menu/fresh lifecycle
-`1796323596249-12972` and authentic Theatre porch/views/paused recovery
-`1796296446443-25412`. Reuse accepted Andel, bench, one-star and unchanged
-vehicle/save/browser evidence; preserve every failed receipt.
+R30`5d5cef4c`/source`c2948171` passes strict/default/release/sharedWasm.
+Whole funicular`1796325615024-28276` now works through Petřín/alight/GPU/menu/fresh.
+Reuse whole Bus, Theatre, Square NIGHT, Andel, bench, one-star and unchanged saves.
 
-1. Integration: finish actual medical and transit continuations. Real rider injury/
-   dispatch now executes; solved-Scene receipt repair`e6524a5a` passes its real
-   hold/resume CPU lifecycle. Six actual tram support tiles require117,825,232B,
-   so measured R2 Scene144MiB/cache816MiB retains all geometry and the same672MiB
-   non-Scene room. Stop distant optional detail evict/reload churn. Next observable
-   finish: actual medical care/carry/theft/restore plus the existing tram/funicular
-   routes on one compatible executable; no full unaffected replay.
-2. Transit owner,`codex/rust-tram-driving-current`: whole manual F tram driving,
-   same actor/real cab, Source doors/alighting/boarding/save and concrete Main wiring.
-   TramDoors runs after Traffic/before manual drive; its actual support holds use
-   the same solved-Scene continuation. Eight bounded tram-only circulation slots
-   keep all Source people/IDs; original regular admission remains unchanged.
-3. Fire owner,`codex/rust-fire-responder`: complete Brigade before Medical,
-   owned Cannon after Medical and Fires after Contacts; actual crew/rig, particles,
-   keyed burn/angular effects, HUD/audio/save, practical controls and Main wiring.
-   Preserve one mover/body, exact ownership/order and existing medical policy.
-4. World owner,`codex/rust-native-landmarks`: correct the Square's actual parked-
-   car first connector; qualify Column/Hus on unchanged R29. Finish authenticated
-   partial-solid Radnice/Mikulas contributions without erasing neighbors, then Tyn
-   cross-tile and all remaining19/8 authentic assets/IR/roofs/recovery. Theatre works.
-5. Integration: secondary browser/platform completion alongside native work.
-   Actual-impact haptics are wired; public-only Claude Opus high adapter and nine
-   synthetic checks are integrated. Second public legacy review supplies no
-   verified physical cancellation improvement and remains diagnostic, not new
-   runtime. New real browser host/hardware, fullB1/mobile/XR/Daydream, packaging,
-   remaining vehicles/activities and stages4–10 stay required.
+1. Integration: finish clinical care/carry/theft/restore. Real injury/dispatch now
+   passes the solved-Scene hold seam, then reveals first-visible wheel-stride
+   panic. Actual model/body/same-ID wheel-history CPU fix passes. Next behavior:
+   complete clinical route on the next compatible candidate, preserving failures.
+2. Transit owner,`codex/rust-fire-civilian-admission`: fix actual manual/scheduled
+   readiness cycle (Scene52_60g149 vs bench128). Run existing bench preparation
+   after final camera/before whole-traffic support, preserving atomic Scene/GPU,
+   retained surface and final frame gate. Complete manual F feature is already
+   mergedc294; GPU acceptance follows this fix. SourceBirth API966 is handed to
+   Fire; measure final97people/154actors/fullGraph before enacting32 fire credits.
+3. Fire owner,`codex/rust-fire-responder`: finish whole Brigade/Cannon/late Fires,
+   actual driver birth/crew/body/particles/burn/hose/audio/HUD/save and scenario.
+   Additive Source phases acknowledge the SAME pending Scene once after the late
+   cursor; no discarded-before-anchor dependency or second mover. Keep exact
+   Source order, full identity and128MiB Graph/19MiB Scene-record bounds honest.
+4. World owner,`codex/rust-native-landmarks`: Radnice/Mikulas whole family merged
+   9d835e56, next whole-four Square views. Tyn one real home render/collider plus
+   authenticated eastern base-grid completion is in design/implementation, with
+   measured compact CPU attributes to keep all five inside96MiB packet. All19/8
+   assets/IR/roofs/recovery and representative daylight views remain required.
+5. Integration: browser/platform and remaining plan coverage. Real current Chrome
+   WebGPU/GL2 collision→feedback/preferences/Source saves/graphics recovery pass
+   frozen hosted0e6a8b3ca3 with synthetic devices. Physical controllers/phones/XR,
+   mobile/Daydream/fullB1, remaining vehicles/activities, product/platform/audio/
+   performance and stages4–10 remain required. Claude public-only contributions
+   are retained/reviewed; unused legacy pulse audit is diagnostic only.
 
-Interwar ordinary frontage still has a real route obstruction. Batch compatible
-complete returned slices and focused checks; serialize GPU/device performance.
-All features remain required. These bounded passes close no entire stage.
+Batch compatible complete features and affected fixes; no per-helper full replay.
+Keep every failed receipt and serialize GPU/device performance. These bounded
+passes close no whole stage and silently defer no feature.
 
 ### Earlier integration snapshots
 
