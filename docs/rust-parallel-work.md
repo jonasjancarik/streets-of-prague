@@ -2,50 +2,45 @@
 
 ## Current critical path, 3 December
 
-Current ordered blockers (older assignment snapshots below are historical):
+Current ordered blockers (older assignments below are historical):
 
-R27d `7d65b63d` / source`15c79a10` passes feature/default strict,
-release and shared Wasm. Ordinary Anděl walking, real Hatch shatter/160 chips,
-standing/broken TPV/Eye/top and paused same-state GPU recovery now pass
-`1796292598043-4916` on that unchanged binary. Reuse accepted bench,
-one-star police and unchanged vehicle/save/browser evidence; preserve failures.
+R29`1b6b21f0` passes the whole owned Bus/driver cab/menu/fresh lifecycle
+`1796323596249-12972` and authentic Theatre porch/views/paused recovery
+`1796296446443-25412`. Reuse accepted Andel, bench, one-star and unchanged
+vehicle/save/browser evidence; preserve every failed receipt.
 
-1. Integration owns the dense funicular standing-tree reader and the next combined
-   executable. The actual rider continuation now gets the ordinary funicular
-   through boarding, three views and same-owner paused GPU recovery; later at
-   281.5s a real standing-contact work limit was exposed. Integrated a0904103
-   keeps all2726 Source rows/eight captured body roots at49276/65536 work, with
-   conservative Source dimensions/sweeps. Exact wood/contact checks still pass.
-   Next finished behavior: complete the existing funicular lifecycle.
-2. Transit returned the tram contact-order repair b8f5e297, now integrated.
-   Unrelated Source22m broadphase candidates do not require rail coverage; actual
-   Source/solved contacts still require all three parts and exact stamps. The next
-   ordinary route confirms this live mechanism. Bus damaged Source restoration and authentic
-   Bus/Minibus driver cab are integrated as`744e82a0`; their actual menu/fresh
-   restore and Eye device acceptance join the same next candidate. Manual F tram
-   follows these dependencies, with the full442/1326 service roster retained.
-3. Integration owns the ambulance clinical acceptance. Actual two-role assets,
-   pose reuse, Source opaque-save/private vacancy and authored cab CPU checks now
-   pass after the shared uniform/private restore corrections. Fire owns the
-   complete Fires/Brigade/Cannon feature in its existing worktree: runtime,
-   actual body/crew/gear, one-authority burn, presentation/audio/save and Main wiring.
-4. World/presentation owns the authentic Theatre landmark and remaining19 Praha /
-   8 custom assets: exact Source parent/porch exclusion, textured retained draw,
-   collider/roof readiness and ordinary approach together. Old coarse content
-   remains until the complete replacement is ready; Anděl shelter is now qualified.
-5. Integration owns secondary browser/platform completion alongside native work.
-   Claude Opus high returned a public-only bounded haptics adapter; actual Rust
-   impact/Source preference/phone/controller/cancellation wiring is integrated.
-   Nine synthetic Node checks pass; new Wasm/real browser and physical-device
-   checks remain. Existing actual Chrome WebGPU/GL2 XR receipts use synthetic
-   tracking and do not close physical headset/Daydream/mobile/full B1 gates.
+1. Integration: finish actual medical and transit continuations. Real rider injury/
+   dispatch now executes; solved-Scene receipt repair`e6524a5a` passes its real
+   hold/resume CPU lifecycle. Six actual tram support tiles require117,825,232B,
+   so measured R2 Scene144MiB/cache816MiB retains all geometry and the same672MiB
+   non-Scene room. Stop distant optional detail evict/reload churn. Next observable
+   finish: actual medical care/carry/theft/restore plus the existing tram/funicular
+   routes on one compatible executable; no full unaffected replay.
+2. Transit owner,`codex/rust-tram-driving-current`: whole manual F tram driving,
+   same actor/real cab, Source doors/alighting/boarding/save and concrete Main wiring.
+   TramDoors runs after Traffic/before manual drive; its actual support holds use
+   the same solved-Scene continuation. Eight bounded tram-only circulation slots
+   keep all Source people/IDs; original regular admission remains unchanged.
+3. Fire owner,`codex/rust-fire-responder`: complete Brigade before Medical,
+   owned Cannon after Medical and Fires after Contacts; actual crew/rig, particles,
+   keyed burn/angular effects, HUD/audio/save, practical controls and Main wiring.
+   Preserve one mover/body, exact ownership/order and existing medical policy.
+4. World owner,`codex/rust-native-landmarks`: correct the Square's actual parked-
+   car first connector; qualify Column/Hus on unchanged R29. Finish authenticated
+   partial-solid Radnice/Mikulas contributions without erasing neighbors, then Tyn
+   cross-tile and all remaining19/8 authentic assets/IR/roofs/recovery. Theatre works.
+5. Integration: secondary browser/platform completion alongside native work.
+   Actual-impact haptics are wired; public-only Claude Opus high adapter and nine
+   synthetic checks are integrated. Second public legacy review supplies no
+   verified physical cancellation improvement and remains diagnostic, not new
+   runtime. New real browser host/hardware, fullB1/mobile/XR/Daydream, packaging,
+   remaining vehicles/activities and stages4–10 stay required.
 
-The native Eye final-clearance repair passes affected Core cases, but the interwar
-ordinary route later encounters a real obstruction; its frontage qualification
-remains open. Do not expand observer infrastructure or precision corpora. Batch
-compatible returned features, run focused affected checks, and serialize GPU /
-performance work. All stages4–10, all features and secondary browser/platform
-scope remain required; none is silently deferred to completion.
+Interwar ordinary frontage still has a real route obstruction. Batch compatible
+complete returned slices and focused checks; serialize GPU/device performance.
+All features remain required. These bounded passes close no entire stage.
+
+### Earlier integration snapshots
 
 R18 cold restore and the resident native MVP now run; seven actual native/browser
 ordinary checkpoints agree. The first Prague batch remains failed.

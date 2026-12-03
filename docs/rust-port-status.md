@@ -2,7 +2,48 @@
 
 ## Playable integration checkpoint, 3 December
 
-**Latest integrated acceptance:** R27d `7d65b63d` / source`15c79a10`
+**Current integrated gameplay:** R29 `1b6b21f0`, native source`15abebd7`,
+builds feature/default all-target strict, release and shared Wasm in one batch
+(108.97/50.59/181.98/19.79s). Authentic Theatre porch walking, textured Eye/TPV/top
+and paused same-state GPU recovery pass `1796296446443-25412`; four views reviewed.
+The complete owned Bus lifecycle now passes `1796323596249-12972` on the SAME
+binary: actual176 passenger/takeover, driver cab, doors, driving, return and
+Source menu/fresh restoration. The earlier cab check only omitted the encoded
+ID's reserved+3; observer`10c97bb5` fixes it without a Native rebuild. Real cab
+and TPV images were reviewed; audible-device/performance/global acceptance stays open.
+
+R29's clinical route now creates a genuine >14m/s Bike contact, injured ejected
+rider and real ambulance dispatch, then exposes an actual held-R2 completion bug.
+`e6524a5a` acknowledges the Scene's solved receipt after Source support resumes,
+independently of the discarded pre-solve anchor. A real Source solve/wait/early
+refusal/drain/ack-once/next-preflight CPU lifecycle passes; live care/carry/theft/
+restore is still pending. Fire and manual tram F remain owned complete features.
+
+The scheduled tram now progresses to219.6s, then its genuine six required support
+Worlds exceed the prior109MiB shape allowance. The complete actual six cooks are
+117,825,232B/51layers; their install reproduces the old Limit. The measured R2
+allocation becomes144MiB (19records+125shapes), with816MiB cache preserving the
+same672MiB outside Scene. Pure R1 remains96/768MiB; geometry, actor/collider/query
+caps and GPU budget are unchanged. The six complete installs pass the new bound;
+combined executable/device qualification remains open. Distant optional detail
+also stops reclaiming other wanted Worlds: their repeated reload/upgrades caused
+64 walking replans by48.8s on R29. Required collision/actor/passage support still
+may reclaim room. The funicular remains an unfinished whole lifecycle.
+
+Column/Hus Square's first real walk `1796323698281-8040` is FAILED: ordinary
+cold parking places the Original car across its first selected connector. The
+World owner is correcting ordinary approach/preflight and completing authenticated
+Radnice/Mikulas shared-solid and later Tyn cross-tile replacement. All19/8 assets
+remain required; coarse refusals are not feature completion.
+
+R28's three police-uniform image-label failures and old clinical-target failure
+remain preserved;`a3e3f71d` retains the renderer's authored police identity,
+with the affected actual Source-role CPU regression passing. Earlier Andel,
+bench, one-star and unchanged vehicle/save/browser receipts are reused. Browser
+actual-impact haptics/shared Wasm are integrated; actual host/hardware/fullB1,
+all remaining stages4–10 and platform/performance/audio gates remain open.
+
+**Earlier accepted checkpoint:** R27d `7d65b63d` / source`15c79a10`
 builds (feature strict reused50.82s, default strict16.75s, release202.86s,
 shared Wasm23.01s). Anděl receipt`1796292598043-4916` passes ordinary
 Source walking/platform/frontage, Hatch entry/reverse shatter,160 emitted chips,

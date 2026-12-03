@@ -16,7 +16,7 @@ export function busDriverEye(s,id=s.player_vehicle.id){
  assert.equal(s.cockpit?.refusal,null);assert.equal(s.cockpit?.profile,'NativeCockpit');assert(same(s.cockpit.body?.bus,id));
  const geometry=s.game.car.interaction_geometry,cab=s.game.car.class==='minibus'?[1.05,1.85]:[1.1,1.95];
  assert.deepEqual(s.cockpit.local_eye,[geometry.length/2-cab[0],cab[1],-(geometry.width/2-.6)]);
- assert(s.cockpit.hide_self&&s.cockpit.hide_own_glazing);assert.equal(s.buses.render.cockpit,id.generation*4294967296+id.slot,'actual body kit did not publish its owned cab mask');
+ assert(s.cockpit.hide_self&&s.cockpit.hide_own_glazing);assert.equal(s.buses.render.cockpit,id.generation*4294967296+id.slot+3,'actual body kit did not publish its owned cab mask');
  assert.equal(s.cockpit.render.bus,s.buses.render.cockpit);assert(s.cockpit.render.self_hidden);
 }
 export async function observeBusDriving({call,step,mark,shot,recordRoute,onOwnedSave},{id,actor,money}){

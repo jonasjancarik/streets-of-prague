@@ -217,6 +217,15 @@ impl Streaming {
     fn make_r1_replacement_room(
         &mut self,physics:&mut Physics,renderer:&mut Renderer,eye:[f64;2],keep:Ticket,bytes:usize,
     )->Result<bool>{
+        // Distant presentation detail uses spare residency. Evicting other
+        // wanted Worlds to prepare it makes them reload and request the same
+        // upgrades again, repeatedly revoking navigation during ordinary play.
+        // Actual actor, collision and passage-ground readiness still wins.
+        let mandatory=physics.capture_required(keep.tile)
+            ||self.cache.resident(keep.tile).is_some_and(|r|r.required())
+            ||self.cache.residents().filter_map(|r|r.payload.as_ref())
+                .any(|p|p.world.passages.required_ground_neighbors().contains(&keep.tile));
+        if !mandatory{return Ok(false);}
         let camera=self.coverage.at(eye);
         let room=self.cache.replacement_room_candidates(bytes,|tile|{
             tile==keep.tile||physics.capture_required(tile)

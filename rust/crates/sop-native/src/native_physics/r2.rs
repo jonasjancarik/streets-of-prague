@@ -365,6 +365,9 @@ impl Scene {
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
         Ok((self.epoch,r.last_step.ok_or(Error::ForeignSource)?))
     }
+    pub fn r2_pending_contacts(&self) -> bool {
+        self.r2.as_ref().is_some_and(|r| r.pending)
+    }
     pub fn r2_next_sequence(&self) -> Result<u64, Error> {
         self.r2.as_ref().ok_or(Error::ForeignSource)?;
         self.steps.checked_add(1).ok_or(Error::Limit)
