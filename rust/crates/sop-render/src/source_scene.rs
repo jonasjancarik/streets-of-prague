@@ -1600,8 +1600,7 @@ impl Renderer {
                     }
                 }
                 let mut facade_state = None;
-                for page in self.pages.values().filter(|p| p.ready) {
-                    for chunk in page.stone.iter().chain(page.close.iter().flat_map(|p|&p.parts)) {
+                for (chunk,is_board) in self.pages.values().filter(|p|p.ready).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).map(|c|(c,false)).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|(&p.chunk,true)))) {
                         stats.world_chunks += 1;
                         if !chunk
                             .visibility
@@ -1669,6 +1668,7 @@ impl Renderer {
                         }
                         chunk.draw(&mut pass, typed);
                         stats.world_draws += 1;
+                        if is_board {stats.frontage_board_draws+=1;}
                         if chunk.family == sop_world::facade_route::FacadeFamily::Stone {
                             stats.world_stone_draws += 1;
                             stats.world_stone_fallback_draws += u64::from(!typed);
@@ -1697,7 +1697,6 @@ impl Renderer {
                             stats.world_atlas_fallback_draws += u64::from(!typed);
                         }
                         stats.triangles += u64::from(chunk.count) / 3;
-                    }
                 }
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,camera.view_projection,&mut stats);}

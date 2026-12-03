@@ -10,6 +10,8 @@ use std::{
 mod cell;
 mod complete;
 mod flight;
+mod board;
+pub use board::{BOARD_TRIANGLES, BOARD_VERTICES, Board};
 pub use complete::{Complete, prepare_complete, prepare_complete_bounded};
 mod mask;
 pub use mask::{Mask, masked_indices};

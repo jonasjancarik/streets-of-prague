@@ -38,6 +38,13 @@ pub struct Prepared {
     flight_faces: Vec<(u32, [[f64; 3]; 3])>,
     flight_draws: Vec<([Vertex; 3], [FacadeVertex; 3])>,
     flight_feet: Vec<(u32, [f64; 8])>,
+    board_faces: Vec<BoardFace>,
+}
+struct BoardFace {
+    ordinal: u32,
+    world: [[f64; 3]; 3],
+    draw: [Vertex; 3],
+    attributes: [FacadeVertex; 3],
 }
 struct Output {
     fields: [Vec<f32>; 12],
@@ -46,6 +53,8 @@ struct Output {
     flight_draws: Vec<([Vertex; 3], [FacadeVertex; 3])>,
     flight_feet: Vec<(u32, [f64; 8])>,
     flight_tag: Option<u32>,
+    board_tag: Option<u32>,
+    board_faces: Vec<BoardFace>,
 }
 impl Output {
     fn new(scratch: usize, limit: usize) -> Self {
@@ -55,6 +64,8 @@ impl Output {
             flight_draws: Vec::new(),
             flight_feet: Vec::new(),
             flight_tag: None,
+            board_tag: None,
+            board_faces: Vec::new(),
             meter: Meter {
                 limit,
                 work: 0,
@@ -135,10 +146,14 @@ impl Output {
                 self.flight_faces.push((tag, q.map(|p| p.0.to_array())));
             }
             ensure!(
-                self.fields[0].len() / 3 + 3 <= VERTICES,
+                self.fields[0].len() / 3 + self.board_faces.len() * 3 + 3 <= VERTICES,
                 "close complete vertex cap"
             );
-            self.meter.bytes(3 * 72)?;
+            self.meter.bytes(if self.board_tag.is_some() {
+                size_of::<BoardFace>()
+            } else {
+                3 * 72
+            })?;
             for (j, p) in p.into_iter().enumerate() {
                 let (world, u, v) = q[j];
                 self.fields[0].extend(world.to_array().map(|n| n as f32));
@@ -184,7 +199,7 @@ impl Output {
                     value as f32,
                 ]);
             }
-            if self.flight_tag.is_some() {
+            if self.flight_tag.is_some() || self.board_tag.is_some() {
                 let first = self.fields[0].len() / 3 - 3;
                 let vertices = std::array::from_fn(|j| {
                     let i = first + j;
@@ -203,7 +218,28 @@ impl Output {
                         sky: self.fields[4][i],
                     }
                 });
-                self.flight_draws.push((vertices, attrs));
+                if let Some(ordinal) = self.board_tag {
+                    self.meter.tick(self.board_faces.len())?;
+                    ensure!(
+                        self.board_faces
+                            .iter()
+                            .filter(|f| f.ordinal == ordinal)
+                            .count()
+                            < super::BOARD_TRIANGLES,
+                        "complete Source board emitter cap"
+                    );
+                    self.board_faces.push(BoardFace {
+                        ordinal,
+                        world: q.map(|p| p.0.to_array()),
+                        draw: vertices,
+                        attributes: attrs,
+                    });
+                    for (field, width) in self.fields[..6].iter_mut().zip([3, 3, 3, 4, 1, 4]) {
+                        field.truncate(field.len() - 3 * width);
+                    }
+                } else {
+                    self.flight_draws.push((vertices, attrs));
+                }
             }
         }
         Ok(())
@@ -401,25 +437,6 @@ pub(crate) fn prepare_limited(
             module(f[3], j, row, bays)
         }
     };
-    // Complete admission includes every required auxiliary. Unsupported movable
-    // chalkboards are deliberately a whole-group refusal, never dropped geometry.
-    for (&j, &(_, word)) in &displays {
-        if [
-            "KAVÁRNA",
-            "PEKAŘSTVÍ",
-            "CUKRÁRNA",
-            "RESTAURACE",
-            "PIVNICE",
-            "BISTRO",
-            "ZMRZLINA",
-        ]
-        .iter()
-        .any(|s| tables().words.get(word as usize).is_some_and(|w| w == s))
-            && pick(seed, j as f64, 25.) < 0.55
-        {
-            anyhow::bail!("required authored movable chalkboard is not installed");
-        }
-    }
     let mut out = Output::new(source.bytes + size_of::<Output>() + 64 * 1024, limit);
     let mut shapes = BTreeMap::<usize, Shape>::new();
     let mut eligibility = BTreeMap::new();
@@ -664,6 +681,52 @@ pub(crate) fn prepare_limited(
                     )?;
                     out.flight_tag = None;
                 }
+                if row == 0
+                    && shop
+                    && sign
+                    && let Some((_, word)) = mapped.filter(|(_, word)| {
+                        tables().words.get(*word as usize).is_some_and(|w| {
+                            [
+                                "KAVÁRNA",
+                                "PEKAŘSTVÍ",
+                                "CUKRÁRNA",
+                                "RESTAURACE",
+                                "PIVNICE",
+                                "BISTRO",
+                                "ZMRZLINA",
+                            ]
+                            .contains(&w.as_str())
+                        })
+                    })
+                    && pick(seed, j as f64, 25.) < 0.55
+                {
+                    out.board_tag = Some(j as u32);
+                    let x = j as f64 * bay
+                        + bay
+                            * if pick(seed, j as f64, 26.) < 0.5 {
+                                0.3
+                            } else {
+                                0.7
+                            };
+                    for face in kit::chalkboard(x, 0.95, finish[0], word) {
+                        let p = face
+                            .points
+                            .iter()
+                            .map(|p| p.shifted(0., bottom))
+                            .collect::<Vec<_>>();
+                        out.emit(
+                            src,
+                            &p,
+                            layer as i32,
+                            face.ao,
+                            face.kind,
+                            face.paint,
+                            face.finish,
+                            bay,
+                        )?;
+                    }
+                    out.board_tag = None;
+                }
                 if !tables().openings[layer].is_empty() {
                     modeled = true;
                 }
@@ -730,7 +793,8 @@ pub(crate) fn prepare_limited(
             authored: *authored,
         })
         .collect();
-    let extras = out.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
+    let extras = out.board_faces.capacity() * size_of::<BoardFace>()
+        + out.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
         + out.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()
         + out.flight_feet.capacity() * size_of::<(u32, [f64; 8])>()
         + out
@@ -754,11 +818,46 @@ pub(crate) fn prepare_limited(
         flight_faces: out.flight_faces,
         flight_draws: out.flight_draws,
         flight_feet: out.flight_feet,
+        board_faces: out.board_faces,
     })
 }
 impl Prepared {
+    pub fn board_vertex_count(&self) -> usize {
+        self.board_faces.len() * 3
+    }
+    pub fn boards(&self, world: &Arc<crate::bounded::World>) -> Result<Vec<Arc<Board>>> {
+        let mut out = Vec::new();
+        let mut ordinals = Vec::new();
+        for f in &self.board_faces {
+            if !ordinals.contains(&f.ordinal) {
+                ordinals.push(f.ordinal);
+            }
+        }
+        ensure!(ordinals.len() <= 16, "complete Source board count");
+        for ordinal in ordinals {
+            let mut vertices = Vec::new();
+            let mut draw = Vec::new();
+            let mut attrs = Vec::new();
+            for f in self.board_faces.iter().filter(|f| f.ordinal == ordinal) {
+                vertices.extend(f.world);
+                draw.extend(f.draw);
+                attrs.extend(f.attributes);
+            }
+            out.push(Board::new(
+                world,
+                &self.source,
+                self.key.clone(),
+                ordinal,
+                vertices,
+                draw,
+                attrs,
+            )?);
+        }
+        Ok(out)
+    }
     pub fn retained_aux_bytes(&self) -> usize {
-        self.steps.capacity() * size_of::<Step>()
+        self.board_faces.capacity() * size_of::<BoardFace>()
+            + self.steps.capacity() * size_of::<Step>()
             + self.flight_faces.capacity() * size_of::<(u32, [[f64; 3]; 3])>()
             + self.flight_draws.capacity() * size_of::<([Vertex; 3], [FacadeVertex; 3])>()
             + self.flight_feet.capacity() * size_of::<(u32, [f64; 8])>()

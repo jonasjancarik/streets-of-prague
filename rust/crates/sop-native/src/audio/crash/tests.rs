@@ -229,6 +229,24 @@ fn running() -> Control {
     c
 }
 #[test]
+fn typed_board_identity_keeps_actor_cooldowns_and_transactional_gates_separate() {
+    let mut c=running();
+    match c.inspect(input(0),listener(Some(0)),||0.).unwrap(){Inspection::Ready(p)=>p.commit(0.5).unwrap(),_=>panic!("actual actor recipe")}
+    let key=BoardKey{epoch:1,tile:[1,1],wall:1888,bay:6,digest:[7;32]};
+    let hit=Input{speed:2.,kind:Kind::Timber,mass:12.,..input(0)};
+    match c.inspect_keyed(hit,listener(Some(0)),||0.,Some(key)).unwrap(){Inspection::Ready(p)=>{assert_eq!(p.mix.kind,Kind::Timber);p.commit(0.5).unwrap()},_=>panic!("typed board must not alias actor zero")}
+    assert!(matches!(c.inspect_keyed(hit,listener(None),||0.1,Some(key)).unwrap(),Inspection::Suppressed(Suppressed::Cooldown)));
+    let other=BoardKey{bay:7,..key};
+    assert!(matches!(c.inspect_keyed(hit,listener(None),||0.1,Some(other)).unwrap(),Inspection::Ready(_)));
+    assert!(!c.state.boards.iter().flatten().any(|r|r.key==other),"abandoned recipe rolls back typed history");
+    c.set_state(Gate{running:true,on:false,playing:false});
+    assert!(matches!(c.inspect_keyed(hit,listener(None),||panic!("muted request must not ask for clock"),Some(other)).unwrap(),Inspection::Suppressed(Suppressed::Held)));
+    assert_eq!(c.state.recent.iter().flatten().count(),1);
+    assert_eq!(c.state.boards.iter().flatten().count(),1);
+    assert!(std::mem::size_of::<Control>()<=32*1024);
+    eprintln!("Board audio control={} candidate={} typed history={}",std::mem::size_of::<Control>(),std::mem::size_of::<State>(),std::mem::size_of::<[Option<BoardRecent>;16]>());
+}
+#[test]
 fn explicit_native_bounds_and_transactional_errors_distinct_from_source_suppression() {
     let mut c = running();
     for key in 0..16 {

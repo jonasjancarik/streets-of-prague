@@ -16,6 +16,7 @@ use std::sync::{
 };
 const WALLS: usize = 24;
 mod admission;
+mod boards;
 const FLIGHTS: usize = admission::FLIGHTS;
 const JOB_BYTES: usize = 64 * 1024 * 1024;
 const METADATA_BYTES: usize = 2 * WALLS * std::mem::size_of::<usize>()
@@ -24,7 +25,9 @@ const METADATA_BYTES: usize = 2 * WALLS * std::mem::size_of::<usize>()
     + 2 * (std::mem::size_of::<Vec<Key>>() + 2 * std::mem::size_of::<usize>()
         + WALLS * std::mem::size_of::<Key>())
     + 49 * std::mem::size_of::<Weak<Vec<Key>>>()
-    + 512 // bounded canonical Source-plan refs/tile staging; no geometry copy
+    + 1024 // bounded Source/kept/planned Arc and borrowed draw-list envelopes
+    + boards::CAPACITY*std::mem::size_of::<boards::Kept>()
+    + sop_render::frontage_boards::METADATA_BYTES // retained/prepared actor-buffer metadata
     + 128 * 1024
     + building_close::captions::BOROUGH_BYTES
     + WALLS
@@ -198,6 +201,8 @@ pub struct State {
     rows: Vec<Row>,
     pending: Vec<Pending>,
     kept: Vec<Kept>,
+    boards:Vec<boards::Kept>,
+    board_upload_bytes:u64,
     last_eye: Option<[f64; 3]>,
     revision: u64,
     serial: u64,
@@ -378,14 +383,17 @@ impl State {
             self.rows.try_reserve_exact(WALLS)?;
             self.pending.try_reserve_exact(2)?;
             self.kept.try_reserve_exact(FLIGHTS)?;
+            self.boards.try_reserve_exact(boards::CAPACITY)?;
         }
         if self.epoch != epoch {
             self.cancel_all();
             self.rows.clear();
             self.kept.clear();
+            renderer.clear_frontage_boards();self.boards.clear();
             self.last_eye = None;
             self.epoch = epoch;
         }
+        self.update_boards(epoch,physics,renderer)?;
         let changed = self.rows.iter().any(|r| !r.current(cache));
         let moved = self
             .last_eye
@@ -557,6 +565,8 @@ impl State {
                 supported.push(k.flight.clone());
             }
         }
+        let mut supported_boards=Vec::new();
+        for b in &self.boards {if b.distance(eye)<=50.||!physics.can_retire_board(epoch,&b.source,walker)? {supported_boards.push(b.source.clone());}}
         if self.offers_dirty {
             self.ambiguous.clear();
             let mut seen = Vec::<&str>::with_capacity(WALLS * 4);
@@ -639,9 +649,12 @@ impl State {
                 )
             })
             .collect::<Vec<_>>();
-        let (selected, deferred) = admission::select(candidates, &supported);
+        let (selected, deferred) = admission::select(candidates, &supported,&supported_boards,physics.board_capacity());
         self.admission_deferred = deferred;
         physics.plan_step_sources(epoch,selected.iter().flat_map(|c|c.flights.iter().map(Arc::as_ref)).chain(supported.iter().map(Arc::as_ref)))?;
+        let mut planned_boards=supported_boards.clone();
+        for c in &selected {for b in &c.boards {if !planned_boards.iter().any(|o|boards::same(o,b)){planned_boards.push(b.clone());}}}
+        physics.plan_board_sources(epoch,&planned_boards)?;
         let mut keys = selected
             .iter()
             .map(|c| c.primary.key.clone())
@@ -730,6 +743,10 @@ impl State {
                     }
                 }
             }
+            let mut board_sources=self.boards.iter().filter(|b|b.source.key().ticket.tile!=ticket.tile||supported_boards.iter().any(|o|boards::same(o,&b.source))).map(|b|b.source.clone()).collect::<Vec<_>>();
+            for c in &proposed {for b in &c.boards {if !board_sources.iter().any(|o|boards::same(o,b)){board_sources.push(b.clone());}}}
+            for b in &mut board_sources {if let Some(old)=self.boards.iter().find(|o|boards::same(&o.source,b)){*b=old.source.clone();}}
+            if board_sources.len()>physics.board_capacity(){self.backpressure=Some("complete other-page board replacement readiness");continue;}
             if flights.len() > FLIGHTS {
                 self.backpressure = Some("complete other-page flight replacement readiness");
                 continue;
@@ -786,6 +803,13 @@ impl State {
                 self.backpressure = Some("shared close GPU overlap budget");
                 continue;
             }
+            let mut board_additions=Vec::new();
+            for b in &board_sources {if !self.boards.iter().any(|o|boards::same(&o.source,b)){
+                let Some(kept)=boards::Kept::prepare(cache,b.clone())? else {self.backpressure=Some("independent board CPU budget");break;};board_additions.push(kept);
+            }}
+            if board_additions.len()!=board_sources.iter().filter(|b|!self.boards.iter().any(|o|boards::same(&o.source,b))).count(){ensure!(cache.release_fine_gpu_bytes(ticket,expected),"board budget page GPU release");continue;}
+            let board_draws=board_sources.iter().map(|b|{let kept=self.boards.iter().chain(&board_additions).find(|o|boards::same(&o.source,b)).unwrap();sop_render::frontage_boards::Draw{source:&kept.source,chunks:&kept.chunks}}).collect::<Vec<_>>();
+            let board_gpu=match renderer.prepare_frontage_boards(&board_draws){Ok(p)=>p,Err(e)=>{ensure!(cache.release_fine_gpu_bytes(ticket,expected),"board GPU preparation release");return Err(e);}};
             let prepared = match renderer.prepare_close_page(
                 ticket,
                 &source,
@@ -798,7 +822,7 @@ impl State {
                     .facade_chunks,
                 &groups,
             ) {
-                Ok(p) => p,
+                Ok(p) => p.with_frontage_boards(board_gpu),
                 Err(e) => {
                     ensure!(
                         cache.release_fine_gpu_bytes(ticket, expected),
@@ -840,7 +864,7 @@ impl State {
                 );
                 continue;
             }
-            let admitted = match physics.prepare_steps(epoch, &flights, cache, walker) {
+            let admitted = match physics.prepare_close(epoch, &flights,&board_sources, cache, walker) {
                 Ok(value) => value,
                 Err(error) => {
                     drop(prepared);
@@ -870,6 +894,8 @@ impl State {
             self.kept
                 .retain(|k| flights.iter().any(|f| Arc::ptr_eq(f, &k.flight)));
             self.kept.extend(additions);
+            self.boards.retain(|b|board_sources.iter().any(|o|boards::same(o,&b.source)));
+            self.boards.extend(board_additions);
             self.scene_flights = physics.step_keys().count();
             for row in &mut self.rows {
                 if row.key.ticket == ticket {
@@ -879,6 +905,14 @@ impl State {
         }
         if self.pending.len() + other_jobs >= 2 || !renderer.close_materials_ready() {
             return Ok(());
+        }
+        // Withdraw only actors absent from canonical/actual camera or support
+        // interests. This transaction is independent of birth-page availability.
+        let retained=self.boards.iter().filter(|b|planned_boards.iter().any(|o|boards::same(o,&b.source))).map(|b|b.source.clone()).collect::<Vec<_>>();
+        if retained.len()!=self.boards.len(){
+            let draws=self.boards.iter().filter(|b|retained.iter().any(|o|boards::same(o,&b.source))).map(|b|sop_render::frontage_boards::Draw{source:&b.source,chunks:&b.chunks}).collect::<Vec<_>>();
+            let gpu=renderer.prepare_frontage_boards(&draws)?;
+            if physics.retain_boards(epoch,&retained,walker)?{if let Some(gpu)=gpu{renderer.publish_frontage_boards(gpu);}self.boards.retain(|b|retained.iter().any(|o|boards::same(o,&b.source)));}
         }
         if let Some(row) = self
             .rows
@@ -959,7 +993,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self, cache: &Cache<PreparedTile>) -> serde_json::Value {
-        serde_json::json!({"high_m":42,"keep_m":50,"high_walls":WALLS,"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
+        serde_json::json!({"high_m":42,"keep_m":50,"high_walls":WALLS,"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"authoritative_boards":self.boards.len(),"board_vertex_upload_bytes":self.board_upload_bytes,"boards":self.boards.iter().map(|b|serde_json::json!({"tile":b.source.key().ticket.tile,"wall":b.source.key().wall,"bay":b.source.ordinal(),"outward":b.source.outward(),"pivot":[b.source.centre()[0],b.source.centre()[1]-b.source.half()[1],b.source.centre()[2]],"cpu_reservation":b.charge.bytes(),"gpu_bytes":b.chunks.iter().map(FacadeChunk::bytes).sum::<usize>()})).collect::<Vec<_>>(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

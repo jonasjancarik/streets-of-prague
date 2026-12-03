@@ -206,7 +206,7 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     // Controlled CPU contact setup, not an ordinary Prague driving receipt.
     // Genuine source row/model/cooker; start just OUTSIDE the fixed bin so
     // the sole pipeline, not the pre-overlap query, discovers first contact.
-    let target=scene.props.iter().find(|p|p.row==905).unwrap();
+    let target=scene.props.iter().find(|p|p.row==Some(905)).unwrap();
     let centre=scene.backend.pose(target.body).0;
     let half_length=sop_core::driving::Car::new(0.,0.,0.).dimensions().length/2.;
     let mut car=sop_core::driving::Car::new(centre[0]-scene.assets.half()[0]-half_length-0.045,-centre[2],0.);
@@ -234,7 +234,7 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     assert!((accepted.damage-speed*0.05*0.5*0.85).abs()<1e-12);
     assert_eq!(accepted.dent_force,speed*0.05);
     assert_eq!(accepted.notice.is_some(),speed*0.3>=1.2);
-    assert!(scene.props.iter().find(|p|p.row==905).unwrap().detached);
+    assert!(scene.props.iter().find(|p|p.row==Some(905)).unwrap().detached);
     prop_impacts::exercise_pair_fixture(&assets,receipt);
     npc_prop_impacts::exercise_scene_fixture(&tile,assets.clone(),receipt);
     assert_eq!(scene.steps(),before+60);assert!(car.external_motion.unwrap().wheel_contact.into_iter().any(|v|v));
@@ -325,6 +325,9 @@ fn sealed_source_cooking_is_bounded_and_install_is_map_owned() {
     assert_eq!(cooked.stats().triangles, 2);
     assert_eq!(cooked.stats().overlap_triangles, 1);
     assert_eq!(cooked.colliders.len(), 1);
+    assert!(
+        cooked.stats().construction_reservation_bytes >= cooked.stats().shape_reservation_bytes
+    );
     let mesh = cooked.colliders[0].shape().as_trimesh().unwrap();
     assert_eq!(mesh.vertices()[0].to_array(), [0., 2.5, -0.]);
     let mut foreign = scene();
@@ -429,6 +432,10 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
         },
     )
     .unwrap();
+    let initial_shape_reservation = scene.status().shape_reservation_bytes;
+    let mut historical_getter = 0;
+    let mut leaf_storage = 0;
+    let mut old_north = None;
     let mut historical = 0;
     let mut home = None;
     for id in [
@@ -455,7 +462,11 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
             for (v, p) in mesh.vertices().iter().zip(layer.positions()) {
                 assert_eq!(*v, rapier3d_f64::math::Vector::new(p[0], p[2], -p[1]));
             }
-            measured += mesh.total_memory_size() + 4096;
+            let getter = mesh.total_memory_size() + 4096;
+            let missing = cook::unreported_leaf_storage(layer.triangles().len()).unwrap();
+            historical_getter += getter;
+            leaf_storage += missing;
+            measured += getter + missing;
         }
         assert_eq!(stats.shape_reservation_bytes, measured);
         let ticket = Ticket {
@@ -475,6 +486,8 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
                     .unwrap();
             }
             home = Some(tile);
+        } else if id == TileId(52, 62) {
+            old_north = Some(tile);
         }
     }
     assert_eq!(
@@ -482,7 +495,17 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
         "preserve the failed construction-estimate receipt"
     );
     let retained = scene.status().shape_reservation_bytes;
-    assert_eq!(retained, 72_549_296);
+    assert_eq!(
+        historical_getter, 72_549_296,
+        "preserve historical getter-only receipt"
+    );
+    assert_eq!(
+        retained,
+        historical_getter + leaf_storage + initial_shape_reservation
+    );
+    eprintln!(
+        "corrected immutable four-tile retained={retained}, historical_getter={historical_getter}, missing_leaf_storage={leaf_storage}, initial_primitives={initial_shape_reservation}"
+    );
     assert!(historical + 320_896 + r2::SHAPE_CAPACITY_BYTES > scene.limits.shape_bytes);
     assert!(
         retained + 2 * 431_552 + r2::SHAPE_CAPACITY_BYTES < scene.limits.shape_bytes,
@@ -515,11 +538,40 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
     let source = replacement.physics.as_ref().unwrap().as_ref().unwrap();
     let candidate = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
     let candidate_bytes = candidate.stats().shape_reservation_bytes;
-    assert!(
-        retained + candidate_bytes + 2 * 431_552 + r2::SHAPE_CAPACITY_BYTES
-            < scene.limits.shape_bytes,
-        "largest real old/new overlap remains fully charged"
+    let production_limit = scene.limits.shape_bytes;
+    let overlap = retained + candidate_bytes;
+    eprintln!(
+        "actual old/new overlap={overlap}, with two worst tree banks and actor primitives={}",
+        overlap + 2 * 431_552 + r2::SHAPE_CAPACITY_BYTES
     );
+    // Tighten this legal test boundary so the SAME actual geometry proves
+    // both strict unbacked refusal and real staged publication, without adding
+    // synthetic tree banks. Restore the production limit before the R2 step.
+    scene.limits.shape_bytes = production_limit.min(overlap - 1);
+    assert!(retained < scene.limits.shape_bytes);
+    let mut cache = sop_world::streaming::Cache::new(sop_world::streaming::Budget {
+        tiles: 1,
+        jobs: 1,
+        cpu_bytes: 768 * 1024 * 1024,
+        gpu_bytes: 64 * 1024 * 1024,
+    })
+    .unwrap();
+    cache
+        .reconcile([sop_world::streaming::Demand {
+            tile: north,
+            priority: 0,
+            required: true,
+        }])
+        .unwrap();
+    assert_eq!(cache.requests()[0], old);
+    let old_payload = old_north.unwrap();
+    let old_cpu = old_payload.cpu_budget_bytes;
+    assert!(cache.finish(old, Ok((old_payload, old_cpu))));
+    assert!(cache.coarse_ready(old, 0));
+    let scene_credit = cache.reserve_temporary_cpu(96 * 1024 * 1024).unwrap();
+    let key = cache.begin_replacement(old, 0).unwrap();
+    assert_eq!(key.next(), next);
+    let mut worker = cache.reserve_temporary_cpu(368 * 1024 * 1024).unwrap();
     let original_handles = scene
         .chunks
         .iter()
@@ -528,7 +580,41 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
         .colliders
         .clone();
     scene.expect(2, next).unwrap();
-    drop(scene.prepare_install(2, next, candidate).unwrap());
+    assert!(matches!(
+        scene.prepare_install(2, next, candidate),
+        Err(Error::Limit)
+    ));
+    let candidate = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+    {
+        let need = 64 * 1024 * 1024 + candidate.stats().converted_input_bytes;
+        let mut insufficient = cache
+            .reserve_temporary_cpu(old_cpu + replacement.cpu_budget_bytes + need - 1)
+            .unwrap();
+        let mut transaction = cache
+            .prepare_reserved_replacement(&key, replacement.cpu_budget_bytes, 0, &mut insufficient)
+            .unwrap();
+        let (_, backing) = transaction.staging();
+        assert_eq!(backing.remaining_bytes(), need - 1);
+        assert_eq!(
+            scene.can_install_staged(2, next, &candidate, &backing),
+            Err(Error::Limit)
+        );
+    }
+    {
+        let mut transaction = cache
+            .prepare_reserved_replacement(&key, replacement.cpu_budget_bytes, 0, &mut worker)
+            .unwrap();
+        let (_, backing) = transaction.staging();
+        assert!(backing.same_cache_as(&scene_credit));
+        assert!(
+            backing.remaining_bytes() >= 64 * 1024 * 1024 + candidate.stats().converted_input_bytes
+        );
+        drop(
+            scene
+                .prepare_install_staged(2, next, candidate, backing)
+                .unwrap(),
+        );
+    }
     assert!(scene.tickets().any(|t| t == old));
     assert!(!scene.tickets().any(|t| t == next));
     assert_eq!(scene.status().shape_reservation_bytes, retained);
@@ -539,7 +625,28 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
     );
     assert!(scene.backend.world.bodies[body.body].is_sleeping());
     let candidate = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
-    scene.prepare_install(2, next, candidate).unwrap().publish();
+    let mut transaction = cache
+        .prepare_reserved_replacement(&key, replacement.cpu_budget_bytes, 0, &mut worker)
+        .unwrap();
+    let (_, backing) = transaction.staging();
+    scene
+        .prepare_install_staged(2, next, candidate, backing)
+        .unwrap()
+        .publish();
+    // Scene publish has consumed/dropped backing before cache transfers credit.
+    transaction.publish(replacement);
+    scene.limits.shape_bytes = production_limit;
+    let source = cache
+        .resident(north)
+        .unwrap()
+        .payload
+        .as_ref()
+        .unwrap()
+        .physics
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap();
     assert!(scene.matches_source(next, source));
     assert!(
         original_handles

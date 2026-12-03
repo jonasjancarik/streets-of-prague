@@ -26,6 +26,7 @@ struct CrashRecord {
     listener: audio::CrashListener,
     result: Option<audio::CrashSubmission>,
 }
+struct BoardRecord {key:audio::crash::BoardKey,sequence:u64,speed:f64,mass:f64,point:[f64;3],result:Option<audio::CrashSubmission>}
 pub struct Events {
     epoch: u32,
     sequence: u64,
@@ -33,6 +34,8 @@ pub struct Events {
     recent: VecDeque<DoorRecord>,
     crashes: VecDeque<CrashRecord>,
     crash_total: u64,
+    boards:VecDeque<BoardRecord>,
+    board_total:u64,
     #[cfg(feature="rapier-physics")]
     prop_sequence: Option<u64>,
     pub foreground: Option<audio::ForegroundSubmission>,
@@ -63,6 +66,7 @@ impl Default for Events {
             recent: VecDeque::with_capacity(HISTORY),
             crashes: VecDeque::with_capacity(HISTORY),
             crash_total: 0,
+            boards:VecDeque::with_capacity(16),board_total:0,
             #[cfg(feature="rapier-physics")]
             prop_sequence: None,
             foreground: None,
@@ -102,6 +106,7 @@ impl Events {
         self.sequence = 0;
         self.recent.clear();
         self.crashes.clear();
+        self.boards.clear();self.board_total=0;
         #[cfg(feature="rapier-physics")]
         {self.prop_sequence=None;}
         self.foreground = None;
@@ -466,11 +471,22 @@ impl Events {
         }
         self.prop_sequence=Some(batch.sequence());Ok(())
     }
+    #[allow(clippy::too_many_arguments,reason="Actual sealed Source board invocation, listener and same audio owner")]
+    pub fn board_knock(&mut self,sequence:u64,board:&sop_world::building_close::Board,speed:f64,mass:f64,point:[f64;3],listener:audio::PassingListener,sound:Option<&mut audio::Sound>)->Result<(),&'static str>{
+        if !audio::crash::source_emits(speed,true){return Ok(());}
+        let source=board.key();let key=audio::crash::BoardKey{epoch:self.epoch,tile:[source.ticket.tile.0,source.ticket.tile.1],wall:source.wall,bay:board.ordinal(),digest:source.digest};
+        let input=audio::crash::BoardInput{key,speed,mass,x:point[0],y:-point[2]};
+        let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right};
+        let result=sound.map(|s|s.board_crash(input,ears));
+        if self.boards.len()==16{self.boards.pop_front();}self.board_total=self.board_total.saturating_add(1);
+        self.boards.push_back(BoardRecord{key,sequence,speed,mass,point,result});Ok(())
+    }
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let mut value = self.base_status(sound);
         #[cfg(feature="rapier-physics")]
         {value["r2_props"]=serde_json::json!({"last_scene_sequence":self.prop_sequence,"scope":"same_keyed_scene_sealed_step_landing_props_wall"});}
         value["crashes"] = serde_json::json!({"scope":"actual_native_occupied_step_notifications","observed":self.crash_total,"capacity":HISTORY,"recent":self.crashes.iter().map(|r|serde_json::json!({"epoch":r.stamp.epoch,"sequence":r.stamp.sequence,"a":r.input.a,"b":r.input.b,"kind":r.input.kind,"speed":r.input.speed,"point":[r.input.x,r.input.y],"mass":r.input.mass,"listener":{"point":[r.listener.x,r.listener.y],"occupied":r.listener.occupied,"right":r.listener.right.map(|v|[v.x,v.z])},"delivery":r.result.map_or_else(||"no_device".to_owned(),|v|format!("{v:?}"))})).collect::<Vec<_>>()});
+        value["boards"]=serde_json::json!({"observed":self.board_total,"capacity":16,"recent":self.boards.iter().map(|r|serde_json::json!({"source":r.key,"sequence":r.sequence,"speed":r.speed,"mass":r.mass,"point":r.point,"delivery":r.result.map(|v|format!("{v:?}"))})).collect::<Vec<_>>()});
         value["horn"] = serde_json::json!({"held":self.horn_held,"calls":self.horn_calls,"last":self.horn_last.map(|v|format!("{v:?}")),"stats":sound.map(|s|{let v=s.horn_stats();serde_json::json!({"queue_full":v.queue_full,"bell_full":v.bell_full,"retired":v.retired})})});
         value["weather"] = serde_json::json!({"calls":self.weather_calls,"last":self.weather_last.map(|v|format!("{v:?}")),"input_error":self.weather_error,"stats":sound.map(|s|{let v=s.weather_stats();serde_json::json!({"queue_full":v.queue_full,"thunder_full":v.thunder_full,"invalid":v.invalid,"retired":v.retired})})});
         value["mix"]=sound.map(|s|{let m=s.mix_stats();serde_json::json!({"queue_full":m.queue_full,"stale":m.stale,"duplicate":m.duplicate,"ducked":m.ducked,"duck_guard":m.duck_guard})}).into();

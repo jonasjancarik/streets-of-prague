@@ -208,6 +208,7 @@ impl Scene {
         })
     }
     pub(super) fn validate_step_sources(&self) -> Result<(), Error> {
+        for p in &self.props {if let PropSource::Board(w)=&p.source {let b=w.upgrade().ok_or(Error::ForeignSource)?;if !b.owns_map(&self.map)||b.key().ticket.tile!=p.home||b.key().digest!=p.digest{return Err(Error::ForeignSource);}}}
         if let Some(bank) = &self.doorsteps {
             for s in bank.slots.iter().flatten() {
                 let f = s.source.upgrade().ok_or(Error::ForeignSource)?;

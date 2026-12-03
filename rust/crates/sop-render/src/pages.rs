@@ -134,7 +134,7 @@ impl Renderer {
             .sum()
     }
     pub fn world_shop_sign_chunks(&self) -> usize {
-        self.pages
+        self.frontage_board_part_count(sop_world::facade_route::FacadeFamily::ShopSign)+self.pages
             .values()
             .filter(|p| p.ready)
             .flat_map(|p| p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts)))
@@ -142,7 +142,7 @@ impl Renderer {
             .count()
     }
     pub fn world_paint_chunks(&self) -> usize {
-        self.pages
+        self.frontage_board_part_count(sop_world::facade_route::FacadeFamily::Paint)+self.pages
             .values()
             .filter(|p| p.ready)
             .flat_map(|p| p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts)))
@@ -212,6 +212,7 @@ impl Renderer {
         self.vertices.clear();
         self.vertex_count = 0;
         self.pages.clear();
+        self.clear_frontage_boards();
         if let Some(kit)=&mut self.static_tram{kit.overlays.clear();}
         self.clear_formed_sedan_draws();
         self.clear_formed_coupe_draws();

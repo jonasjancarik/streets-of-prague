@@ -21,6 +21,7 @@ mod raycast_vehicle;
 // Public CPU carrier error type also remains usable by independent cook callers.
 pub use cook::{CookError, CookLimits, CookStats};
 pub mod bins;
+pub mod boards;
 pub mod pins;
 use backend::{Backend, Body};
 use glam::{DMat4, DQuat, DVec3};
@@ -35,6 +36,8 @@ use std::sync::Arc;
 pub const DT: f64 = backend::DT;
 /// Partition of the existing96MiB Scene, not additional cache credit.
 pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
+/// Same shared32 props and baseline R1 proxy, independent of R2 actor cuboids.
+fn base_shape_capacity_bytes(limits:Limits)->usize {(limits.props+1)*128}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Error {
     Epoch,
@@ -85,6 +88,7 @@ pub struct PreparedInstall<'a> {
     ticket: Ticket,
     cooked: Cooked,
     old: Option<usize>,
+    _backing: Option<sop_world::streaming::ReplacementBacking<'a, sop_world::tile_job::PreparedTile>>,
 }
 impl PreparedInstall<'_> {
     pub fn publish(self) {
@@ -99,8 +103,12 @@ struct Chunk {
     colliders: Vec<rapier3d_f64::prelude::ColliderHandle>,
     bytes: usize,
 }
+enum PropSource {
+    Bin(sop_world::native_bins::RigidSource),
+    Board(std::sync::Weak<sop_world::building_close::Board>),
+}
 struct Prop {
-    row: u32,
+    row: Option<u32>,
     home: TileId,
     digest: [u8; 32],
     body: Body,
@@ -108,7 +116,11 @@ struct Prop {
     heard_step: Option<u64>,
     pending_fixing: Option<f64>,
     pending_fixing_by:Option<sop_core::city_identity::CityActorId>,
-    source: sop_world::native_bins::RigidSource,
+    source: PropSource,
+}
+impl Prop {
+    fn tough(&self)->f64 {if self.row.is_some(){bins::TOUGH}else{boards::TOUGH}}
+    fn bin(&self)->Option<&sop_world::native_bins::RigidSource> {match &self.source {PropSource::Bin(b)=>Some(b),PropSource::Board(_)=>None}}
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Pose {
@@ -293,6 +305,7 @@ pub struct Scene {
     pins: pins::Pins,
     poses: Vec<Pose>,
     knocks: Vec<Knock>,
+    board_events: boards::Batch,
     steps: u64,
     fault: bool,
 }
@@ -341,6 +354,7 @@ impl Scene {
             pins,
             poses: Vec::with_capacity(limits.props),
             knocks: Vec::with_capacity(limits.props),
+            board_events: Default::default(),
             steps: 0,
             fault: false,
         })
@@ -385,25 +399,58 @@ impl Scene {
         ticket: Ticket,
         cooked: Cooked,
     ) -> Result<PreparedInstall<'_>, Error> {
-        let old = self.check_install(epoch, ticket, &cooked)?;
+        let old = self.check_install(epoch, ticket, &cooked, None)?;
         Ok(PreparedInstall {
             scene: self,
             ticket,
             cooked,
             old,
+            _backing: None,
         })
     }
     pub fn can_install(&self, epoch: u64, ticket: Ticket, cooked: &Cooked) -> Result<(), Error> {
-        self.check_install(epoch, ticket, cooked).map(|_| ())
+        self.check_install(epoch, ticket, cooked, None).map(|_| ())
+    }
+    pub(crate) fn can_install_staged(
+        &self,
+        epoch: u64,
+        ticket: Ticket,
+        cooked: &Cooked,
+        backing: &sop_world::streaming::ReplacementBacking<'_, sop_world::tile_job::PreparedTile>,
+    ) -> Result<(), Error> {
+        self.check_install(epoch, ticket, cooked, Some(backing))
+            .map(|_| ())
+    }
+    pub(crate) fn prepare_install_staged<'a>(
+        &'a mut self,
+        epoch: u64,
+        ticket: Ticket,
+        cooked: Cooked,
+        backing: sop_world::streaming::ReplacementBacking<'a, sop_world::tile_job::PreparedTile>,
+    ) -> Result<PreparedInstall<'a>, Error> {
+        let old = self.check_install(epoch, ticket, &cooked, Some(&backing))?;
+        Ok(PreparedInstall {
+            scene: self,
+            ticket,
+            cooked,
+            old,
+            _backing: Some(backing),
+        })
     }
     fn check_install(
         &self,
         epoch: u64,
         ticket: Ticket,
         cooked: &Cooked,
+        backing: Option<
+            &sop_world::streaming::ReplacementBacking<'_, sop_world::tile_job::PreparedTile>,
+        >,
     ) -> Result<Option<usize>, Error> {
         self.check_epoch(epoch)?;
-        if !self.expected.contains(&ticket) || ticket.tile != cooked.tile {
+        if (!self.expected.contains(&ticket)
+            && !backing.is_some_and(|b| self.expected.contains(&b.old())))
+            || ticket.tile != cooked.tile
+        {
             return Err(Error::StaleTicket);
         }
         if !Arc::ptr_eq(&self.map, &cooked.world.index) {
@@ -418,10 +465,16 @@ impl Scene {
         {
             return Err(Error::ForeignSource);
         }
-        if let Some(i)=old && let Some(trunks)=&self.trunks{
-            trunks.check_replace(self.chunks[i].ticket,&cooked.world)?;
+        if let Some(i) = old
+            && let Some(trunks) = &self.trunks
+        {
+            trunks.check_replace(self.chunks[i].ticket, &cooked.world)?;
         }
-        if let Some(i)=old && let Some(steps)=&self.doorsteps{steps.check_replace(self.chunks[i].ticket,&cooked.world,cooked.digest)?;}
+        if let Some(i) = old
+            && let Some(steps) = &self.doorsteps
+        {
+            steps.check_replace(self.chunks[i].ticket, &cooked.world, cooked.digest)?;
+        }
         if old.is_none() && self.chunks.len() == self.limits.chunks {
             return Err(Error::Limit);
         }
@@ -430,24 +483,56 @@ impl Scene {
             .iter()
             .map(|c| c.colliders.len())
             .sum::<usize>()
-            .checked_add(self.trunks.as_ref().map_or(0,|t|t.count()))
-            .and_then(|n|n.checked_add(self.doorsteps.as_ref().map_or(0,|s|s.count())))
+            .checked_add(self.trunks.as_ref().map_or(0, |t| t.count()))
+            .and_then(|n| n.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.count())))
             .ok_or(Error::Limit)?
             .checked_add(cooked.colliders.len())
             .is_none_or(|n| n > self.limits.colliders)
         {
             return Err(Error::Limit);
         }
-        // Count old/new overlap before insertion, including replacement.
+        let staged_old = if let Some(backing) = backing {
+            if backing.next() != ticket {
+                return Err(Error::StaleTicket);
+            }
+            let needed = cooked
+                .stats
+                .converted_input_bytes
+                .checked_add(CookLimits::default().reservation_bytes)
+                .ok_or(Error::Limit)?;
+            if needed > backing.remaining_bytes() {
+                return Err(Error::Limit);
+            }
+            if let Some(i) = old {
+                let prior = &self.chunks[i];
+                let payload = backing.old_payload();
+                if prior.ticket != backing.old()
+                    || !Arc::ptr_eq(&prior.world, &payload.world)
+                    || prior.digest != payload.source_digest
+                {
+                    return Err(Error::ForeignSource);
+                }
+                prior.bytes
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        // Unbacked installs retain old/new overlap. A checked staging token
+        // covers the candidate through synchronous old-collider destruction;
+        // the final published Scene invoice remains inside the SAME cap.
         if self
             .chunks
             .iter()
             .map(|c| c.bytes)
             .sum::<usize>()
-            .checked_add(self.trunks.as_ref().map_or(0,|t|t.bytes()))
-            .and_then(|b|b.checked_add(self.doorsteps.as_ref().map_or(0,|s|s.bytes())))
+            .checked_add(self.trunks.as_ref().map_or(0, |t| t.bytes()))
+            .and_then(|b| b.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.bytes())))
             .ok_or(Error::Limit)?
-            .checked_add(cooked.shape_bytes)
+            .checked_sub(staged_old)
+            .and_then(|b| b.checked_add(cooked.shape_bytes))
+            .and_then(|b| b.checked_add(base_shape_capacity_bytes(self.limits)))
             .and_then(|b| {
                 b.checked_add(if self.r2.is_some() {
                     r2::SHAPE_CAPACITY_BYTES
@@ -513,7 +598,7 @@ impl Scene {
             return Err(Error::ForeignMap);
         }
         if seed.row() >= 1 << 18 { return Err(Error::Limit); }
-        if self.props.iter().any(|p| p.row == seed.row()) {
+        if self.props.iter().any(|p| p.row == Some(seed.row())) {
             return Err(Error::DuplicateProp);
         }
         if self.props.len() == self.limits.props {
@@ -542,7 +627,7 @@ impl Scene {
             .insert_bin(self.assets.half(), seed.centre(), seed.rotation());
         self.catalogue = Some(receipt.catalogue().clone());
         self.props.push(Prop {
-            row: seed.row(),
+            row: Some(seed.row()),
             home: receipt.tile(),
             digest: receipt.source_digest(),
             body,
@@ -550,7 +635,7 @@ impl Scene {
             heard_step: None,
             pending_fixing: None,
             pending_fixing_by:None,
-            source,
+            source:PropSource::Bin(source),
         });
         self.refresh_poses()?;
         Ok(())
@@ -561,7 +646,7 @@ impl Scene {
     pub fn prop_source(&self, row: u32) -> Option<(TileId, [u8; 32])> {
         self.props
             .iter()
-            .find(|p| p.row == row)
+            .find(|p| p.row == Some(row))
             .map(|p| (p.home, p.digest))
     }
     /// Cold registration, before gameplay admission. No body allocation occurs
@@ -632,6 +717,7 @@ impl Scene {
         let props = self.props.iter().map(|p| {
             let (c, _) = self.backend.pose(p.body);
             let v = self.backend.velocity(p.body);
+            let radius=p.bin().map_or_else(||match &p.source {PropSource::Board(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),_=>radius},|_|radius);
             let x = c[0];
             let y = -c[2];
             pins::Footprint {
@@ -705,22 +791,17 @@ impl Scene {
         &self,
         consume: impl FnOnce(&[sop_world::native_bins::RigidPose<'_>]) -> T,
     ) -> Result<T, Error> {
-        if self.props.len() != self.poses.len() || self.props.len() > 32 {
-            return Err(Error::Backend);
+        let mut bins=self.props.iter().filter(|p|p.row.is_some());
+        if self.props.len()>32 || bins.clone().count()!=self.poses.len() {return Err(Error::Backend);}
+        let Some(first)=bins.next() else{return Ok(consume(&[]));};
+        let first=first.bin().ok_or(Error::ForeignSource)?.pose(self.poses[0].model).map_err(|_|Error::Backend)?;
+        let mut output=[first;32];
+        for ((p,pose),slot) in self.props.iter().filter(|p|p.row.is_some()).zip(&self.poses).zip(&mut output) {
+            *slot=p.bin().ok_or(Error::ForeignSource)?.pose(pose.model).map_err(|_|Error::Backend)?;
         }
-        if self.props.is_empty() {
-            return Ok(consume(&[]));
-        }
-        let first = self.props[0]
-            .source
-            .pose(self.poses[0].model)
-            .map_err(|_| Error::Backend)?;
-        let mut output = [first; 32];
-        for ((p, pose), slot) in self.props.iter().zip(&self.poses).zip(&mut output) {
-            *slot = p.source.pose(pose.model).map_err(|_| Error::Backend)?;
-        }
-        Ok(consume(&output[..self.props.len()]))
+        Ok(consume(&output[..self.poses.len()]))
     }
+
     pub fn knocks(&self) -> &[Knock] {
         &self.knocks
     }
@@ -740,6 +821,7 @@ impl Scene {
             + self.props.capacity() * std::mem::size_of::<Prop>()
             + self.poses.capacity() * std::mem::size_of::<Pose>()
             + self.knocks.capacity() * std::mem::size_of::<Knock>()
+            + std::mem::size_of::<boards::Batch>() // escaping drained receipt table; live table is in Self
             + self.trunks.as_ref().map_or(0,|_|trunks::Trunks::records_bytes())
             + self.doorsteps.as_ref().map_or(0,|_|steps::Steps::records_bytes())
             + self
@@ -764,6 +846,7 @@ impl Scene {
             fault: self.fault,
             owned_bytes,
             shape_reservation_bytes: self.chunks.iter().map(|c| c.bytes).sum::<usize>()
+                + base_shape_capacity_bytes(self.limits)
                 + self.trunks.as_ref().map_or(0,|t|t.bytes())
                 + self.doorsteps.as_ref().map_or(0,|s|s.bytes())
                 + if self.r2.is_some() {
@@ -784,9 +867,10 @@ impl Scene {
     fn refresh_poses(&mut self) -> Result<(), Error> {
         self.poses.clear();
         for p in &self.props {
+            let Some(row)=p.row else {continue;};
             let (c, q) = self.backend.pose(p.body);
             self.poses.push(Pose {
-                row: p.row,
+                row,
                 model: self.assets.model_pose(c, q).map_err(|_| Error::Backend)?,
                 detached: p.detached,
                 sleeping: self.backend.sleeping(p.body),
@@ -823,15 +907,11 @@ impl Step<'_> {
                         .map_err(|_| Error::Backend)?
                 {
                     let speed = p.closing_speed(contact.point, contact.normal);
-                    if bins::detaches(speed) {
+                    if speed>prop.tough() {
                         s.backend.detach(prop.body);
                         prop.detached = true;
-                        s.knocks.push(Knock {
-                            row: prop.row,
-                            speed,
-                            point: contact.point,
-                            normal: contact.normal,
-                        });
+                        if let Some(row)=prop.row {s.knocks.push(Knock {row,speed,point:contact.point,normal:contact.normal});}
+                        else {boards::emit(&mut s.board_events,prop,speed*0.5,12.,contact.point,None)?;}
                     }
                 }
             }

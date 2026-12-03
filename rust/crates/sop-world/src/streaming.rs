@@ -14,7 +14,7 @@ mod cpu_admission;
 mod close;
 pub use cpu_admission::{CpuRejection,RetainedPermit};
 pub use nearby::NearbyTiles;
-pub use replacement::{Replacement, ReplacementCommit, ReservedReplacementCommit};
+pub use replacement::{Replacement, ReplacementBacking, ReplacementCommit, ReservedReplacementCommit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct TileId(pub u32, pub u32);

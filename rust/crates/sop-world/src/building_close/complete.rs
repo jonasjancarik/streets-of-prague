@@ -10,6 +10,7 @@ pub struct Complete {
     pub primary: Prepared,
     pub chunks: Vec<FacadeChunk>,
     pub flights: Vec<Arc<Flight>>,
+    pub boards: Vec<Arc<Board>>,
     pub labels: labels::Resolved,
     pub retained_bytes: usize,
     pub peak_bytes: usize,
@@ -90,7 +91,9 @@ pub async fn prepare_complete_bounded(
         );
     if !draw.vertices.is_empty() {
         ensure!(
-            primary.facade.complete().positions().len() + draw.vertices.len() <= VERTICES,
+            primary.facade.complete().positions().len()
+                + primary.board_vertex_count()
+                + draw.vertices.len() <= VERTICES,
             "complete Source plus labels vertex cap"
         );
         let original = primary.facade.complete().input();
@@ -177,9 +180,12 @@ pub async fn prepare_complete_bounded(
     }
     ensure!(!cancelled(), "close complete family preparation cancelled");
     let flights = primary.flights(world)?;
+    let boards = primary.boards(world)?;
     let chunks = facade_route::partition_complete(&primary.facade)?;
     let flight_bytes = flights.iter().map(|f| f.retained_bytes()).sum::<usize>()
         + flights.capacity() * size_of::<Arc<Flight>>();
+    let board_bytes = boards.iter().map(|b| b.retained_bytes()).sum::<usize>()
+        + boards.capacity() * size_of::<Arc<Board>>();
     let chunk_bytes = chunks
         .iter()
         .map(FacadeChunk::retained_bytes)
@@ -205,6 +211,7 @@ pub async fn prepare_complete_bounded(
         + primary.facade.accounting().retained_bytes
         + primary.retained_aux_bytes()
         + flight_bytes
+        + board_bytes
         + chunk_bytes
         + label_bytes;
     // The existing family indexer owns one bounded8MiB scratch while the complete
@@ -220,12 +227,13 @@ pub async fn prepare_complete_bounded(
         peak <= limit && !cancelled(),
         "close same-cache64MiB complete phase"
     );
-    let work = primary.work + label_work;
+    let work = primary.work + label_work + primary.board_vertex_count() * 4;
     ensure!(work <= WORK, "close complete work");
     Ok(Complete {
         primary,
         chunks,
         flights,
+        boards,
         labels,
         retained_bytes,
         peak_bytes: peak + input_pin_bytes,

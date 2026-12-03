@@ -279,10 +279,13 @@ impl State {
     /// Cold close-wall admission. Pending Source tile demands survive ordinary
     /// support refreshes; no visual/cell bank publishes until the entire batch
     /// has actual installed physics source owners.
-    pub fn prepare_steps(&mut self,epoch:u64,flights:&[Arc<sop_world::building_close::Flight>],cache:&Cache<PreparedTile>,walker:Option<[f64;2]>)->Result<bool>{
-        if !self.requested{return Ok(true);}
+    #[cfg(test)]
+    pub fn prepare_steps(&mut self,epoch:u64,flights:&[Arc<sop_world::building_close::Flight>],cache:&Cache<PreparedTile>,walker:Option<[f64;2]>)->Result<bool>{self.prepare_close(epoch,flights,&[],cache,walker)}
+    pub fn prepare_close(&mut self,epoch:u64,flights:&[Arc<sop_world::building_close::Flight>],boards:&[Arc<sop_world::building_close::Board>],cache:&Cache<PreparedTile>,walker:Option<[f64;2]>)->Result<bool>{
+        if !self.requested{return Ok(boards.is_empty());}
         if self.scene.is_none(){self.step_wait=Some("scene_preparing");return Ok(false);}
-        ensure!(epoch==self.epoch&&flights.len()<=16,"doorstep Scene epoch/flight capacity");
+        if !self.scene.as_ref().unwrap().actor_bank_ready(){self.step_wait=Some("sealed_contacts_pending");return Ok(false);}
+        ensure!(epoch==self.epoch&&flights.len()<=16&&boards.len()<=16,"complete close Scene epoch/sidecar capacity");
         let map=self.map.as_ref().context("doorstep actual map absent")?;
         let mut wanted=[None;16];let mut n=0;
         for(i,f)in flights.iter().enumerate(){
@@ -301,14 +304,23 @@ impl State {
                 if p.physics.as_ref().ok().and_then(Option::as_ref).is_none_or(|source|!self.scene.as_ref().unwrap().matches_source(resident.ticket,source)){source_ready=false;}
             }else{source_ready=false;}
         }
-        // The global canonical plan owns step_required. A page-local empty or
-        // successful publication must not cancel another page's Source cook.
+        for (i,b) in boards.iter().enumerate(){
+            ensure!(b.owns_map(map)&&b.key().ticket.generation>0,"board actual map/Source ticket");
+            ensure!(!boards[..i].iter().any(|o|o.key().ticket.tile==b.key().ticket.tile&&o.key().wall==b.key().wall&&o.ordinal()==b.ordinal()&&o.key().digest==b.key().digest),"duplicate Source board");
+            if self.scene.as_ref().unwrap().retains_board(b){continue;}
+            if !wanted.contains(&Some(b.key().ticket.tile)){ensure!(n<wanted.len(),"complete close Source demands");wanted[n]=Some(b.key().ticket.tile);n+=1;}
+            if let Some(resident)=cache.resident(b.key().ticket.tile)&&let Some(p)=resident.payload.as_ref(){
+                let close=p.shell.as_ref().ok().and_then(Option::as_ref).and_then(|s|s.close.as_ref().ok());
+                ensure!(resident.ticket==b.key().ticket&&b.owns_world(&p.world)&&close.is_some_and(|s|s.digest==b.key().digest),"board actual cache/context/World owner");
+                if p.physics.as_ref().ok().and_then(Option::as_ref).is_none_or(|source|!self.scene.as_ref().unwrap().matches_source(resident.ticket,source)){source_ready=false;}
+            }else{source_ready=false;}
+        }
         for tile in wanted.into_iter().flatten(){self.add_demand(tile)?;}
         if !source_ready{self.step_wait=Some("source_preparing");self.ready=false;return Ok(false);}
-        match self.scene.as_mut().unwrap().prepare_steps(epoch,flights,walker){
+        match self.scene.as_mut().unwrap().prepare_close(epoch,flights,boards,walker){
             Ok(())=>{self.step_wait=None;Ok(true)},
-            Err(crate::native_physics::Error::Support(_))=>{self.step_wait=Some("physics_source_preparing");self.ready=false;Ok(false)},
-            Err(crate::native_physics::Error::Pinned(_))=>{self.step_wait=Some("actual_actor_support_retains_flight");Ok(false)},
+            Err(crate::native_physics::Error::Support(tile))=>{if !self.step_required.contains(&Some(tile)){let slot=self.step_required.iter_mut().find(|t|t.is_none()).context("complete close support demand capacity")?;*slot=Some(tile);}self.add_demand(tile)?;self.step_wait=Some("physics_source_preparing");self.ready=false;Ok(false)},
+            Err(crate::native_physics::Error::Pinned(_))=>{self.step_wait=Some("actual_actor_support_retains_sidecar");Ok(false)},
             Err(e)=>anyhow::bail!("complete Source doorway cluster refused: {e:?}"),
         }
     }
@@ -316,6 +328,37 @@ impl State {
         if !self.requested{return Ok(true);}
         let Some(scene)=&self.scene else{return Ok(true);};
         scene.can_retire_step(epoch,flight,walker).map_err(|e|anyhow::anyhow!("actual doorway support lifetime: {e:?}"))
+    }
+    pub fn plan_board_sources(&mut self,epoch:u64,boards:&[Arc<sop_world::building_close::Board>])->Result<()>{
+        if !self.requested||self.scene.is_none(){return Ok(());}
+        ensure!(epoch==self.epoch&&boards.len()<=16,"board Source plan epoch/capacity");
+        let map=self.map.as_ref().context("board Source map absent")?;let mut wanted=self.step_required;
+        for b in boards {ensure!(b.owns_map(map)&&b.key().ticket.generation>0,"board Source plan owner");if self.scene.as_ref().unwrap().retains_board(b){continue;}
+            let c=b.centre();let radius=glam::DVec3::from_array(b.half()).length()+1.;
+            self.coverage.as_ref().unwrap().around([c[0],-c[2]],radius,self.nearby.as_mut().unwrap())?;
+            for &(_,tile)in self.nearby.as_ref().unwrap().entries(){if !wanted.contains(&Some(tile)){*wanted.iter_mut().find(|t|t.is_none()).context("complete close Source plan capacity")?=Some(tile);}}
+        }
+        self.step_required=wanted;for tile in wanted.into_iter().flatten(){self.add_demand(tile)?;}Ok(())
+    }
+    pub fn retain_boards(&mut self,epoch:u64,boards:&[Arc<sop_world::building_close::Board>],walker:Option<[f64;2]>)->Result<bool>{
+        let Some(scene)=&mut self.scene else{return Ok(boards.is_empty());};
+        if !scene.actor_bank_ready(){return Ok(false);}
+        match scene.retain_boards(epoch,boards,walker){Ok(())=>Ok(true),Err(crate::native_physics::Error::Pinned(_))=>Ok(false),Err(e)=>anyhow::bail!("typed board retirement: {e:?}")}
+    }
+    pub fn board_capacity(&self)->usize {if !self.requested{0}else{self.scene.as_ref().map_or(0,|s|32-s.poses().len()).min(16)}}
+    pub fn can_retire_board(&self,epoch:u64,board:&sop_world::building_close::Board,walker:Option<[f64;2]>)->Result<bool>{
+        let Some(scene)=&self.scene else{return Ok(true);};scene.can_retire_board(epoch,board,walker).map_err(|e|anyhow::anyhow!("actual board support: {e:?}"))
+    }
+    pub fn board_pose(&self,epoch:u64,board:&sop_world::building_close::Board)->Result<Option<[[f64;4];4]>>{
+        let Some(scene)=&self.scene else{return Ok(None);};scene.board_pose(epoch,board).map_err(|e|anyhow::anyhow!("actual board pose: {e:?}"))
+    }
+    pub fn kick_boards(&mut self,epoch:u64,walker:&sop_core::player::Walker,level:i32,active:bool)->Result<()>{
+        if let Some(scene)=&mut self.scene{scene.kick_boards(epoch,walker,level,active).map_err(|e|anyhow::anyhow!("actual Source board foot contact: {e:?}"))?;}Ok(())
+    }
+    pub fn with_board_knocks(&mut self,epoch:u64,mut consume:impl FnMut(u64,&sop_world::building_close::Board,f64,f64,[f64;3],Option<sop_core::city_identity::CityActorId>)->Result<()>)->Result<()>{
+        let Some(scene)=&mut self.scene else{return Ok(());};let batch=scene.take_board_knocks(epoch).map_err(|e|anyhow::anyhow!("Source board receipt: {e:?}"))?;
+        let sequence=batch.sequence().context("Source board receipt sequence")?;
+        for hit in batch.records(){let source=hit.source().context("Source board receipt lifetime")?;consume(sequence,&source,hit.speed,hit.mass,hit.point,hit.by)?;}Ok(())
     }
     pub fn step_keys(&self)->impl Iterator<Item=(Ticket,u32,u32,[u8;32])>+'_ {self.scene.iter().flat_map(Scene::step_keys)}
     pub fn epoch(&self) -> u64 {
@@ -344,6 +387,7 @@ impl State {
             .cancel_expected(epoch, ticket)
             .map_err(|e| anyhow::anyhow!("R1 upgrade cancellation: {e:?}"))
     }
+    #[cfg(test)]
     pub fn check_upgrade_install(&self, epoch: u64, ticket: Ticket, cooked: &Cooked) -> Result<()> {
         ensure!(
             epoch == self.epoch && self.before.is_none(),
@@ -361,23 +405,70 @@ impl State {
                 )
             })
     }
-    pub fn prepare_upgrade_install(
-        &mut self,
+    fn check_staging_owner(
+        &self,
+        epoch: u64,
+        backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+    ) -> Result<()> {
+        ensure!(
+            epoch == self.epoch && self.before.is_none(),
+            "R1 foreign staged upgrade boundary"
+        );
+        ensure!(
+            self._charge
+                .as_ref()
+                .is_some_and(|c| backing.same_cache_as(c)),
+            "R1 foreign or released Scene staging credit"
+        );
+        Ok(())
+    }
+    pub(crate) fn check_staged_upgrade(
+        &self,
+        epoch: u64,
+        ticket: Ticket,
+        cooked: &Cooked,
+        backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+    ) -> Result<()> {
+        self.check_staging_owner(epoch, backing)?;
+        self.scene
+            .as_ref()
+            .context("R1 staged Scene unavailable")?
+            .can_install_staged(epoch, ticket, cooked, backing)
+            .map_err(|e| anyhow::anyhow!(
+                "R1 staged upgrade install {ticket:?}: {e:?}; live={:?}; candidate={:?}; staging_remaining={}",
+                self.scene.as_ref().unwrap().status(), cooked.stats(), backing.remaining_bytes()
+            ))
+    }
+    pub(crate) fn prepare_staged_upgrade<'a>(
+        &'a mut self,
         epoch: u64,
         ticket: Ticket,
         cooked: Cooked,
-    ) -> Result<crate::native_physics::PreparedInstall<'_>> {
-        self.check_upgrade_install(epoch, ticket, &cooked)?;
+        backing: sop_world::streaming::ReplacementBacking<'a, PreparedTile>,
+    ) -> Result<crate::native_physics::PreparedInstall<'a>> {
+        self.check_staged_upgrade(epoch, ticket, &cooked, &backing)?;
         self.scene
             .as_mut()
             .unwrap()
-            .prepare_install(epoch, ticket, cooked)
-            .map_err(|e| anyhow::anyhow!("R1 checked upgrade install: {e:?}"))
+            .prepare_install_staged(epoch, ticket, cooked, backing)
+            .map_err(|e| anyhow::anyhow!("R1 checked staged upgrade: {e:?}"))
+    }
+    pub(crate) fn preparation_after_staged_upgrade(
+        &self,
+        cache: &Cache<PreparedTile>,
+        ticket: Ticket,
+        cooked: &Cooked,
+        budget: sop_world::tile_job::physics_budget::WorkerBudget,
+        backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+    ) -> Result<usize> {
+        self.check_staged_upgrade(self.epoch, ticket, cooked, backing)?;
+        self.remaining_preparation(cache, ticket, budget)
     }
     /// Validate the candidate before excluding it from the CURRENT required
     /// work census. A completed final capture needs no hypothetical next full
     /// capture credit; sealed-but-uninstalled sources need their exact cook pin.
     /// Unknown/unsealed current demand still keeps the complete admitted recipe.
+    #[cfg(test)]
     pub fn preparation_after_upgrade(
         &self,
         cache: &Cache<PreparedTile>,
@@ -386,6 +477,14 @@ impl State {
         budget: sop_world::tile_job::physics_budget::WorkerBudget,
     ) -> Result<usize> {
         self.check_upgrade_install(self.epoch, ticket, cooked)?;
+        self.remaining_preparation(cache, ticket, budget)
+    }
+    fn remaining_preparation(
+        &self,
+        cache: &Cache<PreparedTile>,
+        ticket: Ticket,
+        budget: sop_world::tile_job::physics_budget::WorkerBudget,
+    ) -> Result<usize> {
         let scene = self.scene.as_ref().context("R1 next phase Scene absent")?;
         let mut bytes = 0;
         for demand in &self.required {
@@ -543,7 +642,7 @@ impl State {
             .and_then(|n| n.checked_add(128 * 1024))
             .context("R1 owner-record bound overflow")?;
         ensure!(records <= crate::native_physics::OWNER_RECORD_BYTES, "R1 owner-record reservation limit");
-        ensure!(records.checked_add(if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}).and_then(|n|n.checked_add(Scene::step_record_capacity_bytes())).is_some_and(|n|n<=crate::native_physics::OWNER_RECORD_BYTES),"full local Scene/host/doorstep record reservation limit");
+        ensure!(records.checked_add(if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}).and_then(|n|n.checked_add(Scene::step_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::board_record_capacity_bytes())).is_some_and(|n|n<=crate::native_physics::OWNER_RECORD_BYTES),"full local Scene/host/doorstep record reservation limit");
         let Some(charge)=scope.scene_credit(cache)? else{self.ready=false;return Ok(());};
         let assets = Arc::new(bins::Assets::prepare(model)?);
         for &row in &home_rows {
@@ -1014,6 +1113,6 @@ impl State {
         !self.requested || (self.ready && !self.support_unready)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_ref().map(Scene::step_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"owner_record_reservation_bytes":crate::native_physics::OWNER_RECORD_BYTES,"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+64*1024+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}+Scene::step_record_capacity_bytes()),"shape_reservation_limit_bytes":SHAPES,"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|_|CookLimits::default().reservation_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_ref().map(Scene::step_status),"boards":self.scene.as_ref().map(Scene::board_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"owner_record_reservation_bytes":crate::native_physics::OWNER_RECORD_BYTES,"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+64*1024+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()),"shape_reservation_limit_bytes":SHAPES,"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|_|CookLimits::default().reservation_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

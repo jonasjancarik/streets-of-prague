@@ -1,4 +1,55 @@
-# Immutable Source collider accounting, 2 December
+# Immutable Source collider accounting, 2–3 December
+
+## Revised admission, 3 December
+
+The earlier figures below are historical getter-only evidence. The unchanged
+two-triangle regression exposed Parry's minimum BVH allocation: its special
+one/two-leaf constructor pushes into empty node and parent vectors, whose
+pinned Rust minimum capacity is four for these element sizes. Each layer now
+preflights the greater of the original variable bound and converted arrays plus
+the fixed TriMesh and four node, parent and optional-index entries, followed by
+the same 4,096-byte bookkeeping allowance. The construction ceiling stays 64 MiB.
+
+Pinned Parry 0.31.1's leaf getter charges eight bytes per slot, while the actual
+`Vec<Option<BvhNodeIndex>>` occupies sixteen. The immutable empty-flags producer
+reserves dense triangle keys exactly once through VecMap::reserve_len. There
+is no public leaf capacity getter. The separate conservative missing-storage
+invoice uses `8 * max(triangle_count, 4)` for that pinned producer. This is a
+documented capacity bound, not exact allocator or RSS measurement. Dependency
+source and Cargo caches remain unchanged.
+
+The same four tiles add 3,236,000 bytes to the historical getter invoice:
+75,785,296 bytes of static shapes, or 75,789,520 with the existing 4,224-byte
+primitive reservation. Their real largest-source old/new overlap is 97,925,624
+bytes; adding both worst tree banks and current actor primitives forecasts
+98,797,944, above 94 MiB. The failed getter-correction receipt stays failed.
+
+Unbacked installs keep the full old/new overlap guard. The common Source-world
+replacement can borrow a nonconstructible capability from its checked reserved
+Cache publication token. It proves exact old/next tickets and old payload
+identity. Native State checks its cache against the actual 96 MiB Scene charge.
+Conservative available staging subtracts BOTH live candidate and old payload
+bytes from the real held worker permit. Conversion plus the complete 64 MiB
+cook envelope must fit that remainder. No future old-destruction credit is
+spent. Published Scene shapes still fit the unchanged 94 MiB cap.
+
+The Cache token is prepared first. Scene retains the borrowed backing through
+synchronous old-collider removal; Cache then publishes/transfers its payload
+charge and destroys the old payload. The borrow prevents dropping, shrinking
+or publishing the backing token first. Early next-phase checks borrow the same
+typed proof without publishing. Foreign cache, missing Scene charge, stale
+owner, insufficient real credit and cancellation preserve old ownership.
+Regular non-IR neighbor replacement keeps its optional Scene consumer.
+
+The affected real four-tile case uses an explicitly tighter legal shape limit
+at the old/new boundary to prove unbacked refusal and backed success with the
+SAME geometry. Abandoning a backed token preserves original handles and the
+actual sleeping bin. The test restores 94 MiB before the same Scene's first
+real R2 step. No synthetic tree or extra actor is introduced. The tiny case
+also passes. Native strict/default checks and the combined live route remain
+recorded separately at integration; no GPU or Cargo dependency build ran here.
+
+## Historical getter-only qualification, 2 December
 
 The R18 police route `rust-police-smoke/1796250184646-2020` remains failed.
 After genuine Source crime and arrest arrival, its held fixed-step prefix needed

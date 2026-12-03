@@ -8,26 +8,31 @@ ordered list below governs current work; older assignment notes are historical.
 R18 cold restore and the resident native MVP now run; seven actual native/browser
 ordinary checkpoints agree. The first Prague batch remains failed.
 
-1. Integration collects the next complete candidate. R20 `ac64be51` builds and
+1. Integration qualifies the next complete candidate. R20 `ac64be51` builds and
    fits the joint record limit. Its real police contact/arrest/confiscation/cell
    transfer works; cell terrain still needs the returned tunnel fix. OBUV and
    corrected plates publish. Next behavior: complete police/cell, real bus
    takeover, Home houses/Source2 and R2 funicular routes without readiness holds.
-2. Physics owns rigorous plain-profile worker admission for the actual bus cache
-   footprint, including every allocation phase and postpublication room; no cap
-   increase or geometry/actor eviction. Actual54_62 tunnel fix and complete
-   two-star/PIT/saves/HUD are returned/integrated. Next behavior: existing walks
-   and two-star contact/reload proceed within real memory limits. Responder
-   crew census/compact-record proposal follows before adding medical/fire roles.
+   R21 now combines the complete board and neighboring-passage transactions with
+   the worker, cell, stair, rider and two-star fixes in one candidate.
+2. Physics returned actual plain/archive worker admission (`9c548c71`), including
+   all allocation phases and current next-work credit. No cap increase or actor/
+   geometry eviction. It fixes a genuine tiny-mesh minimum-overhead cook refusal
+   and retained Parry accounting omission before R21. Next behavior: real walks,
+   two-star contact/reload and cell preparation finish within measured limits.
+   Responder crew census/compact-record proposal follows before medical/fire roles.
 3. Transit returned real rider fallback preparation (`9eb868b6`) and sealed
    cancellation repair (`94ecb1a1`), paired with the stable global stair plan.
-   It resumes the same neighbor-ready publication transaction after the worker
-   contract settles. Next behavior: actual funicular approach/ride/exit and
-   adjacent authored passages work with genuine support, Inspector and one clock.
-4. Presentation owns the complete movable Restaurant board slice: actual Source
-   descriptor, shared32-prop authority, independent bounded actor draw bank,
-   audio, normal kick/contact and current-pose recovery. No birth-tile residency
-   just for drawing. Preserve actual sleeping/parked support and atomic ownership.
+   Neighbor-ready publication is integrated (`141e1fea`); authenticated64_51/52
+   banks are published with prior banks preserved. Next behavior: actual funicular
+   approach/ride/exit and adjacent authored passages work with real support,
+   Inspector and one clock. Its independent follow-on preflights actual tram R2
+   contacts against existing vehicle/boarding/record contracts before admission.
+4. Presentation returned the complete movable Restaurant board (`4335961a`):
+   shared32-prop authority, independent bounded actor draw bank, audio, normal
+   kick/contact and current-pose recovery; actual CPU lifecycle passes. Root owns
+   the combined ordinary route/GPU check. No birth-tile draw residency. The lane
+   preflights the next complete Source bench family in a new feature worktree.
    Browser controller/audio/Source/recovery software checks and bounded MVP
    comparison are accepted; wider content/audio/input/XR/platform gates remain.
 

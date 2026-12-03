@@ -138,13 +138,12 @@ impl Control {
     pub fn retained_pcm_bytes(&self) -> usize {
         self.bank.pcm_bytes()
     }
-    pub fn submit(
-        &mut self,
-        input: Input,
-        listener: Listener,
-        mut clock: impl FnMut() -> u64,
-        mut random: impl FnMut() -> f64,
-    ) -> Submit {
+    pub fn submit(&mut self,input:Input,listener:Listener,clock:impl FnMut()->u64,random:impl FnMut()->f64)->Submit {self.submit_keyed(input,None,listener,clock,random)}
+    pub fn submit_board(&mut self,input:super::BoardInput,listener:Listener,clock:impl FnMut()->u64,random:impl FnMut()->f64)->Submit {
+        // a/b carry no identity in the typed-board branch; no game/bin ID is made.
+        self.submit_keyed(Input{a:0,b:None,kind:super::Kind::Timber,speed:input.speed,x:input.x,y:input.y,mass:input.mass},Some(input.key),listener,clock,random)
+    }
+    fn submit_keyed(&mut self,input:Input,board:Option<super::BoardKey>,listener:Listener,mut clock:impl FnMut()->u64,mut random:impl FnMut()->f64)->Submit {
         let shared = &self.shared;
         let mix = &self.mix;
         let gate = shared.gate.load(Ordering::Acquire);
@@ -153,14 +152,14 @@ impl Control {
             on: gate & 2 != 0,
             playing: false,
         });
-        let inspected = match self.model.inspect(input, listener, || {
+        let inspected = match self.model.inspect_keyed(input, listener, || {
             let frame = clock();
             if frame > (1u64 << 53) {
                 f64::NAN
             } else {
                 frame as f64 / 44100.0
             }
-        }) {
+        },board) {
             Ok(v) => v,
             Err(super::Error::EventSlotsFull) => {
                 shared.counts[0].fetch_add(1, Ordering::Relaxed);

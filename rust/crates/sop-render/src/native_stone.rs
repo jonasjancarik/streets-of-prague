@@ -458,14 +458,10 @@ pub struct GpuStoneChunk {
     pub visibility: sop_world::Visibility,
 }
 impl GpuStoneChunk {
-    pub fn upload(
-        device: &wgpu::Device,
-        vertices: &[sop_world::Vertex],
-        attributes: &[sop_world::building_stone::FacadeVertex],
-        indices: &[u32],
-        bounds: [[f32; 3]; 2],
-        visibility: sop_world::Visibility,
-    ) -> Result<Self> {
+    pub fn upload(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility)->Result<Self>{Self::upload_inner(device,vertices,attributes,indices,bounds,visibility,false)}
+    pub(crate) fn upload_mutable(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility)->Result<Self>{Self::upload_inner(device,vertices,attributes,indices,bounds,visibility,true)}
+    #[allow(clippy::too_many_arguments,reason="Explicit retained Source stream layout and mutable vertex-buffer usage")]
+    fn upload_inner(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility,mutable:bool)->Result<Self>{
         ensure!(
             !indices.is_empty()
                 && indices.len().is_multiple_of(3)
@@ -493,7 +489,7 @@ impl GpuStoneChunk {
         };
         Ok(Self {
             family: sop_world::facade_route::FacadeFamily::Stone,
-            vertices: buffer("route stone44", vertex, wgpu::BufferUsages::VERTEX)?,
+            vertices: buffer("route stone44", vertex, wgpu::BufferUsages::VERTEX | if mutable {wgpu::BufferUsages::COPY_DST}else{wgpu::BufferUsages::empty()})?,
             attributes: buffer("route facade36", attribute, wgpu::BufferUsages::VERTEX)?,
             indices: buffer("route stone index", index, wgpu::BufferUsages::INDEX)?,
             count: indices.len() as u32,

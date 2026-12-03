@@ -37,8 +37,10 @@ pub struct Prepared<'a> {
     indices: Vec<(usize, wgpu::Buffer)>,
     new_bytes: usize,
     old_bytes: usize,
+    board_bank:Option<crate::frontage_boards::Prepared>,
 }
 impl Prepared<'_> {
+    pub fn with_frontage_boards(mut self,bank:Option<crate::frontage_boards::Prepared>)->Self {self.board_bank=bank;self}
     pub fn bytes(&self) -> usize {
         self.new_bytes
     }
@@ -66,6 +68,7 @@ impl Prepared<'_> {
             original_indices: originals,
             source: self.source,
         });
+        if let Some(bank)=self.board_bank.take(){bank.publish(self.renderer);}
     }
 }
 impl Renderer {
@@ -214,6 +217,7 @@ impl Renderer {
             indices,
             new_bytes: bytes,
             old_bytes,
+            board_bank:None,
         })
     }
 }

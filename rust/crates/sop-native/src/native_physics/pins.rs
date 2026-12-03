@@ -122,7 +122,7 @@ impl Pins {
             + self.available.capacity()
             + (self.tiles.capacity() + self.next.capacity()) * std::mem::size_of::<TileId>()
     }
-    fn at(&self, p: [f64; 2]) -> Option<TileId> {
+    pub(super) fn at(&self, p: [f64; 2]) -> Option<TileId> {
         if p.iter().any(|v| !v.is_finite())
             || (0..2).any(|a| {
                 p[a] < -self.map.origin[a] || p[a] >= self.map.size[a] - self.map.origin[a]
