@@ -6,9 +6,9 @@ use crate::{
     native_fire, native_fire_main, native_fire_particles,
     native_fire_sources::{self, Sources},
     native_fires::{self, Body},
-    native_inspector,
     native_motion::{HostBodies, NativeMotion},
     native_physics_main, native_police,
+    native_police::inspector as native_inspector,
     native_traffic::NativeTraffic,
     navigation::Navigation,
     recovery,
@@ -36,16 +36,9 @@ impl Birth {
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.cursor.as_ref().map_or(0, SourceBirth::retained_bytes)
     }
-    pub fn cancel(&mut self, crowd: &mut NativeCrowd) -> Result<(), NetworkError> {
-        if let Some(cursor) = self.cursor.take() {
-            crowd.cancel_source_birth(cursor)?;
-        }
-        self.key = None;
-        Ok(())
-    }
 }
 pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
-    pub cannon:Option<sop_core::cannon::Jet>,
+    pub cannon: Option<sop_core::cannon::Jet>,
     pub epoch: u32,
     pub stamp: u64,
     pub bodies: &'a mut native_police::Bodies<'b, H>,
@@ -71,7 +64,7 @@ pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
     pub sound: Option<&'a mut crate::audio::Sound>,
     pub ear: Option<sop_app::sound::EarRight>,
 }
-fn invalid(_: impl std::fmt::Display) -> NetworkError {
+fn invalid(_: impl std::fmt::Debug) -> NetworkError {
     NetworkError::Invalid("Fire actual retained Source callback")
 }
 fn away(origin: [f64; 2], p: [f64; 2], speed: f64) -> [f64; 2] {
@@ -118,7 +111,12 @@ impl<H: HostBodies, E: native_police::Environment> Events<'_, '_, H, E> {
     fn within(&self, key: Key, other: Key, gap: f64) -> Result<bool, NetworkError> {
         let a = self.car(key)?;
         let b = self.car(other)?;
-        if b.burnt == Some(true) || matches!(b.two_wheel(), Some(sop_core::two_wheel::Kind::Bike)) {
+        if b.burnt == Some(true)
+            || matches!(
+                b.kind(),
+                sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)
+            )
+        {
             return Ok(false);
         }
         let ca = a
@@ -188,11 +186,11 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
         b: Body,
         first_ignition: bool,
         explosion: bool,
-    ) -> Result<bool, NetworkError> {
+    ) -> Result<native_fires::Admission, NetworkError> {
         use native_fire::Environment;
         if explosion {
             if !self.fire_environment.scope(b.point, b.point, fire::BLAST)? {
-                return Ok(false);
+                return Ok(native_fires::Admission::Hold);
             }
             if let Some(p) = self.bodies.police.as_deref()
                 && let Some(point) = p.sight_support(
@@ -204,7 +202,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 )?
             {
                 self.fire_environment.scope(point, point, 0.)?;
-                return Ok(false);
+                return Ok(native_fires::Admission::Hold);
             }
             // Every possible actual car transfer is count-checked before the
             // burn token/health/RNG. Source blast creates no driver births.
@@ -238,17 +236,38 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 let protected = self.traffic.mounted_riders()
                     + self.motion.mounted_riders()
                     + self.crowd.future_actor_obligations();
-                let Some(cursor) = self.crowd.reserve_source_birth(
+                let reserved = self.crowd.reserve_source_birth(
                     &self.navigation.walk,
                     key,
                     SourceBirthKind::FireDriver,
                     protected,
-                )?
-                else {
-                    return Ok(false);
+                );
+                let Some(cursor) = (match reserved {
+                    Ok(v) => v,
+                    Err(NetworkError::Limit(_)) => return Ok(native_fires::Admission::Deferred),
+                    Err(e) => return Err(e),
+                }) else {
+                    return Ok(native_fires::Admission::Deferred);
                 };
-                let car=self.car(b.key)?;let point=[car.x-car.h.sin()*1.6,car.y+car.h.cos()*1.6];let rider=car.rider.map(|look|RiderLook{look,seed:car.rider_seed});
-                let mut cursor=cursor;self.crowd.begin_source_birth(&mut cursor,key,&self.navigation.walk,point,rider)?;
+                let car = self.car(b.key)?;
+                let point = [car.x - car.h.sin() * 1.6, car.y + car.h.cos() * 1.6];
+                let rider = car.rider.map(|look| RiderLook {
+                    look,
+                    seed: car.rider_seed,
+                });
+                let mut cursor = cursor;
+                let began = self.crowd.begin_source_birth(
+                    &mut cursor,
+                    key,
+                    &self.navigation.walk,
+                    point,
+                    rider,
+                );
+                match began {
+                    Ok(()) => {}
+                    Err(NetworkError::Limit(_)) => return Ok(native_fires::Admission::Deferred),
+                    Err(e) => return Err(e),
+                };
                 self.birth.key = Some(key);
                 self.birth.cursor = Some(cursor);
             } else if self.birth.key != Some(key) {
@@ -257,7 +276,7 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
                 ));
             }
         }
-        Ok(true)
+        Ok(native_fires::Admission::Ready)
     }
     fn ignite(&mut self, key: Key, random: &mut impl FnMut() -> f64) -> Result<bool, NetworkError> {
         // The birth remains parked until both the one actual constructor and
@@ -423,8 +442,8 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             for p in police.officers_mut() {
                 let k = near(origin, p.actor.point);
                 if k > 0. && p.state.down <= 0. {
-                    p.state
-                        .knock(&mut p.actor, away(origin, p.actor.point, 3. + 7. * k))?;
+                    let velocity = away(origin, p.actor.point, 3. + 7. * k);
+                    p.state.knock(&mut p.actor, velocity)?;
                 }
             }
         }
@@ -588,9 +607,20 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             let z = world.level_height(p[0], p[1], level);
             z.is_finite().then_some(z)
         })?;
-        let jets=self.bodies.fire.as_deref().into_iter().flat_map(|f|f.jets(world));
-        let cannon=self.cannon.map(|j|(native_fire_sources::source_key(self.bodies.controlled_key()),j));
-        self.particles.water(dt,jets.chain(cannon));Ok(())
+        let jets = self
+            .bodies
+            .fire
+            .as_deref()
+            .into_iter()
+            .flat_map(|f| f.jets(world));
+        let cannon = self.cannon.map(|j| {
+            (
+                native_fire_sources::source_key(self.bodies.controlled_key()),
+                j,
+            )
+        });
+        self.particles.water(dt, jets.chain(cannon));
+        Ok(())
     }
     fn retired(&mut self, key: Key) -> Result<(), NetworkError> {
         let referenced = self

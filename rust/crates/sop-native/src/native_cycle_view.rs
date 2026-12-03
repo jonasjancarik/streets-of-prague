@@ -297,7 +297,7 @@ impl CycleView {
         let reach = input.car_reach * if entry.close { 1.15 } else { 1. };
         let distance = (p.x - input.camera.eye[0]).powi(2) + (p.y + input.camera.eye[2]).powi(2);
         ensure!(distance.is_finite(), "native cycle distance overflow");
-        entry.close = input.street && distance < reach * reach;
+        entry.close = p.paint[3]!=2.&&input.street && distance < reach * reach;
         Ok(Selected {
             id: p.id,
             key: Key {
@@ -567,12 +567,12 @@ impl CycleView {
                 key: selected.key,
                 frame: frame.as_mat4().to_cols_array_2d(),
                 paint: p.paint,
-                lamps: lamp_flags(
+                lamps: if p.paint[3]==2.{128}else{lamp_flags(
                     input.night,
                     p.loose,
                     p.braking,
                     sop_core::interaction::distance(p.vx, p.vy),
-                ),
+                )},
                 figure_size: size,
                 cranks,
             });

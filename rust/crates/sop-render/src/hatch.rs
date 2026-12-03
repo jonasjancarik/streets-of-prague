@@ -16,7 +16,7 @@ impl HatchAppearance {
                 && hex[1..].bytes().all(|c| c.is_ascii_hexdigit()),
             "hatch paint must be #rrggbb"
         );
-        ensure!(lamps < 128, "hatch lamp bits exceed supported source flags");
+        ensure!(lamps < 256, "hatch lamp bits exceed supported source flags");
         let mut linear = [0.; 3];
         for (i, v) in linear.iter_mut().enumerate() {
             let value = u8::from_str_radix(&hex[1 + i * 2..3 + i * 2], 16)? as f64 / 255.;
@@ -196,7 +196,7 @@ impl HatchPose {
         ensure!(
             self.paint[3].is_finite()
                 && self.paint[3].fract() == 0.
-                && (0.0..128.).contains(&self.paint[3]),
+                && (0.0..256.).contains(&self.paint[3]),
             "invalid hatch lamp flags"
         );
         Self::new(
@@ -262,7 +262,7 @@ impl HatchPose {
                 .linear
                 .iter()
                 .all(|v| v.is_finite() && (0.0..=1.).contains(v))
-                && appearance.lamps < 128,
+                && appearance.lamps < 256,
             "invalid hatch appearance"
         );
         ensure!(

@@ -672,6 +672,7 @@ impl Sound {
                 trams,
                 rotors,
                 crashes,
+                boom,
                 mix,
                 _clips: clips,
                 random,

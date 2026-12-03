@@ -37,28 +37,34 @@ pub(crate) struct Sources {
     // JS fire/call references retain the same actual retired Source object.
     // These are not loose actors and never receive a movement phase.
     retired: Vec<CityVehicle>,
+    retired_driven: Vec<bool>,
     _memory: GraphMemory,
 }
 impl Sources {
+    pub const fn capacity_bytes(population: usize) -> usize {
+        std::mem::size_of::<Self>()
+            + (population + 1) * (std::mem::size_of::<Entry>() + std::mem::size_of::<Key>())
+            + population * (std::mem::size_of::<CityVehicle>()+std::mem::size_of::<bool>())
+    }
     pub fn new(graph: &DriveGraph, population: usize) -> Result<Self, NetworkError> {
         if population == 0 || population > 1024 {
             return Err(NetworkError::Limit("Fire actual Source population"));
         }
-        let bytes = std::mem::size_of::<Self>()
-            + (population + 1) * (std::mem::size_of::<Entry>() + std::mem::size_of::<Key>())
-            + population * std::mem::size_of::<CityVehicle>();
+        let bytes = Self::capacity_bytes(population);
         if bytes > BYTES {
             return Err(NetworkError::Limit(
                 "Fire target and retained-object invoice",
             ));
         }
+        let memory = graph.budget().reserve_memory(bytes)?;
         Ok(Self {
             stamp: None,
             complete: false,
             near: Vec::with_capacity(population + 1),
             entries: Vec::with_capacity(population + 1),
             retired: Vec::with_capacity(population),
-            _memory: graph.budget().reserve_memory(BYTES)?,
+            retired_driven: Vec::with_capacity(population),
+            _memory: memory,
         })
     }
     pub fn begin(&mut self, epoch: u32, stamp: u64, phase: Phase) -> Result<bool, NetworkError> {
@@ -226,15 +232,25 @@ impl Sources {
         for i in 0..self.retired.len() {
             let v = &self.retired[i];
             let key = CarKey::City(v.id());
-            let entry = Self::entry(source_key(key), &v.car, &v.support, false, reserved(key))?;
+            let entry = Self::entry(source_key(key), &v.car, &v.support, self.retired_driven[i], reserved(key))?;
             self.push(entry)?;
         }
         self.complete = true;
         Ok(())
     }
     pub fn retire_unreferenced(&mut self, key: Key, referenced: bool) {
-        if !referenced && let Key::City(id) = key {
-            self.retired.retain(|v| v.id() != id);
+        if !referenced && let Key::City(id) = key
+            && let Some(i)=self.retired.iter().position(|v|v.id()==id){
+                self.retired.remove(i);
+                self.retired_driven.remove(i);
+        }
+    }
+    pub fn prune_retired(&mut self,mut referenced:impl FnMut(Key)->bool){
+        for i in (0..self.retired.len()).rev(){
+            if !referenced(Key::City(self.retired[i].id())){
+                self.retired.remove(i);
+                self.retired_driven.remove(i);
+            }
         }
     }
     pub fn retired(&self) -> &[CityVehicle] {
@@ -395,7 +411,9 @@ impl Sources {
             }
         })
     }
-    pub fn body_at(&self,i:usize)->Option<native_fires::Body>{self.entries.get(i).map(|e|e.body)}
+    pub fn body_at(&self, i: usize) -> Option<native_fires::Body> {
+        self.entries.get(i).map(|e| e.body)
+    }
     pub fn body(&self, key: Key) -> Option<native_fires::Body> {
         self.entries
             .iter()
@@ -483,6 +501,7 @@ impl Sources {
             + self.near.capacity() * std::mem::size_of::<Key>()
             + self.entries.capacity() * std::mem::size_of::<Entry>()
             + self.retired.capacity() * std::mem::size_of::<CityVehicle>()
+            + self.retired_driven.capacity()*std::mem::size_of::<bool>()
     }
     pub fn is_reserved(&self, key: Key) -> bool {
         self.entries.iter().any(|e| e.body.key == key && e.reserved)
@@ -547,6 +566,7 @@ impl native_fire::Targets for Sources {
         &mut self,
         vehicle: CityVehicle,
         referenced: bool,
+        driven: bool,
     ) -> Result<(), NetworkError> {
         if referenced {
             if self.retired.len() == self.retired.capacity()
@@ -557,6 +577,7 @@ impl native_fire::Targets for Sources {
                 ));
             }
             self.retired.push(vehicle);
+            self.retired_driven.push(driven);
         }
         Ok(())
     }

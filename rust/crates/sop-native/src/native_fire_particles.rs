@@ -61,18 +61,22 @@ pub(crate) struct Particles {
     _memory: GraphMemory,
 }
 impl Particles {
+    pub const fn capacity_bytes() -> usize {
+        std::mem::size_of::<Self>()
+            + (CAPS[0] + CAPS[1] + CAPS[2] + CAPS[3] + CAPS[4])
+                * (std::mem::size_of::<Puff>() + std::mem::size_of::<Packet>())
+    }
     pub fn new(graph: &DriveGraph, epoch: u32) -> Result<Self, NetworkError> {
-        let bytes = std::mem::size_of::<Self>()
-            + CAPS.iter().sum::<usize>()
-                * (std::mem::size_of::<Puff>() + std::mem::size_of::<Packet>());
+        let bytes = Self::capacity_bytes();
         if bytes > BYTES {
             return Err(NetworkError::Limit("Source fire particle retained invoice"));
         }
+        let memory = graph.budget().reserve_memory(bytes)?;
         Ok(Self {
             lists: CAPS.map(Vec::with_capacity),
             rows: Vec::with_capacity(CAPS.iter().sum()),
             cosmetic: epoch.wrapping_add(0x9e3779b9),
-            _memory: graph.budget().reserve_memory(BYTES)?,
+            _memory: memory,
         })
     }
     fn cosmetic(&mut self) -> f64 {

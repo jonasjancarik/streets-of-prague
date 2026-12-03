@@ -17,7 +17,7 @@ use sop_core::{
         RigStep,
     },
     city_identity::{CityActorId, CityIds},
-    driving::Controls,
+    driving::{Car, Controls},
     network::{DriveGraphIdentity, GraphMemory, NetworkError, Point},
     play::{Ground, native_car},
     presentation::{self, Transform},
@@ -25,7 +25,7 @@ use sop_core::{
     traffic::{AmbulanceConstructor, CityVehicle},
     vehicle::RoadConditions,
 };
-use sop_world::{models::avatar::AvatarDrawPacket, streaming::Coverage};
+use sop_world::streaming::Coverage;
 use std::sync::Arc;
 
 const RUNTIME_BYTES: usize = 16 * 1024 * 1024;
@@ -130,8 +130,6 @@ pub(crate) struct State {
     pub(crate) crew: Vec<Medic>,
     calls: Vec<Waiting>,
     pub(crate) scratch: Scratch,
-    packets: Vec<(CityActorId, AvatarDrawPacket)>,
-    packet_ranges: [std::ops::Range<usize>; 2],
     events: Vec<Event>,
     totals: [u64; 7],
     last_case: Option<(CityActorId, CityActorId)>,
@@ -150,18 +148,32 @@ pub(crate) struct State {
     #[cfg(feature = "rapier-physics")]
     pub(crate) local_skins: Vec<R2Skin>,
     impacts: [Option<(native_motion::Key, native_car::Impacts)>; ambulance::RETAINED_RIGS],
+    charged_bytes:usize,
     _memory: GraphMemory,
 }
 impl State {
+    /// Complete global owner payload, with independently charged escaping
+    /// routes/candidates and pose scratch excluded exactly once.
+    pub const fn capacity_bytes(population:usize)->usize{
+        let bytes = std::mem::size_of::<Self>()
+            + population
+                * (std::mem::size_of::<Medic>()
+)
+            + ambulance::RETAINED_RIGS * std::mem::size_of::<Rig>()
+            + (population * 2 + 32) * std::mem::size_of::<Event>()
+            + CALL_BYTES;
+        #[cfg(feature = "rapier-physics")]
+        let bytes = bytes
+            + 16 * (std::mem::size_of::<R2Skin>()
+                + std::mem::size_of::<crate::native_police::r2_bounds::Cache>()
+                + 2 * std::mem::size_of::<usize>());
+        bytes
+    }
     pub fn new(
         nav: &Navigation,
         traffic: &NativeTraffic,
         assets: Arc<Assets>,
     ) -> Result<Self, NetworkError> {
-        let memory = nav
-            .drive
-            .budget()
-            .reserve_memory(RUNTIME_BYTES - native_medical_pose::SCRATCH_BYTES)?;
         let ids = traffic.police_ids().clone();
         let population = ids.capacity();
         if population == 0 || population > 1024 {
@@ -169,22 +181,14 @@ impl State {
         }
         // Every detached Source crew remains a real City actor. The global
         // owner and drawing arrays use the real host pool, never local16.
-        let bytes = std::mem::size_of::<Self>()
-            + population
-                * (std::mem::size_of::<Medic>()
-                    + std::mem::size_of::<(CityActorId, AvatarDrawPacket)>())
-            + ambulance::RETAINED_RIGS * std::mem::size_of::<Rig>()
-            + (population * 2 + 32) * std::mem::size_of::<Event>()
-            + CALL_BYTES
-            + nav.drive.budget().limits().candidates * std::mem::size_of::<usize>();
-        #[cfg(feature = "rapier-physics")]
-        let bytes = bytes
-            + 16 * (std::mem::size_of::<R2Skin>()
-                + std::mem::size_of::<crate::native_police::r2_bounds::Cache>()
-                + 2 * std::mem::size_of::<usize>());
+        let bytes=Self::capacity_bytes(population);
         if bytes > RUNTIME_BYTES - native_medical_pose::SCRATCH_BYTES {
             return Err(NetworkError::Limit("medical actual global owner invoice"));
         }
+        // Complete reserved capacities, transient candidate vectors and local
+        // skin caches are admitted BEFORE their first allocation. Each car
+        // constructor and route owns its separate existing Graph reservation.
+        let memory=nav.drive.budget().reserve_memory(bytes)?;
         let scratch = Scratch::new(&assets, nav.drive.budget())
             .map_err(|_| NetworkError::Invalid("medical shared actual pose evaluator"))?;
         Ok(Self {
@@ -194,8 +198,6 @@ impl State {
             rigs: Vec::with_capacity(ambulance::RETAINED_RIGS),
             crew: Vec::with_capacity(population),
             calls: Vec::with_capacity(CALL_BYTES / std::mem::size_of::<Waiting>()),
-            packets: Vec::with_capacity(population),
-            packet_ranges: [0..0, 0..0],
             events: Vec::with_capacity(population * 2 + 32),
             totals: [0; 7],
             last_case: None,
@@ -215,6 +217,7 @@ impl State {
             #[cfg(feature = "rapier-physics")]
             local_skins: Vec::with_capacity(16),
             impacts: [None; ambulance::RETAINED_RIGS],
+            charged_bytes:bytes,
             _memory: memory,
         })
     }
@@ -453,7 +456,11 @@ impl State {
                                 .count()
                                 < ambulance::ACTIVE_RIGS
                         {
-                            if !self.dispatch_call(f, random)? {
+                            let dispatched=match self.dispatch_call(f, random){
+                                Err(NetworkError::Limit("retained graph budget"))=>return self.wait("medical_dispatch_graph_credit"),
+                                result=>result?,
+                            };
+                            if !dispatched {
                                 return self.wait("medical_dispatch_source_or_model");
                             }
                             self.spawn_t = 1.;
@@ -878,37 +885,12 @@ impl State {
         self.r2_movers = Some((epoch, sequence, keys));
         Ok(())
     }
-    pub fn refresh_pictures(
-        &mut self,
-        life_size: bool,
-        visible: impl Fn(&Medic) -> bool,
-    ) -> Result<(), NetworkError> {
-        self.packets.clear();
-        for member in 0..2 {
-            let start = self.packets.len();
-            for medic in self
-                .crew
-                .iter()
-                .filter(|m| usize::from(m.policy.member) == member)
-            {
-                if !visible(medic) {
-                    continue;
-                }
-                let packet = self
-                    .scratch
-                    .packet(&self.assets, medic, life_size)
-                    .map_err(|_| NetworkError::Invalid("medical actual Source picture"))?;
-                self.packets.push((medic.id(), packet));
-            }
-            self.packet_ranges[member] = start..self.packets.len();
-        }
-        Ok(())
-    }
-    pub fn pictures(&self, member: usize) -> &[(CityActorId, AvatarDrawPacket)] {
-        &self.packets[self.packet_ranges[member].clone()]
+    pub fn pictures_into(&mut self,member:usize,life_size:bool,visible:impl Fn(&Medic)->bool,packets:&mut crate::native_service_packets::Packets)->Result<(),NetworkError>{
+        if member>=2{return Err(NetworkError::Invalid("actual medical role"));}packets.clear();
+        for medic in self.crew.iter().filter(|m|usize::from(m.policy.member)==member){if !visible(medic){continue;}let packet=self.scratch.packet(&self.assets,medic,life_size).map_err(|_|NetworkError::Invalid("medical actual Source picture"))?;packets.push(medic.id(),packet)?;}Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_ambulance","stamp":self.completed,"totals":{"dispatched":self.totals[0],"crew_out":self.totals[1],"revived":self.totals[2],"loaded":self.totals[3],"returned":self.totals[4],"retired":self.totals[5],"taken":self.totals[6]},"last_case":self.last_case,"held_prefix":self.credit.map(|c|c.stamp),
+        serde_json::json!({"profile":"source_ambulance","retained_invoice":self.charged_bytes,"retained_ceiling":RUNTIME_BYTES,"stamp":self.completed,"totals":{"dispatched":self.totals[0],"crew_out":self.totals[1],"revived":self.totals[2],"loaded":self.totals[3],"returned":self.totals[4],"retired":self.totals[5],"taken":self.totals[6]},"last_case":self.last_case,"held_prefix":self.credit.map(|c|c.stamp),
             "hold":self.hold,"fault":self.fault.map(|e|format!("{e:?}")),"calls":self.calls.iter().map(|c|serde_json::json!({"patient":c.call.patient,"waited":c.call.waited,"roads":c.call.roads})).collect::<Vec<_>>(),
             "rigs":self.rigs.iter().map(|r|serde_json::json!({"id":r.vehicle.id(),"patient":r.patient.id,"point":[r.vehicle.car.x,r.vehicle.car.y],"h":r.vehicle.car.h,"height":r.vehicle.support.height,"level":r.vehicle.support.level,"speed":r.vehicle.car.speed(),"entry_points":r.vehicle.car.interaction_vehicle().geometry.doors.iter().map(|d|{let v=r.vehicle.car.interaction_vehicle();v.beside(*d,0.8)}).collect::<Vec<_>>(),"phase":r.policy.phase,"crew":r.policy.crew_aboard,"wrecked":r.policy.wrecked,"treated":r.policy.treated,"load":r.policy.load,"controls":r.controls,"wheel_picture":WheelPicture::from_car(&r.vehicle.car)})).collect::<Vec<_>>(),
             "crew":self.crew.iter().map(|m|serde_json::json!({"id":m.id(),"car":m.memo.car.id,"member":m.policy.member,"point":m.policy.point,"animation":m.policy.animation,"revision":m.revision,"down":m.policy.down,"back":m.policy.back,"chase":m.policy.chase})).collect::<Vec<_>>(),"events":self.events})
@@ -917,3 +899,7 @@ impl State {
 fn distance(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
+
+/// Presentation/continuation of an actual sealed same-body Source burn only.
+/// Constructors and player admission retain their strict unburnt whitelist.
+pub(crate) fn source_body(id:CityActorId,car:&Car)->bool{CityVehicle::supported_ambulance_body(car)||car.source_burn_owner().is_some_and(|(_,key)|key==sop_core::fire::Key::City(id))&&car.four_wheel().is_some_and(|p|p.class==sop_core::vehicle::FourWheelClass::Ambulance)&&sop_core::vehicle::matches_car(car)}

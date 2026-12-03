@@ -212,3 +212,30 @@ impl Dsp {
         out
     }
 }
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn bounded_boom_queue_epoch_and_finite_decay_use_one_context(){
+        let noise:Arc<[f32]>=(0..88_200).map(|i|((i as f64*0.071).sin()*0.45)as f32).collect();
+        let(c,mut dsp)=Control::new(noise);
+        let mut draws=0;
+        assert!(!c.submit(0.,0.,0.,None,&mut||{draws+=1;0.4}));
+        assert_eq!(draws,0,"muted preparation must not draw a sound offset");
+        c.set_state(Gate{running:true,on:true,playing:true});
+        for _ in 0..CAP{assert!(c.submit(20.,20.,0.,None,&mut||{draws+=1;0.4}));}
+        assert!(!c.submit(20.,20.,0.,None,&mut||{draws+=1;0.4}));
+        assert_eq!(draws,CAP);assert_eq!(c.dropped(),1);
+        let first=dsp.frame();assert!(first.iter().all(|v|v.is_finite()));
+        assert_eq!(dsp.voices.iter().flatten().count(),CAP);
+        c.begin_epoch(2);assert_eq!(dsp.frame(),[0.;2]);
+        assert!(dsp.voices.iter().all(Option::is_none),"Source reset cannot leak an old explosion");
+        assert!(c.submit(20.,20.,0.,None,&mut||0.4));
+        let(mut early,mut late)=(0.,0.);
+        for i in 0..176_401{let p=dsp.frame();assert!(p.iter().all(|v|v.is_finite()));let e=p.into_iter().map(|v|f64::from(v).powi(2)).sum::<f64>();
+            if i<22_050{early+=e;}if i>132_300{late+=e;}}
+        assert!(early>0.&&late<early*0.01,"actual low-pass/noise/thump tail must decay");
+        assert!(dsp.voices.iter().all(Option::is_none));
+    }
+}

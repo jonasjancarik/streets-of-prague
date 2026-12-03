@@ -83,14 +83,18 @@ pub(crate) struct State {
 }
 // Production owners/retirement/impact tables are also charged by their Graph
 // budgets. Keep their conservative Scene wrapper double-charge inside the
-// already reserved32KiB; the separate fire phase remains available unchanged.
+// explicitly measured36,936B ceiling; the separate service phase remains unchanged.
 const _: () = assert!(
-    std::mem::size_of::<State>()
+    std::mem::size_of::<native_medical_main::State>()
+        + std::mem::size_of::<native_medical::State>()
+        + sop_core::ambulance::RETAINED_RIGS*std::mem::size_of::<native_medical::Rig>()
+        + std::mem::size_of::<native_medical_view::View>()
+        + std::mem::size_of::<State>()
         + std::mem::size_of::<native_fire::State>()
         + sop_core::brigade::RETAINED_ENGINES * std::mem::size_of::<native_fire::Rig>()
         + std::mem::size_of::<native_fire_view::View>()
         + std::mem::size_of::<Option<native_city_continuation::CityContinuation>>()
-        <= 32 * 1024
+        <= 36_936
 );
 impl State {
     pub fn pending(&self) -> bool {
@@ -162,7 +166,7 @@ impl State {
     pub fn status(&self, renderer: Option<&Renderer>) -> serde_json::Value {
         serde_json::json!({"initialized":self.owner.is_some(),"assets_ready":self.assets.is_some(),"pending_source_prefix":self.credit.map(|c|c.stamp),"source_target":self.source_target(),"navigation_tiles":self.waits.borrow().nav,
             "loading":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"cpu_credit":self.cpu.as_ref().map(|p|p.bytes()),
-            "runtime":self.owner.as_ref().map(|o|o.status()),"fires":self.fires.as_ref().map(|f|f.status()),"cannon":self.cannon,"source_target_bytes":self.sources.as_ref().map(|s|s.actual_bytes()),"particle_cpu_bytes":self.particles.as_ref().map(|p|p.actual_bytes()),"render":renderer.map(|r|serde_json::json!({"body":r.fire_engine_status(),"crew":r.fire_people_status(),"particles":r.fire_particle_status()}))})
+            "runtime":self.owner.as_ref().map(|o|o.status()),"fires":self.fires.as_ref().map(|f|f.status()),"cannon":self.cannon,"birth_bytes":self.birth.retained_bytes(),"cannon_knocked":self.knocked,"source_target_bytes":self.sources.as_ref().map(|s|s.actual_bytes()),"particle_cpu_bytes":self.particles.as_ref().map(|p|p.actual_bytes()),"render":renderer.map(|r|serde_json::json!({"body":r.fire_engine_status(),"crew":r.fire_people_status(),"particles":r.fire_particle_status()}))})
     }
 }
 impl Drop for State {
@@ -352,6 +356,8 @@ impl App {
         let eye = matches!(self.cockpit.map(|c| c.body), Some(CockpitBody::Fire(_)));
         view.update(
             owner,
+            self.service_packets.as_mut().context("same global service packet scratch")?,
+            self.fire.sources.as_deref().context("same Source Fire target frame")?,
             motion,
             &self.player_vehicle,
             &self.game,
@@ -577,6 +583,7 @@ impl App {
         if self.fire.owner.is_none()
             && let Some(traffic) = &self.city_traffic
         {
+            if self.service_packets.as_ref().is_none_or(|p|!p.owns(&stream.navigation.drive)){self.service_packets=Some(native_service_packets::Packets::new(&stream.navigation.drive)?);}
             let owner = native_fire::State::new(&stream.navigation, traffic, assets)?;
             let view = native_fire_view::View::new(
                 stream.navigation.drive.budget(),

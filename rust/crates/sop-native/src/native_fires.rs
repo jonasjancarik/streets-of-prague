@@ -42,29 +42,39 @@ impl Body {
 }
 /// A callback returns false only while retaining its own actual-choice cursor.
 /// In particular onIgnite/onBlast must never redraw a driver Look/edge on retry.
+pub(crate) enum Admission {
+    Ready,
+    Deferred,
+    Hold,
+}
 pub(crate) trait Host {
     fn body(&self, key: Key) -> Result<Option<Body>, NetworkError>;
     fn candidates(
         &self,
         visit: &mut dyn FnMut(Body) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError>;
-    fn awaited(&self, key: Key) -> Result<bool,NetworkError>;
-    fn preflight(&mut self, body: Body, first_ignition: bool,explosion:bool) -> Result<bool, NetworkError>;
-    fn ignite(&mut self, key: Key,random:&mut impl FnMut()->f64) -> Result<bool, NetworkError>;
+    fn awaited(&self, key: Key) -> Result<bool, NetworkError>;
+    fn preflight(
+        &mut self,
+        body: Body,
+        first_ignition: bool,
+        explosion: bool,
+    ) -> Result<Admission, NetworkError>;
+    fn ignite(&mut self, key: Key, random: &mut impl FnMut() -> f64) -> Result<bool, NetworkError>;
     fn burn(&mut self, key: Key, proof: Burn) -> Result<(), NetworkError>;
     fn blast(
         &mut self,
         key: Key,
         blamed: bool,
         added: &mut Vec<(Body, bool)>,
-        random:&mut impl FnMut()->f64,
+        random: &mut impl FnMut() -> f64,
     ) -> Result<bool, NetworkError>;
     fn spread(
         &mut self,
         key: Key,
         blamed: bool,
         added: &mut Vec<(Body, bool)>,
-        random:&mut impl FnMut()->f64,
+        random: &mut impl FnMut() -> f64,
     ) -> Result<(), NetworkError>;
     fn emit(
         &mut self,
@@ -93,6 +103,7 @@ pub(crate) trait Host {
 struct Entry {
     key: Key,
     blaze: Blaze,
+    deferred: bool,
 }
 #[derive(Clone, Copy, Debug)]
 enum Stage {
@@ -132,20 +143,25 @@ pub(crate) struct State {
     _memory: GraphMemory,
 }
 impl State {
+    pub const fn capacity_bytes(population: usize) -> usize {
+        let capacity = population + 1;
+        std::mem::size_of::<Self>()
+            + capacity
+                * (std::mem::size_of::<Entry>()
+                    + std::mem::size_of::<Key>()
+                    + std::mem::size_of::<(Body, bool)>())
+    }
     pub fn new(graph: &DriveGraph, population: usize) -> Result<Self, NetworkError> {
         let budget = graph.budget();
         if population == 0 || population > 1024 {
             return Err(NetworkError::Limit("fire actual City population"));
         }
         let capacity = population + 1; // actual shared City union plus Original
-        let bytes = std::mem::size_of::<Self>()
-            + capacity
-                * (std::mem::size_of::<Entry>()
-                    + std::mem::size_of::<Key>()
-                    + std::mem::size_of::<(Body, bool)>());
+        let bytes = Self::capacity_bytes(population);
         if bytes > RUNTIME_BYTES {
             return Err(NetworkError::Limit("fire policy retained invoice"));
         }
+        let memory = budget.reserve_memory(bytes)?;
         Ok(Self {
             owner: graph.identity(),
             entries: Vec::with_capacity(capacity),
@@ -159,7 +175,7 @@ impl State {
             hold: None,
             burns: 0,
             ignitions: 0,
-            _memory: budget.reserve_memory(RUNTIME_BYTES)?,
+            _memory: memory,
         })
     }
     pub fn owns(&self, graph: &DriveGraph) -> bool {
@@ -225,6 +241,7 @@ impl State {
             self.entries.push(Entry {
                 key: body.key,
                 blaze: Blaze::default(),
+                deferred: false,
             });
         }
         Ok(())
@@ -315,10 +332,28 @@ impl State {
             match self.stage {
                 Stage::Advance => {
                     // This is read-only and happens before fuse/timer/RNG.
-                    if distance <= 700.
-                        && !host.preflight(body, !body.state.burnt&&body.state.damage>=fire::BURNING&&self.entries[self.index].blaze.fuse<0., !body.state.burnt&&body.state.damage>=fire::BURNING&&self.entries[self.index].blaze.fuse>=0.&&self.entries[self.index].blaze.fuse<=dt)?
-                    {
-                        return self.wait("fire_actual_body_support_or_callback");
+                    self.entries[self.index].deferred = false;
+                    if distance <= 700. {
+                        match host.preflight(
+                            body,
+                            !body.state.burnt
+                                && body.state.damage >= fire::BURNING
+                                && self.entries[self.index].blaze.fuse < 0.,
+                            !body.state.burnt
+                                && body.state.damage >= fire::BURNING
+                                && self.entries[self.index].blaze.fuse >= 0.
+                                && self.entries[self.index].blaze.fuse <= dt,
+                        )? {
+                            Admission::Ready => {}
+                            Admission::Hold => {
+                                return self.wait("fire_actual_body_support_or_callback");
+                            }
+                            Admission::Deferred => {
+                                self.entries[self.index].deferred = true;
+                                self.stage = Stage::Next;
+                                continue;
+                            }
+                        }
                     }
                     let step = self.entries[self.index].blaze.advance(
                         body.state,
@@ -339,7 +374,7 @@ impl State {
                 }
                 Stage::Ignite => {
                     if self.pending.unwrap().ignite {
-                        if !host.ignite(key,random)? {
+                        if !host.ignite(key, random)? {
                             return self.wait("fire_actual_source_ignition_driver_birth");
                         }
                         self.ignitions = self
@@ -366,7 +401,7 @@ impl State {
                     }
                 }
                 Stage::Blast => {
-                    if !host.blast(key, self.blamed.contains(&key), &mut self.added,random)? {
+                    if !host.blast(key, self.blamed.contains(&key), &mut self.added, random)? {
                         return self.wait("fire_actual_source_blast_callback");
                     }
                     self.check_added()?;
@@ -380,7 +415,7 @@ impl State {
                 }
                 Stage::Spread => {
                     if self.pending.unwrap().spread {
-                        host.spread(key, self.blamed.contains(&key), &mut self.added,random)?;
+                        host.spread(key, self.blamed.contains(&key), &mut self.added, random)?;
                         self.check_added()?;
                     }
                     self.stage = Stage::Emit;
@@ -414,6 +449,45 @@ impl State {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"blazes":self.entries.iter().map(|e|serde_json::json!({"key":e.key,"blaze":e.blaze,"blamed":self.blamed.contains(&e.key)})).collect::<Vec<_>>(),"pending":self.credit.map(|c|c.stamp),"completed":self.completed,"phase":format!("{:?}",self.stage),"hold":self.hold,"ignitions":self.ignitions,"burns":self.burns,"runtime_bytes":RUNTIME_BYTES})
+        serde_json::json!({"blazes":self.entries.iter().map(|e|serde_json::json!({"key":e.key,"blaze":e.blaze,"blamed":self.blamed.contains(&e.key),"capacity_deferred":e.deferred})).collect::<Vec<_>>(),"pending":self.credit.map(|c|c.stamp),"completed":self.completed,"phase":format!("{:?}",self.stage),"hold":self.hold,"ignitions":self.ignitions,"burns":self.burns,"runtime_bytes":RUNTIME_BYTES})
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    struct Callback{body:Body,defer:bool,ready:bool,ignites:usize,particle_steps:usize}
+    impl Host for Callback{
+        fn body(&self,key:Key)->Result<Option<Body>,NetworkError>{Ok((key==self.body.key).then_some(self.body))}
+        fn candidates(&self,visit:&mut dyn FnMut(Body)->Result<(),NetworkError>)->Result<(),NetworkError>{visit(self.body)}
+        fn awaited(&self,_:Key)->Result<bool,NetworkError>{Ok(false)}
+        fn preflight(&mut self,_:Body,_:bool,_:bool)->Result<Admission,NetworkError>{Ok(if self.defer{Admission::Deferred}else{Admission::Ready})}
+        fn ignite(&mut self,_:Key,_:&mut impl FnMut()->f64)->Result<bool,NetworkError>{if self.ready{self.ignites+=1;}Ok(self.ready)}
+        fn burn(&mut self,_:Key,_:Burn)->Result<(),NetworkError>{panic!("five-second fuse cannot explode in this retained single-step case")}
+        fn blast(&mut self,_:Key,_:bool,_:&mut Vec<(Body,bool)>,_:&mut impl FnMut()->f64)->Result<bool,NetworkError>{unreachable!()}
+        fn spread(&mut self,_:Key,_:bool,_:&mut Vec<(Body,bool)>,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{Ok(())}
+        fn emit(&mut self,_:Body,_:&mut Blaze,_:f64,_:f64,_:f64,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{Ok(())}
+        fn steam(&mut self,_:Body,_:&mut Blaze,_:f64,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{Ok(())}
+        fn fireball(&mut self,_:Body,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{unreachable!()}
+        fn particles(&mut self,_:f64)->Result<(),NetworkError>{self.particle_steps+=1;Ok(())}
+        fn retired(&mut self,_:Key)->Result<(),NetworkError>{Ok(())}
+    }
+    #[test]
+    fn driver_capacity_defers_before_fuse_and_chosen_birth_holds_one_prefix(){
+        let graph=DriveGraph::default();let mut state=State::new(&graph,1024).unwrap();
+        let mut host=Callback{body:Body{key:Key::Original,point:[0.;2],ground:0.,heading:0.,length:3.9,width:1.75,height:1.5,
+            state:fire::Body{damage:90.,burnt:false,pedal_bike:false,driven:true}},defer:true,ready:false,ignites:0,particle_steps:0};
+        let mut draws=0;let mut random=||{draws+=1;0.5};
+        assert!(state.update(1,1,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
+        assert_eq!(state.entries[0].blaze.fuse,-1.);assert_eq!(host.particle_steps,1);
+        host.defer=false;
+        assert!(!state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
+        let fuse=state.entries[0].blaze.fuse;assert!((4. ..=6.).contains(&fuse));
+        assert!(!state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
+        assert_eq!(state.entries[0].blaze.fuse,fuse);assert_eq!(host.particle_steps,1);
+        host.ready=true;
+        assert!(state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
+        assert!(state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
+        assert_eq!(host.ignites,1);assert_eq!(host.particle_steps,2);assert_eq!(draws,1);
     }
 }

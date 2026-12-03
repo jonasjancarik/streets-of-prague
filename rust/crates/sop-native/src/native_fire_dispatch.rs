@@ -10,6 +10,7 @@ struct Plan {
     roads: bool,
     stop: Point,
 }
+pub(super) const PLANS_BYTES: usize = 2 * std::mem::size_of::<Plan>();
 struct Choice {
     edge: Arc<DriveEdge>,
     station: f64,
@@ -31,7 +32,8 @@ pub(super) struct Pending {
     target: Target,
     far: f64,
     plans: Vec<Plan>,
-    edges: Vec<Arc<DriveEdge>>,
+    edges: native_police_routes::ReservedEdges,
+    _tube_memory: GraphMemory,
     tube: Vec<usize>,
     attempts: usize,
     found: usize,
@@ -79,25 +81,36 @@ impl State {
             {
                 plans.push(Plan { roads: true, stop });
             }
-            let edges = f
-                .routes
-                .edges(f.navigation, f.coverage, waiting.target.point, far)?;
-            let tube = edges
+            let edges =
+                f.routes
+                    .reserved_edges(f.navigation, f.coverage, waiting.target.point, far)?;
+            let tube_count = edges
                 .iter()
-                .enumerate()
-                .filter_map(|(i, e)| {
-                    (waiting.target.level < 0
+                .filter(|e| {
+                    waiting.target.level < 0
                         && e.raw().tunnel
-                        && e.raw().level == Some(waiting.target.level))
-                    .then_some(i)
+                        && e.raw().level == Some(waiting.target.level)
                 })
-                .collect();
+                .count();
+            let tube_memory = f
+                .navigation
+                .drive
+                .budget()
+                .reserve_memory(tube_count * std::mem::size_of::<usize>())?;
+            let mut tube = Vec::with_capacity(tube_count);
+            tube.extend(edges.iter().enumerate().filter_map(|(i, e)| {
+                (waiting.target.level < 0
+                    && e.raw().tunnel
+                    && e.raw().level == Some(waiting.target.level))
+                .then_some(i)
+            }));
             self.dispatch = Some(Pending {
                 target: waiting.target,
                 far,
                 plans,
                 edges,
                 tube,
+                _tube_memory: tube_memory,
                 attempts: 0,
                 found: 0,
                 choice: None,

@@ -150,6 +150,7 @@ mod native_fire_view;
 mod native_fire_main;
 mod native_fire_interact;
 mod native_fire_callbacks;
+mod native_service_packets;
 mod native_fire_cannon;
 #[cfg(feature="rapier-physics")]
 mod native_fire_r2;
@@ -643,6 +644,7 @@ struct App {
     police: native_police_main::State,
     medical:native_medical_main::State,
     fire:native_fire_main::State,
+    service_packets:Option<native_service_packets::Packets>,
     city_continuation:Option<native_city_continuation::CityContinuation>,
     contact_prefix:Option<native_city_continuation::ContactPrefix>,
     contact_record:Option<sop_core::network::GraphMemory>,
@@ -2097,7 +2099,7 @@ impl App {
         if let Some(owner)=buses{self.bus_service.owner=Some(*owner);}
         self.tram_service.publish_candidate(trams);
         self.scene_epoch = epoch;
-        self.medical.replace_scene(epoch);self.fire.replace_scene(epoch);self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
+        self.medical.replace_scene(epoch);self.fire.replace_scene(epoch);self.service_packets=None;self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
@@ -3272,6 +3274,7 @@ impl App {
             let prefix=if let Some(p)=self.fire.credit{anyhow::ensure!(p.epoch==self.scene_epoch&&p.dt==dt&&p.stamp==stamp,"Fire retained Source prefix");p}else{let p=native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,camera,radius,conditions};self.fire.credit=Some(p);p};
             let mut hosted=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?;
             let controlled=hosted.controlled_key();let player=hosted.game().driving||hosted.game().boarding.active();
+            sources.prune_retired(|key|fire.references(key)||fires.contains(key));
             sources.collect(self.scene_epoch,stamp,native_fire_sources::Phase::Brigade,&hosted,traffic,motion,
                 |key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if hosted.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.rollover().is_some())))),
                 |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)))?;
@@ -3302,6 +3305,19 @@ impl App {
             self.medical.credit=None;self.city_continuation=None;
         }
         if !tail_resume&&self.options.stop_waiting&&let Some(c)=&mut self.city_crowd{c.waiting_traffic_snapshot(&world,traffic);}
+        if !tail_resume&&initialized&&self.options.fire_brigade {
+            let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?;
+            let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref()};
+            let (Some(assets),Some(fires),Some(sources),Some(crowd))=(&self.fire.assets,&mut self.fire.fires,&mut self.fire.sources,&mut self.city_crowd)else{anyhow::bail!("Cannon actual precredited owners missing");};
+            let stamp=motion.source_frame_stamp().context("Cannon Source stamp")?;
+            let conditions=sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false};
+            let prefix=self.fire.cannon_credit.unwrap_or(native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,camera,radius,conditions});
+            anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt&&prefix.stamp==stamp,"actual Cannon fixed prefix");
+            let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets,camera,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
+            let complete=native_fire_cannon::update(&mut self.fire.cannon,fires,sources,&mut bodies,traffic,motion,crowd,&police_environment,&fire_environment,&stream.navigation,&stream.coverage,self.lighting_state.map_or(0.,|s|s.dark),self.scene_epoch,stamp,dt,self.keys.contains(&KeyCode::KeyF)||self.pad.key_down(KeyCode::KeyF),&mut self.fire.knocked,&mut random)?;
+            if !complete {self.fire.cannon_credit=Some(prefix);self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Cannon});#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_cannon_source_support"));return Ok(());}
+            if cannon_resume{self.fire.cannon_credit=None;self.city_continuation=None;}
+        }
         let civilian_people:&[native_traffic::PersonObstacle]=self.city_crowd.as_ref().map_or(&[],|c|c.pre_traffic());
         // The original Traffic frame already consumed this snapshot. Contact
         // continuation must not rebuild any earlier actor phase.
@@ -3315,17 +3331,7 @@ impl App {
         self.police.people_snapshot.as_slice()}else{civilian_people};
         let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?;
         let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref()};
-        if !tail_resume&&initialized&&self.options.fire_brigade {
-            let (Some(assets),Some(fires),Some(sources),Some(crowd))=(&self.fire.assets,&mut self.fire.fires,&mut self.fire.sources,&mut self.city_crowd)else{anyhow::bail!("Cannon actual precredited owners missing");};
-            let stamp=motion.source_frame_stamp().context("Cannon Source stamp")?;
-            let conditions=sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false};
-            let prefix=self.fire.cannon_credit.unwrap_or(native_fire_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,camera,radius,conditions});
-            anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt&&prefix.stamp==stamp,"actual Cannon fixed prefix");
-            let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets,camera,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
-            let complete=native_fire_cannon::update(&mut self.fire.cannon,fires,sources,&mut bodies,traffic,motion,crowd,&police_environment,&fire_environment,&stream.navigation,&stream.coverage,self.lighting_state.map_or(0.,|s|s.dark),self.scene_epoch,stamp,dt,self.keys.contains(&KeyCode::KeyF)||self.pad.key_down(KeyCode::KeyF),&mut self.fire.knocked,&mut random)?;
-            if !complete {self.fire.cannon_credit=Some(prefix);self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Cannon});#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_cannon_source_support"));return Ok(());}
-            if cannon_resume{self.fire.cannon_credit=None;self.city_continuation=None;}
-        }
+
         let mut population=None;
         let receipt = if let Some(f)=contact_frame{population=self.contact_prefix.take().context("actual contact population owner")?.population;f.receipt}else{
         let mut frame = native_traffic::Frame {
@@ -3700,10 +3706,10 @@ impl App {
                 match *event {
                     native_person_contacts::Event::PlayerHurt { points } => {
                         let wasted=self.recovery.wasted;
-                        self.recovery.hurt(
+                        self.recovery.hurt_with_random(
                             bodies.game_mut(),
                             &mut self.progress,
-                            &mut self.random,
+                            &mut random,
                             points,
                         )?;
                         if self.recovery.wasted!=wasted && let Some(police)=bodies.police.as_mut(){police.wanted.forgive();if let Some(i)=&mut self.police.inspector{i.wasted();}}
@@ -3760,7 +3766,11 @@ impl App {
             let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets,camera,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let mut ready_picture=|p:&sop_core::crowd::Person|self.crowd_visuals.as_ref().is_some_and(|v|v.ready_person(p))||cycle_ready&&(self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)));
             let mut events=native_fire_callbacks::Events{cannon:self.fire.cannon.jet,epoch:self.scene_epoch,stamp,bodies:&mut bodies,sources,traffic,motion,crowd,inspector:self.police.inspector.as_mut(),environment:&police_environment,fire_environment:&fire_environment,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark),physics:&mut self.physics,particles,birth:&mut self.fire.birth,wardrobe,ready_picture:&mut ready_picture,recovery:&mut self.recovery,progress:&mut self.progress,shake:&mut self.camera_shake,riding:self.tram_service.active()||self.bus_service.active()||self.funicular.active(),sound:self.sound.as_mut(),ear:listener.right};
-            let complete=fires.update(self.scene_epoch,stamp,dt,[camera.eye[0],-camera.eye[2]],radius,&mut events,&mut random)?;
+            let mut complete=fires.update(self.scene_epoch,stamp,dt,[camera.eye[0],-camera.eye[2]],radius,&mut events,&mut random)?;
+            if complete&&self.bus_service.active(){
+                let figures=self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures)).context("late bus actual Source figures")?;
+                complete=native_bus_main::late_fire_alight(&mut self.bus_service,&mut bodies,traffic,motion,&world,&mut self.police.inspector,&police_environment,&fire_environment,crowd,&mvp.avatar,figures,wardrobe,u64::from(self.scene_epoch),self.lighting_state.map_or(0.,|s|s.dark),&mut random,&mut self.progress.wallet,&mut self.native_follow,&mut self.eye_camera)?;
+            }
             if !complete {
                 let scope=if let Some(f)=contact_frame{f.scope}else{
                     #[cfg(feature="rapier-physics")]{self.physics.r2_contacts_stamp()?}
@@ -4889,7 +4899,7 @@ impl App {
                 .into_iter()
                 .flat_map(|(t, b)| b.merged_poses(t))
             {
-                if matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance) || view.player.is_some_and(|player| player.id() == p.id) {
+                if matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance|sop_core::vehicle::FourWheelClass::Fire) || view.player.is_some_and(|player| player.id() == p.id) {
                     continue;
                 }
                 anyhow::ensure!(scratch.len() < 1024, "near traffic host instance budget");
@@ -6881,6 +6891,10 @@ impl App {
                 Ok(line)=>line,
                 Err(error)=>{self.shared_bikes_error=Some(format!("shared-bike notice: {error:?}"));None}
             };
+            let controlled=self.player_vehicle.city_id().map_or(sop_core::fire::Key::Original,sop_core::fire::Key::City);
+            let car_fire=(g.driving||g.boarding.active())&&self.fire.fires.as_ref().is_some_and(|f|f.on_fire(controlled,c.burnt==Some(true)));
+            let fire_notice=self.fire.owner.as_deref_mut().and_then(|owner|owner.hud_line(car_fire,g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(c),&self.fire.cannon,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs));
+            let notice=fire_notice.or(notice);
             let rows = self.game_hud.picture_rows(Input {
                 lang: self.pause_menu.status().language,
                 area: &mvp.world.index.area,
@@ -6889,7 +6903,7 @@ impl App {
                 flight: g.walker.flight.map(|f| f.open),
                 speed_kmh: c.speed() * 3.6,
                 lane_assist: self.lane_assist.hint(),
-                beacon:(g.driving&&sop_core::traffic::CityVehicle::supported_ambulance_body(&g.car)).then(||g.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights)),
+                beacon:(g.driving&&(sop_core::traffic::CityVehicle::supported_ambulance_body(&g.car)||sop_core::traffic::CityVehicle::supported_fire_body(&g.car))).then(||g.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights)),
                 enter_vehicle: self.options.cycles,
                 streaming: self.streaming.is_some(),
                 view: g.view,
@@ -8820,6 +8834,8 @@ impl ApplicationHandler<Event> for App {
                             )
                             .chain(self.medical.owner.iter().flat_map(|m|m.rigs()).map(|r|{let c=&r.vehicle.car;([c.x,c.y],[c.x+c.vx*3.,c.y+c.vy*3.])}))
                             .chain(self.medical.owner.iter().flat_map(|m|m.crew()).map(|p|(p.policy.point,p.policy.point)))
+                            .chain(self.fire.owner.iter().flat_map(|m|m.rigs()).map(|r|{let c=&r.vehicle.car;([c.x,c.y],[c.x+c.vx*3.,c.y+c.vy*3.])}))
+                            .chain(self.fire.owner.iter().flat_map(|m|m.crew()).map(|p|(p.policy.point,p.policy.point)))
                             .chain(self.tram_service.interests())
                             .chain(self.bus_service.interests()).chain(self.funicular.interests())
                             .chain(self.startup_stock.iter().flat_map(|s|[s.position(),s.needed_position()]).flatten().map(|p|(p,p)))
@@ -9574,7 +9590,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let mut app = App {
         police:Default::default(),
         medical:Default::default(),
-        fire:Default::default(),
+        fire:Default::default(),service_packets:None,
         city_continuation:None,contact_prefix:None,contact_record:None,
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
         benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),

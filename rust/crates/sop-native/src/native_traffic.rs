@@ -1818,7 +1818,7 @@ impl NativeTraffic {
                         id: v.id(),
                         kind,
                         courier: c.courier,
-                        paint: color,
+                        paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                         x: c.x,
                         y: c.y,
                         h: c.h,
@@ -1837,7 +1837,7 @@ impl NativeTraffic {
                 VehicleKind::FourWheel(class) => self.next_poses.push(Pose {
                     id: v.id(),
                     class,
-                    paint: color,
+                    paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                     x: c.x,
                     y: c.y,
                     h: c.h,

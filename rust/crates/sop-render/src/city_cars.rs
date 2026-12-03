@@ -15,7 +15,7 @@ pub const VERTEX_WGSL: &str = include_str!("../../../shaders/traffic_vertex.wgsl
 pub struct Instance {
     pub class: FourWheelClass,
     pub model: [[f32; 4]; 4],
-    /// LINEAR RGB, alpha1.
+    /// LINEAR RGB; w1 ordinary, w2 authenticated Source char-body page.
     pub paint: [f32; 4],
 }
 #[repr(C)]
@@ -64,7 +64,7 @@ fn validate_instance(i: Instance) -> Result<glam::Mat4> {
         "city car model must be affine"
     );
     ensure!(
-        i.paint[..3].iter().all(|v| (0. ..=1.).contains(v)) && i.paint[3] == 1.,
+        i.paint[..3].iter().all(|v| (0. ..=1.).contains(v)) && matches!(i.paint[3],1.|2.),
         "city car paint requires linear RGB/alpha1"
     );
     let m = glam::Mat4::from_cols_array_2d(&i.model);

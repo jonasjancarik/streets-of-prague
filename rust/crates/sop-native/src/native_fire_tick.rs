@@ -105,7 +105,15 @@ impl State {
                                 .count()
                                 < brigade::ACTIVE_ENGINES
                         {
-                            if !self.dispatch_call(f, random)? {
+                            // Metadata owns its real32MiB until completion. A
+                            // route reservation cannot overlap it in every
+                            // all-service frame; retain the exact drawn choice
+                            // while the earlier, unheld Navigation phase drains.
+                            let dispatched=match self.dispatch_call(f, random){
+                                Err(NetworkError::Limit("retained graph budget"))=>return self.wait("fire_dispatch_graph_credit"),
+                                result=>result?,
+                            };
+                            if !dispatched {
                                 return self.wait("fire_actual_dispatch_choice_support");
                             }
                             self.spawn_t = 1.;
@@ -327,8 +335,9 @@ impl State {
                         let referenced = f.fires.contains(key)
                             || self.calls.iter().any(|c| c.call.target == key)
                             || self.rigs.iter().any(|r| r.target.key == key)
-                            || self.crew.iter().any(|m| m.memo.target.key == key);
-                        f.targets.retain_retired(r.vehicle, referenced)?;
+                            || self.crew.iter().any(|m| m.memo.target.key == key||m.memo.car.id==id);
+                        let driven=!r.policy.wrecked||r.vehicle.car.rollover().is_some();
+                        f.targets.retain_retired(r.vehicle, referenced,driven)?;
                         self.stage = Stage::Cannon(i);
                     } else {
                         self.stage = Stage::Cannon(i + 1);

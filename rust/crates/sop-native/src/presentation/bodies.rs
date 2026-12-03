@@ -260,7 +260,7 @@ impl<'a> BodyContext<'a> {
                     forward_speed: c.vx * c.h.cos() + c.vy * c.h.sin(),
                     travel: c.travel,
                     doors: c.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
-                    lamps: u32::from(c.damage_state().map_or(0, |d| d.broken()))
+                    lamps: if c.burnt==Some(true){128}else{0}+u32::from(c.damage_state().map_or(0, |d| d.broken()))
                         + if on { 16 } else { 0 }
                         + if c.braking && self.game.driving {
                             64

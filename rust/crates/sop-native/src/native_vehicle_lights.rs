@@ -91,7 +91,9 @@ impl Body {
             speed: car.speed(),
             loose: matches!(mode, Mode::Loose),
             two,
-            broken: if two {
+            broken: if car.burnt==Some(true) {
+                u8::MAX
+            } else if two {
                 0
             } else {
                 car.damage_state().map_or(0, |d| d.broken())

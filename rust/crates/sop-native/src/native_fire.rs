@@ -23,7 +23,7 @@ use sop_core::{
     traffic::{CityVehicle, FireCrew},
     vehicle::RoadConditions,
 };
-use sop_world::{models::avatar::AvatarDrawPacket, streaming::Coverage};
+use sop_world::streaming::Coverage;
 use std::sync::Arc;
 const RUNTIME_BYTES: usize = 16 * 1024 * 1024;
 const CALL_BYTES: usize = 1024 * 1024;
@@ -52,6 +52,7 @@ pub(crate) trait Targets {
         &mut self,
         vehicle: CityVehicle,
         referenced: bool,
+        driven: bool,
     ) -> Result<(), NetworkError>;
 }
 pub(crate) struct Rig {
@@ -141,9 +142,7 @@ pub(crate) struct State {
     pub(crate) crew: Vec<Fighter>,
     calls: Vec<Waiting>,
     pub(crate) scratch: Box<Scratch>,
-    packets: Vec<(CityActorId, AvatarDrawPacket)>,
     gear: Vec<sop_render::fire_gear::Instance>,
-    ranges: [std::ops::Range<usize>; 2],
     events: Vec<Event>,
     totals: [u64; 6],
     spawn_t: f64,
@@ -160,9 +159,30 @@ pub(crate) struct State {
     pub(crate) r2_people: crate::native_crowd::rigid_contacts::Frame<24>,
     #[cfg(feature = "rapier-physics")]
     pub(crate) local_skins: Vec<R2Skin>,
+    notice:String,
+    charged_bytes:usize,
     _memory: GraphMemory,
 }
 impl State {
+    /// Complete global owner payload, with independently charged escaping
+    /// routes/candidates and pose scratch excluded exactly once.
+    pub const fn capacity_bytes(population:usize)->usize{
+        let bytes = std::mem::size_of::<Self>()
+            + population
+                * (std::mem::size_of::<Fighter>()
+
+                    + std::mem::size_of::<sop_render::fire_gear::Instance>())
+            + brigade::RETAINED_ENGINES * std::mem::size_of::<Rig>()
+            + (population * 3 + 32) * std::mem::size_of::<Event>()
+            + dispatch::PLANS_BYTES
+            + CALL_BYTES+96;
+        #[cfg(feature = "rapier-physics")]
+        let bytes = bytes
+            + 24 * (std::mem::size_of::<R2Skin>()
+                + std::mem::size_of::<crate::native_police::r2_bounds::Cache>()
+                + 2 * std::mem::size_of::<usize>());
+        bytes
+    }
     pub fn new(
         nav: &Navigation,
         traffic: &NativeTraffic,
@@ -173,27 +193,14 @@ impl State {
         if population == 0 || population > 1024 {
             return Err(NetworkError::Limit("fire actual City population"));
         }
-        let memory = nav
-            .drive
-            .budget()
-            .reserve_memory(RUNTIME_BYTES - native_fire_pose::SCRATCH_BYTES)?;
-        let bytes = std::mem::size_of::<Self>()
-            + population
-                * (std::mem::size_of::<Fighter>()
-                    + std::mem::size_of::<(CityActorId, AvatarDrawPacket)>()
-                    + std::mem::size_of::<sop_render::fire_gear::Instance>())
-            + brigade::RETAINED_ENGINES * std::mem::size_of::<Rig>()
-            + (population * 3 + 32) * std::mem::size_of::<Event>()
-            + CALL_BYTES
-            + 2 * nav.drive.budget().limits().candidates * std::mem::size_of::<usize>();
-        #[cfg(feature = "rapier-physics")]
-        let bytes = bytes
-            + 24 * (std::mem::size_of::<R2Skin>()
-                + std::mem::size_of::<crate::native_police::r2_bounds::Cache>()
-                + 2 * std::mem::size_of::<usize>());
+        let bytes=Self::capacity_bytes(population);
         if bytes > RUNTIME_BYTES - native_fire_pose::SCRATCH_BYTES {
             return Err(NetworkError::Limit("fire actual global retained invoice"));
         }
+        // Complete reserved capacities, transient candidate vectors and local
+        // skin caches are admitted BEFORE their first allocation. Each car
+        // constructor and route owns its separate existing Graph reservation.
+        let memory=nav.drive.budget().reserve_memory(bytes)?;
         let scratch = Box::new(
             Scratch::new(&assets, nav.drive.budget())
                 .map_err(|_| NetworkError::Invalid("fire actual shared pose evaluator"))?,
@@ -206,9 +213,7 @@ impl State {
             crew: Vec::with_capacity(population),
             calls: Vec::with_capacity(CALL_BYTES / std::mem::size_of::<Waiting>()),
             scratch,
-            packets: Vec::with_capacity(population),
             gear: Vec::with_capacity(population),
-            ranges: [0..0, 0..0],
             events: Vec::with_capacity(population * 3 + 32),
             totals: [0; 6],
             spawn_t: 0.,
@@ -225,6 +230,8 @@ impl State {
             r2_people: Default::default(),
             #[cfg(feature = "rapier-physics")]
             local_skins: Vec::with_capacity(24),
+            notice:String::with_capacity(96),
+            charged_bytes:bytes,
             _memory: memory,
         })
     }
@@ -236,6 +243,12 @@ impl State {
             let p=f.policy.point;let h=f.policy.heading;let t=f.memo.target;
             (fire::Key::City(f.memo.car.id),sop_core::cannon::Jet{from:[p[0]+h.cos()*0.6,p[1]+h.sin()*0.6,f.support.height.unwrap_or(f64::NAN)+1.3],to:[t.point[0],t.point[1],t.ground+t.height*0.5]})
         }))
+    }
+    pub fn hud_line(&mut self,car_fire:bool,driving_fire:bool,cannon:&sop_core::cannon::Cannon,czech:bool)->Option<&str>{
+        use std::fmt::Write;self.notice.clear();
+        if car_fire{self.notice.push_str(if czech{"AUTO HOŘÍ! VYSTUPTE A USTUPTE."}else{"YOUR CAR IS ON FIRE! GET OUT AND MOVE AWAY."});}
+        else if driving_fire{let _=write!(self.notice,"{} {:.0}%   F {}",if czech{"VODA"}else{"WATER"},(cannon.tank/sop_core::cannon::TANK*100.).clamp(0.,100.),if czech{"VODNÍ DĚLO"}else{"WATER CANNON"});}
+        (!self.notice.is_empty()).then_some(self.notice.as_str())
     }
     pub fn rigs(&self) -> &[Rig] {
         &self.rigs
@@ -400,7 +413,7 @@ impl State {
     }
 }
 impl State{
-    pub fn references(&self,key:fire::Key)->bool{self.calls.iter().any(|c|c.call.target==key)||self.rigs.iter().any(|r|r.target.key==key)||self.crew.iter().any(|c|c.memo.target.key==key)}
+    pub fn references(&self,key:fire::Key)->bool{self.calls.iter().any(|c|c.call.target==key)||self.rigs.iter().any(|r|r.target.key==key)||self.crew.iter().any(|c|c.memo.target.key==key||key==fire::Key::City(c.memo.car.id))}
     pub fn completed_stamp(&self)->Option<u64>{self.completed}
     pub fn target_body(&self,id:CityActorId)->Result<Option<(Target,fire::Body)>,NetworkError>{
         self.rigs.iter().find(|r|r.vehicle.id()==id).map(|r|{let(mut t,mut b)=target_from(&r.vehicle,fire::Key::City(id))?;b.driven=!r.policy.wrecked||r.vehicle.car.overturned();t.on_fire=false;Ok((t,b))}).transpose()
@@ -414,17 +427,17 @@ impl State{
         for r in &self.rigs{if let Some(m)=r.vehicle.car.external_motion&&(m.owner!=epoch||m.sequence!=sequence||m.wheel_count!=4||!m.valid_wheels()||!keys.contains(&Some(r.vehicle.id()))||r.vehicle.car.physical.is_some()){return Err(NetworkError::Invalid("fire contradictory finite mover"));}}
         self.r2_movers=Some((epoch,sequence,keys));Ok(())
     }
-    pub fn refresh_pictures(&mut self,life_size:bool,visible:impl Fn(&Fighter)->bool)->Result<(),NetworkError>{
-        self.packets.clear();self.gear.clear();
-        for role in 0..2{let start=self.packets.len();for f in self.crew.iter().filter(|f|usize::from(f.policy.member)%2==role){if !visible(f){continue;}let(packet,gear)=self.scratch.picture(&self.assets,f,life_size).map_err(|_|NetworkError::Invalid("fire actual Source crew/equipment picture"))?;self.packets.push((f.id(),packet));self.gear.push(gear);}self.ranges[role]=start..self.packets.len();}Ok(())
+    pub fn begin_pictures(&mut self){self.gear.clear();}
+    pub fn pictures_into(&mut self,role:usize,life_size:bool,visible:impl Fn(&Fighter)->bool,packets:&mut crate::native_service_packets::Packets)->Result<(),NetworkError>{
+        if role>=2{return Err(NetworkError::Invalid("actual Fire role"));}packets.clear();
+        for f in self.crew.iter().filter(|f|usize::from(f.policy.member)%2==role){if !visible(f){continue;}let(packet,gear)=self.scratch.picture(&self.assets,f,life_size).map_err(|_|NetworkError::Invalid("Fire actual Source crew/equipment picture"))?;packets.push(f.id(),packet)?;self.gear.push(gear);}Ok(())
     }
-    pub fn pictures(&self,role:usize)->&[(CityActorId,AvatarDrawPacket)]{&self.packets[self.ranges[role].clone()]}
     pub fn gear(&self)->&[sop_render::fire_gear::Instance]{&self.gear}
     pub fn rebind_physics(&mut self)->anyhow::Result<()>{
         anyhow::ensure!(self.credit.is_none()&&self.impacts.iter().all(Option::is_none),"settle actual Fire Source prefix before rebind");self.r2_movers=None;self.retired.fill(None);#[cfg(feature="rapier-physics")]{self.r2_people=Default::default();}Ok(())
     }
     pub fn status(&self)->serde_json::Value{
-        serde_json::json!({"profile":"source_fire_brigade","stamp":self.completed,"totals":{"dispatched":self.totals[0],"crew_out":self.totals[1],"returned":self.totals[2],"retired":self.totals[3],"taken":self.totals[4],"doused":self.totals[5]},"held_prefix":self.credit.map(|c|c.stamp),"hold":self.hold,"fault":self.fault.map(|e|format!("{e:?}")),"calls":self.calls.iter().map(|c|serde_json::json!({"target":c.call.target,"waited":c.call.waited,"roads":c.call.roads})).collect::<Vec<_>>(),"engines":self.rigs.iter().map(|r|serde_json::json!({"id":r.vehicle.id(),"target":r.target.key,"point":[r.vehicle.car.x,r.vehicle.car.y],"h":r.vehicle.car.h,"height":r.vehicle.support.height,"level":r.vehicle.support.level,"speed":r.vehicle.car.speed(),"damage":r.vehicle.car.damage,"burnt":r.vehicle.car.burnt,"entry_points":r.vehicle.car.interaction_vehicle().geometry.doors.iter().map(|d|r.vehicle.car.interaction_vehicle().beside(*d,0.8)).collect::<Vec<_>>(),"phase":r.policy.phase,"crew":r.policy.crew_aboard,"wrecked":r.policy.wrecked,"spraying":r.policy.spraying,"controls":r.controls,"wheel_picture":crate::native_traffic::WheelPicture::from_car(&r.vehicle.car)})).collect::<Vec<_>>(),"crew":self.crew.iter().map(|f|serde_json::json!({"id":f.id(),"car":f.memo.car.id,"member":f.policy.member,"point":f.policy.point,"animation":f.policy.animation,"revision":f.revision,"down":f.policy.down,"back":f.policy.back,"chase":f.policy.chase,"spraying":f.policy.spraying})).collect::<Vec<_>>(),"events":self.events,"runtime_bytes":RUNTIME_BYTES})
+        serde_json::json!({"profile":"source_fire_brigade","retained_invoice":self.charged_bytes,"retained_ceiling":RUNTIME_BYTES,"stamp":self.completed,"totals":{"dispatched":self.totals[0],"crew_out":self.totals[1],"returned":self.totals[2],"retired":self.totals[3],"taken":self.totals[4],"doused":self.totals[5]},"held_prefix":self.credit.map(|c|c.stamp),"hold":self.hold,"fault":self.fault.map(|e|format!("{e:?}")),"calls":self.calls.iter().map(|c|serde_json::json!({"target":c.call.target,"waited":c.call.waited,"roads":c.call.roads})).collect::<Vec<_>>(),"engines":self.rigs.iter().map(|r|serde_json::json!({"id":r.vehicle.id(),"target":r.target.key,"point":[r.vehicle.car.x,r.vehicle.car.y],"h":r.vehicle.car.h,"height":r.vehicle.support.height,"level":r.vehicle.support.level,"speed":r.vehicle.car.speed(),"damage":r.vehicle.car.damage,"burnt":r.vehicle.car.burnt,"entry_points":r.vehicle.car.interaction_vehicle().geometry.doors.iter().map(|d|r.vehicle.car.interaction_vehicle().beside(*d,0.8)).collect::<Vec<_>>(),"phase":r.policy.phase,"crew":r.policy.crew_aboard,"wrecked":r.policy.wrecked,"spraying":r.policy.spraying,"controls":r.controls,"wheel_picture":crate::native_traffic::WheelPicture::from_car(&r.vehicle.car)})).collect::<Vec<_>>(),"crew":self.crew.iter().map(|f|serde_json::json!({"id":f.id(),"car":f.memo.car.id,"member":f.policy.member,"point":f.policy.point,"animation":f.policy.animation,"revision":f.revision,"down":f.policy.down,"back":f.policy.back,"chase":f.policy.chase,"spraying":f.policy.spraying})).collect::<Vec<_>>(),"events":self.events,"runtime_bytes":RUNTIME_BYTES})
     }
 }
 pub(crate) fn source_body(id:CityActorId,car:&Car)->bool{

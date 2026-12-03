@@ -7,6 +7,18 @@ use sop_core::{
 use sop_world::streaming::{Coverage, NearbyTiles};
 use std::sync::Arc;
 
+/// Escaping dispatch candidates retain their actual payload credit. Source
+/// graph edges themselves remain charged by their existing owners.
+pub(crate) struct ReservedEdges {
+    edges: Vec<Arc<DriveEdge>>,
+    _memory: GraphMemory,
+}
+impl std::ops::Deref for ReservedEdges {
+    type Target = [Arc<DriveEdge>];
+    fn deref(&self) -> &Self::Target {
+        &self.edges
+    }
+}
 struct Queries<'a> {
     nav: &'a Navigation,
     coverage: &'a Coverage,
@@ -145,13 +157,7 @@ impl State {
             tiles: &mut self.nearby,
         };
         self.network.as_ref().unwrap().route_with_foot(
-            &nav.drive,
-            &nav.walk,
-            from,
-            to,
-            allow_foot,
-            levels,
-            &mut query,
+            &nav.drive, &nav.walk, from, to, allow_foot, levels, &mut query,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -194,6 +200,35 @@ impl State {
             .as_ref()
             .unwrap()
             .speed_limit(&nav.drive, &nav.walk, at, &mut query)
+    }
+    pub fn reserved_edges(
+        &mut self,
+        nav: &Navigation,
+        coverage: &Coverage,
+        at: [f64; 2],
+        radius: f64,
+    ) -> Result<ReservedEdges, NetworkError> {
+        self.prepare(nav, coverage)?;
+        coverage
+            .around(at, radius, &mut self.nearby)
+            .map_err(|_| NetworkError::Limit("emergency actual candidate receipts"))?;
+        let near = nav
+            .near(&self.nearby)
+            .map_err(|_| NetworkError::Invalid("emergency actual candidate source preparing"))?;
+        let count = near.drive_shared().count();
+        if count > nav.drive.budget().limits().candidates {
+            return Err(NetworkError::Limit("emergency candidate maximum"));
+        }
+        let memory = nav
+            .drive
+            .budget()
+            .reserve_memory(count * std::mem::size_of::<Arc<DriveEdge>>())?;
+        let mut edges = Vec::with_capacity(count);
+        edges.extend(near.drive_shared().cloned());
+        Ok(ReservedEdges {
+            edges,
+            _memory: memory,
+        })
     }
     pub fn edges(
         &mut self,

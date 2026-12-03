@@ -14,6 +14,8 @@ use sop_world::models::{
 };
 use std::{mem::size_of, ops::Range, sync::Arc};
 pub const CAPACITY: usize = 1024;
+/// Exact Source (ENGINES+2)*CREW*6 standing hose draw envelope.
+pub const HOSES: usize = 72;
 #[derive(Clone, Copy)]
 pub struct Instance {
     pub id: CityActorId,
@@ -27,7 +29,7 @@ pub struct ReadyGear {
     generation: u64,
     scene: Arc<()>,
     samples: u32,
-    vertices: [wgpu::Buffer; 2],
+    vertices: [wgpu::Buffer; 3],
     poses: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
@@ -36,8 +38,8 @@ pub struct ReadyGear {
     ids: Vec<u64>,
     nozzles: Vec<u64>,
     scratch: Vec<u64>,
-    ranges: [Range<u32>; 2],
-    counts: [u32; 2],
+    ranges: [Range<u32>; 3],
+    counts: [u32; 3],
     buffers: u64,
     sequence: u64,
 }
@@ -48,6 +50,7 @@ pub struct Status<'a> {
     pub buffers: u64,
     pub cpu: usize,
     pub sequence: u64,
+    pub hoses: u32,
 }
 impl ReadyGear {
     pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
@@ -75,7 +78,7 @@ impl ReadyGear {
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.empty, &[]);
         p.set_bind_group(3, shared, &[]);
-        for i in 0..2 {
+        for i in 0..3 {
             if self.ranges[i].is_empty() {
                 continue;
             }
@@ -105,18 +108,21 @@ impl Renderer {
             scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
             "fire gear coherent Source profile"
         );
-        let counts =
-            [GearKind::Helmet, GearKind::Nozzle].map(|g| source.gear_vertices(g).len() / 36);
-        let bytes = counts.iter().sum::<usize>() * 36 + CAPACITY * 2 * 64;
+        let counts = [
+            source.gear_vertices(GearKind::Helmet).len() / 36,
+            source.gear_vertices(GearKind::Nozzle).len() / 36,
+            48,
+        ];
+        let bytes = counts.iter().sum::<usize>() * 36 + (CAPACITY * 2 + HOSES) * 64;
         ensure!(
             bytes <= 2 * 1024 * 1024
-                && (CAPACITY * 2 * 64) as u64
+                && ((CAPACITY * 2 + HOSES) * 64) as u64
                     <= self.device.limits().max_storage_buffer_binding_size,
             "fire equipment actual GPU invoice"
         );
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let vertices = [GearKind::Helmet, GearKind::Nozzle]
+        let mut vertex_buffers = [GearKind::Helmet, GearKind::Nozzle]
             .map(|g| {
                 crate::buffer_upload::create(
                     &self.device,
@@ -126,12 +132,20 @@ impl Renderer {
                 )
             })
             .into_iter()
-            .collect::<Result<Vec<_>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?;
+        let hose = hose_vertices();
+        vertex_buffers.push(crate::buffer_upload::create(
+            &self.device,
+            "Source eight-sided 0.029m open hose",
+            bytemuck::cast_slice(&hose),
+            wgpu::BufferUsages::VERTEX,
+        )?);
+        let vertices = vertex_buffers
             .try_into()
-            .map_err(|_| anyhow::anyhow!("two Source fire equipment meshes"))?;
+            .map_err(|_| anyhow::anyhow!("three Source fire equipment meshes"))?;
         let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("same palette fire equipment poses"),
-            size: (CAPACITY * 2 * 64) as u64,
+            size: ((CAPACITY * 2 + HOSES) * 64) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -145,7 +159,9 @@ impl Renderer {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new((CAPACITY * 2 * 64) as u64),
+                        min_binding_size: wgpu::BufferSize::new(
+                            ((CAPACITY * 2 + HOSES) * 64) as u64,
+                        ),
                     },
                     count: None,
                 }],
@@ -260,11 +276,11 @@ impl Renderer {
             bind,
             empty,
             pipeline,
-            rows: Vec::with_capacity(CAPACITY * 2),
+            rows: Vec::with_capacity(CAPACITY * 2 + HOSES),
             ids: Vec::with_capacity(CAPACITY),
             nozzles: Vec::with_capacity(CAPACITY),
             scratch: Vec::with_capacity(CAPACITY),
-            ranges: [0..0, 0..0],
+            ranges: [0..0, 0..0, 0..0],
             counts: counts.map(|n| n as u32),
             buffers: bytes as u64,
             sequence: 0,
@@ -319,11 +335,42 @@ impl Renderer {
             p.nozzles.push(i.id.encoded());
         }
         p.ranges[1] = p.ranges[0].end..p.rows.len() as u32;
+        p.ranges[2] = p.ranges[1].end..p.ranges[1].end;
         if !p.rows.is_empty() {
             self.queue
                 .write_buffer(&p.poses, 0, bytemuck::cast_slice(&p.rows));
         }
         p.sequence += 1;
+        Ok(())
+    }
+    pub fn update_fire_hoses(
+        &mut self,
+        source: &PreparedFire,
+        input: &[[[f64; 4]; 4]],
+    ) -> Result<()> {
+        ensure!(
+            self.fire_gear_ready(source) && input.len() <= HOSES,
+            "Source hose owner/capacity"
+        );
+        for m in input {
+            let m = glam::DMat4::from_cols_array_2d(m);
+            ensure!(
+                m.is_finite() && m.determinant().abs() > 1e-12,
+                "Source hose actual finite pose"
+            );
+        }
+        let p = self.fire_gear.as_mut().unwrap();
+        p.rows.truncate(p.ranges[1].end as usize);
+        p.rows
+            .extend(input.iter().map(|m| m.map(|c| c.map(|v| v as f32))));
+        p.ranges[2] = p.ranges[1].end..p.rows.len() as u32;
+        if !input.is_empty() {
+            self.queue.write_buffer(
+                &p.poses,
+                u64::from(p.ranges[2].start) * 64,
+                bytemuck::cast_slice(&p.rows[p.ranges[2].start as usize..]),
+            );
+        }
         Ok(())
     }
     pub fn clear_fire_gear(&mut self) {
@@ -343,6 +390,48 @@ impl Renderer {
                 + p.rows.capacity() * 64
                 + (p.ids.capacity() + p.nozzles.capacity() + p.scratch.capacity()) * 8,
             sequence: p.sequence,
+            hoses: p.ranges[2].end - p.ranges[2].start,
         })
     }
+}
+
+/// Exact CylinderGeometry(0.029,0.029,1,8,1,true).rotateX(PI/2)
+/// side triangles, with Source #605953 converted to linear vertex colour.
+fn hose_vertices() -> Vec<[f32; 9]> {
+    let rgb = [0x60u8, 0x59, 0x53].map(|v| {
+        let v = f64::from(v) / 255.;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let mut rows = Vec::with_capacity(48);
+    for i in 0..8 {
+        let a = i as f64 * std::f64::consts::TAU / 8.;
+        let b = (i + 1) as f64 * std::f64::consts::TAU / 8.;
+        let point = |theta: f64, z: f64| {
+            [
+                theta.sin() * 0.029,
+                -theta.cos() * 0.029,
+                z,
+                theta.sin(),
+                -theta.cos(),
+                0.,
+                rgb[0],
+                rgb[1],
+                rgb[2],
+            ]
+            .map(|v| v as f32)
+        };
+        rows.extend([
+            point(a, 0.5),
+            point(a, -0.5),
+            point(b, 0.5),
+            point(a, -0.5),
+            point(b, -0.5),
+            point(b, 0.5),
+        ]);
+    }
+    rows
 }

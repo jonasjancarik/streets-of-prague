@@ -1086,7 +1086,7 @@ impl NativeMotionBridge {
                         id,
                         kind,
                         courier: c.courier,
-                        paint: color,
+                        paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                         x: c.x,
                         y: c.y,
                         h: c.h,
@@ -1104,7 +1104,7 @@ impl NativeMotionBridge {
                     VehicleKind::FourWheel(class) => self.next.push(Pose {
                         id,
                         class,
-                        paint: color,
+                        paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                         x: c.x,
                         y: c.y,
                         h: c.h,

@@ -3,7 +3,7 @@
 use crate::{
     native_fire::State, native_motion::NativeMotion, native_player_vehicle::NativePlayerVehicle,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use sop_core::{
     city_identity::CityActorId,
     driving::Car,
@@ -24,20 +24,24 @@ struct Wheel {
 pub(crate) struct View {
     wheels: Vec<Wheel>,
     input: Vec<Instance>,
+    hoses: Vec<[[f64; 4]; 4]>,
     _memory: GraphMemory,
 }
 impl View {
+    pub const fn capacity_bytes(population:usize)->usize{sop_render::fire_gear::HOSES * std::mem::size_of::<[[f64; 4]; 4]>()
+            + population * (std::mem::size_of::<Wheel>() + std::mem::size_of::<Instance>())
+            + std::mem::size_of::<Self>()}
     pub fn new(budget: &GraphBudget, population: usize) -> Result<Self> {
         ensure!(
             population > 0 && population <= fire_service::CAPACITY,
             "fire actual City draw envelope"
         );
-        let bytes = population * (std::mem::size_of::<Wheel>() + std::mem::size_of::<Instance>())
-            + std::mem::size_of::<Self>();
+        let bytes=Self::capacity_bytes(population);
         let memory = budget.reserve_memory(bytes)?;
         Ok(Self {
             wheels: Vec::with_capacity(population),
             input: Vec::with_capacity(population),
+            hoses: Vec::with_capacity(sop_render::fire_gear::HOSES),
             _memory: memory,
         })
     }
@@ -48,6 +52,8 @@ impl View {
     pub fn update(
         &mut self,
         state: &mut State,
+        packets:&mut crate::native_service_packets::Packets,
+        sources: &crate::native_fire_sources::Sources,
         motion: &NativeMotion,
         player: &NativePlayerVehicle,
         game: &Game,
@@ -70,7 +76,7 @@ impl View {
             state.vehicle(w.id).is_some()
                 || motion
                     .vehicle(w.id)
-                    .is_some_and(|v| crate::native_fire::source_body(v.id(),&v.car))
+                    .is_some_and(|v| crate::native_fire::source_body(v.id(), &v.car))
                 || player.city_id() == Some(w.id)
         });
         for r in state.rigs() {
@@ -93,7 +99,7 @@ impl View {
         }
         for loose in motion.loose() {
             let v = loose.vehicle();
-            if crate::native_fire::source_body(v.id(),&v.car) && visible([v.car.x, v.car.y]) {
+            if crate::native_fire::source_body(v.id(), &v.car) && visible([v.car.x, v.car.y]) {
                 let transform = presentation::car_transform(&v.car, &v.support, ground)
                     .map_err(|e| anyhow::anyhow!("actual loose fire_engine view: {e:?}"))?;
                 self.body(
@@ -109,7 +115,7 @@ impl View {
             }
         }
         if let Some(id) = player.city_id()
-            && crate::native_fire::source_body(id,&game.car)
+            && crate::native_fire::source_body(id, &game.car)
         {
             let transform = presentation::car_transform(&game.car, &game.car_support, ground)
                 .map_err(|e| anyhow::anyhow!("actual owned fire_engine view: {e:?}"))?;
@@ -118,7 +124,7 @@ impl View {
                 id,
                 &game.car,
                 transform,
-                if game.car.burnt!=Some(true)&&car_beacon(&game.car) {
+                if game.car.burnt != Some(true) && car_beacon(&game.car) {
                     flash(time)
                 } else {
                     [0.; 2]
@@ -129,15 +135,102 @@ impl View {
             )?;
         }
         renderer.update_fire_engines(&state.assets().body, &self.input)?;
-        state.refresh_pictures(street, |m| visible(m.policy.point))?;
+        state.begin_pictures();
         for member in 0..2 {
+            state.pictures_into(member,street,|m|visible(m.policy.point),packets)?;
             renderer.update_fire_packets(
                 member,
                 &state.assets().fighters[member].source,
-                state.pictures(member),
+                &packets.entries,
             )?;
         }
-        renderer.update_fire_gear(&state.assets().body,state.gear())?;
+        renderer.update_fire_gear(&state.assets().body, state.gear())?;
+        self.hoses.clear();
+        for f in state
+            .crew()
+            .iter()
+            .filter(|f| f.policy.spraying && visible(f.policy.point))
+        {
+            if self.hoses.len() == sop_render::fire_gear::HOSES {
+                break;
+            }
+            let key = sop_core::fire::Key::City(f.memo.car.id);
+            let car = sources
+                .body(key)
+                .context("Source spraying hose actual engine reference")?;
+            let h = car.heading;
+            let (cx, cy) = (h.cos(), h.sin());
+            let foot = f.policy.point;
+            let side = if (foot[1] - car.point[1]) * cx - (foot[0] - car.point[0]) * cy >= 0. {
+                1.
+            } else {
+                -1.
+            };
+            let pump = [
+                car.point[0] - cx * (car.length / 2. - 0.55),
+                car.point[1] - cy * (car.length / 2. - 0.55),
+            ];
+            let mut p = [glam::DVec3::ZERO; 7];
+            p[0] = glam::DVec3::new(
+                pump[0] - side * cy * car.width / 2.,
+                car.ground + 0.97,
+                -pump[1] - side * cx * car.width / 2.,
+            );
+            p[1] = p[0] + glam::DVec3::new(-side * cy * 0.30, -0.19, -side * cx * 0.30);
+            p[2] = p[1] + glam::DVec3::new(-side * cy * 0.34, 0., -side * cx * 0.34);
+            let level = f
+                .support
+                .level
+                .context("actual spraying firefighter level")?;
+            p[2].y = ground.level_height(p[2].x, -p[2].z, level) + 0.035;
+            let (fx, fy) = (f.policy.heading.cos(), f.policy.heading.sin());
+            p[6] = glam::DVec3::new(
+                foot[0] - 1.30 * fx - 0.51 * fy,
+                f.support
+                    .height
+                    .context("actual spraying firefighter support")?
+                    + 0.04,
+                -foot[1] + 1.30 * fy - 0.51 * fx,
+            );
+            for i in 3..6 {
+                let t = (i - 2) as f64 / 4.;
+                p[i] = p[2].lerp(p[6], t);
+                p[i].x -= side * cy * 0.24 * (std::f64::consts::PI * t).sin();
+                p[i].z -= side * cx * 0.24 * (std::f64::consts::PI * t).sin();
+                p[i].y = ground.level_height(p[i].x, -p[i].z, level) + 0.035;
+            }
+            ensure!(
+                p.iter().all(|v| v.is_finite()),
+                "Source hose current support preparing"
+            );
+            for pair in p.windows(2) {
+                if self.hoses.len() == sop_render::fire_gear::HOSES {
+                    break;
+                }
+                let delta = pair[0] - pair[1];
+                let len = delta.length();
+                let z = if len == 0. {
+                    glam::DVec3::Z
+                } else {
+                    delta / len
+                };
+                let mut x = glam::DVec3::Y.cross(z);
+                if x.length_squared() == 0. {
+                    let z = (z + glam::DVec3::new(0.0001, 0., 0.)).normalize();
+                    x = glam::DVec3::Y.cross(z);
+                }
+                x = x.normalize();
+                let y = z.cross(x);
+                let m = glam::DMat4::from_cols(
+                    x.extend(0.),
+                    y.extend(0.),
+                    (z * (len + 0.015)).extend(0.),
+                    ((pair[0] + pair[1]) * 0.5).extend(1.),
+                );
+                self.hoses.push(m.to_cols_array_2d());
+            }
+        }
+        renderer.update_fire_hoses(&state.assets().body, &self.hoses)?;
         Ok(())
     }
     #[allow(
@@ -180,7 +273,9 @@ impl View {
         let steer = if physical {
             car.steer
         } else if car.forward().abs() > 0.25 {
-            (car.w * (source.metadata.axles.front-source.metadata.axles.rear) / car.forward()).atan().clamp(-0.55, 0.55)
+            (car.w * (source.metadata.axles.front - source.metadata.axles.rear) / car.forward())
+                .atan()
+                .clamp(-0.55, 0.55)
         } else {
             0.
         };
@@ -211,7 +306,7 @@ impl View {
                 None,
             )
         };
-        let on = car.burnt!=Some(true)&&night && (physical || car.speed() >= 0.5);
+        let on = car.burnt != Some(true) && night && (physical || car.speed() >= 0.5);
         let lamps = u32::from(car.damage_state().map_or(0, |d| d.broken()))
             + if on { 16 } else { 0 }
             + if car.braking {
@@ -231,8 +326,8 @@ impl View {
             id,
             pose,
             external,
-            street:street&&car.burnt!=Some(true),
-            burnt:car.burnt==Some(true),
+            street: street && car.burnt != Some(true),
+            burnt: car.burnt == Some(true),
             hide_glass,
             flash,
         });
