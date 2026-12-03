@@ -116,6 +116,55 @@ fn r2_scene_credit_is_real_before_allocation_and_retained_until_acknowledged(){
     drop(scope);assert_eq!(cache.counts().cpu_bytes,before);
 }
 #[test]
+fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowledged() {
+    let (mut state, cache, mut game, world) = setup();
+    let r1 = state.map_scope.as_ref().unwrap().clone();
+    state.reset();
+    state.enable_r2(true).unwrap();
+    let scope = MapScope::prepare_for_mode(
+        r1.index().clone(), r1.coverage().clone(),
+        cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone(),
+        r1._catalogue.clone(), &cache, true,
+    ).unwrap();
+    state.configure(3, scope, Arc::new(PreparedBins::prepare().unwrap()),
+        &game.car, LegacyHatchRole::NullControl, &cache).unwrap();
+    let anchor = pose(&game, &world);
+    state.refresh_demands(anchor).unwrap();
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    assert!(state.complete(&cache, work.prepare()).unwrap());
+    assert!(state.begin_r2_anchor(3, DT, anchor, &cache).unwrap());
+    let inputs = Default::default();
+    assert!(state.prepare_r2_pair(3, &game.car, anchor, &inputs, None, None).unwrap());
+    state.run_r2(3, &mut game.car, None, &inputs, Default::default()).unwrap();
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 1);
+    assert!(state.scene.as_ref().unwrap().r2_pending_contacts());
+
+    // Both scripted readiness waits and the realtime frame's discarded
+    // remaining steps must keep this already-solved Source continuation.
+    state.r2_consumer_wait(Some("actual_medical_source_prefix"));
+    state.discard_wall_debt();
+    state.discard_planned(3);
+    assert!(state.before.is_none(), "support publication remains outside the pre-solve boundary");
+    assert!(state.scene.as_ref().unwrap().r2_pending_contacts());
+    assert!(state.finish_r2_anchor(3, DT, anchor).is_err(),
+        "undrained contact effects cannot be acknowledged");
+    assert!(state.scene.as_ref().unwrap().r2_pending_contacts(),
+        "a refused receipt must remain resumable independently of the pre-solve anchor");
+    state.take_r2_prop_impacts(3).unwrap();
+    state.take_r2_npc_prop_impacts(3).unwrap();
+    state.r2_consumer_wait(None);
+    assert!(state.finish_r2_anchor(3, DT, anchor).unwrap());
+    assert!(!state.finish_r2_anchor(3, DT, anchor).unwrap());
+    assert!(state.before.is_none());
+    assert!(!state.scene.as_ref().unwrap().r2_pending_contacts());
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 1);
+    assert!(state.begin_r2_anchor(3, DT, anchor, &cache).unwrap());
+    assert!(state.prepare_r2_pair(3, &game.car, anchor, &inputs, None, None).unwrap(),
+        "next real Source preflight must not inherit pending contacts");
+    state.discard_wall_debt();
+    assert!(state.before.is_none(), "unrun anchors still discard normally");
+}
+#[test]
 fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_work() {
     let (mut state, mut cache, _game, world) = setup();
     let home = cache.resident(HOME).unwrap();
