@@ -20,8 +20,8 @@ use sop_core::{
 #[path="native_contact_capacity.rs"]
 #[allow(dead_code,reason="Same exact local envelope also serves Scene and police CPU carriers")]
 mod contact_capacity;
-pub const EXTERNAL_CONTACT_CAPACITY:usize=contact_capacity::PAIRS;
-const _:()=assert!(std::mem::size_of::<Option<ExternalContact>>()<=contact_capacity::HOST_CONTACT_RECORD_BYTES);
+pub const EXTERNAL_CONTACT_CAPACITY:usize=contact_capacity::HOST_CAR_PAIRS;
+const _:()=assert!(std::mem::size_of::<Option<CarContact>>()<=contact_capacity::HOST_CONTACT_RECORD_BYTES);
 const _:()=assert!(std::mem::size_of::<Option<(CityActorId,[f64;2])>>()<=32);
 use std::sync::{
     Arc,
@@ -282,6 +282,20 @@ pub struct ExternalContact {
     pub incoming_velocity:[f64;2],
     pub other_velocity:[f64;2],
 }
+/// Payload of one sealed actual car/car batch. The owner and sequence live
+/// once in NativeMotion, while every full source/peer key and f64 value stays.
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct CarContact {
+    pub source:Key,pub other:Key,pub contact:Contact,pub impulse:[f64;2],
+    pub response:ExternalResponse,
+    pub incoming_velocity:[f64;2],pub other_velocity:[f64;2],
+}
+impl ExternalContact {
+    fn payload(self)->CarContact {
+        CarContact{source:self.source,other:self.other,contact:self.contact,impulse:self.impulse,
+            response:self.response,incoming_velocity:self.incoming_velocity,other_velocity:self.other_velocity}
+    }
+}
 const _:()={assert!(std::mem::size_of::<ExternalContact>()<=256);};
 /// Actual Car.swing notification, copied before any owner replacement.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -320,8 +334,8 @@ pub struct Counters {
     pub standing_work: usize,
 }
 pub struct NativeMotion {
-    external_contacts:Vec<Option<ExternalContact>>,
-    external_scratch:Vec<Option<ExternalContact>>,
+    external_contacts:Vec<Option<CarContact>>,
+    external_scratch:Vec<Option<CarContact>>,
     external_falls:[Option<(CityActorId,[f64;2])>;contact_capacity::ACTORS],
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
     last_external:Option<(u64,u64)>,
@@ -535,7 +549,7 @@ impl NativeMotion {
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
     pub fn preflight_external_contacts(&self,n:usize)->Result<(),Error>{
         if self.fatal.is_some()||self.has_external_contacts()||self.advanced{return Err(Error::Sequence);}
-        if n>self.external_contacts.capacity()||self.limits.events<n||self.loose.len()+self.reserved_returns()+n.min(contact_capacity::ACTORS)>self.limits.loose{return Err(Error::Limit);}Ok(())
+        if n>self.external_contacts.capacity()||self.limits.events<n||self.loose.len()+self.reserved_returns()+n.min(contact_capacity::HOST_CAR_BODIES)>self.limits.loose{return Err(Error::Limit);}Ok(())
     }
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Initial migrated-pair consumer is opt-in R2"))]
     pub fn prepare_external_capacity(&mut self)->Result<(),Error>{
@@ -555,12 +569,13 @@ impl NativeMotion {
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Initial migrated-pair consumer is opt-in R2"))]
     pub fn finish_initial_external_owned(&mut self,host:&mut impl HostBodies,world:&impl Ground)->Result<(),Error>{
         if !self.initial_external_ready()||!self.has_external_contacts(){return Err(Error::Sequence);}
+        let (owner,sequence)=self.last_external.ok_or(Error::Sequence)?;
         for hit in self.external_contacts.iter().flatten(){
             if !matches!(hit.response,ExternalResponse::AlreadySolved){return Err(Error::Provider);}
             for key in [hit.source,hit.other]{
                 if !host.keys().contains(&Some(key)){return Err(Error::Provider);}
                 let c=host.body(key).ok_or(Error::MissingBody)?.car;
-                if c.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence||m.wheel_count!=if c.two_wheel().is_some(){2}else{4}||!m.valid_wheels()){return Err(Error::Sequence);}
+                if c.external_motion.is_none_or(|m|m.owner!=owner||m.sequence!=sequence||m.wheel_count!=if c.two_wheel().is_some(){2}else{4}||!m.valid_wheels()){return Err(Error::Sequence);}
                 body_contact::validate(c).map_err(Error::Contact)?;
                 if !native_car::ready(c,world,1./60.){return Err(Error::Unready);}
             }
@@ -577,17 +592,35 @@ impl NativeMotion {
         self.queue_external_contacts_iter(owner,sequence,records.iter().copied())
     }
     pub fn queue_external_contacts_iter(&mut self,owner:u64,sequence:u64,records:impl Iterator<Item=Option<ExternalContact>>)->Result<(),Error>{
-        if owner==0||sequence==0||self.external_contacts.iter().any(Option::is_some)
+        self.queue_car_batch(owner,sequence,records.map(|record|match record{
+            Some(c) if c.owner!=owner||c.sequence!=sequence=>Err(Error::Invalid),
+            Some(c)=>Ok(Some(c.payload())),None=>Ok(None),
+        }))
+    }
+    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Live R2 producer supplies unstamped car payloads; legacy carriers retain explicit stamp validation"))]
+    pub(crate) fn queue_car_contacts_iter(&mut self,owner:u64,sequence:u64,records:impl Iterator<Item=Option<CarContact>>)->Result<(),Error>{
+        self.queue_car_batch(owner,sequence,records.map(Ok))
+    }
+    fn queue_car_batch(&mut self,owner:u64,sequence:u64,records:impl Iterator<Item=Result<Option<CarContact>,Error>>)->Result<(),Error>{
+        if owner==0||sequence==0||self.has_external_contacts()
             ||self.last_external.is_some_and(|(o,s)|o==owner&&s>=sequence){return Err(Error::Sequence);}
         self.external_scratch.clear();
-        for c in records{if let Some(c)=c
-            && (c.owner!=owner||c.sequence!=sequence||c.other==c.source
-                ||!c.impulse.into_iter().chain(c.incoming_velocity).chain(c.other_velocity).chain(c.contact.point).chain(c.contact.normal).chain([c.contact.hit]).all(f64::is_finite)
-                ||self.external_scratch.iter().flatten().any(|r|(r.source==c.source&&r.other==c.other)||(r.source==c.other&&r.other==c.source))){return Err(Error::Invalid);}
-            if self.external_scratch.len()==self.external_scratch.capacity()||self.external_scratch.len()==self.external_contacts.capacity(){return Err(Error::Limit);}
-            self.external_scratch.push(c);
-        }
-        self.external_contacts.clear();self.external_contacts.extend_from_slice(&self.external_scratch);self.last_external=Some((owner,sequence));Ok(())
+        let staged=(||{
+            for record in records {
+                let c=record?;
+                if let Some(c)=c
+                    && (c.other==c.source
+                        ||!c.impulse.into_iter().chain(c.incoming_velocity).chain(c.other_velocity).chain(c.contact.point).chain(c.contact.normal).chain([c.contact.hit]).all(f64::is_finite)
+                        ||self.external_scratch.iter().flatten().any(|r|(r.source==c.source&&r.other==c.other)||(r.source==c.other&&r.other==c.source))) {return Err(Error::Invalid);}
+                if self.external_scratch.len()==self.external_scratch.capacity()||self.external_scratch.len()==self.external_contacts.capacity(){return Err(Error::Limit);}
+                self.external_scratch.push(c);
+            }
+            Ok(())
+        })();
+        if let Err(error)=staged{self.external_scratch.clear();return Err(error);}
+        std::mem::swap(&mut self.external_contacts,&mut self.external_scratch);
+        self.external_scratch.clear();
+        self.last_external=Some((owner,sequence));Ok(())
     }
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Same-Scene native Bike fall delivery"))]
     pub fn queue_external_falls(&mut self,owner:u64,sequence:u64,falls:impl Iterator<Item=(CityActorId,[f64;2])>)->Result<(),Error>{
@@ -607,7 +640,7 @@ impl NativeMotion {
         self.counters
     }
     pub fn scratch_bytes(&self) -> usize {
-        64 + std::mem::size_of_val(&self.last_funicular) + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<ExternalContact>>()
+        64 + std::mem::size_of_val(&self.last_funicular) + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<CarContact>>()
             + self.loose.capacity() * std::mem::size_of::<LooseVehicle>()
             + self.indices.capacity() * std::mem::size_of::<Option<usize>>()
             + (self.done.capacity() + self.seen.capacity())
@@ -1169,14 +1202,16 @@ impl NativeMotion {
         effects: &mut E,
         contact:&mut impl FnMut(&mut Self,&mut H,&mut T,&mut E,PairNotice)->Result<(),Error>,
     ) -> Result<(), Error> {
-        effects.begin_external_contacts(self.last_external)?;
+        let stamp=self.last_external;
+        effects.begin_external_contacts(stamp)?;
         for i in 0..self.external_contacts.len(){
             if let Some(hit)=self.external_contacts[i].take(){
+                let (owner,sequence)=stamp.ok_or(Error::Sequence)?;
                 if [hit.source,hit.other].into_iter().any(|key|matches!(key,Key::City(id) if game.body(key).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&(traffic.retired_before_contacts(id)||game.retired_before_contacts(id)))){self.counters.external_retired_before_effects+=1;continue;}
                 let car=self.actual_body(game,traffic,hit.source)?.car;
-                if car.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence){return Err(Error::Sequence);}
+                if car.external_motion.is_none_or(|m|m.owner!=owner||m.sequence!=sequence){return Err(Error::Sequence);}
                 if matches!(hit.response,ExternalResponse::AlreadySolved)
-                    && self.actual_body(game,traffic,hit.other)?.car.external_motion.is_none_or(|m|m.owner!=hit.owner||m.sequence!=hit.sequence){return Err(Error::Sequence);}
+                    && self.actual_body(game,traffic,hit.other)?.car.external_motion.is_none_or(|m|m.owner!=owner||m.sequence!=sequence){return Err(Error::Sequence);}
                 if let Key::City(id)=hit.other
                     && game.body(hit.other).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&(traffic.retired_before_contacts(id)||game.retired_before_contacts(id)){
                     self.counters.external_retired_before_effects+=1;continue;
@@ -1331,7 +1366,7 @@ impl NativeMotion {
         b: Key,
         ca: &body_contact::Circles,
         effects: &mut E,
-        external:Option<ExternalContact>,
+        external:Option<CarContact>,
         contact:&mut impl FnMut(&mut Self,&mut H,&mut T,&mut E,PairNotice)->Result<(),Error>,
     ) -> Result<(), Error> {
         let ai = if game.body(a).is_some() {
@@ -1645,3 +1680,7 @@ impl NativeMotion {
         }
     }
 }
+
+#[cfg(test)]
+#[path="native_motion_contact_batch.rs"]
+mod contact_batch_tests;

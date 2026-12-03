@@ -57,7 +57,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + bodies * 4 * size_of::<ColliderHandle>()
         + (8 + 4*actors::CAPACITY) * size_of::<Wheel>()
         + (16+8*actors::CAPACITY) * size_of::<Vector>()
-        + 2 * actors::contact_capacity::PAIRS * actors::contact_capacity::HOST_CONTACT_RECORD_BYTES
+        + 2 * actors::contact_capacity::HOST_CAR_PAIRS * actors::contact_capacity::HOST_CONTACT_RECORD_BYTES
         + 2 * std::mem::size_of::<super::prop_impacts::Batch>()
         + super::npc_prop_impacts::drained_capacity_bytes()
         + 32 * std::mem::size_of::<super::prop_impacts::Motion>()
@@ -963,7 +963,7 @@ mod tests {
         eprintln!("Ridden preflight BikeInline={} Wheel={} Vector={} per_controller={npc_controller} actor_pairs={actor_pairs} conservative_records={proposed}",size_of::<super::super::bike::Bike>(),size_of::<rapier3d_f64::control::Wheel>(),size_of::<rapier3d_f64::math::Vector>());
         assert!(records < super::super::OWNER_RECORD_BYTES);
         let aggregate=records+139*105+64*1024+128*1024+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes();
-        eprintln!("Actual Prague aggregate owner reservation={aggregate}/{} fixed_scene_inline={} key={} proxy_slots={} road_dynamic_slots={} solver_pairs={} host_pairs={}",super::super::OWNER_RECORD_BYTES,size_of::<Scene>(),size_of::<actors::Key>(),actors::PROXY_CAPACITY,actors::CAPACITY,actors::contact_capacity::SOLVER_PAIRS,actors::contact_capacity::PAIRS);
+        eprintln!("Actual Prague aggregate owner reservation={aggregate}/{} fixed_scene_inline={} key={} proxy_slots={} road_dynamic_slots={} solver_pairs={} host_pairs={}",super::super::OWNER_RECORD_BYTES,size_of::<Scene>(),size_of::<actors::Key>(),actors::PROXY_CAPACITY,actors::CAPACITY,actors::contact_capacity::SOLVER_PAIRS,actors::contact_capacity::HOST_CAR_PAIRS);
         assert!(aggregate<=super::super::OWNER_RECORD_BYTES);
         assert!(size_of::<Scene>()<64*1024);
         const {
