@@ -5,11 +5,10 @@ use crate::native_medical_assets::Assets;
 use sop_core::{
     ambulance::{self, Medic as Policy, MedicFrame, MedicalCar, PatientTarget, Phase},
     city_identity::{ActorCapacity, ActorLease, CityActorId, CityIds},
-    network::{GraphBudget, GraphMemory, NetworkError, Point},
+    network::{GraphBudget, NetworkError, Point},
     play::Ground,
     support::Support,
 };
-use sop_world::models::avatar::AvatarController;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Memo {
@@ -25,17 +24,12 @@ pub(crate) struct Medic {
     pub policy: Policy,
     pub support: Support,
     pub memo: Memo,
-    pub controller: Box<AvatarController>,
-    #[cfg(feature = "rapier-physics")]
-    pub skin: Option<Box<crate::native_police::r2_bounds::Cache>>,
-    _memory: GraphMemory,
+    pub revision: u64,
 }
 pub(crate) struct Prepared {
     policy: Policy,
     support: Support,
     memo: Memo,
-    controller: Box<AvatarController>,
-    memory: GraphMemory,
 }
 impl Prepared {
     #[allow(
@@ -44,7 +38,6 @@ impl Prepared {
     )]
     pub fn new(
         assets: &Assets,
-        budget: &GraphBudget,
         member: u8,
         point: Point,
         spot: Point,
@@ -55,26 +48,13 @@ impl Prepared {
             return Err(NetworkError::Invalid("medical actual exit support"));
         }
         let policy = Policy::new(member, point, memo.car.heading, spot)?;
-        // Existing PreparedAvatar validates this bound before returning its
-        // controller. Keep cold credit until the real retained credit exists.
-        let cold =
-            budget.reserve_memory(256 * 1024 + std::mem::size_of::<Self>() + skin_bytes() + 256)?;
-        let controller = Box::new(
-            assets
-                .medic
-                .civilian_controller(0, 0)
-                .map_err(|_| NetworkError::Invalid("actual medic uniform controller"))?,
-        );
-        let retained =
-            std::mem::size_of::<Medic>() + controller.retained_bytes() + skin_bytes() + 256;
-        let memory = budget.reserve_memory(retained)?;
-        drop(cold);
+        if assets.medic.clips.index("attend").is_none() {
+            return Err(NetworkError::Invalid("actual medic attend action"));
+        }
         Ok(Self {
             policy,
             support,
             memo,
-            controller,
-            memory,
         })
     }
     pub fn adopt(self, ids: &CityIds, capacity: &mut ActorCapacity) -> Result<Medic, NetworkError> {
@@ -84,27 +64,27 @@ impl Prepared {
             policy: self.policy,
             support: self.support,
             memo: self.memo,
-            controller: self.controller,
-            #[cfg(feature = "rapier-physics")]
-            skin: None,
-            _memory: self.memory,
+            revision: 1,
         })
     }
 }
-fn skin_bytes() -> usize {
-    #[cfg(feature = "rapier-physics")]
-    {
-        std::mem::size_of::<crate::native_police::r2_bounds::Cache>()
-            + 2 * std::mem::size_of::<usize>()
-    }
-    #[cfg(not(feature = "rapier-physics"))]
-    {
-        0
-    }
-}
 impl Medic {
+    fn changed(&mut self) -> Result<(), NetworkError> {
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(NetworkError::Limit("medical pose revision"))?;
+        Ok(())
+    }
+    pub fn knock(&mut self, velocity: Point) -> Result<(), NetworkError> {
+        self.policy.knock(velocity)?;
+        self.changed()
+    }
     pub fn id(&self) -> CityActorId {
         self.lease.id()
+    }
+    pub(super) fn lease(&self) -> &ActorLease {
+        &self.lease
     }
     #[allow(
         clippy::too_many_arguments,
@@ -138,7 +118,8 @@ impl Medic {
             world,
             random,
         )?;
-        self.refresh(ground)
+        self.refresh(ground)?;
+        self.changed()
     }
     pub fn refresh(&mut self, ground: &impl Ground) -> Result<(), NetworkError> {
         let [x, y] = self.policy.point;
@@ -162,6 +143,6 @@ impl Medic {
         }
         self.policy.point = to;
         self.support = support;
-        Ok(())
+        self.changed()
     }
 }

@@ -124,7 +124,7 @@ impl State {
         to: [f64; 2],
         levels: [i32; 2],
     ) -> Result<Option<Way>, NetworkError> {
-        self.route_with_foot(nav, coverage, from, to, true, levels)
+        self.route_with_foot(nav, coverage, from, to, true, Some(levels))
     }
     /// SAME actual emergency network; roads-only medical retries cannot reuse
     /// a mixed path merely because the endpoints are unchanged.
@@ -136,7 +136,7 @@ impl State {
         from: [f64; 2],
         to: [f64; 2],
         allow_foot: bool,
-        levels: [i32; 2],
+        levels: Option<[i32; 2]>,
     ) -> Result<Option<Way>, NetworkError> {
         self.prepare(nav, coverage)?;
         let mut query = Queries {
@@ -150,7 +150,7 @@ impl State {
             from,
             to,
             allow_foot,
-            Some(levels),
+            levels,
             &mut query,
         )
     }

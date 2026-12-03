@@ -7,6 +7,49 @@ pub struct AmbulanceConstructor {
     owner: DriveGraphIdentity,
     allocation: OwnedAllocation,
 }
+/// Service-specific authority obtained only with the genuine adopted car.
+/// Releasing its crew requires both actual global leases, not a vacant bool.
+pub struct AmbulanceCrew {
+    car: CityActorId,
+    ids: CityIds,
+}
+impl AmbulanceCrew {
+    pub fn release(
+        &mut self,
+        vehicle: &mut CityVehicle,
+        people: [&ActorLease; 2],
+    ) -> Result<(), NetworkError> {
+        if self.car != vehicle.id()
+            || !vehicle.has_city_owner(&self.ids)
+            || !CityVehicle::supported_ambulance_body(&vehicle.car)
+            || !matches!(vehicle.cabin, CabinProvenance::AmbulanceCrewAboard)
+            || people[0].id() == people[1].id()
+            || people
+                .iter()
+                .any(|p| p.id() == self.car || !self.ids.owns(p) || !self.ids.is_live(p.id()))
+        {
+            return Err(NetworkError::Invalid(
+                "ambulance actual two-person exit authority",
+            ));
+        }
+        vehicle.cabin = CabinProvenance::SourceAmbulanceCrewReleased;
+        Ok(())
+    }
+    /// Boarding only revokes the existing vacancy; it cannot grant control of
+    /// an occupied/foreign car or invent a driver/cabin figure.
+    pub fn board(&mut self, vehicle: &mut CityVehicle) -> Result<(), NetworkError> {
+        if self.car != vehicle.id()
+            || !vehicle.has_city_owner(&self.ids)
+            || !CityVehicle::supported_ambulance_body(&vehicle.car)
+        {
+            return Err(NetworkError::Invalid(
+                "ambulance actual crew return authority",
+            ));
+        }
+        vehicle.cabin = CabinProvenance::AmbulanceCrewAboard;
+        Ok(())
+    }
+}
 impl CityVehicle {
     pub const SOURCE_AMBULANCE_PAINT: &'static str = "#e6dc24";
     /// Canonical procedural Source body only; this does not certify vacancy,
@@ -19,6 +62,13 @@ impl CityVehicle {
                     && c.variant.is_none()
             })
             && crate::vehicle::matches_car(car)
+    }
+    pub fn empty_source_ambulance(&self) -> bool {
+        Self::supported_ambulance_body(&self.car)
+            && matches!(
+                self.cabin,
+                CabinProvenance::RestoredPlayer | CabinProvenance::SourceAmbulanceCrewReleased
+            )
     }
 }
 impl AmbulanceConstructor {
@@ -63,20 +113,25 @@ impl AmbulanceConstructor {
         graph: &DriveGraph,
         ids: &CityIds,
         support: Support,
-    ) -> Result<CityVehicle, NetworkError> {
+    ) -> Result<(CityVehicle, AmbulanceCrew), NetworkError> {
         if !graph.owns_identity(&self.owner)
             || support.height.is_none_or(|h| !h.is_finite())
             || !CityVehicle::supported_ambulance_body(&self.car)
         {
             return Err(NetworkError::Invalid("ambulance Source adoption support"));
         }
-        Ok(CityVehicle {
+        let vehicle = CityVehicle {
             identity: ids.allocate()?,
             car: self.car,
             support,
             paint: Cow::Borrowed(CityVehicle::SOURCE_AMBULANCE_PAINT),
-            cabin: CabinProvenance::Unknown,
+            cabin: CabinProvenance::AmbulanceCrewAboard,
             _allocation: self.allocation,
-        })
+        };
+        let crew = AmbulanceCrew {
+            car: vehicle.id(),
+            ids: ids.clone(),
+        };
+        Ok((vehicle, crew))
     }
 }

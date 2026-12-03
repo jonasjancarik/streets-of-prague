@@ -122,6 +122,18 @@ mod native_weather;
 mod native_weather_main;
 mod native_person_contacts;
 mod native_police;
+#[allow(dead_code,reason="Whole ambulance host wiring is assembled in this feature lane")]
+mod native_medical_assets;
+#[allow(dead_code,reason="Whole ambulance host wiring is assembled in this feature lane")]
+mod native_medical_people;
+#[allow(dead_code,reason="Whole ambulance host wiring is assembled in this feature lane")]
+mod native_medical_pose;
+#[allow(dead_code,reason="Whole ambulance host wiring is assembled in this feature lane")]
+mod native_medical_phase;
+#[allow(dead_code,reason="Whole ambulance host wiring is assembled in this feature lane")]
+mod native_medical;
+#[allow(dead_code,reason="Whole ambulance host wiring is assembled in this feature lane")]
+mod native_medical_view;
 mod native_police_assets;
 mod native_police_routes;
 mod native_police_view;

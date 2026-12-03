@@ -6,6 +6,7 @@ pub const CAPACITY: usize = super::actors::contact_capacity::CARS;
 pub enum Intent {
     Traffic(MotionIntent),
     Police(Option<Controls>),
+    Medical(Option<Controls>),
 }
 #[derive(Clone, Copy)]
 pub struct Planned {

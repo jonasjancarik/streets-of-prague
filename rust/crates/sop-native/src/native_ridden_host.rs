@@ -118,7 +118,7 @@ pub fn matrix(
     support: &sop_core::support::Support,
     world: &impl Ground,
 ) -> anyhow::Result<[[f64; 4]; 4]> {
-    if crate::native_physics::ridden::police_profile(car)&&let Some(physical)=&car.physical {
+    if crate::native_physics::ridden::responder_profile(car)&&let Some(physical)=&car.physical {
         let frame=physical.handoff(car).map_err(|e|anyhow::anyhow!("R2 police Source handoff: {e:?}"))?;
         return Ok(sop_core::presentation::Transform{origin:frame.origin,axes:frame.axes}.render_matrix_f64().to_cols_array_2d());
     }

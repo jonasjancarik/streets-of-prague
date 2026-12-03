@@ -17,10 +17,10 @@ impl NativePlayerVehicle {
         look: Look,
     ) -> Result<(Support, presentation::Transform), Error> {
         self.validate_adoption_state(game, look)?;
-        if !(vehicle.has_empty_cabin() || vehicle.empty_source_bus()) {
+        if !(vehicle.has_empty_cabin() || vehicle.empty_source_bus() || vehicle.empty_source_ambulance()) {
             return Err(Error::Occupied);
         }
-        if !(CityVehicle::supported_player_four_wheel(&vehicle.car) || vehicle.empty_source_bus()) {
+        if !(CityVehicle::supported_player_four_wheel(&vehicle.car) || vehicle.empty_source_bus() || vehicle.empty_source_ambulance()) {
             return Err(Error::InvalidGame);
         }
         if self.original_present() && self.retained_transform(Key::Foreground).is_none() {
@@ -63,6 +63,22 @@ impl NativePlayerVehicle {
         Ok(())
     }
     pub fn retain_bus_refusal(&mut self,rejected:RejectedControl)->Error{let error=rejected.error;self.stranded=Some(rejected.transfer);self.fault=Some(error);error}
+    /// Actual ambulance service released both real crew before this transfer.
+    /// Logical Source doors remain real=false; no donor driver is manufactured.
+    #[allow(clippy::result_large_err)]
+    pub fn enter_medical(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{
+        let prepared=(||{
+            if !transfer.vehicle().empty_source_ambulance(){return Err(Error::Occupied);}
+            let (support,pose)=self.prepare_cabin(game,transfer.vehicle(),world,look)?;
+            game.interaction_plan_for_car(&transfer.vehicle().car,&support,world).ok_or(Error::Unreachable)?;
+            Ok((support,pose))
+        })();
+        let (support,pose)=match prepared{Ok(v)=>v,Err(error)=>return Err(RejectedControl{error,transfer})};
+        self.take_control_for_phase(game,transfer,motion,ControlPhase::Entering)?;
+        self.return_motion.source_index=Some(motion.loose().len());self.return_motion.transform=Some(pose);
+        self.self_look=Some(look);game.car_support=support;
+        assert!(game.interact(world),"preflighted actual ambulance entry changed");Ok(())
+    }
     pub fn bus_driver_released(&mut self,driver:sop_core::traffic::BusDriver)->Result<(),Error>{
         self.city.as_mut().ok_or(Error::NotControlled)?.release_bus_driver(driver).map_err(|_|Error::InvalidGame)
     }

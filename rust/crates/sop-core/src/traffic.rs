@@ -258,12 +258,14 @@ enum CabinProvenance {
     SourceStartupBike,
     BusDriverPending,
     SourceBusDriverReleased,
+    AmbulanceCrewAboard,
+    SourceAmbulanceCrewReleased,
 }
 #[path = "traffic/bus_takeover.rs"]
 mod bus_takeover;
 #[path = "traffic/ambulance_factory.rs"]
 mod ambulance_factory;
-pub use ambulance_factory::AmbulanceConstructor;
+pub use ambulance_factory::{AmbulanceConstructor,AmbulanceCrew};
 pub use bus_takeover::BusDriver;
 #[path = "traffic/contact_release.rs"]
 mod contact_release;

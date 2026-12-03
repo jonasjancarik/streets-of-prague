@@ -15,6 +15,8 @@ const POPS: usize = 1600;
 const HEAP: usize = POPS * 8 + 1;
 const MAX_CELLS: usize = 46 * 46; // d<=25m, Source1m cells and10m margin, inclusive
 pub trait FootEnvironment {
+    /// Source grid.at at this exact point (the cab-exit side test).
+    fn cell_blocked(&mut self, point: Point) -> Result<bool, NetworkError>;
     /// Actual Source radius.3 five-point predicate; unavailable data is an error.
     fn blocked(&mut self, point: Point) -> Result<bool, NetworkError>;
     fn body_at(
@@ -24,6 +26,68 @@ pub trait FootEnvironment {
         skip: Option<CityActorId>,
     ) -> Result<bool, NetworkError>;
     fn offscreen(&self, point: Point) -> bool;
+}
+#[derive(Clone, Copy, Debug)]
+pub struct CrewPlacement {
+    pub point: Point,
+    pub spot: Point,
+}
+/// Pure two-member Source getOut/spot selection. All queries complete before
+/// Native publishes either actual person or consumes the crew-aboard flag.
+pub fn crew_placements(
+    car: MedicalCar,
+    patient: PatientTarget,
+    world: &mut impl FootEnvironment,
+) -> Result<[CrewPlacement; 2], NetworkError> {
+    valid(car.point)?;
+    valid(patient.point)?;
+    let mut out = [CrewPlacement {
+        point: [0.; 2],
+        spot: [0.; 2],
+    }; 2];
+    let (c, s) = (car.heading.cos(), car.heading.sin());
+    let side = car.half_width + 0.7;
+    for (i, p) in out.iter_mut().enumerate() {
+        let sign = if i == 0 { 1. } else { -1. };
+        let along = 1.2 - i as f64 * 1.2;
+        let mut point = [
+            car.point[0] - s * sign * side + c * along,
+            car.point[1] + c * sign * side + s * along,
+        ];
+        if world.cell_blocked(point)? {
+            point = [
+                car.point[0] + s * sign * side,
+                car.point[1] - c * sign * side,
+            ];
+        }
+        let (fx, fy) = (patient.heading.cos(), patient.heading.sin());
+        let along = if i == 0 { -0.60 } else { -0.22 };
+        let first = [
+            patient.point[0] + fx * along - fy * 0.56 * sign,
+            patient.point[1] + fy * along + fx * 0.56 * sign,
+        ];
+        let spot = if !world.blocked(first)? && !world.body_at(first, 0.30, Some(car.id))? {
+            first
+        } else {
+            let a = (car.point[1] - patient.point[1]).atan2(car.point[0] - patient.point[0])
+                + if i == 0 { -0.9 } else { 0.9 };
+            let mut stand = 1.1;
+            while stand > 0.5
+                && world.blocked([
+                    patient.point[0] + a.cos() * stand,
+                    patient.point[1] + a.sin() * stand,
+                ])?
+            {
+                stand -= 0.2;
+            }
+            [
+                patient.point[0] + a.cos() * stand,
+                patient.point[1] + a.sin() * stand,
+            ]
+        };
+        *p = CrewPlacement { point, spot };
+    }
+    Ok(out)
 }
 #[derive(Clone, Copy, Debug)]
 pub struct MedicalCar {

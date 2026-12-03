@@ -1178,6 +1178,8 @@ impl Renderer {
         self.check_source_owner(source)?;
         self.check_city_avatars_source()?;
         self.check_police_people_source()?;
+        self.check_medical_people_source()?;
+        if let Some(body)=&self.ambulance_service { body.check(self)?; }
         if packet.metro_ride {
             let ride=self.metro_ride.as_ref().context("Metro picture bank unavailable")?;
             ride.check(self)?;
@@ -1763,6 +1765,7 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(buses)=&self.bus_service{buses.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(body)=&self.ambulance_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(trams) = &self.tram_service {
                 trams.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
                 pass.set_bind_group(1,&source.empty,&[]);
@@ -1800,6 +1803,10 @@ impl Renderer {
                 // The next canopy/simple actor family keeps an explicitly
                 // empty material slot, unlike the civilian texture material.
                 pass.set_bind_group(2, &source.empty, &[]);
+            }
+            if let Some(people)=&self.medical_people {
+                people.draw(&mut pass,&mut stats,true);
+                pass.set_bind_group(2,&source.empty,&[]);
             }
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
                 pass.set_bind_group(1, &canopy.bind, &[]);

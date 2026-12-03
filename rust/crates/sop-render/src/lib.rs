@@ -54,6 +54,7 @@ pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_service;
 pub mod bus_service;
+pub mod ambulance_service;
 pub mod funicular;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
@@ -170,6 +171,7 @@ pub struct Renderer {
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
     police_people: Option<city_avatars::ReadyCityAvatars>,
+    medical_people: Option<city_avatars::ReadyCityAvatars>,
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
     police_cars: Option<police_cars::ReadyPoliceCars>,
     formed_sedan: Option<native_formed_sedan::Installed>,
@@ -184,6 +186,7 @@ pub struct Renderer {
     tram_service: Option<tram_service::ReadyTrams>,
     funicular:Option<funicular::Ready>,
     bus_service:Option<bus_service::ReadyBuses>,
+    ambulance_service:Option<ambulance_service::ReadyAmbulances>,
     native_wires: Option<native_wires::ReadyNativeWires>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
@@ -376,6 +379,7 @@ impl Renderer {
             signal_heads: None,
             city_avatars: None,
             police_people: None,
+            medical_people: None,
             near_city_cars: None,
             police_cars: None,
             formed_sedan: None,
@@ -390,6 +394,7 @@ impl Renderer {
             tram_service: None,
             funicular:None,
             bus_service:None,
+            ambulance_service:None,
             native_wires: None,
             lighting_owner,
             device_loss,

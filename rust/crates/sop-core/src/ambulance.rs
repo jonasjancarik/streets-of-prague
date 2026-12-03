@@ -421,4 +421,4 @@ fn distance(a: Point, b: Point) -> f64 {
 
 #[path = "ambulance/medic.rs"]
 mod medic;
-pub use medic::{FootEnvironment, Medic, MedicFrame, MedicalCar};
+pub use medic::{CrewPlacement, FootEnvironment, Medic, MedicFrame, MedicalCar, crew_placements};

@@ -1,0 +1,561 @@
+//! Complete procedural Source ambulance pages, real livery and authored wheel
+//! parts. One shared GPU family serves actual service/owned/loose full IDs.
+use crate::{
+    Renderer,
+    diagnostics::DrawStats,
+    hatch::{ExternalWheels, HatchPose},
+    source_scene::{SCENE_FORMAT, SourceProfile},
+    source_shaders::{self, Family},
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::city_identity::CityActorId;
+use sop_world::models::{ModelIdentity, ambulance_service::PreparedAmbulance};
+use std::{mem::size_of, ops::Range, sync::Arc};
+pub const CAPACITY: usize = 1024;
+const GPU_BYTES: u64 = 64 * 1024 * 1024;
+#[derive(serde::Serialize)]
+pub struct Status<'a> {
+    pub ids: &'a [u64],
+    pub sequence: u64,
+    pub buffers: u64,
+    pub textures: u64,
+    pub cpu: usize,
+}
+#[derive(Clone, Copy)]
+pub struct Instance {
+    pub id: CityActorId,
+    pub pose: HatchPose,
+    pub external: Option<ExternalWheels>,
+    pub street: bool,
+    pub hide_glass: bool,
+}
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Packed {
+    model: [[f32; 4]; 4],
+    paint: [f32; 4],
+    roll: [f32; 4],
+    level: [f32; 4],
+    shift: [f32; 4],
+    wheels: [[f32; 4]; 4],
+    control: [f32; 4],
+}
+const _: () = assert!(size_of::<Packed>() == 208);
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Mounts {
+    centres: [[f32; 4]; 8],
+}
+pub struct ReadyAmbulances {
+    asset: ModelIdentity,
+    renderer: Arc<()>,
+    generation: u64,
+    scene: Arc<()>,
+    samples: u32,
+    vertices: [wgpu::Buffer; 2],
+    poses: wgpu::Buffer,
+    _mounts: wgpu::Buffer,
+    _texture: wgpu::Texture,
+    bind: wgpu::BindGroup,
+    empty: wgpu::BindGroup,
+    opaque: wgpu::RenderPipeline,
+    glass: wgpu::RenderPipeline,
+    geometry: [Vec<(Range<u32>, usize)>; 2],
+    rows: Vec<Packed>,
+    ids: Vec<u64>,
+    identity_scratch: Vec<u64>,
+    ranges: [Range<u32>; 4],
+    buffers: u64,
+    textures: u64,
+    sequence: u64,
+}
+impl ReadyAmbulances {
+    pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
+        r.device_loss.check_owner(&r.lighting_owner)?;
+        let scene = r.source_scene.as_ref().context("medical Source scene")?;
+        ensure!(
+            Arc::ptr_eq(&self.renderer, &r.hatch_owner)
+                && self.generation == r.source_generation
+                && Arc::ptr_eq(&self.scene, scene.city_token())
+                && self.samples == scene.sample_count(),
+            "medical device/Source scene owner"
+        );
+        Ok(())
+    }
+    pub(crate) fn draw<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        if self.rows.is_empty() {
+            return;
+        }
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(3, shared, &[]);
+        for material in 0..2 {
+            p.set_pipeline(if material == 0 {
+                &self.opaque
+            } else {
+                &self.glass
+            });
+            for street in 0..2 {
+                let instances = &self.ranges[street * 2 + material];
+                if instances.is_empty() {
+                    continue;
+                }
+                p.set_vertex_buffer(0, self.vertices[street].slice(..));
+                for (range, m) in &self.geometry[street] {
+                    if *m == material {
+                        p.draw(range.clone(), instances.clone());
+                        stats.actor_draws += 1;
+                        stats.triangles += u64::from(range.end - range.start)
+                            * u64::from(instances.end - instances.start)
+                            / 3;
+                    }
+                }
+            }
+        }
+    }
+    fn update(&mut self, source: &PreparedAmbulance, input: &[Instance]) -> Result<()> {
+        ensure!(
+            source.owns(&self.asset) && input.len() <= CAPACITY && self.sequence < u64::MAX,
+            "medical body/frame owner/capacity"
+        );
+        self.identity_scratch.clear();
+        for i in input {
+            i.pose.validate()?;
+            i.external.unwrap_or_default().validate()?;
+            self.identity_scratch.push(i.id.encoded());
+        }
+        self.identity_scratch.sort_unstable_by_key(|id| *id as u32);
+        ensure!(
+            self.identity_scratch
+                .windows(2)
+                .all(|p| p[0] as u32 != p[1] as u32),
+            "duplicate medical body full ID/generation slot"
+        );
+        self.rows.clear();
+        self.ids.clear();
+        for street in [false, true] {
+            for glass in [false, true] {
+                let first = self.rows.len() as u32;
+                for i in input
+                    .iter()
+                    .filter(|i| i.street == street && !(glass && i.hide_glass))
+                {
+                    let p = i.pose;
+                    self.rows.push(Packed {
+                        model: p.model,
+                        paint: p.paint,
+                        roll: p.roll,
+                        level: p.level,
+                        shift: p.shift,
+                        wheels: i.external.unwrap_or_default().values,
+                        control: [f32::from(street), f32::from(glass), 0., 0.],
+                    });
+                    if !glass {
+                        self.ids.push(i.id.encoded());
+                    }
+                }
+                self.ranges[usize::from(street) * 2 + usize::from(glass)] =
+                    first..self.rows.len() as u32;
+            }
+        }
+        self.sequence += 1;
+        Ok(())
+    }
+}
+pub fn shader() -> Result<String> {
+    let s = source_shaders::atmosphere_shader(Family::World)?;
+    let at = s
+        .find("@vertex fn vs_main")
+        .context("medical Source shader seam")?;
+    Ok(format!(
+        "{}\n{}",
+        s[..at].replace(
+            "struct Camera { view_projection: mat4x4<f32> }",
+            "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
+        ),
+        include_str!("ambulance_service.wgsl")
+    ))
+}
+fn pipeline(
+    r: &Renderer,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    samples: u32,
+    glass: bool,
+) -> wgpu::RenderPipeline {
+    const ATTR: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2,6=>Float32];
+    r.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Source complete ambulance body"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("vs_medical"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ATTR,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs_medical"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: SCENE_FORMAT,
+                    blend: glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(!glass),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        })
+}
+impl Renderer {
+    pub async fn prepare_ambulances(&self, source: &PreparedAmbulance) -> Result<ReadyAmbulances> {
+        let scene = self
+            .source_scene
+            .as_ref()
+            .context("ambulance actual Source scene")?;
+        self.check_source_owner(scene)?;
+        ensure!(
+            scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
+            "ambulance coherent Source profile"
+        );
+        // Check real encoded image dimensions before decoding/allocating pixels.
+        let reader =
+            image::ImageReader::new(std::io::Cursor::new(source.livery())).with_guessed_format()?;
+        let (w, h) = reader.into_dimensions()?;
+        ensure!(
+            w > 0
+                && h > 0
+                && w <= 4096
+                && h <= 4096
+                && w <= self.device.limits().max_texture_dimension_2d
+                && h <= self.device.limits().max_texture_dimension_2d,
+            "ambulance livery dimensions"
+        );
+        let image = image::load_from_memory(source.livery())?.to_rgba8();
+        let mip_levels = w.max(h).ilog2() + 1;
+        let textures = (0..mip_levels)
+            .map(|m| u64::from((w >> m).max(1)) * u64::from((h >> m).max(1)) * 4)
+            .sum::<u64>();
+        let buffers = (source.vertices(false).len()
+            + source.vertices(true).len()
+            + CAPACITY * 2 * size_of::<Packed>()
+            + size_of::<Mounts>()) as u64;
+        ensure!(
+            buffers + textures <= GPU_BYTES
+                && (CAPACITY * 2 * size_of::<Packed>()) as u64
+                    <= self.device.limits().max_storage_buffer_binding_size,
+            "ambulance retained GPU invoice"
+        );
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let vertices = [false, true]
+            .map(|street| {
+                crate::buffer_upload::create(
+                    &self.device,
+                    "authentic complete ambulance Source page",
+                    source.vertices(street),
+                    wgpu::BufferUsages::VERTEX,
+                )
+                .map_err(anyhow::Error::from)
+            })
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?;
+        let vertices: [wgpu::Buffer; 2] = vertices
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("ambulance page cardinality"))?;
+        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shared ambulance actual instance poses"),
+            size: (CAPACITY * 2 * size_of::<Packed>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mounts = Mounts {
+            centres: std::array::from_fn(|i| {
+                let v = if i < 4 {
+                    source.metadata.visual_wheels.overhead.centres[i]
+                } else {
+                    source.metadata.visual_wheels.street.centres[i - 4]
+                };
+                [v[0] as f32, v[1] as f32, v[2] as f32, 0.]
+            }),
+        };
+        let mounts = crate::buffer_upload::create(
+            &self.device,
+            "actual Source ambulance visual axles",
+            bytemuck::bytes_of(&mounts),
+            wgpu::BufferUsages::UNIFORM,
+        )?;
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("authentic ambulance livery"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: mip_levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut pixels = image.into_raw();
+        let (mut mw, mut mh) = (w, h);
+        for mip in 0..mip_levels {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: mip,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(mw * 4),
+                    rows_per_image: Some(mh),
+                },
+                wgpu::Extent3d {
+                    width: mw,
+                    height: mh,
+                    depth_or_array_layers: 1,
+                },
+            );
+            if mip + 1 < mip_levels {
+                pixels = crate::bus_service::downsample(&pixels, mw, mh);
+                mw = (mw / 2).max(1);
+                mh = (mh / 2).max(1);
+            }
+        }
+        let view = texture.create_view(&Default::default());
+        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("Source ambulance livery"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 4,
+            ..Default::default()
+        });
+        let entries = [
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(
+                        (CAPACITY * 2 * size_of::<Packed>()) as u64,
+                    ),
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(size_of::<Mounts>() as u64),
+                },
+                count: None,
+            },
+        ];
+        let bind_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("medical shared body/livery/axles"),
+                entries: &entries,
+            });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("medical source body bind"),
+            layout: &bind_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: poses.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: mounts.as_entire_binding(),
+                },
+            ],
+        });
+        let empty_layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("medical empty"),
+                entries: &[],
+            });
+        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("medical empty"),
+            layout: &empty_layout,
+            entries: &[],
+        });
+        let shared = &self
+            .shared_atmosphere
+            .as_ref()
+            .context("medical Source atmosphere")?
+            .layout;
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("medical coherent Source"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&bind_layout),
+                    Some(&empty_layout),
+                    Some(shared),
+                ],
+                immediate_size: 0,
+            });
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("actual Source ambulance materials/wheels"),
+                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+            });
+        let opaque = pipeline(self, &shader, &layout, scene.sample_count(), false);
+        let glass = pipeline(self, &shader, &layout, scene.sample_count(), true);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let submit = self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Wait {
+            submission_index: Some(submit),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })?;
+        if let Some(e) = validation.await.or(oom.await) {
+            anyhow::bail!("ambulance GPU preparation: {e}");
+        }
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        Ok(ReadyAmbulances {
+            asset: source.identity(),
+            renderer: self.hatch_owner.clone(),
+            generation: self.source_generation,
+            scene: scene.city_token().clone(),
+            samples: scene.sample_count(),
+            vertices,
+            poses,
+            _mounts: mounts,
+            _texture: texture,
+            bind,
+            empty,
+            opaque,
+            glass,
+            geometry: std::array::from_fn(|i| {
+                source.metadata.pages[i]
+                    .groups
+                    .iter()
+                    .map(|g| (g.start as u32..(g.start + g.count) as u32, g.material))
+                    .collect()
+            }),
+            rows: Vec::with_capacity(CAPACITY * 2),
+            ids: Vec::with_capacity(CAPACITY),
+            identity_scratch: Vec::with_capacity(CAPACITY),
+            ranges: std::array::from_fn(|_| 0..0),
+            buffers,
+            textures,
+            sequence: 0,
+        })
+    }
+    pub fn install_ambulances(
+        &mut self,
+        ready: ReadyAmbulances,
+        source: &PreparedAmbulance,
+    ) -> Result<()> {
+        ready.check(self)?;
+        ensure!(source.owns(&ready.asset), "medical asset install owner");
+        self.ambulance_service = Some(ready);
+        Ok(())
+    }
+    pub fn ambulances_ready(&self, source: &PreparedAmbulance) -> bool {
+        self.ambulance_service
+            .as_ref()
+            .is_some_and(|p| p.check(self).is_ok() && source.owns(&p.asset))
+    }
+    pub fn update_ambulances(
+        &mut self,
+        source: &PreparedAmbulance,
+        input: &[Instance],
+    ) -> Result<()> {
+        ensure!(self.ambulances_ready(source), "medical body GPU owner");
+        let p = self.ambulance_service.as_mut().unwrap();
+        p.update(source, input)?;
+        if !p.rows.is_empty() {
+            self.queue
+                .write_buffer(&p.poses, 0, bytemuck::cast_slice(&p.rows));
+        }
+        Ok(())
+    }
+    pub fn clear_ambulances(&mut self) {
+        if let Some(p) = &mut self.ambulance_service {
+            p.rows.clear();
+            p.ids.clear();
+            p.ranges.fill(0..0);
+        }
+    }
+    pub fn ambulance_status(&self) -> Option<Status<'_>> {
+        self.ambulance_service.as_ref().map(|p| Status {
+            ids: &p.ids,
+            sequence: p.sequence,
+            buffers: p.buffers,
+            textures: p.textures,
+            cpu: size_of::<ReadyAmbulances>()
+                + p.rows.capacity() * size_of::<Packed>()
+                + (p.ids.capacity() + p.identity_scratch.capacity()) * 8
+                + p.geometry
+                    .iter()
+                    .map(|g| g.capacity() * size_of::<(Range<u32>, usize)>())
+                    .sum::<usize>(),
+        })
+    }
+}
