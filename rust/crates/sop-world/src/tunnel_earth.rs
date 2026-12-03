@@ -5,10 +5,146 @@
 use crate::{Mesh, Vertex, Visibility, VisibilityRange, bounded::Polygon};
 use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
+use std::{cell::Cell, mem::size_of, ops::Deref};
 const EPS: f64 = 1e-7;
 const MAX_VERTICES: usize = 1_048_576;
 const MAX_FACES: usize = 2_097_152;
 const MAX_WORK: usize = 16_777_216;
+
+const CLIP_BYTES: usize = 32 * 1024 * 1024;
+
+// Per-input-triangle Source clip lists. A local ledger keeps every old list,
+// nested polygon and growing replacement charged until its real drop. It does
+// not predict 5^all-candidate branching or alter any clipping decision.
+struct ClipBudget {
+    used: Cell<usize>,
+    peak: Cell<usize>,
+    limit: usize,
+}
+impl ClipBudget {
+    fn new(limit: usize) -> Self {
+        Self {
+            used: Cell::new(0),
+            peak: Cell::new(0),
+            limit,
+        }
+    }
+}
+struct ClipList<'a, T> {
+    values: Vec<T>,
+    budget: &'a ClipBudget,
+}
+impl<'a, T> ClipList<'a, T> {
+    fn new(budget: &'a ClipBudget) -> Self {
+        Self {
+            values: Vec::new(),
+            budget,
+        }
+    }
+    fn reserve(&mut self, required: usize) -> Result<()> {
+        if required <= self.values.capacity() {
+            return Ok(());
+        }
+        let next = required
+            .max(self.values.capacity().saturating_mul(2))
+            .max(4);
+        let bytes = next
+            .checked_mul(size_of::<T>())
+            .ok_or_else(|| anyhow::anyhow!("tunnel clip list size overflow"))?;
+        let overlap = self
+            .budget
+            .used
+            .get()
+            .checked_add(bytes)
+            .ok_or_else(|| anyhow::anyhow!("tunnel clip scratch overflow"))?;
+        ensure!(
+            overlap <= self.budget.limit,
+            "R1 tunnel clip scratch byte limit"
+        );
+        self.budget.peak.set(self.budget.peak.get().max(overlap));
+        let old = self.values.capacity() * size_of::<T>();
+        self.values.try_reserve_exact(next - self.values.len())?;
+        let retained = self.budget.used.get() - old + self.values.capacity() * size_of::<T>();
+        self.budget.used.set(retained);
+        ensure!(
+            retained <= self.budget.limit,
+            "R1 tunnel clip retained scratch byte limit"
+        );
+        Ok(())
+    }
+    fn push(&mut self, value: T) -> Result<()> {
+        self.reserve(self.values.len() + 1)?;
+        self.values.push(value);
+        Ok(())
+    }
+    fn clear(&mut self) {
+        self.values.clear();
+    }
+    fn extend(&mut self, from: impl IntoIterator<Item = T>) -> Result<()> {
+        for value in from {
+            self.push(value)?;
+        }
+        Ok(())
+    }
+}
+impl<'a, T: Copy> ClipList<'a, T> {
+    fn copy(from: &[T], budget: &'a ClipBudget) -> Result<Self> {
+        let mut out = Self::new(budget);
+        out.reserve(from.len())?;
+        out.values.extend_from_slice(from);
+        Ok(out)
+    }
+}
+impl<T> Deref for ClipList<'_, T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.values
+    }
+}
+impl<T> Drop for ClipList<'_, T> {
+    fn drop(&mut self) {
+        self.budget
+            .used
+            .set(self.budget.used.get() - self.values.capacity() * size_of::<T>());
+    }
+}
+struct ClipIter<'a, T> {
+    values: std::vec::IntoIter<T>,
+    budget: &'a ClipBudget,
+    bytes: usize,
+}
+impl<T> Iterator for ClipIter<'_, T> {
+    type Item = T;
+    fn next(&mut self) -> Option<T> {
+        self.values.next()
+    }
+}
+impl<T> Drop for ClipIter<'_, T> {
+    fn drop(&mut self) {
+        self.budget.used.set(self.budget.used.get() - self.bytes);
+    }
+}
+impl<'a, T> IntoIterator for ClipList<'a, T> {
+    type Item = T;
+    type IntoIter = ClipIter<'a, T>;
+    fn into_iter(mut self) -> Self::IntoIter {
+        let bytes = self.values.capacity() * size_of::<T>();
+        let values = std::mem::take(&mut self.values).into_iter();
+        ClipIter {
+            values,
+            budget: self.budget,
+            bytes,
+        }
+    }
+}
+fn initial_parts<'a>(
+    ids: &[usize; 3],
+    budget: &'a ClipBudget,
+) -> Result<ClipList<'a, ClipList<'a, usize>>> {
+    let mut out = ClipList::new(budget);
+    out.push(ClipList::copy(ids, budget)?)?;
+    Ok(out)
+}
 
 enum Plane {
     Edge {
@@ -338,38 +474,30 @@ fn temporary_bytes(mesh: &Mesh, index: &Index, limit: usize) -> Result<usize> {
         mesh.vertices.len().is_multiple_of(3) && mesh.vertices.len() <= MAX_VERTICES,
         "invalid or excessive tunnel cut input"
     );
-    let mut candidates = 0;
-    for tri in mesh.vertices.as_chunks::<3>().0 {
-        let points = tri.map(|v| v.position.map(f64::from));
-        ensure!(
-            points.iter().flatten().all(|v| v.is_finite()),
-            "nonfinite tunnel cut input"
-        );
-        let b = Bounds::new(points);
-        let n = index
-            .near(b.map)?
-            .into_iter()
-            .filter(|&k| b.overlaps(&index.prisms[k]))
-            .count();
-        candidates = candidates.max(n);
-    }
-    // These lists belong to ONE input triangle. Distant or vertically separate
-    // prisms cannot branch it; charging 5^all-city-tile-prisms rejected even two
-    // disjoint real bores before their actual spatial/height lookup ran.
-    let parts = 5usize
-        .checked_pow(candidates.try_into().unwrap_or(u32::MAX))
-        .unwrap_or(usize::MAX);
-    let corners = 3usize.saturating_add(candidates.saturating_mul(10));
-    // Conservative per-triangle simultaneous clip lists/plane distances and
-    // lookup scratch. Refuse dense cuts before allocation; never drop a face.
-    let temporary = lookup.saturating_add(
-        parts.saturating_mul(
-            corners
-                .saturating_mul(12 * std::mem::size_of::<usize>())
-                .saturating_add(512),
-        ),
-    );
-    ensure!(temporary <= LIMIT, "R1 tunnel split temporary limit");
+    #[cfg(test)]
+    let candidates = {
+        let mut candidates = 0;
+        for tri in mesh.vertices.as_chunks::<3>().0 {
+            let points = tri.map(|v| v.position.map(f64::from));
+            ensure!(
+                points.iter().flatten().all(|v| v.is_finite()),
+                "nonfinite tunnel cut input"
+            );
+            let b = Bounds::new(points);
+            let n = index
+                .near(b.map)?
+                .into_iter()
+                .filter(|&k| b.overlaps(&index.prisms[k]))
+                .count();
+            candidates = candidates.max(n);
+        }
+        candidates
+    };
+    // The lookup and ALL nested Source clip lists share this fixed ceiling.
+    // Each live/growing list is checked by ClipBudget, rather than assuming
+    // every nearby prism branches every earlier polygon five ways.
+    let temporary = CLIP_BYTES;
+    ensure!(lookup < temporary, "R1 tunnel clip lookup byte limit");
     #[cfg(test)]
     OBSERVED.with(|s| {
         let old = s.get();
@@ -382,7 +510,7 @@ fn temporary_bytes(mesh: &Mesh, index: &Index, limit: usize) -> Result<usize> {
     Ok(temporary)
 }
 #[cfg(test)]
-thread_local! { static OBSERVED: std::cell::Cell<(usize,usize,usize)> = const { std::cell::Cell::new((0,0,0)) }; }
+thread_local! { static CLIP_OBSERVED:Cell<usize>=const {Cell::new(0)}; static OBSERVED: std::cell::Cell<(usize,usize,usize)> = const { std::cell::Cell::new((0,0,0)) }; }
 struct Bounds {
     map: [f64; 4],
     lo: f64,
@@ -447,6 +575,11 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
     );
     let mut outside = Vec::new();
     let mut inside = Vec::new();
+    let scratch = ClipBudget::new(if memory.is_some() {
+        CLIP_BYTES - index.prisms.len().saturating_mul(144) - 1024
+    } else {
+        usize::MAX
+    });
     let mut work = 0_usize;
     let mut sided = mesh.double_sided.iter().peekable();
     let mut policies = mesh.visibility.iter().peekable();
@@ -487,20 +620,23 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
             if !bounds.overlaps(prism) {
                 continue;
             }
-            let mut rest = Vec::new();
-            for part in parts.take().unwrap_or_else(|| vec![ids.to_vec()]) {
-                let mut saved = Vec::new();
-                let mut kept = part.clone();
+            let mut rest = ClipList::new(&scratch);
+            let previous = match parts.take() {
+                Some(parts) => parts,
+                None => initial_parts(&ids, &scratch)?,
+            };
+            for part in previous {
+                let mut saved = ClipList::new(&scratch);
+                let mut kept = ClipList::copy(&part, &scratch)?;
                 for plane in &prism.sides {
                     work = work.saturating_add(kept.len());
                     ensure!(work <= MAX_WORK, "tunnel split exceeds preparation budget");
-                    let d = kept
-                        .iter()
-                        .map(|&i| {
-                            let p = points[i];
-                            plane.at(p[0], p[1], -p[2])
-                        })
-                        .collect::<Vec<_>>();
+                    let mut d = ClipList::new(&scratch);
+                    d.reserve(kept.len())?;
+                    for &i in kept.iter() {
+                        let p = points[i];
+                        d.push(plane.at(p[0], p[1], -p[2]))?;
+                    }
                     if d.iter().all(|v| *v >= -EPS) {
                         continue;
                     }
@@ -508,17 +644,17 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
                         kept.clear();
                         break;
                     }
-                    let mut yes = Vec::new();
-                    let mut no = Vec::new();
+                    let mut yes = ClipList::new(&scratch);
+                    let mut no = ClipList::new(&scratch);
                     for i in 0..kept.len() {
                         let j = (i + 1) % kept.len();
                         let v = d[i];
                         let w = d[j];
                         if v >= -EPS {
-                            yes.push(kept[i]);
+                            yes.push(kept[i])?;
                         }
                         if v <= EPS {
-                            no.push(kept[i]);
+                            no.push(kept[i])?;
                         }
                         if (v > EPS && w < -EPS) || (v < -EPS && w > EPS) {
                             ensure!(
@@ -538,15 +674,15 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
                                 memory,
                             )?;
                             points.push(std::array::from_fn(|k| a[k] + t * (b[k] - a[k])));
-                            yes.push(id);
-                            no.push(id);
+                            yes.push(id)?;
+                            no.push(id)?;
                         }
                     }
-                    saved.push(no);
+                    saved.push(no)?;
                     kept = yes;
                 }
                 if kept.len() < 3 {
-                    rest.push(part);
+                    rest.push(part)?;
                 } else {
                     fan(
                         &kept,
@@ -566,16 +702,20 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
                             )
                         }),
                     )?;
-                    rest.extend(saved);
+                    rest.extend(saved)?;
                 }
                 ensure!(rest.len() <= 65_536, "too many tunnel split parts");
             }
             parts = Some(rest);
-            if parts.as_ref().is_some_and(Vec::is_empty) {
+            if parts.as_ref().is_some_and(|p| p.is_empty()) {
                 break;
             }
         }
-        for part in parts.unwrap_or_else(|| vec![ids.to_vec()]) {
+        let final_parts = match parts {
+            Some(parts) => parts,
+            None => initial_parts(&ids, &scratch)?,
+        };
+        for part in final_parts {
             fan(
                 &part,
                 &mut outside,
@@ -592,6 +732,9 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
             )?;
         }
     }
+    debug_assert_eq!(scratch.used.get(), 0, "all per-triangle clip lists retired");
+    #[cfg(test)]
+    CLIP_OBSERVED.with(|s| s.set(s.get().max(scratch.peak.get())));
     if inside.is_empty() {
         return Ok(mesh);
     }
@@ -687,6 +830,39 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
 #[cfg(test)]
 mod capture_tests {
     use super::*;
+    #[test]
+    fn clip_lists_charge_growth_nested_owners_and_partial_iteration() {
+        let budget = ClipBudget::new(95);
+        let mut list = ClipList::copy(&[1usize, 2, 3, 4], &budget).unwrap();
+        assert_eq!(budget.used.get(), 32);
+        assert!(
+            list.push(5).is_err(),
+            "old32 plus new64 must fit before growth"
+        );
+        assert_eq!(&*list, &[1, 2, 3, 4]);
+        assert_eq!(budget.used.get(), 32);
+        drop(list);
+        assert_eq!(budget.used.get(), 0);
+        let budget = ClipBudget::new(256);
+        let mut outer = ClipList::new(&budget);
+        outer
+            .push(ClipList::copy(&[1usize, 2, 3], &budget).unwrap())
+            .unwrap();
+        outer
+            .push(ClipList::copy(&[4usize, 5, 6], &budget).unwrap())
+            .unwrap();
+        let mut iter = outer.into_iter();
+        let first = iter.next().unwrap();
+        assert_eq!(budget.used.get(), 192);
+        drop(iter);
+        assert_eq!(
+            budget.used.get(),
+            32,
+            "unfinished nested iterator retains and drops real owners"
+        );
+        drop(first);
+        assert_eq!(budget.used.get(), 0);
+    }
     #[test]
     fn actual_police_cell_source_keeps_complete_tunnels_within_capture_budget() {
         use crate::{

@@ -73,6 +73,7 @@ pub enum Key {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    Held,
     Invalid,
     Unready,
     Limit,
@@ -121,6 +122,7 @@ impl Candidates {
 /// Real source rider side effects, owned outside the car controller. Admission
 /// must reserve the required person/visual/bag resources before the same shunt.
 pub trait CycleEffects {
+    fn prepare_throw(&mut self,_key:Key,_car:&sop_core::driving::Car,_velocity:[f64;2],_hurt:u8)->Result<(),Error>{Ok(())}
     fn begin_external_contacts(&mut self,_stamp:Option<(u64,u64)>)->Result<(),Error>{Ok(())}
     fn end_external_contacts(&mut self)->Result<(),Error>{Ok(())}
     fn preflight(&mut self, key: Key, car: &sop_core::driving::Car) -> Result<(), Error>;
@@ -333,7 +335,12 @@ pub struct Counters {
     pub standing_resolved: usize,
     pub standing_work: usize,
 }
+#[path="native_motion_continuation.rs"]
+mod continuation;
 pub struct NativeMotion {
+    car_cursor:Option<continuation::Cursor>,
+    standing_cursor:Option<usize>,
+    tram_cursor:Option<trams::Cursor>,
     external_contacts:Vec<Option<CarContact>>,
     external_scratch:Vec<Option<CarContact>>,
     external_falls:[Option<(CityActorId,[f64;2])>;contact_capacity::ACTORS],
@@ -363,6 +370,7 @@ pub struct NativeMotion {
     return_slot: Arc<AtomicU64>,
 }
 impl NativeMotion {
+    pub(crate) fn continuation_bytes()->usize{std::mem::size_of::<Option<continuation::Cursor>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<trams::Cursor>>()}
     pub fn new(limits: Limits) -> Result<Self, Error> {
         if limits.loose > 4096
             || limits.slots > 1_048_576
@@ -386,6 +394,7 @@ impl NativeMotion {
         let mut seen = reserve(limits.slots)?;
         seen.resize(limits.slots, None);
         Ok(Self {
+            car_cursor:None,standing_cursor:None,tram_cursor:None,
             external_contacts:vec![None;32],
             external_scratch:vec![None;32],
             external_falls:[None;contact_capacity::ACTORS],
@@ -634,13 +643,13 @@ impl NativeMotion {
         self.fatal
     }
     pub fn frame_pending(&self) -> bool {
-        self.advanced
+        self.advanced||self.car_cursor.is_some()||self.standing_cursor.is_some()||self.tram_cursor.is_some()
     }
     pub fn counters(&self) -> Counters {
         self.counters
     }
     pub fn scratch_bytes(&self) -> usize {
-        64 + std::mem::size_of_val(&self.last_funicular) + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<CarContact>>()
+        64 + std::mem::size_of::<Option<continuation::Cursor>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<trams::Cursor>>() + std::mem::size_of_val(&self.last_funicular) + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<CarContact>>()
             + self.loose.capacity() * std::mem::size_of::<LooseVehicle>()
             + self.indices.capacity() * std::mem::size_of::<Option<usize>>()
             + (self.done.capacity() + self.seen.capacity())
@@ -709,7 +718,7 @@ impl NativeMotion {
         if paused || dt == 0. {
             return Ok(false);
         }
-        if self.advanced {
+        if self.advanced||self.car_cursor.is_some()||self.standing_cursor.is_some()||self.tram_cursor.is_some() {
             return Err(Error::Sequence);
         }
         if !dt.is_finite() || dt < 0. || dt > 0.05 {
@@ -899,16 +908,11 @@ impl NativeMotion {
         if game.game().paused {
             return Ok(());
         }
-        if !self.advanced {
-            return Err(Error::Sequence);
-        }
-        self.advanced = false;
-        self.done.fill(None);
+        if !self.advanced && self.car_cursor.is_none() {return Err(Error::Sequence);}
+        if self.car_cursor.is_none(){self.advanced=false;self.done.fill(None);}
         let result = self.collide_inner(game, traffic, ground, effects,contact);
         self.standing_pending = result.is_ok();
-        if let Err(e) = result {
-            self.fatal = Some(e);
-        }
+        if let Err(e) = result && e!=Error::Held {self.fatal=Some(e);}
         result
     }
     /// Source second body pass. All capsule hits are collected before any
@@ -951,15 +955,11 @@ impl NativeMotion {
         if game.game().paused {
             return Ok(());
         }
-        if !self.standing_pending {
-            return Err(Error::Sequence);
-        }
-        self.standing_pending = false;
-        self.consume_scripted_return()?;
-        let result = self.standing_inner(game, traffic, ground, effects);
-        if let Err(e) = result {
-            self.fatal = Some(e);
-        }
+        if !self.standing_pending && self.standing_cursor.is_none(){return Err(Error::Sequence);}
+        self.standing_pending=false;
+        if self.standing_cursor.is_none(){self.consume_scripted_return()?;}
+        let result=self.standing_inner(game,traffic,ground,effects);
+        if let Err(e)=result&&e!=Error::Held{self.fatal=Some(e);}
         result
     }
     fn standing_work(&mut self) -> Result<(), Error> {
@@ -977,6 +977,7 @@ impl NativeMotion {
         ground: &impl Ground,
         effects: &mut impl CycleEffects,
     ) -> Result<(), Error> {
+        if self.standing_cursor.is_none(){
         self.candidates.values.clear();
         self.standing_hits.clear();
         traffic.traffic_actors(&mut self.candidates)?;
@@ -1051,7 +1052,10 @@ impl NativeMotion {
                 }
             }
         }
-        for i in 0..self.standing_hits.len() {
+        self.standing_cursor=Some(0);
+        }
+        for i in self.standing_cursor.unwrap()..self.standing_hits.len() {
+            self.standing_cursor=Some(i);
             self.standing_work()?;
             let hit = self.standing_hits[i];
             if traffic.vehicle(hit.actor).is_none() || (hit.closing <= 3.5 && hit.pen < 0.25) {
@@ -1059,6 +1063,7 @@ impl NativeMotion {
             }
             self.resolve_standing(game, traffic, ground, hit, effects)?;
         }
+        self.standing_cursor=None;
         Ok(())
     }
     fn resolve_standing(
@@ -1106,6 +1111,7 @@ impl NativeMotion {
         }
         if shunt {
             effects.preflight(Key::City(hit.actor), &a.car)?;
+            effects.prepare_throw(Key::City(hit.actor),&a.car,[a.car.vx,a.car.vy],u8::from(hit.closing>9.))?;
         }
         let ai = if shunt {
             if hit.actor.slot() as usize >= self.indices.len() {
@@ -1202,160 +1208,9 @@ impl NativeMotion {
         effects: &mut E,
         contact:&mut impl FnMut(&mut Self,&mut H,&mut T,&mut E,PairNotice)->Result<(),Error>,
     ) -> Result<(), Error> {
-        let stamp=self.last_external;
-        effects.begin_external_contacts(stamp)?;
-        for i in 0..self.external_contacts.len(){
-            if let Some(hit)=self.external_contacts[i].take(){
-                let (owner,sequence)=stamp.ok_or(Error::Sequence)?;
-                if [hit.source,hit.other].into_iter().any(|key|matches!(key,Key::City(id) if game.body(key).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&(traffic.retired_before_contacts(id)||game.retired_before_contacts(id)))){self.counters.external_retired_before_effects+=1;continue;}
-                let car=self.actual_body(game,traffic,hit.source)?.car;
-                if car.external_motion.is_none_or(|m|m.owner!=owner||m.sequence!=sequence){return Err(Error::Sequence);}
-                if matches!(hit.response,ExternalResponse::AlreadySolved)
-                    && self.actual_body(game,traffic,hit.other)?.car.external_motion.is_none_or(|m|m.owner!=owner||m.sequence!=sequence){return Err(Error::Sequence);}
-                if let Key::City(id)=hit.other
-                    && game.body(hit.other).is_none()&&self.index(id).is_none()&&traffic.vehicle(id).is_none()&&(traffic.retired_before_contacts(id)||game.retired_before_contacts(id)){
-                    self.counters.external_retired_before_effects+=1;continue;
-                }
-                let mut detached_source=None;
-                if let Key::City(id)=hit.source
-                    && game.body(hit.source).is_none() && self.index(id).is_none() && hit.contact.hit>3.5{
-                    effects.preflight(hit.source,&traffic.vehicle(id).ok_or(Error::MissingBody)?.car)?;
-                    if self.loose.len()+self.reserved_returns()==self.limits.loose{return Err(Error::Limit);}
-                    let notice=PairNotice{phase:PairPhase::Preflight,a:hit.other,b:hit.source,traffic:true,shunted:true,closing:hit.contact.hit,hit:0.};
-                    contact(self,game,traffic,effects,notice)?;
-                    let vehicle=traffic.take_for_shunt(id).ok_or(Error::Provider)?;
-                    if vehicle.id()!=id{return Err(Error::Provider);}
-                    let i=self.loose.len();self.loose.push(LooseVehicle{vehicle,settled:false,held:false,transform:None,active:false,already_advanced:false});self.indices[id.slot()as usize]=Some(i);
-                    effects.throw_rider(hit.source,&mut self.loose[i].vehicle.car,hit.other_velocity,u8::from(hit.contact.hit>9.))?;
-                    let v=&mut self.loose[i];v.transform=Some(presentation::car_transform(&v.vehicle.car,&v.vehicle.support,ground).map_err(|_|Error::MissingBody)?);v.vehicle.complete_source_contact_release();
-                    detached_source=Some(id);
-                    contact(self,game,traffic,effects,PairNotice{phase:PairPhase::Released,..notice})?;
-                }
-                let car=self.actual_body(game,traffic,hit.source)?.car;
-                let ca=car.collision_circles().map_err(Error::Contact)?;
-                self.pair(game,traffic,ground,hit.source,hit.other,&ca,effects,Some(hit),contact)?;
-                if let Some(id)=detached_source&&let Some(event)=self.events.last_mut(){event.detached_source=Some(id);}
-            }
-        }
-        // Same reserved Cycle Step, after genuine solved pairs. A native balance
-        // fall releases its SAME lease/rider once without inventing a crash hit.
-        for i in 0..self.external_falls.len(){if let Some((id,velocity))=self.external_falls[i].take(){
-            let key=Key::City(id);
-            let body=match self.actual_body(game,traffic,key){Ok(v)=>v,Err(_)if (traffic.retired_before_contacts(id)||game.retired_before_contacts(id))=>{self.counters.external_retired_before_effects+=1;continue;},Err(e)=>return Err(e)};
-            if body.car.cycle_rider().is_none(){continue;}
-            if body.car.two_wheel().is_none_or(|s|s.fell.is_none())||body.car.external_motion.is_none_or(|m|Some((m.owner,m.sequence))!=self.last_external){return Err(Error::Sequence);}
-            effects.preflight(key,body.car)?;
-            let pos=if let Some(j)=self.index(id){j}else{
-                if game.body(key).is_some(){return Err(Error::Provider);}
-                if self.loose.len()+self.reserved_returns()==self.limits.loose{return Err(Error::Limit);}
-                let vehicle=traffic.take_for_shunt(id).ok_or(Error::Provider)?;if vehicle.id()!=id{return Err(Error::Provider);}
-                let j=self.loose.len();self.loose.push(LooseVehicle{vehicle,settled:false,held:false,transform:None,active:false,already_advanced:false});self.indices[id.slot()as usize]=Some(j);j
-            };
-            let v=&mut self.loose[pos];effects.throw_rider(key,&mut v.vehicle.car,velocity,0)?;
-            v.transform=Some(presentation::car_transform(&v.vehicle.car,&v.vehicle.support,ground).map_err(|_|Error::MissingBody)?);v.vehicle.complete_source_contact_release();
-        }}
-        effects.end_external_contacts()?;
-        let mut foreground_done = false;
-        let keys = game.active_keys();
-        let mut borrowed = None;
-        for &key in keys.iter().flatten() {
-            if let Some(position) = game.borrowed_loose_index(key) {
-                if borrowed.is_some() || position > self.loose.len() {
-                    return Err(Error::Provider);
-                }
-                borrowed = Some((key, position));
-            }
-        }
-        let host_count = keys
-            .iter()
-            .flatten()
-            .filter(|&&k| game.borrowed_loose_index(k).is_none())
-            .count();
-        let insert = borrowed.map(|(_, position)| {
-            self.active
-                .iter()
-                .take_while(|&&id| self.index(id).is_some_and(|i| i < position))
-                .count()
-        });
-        let ordinary_count = self.active.len() + host_count + usize::from(borrowed.is_some());
-        let extra = game.external_count();
-        if extra > 1024 || extra + self.loose.len() > self.indices.len() { return Err(Error::Limit); }
-        let count = ordinary_count + extra;
-        for index in 0..count {
-            let a = if index >= ordinary_count {
-                let key=game.external_key(index-ordinary_count).ok_or(Error::Provider)?;
-                if !matches!(key,Key::City(_)) || game.body(key).is_none() { return Err(Error::Provider); }
-                if !game.external_active(key) { continue; }
-                key
-            } else if index < host_count {
-                keys.iter()
-                    .flatten()
-                    .filter(|&&k| game.borrowed_loose_index(k).is_none())
-                    .nth(index)
-                    .copied()
-                    .ok_or(Error::Provider)?
-            } else {
-                let offset = index - host_count;
-                if insert == Some(offset) {
-                    borrowed.expect("admitted hosted loose member").0
-                } else {
-                    Key::City(self.active[offset - usize::from(insert.is_some_and(|i| offset > i))])
-                }
-            };
-            match a {
-                Key::Foreground => foreground_done = true,
-                Key::City(id) => {
-                    let slot = self
-                        .done
-                        .get_mut(id.slot() as usize)
-                        .ok_or(Error::Provider)?;
-                    if *slot == Some(id) {
-                        return Err(Error::Provider);
-                    }
-                    *slot = Some(id);
-                }
-            }
-            let c = self.actual_body(game, traffic, a)?.car;
-            let ca = c.collision_circles().map_err(Error::Contact)?;
-            let center = [c.x, c.y];
-            self.candidates.values.clear();
-            traffic.candidates(center, 8., &mut self.candidates)?;
-            self.counters.queries += 1;
-            self.seen.fill(None);
-            let mut saw_foreground = false;
-            for ci in 0..self.candidates.values.len() {
-                self.counters.candidates += 1;
-                let b = self.candidates.values[ci];
-                if a == b {
-                    continue;
-                }
-                match b {
-                    Key::Foreground => {
-                        if foreground_done || saw_foreground {
-                            continue;
-                        }
-                        saw_foreground = true;
-                    }
-                    Key::City(id) => {
-                        let slot = id.slot() as usize;
-                        if slot >= self.seen.len() {
-                            return Err(Error::Provider);
-                        }
-                        if self.done[slot] == Some(id) || self.seen[slot] == Some(id) {
-                            continue;
-                        }
-                        self.seen[slot] = Some(id);
-                    }
-                }
-                if self.counters.pairs == self.limits.pairs {
-                    return Err(Error::Limit);
-                }
-                self.counters.pairs += 1;
-                self.pair(game, traffic, ground, a, b, &ca, effects, None, contact)?;
-            }
-        }
-        Ok(())
+        self.collide_retained(game,traffic,ground,effects,contact)
     }
+
     #[allow(clippy::too_many_arguments)] // Actual source bodies, frozen circles and effects remain separate owners.
     fn pair<H:HostBodies,T:TrafficAccess,E:CycleEffects>(
         &mut self,
@@ -1444,6 +1299,7 @@ impl NativeMotion {
         if shunt && self.loose.len() + self.reserved_returns() >= self.limits.loose {
             return Err(Error::Limit);
         }
+        if shunt {effects.prepare_throw(b,bc,external.map_or([ac.vx,ac.vy],|e|e.incoming_velocity),u8::from(closing>9.))?;}
         let notice=PairNotice{phase:PairPhase::Preflight,a,b,traffic:is_traffic,shunted:shunt,closing,hit:0.};
         contact(self,game,traffic,effects,notice)?;
         let mut bi = bi;

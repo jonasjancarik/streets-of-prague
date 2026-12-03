@@ -54,6 +54,39 @@ impl EyeCamera {
     pub fn ahead(&self) -> f64 {
         self.ahead
     }
+    /// Retain the Source lens motion when clear. At a wall corner, its final
+    /// gait/forward offset can still enter a solid cell despite the forward
+    /// probes. Remove sway first, then retract to the actual body position.
+    /// Additional work is bounded to three cell queries; no actor moves.
+    pub fn frame_with_clearance<E>(
+        &mut self,
+        input: EyeInput,
+        mut blocked: impl FnMut(f64, f64) -> Result<bool, E>,
+    ) -> Result<Option<EyeFrame>, E> {
+        let before=*self;
+        let result=(|| {
+            let Some(mut frame)=self.frame(input,&mut blocked)? else{return Ok(None)};
+            if input.wall_probe {
+                let old=[frame.camera.eye[0],-frame.camera.eye[2]];
+                if blocked(old[0],old[1])? {
+                    let (fx,fy)=(input.heading.cos(),input.heading.sin());
+                    let candidates=[(input.x+fx*self.ahead,input.y+fy*self.ahead,self.ahead),(input.x,input.y,0.)];
+                    let mut clear=None;
+                    for (x,y,ahead) in candidates {
+                        if [x,y]!=old && !blocked(x,y)? {clear=Some((x,y,ahead));break;}
+                    }
+                    let Some((x,y,ahead))=clear else{return Ok(None)};
+                    let dx=x-old[0];let dz=old[1]-y;
+                    frame.camera.eye[0]=x;frame.camera.eye[2]=-y;
+                    frame.camera.target[0]+=dx;frame.camera.target[2]+=dz;
+                    frame.camera.near=0.055;frame.close_wall=true;self.ahead=ahead;
+                }
+            }
+            Ok(Some(frame))
+        })();
+        if !matches!(&result,Ok(Some(_))) {*self=before;}
+        result
+    }
     /// Missing tile/layer is an error, never an invented empty camera probe.
     pub fn frame<E>(
         &mut self,

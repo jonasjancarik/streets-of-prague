@@ -1570,6 +1570,13 @@ impl World {
     }
 }
 impl sop_core::play::Ground for World {
+    fn ready_region(&self,bounds:[[f64;2];2])->bool {
+        if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}
+        let lo=[((bounds[0][0]+self.index.origin[0])/self.index.tile).floor(),((bounds[0][1]+self.index.origin[1])/self.index.tile).floor()];
+        let hi=[((bounds[1][0]+self.index.origin[0])/self.index.tile).floor(),((bounds[1][1]+self.index.origin[1])/self.index.tile).floor()];
+        if lo.into_iter().any(|v|v<0.)||(hi[0]-lo[0]+1.)*(hi[1]-lo[1]+1.)>16.{return false;}
+        (lo[0]as u32..=hi[0]as u32).all(|i|(lo[1]as u32..=hi[1]as u32).all(|j|self.tiles.iter().any(|t|t.metadata.i==i&&t.metadata.j==j)))
+    }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         self.road_at(x, y)
     }

@@ -5,6 +5,9 @@ pub mod native_car;
 use crate::driving::{Car, Controls};
 use serde::{Deserialize, Serialize};
 pub trait Ground {
+    /// Full prepared owner coverage for a suspended Source query box. Unknown
+    /// providers fail closed; sparse point probes are not whole-region proof.
+    fn ready_region(&self, _bounds:[[f64;2];2])->bool {false}
     fn height(&self, x: f64, y: f64) -> f64;
     fn solid(&self, x: f64, y: f64) -> bool;
     fn ready(&self, _x: f64, _y: f64) -> bool {
@@ -53,6 +56,7 @@ pub trait Ground {
     }
 }
 impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
+    fn ready_region(&self, bounds:[[f64;2];2])->bool {(**self).ready_region(bounds)}
     fn height(&self, x: f64, y: f64) -> f64 {
         (**self).height(x, y)
     }

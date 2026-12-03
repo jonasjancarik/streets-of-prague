@@ -278,7 +278,27 @@ pub(super) fn append(target: &mut Mesh, source: Mesh, captured: bool) -> Result<
             .len()
             .checked_add(source.vertices.len())
             .context("R1 render vertex overflow")?;
-        ensure!(n <= 262_144, "R1 aggregate render vertex limit");
+        // The old vertex-only256K gate rejected actual51_58 before its byte
+        // reservation/packet checks. Keep the existing512K allocation envelope
+        // and bill both complete inputs plus all replacement arrays before any
+        // growth. This cold phase remains inside the same Source worker.
+        let next=|a:usize,b:usize,size:usize|a.checked_add(b).and_then(|n|n.checked_mul(size));
+        let owned=|m:&Mesh| -> Option<usize> {
+            [Some(std::mem::size_of::<Mesh>()),Some(m.vertices.capacity()*std::mem::size_of::<crate::Vertex>()),
+                Some(m.double_sided.capacity()*std::mem::size_of::<std::ops::Range<usize>>()),
+                Some(m.visibility.capacity()*std::mem::size_of::<crate::VisibilityRange>()),
+                Some(m.materials.capacity()*std::mem::size_of::<crate::MaterialRange>()),
+                Some(m.render_roles.capacity()*std::mem::size_of::<crate::render_roles::Range>())]
+                .into_iter().try_fold(0usize,|sum,n|sum.checked_add(n?))
+        };
+        let growth=[next(target.vertices.len(),source.vertices.len(),std::mem::size_of::<crate::Vertex>()),
+            next(target.double_sided.len(),source.double_sided.len(),std::mem::size_of::<std::ops::Range<usize>>()),
+            next(target.visibility.len(),source.visibility.len(),std::mem::size_of::<crate::VisibilityRange>()),
+            next(target.materials.len(),source.materials.len(),std::mem::size_of::<crate::MaterialRange>()),
+            next(target.render_roles.len(),source.render_roles.len(),std::mem::size_of::<crate::render_roles::Range>())]
+            .into_iter().try_fold(0usize,|sum,n|sum.checked_add(n?)).context("R1 render growth overflow")?;
+        let peak=owned(target).and_then(|a|owned(&source).and_then(|b|a.checked_add(b))).and_then(|n|n.checked_add(growth)).context("R1 render overlap overflow")?;
+        ensure!(n<=524_288&&peak<=64*1024*1024,"R1 aggregate render append budget: vertices={n} overlap={peak}");
         target
             .vertices
             .try_reserve_exact(n.saturating_sub(target.vertices.len()))?;
@@ -286,6 +306,10 @@ pub(super) fn append(target: &mut Mesh, source: Mesh, captured: bool) -> Result<
             target.vertices.capacity() <= 524_288,
             "R1 render allocation limit"
         );
+        target.double_sided.try_reserve_exact(source.double_sided.len())?;
+        target.visibility.try_reserve_exact(source.visibility.len())?;
+        target.materials.try_reserve_exact(source.materials.len())?;
+        target.render_roles.try_reserve_exact(source.render_roles.len())?;
     }
     target.append(source);
     Ok(())
