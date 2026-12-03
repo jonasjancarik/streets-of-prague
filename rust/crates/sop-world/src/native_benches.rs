@@ -460,136 +460,6 @@ impl Bench {
             + 2 * size_of::<usize>()
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{AssetSource, tile_job::TileBytes};
-    use std::{
-        future::Future,
-        path::PathBuf,
-        task::{Context, Poll, Waker},
-    };
-    struct Files(PathBuf);
-    impl AssetSource for Files {
-        async fn read(&self, p: &str) -> Result<Vec<u8>> {
-            Ok(std::fs::read(self.0.join(p))?)
-        }
-        async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
-            match self.read(p).await {
-                Ok(v) => Ok(Some(v)),
-                Err(e)
-                    if e.downcast_ref::<std::io::Error>()
-                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
-                {
-                    Ok(None)
-                }
-                Err(e) => Err(e),
-            }
-        }
-    }
-    fn ready<T>(f: impl Future<Output = T>) -> T {
-        let mut f = std::pin::pin!(f);
-        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-            Poll::Ready(v) => v,
-            _ => panic!("local file future"),
-        }
-    }
-    #[test]
-    fn actual_home_starter_and_dense_benches_keep_all_rows_and_source_standing_cells() {
-        let files =
-            Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
-        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
-        let catalogue = Arc::new(
-            Catalogue::decode(
-                index.clone(),
-                &ready(files.read("street-furniture.json")).unwrap(),
-                &ready(files.read("lamps.bin.gz")).unwrap(),
-            )
-            .unwrap(),
-        );
-        assert_eq!(catalogue.mapped_benches(), 327);
-        let context = Arc::new(ready(TileSources::fetch(&files)).unwrap());
-        let model = PreparedBenches::prepare().unwrap();
-        for (tile, count) in [(TileId(2, 1), 2), (TileId(1, 2), 42)] {
-            let bytes = ready(TileBytes::fetch(&files, &index, tile))
-                .unwrap()
-                .with_source_ground();
-            let p = bytes
-                .build_r1(index.clone(), Some(context.clone()), None, || false)
-                .unwrap();
-            let json = ready(files.read(&format!("tiles/{}_{}.json", tile.0, tile.1))).unwrap();
-            let receipt = Arc::new(
-                prepare(
-                    p.world.clone(),
-                    &json,
-                    Some(&context),
-                    catalogue.clone(),
-                    p.source_digest,
-                    || false,
-                )
-                .unwrap(),
-            );
-            assert_eq!(receipt.instances().len(), count);
-            assert!(receipt.owns(&p.world, &catalogue));
-            if tile == TileId(2, 1) {
-                assert_eq!(
-                    receipt
-                        .instances()
-                        .iter()
-                        .map(|i| i.row)
-                        .collect::<Vec<_>>(),
-                    [899, 907]
-                );
-            }
-            let i = receipt.instances()[0];
-            let desc = Bench::from_receipt(
-                &receipt,
-                &p.world,
-                Ticket {
-                    tile,
-                    generation: 1,
-                },
-                i.row,
-                &model,
-            )
-            .unwrap();
-            assert!(
-                desc.owns_model(&model) && desc.owns_world(&p.world) && desc.owns_receipt(&receipt)
-            );
-            assert_eq!(desc.row(), i.row);
-            assert!((desc.model_matrix().w_axis.y - (i.spot[2] - 0.04)).abs() < 1e-10);
-            let [w, h] = receipt.geo.dimensions();
-            let c = receipt
-                .cells
-                .iter()
-                .find(|c| {
-                    c.row == i.row && receipt.cells.iter().filter(|o| o.cell == c.cell).count() == 1
-                })
-                .unwrap();
-            let (x, y) = (
-                (c.cell as usize % w) as f64 * 0.5 + 0.25 - receipt.geo.origin[0],
-                receipt.geo.size[1]
-                    - ((c.cell as usize / w) as f64 * 0.5 + 0.25)
-                    - receipt.geo.origin[1],
-            );
-            assert!(c.cell < (w * h) as u32);
-            assert_eq!(receipt.standing_cell(17, x, y, 0, |_| false), 255);
-            assert_eq!(receipt.standing_cell(17, x, y, 0, |row| row == i.row), 17);
-            assert_eq!(receipt.standing_cell(255, x, y, 0, |_| true), 255);
-            assert_eq!(receipt.standing_cell(17, x, y, 1, |_| false), 17);
-            eprintln!(
-                "Actual Source bench tile={tile:?} rows={count} retained={} staging={} work={} cells={} descriptor={} model={} catalogue={}",
-                receipt.retained_bytes(),
-                receipt.staging_bytes(),
-                receipt.work(),
-                receipt.cells.len(),
-                desc.retained_bytes(),
-                model.retained_bytes(),
-                catalogue.retained_bytes()
-            );
-        }
-    }
-}
 /// Authenticated immutable Source rigid-box layer. Deliberately uses
 /// looseFurniture.boxOf, never the detailed display triangles.
 pub struct Collision {
@@ -748,5 +618,136 @@ impl Receipt {
             triangles,
             rows,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AssetSource, tile_job::TileBytes};
+    use std::{
+        future::Future,
+        path::PathBuf,
+        task::{Context, Poll, Waker},
+    };
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+        async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+            match self.read(p).await {
+                Ok(v) => Ok(Some(v)),
+                Err(e)
+                    if e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    Ok(None)
+                }
+                Err(e) => Err(e),
+            }
+        }
+    }
+    fn ready<T>(f: impl Future<Output = T>) -> T {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(v) => v,
+            _ => panic!("local file future"),
+        }
+    }
+    #[test]
+    fn actual_home_starter_and_dense_benches_keep_all_rows_and_source_standing_cells() {
+        let files =
+            Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let catalogue = Arc::new(
+            Catalogue::decode(
+                index.clone(),
+                &ready(files.read("street-furniture.json")).unwrap(),
+                &ready(files.read("lamps.bin.gz")).unwrap(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(catalogue.mapped_benches(), 327);
+        let context = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        let model = PreparedBenches::prepare().unwrap();
+        for (tile, count) in [(TileId(2, 1), 2), (TileId(1, 2), 42)] {
+            let bytes = ready(TileBytes::fetch(&files, &index, tile))
+                .unwrap()
+                .with_source_ground();
+            let p = bytes
+                .build_r1(index.clone(), Some(context.clone()), None, || false)
+                .unwrap();
+            let json = ready(files.read(&format!("tiles/{}_{}.json", tile.0, tile.1))).unwrap();
+            let receipt = Arc::new(
+                prepare(
+                    p.world.clone(),
+                    &json,
+                    Some(&context),
+                    catalogue.clone(),
+                    p.source_digest,
+                    || false,
+                )
+                .unwrap(),
+            );
+            assert_eq!(receipt.instances().len(), count);
+            assert!(receipt.owns(&p.world, &catalogue));
+            if tile == TileId(2, 1) {
+                assert_eq!(
+                    receipt
+                        .instances()
+                        .iter()
+                        .map(|i| i.row)
+                        .collect::<Vec<_>>(),
+                    [899, 907]
+                );
+            }
+            let i = receipt.instances()[0];
+            let desc = Bench::from_receipt(
+                &receipt,
+                &p.world,
+                Ticket {
+                    tile,
+                    generation: 1,
+                },
+                i.row,
+                &model,
+            )
+            .unwrap();
+            assert!(
+                desc.owns_model(&model) && desc.owns_world(&p.world) && desc.owns_receipt(&receipt)
+            );
+            assert_eq!(desc.row(), i.row);
+            assert!((desc.model_matrix().w_axis.y - (i.spot[2] - 0.04)).abs() < 1e-10);
+            let [w, h] = receipt.geo.dimensions();
+            let c = receipt
+                .cells
+                .iter()
+                .find(|c| {
+                    c.row == i.row && receipt.cells.iter().filter(|o| o.cell == c.cell).count() == 1
+                })
+                .unwrap();
+            let (x, y) = (
+                (c.cell as usize % w) as f64 * 0.5 + 0.25 - receipt.geo.origin[0],
+                receipt.geo.size[1]
+                    - ((c.cell as usize / w) as f64 * 0.5 + 0.25)
+                    - receipt.geo.origin[1],
+            );
+            assert!(c.cell < (w * h) as u32);
+            assert_eq!(receipt.standing_cell(17, x, y, 0, |_| false), 255);
+            assert_eq!(receipt.standing_cell(17, x, y, 0, |row| row == i.row), 17);
+            assert_eq!(receipt.standing_cell(255, x, y, 0, |_| true), 255);
+            assert_eq!(receipt.standing_cell(17, x, y, 1, |_| false), 17);
+            eprintln!(
+                "Actual Source bench tile={tile:?} rows={count} retained={} staging={} work={} cells={} descriptor={} model={} catalogue={}",
+                receipt.retained_bytes(),
+                receipt.staging_bytes(),
+                receipt.work(),
+                receipt.cells.len(),
+                desc.retained_bytes(),
+                model.retained_bytes(),
+                catalogue.retained_bytes()
+            );
+        }
     }
 }
