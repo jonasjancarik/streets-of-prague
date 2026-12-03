@@ -1147,9 +1147,12 @@ impl State {
     }
     pub fn finish_r2_anchor(&mut self,epoch:u64,dt:f64,anchor:[[f64;4];4])->Result<bool>{
         FixedClock::scripted(dt)?;ensure!(self.r2_requested&&epoch==self.epoch,"R2 contact-anchor epoch");
-        if self.before.take().is_none(){return Ok(false);}
         let scene=self.scene.as_mut().context("R2 CPU owner absent")?;
+        // The Scene owns the solved receipt. A streamed Source consumer can
+        // discard the pre-solve anchor while retaining its same-step tail.
+        if !scene.r2_pending_contacts(){return Ok(false);}
         scene.acknowledge_r2(epoch).map_err(|e|anyhow::anyhow!("R2 contact receipt: {e:?}"))?;
+        self.before=None;
         self.knocks=self.knocks.checked_add(scene.knocks().len() as u64).context("R2 knock sequence exhausted")?;
         if !scene.knocks().is_empty(){self.last_knocks.clear();self.last_knocks.extend_from_slice(scene.knocks());}
         self.refresh_demands(anchor)?;Ok(true)

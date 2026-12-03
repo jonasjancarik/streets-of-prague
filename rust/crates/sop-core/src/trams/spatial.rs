@@ -46,7 +46,7 @@ impl Pool {
             .ok_or(NetworkError::Limit("tram spatial bytes"))
     }
     pub fn new(capacity: usize) -> Result<Self, NetworkError> {
-        if capacity == 0 || capacity > super::MAX_TRAMS * 3 {
+        if capacity == 0 {
             return Err(NetworkError::Limit("tram spatial cells"));
         }
         Self::bytes_for(capacity)?;
@@ -64,6 +64,26 @@ impl Pool {
             free_buckets: Vec::with_capacity(capacity),
             capacity,
         })
+    }
+    /// Graph-backed detached actors retain the SAME node and bucket indices.
+    /// Only the lookup table is rehashed; query/member order never changes.
+    pub fn expanded(&self, capacity: usize) -> Result<Self, NetworkError> {
+        if capacity < self.capacity {
+            return Err(NetworkError::Invalid("tram spatial shrink"));
+        }
+        let mut next = Self::new(capacity)?;
+        next.nodes.extend_from_slice(&self.nodes);
+        next.buckets.extend_from_slice(&self.buckets);
+        next.free_nodes.extend_from_slice(&self.free_nodes);
+        next.free_buckets.extend_from_slice(&self.free_buckets);
+        for old in self.index.iter().filter(|v| v.key > DELETED) {
+            let (i, found) = next.slot(old.key)?;
+            if found {
+                return Err(NetworkError::Invalid("tram repeated spatial bucket"));
+            }
+            next.index[i] = *old;
+        }
+        Ok(next)
     }
     pub fn retained_bytes(&self) -> usize {
         self.nodes.capacity() * size_of::<Node>()

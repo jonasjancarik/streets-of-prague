@@ -25,6 +25,7 @@ pub enum Cabin<'a> {
     Sedan(&'a PreparedFormedSedan),
     Ambulance(&'a sop_world::models::ambulance_service::PreparedAmbulance),
     Fire(&'a sop_world::models::fire_service::PreparedFire),
+    Bus(&'a sop_world::models::bus_service::PreparedBuses),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -56,7 +57,7 @@ pub struct Frame {
     pub visibility: VisibilityPolicy,
 }
 
-/// Fully seated original Hatch/default Sedan only. The caller must pass the
+/// Fully seated canonical prepared body only. The caller must pass the
 /// genuine BodyFrame transform paired with the actual prepared body. Inactive
 /// and Unready use the existing chase path; malformed inputs are diagnostics.
 /// All work is bounded by 57 layout scalars and fixed-size vector/matrix math.
@@ -66,10 +67,11 @@ pub fn frame(game: &Game, cabin: Cabin<'_>, body: Transform) -> Result<Frame, Er
     }
     let chassis = game.car.four_wheel().ok_or(Error::UnsupportedBody)?;
     if chassis.body_style != BodyStyle::Default
-        || !matches!(chassis.class, FourWheelClass::Hatch | FourWheelClass::Sedan | FourWheelClass::Ambulance | FourWheelClass::Fire)
+        || !matches!(chassis.class, FourWheelClass::Hatch | FourWheelClass::Sedan | FourWheelClass::Ambulance | FourWheelClass::Bus | FourWheelClass::Minibus | FourWheelClass::Fire)
         || (chassis.class == FourWheelClass::Sedan
             && !sop_core::traffic::CityVehicle::supported_player_four_wheel(&game.car))
         || (chassis.class==FourWheelClass::Ambulance&&!sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car))
+        || (matches!(chassis.class,FourWheelClass::Bus|FourWheelClass::Minibus)&&!sop_core::traffic::CityVehicle::supported_bus_body(&game.car))
         || (chassis.class==FourWheelClass::Fire&&!sop_core::traffic::CityVehicle::supported_fire_body(&game.car))
     {
         return Err(Error::UnsupportedBody);
@@ -91,6 +93,15 @@ pub fn frame(game: &Game, cabin: Cabin<'_>, body: Transform) -> Result<Frame, Er
         Cabin::Fire(p) if chassis.class==FourWheelClass::Fire=>{
             if p.metadata.vr_cab!=[0.95,2.4]||p.metadata.pages.iter().any(|page|page.part.driver_seat.is_some()){return Err(Error::InvalidCabin);}
             let d=game.car.dimensions();[d.length/2.-p.metadata.vr_cab[0],p.metadata.vr_cab[1],-(d.width/2.-0.6)]
+        }
+        Cabin::Bus(p) if matches!(chassis.class,FourWheelClass::Bus|FourWheelClass::Minibus)=>{
+            let kind=usize::from(chassis.class==FourWheelClass::Minibus);
+            let b=&p.metadata.bodies[kind];let d=game.car.dimensions();
+            if b.kind!=game.car.body_key()||b.spec.length!=d.length||b.spec.width!=d.width||b.pages[1].driver_seat.is_none(){return Err(Error::InvalidCabin);}
+            // Source main.ts VR_CAB fallback: these procedural bodies do not
+            // publish VR_SEAT.frame, even though their street donor has a seat.
+            let cab=if kind==0{[1.1,1.95]}else{[1.05,1.85]};
+            [d.length/2.-cab[0],cab[1],-(d.width/2.-0.6)]
         }
         _ => return Err(Error::UnsupportedBody),
     };

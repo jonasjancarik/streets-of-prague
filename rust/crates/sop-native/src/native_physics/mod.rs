@@ -36,11 +36,11 @@ use sop_world::{
 use std::sync::Arc;
 
 pub const DT: f64 = backend::DT;
-/// Pure R1 retains its prepaid96MiB Scene. R2 requires a real128MiB
-/// reservation from the same768MiB cache before allocating its larger union.
+/// Pure R1 retains its prepaid96MiB Scene. R2 requires a real144MiB
+/// reservation from its prepaid816MiB cache before allocating its larger union.
 pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
 pub const R2_OWNER_RECORD_BYTES:usize=19*1024*1024;
-pub const R2_SHAPE_BYTES:usize=109*1024*1024;
+pub const R2_SHAPE_BYTES:usize=125*1024*1024;
 /// Same shared32 props and baseline R1 proxy, independent of R2 actor cuboids.
 fn base_shape_capacity_bytes(limits:Limits)->usize {(limits.props+1)*128}
 #[derive(Clone, Copy, Debug, PartialEq)]

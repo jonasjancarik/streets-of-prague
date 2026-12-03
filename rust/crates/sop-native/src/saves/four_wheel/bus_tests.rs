@@ -21,6 +21,13 @@ fn actual_bus_minibus_source_capture_restore_keeps_fields_and_private_vacancy() 
         game.driving = true;
         game.car = Car::from_profile(profile(class, None).unwrap(), 1., -179., 0.7).unwrap();
         game.car.damage = 8.5;
+        // Actual R26 Source bus save failed after its rear contact dent, even
+        // though the same undented class already restored. Preserve the dent
+        // and broken lamp through decoding AND genuine private owner creation.
+        game.car.restore_dents(sop_core::damage::DentState::from_saved(Some(&[sop_core::damage::Blow{
+            x:-game.car.dimensions().length/2.,y:0.5,z:0.5965636552880746,dx:0.9999963233026395,dy:0.,dz:0.0027117118583781397,depth:0.18697399880830962,r:0.8987364956778927,landed:false,
+        }]),8,false).unwrap()).unwrap();
+        let dents=*game.car.damage_state().unwrap();
         let capture = |game: &Game, base: Option<Arc<SaveData>>| {
             WriteJob {
                 root: PathBuf::new(),
@@ -90,6 +97,7 @@ fn actual_bus_minibus_source_capture_restore_keeps_fields_and_private_vacancy() 
                 .unwrap();
         assert_eq!(loaded.vehicle.car.four_wheel().unwrap().class, class);
         assert_eq!(loaded.vehicle.car.damage, 8.5);
+        assert_eq!(loaded.vehicle.car.damage_state(),Some(&dents));
         assert!(loaded.vehicle.car.physical.is_none());
         let budget = sop_core::network::GraphBudget::new(Default::default());
         let ids = sop_core::city_identity::CityIds::new(&budget, 4).unwrap();
@@ -106,5 +114,6 @@ fn actual_bus_minibus_source_capture_restore_keeps_fields_and_private_vacancy() 
         assert!(city.empty_source_bus());
         assert!(!city.pending_bus_driver());
         assert!(!city.has_empty_cabin());
+        assert_eq!(city.car.damage_state(),Some(&dents));
     }
 }

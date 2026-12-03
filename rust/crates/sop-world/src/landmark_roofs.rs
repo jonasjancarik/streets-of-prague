@@ -267,21 +267,21 @@ impl LandmarkRoofs {
                 .sum::<usize>()
     }
 }
-struct Document<'a> {
-    json: &'a Value,
-    bin: &'a [u8],
+pub(crate) struct Document<'a> {
+    pub(crate) json: &'a Value,
+    pub(crate) bin: &'a [u8],
 }
-struct Accessor<'a> {
-    json: &'a Value,
+pub(crate) struct Accessor<'a> {
+    pub(crate) json: &'a Value,
     bytes: &'a [u8],
-    count: usize,
-    kind: usize,
-    normalized: bool,
+    pub(crate) count: usize,
+    pub(crate) kind: usize,
+    pub(crate) normalized: bool,
     stride: usize,
     size: usize,
 }
 impl<'a> Document<'a> {
-    fn accessor(&self, id: usize) -> Result<Accessor<'a>> {
+    pub(crate) fn accessor(&self, id: usize) -> Result<Accessor<'a>> {
         let a = self.json["accessors"]
             .as_array()
             .unwrap()
@@ -302,13 +302,14 @@ impl<'a> Document<'a> {
         );
         let kind = integer(a, "componentType")?;
         let size = match kind {
-            5121 => 1,
+            5120 | 5121 => 1,
             5122 | 5123 => 2,
             5125 | 5126 => 4,
             _ => anyhow::bail!("unsupported landmark component"),
         };
         let components = match a["type"].as_str() {
             Some("SCALAR") => 1,
+            Some("VEC2") => 2,
             Some("VEC3") => 3,
             _ => anyhow::bail!("unsupported landmark accessor shape"),
         };
@@ -364,16 +365,19 @@ impl<'a> Document<'a> {
     }
 }
 impl Accessor<'_> {
-    fn component(&self, at: usize, axis: usize) -> f64 {
+    pub(crate) fn component(&self, at: usize, axis: usize) -> f64 {
         let offset = at * self.stride + axis * self.size;
         if self.kind == 5126 {
             f32::from_le_bytes(self.bytes[offset..offset + 4].try_into().unwrap()) as f64
-        } else {
+        } else if self.kind==5122 {
             (i16::from_le_bytes(self.bytes[offset..offset + 2].try_into().unwrap()) as f64 / 32767.)
                 .max(-1.)
-        }
+        }else if self.kind==5120{(f64::from(self.bytes[offset]as i8)/127.).max(-1.)}
+        else if self.kind==5123{let v=f64::from(u16::from_le_bytes(self.bytes[offset..offset+2].try_into().unwrap()));if self.normalized{v/65535.}else{v}}
+        else if self.kind==5121{let v=f64::from(self.bytes[offset]);if self.normalized{v/255.}else{v}}
+        else{f64::from(u32::from_le_bytes(self.bytes[offset..offset+4].try_into().unwrap()))}
     }
-    fn integer(&self, at: usize) -> Result<usize> {
+    pub(crate) fn integer(&self, at: usize) -> Result<usize> {
         let b = &self.bytes[at * self.stride..];
         Ok(match self.kind {
             5121 => b[0] as usize,
@@ -426,7 +430,7 @@ fn valid_matrix(m: Matrix) -> bool {
         && m[15] == 1.
 }
 // Three Matrix4.compose/multiplyMatrices and Vector3.applyMatrix4 operation order.
-fn compose(t: [f64; 3], q: [f64; 4], s: [f64; 3]) -> Matrix {
+pub(crate) fn compose(t: [f64; 3], q: [f64; 4], s: [f64; 3]) -> Matrix {
     let [x, y, z, w] = q;
     let (x2, y2, z2) = (x + x, y + y, z + z);
     let (xx, xy, xz, yy, yz, zz, wx, wy, wz) = (
@@ -459,14 +463,14 @@ fn compose(t: [f64; 3], q: [f64; 4], s: [f64; 3]) -> Matrix {
         1.,
     ]
 }
-fn multiply(a: Matrix, b: Matrix) -> Matrix {
+pub(crate) fn multiply(a: Matrix, b: Matrix) -> Matrix {
     std::array::from_fn(|i| {
         let r = i % 4;
         let c = i / 4 * 4;
         a[r] * b[c] + a[4 + r] * b[c + 1] + a[8 + r] * b[c + 2] + a[12 + r] * b[c + 3]
     })
 }
-fn transform(m: Matrix, [x, y, z]: [f64; 3]) -> [f64; 3] {
+pub(crate) fn transform(m: Matrix, [x, y, z]: [f64; 3]) -> [f64; 3] {
     let w = 1. / (m[3] * x + m[7] * y + m[11] * z + m[15]);
     [
         (m[0] * x + m[4] * y + m[8] * z + m[12]) * w,

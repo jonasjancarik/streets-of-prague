@@ -34,6 +34,7 @@ pub mod stop_bank;
 pub mod funicular;
 pub mod traffic;
 pub mod headlights;
+pub mod landmarks;
 pub mod traffic_drivers;
 pub use hatch::{HatchDraw, HatchFittings, HatchSurface, HatchVertex, PreparedHatch};
 mod parachute;

@@ -2,6 +2,95 @@
 
 ## Playable integration checkpoint, 3 December
 
+**Current integrated gameplay:** R29 `1b6b21f0`, native source`15abebd7`,
+builds feature/default all-target strict, release and shared Wasm in one batch
+(108.97/50.59/181.98/19.79s). Authentic Theatre porch walking, textured Eye/TPV/top
+and paused same-state GPU recovery pass `1796296446443-25412`; four views reviewed.
+The complete owned Bus lifecycle now passes `1796323596249-12972` on the SAME
+binary: actual176 passenger/takeover, driver cab, doors, driving, return and
+Source menu/fresh restoration. The earlier cab check only omitted the encoded
+ID's reserved+3; observer`10c97bb5` fixes it without a Native rebuild. Real cab
+and TPV images were reviewed; audible-device/performance/global acceptance stays open.
+
+R29's clinical route now creates a genuine >14m/s Bike contact, injured ejected
+rider and real ambulance dispatch, then exposes an actual held-R2 completion bug.
+`e6524a5a` acknowledges the Scene's solved receipt after Source support resumes,
+independently of the discarded pre-solve anchor. A real Source solve/wait/early
+refusal/drain/ack-once/next-preflight CPU lifecycle passes; live care/carry/theft/
+restore is still pending. Fire and manual tram F remain owned complete features.
+
+The scheduled tram now progresses to219.6s, then its genuine six required support
+Worlds exceed the prior109MiB shape allowance. The complete actual six cooks are
+117,825,232B/51layers; their install reproduces the old Limit. The measured R2
+allocation becomes144MiB (19records+125shapes), with816MiB cache preserving the
+same672MiB outside Scene. Pure R1 remains96/768MiB; geometry, actor/collider/query
+caps and GPU budget are unchanged. The six complete installs pass the new bound;
+combined executable/device qualification remains open. Distant optional detail
+also stops reclaiming other wanted Worlds: their repeated reload/upgrades caused
+64 walking replans by48.8s on R29. Required collision/actor/passage support still
+may reclaim room. The funicular remains an unfinished whole lifecycle.
+
+Column/Hus Square's first real walk `1796323698281-8040` is FAILED: ordinary
+cold parking places the Original car across its first selected connector. The
+World owner is correcting ordinary approach/preflight and completing authenticated
+Radnice/Mikulas shared-solid and later Tyn cross-tile replacement. All19/8 assets
+remain required; coarse refusals are not feature completion.
+
+R28's three police-uniform image-label failures and old clinical-target failure
+remain preserved;`a3e3f71d` retains the renderer's authored police identity,
+with the affected actual Source-role CPU regression passing. Earlier Andel,
+bench, one-star and unchanged vehicle/save/browser receipts are reused. Browser
+actual-impact haptics/shared Wasm are integrated; actual host/hardware/fullB1,
+all remaining stages4–10 and platform/performance/audio gates remain open.
+
+**Earlier accepted checkpoint:** R27d `7d65b63d` / source`15c79a10`
+builds (feature strict reused50.82s, default strict16.75s, release202.86s,
+shared Wasm23.01s). Anděl receipt`1796292598043-4916` passes ordinary
+Source walking/platform/frontage, Hatch entry/reverse shatter,160 emitted chips,
+three standing/broken views and paused same-state GPU recovery. Its earlier
+`1796291718416-15052` failed because the observer accepted graphics readiness
+before actual ground/page/frame readiness; that failed receipt stays unchanged.
+The occupied Hatch's backward Eye view is seat-occluded and is not an unobstructed
+shelter appearance claim. Standing pedestrian Eye and normal overhead/TPV were reviewed.
+
+Actual contact continuation`e3d6ff66` passes five R2 cycle/navigation checks
+and seven real2438-edge events with original birth state/11 RNG draws and one
+chosen additional support World. On R27d the funicular now reaches genuine boarding,
+three views and same-owner paused GPU recovery; later at281.5s its real dense-tree
+standing preflight fails Limit (`1796291763893-412`). Scheduled tram instead
+fails Motion(Sequence) after61s (`1796291898224-21080`). These are still failed
+whole lifecycles. Integration owns tree work; Transit owns the exact contact phase.
+
+The next candidate includes the measured dense-tree repair `a0904103` and
+tram contact-order repair `b8f5e297`. All2726 Source rows/eight captured body roots
+fit49276/65536 work with conservative class dimensions/1.3m sweeps; real upper
+wood, empty-crown rejection and canonical cold cooks still pass. Fixed template
+metadata grows64B (4376B total), charged by the existing actual-size invoice.
+Tram CPU checks preserve actual Source/solved contact coverage while rejecting
+unrelated broadphase candidates without false Sequence. Both ordinary lifecycles
+still need the combined executable; no FPS or global qualification is claimed.
+
+Bus damaged Source restore and authentic driver Eye are now integrated as
+`744e82a0`, with both-class captured dent/private-owner and actual13.38MB cab
+CPU checks returned. Real menu/fresh restore and device Eye acceptance remain open.
+The ambulance's first actual two-role run caught the old male-only uniform loader;
+`cafb923a` permits the authored service roles through the same body material.
+Actual male10/female05 assets and pose reuse now pass:54,721,059B retained aggregate,
+50,737,844B for the two crew GPU banks,218,103,808B worker and no extra GPU-phase
+loan. Existing opaque Source save/private-vacancy test caught generic restored
+cabin provenance;`ddf54757` fixes that service proof, and the same test plus
+actual authored ambulance cab now execute and pass. Clinical R27d remains failed
+at the old loader; no device/clinical pass is claimed by these CPU results.
+
+Secondary browser impact feedback is integrated with actual shared fixed-step
+impact strength, Source preference/phone patterns and bounded standard/XR actuators.
+Nine synthetic Node adapter checks pass; new Wasm, real browser and physical haptic
+qualification remain open. See [browser haptics](rust-browser-haptics.md).
+
+Earlier 3 December checkpoints below retain their original scope; future-tense
+assignment statements there are superseded by [the current critical path](rust-parallel-work.md#current-critical-path-3-december).
+
+
 Whole ambulance policy/runtime/render/audio/HUD/save wiring is merged as
 `3cdad0a5`, with the authentic member0 male10/member1 female05 role companion
 `988a84f4`. Clinical device qualification remains open; actual two-role resource

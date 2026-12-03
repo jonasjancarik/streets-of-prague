@@ -325,6 +325,9 @@ impl ForegroundPoses {
         }
         let a = game.walker.animation;
         let bus_seat=bodies.and_then(|b|b.bus_seat);
+        if game.driving&&game.view==View::Eye&&bus_seat.is_some(){
+            renderer.detailed_avatar_visible(false)?;controller.release(&prepared.source)?;return Ok(());
+        }
         let seat = if game.driving && bus_seat.is_some(){bus_seat}else if game.driving && four_wheel.is_some() {
             let picture = city.as_ref().context("actual city cabin picture absent")?;
             picture.packet.seat(

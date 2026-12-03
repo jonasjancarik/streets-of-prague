@@ -5,6 +5,7 @@ pub(crate) enum Phase {
     Brigade,
     Medical,
     Cannon,
+    TramDoors,
     Contacts,
     Fires,
 }

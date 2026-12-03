@@ -6,6 +6,11 @@
     "world": {
       "reader": "sop-app/src/mvp.rs load_streamed_with_facades (--stream)",
       "files": [
+        "national-theatre.glb",
+        "old-town-sloup.glb",
+        "jan-hus.glb",
+        "old-town-radnice.glb",
+        "old-town-mikulas.glb",
         "figures.glb",
         "cars.glb",
         "hatch-street.glb",

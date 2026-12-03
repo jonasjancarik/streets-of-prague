@@ -486,7 +486,7 @@ pub enum SavedGamesAction {
 
 #[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum TramKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next,Previous}
+pub enum TramKey{Interact,Ticket,Ticket30,Ticket90,TicketDay,TicketThreeDays,Next,Previous,Takeover,Doors,Left,Straight,Right,Bell}
 
 #[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 #[serde(rename_all="snake_case")]

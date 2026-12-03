@@ -1,0 +1,359 @@
+use crate::{AssetSource, MapIndex, streaming::TileId, tile_job::TileBytes};
+use std::{
+    future::Future,
+    path::PathBuf,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+};
+struct Files(PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+        crate::validate_path(p)?;
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+fn ready<F: Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        Poll::Pending => panic!("immediate actual Source files"),
+    }
+}
+#[test]
+fn actual_theatre_world_replaces_exact_ipr_roof_and_porch_with_complete_authored_ir() {
+    use sop_core::play::Ground;
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files(public.join("data/praha_now"));
+    let assets = Files(public);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let id = TileId(54, 61);
+    let old = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .build_with_sources(index.clone(), Some(sources.clone()))
+        .unwrap();
+    assert!(old.world.landmarks.replacements.is_empty());
+    let mut bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap();
+    ready(bytes.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+    ready(bytes.fetch_landmarks(&assets, &index, &sources, &[])).unwrap();
+    let candidate = bytes
+        .build_r1(index.clone(), Some(sources.clone()), None, || false)
+        .unwrap();
+    assert!(
+        candidate.world.landmarks.errors.is_empty(),
+        "{:?}",
+        candidate.world.landmarks.errors
+    );
+    let models = &candidate.world.landmarks.replacements;
+    assert_eq!(models.len(), 1);
+    let p = &models[0];
+    assert_eq!(p.model.name.as_ref(), "divadlo");
+    assert_eq!(p.parents, (0..710).collect::<Vec<_>>());
+    assert_eq!(p.solids, [3]);
+    assert_eq!(p.houses, [3, 41, 42]);
+    let ir = candidate.physics.as_ref().unwrap().as_ref().unwrap();
+    let authored = ir
+        .layers()
+        .iter()
+        .filter(|l| l.provenance() == crate::physics_source::Provenance::Landmark)
+        .collect::<Vec<_>>();
+    assert_eq!(authored.len(), 1);
+    assert_eq!(
+        authored[0].triangles().len() + authored[0].degenerate_triangles(),
+        p.model.triangles.len()
+    );
+    assert!(candidate.world.rooftop_owned(-3728., 2355.).is_finite());
+    // Authentic carriage porch. The old survey/outline obstruction remains in
+    // the still-held old World while the authored entrance can become walkable.
+    let samples = (0..23)
+        .flat_map(|i| (0..24).map(move |j| [-3757. + j as f64 * 0.5, 2386. + i as f64 * 0.5]))
+        .filter(|p| old.world.solid(p[0], p[1]) && !candidate.world.solid(p[0], p[1]))
+        .collect::<Vec<_>>();
+    for p in [
+        [-3754., 2390.],
+        [-3752., 2392.],
+        [-3750., 2392.],
+        [-3749., 2393.],
+    ] {
+        eprintln!(
+            "PORCH {:?} old={} new={} ground={} roof={}",
+            p,
+            old.world.solid(p[0], p[1]),
+            candidate.world.solid(p[0], p[1]),
+            candidate.world.ground(p[0], p[1]),
+            candidate.world.rooftop_owned(p[0], p[1])
+        );
+    }
+    assert!(!samples.is_empty(), "actual Theatre porch opening absent");
+    let wall_faces = p
+        .model
+        .triangles
+        .iter()
+        .filter(|ids| {
+            let v = ids.map(|i| p.model.positions[i as usize]);
+            let x = v.iter().map(|p| p[0]).sum::<f64>() / 3.;
+            let y = -v.iter().map(|p| p[2]).sum::<f64>() / 3.;
+            let floor = candidate.world.ground(x, y);
+            let lo = v.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+            let hi = v.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+            hi - lo > 1. && lo < floor + 1.5 && hi > floor + 0.2 && candidate.world.solid(x, y)
+        })
+        .count();
+    assert!(
+        wall_faces > 0,
+        "actual low authored wall triangles lost their raster collision"
+    );
+    for (x, y) in [(-3752., 2392.), (-3750., 2392.)] {
+        assert!(
+            !candidate.world.solid(x, y),
+            "actual carriage passage must remain clear"
+        );
+        assert!(candidate.world.rooftop_owned(x, y) > candidate.world.ground(x, y) + 4.);
+    }
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&ready(files.read("tiles/54_61.json")).unwrap()).unwrap();
+    let edge = metadata["walk"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "1548825606>1548825608>0")
+        .unwrap();
+    let points = edge["pts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| [p[0].as_f64().unwrap(), p[1].as_f64().unwrap()])
+        .collect::<Vec<_>>();
+    for segment in points.windows(2) {
+        let length = (segment[1][0] - segment[0][0]).hypot(segment[1][1] - segment[0][1]);
+        let steps = (length * 4.).ceil() as usize;
+        for n in 0..=steps {
+            let f = n as f64 / steps as f64;
+            let p = std::array::from_fn::<_, 2, _>(|k| {
+                segment[0][k] + (segment[1][k] - segment[0][k]) * f
+            });
+            assert!(
+                !sop_core::play::foot_blocked(&candidate.world, p[0], p[1]),
+                "actual Source porch walk footprint blocked at {p:?}"
+            );
+        }
+    }
+    assert!(candidate.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES);
+    assert!(old.world.landmarks.replacements.is_empty());
+    eprintln!(
+        "Theatre whole Source PASS parents={} modelTriangles={} candidateCPU={} modelCPU={} modelGPU={} porch_clear={:?} shell={:?}",
+        p.parents.len(),
+        p.model.triangles.len(),
+        candidate.cpu_budget_bytes,
+        p.model.retained_bytes(),
+        p.model.gpu_bytes(),
+        samples.first(),
+        candidate.shell.as_ref().map(|p| p.is_some())
+    );
+    // A later source recapture reuses the admitted immutable model; its genuine
+    // atlas/geometry is also what GPU recovery uploads, without another decode.
+    let mut next = ready(TileBytes::fetch(&files, &index, id)).unwrap();
+    ready(next.fetch_landmarks(&assets, &index, &sources, models)).unwrap();
+    let next = next.build_r1(index, Some(sources), None, || false).unwrap();
+    assert_eq!(next.world.landmarks.replacements.len(), 1);
+    assert!(Arc::ptr_eq(
+        &p.model,
+        &next.world.landmarks.replacements[0].model
+    ));
+    assert_eq!(p.digest, next.world.landmarks.replacements[0].digest);
+}
+
+#[test]
+fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
+    use sop_core::play::{Ground, foot_blocked};
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files(public.join("data/praha_now"));
+    let assets = Files(public);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        crate::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let id = TileId(56, 64);
+    assert_eq!(
+        sources
+            .landmark_entries(id)
+            .unwrap()
+            .filter(|e| e.home == Some(id))
+            .count(),
+        5
+    );
+    let mut bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap();
+    ready(bytes.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+    ready(bytes.fetch_landmarks(&assets, &index, &sources, &[])).unwrap();
+    let tile = bytes
+        .with_standing_request(crate::standing_trees::Request::Requested)
+        .with_land_use_request(crate::land_use::Request::Requested)
+        .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+        .with_static_tram_request(crate::static_tram::Request::Requested)
+        .build_r1(
+            index.clone(),
+            Some(sources.clone()),
+            Some(catalogue.clone()),
+            || false,
+        )
+        .unwrap();
+    let world = &tile.world;
+    let bank = &world.landmarks;
+    assert!(bank.attempted,"current-World unsupported offers must settle before optional replanning");
+    assert_eq!(
+        bank.replacements
+            .iter()
+            .map(|p| p.model.name.as_ref())
+            .collect::<Vec<_>>(),
+        ["radnice", "mikulas", "hus", "sloup"]
+    );
+    assert_eq!(
+        bank.errors.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(),
+        ["tyn"]
+    );
+    assert!(bank.errors[0].1.contains("multi-tile"));
+    assert_eq!(bank.parents().len(), 1717);
+    assert_eq!(bank.replacements[0].parents.len(), 893);
+    assert_eq!(bank.replacements[1].parents.len(), 824);
+    assert_eq!(bank.replacements[0].partial_solids, [12]);
+    assert_eq!(bank.replacements[1].partial_solids, [7]);
+    assert!(bank.replacements[2].houses.is_empty());
+    assert_eq!(bank.replacements[3].houses, [101]);
+    assert!(
+        bank.replacements
+            .iter()
+            .all(|p| p.solids.is_empty() && p.model.owns(&index))
+    );
+    let baseline = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .with_standing_request(crate::standing_trees::Request::Requested)
+        .with_land_use_request(crate::land_use::Request::Requested)
+        .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+        .with_static_tram_request(crate::static_tram::Request::Requested)
+        .build_r1(index.clone(), Some(sources), Some(catalogue), || false)
+        .unwrap();
+    let m = &world.tiles[0].metadata;
+    let mut outside = [0usize; 2];
+    let mut inside = [0usize; 2];
+    let mut kept_other_rows = 0;
+    let mut overlapping = 0;
+    for r in 0..500 {
+        for c in 0..500 {
+            let p = [
+                m.r#box[0] + (c as f64 + 0.5) / 2.,
+                m.r#box[1] + (r as f64 + 0.5) / 2.,
+            ];
+            for (n, owner) in bank.replacements[..2].iter().enumerate() {
+                let row = owner.partial_solids[0] as usize;
+                if !crate::bounded::in_polygon(&m.solid[row], p[0], p[1]) {
+                    continue;
+                }
+                let cut = owner
+                    .footprints
+                    .iter()
+                    .any(|poly| crate::bounded::in_polygon(poly, p[0], p[1]));
+                if cut {
+                    inside[n] += 1;
+                    let other =
+                        m.solid.iter().enumerate().any(|(i, poly)| {
+                            i != row && crate::bounded::in_polygon(poly, p[0], p[1])
+                        });
+                    if other {
+                        overlapping += 1;
+                        assert!(
+                            world.solid(p[0], p[1]),
+                            "other overlapping Source row was erased {p:?}"
+                        );
+                    }
+                } else {
+                    outside[n] += 1;
+                    assert!(
+                        world.solid(p[0], p[1]),
+                        "neighbor part of genuine shared solid was erased {p:?}"
+                    );
+                }
+            }
+            let cut = bank.replacements.iter().any(|owner| {
+                owner
+                    .footprints
+                    .iter()
+                    .any(|poly| crate::bounded::in_polygon(poly, p[0], p[1]))
+            });
+            if !cut && baseline.world.solid(p[0], p[1]) {
+                kept_other_rows += 1;
+                assert!(
+                    world.solid(p[0], p[1]),
+                    "other Source contribution erased {p:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(inside, [6084, 4095]);
+    assert_eq!(outside, [7008, 4992]);
+    assert!(kept_other_rows > 12000);
+    eprintln!(
+        "Square partial solid integrity inside={inside:?} outside={outside:?} preserved_other={kept_other_rows} overlapping_other_rows={overlapping}"
+    );
+    let ir = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(
+        ir.layers()
+            .iter()
+            .filter(|l| l.provenance() == crate::physics_source::Provenance::PristineIpr)
+            .map(|l| l.triangles().len())
+            .sum::<usize>(),
+        14517
+    );
+    assert_eq!(
+        ir.layers()
+            .iter()
+            .filter(|l| l.provenance() == crate::physics_source::Provenance::Landmark)
+            .map(|l| l.triangles().len())
+            .sum::<usize>(),
+        62245
+    );
+    assert_eq!(world.passages.declared, 19);
+    assert!(world.passages.prepared.is_none());
+    assert!(
+        tile.shell.as_ref().unwrap().is_some()
+            && tile.land_use.as_ref().unwrap().is_some()
+            && tile.mapped_fences.as_ref().unwrap().is_some()
+            && tile.static_tram.as_ref().unwrap().is_some()
+    );
+    // Authentic footway to the Square, then a short clear plaza connector.
+    // Use Core's actual five probes, rather than a synthetic free-space path.
+    let route: [[f64; 2]; 3] = [[-3120.88, 3106.59], [-3145.8, 3098.19], [-3159., 3088.]];
+    for pair in route.windows(2) {
+        let length = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
+        let steps = (length * 4.).ceil() as usize;
+        for n in 0..=steps {
+            let f = n as f64 / steps as f64;
+            let p = std::array::from_fn::<_, 2, _>(|k| pair[0][k] + (pair[1][k] - pair[0][k]) * f);
+            assert!(
+                !foot_blocked(world, p[0], p[1]),
+                "actual square approach blocked {p:?}"
+            );
+            assert!(world.height(p[0], p[1]).is_finite());
+        }
+    }
+    assert!(tile.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES);
+    eprintln!(
+        "Square whole Source PASS ready=Radnice+Mikulas+Hus+Column fallback=Tyn CPU={} modelGPU={} sourceT={} sourceV={}",
+        tile.cpu_budget_bytes,
+        bank.gpu_bytes(),
+        ir.stats().triangles,
+        ir.stats().vertices
+    );
+}

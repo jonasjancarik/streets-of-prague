@@ -539,7 +539,7 @@ impl App {
         }
         crate::native_r2_police::begin(&mut self.police,self.medical.owner.as_deref_mut(),self.fire.owner.as_deref_mut(),&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;
         if let Some(crowd) = self.city_crowd.as_mut() {
-            let mut ids = [None; 8];
+            let mut ids = [None; 16];
             let mut n = 0;
             for p in input.iter() {
                 if let ActorKey::Person(id) = p.key {

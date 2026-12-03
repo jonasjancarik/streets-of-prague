@@ -168,6 +168,9 @@ impl Work {
             let tile=if self.key.capture {
                 bytes.build_r1_with_coverage(index,sources,catalogue,&self.neighbors,||self.cancel.load(Ordering::Acquire))?
             }else{bytes.with_source_ground().build_with_sources_and_coverage_and_bins(index,sources,&self.neighbors,catalogue,||self.cancel.load(Ordering::Acquire))?};
+            {let old=self.key.world.upgrade().context("landmark old Source World retired")?;
+                for admitted in &old.landmarks.replacements{ensure!(tile.world.landmarks.replacements.iter().any(|new|new.digest==admitted.digest&&Arc::ptr_eq(&new.model,&admitted.model)),"Source landmark candidate lost admitted model/ownership; retaining old World");}
+            }
             ensure!(tile.cpu_budget_bytes<=self.permit.bytes(),"Source candidate exceeds its actual worker reservation");
             ensure!(tile.world.source_ground,"requested actual Source ground candidate refused; retaining old World");
             ensure!(!self.key.capture||matches!(&tile.physics,Ok(Some(_))),"captured Source candidate lost actual IR; retaining old World");
@@ -214,6 +217,15 @@ impl Streaming {
     fn make_r1_replacement_room(
         &mut self,physics:&mut Physics,renderer:&mut Renderer,eye:[f64;2],keep:Ticket,bytes:usize,
     )->Result<bool>{
+        // Distant presentation detail uses spare residency. Evicting other
+        // wanted Worlds to prepare it makes them reload and request the same
+        // upgrades again, repeatedly revoking navigation during ordinary play.
+        // Actual actor, collision and passage-ground readiness still wins.
+        let mandatory=physics.capture_required(keep.tile)
+            ||self.cache.resident(keep.tile).is_some_and(|r|r.required())
+            ||self.cache.residents().filter_map(|r|r.payload.as_ref())
+                .any(|p|p.world.passages.required_ground_neighbors().contains(&keep.tile));
+        if !mandatory{return Ok(false);}
         let camera=self.coverage.at(eye);
         let room=self.cache.replacement_room_candidates(bytes,|tile|{
             tile==keep.tile||physics.capture_required(tile)
@@ -361,7 +373,7 @@ impl Streaming {
             }
             let candidate = pending.candidate.as_mut().unwrap();
             if !pending.charged {
-                candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes());
+                candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.world.landmarks.gpu_bytes();
                 if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
                     return Ok(true);
                 }
@@ -377,29 +389,31 @@ impl Streaming {
             let fences=candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready());
             renderer.expect_tile_mapped_fences(next,fences)?;
             let tram=candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready());renderer.expect_tile_static_tram(next,tram)?;
+            renderer.expect_tile_landmarks(next,&candidate.tile.world)?;
             let land_end=normal+typed+land.map_or(0,|p|p.parts.len());
             let fence_end=land_end+fences.map_or(0,|p|p.upload_parts());
-            while pending.uploaded < fence_end+tram.map_or(0,|p|p.upload_parts()) {
+            let tram_end=fence_end+tram.map_or(0,|p|p.upload_parts());
+            while pending.uploaded < tram_end+candidate.tile.world.landmarks.replacements.len() {
                 let at = pending.uploaded;
                 let bytes = if at < normal {
                     candidate.tile.chunks[at].bytes()
                 } else if at<normal+typed {
                     candidate.tile.facade_chunks[at-normal].bytes()
-                }else if at<land_end{land.unwrap().parts[at-normal-typed].gpu_bytes()}else if at<fence_end{fences.unwrap().upload_part(at-land_end)?.bytes()}else{tram.unwrap().upload_part_bytes(at-fence_end)?};
+                }else if at<land_end{land.unwrap().parts[at-normal-typed].gpu_bytes()}else if at<fence_end{fences.unwrap().upload_part(at-land_end)?.bytes()}else if at<tram_end{tram.unwrap().upload_part_bytes(at-fence_end)?}else{candidate.tile.world.landmarks.replacements[at-tram_end].model.gpu_bytes()};
                 ensure!(
-                    bytes <= 4 * 1024 * 1024,
+                    bytes <= 4 * 1024 * 1024 || at>=tram_end&&bytes<=64*1024*1024,
                     "R1 primary upload exceeds frame bound"
                 );
-                if bytes > *bytes_left {
+                if bytes > *bytes_left && !(at>=tram_end&&*bytes_left==4*1024*1024) {
                     return Ok(true);
                 }
                 if at < normal {
                     renderer.upload_chunk(next, &candidate.tile.chunks[at])?;
                 } else if at<normal+typed {
                     renderer.upload_facade_chunk(next,&candidate.tile.facade_chunks[at-normal])?;
-                }else if at<land_end{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}else if at<fence_end{renderer.upload_mapped_fence_part(next,fences.unwrap(),at-land_end)?;}else{renderer.upload_static_tram_part(next,tram.unwrap(),&candidate.tile.world,at-fence_end)?;}
+                }else if at<land_end{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}else if at<fence_end{renderer.upload_mapped_fence_part(next,fences.unwrap(),at-land_end)?;}else if at<tram_end{renderer.upload_static_tram_part(next,tram.unwrap(),&candidate.tile.world,at-fence_end)?;}else{renderer.upload_landmark_model(next,&candidate.tile.world,at-tram_end)?;}
                 pending.uploaded += 1;
-                *bytes_left -= bytes;
+                *bytes_left = bytes_left.saturating_sub(bytes);
             }
             renderer.check_tile_replacement(old, next, normal, typed)?;
             self.cache.check_reserved_replacement(
@@ -545,11 +559,12 @@ impl Streaming {
             if scene!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));
             let pending=!p.world.passages.pending_ground_neighbors().is_empty();
+            let landmark_needed=renderer.native_landmarks_ready()&&self.landmark_assets.is_some()&&!p.world.landmarks.attempted&&self.sources.as_ref().is_some_and(|sources|sources.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|e.home==Some(r.ticket.tile))));
             let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile));
-            if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(needs_ir||pending||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket)){continue;}
+            if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket)){continue;}
             let capture=scene||matches!(&p.physics,Ok(Some(_)));
             let neighbors=ground_neighbors(&self.cache,p)?;
-            let Some((pins,stamps))=neighbors.or_else(||(!p.world.source_ground||needs_ir).then(||(Vec::new(),Vec::new())))else{self.upgrades.wait=Some("actual_passage_neighbor_ground");continue;};
+            let Some((pins,stamps))=neighbors.or_else(||(!p.world.source_ground||needs_ir||landmark_needed).then(||(Vec::new(),Vec::new())))else{self.upgrades.wait=Some("actual_passage_neighbor_ground");continue;};
             selected=Some((r.ticket,p.source_digest,Arc::downgrade(&p.world),Arc::downgrade(&p.chunks),pins,stamps,capture,scene));break;
         }
         if selected.is_some(){break;}
@@ -624,6 +639,7 @@ impl Streaming {
         let sources = self.sources.clone();
         let catalogue = self.bin_catalogue.clone();
         let facades = self.facades.clone();let shell_request=self.shell_request;
+        let landmark_assets=self.landmark_assets.clone().filter(|_|renderer.native_landmarks_ready());
         let proxy = proxy.clone();
         runtime.spawn(async move {
             let load = async {
@@ -631,6 +647,16 @@ impl Streaming {
                     TileBytes::fetch(&crate::native_physics_io::Capped(&source), &index, old.tile)
                         .await?;
                 bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;
+                if let (Some(assets),Some(context))=(&landmark_assets,&sources){
+                    // Retain only the authenticated immutable models through
+                    // IO, never the whole birth World/geometry page. The same
+                    // worker credit covers these escaping Arcs on cancellation.
+                    let previous={let old_world=work.key.world.upgrade().context("landmark source World retired during input")?;
+                        let overlap=sop_world::streaming::checked_bytes([bytes.landmark_input_bytes()?,old_world.landmarks.retained_bytes(),16*1024*1024,index.retained_bytes()?,context.retained_bytes(),64*1024])?;
+                        ensure!(overlap<=work.permit.bytes(),"landmark IO/model pins exceed actual Source-worker credit");
+                        old_world.landmarks.replacements.clone()};
+                    bytes.fetch_landmarks(&super::super::landmarks::Capped(assets),&index,context,&previous).await?;
+                }
                 if let Some(cache) = facades {
                     bytes.fetch_facades(&*cache, &*source).await;
                 }

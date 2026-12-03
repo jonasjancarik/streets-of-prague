@@ -372,7 +372,7 @@ impl State {
         base: &[crate::native_traffic::PersonObstacle],
         out: &mut Vec<crate::native_traffic::PersonObstacle>,
     ) -> Result<(), NetworkError> {
-        if base.len() > 8 || out.capacity() < base.len() + self.officers.len() {
+        if base.len() > 16 || out.capacity() < base.len() + self.officers.len() {
             return Err(NetworkError::Limit("actual civilian/officer snapshot"));
         }
         for (i, o) in self.officers.iter().enumerate() {

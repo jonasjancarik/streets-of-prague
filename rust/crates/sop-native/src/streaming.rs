@@ -20,6 +20,7 @@ use std::{
 };
 use winit::event_loop::EventLoopProxy;
 mod r1_upgrade;
+mod landmarks;
 mod worker_pool;
 pub(crate) use r1_upgrade::Finished as UpgradeFinished;
 
@@ -39,7 +40,9 @@ const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<Option<[[f64;2];2]>>()+32*10
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>()
-    +std::mem::size_of::<worker_pool::SourceWorkerPool>();
+    +std::mem::size_of::<worker_pool::SourceWorkerPool>()
+    +std::mem::size_of::<Option<Arc<TrackedAssets>>>()+std::mem::size_of::<TrackedAssets>()+2*std::mem::size_of::<usize>()+4096
+    +51*(std::mem::size_of::<Vec<usize>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<std::sync::Weak<World>>>());
 pub struct StreamView {
     pub eye: [f64; 2],
     pub photo_target: Option<[f64; 2]>,
@@ -75,6 +78,7 @@ pub struct Streaming {
     mapped_fences_request:sop_world::mapped_fences::Request,
     static_tram_request:sop_world::static_tram::Request,
     facades: Option<Arc<TrackedAssets>>,
+    landmark_assets: Option<Arc<TrackedAssets>>,
     uploads: BTreeMap<Ticket, usize>,
     last_demand: Option<Instant>,
     ready: bool,
@@ -114,8 +118,11 @@ impl Drop for Streaming {
     }
 }
 impl Streaming {
+    pub fn enable_landmarks(&mut self,location:&str,trace:Arc<Trace>)->Result<()> {
+        anyhow::ensure!(location.len()<=4096,"landmark asset location metadata bound");
+        self.landmark_assets=Some(Arc::new(TrackedAssets{inner:Assets::new(location)?,trace,kind:"landmark"}));Ok(())
+    }
     pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;}
-    #[cfg(feature="rapier-physics")]
     pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {if self.rider_support!=bounds{self.rider_support=bounds;self.last_demand=None;}}
     pub fn navigation_route_status(&self) -> serde_json::Value {
         serde_json::json!({
@@ -295,6 +302,7 @@ impl Streaming {
     }
     pub fn shelter_status(&self)->serde_json::Value{serde_json::json!({"effects":self.shelter_effects.status(),"tiles":self.cache.residents().filter_map(|r|r.payload.as_ref().and_then(|p|p.world.shelters.as_ref().map(|s|serde_json::json!({"ticket":r.ticket,"source":s.status(),"cpu_bytes":p.cpu_budget_bytes})))).collect::<Vec<_>>()})}
     pub fn passage_status(&self)->Vec<serde_json::Value>{self.cache.residents().filter_map(|r|r.payload.as_ref().filter(|t|t.world.passages.declared>0).map(|t|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"source":t.world.passages.status(),"source_ground":t.world.source_ground,"world_bytes":t.cpu_budget_bytes}))).collect()}
+    pub fn landmark_status(&self)->serde_json::Value{serde_json::json!({"asset_source":self.landmark_assets.is_some(),"tiles":self.cache.residents().filter_map(|r|r.payload.as_ref().filter(|p|p.world.landmarks.attempted).map(|p|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"source_ground":p.world.source_ground,"errors":p.world.landmarks.errors,"models":p.world.landmarks.replacements.iter().map(|m|serde_json::json!({"name":m.model.name,"digest":m.model.digest,"parents":m.parents.len(),"solid_rows":m.solids,"partial_solid_rows":m.partial_solids,"house_rows":m.houses,"vertices":m.model.vertices.len(),"triangles":m.model.triangles.len(),"bounds":m.model.bounds,"cpu_bytes":m.retained_bytes(),"gpu_bytes":m.model.gpu_bytes(),"roof_bytes":m.model.roofs.retained_bytes(),"current_owner":m.model.owns(&self.index)})).collect::<Vec<_>>(),"cpu_bytes":p.cpu_budget_bytes}))).collect::<Vec<_>>()})}
     pub fn facade_status(&self) -> serde_json::Value {
         let mut tiles = Vec::new();
         let mut errors = Vec::new();
@@ -438,6 +446,7 @@ impl Streaming {
                 trace: trace.clone(),
                 kind: "stream",
             }),
+            landmark_assets: None,
             facades: facade_cache
                 .map(|location| {
                     Ok::<_, anyhow::Error>(Arc::new(TrackedAssets {
@@ -777,7 +786,7 @@ impl Streaming {
                 .as_ref()
                 .unwrap();
             let total = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
-                + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes());
+                + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes())+tile.world.landmarks.gpu_bytes();
             if !self.cache.reserve_upload(ticket, total) {
                 continue;
             }
@@ -795,25 +804,27 @@ impl Streaming {
             let fences=tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready());
             renderer.expect_tile_mapped_fences(ticket,fences)?;
             let tram=tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready());renderer.expect_tile_static_tram(ticket,tram)?;
+            renderer.expect_tile_landmarks(ticket,&tile.world)?;
             let normal=tile.chunks.len();let typed=tile.facade_chunks.len();
             let land_end=normal+typed+land.map_or(0,|p|p.parts.len());
             let fence_end=land_end+fences.map_or(0,|p|p.upload_parts());
-            let count=fence_end+tram.map_or(0,|p|p.upload_parts());
+            let tram_end=fence_end+tram.map_or(0,|p|p.upload_parts());
+            let count=tram_end+tile.world.landmarks.replacements.len();
             while *at < count {
                 let bytes = if *at < tile.chunks.len() {
                     tile.chunks[*at].bytes()
                 } else if *at<normal+typed {
                     tile.facade_chunks[*at - normal].bytes()
-                }else if *at<land_end{land.unwrap().parts[*at-normal-typed].gpu_bytes()}else if *at<fence_end{fences.unwrap().upload_part(*at-land_end)?.bytes()}else{tram.unwrap().upload_part_bytes(*at-fence_end)?};
-                if bytes > bytes_left {
+                }else if *at<land_end{land.unwrap().parts[*at-normal-typed].gpu_bytes()}else if *at<fence_end{fences.unwrap().upload_part(*at-land_end)?.bytes()}else if *at<tram_end{tram.unwrap().upload_part_bytes(*at-fence_end)?}else{tile.world.landmarks.replacements[*at-tram_end].model.gpu_bytes()};
+                if bytes > bytes_left && !(*at>=tram_end&&bytes_left==4*1024*1024) {
                     break;
                 }
                 if *at < tile.chunks.len() {
                     renderer.upload_chunk(ticket, &tile.chunks[*at])?;
                 } else if *at<normal+typed {
                     renderer.upload_facade_chunk(ticket,&tile.facade_chunks[*at-normal])?;
-                }else if *at<land_end{renderer.upload_land_use_part(ticket,land.unwrap(),*at-normal-typed)?;}else if *at<fence_end{renderer.upload_mapped_fence_part(ticket,fences.unwrap(),*at-land_end)?;}else{renderer.upload_static_tram_part(ticket,tram.unwrap(),&tile.world,*at-fence_end)?;}
-                bytes_left -= bytes;
+                }else if *at<land_end{renderer.upload_land_use_part(ticket,land.unwrap(),*at-normal-typed)?;}else if *at<fence_end{renderer.upload_mapped_fence_part(ticket,fences.unwrap(),*at-land_end)?;}else if *at<tram_end{renderer.upload_static_tram_part(ticket,tram.unwrap(),&tile.world,*at-fence_end)?;}else{renderer.upload_landmark_model(ticket,&tile.world,*at-tram_end)?;}
+                bytes_left = bytes_left.saturating_sub(bytes);
                 *at += 1;
             }
             if *at == count {

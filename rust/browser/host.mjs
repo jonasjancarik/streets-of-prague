@@ -2,6 +2,7 @@ import init, {WebGame} from './pkg/sop_web.js';
 import {BrowserAudio} from './audio.mjs';
 import {BrowserTouch} from './touch.mjs';
 import {BrowserXR} from './xr.mjs';
+import {BrowserHaptics} from './haptic-feedback.mjs';
 const canvas=document.querySelector('#game'),message=document.querySelector('#message');
 const query=new URLSearchParams(location.search),keys=new Set();
 let game,previous,raf,paused=false,drag=null,views=['third','eye','overhead'],viewIndex=0,stopped=false,recovering=false;
@@ -12,26 +13,28 @@ const fingers=new Map();let spread=0;
 function clearCamera(){drag=null;fingers.clear();spread=0;}
 function setView(v){if(xr.active||xr.busy)return;clearCamera();game.view(v);}
 const audio=new BrowserAudio(document.querySelector('#sound'));
+const haptics=new BrowserHaptics(document.querySelector('#haptics'),{getXRInputSources:()=>xr.session?.inputSources||[]});
+document.querySelector('#haptics').addEventListener('click',()=>haptics.setEnabled(!haptics.on));
 const touch=new BrowserTouch(document.querySelector('#touch'),{force:query.has('touch'),allowed:()=>!!game&&!paused&&!recovering&&!contextLost&&!xrPreparing&&!stopped&&!xr.active,activate:e=>void audio.activate(e),interact:()=>game.interact(),jump:()=>game.jump(),view:()=>{viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);},pause:()=>{if(game&&!recovering&&!contextLost&&!xrPreparing)pause(!paused);}});
 const xr=new BrowserXR(document.querySelector('#vr'),{game:()=>game,controls,pollPad,notify,
  hold:()=>{xrPreparing=true;cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();},
  prepared:()=>{xrPreparing=false;audioGate();},
  visibility:()=>{keys.clear();touch.clear();game.gamepad_suspend();game.pause(paused||xr.session?.visibilityState!=='visible');audioGate();},
- resume:()=>{xrPreparing=false;keys.clear();touch.clear();previous=undefined;if(!game)return;game.pause(paused);audioGate();if(!stopped&&!contextLost){if(game.graphics_lost())void recover();else raf=requestAnimationFrame(frame);}},advance});
-function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visible':!document.hidden;audio.gate(!paused&&!recovering&&!contextLost&&!stopped&&!xrPreparing&&visible);if(game&&!recovering&&!xrPreparing){const s=audio.state();game.audio_state(s.running,s.on,s.seconds);}}
-function advance(dt,...input){if(contextLost||recovering||xrPreparing)throw Error('Graphics are unavailable');audioGate();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));}
+ resume:()=>{haptics.stop();xrPreparing=false;keys.clear();touch.clear();previous=undefined;if(!game)return;game.pause(paused);audioGate();if(!stopped&&!contextLost){if(game.graphics_lost())void recover();else raf=requestAnimationFrame(frame);}},advance});
+function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visible':!document.hidden;const running=!paused&&!recovering&&!contextLost&&!stopped&&!xrPreparing&&visible;audio.gate(running);haptics.gate(running);if(game&&!recovering&&!xrPreparing){const s=audio.state();game.audio_state(s.running,s.on,s.seconds);}}
+function advance(dt,...input){if(contextLost||recovering||xrPreparing)throw Error('Graphics are unavailable');audioGate();touch.driving(game.driving());game.touch_state(...touch.sample());game.frame(dt,...input);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());audio.consume(JSON.parse(game.take_audio()));}
 document.querySelector('#sound').addEventListener('click',e=>{audio.toggle();audioGate();void audio.activate(e);});
 function contextLoss(event){message.classList.remove('toast');event.preventDefault();if(contextLost)return;contextLost=true;contextLosses++;cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();if(game&&!recovering&&!xrPreparing)game.pause(true);message.hidden=false;message.textContent='Graphics interrupted. Waiting for the browser to restore them…';document.querySelector('#save').disabled=true;document.querySelector('#load').disabled=true;}
 function contextRestore(){if(!contextLost)return;contextLost=false;contextRestores++;if(game){pendingRecovery=true;if(!recovering){pendingRecovery=false;void recover();}}}
 canvas.addEventListener('webglcontextlost',contextLoss);
 canvas.addEventListener('webglcontextrestored',contextRestore);
-addEventListener('pagehide',event=>{if(xr.session)void xr.session.end();clearCamera();touch.clear();audio.dispose();if(!event.persisted){canvas.removeEventListener('webglcontextlost',contextLoss);canvas.removeEventListener('webglcontextrestored',contextRestore);}});
+addEventListener('pagehide',event=>{if(xr.session)void xr.session.end();clearCamera();touch.clear();haptics.stop();if(!event.persisted)haptics.dispose();audio.dispose();if(!event.persisted){canvas.removeEventListener('webglcontextlost',contextLoss);canvas.removeEventListener('webglcontextrestored',contextRestore);}});
 function extent(){const d=Math.min(devicePixelRatio||1,2);return [Math.max(1,Math.min(4096,Math.round(innerWidth*d))),Math.max(1,Math.min(4096,Math.round(innerHeight*d)))];}
 function resize(){const [w,h]=extent();canvas.width=w;canvas.height=h;if(game&&!recovering&&!contextLost&&!xrPreparing)game.resize(w,h);}
 function civil(){const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Prague',weekday:'short',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric',hourCycle:'h23'}).formatToParts(new Date()).filter(x=>x.type!=='literal').map(x=>[x.type,x.value]));return [['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(p.weekday),Number(p.hour)*3600+Number(p.minute)*60+Number(p.second),[0,31,59,90,120,151,181,212,243,273,304,334][Number(p.month)-1]+Number(p.day)];}
 function notify(text){message.classList.add('toast');message.textContent=text;message.hidden=false;setTimeout(()=>{if(!stopped&&!contextLost)message.hidden=true;},3000);}
 function save(){if(recovering||contextLost||xrPreparing)throw Error('Graphics are restoring');const slot='hand:'+Date.now();game.save_slot(slot,Date.now());try{localStorage.setItem('rust-browser:last-slot',slot);}catch{}notify('Saved');return slot;}
-function load(){touch.clear();clearCamera();if(recovering||contextLost||xrPreparing)throw Error('Graphics are restoring');const slot=localStorage.getItem('rust-browser:last-slot')||'auto';game.load_slot(slot);previous=undefined;notify('Loaded');return slot;}
+function load(){haptics.stop();touch.clear();clearCamera();if(recovering||contextLost||xrPreparing)throw Error('Graphics are restoring');const slot=localStorage.getItem('rust-browser:last-slot')||'auto';game.load_slot(slot);previous=undefined;notify('Loaded');return slot;}
 document.querySelector('#save').addEventListener('click',()=>{try{save();}catch(e){notify(String(e));}});
 document.querySelector('#load').addEventListener('click',()=>{try{load();}catch(e){notify(String(e));}});
 function pause(value){if(xrPreparing)return;paused=value;xr.clearInput();touch.paused(value);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();if(!recovering&&!contextLost&&!xrPreparing)game.pause(value);}
@@ -53,9 +56,9 @@ function pollPad(dt){
   if(change.key==='Enter'&&paused)pause(false);
  }
  const label=state.using?'Controller: left stick move · RT/LT pedals · X enter/exit · A jump/brake · Menu pause · B/A resume':'';
- if(label!==padLabel){padLabel=label;const hint=document.querySelector('#controller');hint.textContent=label;hint.hidden=!label;}
+ if(label!==padLabel){padLabel=label;document.documentElement.classList.toggle('controller-input',!!label);const hint=document.querySelector('#controller');hint.textContent=label;hint.hidden=!label;}
 }
-function fail(error){message.classList.remove('toast');stopped=true;audio.gate(false);cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();if(xr.session)void xr.session.end();if(game&&!xrPreparing){game.pause(true);document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
+function fail(error){message.classList.remove('toast');stopped=true;haptics.gate(false);audio.gate(false);cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();if(xr.session)void xr.session.end();if(game&&!xrPreparing){game.pause(true);document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
 async function recover(){
  if(recovering||contextLost||xrPreparing)return;
  if(xr.active){xr.stop(Error('Graphics restoration requested'));return;}
@@ -103,8 +106,8 @@ try{
  if(document.hidden)pause(true);message.hidden=true;
  document.querySelector('#save').disabled=false;document.querySelector('#load').disabled=false;
  // Read-only state and ordinary-input fixed steps; no position/state mutation.
- globalThis.__rust={status:()=>JSON.parse(game.status()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering}),audioStatus:()=>audio.status(),touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,orbit:(y,p)=>game.orbit(y,p),interact:()=>game.interact(),
-  recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{touch.clear();clearCamera();return game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{touch.clear();clearCamera();return game.import_source(raw);},
+ globalThis.__rust={status:()=>JSON.parse(game.status()),contextStatus:()=>({lost:contextLost,losses:contextLosses,restores:contextRestores,recovering}),audioStatus:()=>audio.status(),hapticsStatus:()=>haptics.status(),touchStatus:()=>touch.status(),xrStatus:()=>xr.status(),endXR:()=>xr.session?.end(),memoryBytes:()=>wasm.memory.buffer.byteLength,pause,view:setView,orbit:(y,p)=>game.orbit(y,p),interact:()=>game.interact(),
+  recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return game.import_source(raw);},
   step:(count,input={})=>{if(!Number.isInteger(count)||count<1||count>600)throw Error('bounded fixed-step count');cancelAnimationFrame(raf);previous=undefined;for(let i=0;i<count;i++){pollPad(1/60);advance(1/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);}return JSON.parse(game.status());},
   resume:()=>{cancelAnimationFrame(raf);previous=undefined;raf=requestAnimationFrame(frame);}};
  raf=requestAnimationFrame(frame);

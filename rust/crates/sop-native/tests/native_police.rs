@@ -138,5 +138,7 @@ fn actual_source_medic_members_have_distinct_roles_and_bounded_resources(){
         gpu+=bytes.total();
         eprintln!("actual member{member} {} vertices={} retained={} GPU_buffers={} GPU_textures={}",role.source.choice.id(),role.source.vertices.len(),role.retained_bytes(),bytes.buffers,bytes.textures);
     }
-    eprintln!("actual medic pair assets={retained} GPU_roles={gpu} worker={} GPU_phase={} conditional_extra={gpu_extra}; owner={} scratch={} phase={}",native_medical_assets::Assets::staging_bound(),sop_render::ambulance_service::PREPARATION_CPU_BYTES,std::mem::size_of::<native_medical::State>(),std::mem::size_of::<native_medical_pose::Scratch>(),std::mem::size_of::<native_crowd::rigid_contacts::Frame<16>>());
+    eprintln!("actual medic pair assets={retained} GPU_roles={gpu} worker={} GPU_phase={} conditional_extra={gpu_extra}; owner={} scratch={}",native_medical_assets::Assets::staging_bound(),sop_render::ambulance_service::PREPARATION_CPU_BYTES,std::mem::size_of::<native_medical::State>(),std::mem::size_of::<native_medical_pose::Scratch>());
+    #[cfg(feature="rapier-physics")]
+    eprintln!("actual Rapier medical phase={}",std::mem::size_of::<native_crowd::rigid_contacts::Frame<16>>());
 }

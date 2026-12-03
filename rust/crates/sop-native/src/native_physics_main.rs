@@ -5,7 +5,9 @@
 pub mod clock;
 use anyhow::{Result, ensure};
 pub(super) const SCENE_RESERVATION:usize=96*1024*1024;
-pub(super) const R2_SCENE_RESERVATION:usize=128*1024*1024;
+// The actual six-tile scheduled-tram support set retains117,825,232B of
+// geometry, before live primitive support. R2 prepays19MiB records+125MiB shapes.
+pub(super) const R2_SCENE_RESERVATION:usize=144*1024*1024;
 pub(super) fn scene_reservation(r2:bool)->usize{if r2{R2_SCENE_RESERVATION}else{SCENE_RESERVATION}}
 pub use clock::DT;
 impl State {

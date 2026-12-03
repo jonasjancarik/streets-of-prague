@@ -97,7 +97,7 @@ fn wood_point(
 )]
 fn upper_contact(
     source: &PreparedTrees,
-    part: usize,
+    template: &Template,
     matrix: [f32; 16],
     year: f32,
     outline: [f32; 8],
@@ -115,11 +115,9 @@ fn upper_contact(
     {
         return Err(Error::Invalid);
     }
-    let part = source.parts().get(part).ok_or(Error::Invalid)?;
-    let end = part.first.checked_add(part.count).ok_or(Error::Limit)? as usize;
     for tri in source
         .indices()
-        .get(part.first as usize..end)
+        .get(template.wood_indices.clone())
         .ok_or(Error::Invalid)?
         .as_chunks::<3>()
         .0
@@ -142,6 +140,199 @@ fn upper_contact(
     }
     Ok(false)
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum TreeNeed {
+    Unused,
+    Unsupported,
+    Required(usize),
+}
+struct BodyQuery<'a> {
+    bodies: &'a [Option<Bounds>],
+    half_x: f64,
+}
+fn body_query<'a>(
+    bodies: &'a mut [Option<Bounds>],
+    work: &mut usize,
+) -> Result<BodyQuery<'a>, Error> {
+    let mut half_x = 0_f64;
+    let mut count = 0;
+    for b in bodies.iter().flatten() {
+        if !b.min.is_finite() || !b.max.is_finite() || !b.min.cmple(b.max).all() {
+            return Err(Error::Invalid);
+        }
+        half_x = half_x.max((b.max.x - b.min.x) * 0.5);
+        count += 1;
+        *work += 1;
+    }
+    bodies.sort_unstable_by(|a, b| {
+        *work += 1;
+        match (a, b) {
+            (Some(a), Some(b)) => {
+                ((a.min.x + a.max.x) * 0.5).total_cmp(&((b.min.x + b.max.x) * 0.5))
+            }
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        }
+    });
+    if *work > 65536 {
+        return Err(Error::Limit);
+    }
+    Ok(BodyQuery {
+        bodies: &bodies[..count],
+        half_x,
+    })
+}
+impl BodyQuery<'_> {
+    fn candidates(&self, lo: f64, hi: f64, work: &mut usize) -> Result<&[Option<Bounds>], Error> {
+        let pad = 64. * f64::EPSILON * (lo.abs() + hi.abs() + self.half_x + 1.);
+        let lower = lo - self.half_x - pad;
+        let upper = hi + self.half_x + pad;
+        let start = self.bodies.partition_point(|b| {
+            *work += 1;
+            let b = b.as_ref().unwrap();
+            (b.min.x + b.max.x) * 0.5 < lower
+        });
+        let end = self.bodies.partition_point(|b| {
+            *work += 1;
+            let b = b.as_ref().unwrap();
+            (b.min.x + b.max.x) * 0.5 <= upper
+        });
+        if *work > 65536 {
+            return Err(Error::Limit);
+        }
+        Ok(&self.bodies[start..end])
+    }
+}
+fn required_tree(
+    source: &PreparedTrees,
+    templates: &[Template; 2],
+    trees: &sop_world::tree_instances::Instances,
+    i: usize,
+    query: &BodyQuery<'_>,
+    work: &mut usize,
+) -> Result<TreeNeed, Error> {
+    let broadleaf = trees
+        .count()
+        .checked_sub(trees.big + trees.shrubs + trees.conifers)
+        .ok_or(Error::Invalid)?;
+    let matrix = *trees.matrices.get(i).ok_or(Error::Invalid)?;
+    *work += 1;
+    if *work > 65536 {
+        return Err(Error::Limit);
+    }
+    let x = f64::from(matrix[12]);
+    let z = f64::from(matrix[14]);
+    let crown = DVec3::new(
+        f64::from(matrix[0]),
+        f64::from(matrix[1]),
+        f64::from(matrix[2]),
+    )
+    .length();
+    let other = DVec3::new(
+        f64::from(matrix[8]),
+        f64::from(matrix[9]),
+        f64::from(matrix[10]),
+    )
+    .length();
+    let radius = (0.35 + 0.06 * crown).max(SOURCE_RADIUS * (crown + other));
+    let kind = usize::from(i >= broadleaf);
+    let mature = i < broadleaf + trees.big && (i >= broadleaf || crown >= 0.5);
+    let coarse = if mature {
+        *work += 4;
+        Some(templates[kind].horizontal_envelope(
+            matrix,
+            *trees.yearly.get(i).ok_or(Error::Invalid)?,
+            *trees.outlines.get(i).ok_or(Error::Invalid)?,
+        )?)
+    } else {
+        None
+    };
+    let bodies = query.candidates(
+        coarse.map_or(x - radius, |b| b[0].min(x - radius)),
+        coarse.map_or(x + radius, |b| b[2].max(x + radius)),
+        work,
+    )?;
+    let (mut near, mut possible_upper) = (false, false);
+    for body in bodies.iter().flatten() {
+        *work += if coarse.is_some() { 2 } else { 1 };
+        if *work > 65536 {
+            return Err(Error::Limit);
+        }
+        near |= body.horizontal(x, z, radius);
+        possible_upper |= coarse.is_some_and(|b| {
+            body.min.x <= b[2] && body.max.x >= b[0] && body.min.z <= b[3] && body.max.z >= b[1]
+        });
+    }
+    if !near && !possible_upper {
+        return Ok(TreeNeed::Unused);
+    }
+    let mut needed = false;
+    if possible_upper {
+        *work += 8 + templates[kind].junction.count_ones() as usize;
+        if *work > 65536 {
+            return Err(Error::Limit);
+        }
+        let upper = templates[kind].upper_bounds(
+            matrix,
+            *trees.yearly.get(i).ok_or(Error::Invalid)?,
+            *trees.outlines.get(i).ok_or(Error::Invalid)?,
+        )?;
+        for body in bodies.iter().flatten() {
+            *work += 1;
+            if *work > 65536 {
+                return Err(Error::Limit);
+            }
+            if body.overlaps(upper.expand(0.05))
+                && upper_contact(
+                    source,
+                    &templates[kind],
+                    matrix,
+                    *trees.yearly.get(i).ok_or(Error::Invalid)?,
+                    *trees.outlines.get(i).ok_or(Error::Invalid)?,
+                    body.expand(0.05),
+                    &mut *work,
+                )?
+            {
+                needed = true;
+                break;
+            }
+        }
+    }
+    if !near && !needed {
+        return Ok(TreeNeed::Unused);
+    }
+    if i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {
+        return Ok(TreeNeed::Unsupported);
+    }
+    let year = *trees.yearly.get(i).ok_or(Error::Invalid)?;
+    *work += VERTICES;
+    if *work > 65536 {
+        return Err(Error::Limit);
+    }
+    let (points, _) = templates[kind].positions(matrix, year)?;
+    let bounds = Bounds::points(points);
+    let relevant = bodies
+        .iter()
+        .flatten()
+        .filter(|b| b.horizontal(x, z, radius) && b.max.y >= bounds.min.y);
+    for body in relevant {
+        *work += 1;
+        if *work > 65536 {
+            return Err(Error::Limit);
+        }
+        // Actual upper wood joins this SAME full-wood collider;
+        // height alone cannot make empty crown space solid.
+        needed |= body.overlaps(bounds.expand(0.05));
+    }
+    if !needed {
+        return Ok(TreeNeed::Unused);
+    }
+
+    Ok(TreeNeed::Required(kind))
+}
+
 // Same conservative source-trimesh formula as cook.rs, including conversion.
 pub(super) const SHAPE_BYTES: usize = 1140 * 48 + 1456 * 256 + 4096;
 #[derive(Clone, Copy, Default)]
@@ -156,6 +347,8 @@ struct Template {
     // Immutable authored wood only. Other tree kinds and foliage do not need
     // entries in this part's cold source-index map.
     wood_vertices: std::ops::Range<u32>,
+    wood_indices: std::ops::Range<usize>,
+    wood_extent: [f64; 2],
 }
 impl Template {
     fn prepare(source: &PreparedTrees, part: usize) -> Result<Self, Error> {
@@ -168,22 +361,32 @@ impl Template {
             },
             junction: 0,
             wood_vertices: 0..0,
+            wood_indices: 0..0,
+            wood_extent: [0.; 2],
         };
         let (mut vertices, mut triangles) = (0, 0);
         let mut ids = [u32::MAX; VERTICES];
         let end = part.first.checked_add(part.count).ok_or(Error::Limit)? as usize;
-        for tri in source
+        for (triangle, tri) in source
             .indices()
             .get(part.first as usize..end)
             .ok_or(Error::Invalid)?
             .as_chunks::<3>()
             .0
+            .iter().enumerate()
         {
             if tri
                 .iter()
                 .all(|i| source.vertices()[*i as usize].part[0] > 0.5)
             {
+                let first = part.first as usize + triangle * 3;
+                if out.wood_indices.is_empty(){out.wood_indices.start=first;}
+                out.wood_indices.end=first+3;
                 for &id in tri {
+                    let v=source.vertices()[id as usize];
+                    if !v.position.iter().all(|v|v.is_finite()){return Err(Error::ForeignSource);}
+                    out.wood_extent[0]=out.wood_extent[0].max(f64::from(v.position[0]).abs());
+                    out.wood_extent[1]=out.wood_extent[1].max(f64::from(v.position[2]).abs());
                     out.wood_vertices.start = if out.wood_vertices.is_empty(){id}else{out.wood_vertices.start.min(id)};
                     out.wood_vertices.end = out
                         .wood_vertices
@@ -254,11 +457,50 @@ impl Template {
         if !out.upper.min.is_finite()
             || !out.upper.max.is_finite()
             || out.wood_vertices.is_empty()
+            || out.wood_indices.is_empty()
             || out.wood_vertices.end as usize > source.vertices().len()
         {
             return Err(Error::ForeignSource);
         }
         Ok(out)
+    }
+    /// Conservative X/Z envelope of ALL authored wood, including the junction.
+    /// Source fitting changes Y only; outline widening stays within max(abs).
+    /// This cheap rejection never replaces the exact upper triangle proof.
+    fn horizontal_envelope(
+        &self,
+        matrix: [f32; 16],
+        year: f32,
+        outline: [f32; 8],
+    ) -> Result<[f64; 4], Error> {
+        let m = DMat4::from_cols_array(&matrix.map(f64::from));
+        if !m.is_finite()
+            || m.y_axis.y <= 0.
+            || m.x_axis.y != 0.
+            || m.z_axis.y != 0.
+            || m.y_axis.x != 0.
+            || m.y_axis.z != 0.
+            || !year.is_finite()
+            || outline.iter().any(|v| !v.is_finite())
+        {
+            return Err(Error::ForeignSource);
+        }
+        let wide = outline
+            .into_iter()
+            .map(|v| f64::from(v).abs())
+            .fold(1., f64::max);
+        let x = wide
+            * (m.x_axis.x.abs() * self.wood_extent[0] + m.z_axis.x.abs() * self.wood_extent[1])
+            + 0.1;
+        let z = wide
+            * (m.x_axis.z.abs() * self.wood_extent[0] + m.z_axis.z.abs() * self.wood_extent[1])
+            + 0.1;
+        Ok([
+            m.w_axis.x - x,
+            m.w_axis.z - z,
+            m.w_axis.x + x,
+            m.w_axis.z + z,
+        ])
     }
     fn upper_bounds(
         &self,
@@ -946,6 +1188,7 @@ impl Scene {
         }
         let mut selected: [Option<Candidate>; CAPACITY] = [None; CAPACITY];
         let (mut count, mut work) = (0, 0);
+        let body_query=body_query(&mut bodies,&mut work)?;
         for s in bank.slots.iter().flatten().filter(|s|s.fall_s.is_some_and(|t|t<1.2)) {
             let ci=self.chunks.iter().position(|c|c.ticket==s.ticket&&Arc::ptr_eq(&c.world,&s.world)).ok_or(Error::ForeignSource)?;
             selected[count]=Some(Candidate{chunk:ci,ticket:s.ticket,ordinal:s.ordinal,matrix:s.matrix,year:s.year,kind:s.kind});count+=1;
@@ -961,106 +1204,10 @@ impl Scene {
                 .as_ref()
                 .ok_or(Error::Support(chunk.ticket.tile))?;
             let trees = &standing.instances;
-            let broadleaf = trees
-                .count()
-                .checked_sub(trees.big + trees.shrubs + trees.conifers)
-                .ok_or(Error::Invalid)?;
             for (i, &matrix) in trees.matrices.iter().enumerate() {
                 if standing.down(i){continue;}
-                work += 1;
-                if work > 65536 {
-                    return Err(Error::Limit);
-                }
-                let x = f64::from(matrix[12]);
-                let z = f64::from(matrix[14]);
-                let crown = DVec3::new(
-                    f64::from(matrix[0]),
-                    f64::from(matrix[1]),
-                    f64::from(matrix[2]),
-                )
-                .length();
-                let other = DVec3::new(
-                    f64::from(matrix[8]),
-                    f64::from(matrix[9]),
-                    f64::from(matrix[10]),
-                )
-                .length();
-                let radius = (0.35 + 0.06 * crown).max(SOURCE_RADIUS * (crown + other));
-                let kind = usize::from(i >= broadleaf);
-                let mature = i < broadleaf + trees.big && (i >= broadleaf || crown >= 0.5);
-                let mut needed = false;
-                if mature {
-                    work += 8 + bank.templates[kind].junction.count_ones() as usize;
-                    if work > 65536 {
-                        return Err(Error::Limit);
-                    }
-                    let upper = bank.templates[kind].upper_bounds(
-                        matrix,
-                        *trees.yearly.get(i).ok_or(Error::Invalid)?,
-                        *trees.outlines.get(i).ok_or(Error::Invalid)?,
-                    )?;
-                    for body in bodies.iter().flatten() {
-                        work += 1;
-                        if work > 65536 {
-                            return Err(Error::Limit);
-                        }
-                        if body.overlaps(upper.expand(0.05))
-                            && upper_contact(
-                                source,
-                                kind + 4,
-                                matrix,
-                                *trees.yearly.get(i).ok_or(Error::Invalid)?,
-                                *trees.outlines.get(i).ok_or(Error::Invalid)?,
-                                body.expand(0.05),
-                                &mut work,
-                            )?
-                        {
-                            needed = true;
-                            break;
-                        }
-                    }
-                }
-                let mut near = false;
-                for body in bodies.iter().flatten() {
-                    work += 1;
-                    if work > 65536 {
-                        return Err(Error::Limit);
-                    }
-                    if body.horizontal(x, z, radius) {
-                        near = true;
-                        break;
-                    }
-                }
-                if !near && !needed {
-                    continue;
-                }
-                if i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {
-                    hold = Some(((chunk.ticket.tile, i), "unsupported_source_tree_kind"));
-                    break 'chunks;
-                }
-                let year = *trees.yearly.get(i).ok_or(Error::Invalid)?;
-                work += VERTICES;
-                if work > 65536 {
-                    return Err(Error::Limit);
-                }
-                let (points, _) = bank.templates[kind].positions(matrix, year)?;
-                let bounds = Bounds::points(points);
-                let relevant = bodies
-                    .iter()
-                    .flatten()
-                    .filter(|b| b.horizontal(x, z, radius) && b.max.y >= bounds.min.y);
-                for body in relevant {
-                    work += 1;
-                    if work > 65536 {
-                        return Err(Error::Limit);
-                    }
-                    // Actual upper wood joins this SAME full-wood collider;
-                    // height alone cannot make empty crown space solid.
-                    needed |= body.overlaps(bounds.expand(0.05));
-                }
-                if !needed {
-                    continue;
-                }
+                let kind=match required_tree(source,&bank.templates,trees,i,&body_query,&mut work)?{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
+                let year=*trees.yearly.get(i).ok_or(Error::Invalid)?;
                 if count == CAPACITY {
                     hold = Some(((chunk.ticket.tile, i), "required_trunk_capacity"));
                     break 'chunks;
