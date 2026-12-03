@@ -79,3 +79,27 @@ Run the existing `scripts/rust-browser-smoke.mjs --touch --audio --source-saves
 --recovery`, adding `--webgl2 --context-loss` for fallback. Physical phone/tablet
 input, pinch/overhead zoom, haptics, XR, complete localization/accessibility, full
 streamed content/Rapier and broader audio/browser release gates remain required.
+
+## Shared overhead zoom and canvas gestures, 3 December
+
+Browser wheel, two-finger pinch and the controller right stick now use the same
+Source zoom policy as native. The existing native100m camera transformation,
+0.5–4 clamp, wheel exponent and ground-relative target moved unchanged to
+`sop_app::overhead_zoom`; native retains its OS line/pixel/DPR adapter. Browser
+wheel uses the original raw `deltaY`, pinch uses previous/current finger spread,
+and the shared controller supplies its existing zoom factor. None moves actors.
+
+The canvas retains at most two touch pointers. Street swipes use Source's
+short-screen angular scale; overhead gestures do not orbit. View changes, pause,
+focus loss, loading and graphics recovery clear gesture ownership. A resumed
+stale finger cannot continue a prior pinch. Zoom is retained across GPU recovery,
+and ordinary input cannot change it while paused or in a street camera.
+
+Strict Wasm and release pass. Combined WebGPU `1796268792942-21216` and WebGL2
+`1796268806189-6832` pass actual canvas wheel/two-touch events, controller zoom,
+clamps, focus cancellation and retained camera recovery, alongside the existing
+walking/driving, touch, Source saves, door audio and context-loss checks. Reviewed
+near/wide overhead views show the expected projection with readable controls.
+Run the existing browser smoke with `--zoom`; the native OS/shared zoom checks
+join the next combined native batch. No physical phone/controller or XR receipt,
+full streamed browser/Rapier capability or overall platform completion is claimed.

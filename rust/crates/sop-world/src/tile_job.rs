@@ -81,6 +81,7 @@ pub struct PreparedTile {
     pub sound: Result<crate::sound_surface::PreparedTile, String>,
     pub wires: Result<Arc<crate::native_wires::Receipt>, crate::native_wires::Error>,
     pub bins: Result<Option<Arc<crate::native_bins::Receipt>>, String>,
+    pub benches:Result<Option<Arc<crate::native_benches::Receipt>>,String>,
     /// Opt-in source collision IR beside World. Unrequested is Ok(None); missing
     /// or unsupported producers are errors, never an empty physics scene.
     pub physics: Result<Option<Arc<crate::physics_source::Prepared>>, String>,
@@ -941,6 +942,10 @@ impl TileBytes {
                 },
             ),
         ])?;
+        ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,crate::native_benches::MAX_PREP])?<=worker_bytes,"bench phase exceeds same admitted worker");
+        let benches=match &bin_catalogue{Some(c)=>crate::native_benches::prepare(Arc::clone(&world),&decoded_metadata,sources.as_deref(),c.clone(),source_digest,&cancelled).map(|r|Some(Arc::new(r))).map_err(|e|format!("{e:#}")),None=>Ok(None)};
+        ensure!(!cancelled(),"tile preparation cancelled");
+        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,benches.as_ref().map_or_else(|e|e.capacity(),|r|r.as_ref().map_or(0,|r|r.retained_bytes()+r.staging_bytes()+2*std::mem::size_of::<usize>()))])?;
         let land_use = if self.land_use_request==crate::land_use::Request::Requested {
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
             let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);
@@ -1006,7 +1011,7 @@ impl TileBytes {
             parking,
             sound,
             wires,
-            bins,
+            bins,benches,
             physics,
             bin_catalogue,
             source_context: sources,

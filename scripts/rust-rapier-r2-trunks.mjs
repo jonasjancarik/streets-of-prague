@@ -7,10 +7,10 @@ const same=(a,b)=>a?.generation===b?.generation&&a?.tile?.[0]===b?.tile?.[0]&&a?
 const finite=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(Number.isFinite);
 export function trunkReceipt(s,{required=false}={}){
  const p=s.physics,t=p?.trunks;
- assert(['canonical_mature_broadleaf_lower_stems','canonical_mature_broadleaf_wood'].includes(t?.profile)&&!t.wait,'actual mature-wood bank unavailable');
- const full=t.profile==='canonical_mature_broadleaf_wood';
+ assert(['canonical_mature_broadleaf_lower_stems','canonical_mature_broadleaf_wood','canonical_broadleaf_wood_source_snap'].includes(t?.profile)&&!t.wait,'actual mature-wood bank unavailable');
+ const full=t.profile==='canonical_mature_broadleaf_wood'||t.profile==='canonical_broadleaf_wood_source_snap';
  assert.equal(t.capacity,2);assert(t.active.length<=2);
- if(full){assert.equal(t.upper_wood,true);assert.equal(t.shape_bytes_per_tree_max,431552);assert(t.active.every(a=>[320896,431552].includes(a.shape_bytes)));assert.equal(t.shape_bytes,t.active.reduce((n,a)=>n+a.shape_bytes,0));}
+ if(full){assert.equal(t.upper_wood,true);assert.equal(t.shape_bytes_per_tree_max,431552);assert(t.active.every(a=>[320896,431552].includes(a.shape_bytes)||(t.profile==='canonical_broadleaf_wood_source_snap'&&a.shape_bytes===0&&Number.isFinite(a.fall_s)&&a.fall_s>=0&&a.fall_s<=1.2)));assert.equal(t.shape_bytes,t.active.reduce((n,a)=>n+a.shape_bytes,0));}
  else assert.equal(t.shape_bytes,t.active.length*22640);
  assert(t.records_bytes<16*1024);sceneBudget(p);
  assert.equal(t.shared_model_counted_by,'App.standing_source');

@@ -2,8 +2,10 @@
 use super::{
     Error, Prop,
     backend::{Backend, Body},
-    prop_impacts::{self, PROP_CAPACITY, Receipt, Rule},
+    prop_impacts::{self, PROP_CAPACITY, Receipt},
 };
+#[cfg(test)]
+use super::prop_impacts::Rule;
 use sop_core::{city_identity::CityActorId, driving::Car};
 pub const ACTORS: usize = super::actors::contact_capacity::CARS;
 pub const SEMANTIC: usize = 2 * PROP_CAPACITY;
@@ -175,7 +177,7 @@ impl Effects {
         self.contacts += 1;
         self.damage += event.contact.damage;
         self.last = Some(event);
-        if matches!(event.contact.rule, Rule::Detachment) || event.contact.notice.is_some() {
+        if event.contact.rule.detachment() || event.contact.notice.is_some() {
             // One fixing owner and one global cooldown-controlled against notice per prop.
             if self.len == SEMANTIC {
                 return Err(Error::Limit);

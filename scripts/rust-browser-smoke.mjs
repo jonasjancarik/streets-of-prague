@@ -8,8 +8,9 @@ import {resolve,join} from 'node:path';
 import {checkIn} from './game-lock.mjs';
 import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 import {observeTouch} from './rust-browser-touch-check.mjs';
+import {observeZoom} from './rust-browser-zoom-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||/^--(?:assets|port)=.+$/.test(a)));
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
@@ -125,6 +126,7 @@ try{
  }
  await page.setViewportSize({width:760,height:600});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());assert.equal(resized.width,760);assert.equal(resized.height,600);
  if(args.includes('--touch'))result.touch=await observeTouch(page,out,record);
+ if(args.includes('--zoom'))result.zoom=await observeZoom(page,out,record);
  for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);
  assert(!result.errors.length,result.errors.join('\n'));result.passed=true;result.server_log=log;
 }catch(error){result.error=error.stack;}

@@ -439,6 +439,15 @@ impl Streaming {
             self.navigation.retire(old);
             self.uploads.remove(&old);
             let mut candidate = pending.candidate.take().unwrap();
+            // Transfer runtime state at this synchronous publication boundary,
+            // not the worker snapshot. A fall may have advanced while cooking.
+            let prior=pending.key.world.upgrade().context("standing runtime source retired")?;
+            anyhow::ensure!(Arc::ptr_eq(&prior.index,&candidate.tile.world.index),"standing runtime map owner");
+            match (&prior.standing,&candidate.tile.world.standing){
+                (Some(old),Some(new))=>new.inherit_runtime(old)?,
+                (Some(_),None)=>anyhow::bail!("standing runtime owner omitted"),
+                _=>{},
+            }
             let page = renderer.prepare_tile_replacement(old, next, normal, typed)?;
             let mut cache = self.cache.prepare_reserved_replacement(
                 &pending.key.replacement,

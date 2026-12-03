@@ -1,6 +1,6 @@
-//! Canonical mature broadleaf wood in the existing Scene. Static rest
-//! geometry is an explicit native adaptation; no wind solver, falling or wood
-//! destruction is implied. Unsupported Source kinds still hold.
+//! Canonical broadleaf wood and Source small-tree pivot falls in the same Scene.
+//! Rapier owns car response; Source owns the once-only snap, damage and tree pose.
+//! Shrub/conifer destruction and wind deformation remain required separately.
 use super::*;
 use rapier3d_f64::{
     math::Vector,
@@ -456,7 +456,8 @@ struct Installed {
     year: f32,
     digest: [u8; 32],
     kind: usize,
-    collider: ColliderHandle,
+    collider: Option<ColliderHandle>,
+    fall_s:Option<f64>,
 }
 impl Installed {
     fn matches(&self, c: &Candidate, chunks: &[Chunk]) -> bool {
@@ -475,7 +476,7 @@ impl Installed {
             )
             .length();
             let same_kind = if self.kind == 0 {
-                self.ordinal < broadleaf && crown > 3.2
+                self.ordinal < broadleaf && crown >= 0.5
             } else {
                 self.ordinal >= broadleaf && self.ordinal < broadleaf + t.big
             };
@@ -505,6 +506,19 @@ pub(super) struct Contact {
     source_digest: [u8; 32],
     damage: f64,
 }
+#[derive(Clone,Copy,serde::Serialize)]
+pub struct TreeKnock {
+    epoch: u64,
+    pub ticket: Ticket,
+    pub ordinal: usize,
+    pub digest: [u8; 32],
+    pub sequence: u64,
+    pub speed: f64,
+    pub mass: f64,
+    pub point: [f64; 3],
+    pub give: f64,
+    pub by: Option<sop_core::city_identity::CityActorId>,
+}
 pub(super) struct Trunks {
     source: Arc<PreparedTrees>,
     templates: [Template; 2],
@@ -515,6 +529,9 @@ pub(super) struct Trunks {
     installed: u64,
     retired: u64,
     solved: u64,
+    knocks:[Option<TreeKnock>;CAPACITY],
+    snapped:u64,
+    last_snap:Option<TreeKnock>,
 }
 impl Trunks {
     fn prepare(source: &Arc<PreparedTrees>) -> Result<Box<Self>, Error> {
@@ -528,11 +545,14 @@ impl Trunks {
             installed: 0,
             retired: 0,
             solved: 0,
+            knocks:[None;CAPACITY],
+            snapped:0,last_snap:None,
         }))
     }
     pub(super) fn records_bytes() -> usize {
         std::mem::size_of::<Self>()
     }
+    pub(super) fn pending_knocks(&self)->bool {self.knocks.iter().any(Option::is_some)}
     pub(super) fn count(&self) -> usize {
         self.slots.iter().flatten().count()
     }
@@ -540,11 +560,11 @@ impl Trunks {
         self.slots
             .iter()
             .flatten()
-            .map(|s| wood_shape_bytes(s.kind))
+            .filter(|s|s.collider.is_some()).map(|s| wood_shape_bytes(s.kind))
             .sum()
     }
     pub(super) fn handles(&self) -> [Option<ColliderHandle>; CAPACITY] {
-        std::array::from_fn(|i| self.slots[i].as_ref().map(|s| s.collider))
+        std::array::from_fn(|i| self.slots[i].as_ref().and_then(|s| s.collider))
     }
     pub(super) fn begin(&mut self) {
         self.contacts = [None; CAPACITY];
@@ -574,6 +594,7 @@ impl Trunks {
             }
         }
     }
+    #[allow(clippy::too_many_arguments,reason="Actual one-Scene contact identity, presolve velocity and Source fixing witness")]
     pub(super) fn contact(
         &mut self,
         stamp: (u64, u64),
@@ -582,13 +603,48 @@ impl Trunks {
         normal: [f64; 3],
         impulse: [f64; 3],
         speed: f64,
-    ) {
+        direction: f64,
+        by: Option<sop_core::city_identity::CityActorId>,
+    ) -> Option<(f64, bool)> {
         if let Some(i) = self
             .slots
             .iter()
-            .position(|s| s.as_ref().is_some_and(|s| s.collider == handle))
+            .position(|s| s.as_ref().is_some_and(|s| s.collider == Some(handle)))
         {
-            let s = self.slots[i].as_ref().unwrap();
+            let s = self.slots[i].as_mut().unwrap();
+            let mut give = None;
+            if let Some(standing) = &s.world.standing
+                && let Some(rule) = standing.breakable_broadleaf(s.ordinal)
+                && speed > rule.tough
+                && !standing.down(s.ordinal)
+            {
+                // The selected genuine solver point/closing speed is the sole
+                // contact witness. No second car shove or legacy bump runs.
+                if standing.snap_broadleaf(s.ordinal, direction) {
+                    s.fall_s = Some(0.);
+                    self.knocks[i] = Some(TreeKnock {
+                        epoch: stamp.0,
+                        ticket: s.ticket,
+                        ordinal: s.ordinal,
+                        digest: s.digest,
+                        sequence: stamp.1,
+                        speed: speed * 0.8,
+                        mass: 300.,
+                        point: [
+                            f64::from(s.matrix[12]),
+                            standing
+                                .ground(s.ordinal)
+                                .expect("admitted Source tree pivot"),
+                            f64::from(s.matrix[14]),
+                        ],
+                        give: rule.give,
+                        by,
+                    });
+                    self.snapped += 1;
+                    self.last_snap = self.knocks[i];
+                    give = Some((rule.give, true));
+                }
+            }
             if self.contacts[i].is_none_or(|c| speed > c.closing_speed) {
                 self.solved += u64::from(self.contacts[i].is_none());
                 self.contacts[i] = Some(Contact {
@@ -604,14 +660,20 @@ impl Trunks {
                     damage: 0.,
                 });
             }
+            return give.or_else(|| {
+                self.knocks[i]
+                    .filter(|k| k.sequence == stamp.1)
+                    .map(|k| (if k.by == by { k.give } else { 0. }, false))
+            });
         }
+        None
     }
     pub(super) fn check_replace(&self, ticket: Ticket, world: &World) -> Result<(), Error> {
         if self
             .slots
             .iter()
             .flatten()
-            .any(|s| s.ticket == ticket && !s.check(world))
+            .any(|s| s.ticket == ticket && (!s.check(world)||s.world.standing.as_ref().zip(world.standing.as_ref()).is_none_or(|(a,b)|!b.runtime_compatible(a))))
         {
             return Err(Error::ForeignSource);
         }
@@ -619,6 +681,7 @@ impl Trunks {
     }
     pub(super) fn replace(&mut self, old: Ticket, new: Ticket, world: &Arc<World>) {
         for s in self.slots.iter_mut().flatten().filter(|s| s.ticket == old) {
+            if let(Some(old),Some(new))=(&s.world.standing,&world.standing){new.inherit_runtime(old).expect("preflighted same Source tree replacement");}
             s.ticket = new;
             s.world = world.clone();
         }
@@ -640,15 +703,50 @@ impl Trunks {
         })
     }
     pub(super) fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"canonical_mature_broadleaf_wood","capacity":CAPACITY,"shape_bytes":self.bytes(),"shape_bytes_per_tree_max":SHAPE_BYTES,"records_bytes":Self::records_bytes(),
+        serde_json::json!({"profile":"canonical_broadleaf_wood_source_snap","capacity":CAPACITY,"shape_bytes":self.bytes(),"shape_bytes_per_tree_max":SHAPE_BYTES,"records_bytes":Self::records_bytes(),
             "shared_model_bytes":self.source.retained_bytes(),"shared_model_counted_by":"App.standing_source","wait":self.wait,
             "installed":self.installed,"retired":self.retired,"solved":self.solved,"contacts":self.contacts,"last_wall":self.last_wall,
             "receipt":"selected_solver_point_normal_impulse; existing max Wall notification",
-            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":wood_shape_bytes(s.kind)})).collect::<Vec<_>>(),
-            "wind_deformation":false,"upper_wood":true,"falling":false,"destruction":false})
+            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":if s.collider.is_some(){wood_shape_bytes(s.kind)}else{0},"fall_s":s.fall_s})).collect::<Vec<_>>(),
+            "wind_deformation":false,"upper_wood":true,"falling":self.slots.iter().flatten().any(|s|s.fall_s.is_some_and(|t|t<1.2)),"destruction":true,"knocks":self.knocks,"snapped":self.snapped,"last_snap":self.last_snap})
     }
 }
 impl Scene {
+    pub fn take_tree_knocks(&mut self, epoch: u64) -> Result<[Option<TreeKnock>; CAPACITY], Error> {
+        self.check_epoch(epoch)?;
+        Ok(self.trunks.as_mut().map_or([None; CAPACITY], |t| {
+            std::mem::replace(&mut t.knocks, [None; CAPACITY])
+        }))
+    }
+    pub(super) fn advance_tree_falls(&mut self) -> Result<(), Error> {
+        let Some(t) = &mut self.trunks else {
+            return Ok(());
+        };
+        let mut removed = false;
+        for s in t.slots.iter_mut().flatten() {
+            let Some(time) = &mut s.fall_s else {
+                continue;
+            };
+            if let Some(handle) = s.collider.take() {
+                self.backend.remove_static(handle);
+                removed = true;
+            }
+            *time = (*time + DT).min(1.2);
+            let u = (*time / 1.1).min(1.);
+            let source = s.world.standing.as_ref().ok_or(Error::ForeignSource)?;
+            if !source.set_fall_angle(s.ordinal, (std::f64::consts::FRAC_PI_2 - 0.06) * u * u) {
+                return Err(Error::ForeignSource);
+            }
+        }
+        if removed {
+            // A sleeping actor may have rested on wood which just snapped.
+            // Wake the bounded Scene owner so loss of support is not hidden.
+            for (_, body) in self.backend.world.bodies.iter_mut() {
+                body.wake_up(true);
+            }
+        }
+        Ok(())
+    }
     pub fn r2_trunks_active(&self) -> bool {
         self.trunks.as_ref().is_some_and(|t| t.count() > 0)
     }
@@ -777,6 +875,10 @@ impl Scene {
         }
         let mut selected: [Option<Candidate>; CAPACITY] = [None; CAPACITY];
         let (mut count, mut work) = (0, 0);
+        for s in bank.slots.iter().flatten().filter(|s|s.fall_s.is_some_and(|t|t<1.2)) {
+            let ci=self.chunks.iter().position(|c|c.ticket==s.ticket&&Arc::ptr_eq(&c.world,&s.world)).ok_or(Error::ForeignSource)?;
+            selected[count]=Some(Candidate{chunk:ci,ticket:s.ticket,ordinal:s.ordinal,matrix:s.matrix,year:s.year,kind:s.kind});count+=1;
+        }
         let mut hold = None;
         'chunks: for (ci, chunk) in self.chunks.iter().enumerate() {
             if chunk.world.standing_request == sop_world::standing_trees::Request::Unrequested {
@@ -793,6 +895,7 @@ impl Scene {
                 .checked_sub(trees.big + trees.shrubs + trees.conifers)
                 .ok_or(Error::Invalid)?;
             for (i, &matrix) in trees.matrices.iter().enumerate() {
+                if standing.down(i){continue;}
                 work += 1;
                 if work > 65536 {
                     return Err(Error::Limit);
@@ -813,7 +916,7 @@ impl Scene {
                 .length();
                 let radius = (0.35 + 0.06 * crown).max(SOURCE_RADIUS * (crown + other));
                 let kind = usize::from(i >= broadleaf);
-                let mature = i < broadleaf + trees.big && (i >= broadleaf || crown > 3.2);
+                let mature = i < broadleaf + trees.big && (i >= broadleaf || crown >= 0.5);
                 let mut needed = false;
                 if mature {
                     work += 8 + bank.templates[kind].junction.count_ones() as usize;
@@ -860,8 +963,8 @@ impl Scene {
                 if !near && !needed {
                     continue;
                 }
-                if i >= broadleaf + trees.big || i < broadleaf && crown <= 3.2 {
-                    hold = Some(((chunk.ticket.tile, i), "unsupported_source_kind_or_falling"));
+                if i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {
+                    hold = Some(((chunk.ticket.tile, i), "unsupported_source_tree_kind"));
                     break 'chunks;
                 }
                 let year = *trees.yearly.get(i).ok_or(Error::Invalid)?;
@@ -920,6 +1023,7 @@ impl Scene {
         let candidate_bytes = selected
             .iter()
             .flatten()
+            .filter(|c|!self.chunks[c.chunk].world.standing.as_ref().unwrap().down(c.ordinal))
             .map(|c| wood_shape_bytes(c.kind))
             .sum::<usize>();
         let new_bytes = selected
@@ -956,7 +1060,7 @@ impl Scene {
             .and_then(|b| b.checked_add(primitive))
             .and_then(|b| b.checked_add(candidate_bytes))
             .ok_or(Error::Limit)?;
-        let colliders = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>() + needed + self.doorsteps.as_ref().map_or(0,|s|s.count());
+        let colliders = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>() + needed + self.doorsteps.as_ref().map_or(0,|s|s.count())+self.benches.as_ref().map_or(0,|b|b.count());
         let peak = current
             .checked_add(primitive)
             .and_then(|b| b.checked_add(new_bytes))
@@ -1029,7 +1133,7 @@ impl Scene {
                     .flatten()
                     .any(|c| s.matches(c, &self.chunks))
             }) {
-                self.backend.remove_static(slot.take().unwrap().collider);
+                if let Some(handle)=slot.take().unwrap().collider{self.backend.remove_static(handle);}
                 bank.retired += 1;
             }
         }
@@ -1054,7 +1158,8 @@ impl Scene {
                 year: c.year,
                 digest: self.chunks[c.chunk].digest,
                 kind: c.kind,
-                collider: handle,
+                collider: Some(handle),
+                fall_s:None,
             });
             bank.installed += 1;
         }

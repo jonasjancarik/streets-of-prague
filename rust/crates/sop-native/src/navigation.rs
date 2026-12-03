@@ -454,6 +454,7 @@ pub(crate) mod tests {
             land_use:Ok(None),mapped_fences:Ok(None),static_tram:Ok(None),lamp_rails:Ok(None),
             world_pin,
             bins: Ok(None),
+            benches:Ok(None),
             physics: Ok(None),
             bin_catalogue: None,
             world: Arc::new(world),

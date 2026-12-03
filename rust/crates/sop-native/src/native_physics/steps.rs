@@ -208,6 +208,8 @@ impl Scene {
         })
     }
     pub(super) fn validate_step_sources(&self) -> Result<(), Error> {
+        if let Some(b)=&self.benches{b.validate(&self.map,&self.chunks)?;}
+        for p in &self.props{if let PropSource::Bench(w)=&p.source{let b=w.upgrade().ok_or(Error::ForeignSource)?;if !b.owns_map(&self.map)||p.row!=Some(b.row())||p.digest!=b.source_digest(){return Err(Error::ForeignSource);}}}
         for p in &self.props {if let PropSource::Board(w)=&p.source {let b=w.upgrade().ok_or(Error::ForeignSource)?;if !b.owns_map(&self.map)||b.key().ticket.tile!=p.home||b.key().digest!=p.digest{return Err(Error::ForeignSource);}}}
         if let Some(bank) = &self.doorsteps {
             for s in bank.slots.iter().flatten() {
@@ -378,7 +380,7 @@ impl Scene {
             }
         }
         let static_count = self.chunks.iter().map(|c| c.colliders.len()).sum::<usize>()
-            + self.trunks.as_ref().map_or(0, |t| t.count());
+            + self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count());
         // Both prior and candidate shapes/records coexist through the cold
         // transaction. The existing reservations cover that actual peak.
         if static_count + flights.len() > self.limits.colliders

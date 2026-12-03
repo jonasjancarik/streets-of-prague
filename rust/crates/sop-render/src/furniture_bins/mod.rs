@@ -13,6 +13,7 @@ use sop_world::{
 };
 use std::{mem::size_of, sync::Arc};
 mod gpu;
+pub(crate) mod bench_materials;
 #[cfg(test)]
 mod tests;
 mod textures;
@@ -376,6 +377,7 @@ impl ReadyBins {
 }
 impl Renderer {
     pub fn clear_furniture_bins(&mut self) {
+        self.furniture_benches = None;
         self.furniture_bins = None;
     }
     pub fn clear_furniture_bin_draws(&mut self) {

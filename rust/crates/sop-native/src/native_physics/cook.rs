@@ -31,7 +31,7 @@ pub(super) fn unreported_leaf_storage(triangles: usize) -> Result<usize, CookErr
         )
         .ok_or(CookError::Limit)
 }
-fn layer_construction_bytes(vertices: usize, triangles: usize) -> Result<usize, CookError> {
+pub(super) fn layer_construction_bytes(vertices: usize, triangles: usize) -> Result<usize, CookError> {
     let variable = vertices
         .checked_mul(48)
         .and_then(|v| triangles.checked_mul(256).and_then(|t| v.checked_add(t)))
@@ -45,6 +45,10 @@ fn layer_construction_bytes(vertices: usize, triangles: usize) -> Result<usize, 
         .max(minimum)
         .checked_add(STATIC_LAYER_OVERHEAD)
         .ok_or(CookError::Limit)
+}
+pub(super) fn retained_mesh_bytes(mesh:&TriMesh)->Result<usize,CookError>{
+    if !mesh.flags().is_empty(){return Err(CookError::Shape);}
+    mesh.total_memory_size().checked_add(unreported_leaf_storage(mesh.indices().len())?).and_then(|n|n.checked_add(STATIC_LAYER_OVERHEAD)).ok_or(CookError::Limit)
 }
 const _: () = assert!(
     std::mem::size_of::<rapier3d_f64::prelude::Collider>()
@@ -274,12 +278,7 @@ impl Cooked {
             if !mesh.flags().is_empty() {
                 return Err(CookError::Shape);
             }
-            let retained = mesh
-                .total_memory_size()
-                .checked_add(unreported_leaf_storage(layer.triangles().len())?)
-                .ok_or(CookError::Limit)?
-                .checked_add(STATIC_LAYER_OVERHEAD)
-                .ok_or(CookError::Limit)?;
+            let retained = retained_mesh_bytes(mesh)?;
             stats.shape_reservation_bytes = stats
                 .shape_reservation_bytes
                 .checked_add(retained)

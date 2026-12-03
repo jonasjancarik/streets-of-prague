@@ -41,9 +41,12 @@ pub struct StreamView {
     /// Optional real mission support interest, separate from actor identities
     /// and the required destination of an in-progress save restore.
     pub activity_target: Option<[f64; 2]>,
+    /// Exact missing Source sight tile, required without a new physics capture.
+    pub support_target: Option<[f64;2]>,
 }
 pub struct Streaming {
     pub(super) close:crate::native_close_facades::State,
+    pub(super) benches:crate::native_benches::State,
     pub cache: Cache<PreparedTile>,
     pub coverage: Arc<Coverage>,
     pub navigation: crate::navigation::Navigation,
@@ -432,7 +435,7 @@ impl Streaming {
             joined: 1,
             wires,
             wire_revision: 1,
-            shades:crate::native_foot_shade::State::new()?,close:Default::default(),
+            shades:crate::native_foot_shade::State::new()?,close:Default::default(),benches:Default::default(),
             _tram_coordinators_charge:tram_coordinators_charge,
             water:crate::native_water_jobs::State::new()?,_water_charge:water_charge,
             tram_rails:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Rail)?,
@@ -547,6 +550,7 @@ impl Streaming {
             photo_target,
             load_target,
             activity_target,
+            support_target,
         } = view;
         let mut bytes_left = 4 * 1024 * 1024;
         let cpu_needed = physics.as_deref().is_some_and(|p| p.needs_cpu_preparation(&self.cache));
@@ -582,6 +586,7 @@ impl Streaming {
                     photo_target,
                     load_target,
                     activity_target,
+                    support_target,
                 },
                 city,
                 options,
@@ -1077,6 +1082,7 @@ fn actor_demands(
         photo_target,
         load_target,
         activity_target,
+        support_target,
     } = view;
     let (p, v) = if game.driving {
         ([game.car.x, game.car.y], [game.car.vx, game.car.vy])
@@ -1132,6 +1138,10 @@ fn actor_demands(
                 required: false,
             });
         }
+    }
+    if let Some(target)=support_target {
+        let tile=coverage.at(target).ok_or_else(||anyhow::anyhow!("police sight demand outside map"))?;
+        demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});
     }
     if let Some(target) = activity_target {
         anyhow::ensure!(
@@ -1389,7 +1399,7 @@ impl Ground for Streaming {
         self.ground(x, y)
     }
     fn solid(&self, x: f64, y: f64) -> bool {
-        self.blocked(x, y)||self.close.overlay_cell(0,x,y,0)!=0
+        self.blocked(x, y)||self.close.overlay_cell(0,x,y,0)!=0||self.benches.overlay_cell(&self.cache,0,x,y,0)!=0
     }
     fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
         if level == sop_core::support::ROOFTOP {
@@ -1425,7 +1435,7 @@ impl Ground for Streaming {
                 255
             };
         }
-        self.close.overlay_cell(self.world(x,y).map_or(255,|w|w.cell_at(x,y,level,z)),x,y,level)
+        self.benches.overlay_cell(&self.cache,self.close.overlay_cell(self.world(x,y).map_or(255,|w|w.cell_at(x,y,level,z)),x,y,level),x,y,level)
     }
     fn revision(&self, x: f64, y: f64) -> u64 {
         self.coverage
@@ -1502,6 +1512,7 @@ mod tests {
             photo_target: None,
             load_target: None,
             activity_target: None,
+            support_target: None,
         }
     }
 
@@ -1570,9 +1581,9 @@ mod tests {
         assert_eq!(interest.eye,[camera.eye[0],-camera.eye[2]]);
         let eye=coverage.at(interest.eye).unwrap();let target=coverage.at(interest.terrain).unwrap();
         assert_ne!(eye,target);
-        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,photo_target:None,load_target:None,activity_target:None},[],local()).unwrap();
+        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,photo_target:None,load_target:None,activity_target:None,support_target:None},[],local()).unwrap();
         assert!(!base.iter().any(|d|d.tile==target));
-        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,photo_target:Some(interest.terrain),load_target:None,activity_target:Some([850.,50.])},[],local()).unwrap();
+        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,photo_target:Some(interest.terrain),load_target:None,activity_target:Some([850.,50.]),support_target:None},[],local()).unwrap();
         assert!(actual.iter().any(|d|d.tile==eye&&!d.required));
         assert!(actual.iter().any(|d|d.tile==target&&!d.required&&d.priority==PHOTO_TARGET_PRIORITY));
         assert!(actual.iter().any(|d|d.tile==TileId(3,0)&&d.priority==1750),"mission interest must remain separate");

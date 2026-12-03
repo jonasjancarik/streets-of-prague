@@ -105,6 +105,8 @@ impl Work {
 }
 pub struct State {
     requested: bool,
+    benches_enabled:bool,
+    benches_wait:bool,
     r2_requested: bool,
     r2_hold: Option<(TileId,usize)>,
     r2_consumer_wait:Option<&'static str>,
@@ -230,6 +232,8 @@ impl State {
     pub fn new(requested: bool) -> Self {
         Self {
             requested,
+            benches_enabled:false,
+            benches_wait:false,
             r2_requested: false,
             r2_hold: None,
             r2_consumer_wait:None,
@@ -348,7 +352,26 @@ impl State {
         if !scene.actor_bank_ready(){return Ok(false);}
         match scene.retain_boards(epoch,boards,walker){Ok(())=>Ok(true),Err(crate::native_physics::Error::Pinned(_))=>Ok(false),Err(e)=>anyhow::bail!("typed board retirement: {e:?}")}
     }
-    pub fn board_capacity(&self)->usize {if !self.requested{0}else{self.scene.as_ref().map_or(0,|s|32-s.poses().len()).min(16)}}
+    pub fn bench_transaction_needed(&self,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>])->bool{self.scene.as_ref().is_some_and(|s|!s.bench_plan_current(sources,wanted))}
+    pub fn hold_benches(&mut self,wait:bool){self.benches_wait=wait;}
+    pub fn enable_benches(&mut self,enabled:bool){self.benches_enabled=enabled;}
+    pub fn bench_capacity(&self)->usize{self.scene.as_ref().map_or(0,Scene::bench_capacity)}
+    pub fn bench_interested(&self,centre:[f64;3])->bool{self.scene.as_ref().is_some_and(|s|s.bench_interested(centre))}
+    pub fn bench_source_current(&self,ticket:Ticket,tile:&PreparedTile)->bool{self.scene.as_ref().is_some_and(|s|tile.physics.as_ref().ok().and_then(Option::as_ref).is_some_and(|p|s.matches_source(ticket,p)))}
+    pub fn bench_tickets(&self)->impl Iterator<Item=Ticket>+'_ {self.scene.iter().flat_map(Scene::tickets)}
+    pub fn bench_pose(&self,epoch:u64,b:&sop_world::native_benches::Bench)->Result<Option<([[f64;4];4],bool)>>{
+        let Some(s)=&self.scene else{return Ok(None)};let Some(m)=s.bench_pose(epoch,b).map_err(|e|anyhow::anyhow!("bench current pose: {e:?}"))? else{return Ok(None)};Ok(Some((m,s.bench_detached(b).unwrap())))
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_benches(&mut self,epoch:u64,sources:&[sop_world::native_benches::LiveSource<'_>],wanted:&[Arc<sop_world::native_benches::Bench>],model:&sop_world::models::furniture_benches::PreparedBenches,cache:&Cache<PreparedTile>,scratch:Option<&TemporaryCpu>,publish:impl FnOnce())->Result<bool>{
+        if !self.requested{publish();return Ok(true)}
+        let(Some(s),Some(scope))=(&mut self.scene,&self._charge)else{return Ok(false)};
+        if s.bench_plan_current(sources,wanted){publish();return Ok(true)}
+        let scratch=scratch.context("bench actual cold construction credit absent")?;
+        let work=crate::native_physics::benches::Work::prepare(cache,scope,scratch).map_err(|e|anyhow::anyhow!("bench same-cache work: {e:?}"))?;
+        let p=s.prepare_benches(epoch,sources,wanted,model,work).map_err(|e|anyhow::anyhow!("complete bench transaction refused: {e:?}"))?;p.publish();publish();Ok(true)
+    }
+    pub fn board_capacity(&self)->usize {if !self.requested{0}else{self.scene.as_ref().map_or(0,|s|s.remaining_board_capacity()).min(16)}}
     pub fn can_retire_board(&self,epoch:u64,board:&sop_world::building_close::Board,walker:Option<[f64;2]>)->Result<bool>{
         let Some(scene)=&self.scene else{return Ok(true);};scene.can_retire_board(epoch,board,walker).map_err(|e|anyhow::anyhow!("actual board support: {e:?}"))
     }
@@ -357,6 +380,9 @@ impl State {
     }
     pub fn kick_boards(&mut self,epoch:u64,walker:&sop_core::player::Walker,level:i32,active:bool)->Result<()>{
         if let Some(scene)=&mut self.scene{scene.kick_boards(epoch,walker,level,active).map_err(|e|anyhow::anyhow!("actual Source board foot contact: {e:?}"))?;}Ok(())
+    }
+    pub fn with_tree_knocks(&mut self,epoch:u64,mut consume:impl FnMut(crate::native_physics::trunks::TreeKnock)->Result<()>)->Result<()> {
+        if let Some(scene)=&mut self.scene{for hit in scene.take_tree_knocks(epoch).map_err(|e|anyhow::anyhow!("Source tree receipt: {e:?}"))?.into_iter().flatten(){consume(hit)?;}}Ok(())
     }
     pub fn with_board_knocks(&mut self,epoch:u64,mut consume:impl FnMut(u64,&sop_world::building_close::Board,f64,f64,[f64;3],Option<sop_core::city_identity::CityActorId>)->Result<()>)->Result<()>{
         let Some(scene)=&mut self.scene else{return Ok(());};let batch=scene.take_board_knocks(epoch).map_err(|e|anyhow::anyhow!("Source board receipt: {e:?}"))?;
@@ -649,7 +675,7 @@ impl State {
             .and_then(|n| n.checked_add(128 * 1024))
             .context("R1 owner-record bound overflow")?;
         ensure!(records <= crate::native_physics::OWNER_RECORD_BYTES, "R1 owner-record reservation limit");
-        ensure!(records.checked_add(if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}).and_then(|n|n.checked_add(Scene::step_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::board_record_capacity_bytes())).is_some_and(|n|n<=crate::native_physics::OWNER_RECORD_BYTES),"full local Scene/host/doorstep record reservation limit");
+        ensure!(records.checked_add(if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}).and_then(|n|n.checked_add(Scene::step_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::board_record_capacity_bytes())).and_then(|n|n.checked_add(Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default()))).is_some_and(|n|n<=crate::native_physics::OWNER_RECORD_BYTES),"full local Scene/host/doorstep record reservation limit");
         let Some(charge)=scope.scene_credit(cache)? else{self.ready=false;return Ok(());};
         let assets = Arc::new(bins::Assets::prepare(model)?);
         for &row in &home_rows {
@@ -1019,7 +1045,7 @@ impl State {
         self.before = None;
         self.refresh_demands(hatch)?;
         self.synchronize(cache)?;
-        if !self.ready {
+        if !self.ready() {
             self.clock.discard();
             return Ok(false);
         }
@@ -1036,7 +1062,7 @@ impl State {
     pub fn begin_r2_anchor(&mut self,epoch:u64,dt:f64,anchor:[[f64;4];4],cache:&Cache<PreparedTile>)->Result<bool>{
         FixedClock::scripted(dt)?;ensure!(self.r2_requested&&epoch==self.epoch,"R2 support-anchor epoch");
         self.before=None;self.refresh_demands(anchor)?;self.synchronize(cache)?;
-        if !self.ready{self.clock.discard();return Ok(false);}
+        if !self.ready(){self.clock.discard();return Ok(false);}
         self.before=Some(anchor);Ok(true)
     }
     pub fn finish_fixed(
@@ -1117,9 +1143,9 @@ impl State {
         self.before = None;
     }
     pub fn ready(&self) -> bool {
-        !self.requested || (self.ready && !self.support_unready)
+        !self.requested || (self.ready && !self.support_unready && (!self.benches_enabled||(!self.benches_wait&&self.scene.as_ref().is_some_and(Scene::benches_current))))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_ref().map(Scene::step_status),"boards":self.scene.as_ref().map(Scene::board_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"owner_record_reservation_bytes":crate::native_physics::OWNER_RECORD_BYTES,"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+64*1024+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()),"shape_reservation_limit_bytes":SHAPES,"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|_|CookLimits::default().reservation_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
+        serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_ref().map(Scene::step_status),"boards":self.scene.as_ref().map(Scene::board_status),"benches":self.scene.as_ref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":if self._charge.is_some(){SCENE_RESERVATION}else{0},"owner_record_reservation_bytes":crate::native_physics::OWNER_RECORD_BYTES,"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+64*1024+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default())),"shape_reservation_limit_bytes":SHAPES,"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|_|CookLimits::default().reservation_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {SCENE_RESERVATION}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)})
     }
 }

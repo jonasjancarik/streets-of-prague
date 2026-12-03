@@ -17,6 +17,7 @@ pub use cockpit_visibility::CockpitVisibility;
 pub mod formed_coupe;
 pub mod formed_sedan;
 pub mod furniture_bins;
+pub mod furniture_benches;
 pub mod frontage_boards;
 pub mod hatch;
 mod hud;
@@ -138,6 +139,7 @@ pub struct Renderer {
     detailed_avatar_visible: bool,
     original_hatch_cockpit: bool,
     furniture_bins: Option<furniture_bins::ReadyBins>,
+    furniture_benches: Option<furniture_benches::ReadyBenches>,
     signal_heads: Option<signal_heads::ReadySignalHeads>,
     lighting_owner: std::sync::Arc<()>,
     device_loss: device_loss::DeviceLossState,
@@ -370,6 +372,7 @@ impl Renderer {
             detailed_avatar_visible: false,
             original_hatch_cockpit: false,
             furniture_bins: None,
+            furniture_benches: None,
             signal_heads: None,
             city_avatars: None,
             police_people: None,
@@ -1003,6 +1006,7 @@ impl Renderer {
             + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
             + self.retained_furniture_bin_buffer_bytes()
+            + self.retained_furniture_bench_buffer_bytes()
             + self.frontage_board_buffer_bytes()as u64
             + self.retained_signal_head_buffer_bytes()
             + self.pages.values().map(|p| p.buffer_bytes()).sum::<u64>()
