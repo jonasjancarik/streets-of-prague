@@ -66,6 +66,24 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
     }
 }
 impl<H: HostBodies> HostBodies for Bodies<'_, H> {
+    fn retired_original_storage(&self)->Option<(&Car,&Support)>{self.base.retired_original_storage()}
+    fn retired_original_storage_mut(&mut self)->Option<&mut Car>{self.base.retired_original_storage_mut()}
+    fn source_storage(&self,key:Key)->Option<(&Car,&Support)>{
+        self.base.source_storage(key).or_else(||self.police.as_deref()?.retired_logical.iter().find_map(|r|match r{
+            crate::native_player_vehicle::Retired::City(c) if c.key()==key=>Some((&c.vehicle().car,&c.vehicle().support)),_=>None,
+        }))
+    }
+    fn source_storage_car_mut(&mut self,key:Key)->Option<&mut Car>{
+        if self.base.source_storage(key).is_some(){return self.base.source_storage_car_mut(key);}
+        self.police.as_deref_mut()?.retired_logical.iter_mut().find_map(|r|match r{
+            crate::native_player_vehicle::Retired::City(c) if c.key()==key=>Some(&mut c.vehicle_mut().car),_=>None,
+        })
+    }
+    fn visit_source_storage(&self,visit:&mut dyn FnMut(Key,&Car,&Support)->Result<(),NetworkError>)->Result<(),NetworkError>{
+        self.base.visit_source_storage(visit)?;
+        if let Some(police)=self.police.as_deref(){for r in &police.retired_logical{if let crate::native_player_vehicle::Retired::City(c)=r{visit(c.key(),&c.vehicle().car,&c.vehicle().support)?;}}}
+        Ok(())
+    }
     fn retired_before_contacts(&self,id:CityActorId)->bool{self.base.retired_before_contacts(id)||self.police.as_ref().is_some_and(|p|p.retired_before_contacts(id))||self.medical.as_ref().is_some_and(|p|p.retired_before_contacts(id))||self.fire.as_ref().is_some_and(|p|p.retired_before_contacts(id))}
     fn game(&self) -> &Game {
         self.base.game()

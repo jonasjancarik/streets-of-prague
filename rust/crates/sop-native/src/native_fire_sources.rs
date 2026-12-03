@@ -15,6 +15,7 @@ use sop_core::{
     two_wheel::Kind as TwoWheelKind,
 };
 const BYTES: usize = 2 * 1024 * 1024;
+pub(crate) type Retirement<'a> = std::cell::RefCell<dyn FnMut(CityVehicle,bool)->Result<(),NetworkError>+'a>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
     Brigade,
@@ -218,6 +219,7 @@ impl Sources {
             let key = CarKey::City(v.id());
             self.insert(source_key(key), &v.car, &v.support, false, reserved(key))?;
         }
+        host.visit_source_storage(&mut |key,car,support|self.insert(source_key(key),car,support,false,reserved(key)))?;
         for loose in motion.loose() {
             let v = loose.vehicle();
             let key = CarKey::City(v.id());
@@ -245,19 +247,35 @@ impl Sources {
                 self.retired_driven.remove(i);
         }
     }
-    pub fn prune_retired(&mut self,mut referenced:impl FnMut(Key)->bool){
+    pub fn prune_retired(&mut self,fires:&mut native_fires::State,mut referenced:impl FnMut(Key)->bool)->Result<(),NetworkError>{
         for i in (0..self.retired.len()).rev(){
-            if !referenced(Key::City(self.retired[i].id())){
+            let key=Key::City(self.retired[i].id());
+            if !fires.contains(key)&&!referenced(key){
+                fires.forget_retired(key)?;
                 self.retired.remove(i);
                 self.retired_driven.remove(i);
             }
         }
+        Ok(())
     }
     pub fn retired(&self) -> &[CityVehicle] {
         &self.retired
     }
     pub fn retired_mut(&mut self) -> &mut [CityVehicle] {
         &mut self.retired
+    }
+    pub fn driven(&self,key:Key)->bool{self.entries.iter().find(|e|e.body.key==key).is_some_and(|e|e.body.state.driven)}
+    /// Actual owner's synchronous retirement, before a City refill may reuse
+    /// its slot. Only strong Source references keep this SAME leased object.
+    pub fn retire_actual(&mut self,vehicle:CityVehicle,fires:&mut native_fires::State,referenced:bool,driven:bool)->Result<(),NetworkError>{
+        let key=Key::City(vehicle.id());
+        if fires.contains(key)||referenced{
+            native_fire::Targets::retain_retired(self,vehicle,true,driven)
+        }else{
+            fires.forget_retired(key)?;
+            drop(vehicle);
+            Ok(())
+        }
     }
     pub fn pending_damage(&self) -> impl Iterator<Item = (Key, f64)> + '_ {
         self.entries
@@ -329,6 +347,7 @@ impl Sources {
             let car = host
                 .body(key)
                 .map(|b| b.car)
+                .or_else(||host.source_storage(key).map(|b|b.0))
                 .or_else(|| match key {
                     CarKey::City(id) => traffic
                         .vehicle(id)
@@ -345,10 +364,10 @@ impl Sources {
                 continue;
             }
             let key = car_key(self.entries[i].body.key);
-            if host.body(key).is_some() {
+            if host.body(key).is_some()||host.source_storage(key).is_some() {
                 Self::apply(
                     &mut self.entries[i],
-                    host.car_mut(key)
+                    if host.body(key).is_some(){host.car_mut(key)}else{host.source_storage_car_mut(key)}
                         .ok_or(NetworkError::Invalid("Fire hosted damage body"))?,
                 )?;
             } else if let CarKey::City(id) = key {
@@ -362,7 +381,7 @@ impl Sources {
                 .ok_or(NetworkError::Invalid("Fire actual damage body"))?;
                 Self::apply(&mut self.entries[i], &mut v.car)?;
             } else {
-                return Err(NetworkError::Invalid("Fire Original damage body absent"));
+                return Err(NetworkError::Invalid("Fire Original Source storage absent"));
             }
         }
         Ok(())
@@ -399,7 +418,7 @@ impl Sources {
         motion: &'a NativeMotion,
     ) -> Option<&'a Car> {
         let k = car_key(key);
-        host.body(k).map(|b| b.car).or_else(|| {
+        host.body(k).map(|b| b.car).or_else(||host.source_storage(k).map(|b|b.0)).or_else(|| {
             if let CarKey::City(id) = k {
                 traffic
                     .vehicle(id)
@@ -462,6 +481,8 @@ impl Sources {
         let k = car_key(key);
         let car = if host.body(k).is_some() {
             host.car_mut(k)
+        }else if host.source_storage(k).is_some(){
+            host.source_storage_car_mut(k)
         } else if let CarKey::City(id) = k {
             if traffic.vehicle(id).is_some() {
                 traffic.vehicle_mut(id)

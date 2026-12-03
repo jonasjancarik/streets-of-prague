@@ -721,6 +721,7 @@ impl App {
         let protected =
             traffic.mounted_riders() + motion.mounted_riders() + crowd.future_actor_obligations();
         let frame = native_medical::Frame {
+            retirement:None,
             environment: &env,
             navigation: &stream.navigation,
             coverage: &stream.coverage,

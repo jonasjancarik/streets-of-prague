@@ -234,7 +234,8 @@ mod tests{
         assert!(c.submit(20.,20.,0.,None,&mut||0.4));
         let(mut early,mut late)=(0.,0.);
         for i in 0..176_401{let p=dsp.frame();assert!(p.iter().all(|v|v.is_finite()));let e=p.into_iter().map(|v|f64::from(v).powi(2)).sum::<f64>();
-            if i<22_050{early+=e;}if i>132_300{late+=e;}}
+            if i<22_050{early+=e;}
+            if i>132_300{late+=e;}}
         assert!(early>0.&&late<early*0.01,"actual low-pass/noise/thump tail must decay");
         assert!(dsp.voices.iter().all(Option::is_none));
     }

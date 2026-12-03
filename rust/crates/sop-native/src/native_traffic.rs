@@ -1618,13 +1618,14 @@ impl NativeTraffic {
         id: CityActorId,
         reason: Recycle,
         receipt: &mut Receipt,
+        on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,
     ) -> Result<(), NetworkError> {
         self.event(Event::Recycled { actor: id, reason })?;
-        drop(
+        on_retired(
             self.traffic
                 .detach(id)
                 .ok_or(NetworkError::Invalid("native traffic recycled identity"))?,
-        );
+        )?;
         receipt.recycled += 1;
         Ok(())
     }

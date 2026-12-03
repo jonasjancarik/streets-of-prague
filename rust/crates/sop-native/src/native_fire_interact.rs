@@ -182,11 +182,7 @@ impl App {
             coverage: &stream.coverage,
             traffic,
             motion,
-            routes: self
-                .fire
-                .routes
-                .as_deref_mut()
-                .context("actual Fire routing owner")?,
+            routes: police.medical_routes(),
             targets: self
                 .fire
                 .sources

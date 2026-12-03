@@ -107,6 +107,7 @@ struct Credit {
     conditions: RoadConditions,
 }
 pub(crate) struct Frame<'a, E: Environment> {
+    pub retirement:Option<&'a crate::native_fire_sources::Retirement<'a>>,
     pub environment: &'a E,
     pub navigation: &'a Navigation,
     pub coverage: &'a Coverage,
@@ -615,7 +616,8 @@ impl State {
                             .ok_or(NetworkError::Limit("medical fixed-prefix retirements"))?;
                         *slot = Some(id);
                         self.event(Event::Retired { car: id })?;
-                        self.rigs.remove(i);
+                        let rig=self.rigs.remove(i);
+                        if let Some(retirement)=f.retirement{(retirement.borrow_mut())(rig.vehicle,false)?;}
                         self.stage = Stage::Policy(i);
                     } else {
                         self.stage = Stage::Policy(i + 1);

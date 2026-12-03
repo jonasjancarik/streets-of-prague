@@ -181,6 +181,7 @@ impl State {
     pub fn owns(&self, graph: &DriveGraph) -> bool {
         graph.owns_identity(&self.owner)
     }
+    pub fn finished(&self,stamp:u64)->bool{self.completed==Some(stamp)}
     /// Only actual Source object retirement/GC may forget blame. Withdrawing
     /// a fine draw, Scene body or blaze outside700m does not retire the car.
     pub fn forget_retired(&mut self, key: Key) -> Result<(), NetworkError> {
@@ -487,7 +488,8 @@ mod tests{
         assert_eq!(state.entries[0].blaze.fuse,fuse);assert_eq!(host.particle_steps,1);
         host.ready=true;
         assert!(state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
-        assert!(state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
+        assert!(state.finished(2));
+        assert!(matches!(state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random),Err(NetworkError::Invalid("fire Source prefix already consumed"))));
         assert_eq!(host.ignites,1);assert_eq!(host.particle_steps,2);assert_eq!(draws,1);
     }
 }

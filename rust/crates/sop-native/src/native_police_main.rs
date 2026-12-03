@@ -302,6 +302,7 @@ pub struct Environment<'a, 'b> {
     pub nearby: Option<&'a RefCell<NearbyTiles>>,
 }
 pub struct Transitions<'a> {
+    pub retirement:Option<&'a native_fire_sources::Retirement<'a>>,
     pub inspector: &'a mut Option<native_police::inspector::Inspector>,
     pub recovery: &'a mut recovery::Recovery,
     pub book: &'a mut Option<Box<native_shared_bikes::NativeSharedBikes>>,
@@ -400,6 +401,8 @@ impl native_police::arrest::Transitions for Transitions<'_> {
             && p.vehicle().car.share.is_some()
         {
             police.retired_logical.push(proof.take().unwrap());
+        } else if let Some(Retired::City(city))=proof.take(){
+            if let Some(retirement)=self.retirement{(retirement.borrow_mut())(city.into_vehicle(),false)?;}
         } else {
             drop(proof.take());
         }
@@ -536,7 +539,11 @@ impl App {
             radius: self.overhead_zoom.offscreen_radius(camera.fov, aspect)?,
             nearby: Some(nearby),
         };
+        let retirement=std::cell::RefCell::new(|vehicle:sop_core::traffic::CityVehicle,driven:bool|{
+            if let(Some(sources),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
+        });
         let mut transition = Transitions {
+            retirement:Some(&retirement),
             inspector: &mut self.police.inspector,
             recovery: &mut self.recovery,
             book: &mut self.shared_bikes,

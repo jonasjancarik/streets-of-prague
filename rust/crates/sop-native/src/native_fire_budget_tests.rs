@@ -4,8 +4,8 @@
 use super::*;
 use crate::{native_crowd, native_fire, native_fire_assets, native_fire_particles,
     native_fire_sources, native_fire_view, native_fires, native_medical,
-    native_medical_assets, native_medical_view, native_police_routes,
-    native_service_packets, native_traffic};
+    native_medical_assets, native_medical_view,
+    native_service_packets, native_traffic,native_police,native_police_assets,native_motion};
 use sop_core::{city_identity::CityIds,network::NetworkError};
 use sop_world::{MapIndex,navigation::Input};
 
@@ -33,12 +33,26 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let traffic=native_traffic::NativeTraffic::new(&nav.drive,ids.clone(),native_traffic::Limits::default()).unwrap();
     let mut crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids,0,16).unwrap();
     let budget=nav.drive.budget().clone();
+    let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let assets=crate::assets::Assets::new(public.to_str().unwrap()).unwrap();
+    let police_assets=runtime.block_on(native_police_assets::Assets::prepare(&assets)).unwrap();
+    let motion=native_motion::NativeMotion::new(Default::default()).unwrap();
+    let mut police=native_police::State::new(&nav,&traffic,&motion,police_assets,0.).unwrap();
+    // R30 already had this actual shared Police/Medical emergency Network.
+    // Fire borrows it sequentially; a second learned graph would starve the
+    // next metadata worker after an otherwise successful first query.
+    police.medical_routes().ensure(&nav,&coverage).unwrap();
+    let mut nearby=NearbyTiles::new(49).unwrap();
+    let (from,to)=nav.drive.edges().iter().filter(|e|e.path().length()>20.).find_map(|e|{
+        let a=e.path().at(e.path().length()/2.);let b=e.path().at(e.path().length()/2.+6.);
+        let from=[a.x,a.y];let to=[b.x,b.y];
+        for at in [from,to]{coverage.around(at,40.,&mut nearby).unwrap();if !nearby.entries().iter().all(|(_,t)|nav.tiles.contains_key(t)){return None;}}
+        Some((from,to))
+    }).expect("actual same-road query inside retained district coverage");
     let usage=budget.usage().bytes;
     const OBSERVED:usize=83_362_059;
     assert!(usage<=OBSERVED,"actual district/Traffic/Crowd must fit observed retained-owner context: {usage}");
     let _observed=budget.reserve_memory(OBSERVED-usage).unwrap();
-    let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let assets=crate::assets::Assets::new(public.to_str().unwrap()).unwrap();
     let cancel=std::sync::atomic::AtomicBool::new(false);
     // Sequential preparation matches production; the CPU cache worker credit
     // is separate from the Graph invoice tested here.
@@ -52,37 +66,35 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let _medical_view=native_medical_view::View::new(&budget,1024).unwrap();
     let _fire_view=native_fire_view::View::new(&budget,1024).unwrap();
     let _packets=native_service_packets::Packets::new(&nav.drive).unwrap();
-    let mut routes=native_police_routes::State::new(&nav).unwrap();
-    let new=index.tiles.iter().map(|t|TileId(t[0],t[1])).find(|t|!nav.tiles.contains_key(t)).unwrap();
+    let new=TileId(53,58);
+    assert!(!nav.tiles.contains_key(&new));
     nav.reconcile_metadata(index.clone(),1,&[TileId(52,60),new]).unwrap();
     let work=nav.next_metadata_work().unwrap().expect("actual32MiB worker plus map pin must admit");
     let during_worker=budget.usage().bytes;
+    assert!(matches!(police.medical_routes().route_with_foot(&nav,&coverage,from,to,false,None),Err(NetworkError::Limit("retained graph budget"))),
+        "dispatch must retain its chosen target while actual worker credit is live");
     let raw=std::fs::read(root.join(work.path())).unwrap();
     let finished=work.prepare(raw);
     assert_eq!(nav.complete_metadata(finished).unwrap(),MetadataCompletion::Installed,
         "actual input/fingerprint/new graph allocation must publish BEFORE worker releases its credit");
     let after_worker=budget.usage().bytes;
     assert!(after_worker<during_worker);
-    let edge=nav.drive.edges().iter().find(|e|e.path().length()>20.).unwrap();
-    let a=edge.path().at(2.);let b=edge.path().at(8.);let from=[a.x,a.y];let to=[b.x,b.y];
     // Admission may wait on incomplete metadata coverage, but credit pressure
     // is a typed transient result, never a failed Source dispatch/rerolled choice.
-    let mut nearby=NearbyTiles::new(49).unwrap();coverage.around(from,40.,&mut nearby).unwrap();
-    for &(_,tile)in nearby.entries(){
-        if nav.tiles.contains_key(&tile){continue;}
-        let raw=std::fs::read(root.join(format!("tiles/{}_{}.json",tile.0,tile.1))).unwrap();
-        let input=Input::prepare_metadata_bounded(&index,tile,&raw,&||false,metadata::WORKER_BYTES).unwrap();
-        let fingerprint=metadata::fingerprint(&input).unwrap();let batches=nav.add_input(input).unwrap();
-        nav.tiles.insert(tile,TileReceipt{batches,fingerprint,index:index.clone(),worlds:0,metadata:true});
-    }
-    let path=routes.route_with_foot(&nav,&coverage,from,to,false,None).unwrap().expect("genuine same-road query");
+    let path=police.medical_routes().route_with_foot(&nav,&coverage,from,to,false,None).unwrap().expect("genuine same-road query");
     drop(path);
     let key=native_crowd::SourceBirthKey{epoch:1,stamp:1,source:source.id()};
     let mut birth=crowd.reserve_source_birth(&nav.walk,key,native_crowd::SourceBirthKind::Base,0).unwrap().unwrap();
     let point=nav.walk.edges()[0].path().at(2.);
     crowd.begin_source_birth(&mut birth,key,&nav.walk,[point.x,point.y],None).unwrap();
+    nav.reconcile_metadata(index.clone(),1,&[TileId(52,60),new,TileId(54,60)]).unwrap();
+    let work=nav.next_metadata_work().unwrap().expect("next actual worker must coexist after learned route and held birth");
+    let second_worker=budget.usage().bytes;
+    let raw=std::fs::read(root.join(work.path())).unwrap();
+    let finished=work.prepare(raw);
+    assert_eq!(nav.complete_metadata(finished).unwrap(),MetadataCompletion::Installed);
     assert!(budget.usage().bytes<=budget.limits().bytes);
-    println!("actual all-service worker={during_worker}, published={after_worker}, birth={}B, final={}/{}B",birth.retained_bytes(),budget.usage().bytes,budget.limits().bytes);
+    println!("actual all-service worker={during_worker}, published={after_worker}, second_worker={second_worker}, birth={}B, final={}/{}B",birth.retained_bytes(),budget.usage().bytes,budget.limits().bytes);
     crowd.cancel_source_birth(birth).unwrap();
     // Insufficient real credit still refuses; this is not a net-only waiver.
     let rest=budget.reserve_memory(budget.limits().bytes-budget.usage().bytes).unwrap();

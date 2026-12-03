@@ -61,7 +61,6 @@ pub(crate) struct State {
     pub owner: Option<Box<native_fire::State>>,
     pub fires: Option<Box<native_fires::State>>,
     pub sources: Option<Box<native_fire_sources::Sources>>,
-    pub routes: Option<Box<native_police_routes::State>>,
     pub particles: Option<Box<native_fire_particles::Particles>>,
     pub cannon: sop_core::cannon::Cannon,
     pub birth:native_fire_callbacks::Birth,
@@ -94,6 +93,7 @@ const _: () = assert!(
         + sop_core::brigade::RETAINED_ENGINES * std::mem::size_of::<native_fire::Rig>()
         + std::mem::size_of::<native_fire_view::View>()
         + std::mem::size_of::<Option<native_city_continuation::CityContinuation>>()
+        + std::mem::size_of::<native_service_packets::Packets>()
         <= 36_936
 );
 impl State {
@@ -113,7 +113,6 @@ impl State {
         self.owner = None;
         self.fires = None;
         self.sources = None;
-        self.routes = None;
         self.particles = None;
         self.cannon = Default::default();
         self.birth=Default::default();
@@ -596,9 +595,6 @@ impl App {
             self.fire.sources = Some(Box::new(native_fire_sources::Sources::new(
                 &stream.navigation.drive,
                 traffic.police_ids().capacity(),
-            )?));
-            self.fire.routes = Some(Box::new(native_police_routes::State::new(
-                &stream.navigation,
             )?));
             self.fire.particles = Some(Box::new(native_fire_particles::Particles::new(
                 &stream.navigation.drive,

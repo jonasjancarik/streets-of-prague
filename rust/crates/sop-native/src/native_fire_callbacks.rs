@@ -344,9 +344,15 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
         }
         let physics = &mut self.physics;
         let stamp = self.stamp;
+        // A Source Map can keep a genuinely retired object. Its historical
+        // readback is not a live Scene authority and must not recreate one.
+        let inert=self.bodies.source_storage(native_fire_sources::car_key(key)).is_some()||match key{
+            Key::Original=>false,
+            Key::City(id)=>self.sources.retired().iter().any(|v|v.id()==id),
+        };
         self.sources
             .mutate(key, self.bodies, self.traffic, self.motion, |car| {
-                if car.external_motion.is_some() {
+                if car.external_motion.is_some()&&!inert {
                     #[cfg(feature = "rapier-physics")]
                     {
                         physics.r2_source_burn(proof, car, stamp).map_err(invalid)?;
