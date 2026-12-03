@@ -538,12 +538,10 @@ pub fn queue_car_contacts(
     let (owner,sequence)=physics.r2_contacts_stamp()?;
     let records=physics.r2_contacts().filter_map(|c| {
         if let ActorKey::Car(Some(id)) = c.key {
-            Some(Some(crate::native_motion::ExternalContact {
+            Some(Some(crate::native_motion::CarContact {
                 source:c.source.map_or(Key::Foreground,Key::City),
                 other: Key::City(id),
                 response:if c.already_solved{crate::native_motion::ExternalResponse::AlreadySolved}else{crate::native_motion::ExternalResponse::LegacyRelay},
-                owner,
-                sequence,
                 contact: sop_core::driving::body_contact::Contact {
                     hit: c.closing_speed,
                     point: [c.point[0], -c.point[2]],
@@ -558,7 +556,7 @@ pub fn queue_car_contacts(
     });
     if let Some(motion) = motion {
         motion
-            .queue_external_contacts_iter(owner, sequence, records)
+            .queue_car_contacts_iter(owner, sequence, records)
             .map_err(|e| anyhow::anyhow!("R2 solved car receipt: {e:?}"))?;
         motion.queue_external_falls(owner,sequence,physics.r2_ridden_falls()).map_err(|e|anyhow::anyhow!("R2 real Bike fall: {e:?}"))?;
     } else {
