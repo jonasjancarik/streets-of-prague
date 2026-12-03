@@ -147,6 +147,8 @@ fn after_bags_hook_failure_skips_both_passes_and_cannot_replay_the_partial_step(
 fn cycle_contact_order(fail_hook:bool,external:bool){cycle_contact_mode(fail_hook,external,0);}
 fn cycle_contact_mode(fail_hook: bool,external:bool,mode:u8){cycle_contact_kind(fail_hook,external,mode,"bike");}
 fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
+    #[cfg(not(feature="rapier-physics"))]
+    let _ = external;
     let f: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/cycle_admission.json"
     ))
