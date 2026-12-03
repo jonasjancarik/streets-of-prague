@@ -56,6 +56,17 @@ impl PreparedAvatar {
             Some(uniform),
         )
     }
+    /// Actual Source member0 male10, retained for the existing donor fixture.
+    pub fn prepare_medic(glb:&[u8],uniform:&[u8],motion:&[u8],actions:&[u8])->Result<Self> {
+        Self::prepare_medic_member(0,glb,uniform,motion,actions)
+    }
+    /// ambulance.render passes f.member to Figures.set. uniformKind selects
+    /// male-adult-10 for member0 and female-adult-05 for member1, never City parity.
+    pub fn prepare_medic_member(member:u8,glb:&[u8],uniform:&[u8],motion:&[u8],actions:&[u8])->Result<Self> {
+        ensure!(member<2,"actual Source medic member");
+        Self::prepare_inner(AvatarChoice::new(if member==0{10}else{2})?,glb,motion,actions,
+            AvatarAppearance{look:None,outfit:-1},Some(uniform))
+    }
     fn prepare_inner(
         choice: AvatarChoice,
         glb: &[u8],

@@ -451,7 +451,7 @@ impl World {
             self.index.reference(),
         )
     }
-    pub(super) fn capture_height(&self, x: f64, y: f64) -> f64 {
+    pub(crate) fn capture_height(&self, x: f64, y: f64) -> f64 {
         self.capture_base_on(x, y, None)
             - self
                 .kerbs

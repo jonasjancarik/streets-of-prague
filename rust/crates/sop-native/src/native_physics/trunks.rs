@@ -153,6 +153,9 @@ struct Template {
     vertices: [Vertex; VERTICES],
     upper: Bounds,
     junction: u64,
+    // Immutable authored wood only. Other tree kinds and foliage do not need
+    // entries in this part's cold source-index map.
+    wood_vertices: std::ops::Range<u32>,
 }
 impl Template {
     fn prepare(source: &PreparedTrees, part: usize) -> Result<Self, Error> {
@@ -164,6 +167,7 @@ impl Template {
                 max: DVec3::splat(f64::NEG_INFINITY),
             },
             junction: 0,
+            wood_vertices: 0..0,
         };
         let (mut vertices, mut triangles) = (0, 0);
         let mut ids = [u32::MAX; VERTICES];
@@ -175,6 +179,18 @@ impl Template {
             .as_chunks::<3>()
             .0
         {
+            if tri
+                .iter()
+                .all(|i| source.vertices()[*i as usize].part[0] > 0.5)
+            {
+                for &id in tri {
+                    out.wood_vertices.start = if out.wood_vertices.is_empty(){id}else{out.wood_vertices.start.min(id)};
+                    out.wood_vertices.end = out
+                        .wood_vertices
+                        .end
+                        .max(id.checked_add(1).ok_or(Error::Limit)?);
+                }
+            }
             if !tri.iter().all(|i| {
                 source
                     .vertices()
@@ -235,7 +251,11 @@ impl Template {
                 }
             }
         }
-        if !out.upper.min.is_finite() || !out.upper.max.is_finite() {
+        if !out.upper.min.is_finite()
+            || !out.upper.max.is_finite()
+            || out.wood_vertices.is_empty()
+            || out.wood_vertices.end as usize > source.vertices().len()
+        {
             return Err(Error::ForeignSource);
         }
         Ok(out)
@@ -362,9 +382,9 @@ impl Template {
         // A temporary source-index map belongs to the conservative converted
         // shape credit. No expanded tree geometry is retained in owner records.
         let mut ids = Vec::new();
-        ids.try_reserve_exact(source.vertices().len())
+        ids.try_reserve_exact(self.wood_vertices.len())
             .map_err(|_| Error::Limit)?;
-        ids.resize(source.vertices().len(), u32::MAX);
+        ids.resize(self.wood_vertices.len(), u32::MAX);
         let part = &source.parts()[c.kind + 4];
         for tri in source.indices()[part.first as usize..(part.first + part.count) as usize]
             .as_chunks::<3>()
@@ -381,7 +401,12 @@ impl Template {
             }
             let mut out = [0; 3];
             for (k, &id) in tri.iter().enumerate() {
-                let at = &mut ids[id as usize];
+                let at = ids
+                    .get_mut(
+                        id.checked_sub(self.wood_vertices.start)
+                            .ok_or(Error::ForeignSource)? as usize,
+                    )
+                    .ok_or(Error::ForeignSource)?;
                 if *at == u32::MAX {
                     if vertices.len() == WOOD_COUNTS[c.kind].0 {
                         return Err(Error::ForeignSource);
@@ -1095,7 +1120,7 @@ impl Scene {
                     .any(|s| s.matches(c, &self.chunks))
             })
             .map(|c| {
-                source.vertices().len()
+                bank.templates[c.kind].wood_vertices.len()
                     + VERTICES
                     + source.parts()[c.kind + 4].count as usize / 3
                     + WOOD_COUNTS[c.kind].0

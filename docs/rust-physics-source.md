@@ -76,7 +76,10 @@ body IDs, gameplay clock or save schema.
   only after the actual whole source producer, not an outline/raster surrogate.
 - Bridge/tunnel builders: capture real slab/deck/side/floor/soffit/shell geometry
   from genuine prepared levels and physical height inputs. No missing-level
-  `World::level_height` fallback or zero height qualifies a producer. Keep
+  `World::level_height` fallback or zero height qualifies a producer. Source's
+  explicit H→T geometry rule for NaN samples of a genuine loaded level is retained
+  (actual53_59 correction,3 December); it does not waive missing/corrupt inputs or
+  raw level/support readiness. Keep
   structural faces Solid and preserve bore cuts and open mouths.
 - Publish collider readiness/errors separately from render/coarse readiness.
   Missing authoritative road/kerb inputs stay Missing; the existence of

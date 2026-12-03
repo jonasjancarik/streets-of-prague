@@ -124,18 +124,33 @@ impl State {
         to: [f64; 2],
         levels: [i32; 2],
     ) -> Result<Option<Way>, NetworkError> {
+        self.route_with_foot(nav, coverage, from, to, true, Some(levels))
+    }
+    /// SAME actual emergency network; roads-only medical retries cannot reuse
+    /// a mixed path merely because the endpoints are unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_with_foot(
+        &mut self,
+        nav: &Navigation,
+        coverage: &Coverage,
+        from: [f64; 2],
+        to: [f64; 2],
+        allow_foot: bool,
+        levels: Option<[i32; 2]>,
+    ) -> Result<Option<Way>, NetworkError> {
         self.prepare(nav, coverage)?;
         let mut query = Queries {
             nav,
             coverage,
             tiles: &mut self.nearby,
         };
-        self.network.as_ref().unwrap().route(
+        self.network.as_ref().unwrap().route_with_foot(
             &nav.drive,
             &nav.walk,
             from,
             to,
-            Some(levels),
+            allow_foot,
+            levels,
             &mut query,
         )
     }
@@ -211,6 +226,16 @@ impl State {
         at: [f64; 2],
         level: i32,
     ) -> Result<Option<[f64; 2]>, NetworkError> {
+        self.roadside_with_foot(nav, coverage, at, true, level)
+    }
+    pub fn roadside_with_foot(
+        &mut self,
+        nav: &Navigation,
+        coverage: &Coverage,
+        at: [f64; 2],
+        allow_foot: bool,
+        level: i32,
+    ) -> Result<Option<[f64; 2]>, NetworkError> {
         self.prepare(nav, coverage)?;
         let mut query = Queries {
             nav,
@@ -220,7 +245,7 @@ impl State {
         self.network
             .as_ref()
             .unwrap()
-            .roadside(&nav.drive, &nav.walk, at, true, level, &mut query)
+            .roadside(&nav.drive, &nav.walk, at, allow_foot, level, &mut query)
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"revision":self.revision,"incomplete_sync_edges":self.network.as_ref().map(Network::incomplete_edges),"bytes":self.retained_bytes()})

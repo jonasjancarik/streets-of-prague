@@ -4,6 +4,13 @@ This is the first cold producer checkpoint for the ordinary northbound
 2_1→2_2 crossing at y=-56.12, then return. It does **not** make 2_2 physics-ready
 or qualify that drive. Root owns actual game/device runs; none occurred here.
 
+**3 December correction:** actual Praha53_59 exposed an overly strict capture
+gate. Source `ground.ts` uses terrain T where a loaded declared level sample is
+NaN. Capture now follows that same geometry producer, including the Source
+tile-edge sampler for T; raw level/support queries and missing/corrupt input
+validation remain strict. Actual whole53_59 capture passes9 layers/93,495
+triangles in a13,433,650B packet. Earlier attempts below remain historical.
+
 Actual 2_2 has no TIN, but has one declared bridge level +1 with three polygons,
 an authenticated 322 B level-height file, eight surveyed flights and nineteen
 terraces. The roads.bridge polygons cannot be relabelled as level-zero solid
@@ -15,8 +22,9 @@ H+.12 support or missing floor is invented to satisfy readiness.
 f64 source faces before Float32 upload, including the same winding decision for
 fascia, parapets, balusters and rails. Coordinates are map [east, north, height
 relative to reference]; World supplies the actual declared level and level-height
-wrapper. Source capture refuses a missing declared height. Default rendering
-retains its existing explicit terrain fallback and geometry/material/role ranges.
+wrapper, including Source's explicit T fallback for NaN samples of a genuine
+loaded declared level. Missing required level inputs still refuse. Plain default
+rendering retains its existing sampler and geometry/material/role ranges.
 The requested source path retains one bounded extra f64 drape-point vector;
 default draping keeps its old allocations/math. Callback errors stop preparation.
 

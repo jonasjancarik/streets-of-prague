@@ -6,6 +6,62 @@ use std::{
 };
 struct Files(PathBuf);
 #[test]
+fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(52, 61)))
+        .unwrap()
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .build_r1(index, Some(context), None, || false)
+        .unwrap();
+    let source = PreparedTrees::prepare().unwrap();
+    let templates = [
+        Template::prepare(&source, 4).unwrap(),
+        Template::prepare(&source, 5).unwrap(),
+    ];
+    assert_eq!(templates[0].wood_vertices, 1481..2321);
+    assert_eq!(templates[1].wood_vertices, 2861..4001);
+    let trees = &tile.world.standing.as_ref().unwrap().instances;
+    let broadleaf = trees.count() - trees.big - trees.shrubs - trees.conifers;
+    let mut backend = Backend::new();
+    let mut maps = 0;
+    for ordinal in [5, 6] {
+        let kind = usize::from(ordinal >= broadleaf);
+        let template = &templates[kind];
+        let candidate = Candidate {
+            chunk: 0,
+            ticket: Ticket {
+                tile: TileId(52, 61),
+                generation: 1,
+            },
+            ordinal,
+            matrix: trees.matrices[ordinal],
+            year: trees.yearly[ordinal],
+            kind,
+        };
+        let collider = template
+            .cook(&source, &candidate, trees.outlines[ordinal])
+            .unwrap();
+        let mesh = collider.shape().as_trimesh().unwrap();
+        assert_eq!(
+            (mesh.vertices().len(), mesh.indices().len()),
+            WOOD_COUNTS[kind]
+        );
+        assert!(mesh.vertices().iter().all(|v| v.is_finite()));
+        maps += template.wood_vertices.len();
+        backend.insert_static(collider);
+    }
+    assert_eq!(backend.world.colliders.len(), 2);
+    assert!(maps < 2 * source.vertices().len());
+    eprintln!(
+        "actual52_61 rows5+6: identical canonical wood counts; cold maps {maps} vs {} whole-asset entries, cap65536 unchanged; records={}B",
+        2 * source.vertices().len(),
+        Trunks::records_bytes()
+    );
+}
+#[test]
 fn actual_coarse_tree_ground_upgrade_preserves_live_shape_and_fallen_pose() {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));

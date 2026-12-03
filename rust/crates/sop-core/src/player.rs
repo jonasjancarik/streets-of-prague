@@ -34,6 +34,7 @@ pub enum Clip {
     Tackled,
     Pinned,
     Cuffedup,
+    Attend,
 }
 impl Clip {
     pub const fn as_str(self) -> &'static str {
@@ -61,6 +62,7 @@ impl Clip {
             Self::Tackled => "tackled",
             Self::Pinned => "pinned",
             Self::Cuffedup => "cuffedup",
+            Self::Attend => "attend",
         }
     }
     /// Source FigureKit quantizes these figures.glb clips to 24 fps.
@@ -82,6 +84,7 @@ impl Clip {
             Self::Tackle => 37. / 24.,
             Self::Tackled => 25. / 24.,
             Self::Cuffedup => 33. / 24.,
+            Self::Attend => 1., // actual actions.bin25 frames at24fps, looping
         }
     }
     pub fn looping(self) -> bool {
@@ -95,6 +98,7 @@ impl Clip {
                 | Self::Escort
                 | Self::Cuff
                 | Self::Pin
+                | Self::Attend
         )
     }
     fn gait(self) -> Option<usize> {

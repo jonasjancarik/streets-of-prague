@@ -57,6 +57,9 @@ pub struct State {
     pub rows: [String; 4],
     ordinary_rows: [String; 14],
     pub people_snapshot: Vec<native_traffic::PersonObstacle>,
+    // Detached service crew remain genuine global City actors. This read-only
+    // Traffic bridge is separately charged; it does not enlarge finite people.
+    people_snapshot_memory: Option<sop_core::network::GraphMemory>,
     pub wasted_seen: Option<u64>,
     fade: Fade,
     pub sight_target: Option<[f64;2]>,
@@ -707,6 +710,15 @@ impl App {
                 return;
             };
             let result = (|| -> Result<_> {
+                let snapshot_capacity = if self.options.ambulances {
+                    traffic.police_ids().capacity()
+                } else { 17 };
+                let snapshot_memory = stream.navigation.drive.budget().reserve_memory(
+                    snapshot_capacity * std::mem::size_of::<native_traffic::PersonObstacle>()
+                )?;
+                let mut people_snapshot = Vec::new();
+                people_snapshot.try_reserve_exact(snapshot_capacity)?;
+                anyhow::ensure!(people_snapshot.capacity()==snapshot_capacity,"actual City person snapshot allocation");
                 let owner = native_police::State::new(
                     &stream.navigation,
                     traffic,
@@ -734,16 +746,19 @@ impl App {
                         stream.navigation.drive.budget(),
                         u64::from(self.scene_epoch),
                     )?,
+                    people_snapshot,
+                    snapshot_memory,
                 ))
             })();
             match result {
-                Ok((owner, arrest, view, metadata, inspector)) => {
+                Ok((owner, arrest, view, metadata, inspector, people_snapshot, snapshot_memory)) => {
                     self.police.inspector = Some(inspector);
                     self.police.owner = Some(owner);
                     self.police.wasted_seen = Some(self.recovery.wasted);
                     self.police.arrest = Some(arrest);
                     self.police.view = Some(view);
-                    self.police.people_snapshot = Vec::with_capacity(17);
+                    self.police.people_snapshot = people_snapshot;
+                    self.police.people_snapshot_memory = Some(snapshot_memory);
                     self.police.metadata = Some(metadata);
                     self.police.nearby = Some(RefCell::new(
                         NearbyTiles::new(49).expect("bounded police scope"),
@@ -777,7 +792,7 @@ impl App {
             y: 0.,
             vx: 0.,
             vy: 0.,
-        }; native_police::MAX_CARS];
+        }; native_police::MAX_CARS+sop_core::ambulance::RETAINED_RIGS+1];
         let mut len = 0;
         if let Some(owner) = &self.police.owner {
             for c in owner.cars().iter().filter(|c| !c.calm && !c.wrecked) {
@@ -793,6 +808,10 @@ impl App {
                 len += 1;
             }
         }
+        if let Some(medical)=&self.medical.owner{
+            for r in medical.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::ambulance::Phase::Go){let c=&r.vehicle.car;sources[len]=audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+        }
+        if self.game.driving&&sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Ambulance,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
         sound.sirens(audio::SirenFrame {
             sources: &sources[..len],
             listener: audio::SirenListener {
@@ -846,7 +865,7 @@ pub fn target(
         in_car: game.driving,
         air: game.walker.flight.is_some() || level == sop_core::support::ROOFTOP,
         riding: false,
-        duty: false,
+        duty: game.driving && sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car),
     };
     result.validate()?;
     Ok(result)

@@ -168,8 +168,16 @@ pub fn validate_extra(raw: &[u8], budget: usize) -> Result<usize> {
     );
     Ok(peak)
 }
-pub const PREPARATION_BYTES: usize = 32 * 1024 * 1024;
-const WORK: u64 = 100_000_000;
+// Still capped by the real remaining384MiB worker loan. Actual Ujezd1_2's
+// requested complete green layer needs35,661,906B during vector growth, above
+// the former32MiB family allowance; retain the complete geometry and batches.
+pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
+// Whole-worker ground/paved preparation is carried into this bound. Actual
+// Ujezd1_2 consumes79.6M before its requested dry land layers even start;
+// the former100M total could permanently refuse ordinary walking residency.
+// Keep a finite shared bound for the complete candidate, with every prior
+// and land operation still billed. This is not a frame-time qualification.
+pub const WORK: u64 = 200_000_000;
 const MAX_PARTS: usize = 2048;
 #[derive(Clone, Copy)]
 pub struct Budget {
@@ -187,7 +195,7 @@ impl Meter<'_> {
     fn phase(&mut self, n: usize) -> Result<()> {
         ensure!(!(self.cancel)(), "land preparation cancelled");
         self.stats.preparation_peak = self.stats.preparation_peak.max(n);
-        ensure!(n <= self.limit, "land preparation bytes");
+        ensure!(n <= self.limit, "land preparation bytes {n}/{}",self.limit);
         Ok(())
     }
     fn work(&mut self, n: u64) -> Result<()> {
@@ -362,9 +370,9 @@ pub fn prepare(
                     std::iter::once(p),
                     &[],
                     Some(cancel),
-                    meter.left(),
+                    meter.left().min(crate::stair_ground::Limits::default().work),
                     Some(b),
-                )?;
+                ).with_context(||format!("land {} coverage, remaining work {}",spec.name,meter.left()))?;
                 meter.work(scans)?;
                 let mut work = 0;
                 index.query(b, &mut nearby, &mut work, cancel)?;
@@ -401,7 +409,7 @@ pub fn prepare(
                             + 9 * 1024 * 1024,
                     )?;
                     append(&mut output, t)
-                })?;
+                }).with_context(||format!("land {} ground intersection, {} candidates, remaining work {}, fixed {}, retained {}, output {}",spec.name,candidates.len(),meter.left(),fixed,prepared.heap_bytes(),mesh_bytes(&output)))?;
                 meter.work(authored.work())?;
                 meter.work(((output.vertices.len() - first) / 3 * 9) as u64)?;
                 if output.vertices.len() > first {

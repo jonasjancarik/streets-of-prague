@@ -441,6 +441,8 @@ pub struct ReadySourceScene {
     _empty_layout: wgpu::BindGroupLayout,
     empty: wgpu::BindGroup,
     world: [wgpu::RenderPipeline; 2],
+    chip_pipeline:wgpu::RenderPipeline,
+    pub(crate) chip_vertices:wgpu::Buffer,
     area_world:[wgpu::RenderPipeline;2],
     actor: wgpu::RenderPipeline,
     traffic: Option<wgpu::RenderPipeline>,
@@ -467,7 +469,7 @@ impl ReadySourceScene {
         self.profile
     }
     pub const fn buffer_bytes(&self) -> u64 {
-        48
+        48+crate::shelter_chips::BUFFER_BYTES
     }
     pub const fn generation(&self) -> u64 {
         self.generation
@@ -570,6 +572,7 @@ fn pipeline(
         cache: None,
     })
 }
+const CHIP_ATTR:[wgpu::VertexAttribute;4]=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32];
 fn mesh_buffer() -> wgpu::VertexBufferLayout<'static> {
     const ATTR: [wgpu::VertexAttribute; 4] =
         wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
@@ -595,6 +598,7 @@ impl Renderer {
     pub fn deactivate_source_scene(&mut self) {
         self.furniture_bins = None;
         self.furniture_benches = None;
+        self.shelter_chips=None;
         self.signal_heads = None;
         self.metro_markers = None;
         self.original_hatch_cockpit = false;
@@ -727,6 +731,7 @@ impl Renderer {
                 if matches!(f,Family::Hatch){crate::hatch::external_wheel_shader(&source)}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
+        let chip_shader=crate::shelter_chips::shader(atmosphere.is_some())?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let empty_layout = self
@@ -807,6 +812,9 @@ impl Renderer {
         // Native forward adaptation for zero-lift, disjoint authored ground
         // layers: preserve base depth for later genuine contact shade/actors.
         let area_world=[false,true].map(|double|pipeline(&self.device,&modules[0],&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:if double{"fs_double_sided"}else{"fs_main"},buffers:&[Some(mesh_buffer())],format:SCENE_FORMAT,topology:triangles,cull:if double{None}else{Some(wgpu::Face::Back)},depth:Some((false,le)),bias:wgpu::DepthBiasState{constant:-8,slope_scale:-2.,clamp:0.},blend:None}));
+        let chip_module=self.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source lit alpha chips"),source:wgpu::ShaderSource::Wgsl(chip_shader.into())});
+        let chip_pipeline=pipeline(&self.device,&chip_module,&[Some(&self.camera_layout),Some(&empty_layout),Some(&empty_layout),Some(shared_layout)],Pipeline{samples,atmosphere:atmosphere.is_some(),vs:"vs_main",fs:"fs_double_sided",buffers:&[Some(wgpu::VertexBufferLayout{array_stride:40,step_mode:wgpu::VertexStepMode::Vertex,attributes:&CHIP_ATTR})],format:SCENE_FORMAT,topology:triangles,cull:None,depth:Some((true,wgpu::CompareFunction::Less)),bias:Default::default(),blend:Some(wgpu::BlendState::ALPHA_BLENDING)});
+        let chip_vertices=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source900 cosmetic chip vertices"),size:crate::shelter_chips::BUFFER_BYTES,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let actor = build(
             1,
             actor_layout,
@@ -1019,6 +1027,7 @@ impl Renderer {
             empty,
             world,
             area_world,
+            chip_pipeline,chip_vertices,
             actor,
             traffic,
             canopy: canopy_p,
@@ -1038,6 +1047,7 @@ impl Renderer {
         self.check_source_owner(&scene)?;
         self.furniture_bins = None;
         self.furniture_benches = None;
+        self.shelter_chips=None;
         self.signal_heads = None;
         self.metro_markers = None;
         self.original_hatch_cockpit = false;
@@ -1178,6 +1188,8 @@ impl Renderer {
         self.check_source_owner(source)?;
         self.check_city_avatars_source()?;
         self.check_police_people_source()?;
+        self.check_medical_people_source()?;
+        if let Some(body)=&self.ambulance_service { body.check(self)?; }
         if packet.metro_ride {
             let ride=self.metro_ride.as_ref().context("Metro picture bank unavailable")?;
             ride.check(self)?;
@@ -1221,6 +1233,7 @@ impl Renderer {
         self.check_police_cars_source(&camera)?;
         self.check_furniture_bins_source(&camera)?;
         self.check_furniture_benches_source(&camera)?;
+        self.check_shelter_chips(&camera)?;
         self.check_signal_heads_source(&camera)?;
         self.check_cockpit_visibility(true)?;
         self.check_formed_sedan_source(&camera)?;
@@ -1619,7 +1632,7 @@ impl Renderer {
                         let typed = match chunk.family {
                             sop_world::facade_route::FacadeFamily::Stone => stone.is_some(),
                             sop_world::facade_route::FacadeFamily::Display => display.is_some(),
-                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell => windows.is_some(),
+                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter=> windows.is_some(),
                             sop_world::facade_route::FacadeFamily::Masonry => masonry.is_some(),
                             sop_world::facade_route::FacadeFamily::Metal => metals.is_some(),
                             sop_world::facade_route::FacadeFamily::Finish => finish.is_some(),
@@ -1636,7 +1649,7 @@ impl Renderer {
                                     let (kit, _, stone) = display.unwrap();
                                     kit.bind(&mut pass, stone);
                                 }
-                                sop_world::facade_route::FacadeFamily::Shell if typed => {let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
+                                sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter if typed => {let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
                                 sop_world::facade_route::FacadeFamily::Atlas if typed => {
                                     let (kit, _, stone) = windows.unwrap();
                                     kit.bind(&mut pass, stone);
@@ -1695,6 +1708,8 @@ impl Renderer {
                             stats.world_paint_fallback_draws += u64::from(!typed);
                         } else if chunk.family==sop_world::facade_route::FacadeFamily::Shell {
                             stats.world_shell_draws+=1;stats.world_shell_fallback_draws+=u64::from(!typed);
+                        } else if chunk.family==sop_world::facade_route::FacadeFamily::Shelter {
+                            stats.stop_shelter_draws+=1;stats.stop_shelter_fallback_draws+=u64::from(!typed);
                         } else {
                             stats.world_atlas_draws += 1;
                             stats.world_atlas_fallback_draws += u64::from(!typed);
@@ -1763,6 +1778,7 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(buses)=&self.bus_service{buses.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(body)=&self.ambulance_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(trams) = &self.tram_service {
                 trams.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
                 pass.set_bind_group(1,&source.empty,&[]);
@@ -1800,6 +1816,11 @@ impl Renderer {
                 // The next canopy/simple actor family keeps an explicitly
                 // empty material slot, unlike the civilian texture material.
                 pass.set_bind_group(2, &source.empty, &[]);
+            }
+            for people in self.medical_people.iter().flatten() {
+                stats.medical_person_instances+=people.status().visible as u64;
+                people.draw(&mut pass,&mut stats,true);
+                pass.set_bind_group(2,&source.empty,&[]);
             }
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
                 pass.set_bind_group(1, &canopy.bind, &[]);
@@ -1873,6 +1894,7 @@ impl Renderer {
             if packet.metro_ride && let Some(ride)=&self.metro_ride {
                 ride.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
             }
+            if let Some(chips)=&self.shelter_chips&&chips.count>0{pass.set_pipeline(&source.chip_pipeline);pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);pass.set_vertex_buffer(0,source.chip_vertices.slice(..));pass.draw(0..chips.count,0..1);stats.shelter_crumb_draws+=1;stats.shelter_crumbs+=u64::from(chips.count)/18;stats.triangles+=u64::from(chips.count)/3;}
             if let Some(input)=packet.precipitation {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&mut stats);}
         }
         let display_start = self.profiling.then(Instant::now);
