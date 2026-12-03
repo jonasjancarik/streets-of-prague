@@ -1,65 +1,29 @@
 # Rust parallel implementation
 
-## Current critical path, 3 December
+## Current critical path, 4 December
 
-Current ordered blockers (older assignments below are historical):
+1. Integration: qualify one combined Fire/finite-proxy/world-recovery candidate;
+   finish genuine clinical owned driving/save/return. R33 all seven receipts stay
+   failed; its clinical treatment/revival/theft is bounded working behavior.
+   Reuse accepted unchanged routes. No per-helper release or full replay.
+2. Physics/responders: whole Fire and query-aware union ed03c7ed is integrated;
+   next ordinary manual F/X/driver/alighter route must pass the old303.63s census.
+   Diagnose scheduled-tram actual readiness hold from its captured owner/tickets.
+3. World: urgent live bundle9e18c60e is integrated. Next actual R2 Mala/Fantova/
+   Obecni/Vit cold approach/draw/recovery; owner continues complete Vysehrad cold
+   context, then remaining full19/8 families. No omitted land/tree content.
+4. Transit: complete P2 ferry end-to-end from7c in rust-ferry-passenger, including
+   actual timetable/gates/water/deck/tickets/Inspector/UI/saves/scenario/wiring;
+   then pedal/swan and ambient cruises. No boarding invented for cruises.
+5. Integration and later owners: remaining activities, all admitted vehicles,
+   global density, native performance/audio, required secondary full browser and
+   platform/release coverage. None are silently deferred or marked complete.
 
-R32`e740b457`/source`5fb2878c` passes all four build gates; Týn eastern five-model
-walk/draw/recovery1796332340958-22388 PASSES (night; five views reviewed). Next
-clinical blocker is Crowd's omitted responder velocity (Root fix strict passes).
-Transit owns the now-identified high-speed Bike7:g2/conservative sweep failure and
-separate deferred Population support refusal, preserving the existing cursors.
-Fire remains end-to-end with actual lifetime/Graph/Scene integration; World owns
-remaining Malá Strana/Fantova authored closures, then full19/8 survey coverage.
-Batch these fixes/ready slices; reuse accepted Týn/four-model/funicular/Bus routes.
-
-Ready for the next compatible candidate: whole Malá Strana/Fantova34fd7dfb,
-Crowd responder velocityc9, and Root's current-body support retention through
-held Contacts/Population (actual Cache lifecycle and production strict pass).
-Transit owns finite admission closure including real SourceLoose ejected cycles;
-Fire owns final charged48/55 presentation and complete feature wiring/scenario.
-World now advances the six single-tile survey profiles; remaining five stay required.
-
-R31`24a6a142`/source`c2057958` passes strict/default/release/sharedWasm.
-Four-model Square1796328391058-27428 passes actual frontage/night views/recovery.
-Whole funicular`1796325615024-28276` now works through Petřín/alight/GPU/menu/fresh.
-Reuse whole Bus, Theatre, Square NIGHT, Andel, bench, one-star and unchanged saves.
-
-1. Integration: finish clinical care/carry/theft/restore. Real injury/dispatch now
-   passes the solved-Scene hold seam, then reveals first-visible wheel-stride
-   panic. Actual model/body/same-ID wheel-history fix executes; R31 next exposes missing
-   Medical owner in R2 peer census. Dedicated lookup/four-car partition is repaired. Next behavior:
-   complete clinical route on the next compatible candidate, preserving failures.
-2. Transit owner,`codex/rust-tram-contact-support`: retain the actual tram401/SUV83:g2
-   contact cursor while51_62 ground loads; no replay/skipped collision. Bench late
-   preparation cycle is repaired; exact prepaid R2 generation/ownership test passes.
-   Complete manual F is mergedc294, but real pre-F support acceptance remains.
-   SourceBirth API966 is handed to
-   Fire; measure final97people/154actors/fullGraph before enacting32 fire credits.
-3. Fire owner,`codex/rust-fire-responder`: finish whole Brigade/Cannon/late Fires,
-   actual driver birth/crew/body/particles/burn/hose/audio/HUD/save and scenario.
-   Additive Source phases acknowledge the SAME pending Scene once after the late
-   cursor; no discarded-before-anchor dependency or second mover. Keep exact
-   Source order, full identity and128MiB Graph/19MiB Scene-record bounds honest.
-4. World owner,`codex/rust-native-landmarks`: Radnice/Mikulas whole family merged
-   9d835e56, whole-four NIGHT frontage/recovery now passes. Tyn one home render/collider plus
-   authenticated eastern base-grid completion is in design/implementation, with
-   measured compact CPU attributes to keep all five inside96MiB packet. Cold and
-   same-five-Arc recapture/eastern ground/retire-return checks pass in the lane;
-   final compilation and complete integration return precede device acceptance. All19/8
-   assets/IR/roofs/recovery and representative daylight views remain required.
-5. Integration: browser/platform and remaining plan coverage. Real current Chrome
-   WebGPU/GL2 collision→feedback/preferences/Source saves/graphics recovery pass
-   frozen hosted0e6a8b3ca3 with synthetic devices. Physical controllers/phones/XR,
-   mobile/Daydream/fullB1, remaining vehicles/activities, product/platform/audio/
-   performance and stages4–10 remain required. Claude public-only contributions
-   are retained/reviewed; unused legacy pulse audit is diagnostic only.
-
-Root also diagnoses the scheduled next-step standing Limit; captured974rows/5body
-replay12614/65536 passes, so no work/collider cap change is justified by that snapshot.
-Batch compatible complete features and affected fixes; no per-helper full replay.
-Keep every failed receipt and serialize GPU/device performance. These bounded
-passes close no whole stage and silently defer no feature.
+Owners return complete runnable slices and focused checks. Main batches builds
+and affected practical checks, preserves failed receipts and immutable binaries,
+uses fixed-step acceleration and serializes GPU/performance runs. Physical only,
+RapierR1/R2 and compatible Source saves remain mandatory. Claude Opus high stays
+public-only under the existing restriction; no current quota-reset trigger.
 
 ### Earlier integration snapshots
 

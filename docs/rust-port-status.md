@@ -1,5 +1,32 @@
 # Rust engine port: remaining-stage ledger
 
+## Combined Fire and world candidate, 4 December
+
+R33 b73bf26a/source7c163e13 passes all four build gates. Its seven practical
+receipts remain FAILED: clinical1796337129815-15604 reaches genuine treatment,
+revival and ambulance theft, then its chosen driving goal lies off the real road;
+manual tram exceeds the local proxy union; scheduled tram holds readiness;
+Mala/Vit expose cold R1-only setup limitations; Fantova cannot reach the selected
+walking edge; Obecni waits on source-credit priority. The clinical observer now
+selects actual authored road endpoints (7b6), but its next retry fails earlier
+stochastic patient setup; no new complete clinical pass is claimed.
+
+The next combined candidate integrates whole Fire ed03c7ed, including its full
+runtime, crew/hose/particles/audio/UI, R2 takeover/driving, Source saves and
+ordinary scenario. Its fieldless proxy repair selects26 rather than33 recorded
+physics cars while preserving all81 Source actors, actual prop queries and caps.
+World9e18c60e repairs genuine coarse-home setup, typed required-source credit,
+nearest-eye publication priority and the actual Fantova walking connector; the
+landmark observer explicitly requires R2. Focused owner CPU/strict checks pass;
+combined build and live acceptance remain pending. Reuse accepted Tyn NIGHT,
+Bus/funicular/Theatre/Andel and unchanged browser evidence.
+
+Critical path: Integration qualifies this compatible batch and finishes clinical
+owned driving/save/return; Physics diagnoses the actual scheduled-tram hold;
+World completes Vysehrad and the remaining real landmark families; Transit owns
+complete P2 ferry then other boats. All stages4–10, all vehicle classes, full
+landmark scope, browser/platform/audio/performance gates remain required.
+
 ## Playable integration checkpoint, 3 December
 
 **R32:** frozen`e740b457`/source`5fb2878c` passes combined strict/default/release/
