@@ -14,13 +14,9 @@ impl World {
                 continue;
             }
             let height = |x, y| {
-                if captured {
-                    self.unmasked_level_height(l, s, x, y)
-                } else {
-                    self.level_floor(l, s, x, y)
-                }
+                self.level_floor(l, s, x, y)
             };
-            let terrain = |x, y| self.ground(x, y);
+            let terrain = |x, y| if self.source_ground {self.capture_height(x,y)}else{self.ground(x, y)};
             let color = [crate::linear(70), crate::linear(72), crate::linear(76)];
             let ways = lines
                 .iter()

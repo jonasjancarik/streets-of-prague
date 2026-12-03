@@ -38,6 +38,7 @@ pub mod sky_admission;
 pub mod sky_composition;
 pub mod sky_textures;
 pub mod source_scene;
+mod shelter_chips;
 mod source_shaders;
 use actors::{Actor, Pose};
 pub mod canopy;
@@ -148,6 +149,7 @@ pub struct Renderer {
     street_lamps:Option<street_lamps::Ready>,
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
+    shelter_chips:Option<shelter_chips::Ready>,
     native_stone: Option<native_stone::ReadyNativeStone>,
     native_display: Option<native_display::ReadyNativeDisplay>,
     native_windows: Option<native_windows::ReadyNativeWindow>,
@@ -398,6 +400,7 @@ impl Renderer {
             street_lamps:None,
             source_generation: 0,
             source_scene: None,
+            shelter_chips:None,
             native_stone: None,
             native_display: None,
             native_windows: None,

@@ -54,6 +54,7 @@ pub struct Streaming {
     rider_support:Option<[[f64;2];2]>,
     pub(super) close:crate::native_close_facades::State,
     pub(super) benches:crate::native_benches::State,
+    pub(crate) shelter_effects:crate::native_shelter_effects::State,
     pub cache: Cache<PreparedTile>,
     pub coverage: Arc<Coverage>,
     pub navigation: crate::navigation::Navigation,
@@ -289,6 +290,7 @@ impl Streaming {
             .as_ref()
             .map_or(0, |s| s.retained_bytes() + 2 * std::mem::size_of::<usize>())
     }
+    pub fn shelter_status(&self)->serde_json::Value{serde_json::json!({"effects":self.shelter_effects.status(),"tiles":self.cache.residents().filter_map(|r|r.payload.as_ref().and_then(|p|p.world.shelters.as_ref().map(|s|serde_json::json!({"ticket":r.ticket,"source":s.status(),"cpu_bytes":p.cpu_budget_bytes})))).collect::<Vec<_>>()})}
     pub fn passage_status(&self)->Vec<serde_json::Value>{self.cache.residents().filter_map(|r|r.payload.as_ref().filter(|t|t.world.passages.declared>0).map(|t|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"source":t.world.passages.status(),"source_ground":t.world.source_ground,"world_bytes":t.cpu_budget_bytes}))).collect()}
     pub fn facade_status(&self) -> serde_json::Value {
         let mut tiles = Vec::new();
@@ -412,8 +414,10 @@ impl Streaming {
         wires.reconcile(&cache)?;
         let water_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_water_jobs::COORDINATOR_BYTES).ok_or_else(||anyhow::anyhow!("water coordinator CPU budget"))?)}else{None};
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
+        let shelter_effects=crate::native_shelter_effects::State::new(&cache,&index)?;
         Ok(Self {
             rider_support:None,
+            shelter_effects,
             shell_request,standing_request,land_use_request,mapped_fences_request,static_tram_request,
             cache,
             coverage,

@@ -2,6 +2,27 @@
 
 ## Playable integration checkpoint, 3 December
 
+**Complete Source shelter feature is integrated** as `8fb45e7b`/`9b9482e3`:
+opaque roofs/posts/lightboxes, worker-cooked glass/keeper collision, one actual
+body response, typed panel audio and900 fading cosmetic chips. The real
+98_65-first↔98_64 check passes one hit/all-alias withdrawal, retirement/return,
+new Source epoch and stale publication rejection; actual Anděl/43 unrelated IPR
+cells also pass. Shared49,360B map state is charged once; Source tile-edge height
+sampling preserves the actual vertical guard. No new Scene/collider/global cap.
+Ordinary Anděl device/appearance acceptance remains pending; see
+[shelters](rust-native-stop-shelters.md). The owner now implements native landmarks.
+
+The corrected two-star approach reaches a genuine patrol, then its actual53_59
+tile fails cold capture (`1796284707524-24440`). Source `ground.ts` explicitly
+uses terrain T where a level height is NaN. Native capture had rejected that
+same legitimate geometry fallback. The shared producer now retains Source's
+fallback for bridge/tunnel geometry and bores, using the existing tile-edge
+sampler; raw level/support queries remain strict. Actual53_59 full IR now
+passes:9 layers/93,495 triangles,13,433,650B packet, all uploaded positions
+finite (0.16s CPU). No guessed deck, masked support waiver or missing geometry.
+The failed receipt stays failed. The shared candidate includes this repair;
+its broader strict/build/device checks follow as one batch.
+
 The interwar-only observer now follows a genuine reached street node, then
 exposes a real Ujezd1_2 ground replacement refusal on unchanged R25
 (`1796283558881-24872`); the child exits cleanly and the receipt stays failed.
