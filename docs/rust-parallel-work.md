@@ -4,19 +4,21 @@
 
 Current ordered blockers (older assignments below are historical):
 
-R30`5d5cef4c`/source`c2948171` passes strict/default/release/sharedWasm.
+R31`24a6a142`/source`c2057958` passes strict/default/release/sharedWasm.
+Four-model Square1796328391058-27428 passes actual frontage/night views/recovery.
 Whole funicular`1796325615024-28276` now works through Petřín/alight/GPU/menu/fresh.
 Reuse whole Bus, Theatre, Square NIGHT, Andel, bench, one-star and unchanged saves.
 
 1. Integration: finish clinical care/carry/theft/restore. Real injury/dispatch now
    passes the solved-Scene hold seam, then reveals first-visible wheel-stride
-   panic. Actual model/body/same-ID wheel-history CPU fix passes. Next behavior:
+   panic. Actual model/body/same-ID wheel-history fix executes; R31 next exposes missing
+   Medical owner in R2 peer census. Dedicated lookup/four-car partition is repaired. Next behavior:
    complete clinical route on the next compatible candidate, preserving failures.
-2. Transit owner,`codex/rust-fire-civilian-admission`: fix actual manual/scheduled
-   readiness cycle (Scene52_60g149 vs bench128). Run existing bench preparation
-   after final camera/before whole-traffic support, preserving atomic Scene/GPU,
-   retained surface and final frame gate. Complete manual F feature is already
-   mergedc294; GPU acceptance follows this fix. SourceBirth API966 is handed to
+2. Transit owner,`codex/rust-fire-civilian-admission`: retain the actual tram401/SUV83:g2
+   contact cursor while51_62 ground loads; no replay/skipped collision. Bench late
+   preparation cycle is repaired; exact prepaid R2 generation/ownership test passes.
+   Complete manual F is mergedc294, but real pre-F support acceptance remains.
+   SourceBirth API966 is handed to
    Fire; measure final97people/154actors/fullGraph before enacting32 fire credits.
 3. Fire owner,`codex/rust-fire-responder`: finish whole Brigade/Cannon/late Fires,
    actual driver birth/crew/body/particles/burn/hose/audio/HUD/save and scenario.
@@ -24,7 +26,7 @@ Reuse whole Bus, Theatre, Square NIGHT, Andel, bench, one-star and unchanged sav
    cursor; no discarded-before-anchor dependency or second mover. Keep exact
    Source order, full identity and128MiB Graph/19MiB Scene-record bounds honest.
 4. World owner,`codex/rust-native-landmarks`: Radnice/Mikulas whole family merged
-   9d835e56, next whole-four Square views. Tyn one real home render/collider plus
+   9d835e56, whole-four NIGHT frontage/recovery now passes. Tyn one home render/collider plus
    authenticated eastern base-grid completion is in design/implementation, with
    measured compact CPU attributes to keep all five inside96MiB packet. All19/8
    assets/IR/roofs/recovery and representative daylight views remain required.
@@ -35,6 +37,8 @@ Reuse whole Bus, Theatre, Square NIGHT, Andel, bench, one-star and unchanged sav
    performance and stages4–10 remain required. Claude public-only contributions
    are retained/reviewed; unused legacy pulse audit is diagnostic only.
 
+Root also diagnoses the scheduled next-step standing Limit; captured974rows/5body
+replay12614/65536 passes, so no work/collider cap change is justified by that snapshot.
 Batch compatible complete features and affected fixes; no per-helper full replay.
 Keep every failed receipt and serialize GPU/device performance. These bounded
 passes close no whole stage and silently defer no feature.

@@ -2,6 +2,46 @@
 
 ## Playable integration checkpoint, 3 December
 
+**R31 integrated result:** `24a6a142`/source`c2057958` passes feature/default
+all-target strict, release and shared Wasm (49.82/22.10/174.24/6.68s). Whole four-model
+Square`1796328391058-27428` PASSES the real approach, Radnice/Mikuláš frontage
+walks, subject-specific Eye/TPV/top draws and paused same-owner recovery. Night
+Eye and overhead views are reviewed; daylight appearance/full19/8 scope remains open.
+The authentic source photogrammetry/textures and surrounding neighbor contributions
+are retained. Reuse earlier full funicular, Bus, Theatre, Andel and browser evidence.
+
+The ambulance wheel crash is repaired; clinical`1796328224965-27532` now reaches
+62.15s with genuine injury/dispatch, then fails`R2 local vehicle owner absent`.
+The pre-solve peer census omitted Medical's existing owner lookup despite the
+same Plan already selecting that rig. Root adds that lookup and its dedicated
+four-car medical partition, matching the existing Plan without raising a cap.
+Clinical care/carry/theft/restore still requires live acceptance.
+
+Manual`1796328263417-21808` now fails`Motion(Unready)`: a genuine far tram401 /
+loose SUV83:g2 contact needs missing51_62 support. Transit owns the exact retained
+contact cursor/support witness and mandatory residency before effects, preserving
+full IDs/Source order and avoiding a second world step or skipped collision.
+Scheduled`1796328335942-27540` instead fails a standing preflight Limit. The actual
+last-state974-tree/five-body CPU replay uses12614/65536 work with conservative1.3m
+sweeps and no required/unsupported tree; it does NOT reproduce the next-step limit.
+Failure-only sweep/query diagnostics will identify its real category; no query,
+shape or tree cap is raised and no unproved optimization is claimed.
+
+Existing bench ownership check initially failed BEFORE new generation assertions:
+its96MiB fixture switched to R2's19MiB records without real R2 credit. Test-only
+`8a85ef53` funds144/125/configureR2 before first publication; the SAME actual car
+hit/damage/Pinned/home-retirement/sleeping-body/full-ID/generation1→3 checks PASS
+0.81s, including current bench false→true. The old failed receipt stays unchanged;
+this test-only correction does not require another production executable.
+
+Týn's complete fifth Square model/eastern owner-side base grid is in the World
+lane; actual cold+same-five-Arc recapture candidate100,373,362B fits unchanged96MiB
+with all source land/fence/static-tram/Shell content, and current owner support /
+retirement wiring is finishing. Fire is end-to-end in its lane. Its full32-driver
+source-birth envelope and exact Graph/Scene overlap are being measured; one shared
+1024 packet presentation scratch avoids duplicating5.53MB while keeping every
+actor/role. Neither planned family is claimed installed by these CPU results.
+
 **Current native candidate:** R30 `5d5cef4c`, source`c2948171`, passes
 feature/default all-target strict, release and shared Wasm (92.61/42.70/192.71/19.43s).
 Whole funicular receipt`1796325615024-28276` PASSES genuine car0 boarding,

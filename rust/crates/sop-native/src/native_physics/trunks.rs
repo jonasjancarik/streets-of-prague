@@ -1138,7 +1138,7 @@ impl Scene {
             let spin=car.external_motion.map_or(car.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
             let accel=car.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel.abs();
             let margin=(car.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
-            if !margin.is_finite()||margin>5.{return Err(Error::Limit);}
+            if !margin.is_finite()||margin>5.{tracing::error!(margin,peer,spin,speed=car.speed(),"standing Original sweep exceeds supported bound");return Err(Error::Limit);}
             bodies[0]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|[0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z)))))).expand(margin));
         }
         if let Some((c,matrix))=owned{
@@ -1146,7 +1146,7 @@ impl Scene {
             let spin=c.external_motion.map_or(c.w.abs(),|v|DVec3::from_array(v.angular_velocity).length());
             let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
             let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
-            if !extra.is_finite()||extra>5.{return Err(Error::Limit);}
+            if !extra.is_finite()||extra>5.{tracing::error!(extra,peer,spin,speed=c.speed(),"standing owned sweep exceeds supported bound");return Err(Error::Limit);}
             bodies[1]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
             })).expand(extra));
@@ -1159,7 +1159,7 @@ impl Scene {
             if !super::ridden::admitted(c){return Err(Error::ForeignSource);}
             let accel=match c.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>c.four_wheel().ok_or(Error::Invalid)?.physical_spec.accel,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().accel}.abs();
             let extra=(c.speed()+2.5*peer+spin*d.length)*DT+2.*accel*DT*DT+0.05;
-            if !extra.is_finite()||extra>5.{return Err(Error::Limit);}
+            if !extra.is_finite()||extra>5.{tracing::error!(extra,peer,spin,speed=c.speed(),id=?p.vehicle.id(),"standing peer sweep exceeds supported bound");return Err(Error::Limit);}
             bodies[next]=Some(Bounds::points([-d.length/2.,d.length/2.].into_iter().flat_map(|x|{
                 [0.,d.height].into_iter().flat_map(move|y|[-d.width/2.,d.width/2.].into_iter().map(move|z|m.transform_point3(DVec3::new(x,y,z))))
             })).expand(extra));next+=1;
@@ -1176,6 +1176,7 @@ impl Scene {
             let omega = DVec3::from_array(self.backend.angular_velocity(p.body)).length();
             let extra = (velocity + omega * 2. + primary_speed * 2.5) * DT + 0.25;
             if !extra.is_finite() || extra > 5. {
+                tracing::error!(extra,velocity,omega,primary_speed,"standing prop sweep exceeds supported bound");
                 return Err(Error::Limit);
             }
             bodies[n] = Some(
@@ -1206,7 +1207,8 @@ impl Scene {
             let trees = &standing.instances;
             for (i, &matrix) in trees.matrices.iter().enumerate() {
                 if standing.down(i){continue;}
-                let kind=match required_tree(source,&bank.templates,trees,i,&body_query,&mut work)?{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
+                let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work).map_err(|error|{tracing::error!(?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),"standing Source query refused");error})?;
+                let kind=match need{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
                 let year=*trees.yearly.get(i).ok_or(Error::Invalid)?;
                 if count == CAPACITY {
                     hold = Some(((chunk.ticket.tile, i), "required_trunk_capacity"));
