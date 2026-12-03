@@ -2,6 +2,22 @@
 
 ## Playable integration checkpoint, 3 December
 
+Combined R26b is built/frozen as `d80e7b69`, native source `7eef7d32`.
+Feature all-target strict55.17s, default all-target strict37.99s, release176.02s
+and shared browser compilation16.14s pass. One serialized affected batch now
+checks Anděl shelter, scheduled tram, bus driving/waiting, interwar frontage and
+the two-star approach. Accepted R25 bench/R23 one-star and unchanged saves are
+reused. The original R26 strict receipt remains failed at a tree-span sentinel;
+equivalent0..0/first-authored-id initialization corrects that lint.
+
+Funicular's fully-cold seven-rider preflight proof needed51 actual Worlds,
+exceeding49 cache slots. Its private `95e3abe4` is **not** a live fix and is not
+integrated. The transit owner instead retains a bounded actual-event spawn/contact
+cursor: choose Source's real ejection once, prepare that support, then continue
+the sealed contact effects without repeating the solve or earlier Source phases.
+It shares explicit continuation phases with medical. Both whole features remain
+unfinished; no blocked funicular rerun or global-demand cap increase is planned.
+
 **Complete Source shelter feature is integrated** as `8fb45e7b`/`9b9482e3`:
 opaque roofs/posts/lightboxes, worker-cooked glass/keeper collision, one actual
 body response, typed panel audio and900 fading cosmetic chips. The real
