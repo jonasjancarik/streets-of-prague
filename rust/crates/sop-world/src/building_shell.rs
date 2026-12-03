@@ -56,6 +56,12 @@ pub struct Inputs {
     pub digest: [u8; 32],
 }
 impl Inputs {
+    /// Same Source plain sky field for original generated shelter parts. This
+    /// adds no clock, source copy, per-frame rays or IPR-parent relation.
+    pub(crate) fn detail_sky(&self,world:&World,vertices:&[Vertex],attrs:&[[f32;4]],work:&mut u64)->Result<Vec<f32>>{
+        ensure!(self.owner.ptr_eq(&Arc::downgrade(&world.index))&&self.tile==crate::streaming::TileId(world.tiles[0].metadata.i,world.tiles[0].metadata.j),"shelter sky current Source context");
+        sky::prepare(world,self,vertices,attrs,work)
+    }
     pub async fn fetch(
         source: &impl AssetSource,
         index: &Arc<MapIndex>,

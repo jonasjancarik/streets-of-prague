@@ -23,6 +23,7 @@ pub use cook::{CookError, CookLimits, CookStats};
 pub mod bins;
 pub mod boards;
 pub mod benches;
+pub mod shelters;
 pub mod pins;
 use backend::{Backend, Body};
 use glam::{DMat4, DQuat, DVec3};
@@ -81,6 +82,7 @@ impl Default for Limits {
 /// Only the source cooker child may construct this receipt. Backend primitive
 /// tests do not become an authenticated Prague receipt.
 pub struct Cooked {
+    panes:Vec<shelters::Cold>,
     world: Arc<World>,
     digest: [u8; 32],
     tile: TileId,
@@ -105,6 +107,7 @@ impl PreparedInstall<'_> {
     }
 }
 struct Chunk {
+    panes:Vec<shelters::Record>,
     ticket: Ticket,
     world: Arc<World>,
     digest: [u8; 32],
@@ -320,6 +323,7 @@ pub struct Scene {
     poses: Vec<Pose>,
     knocks: Vec<Knock>,
     board_events: boards::Batch,
+    shelter_events:shelters::Batch,
     steps: u64,
     fault: bool,
 }
@@ -372,6 +376,7 @@ impl Scene {
             poses: Vec::with_capacity(limits.props),
             knocks: Vec::with_capacity(limits.props),
             board_events: Default::default(),
+            shelter_events:Default::default(),
             steps: 0,
             fault: false,
         })
@@ -493,6 +498,8 @@ impl Scene {
         {
             return Err(Error::ForeignSource);
         }
+        if let Some(i)=old{match(&self.chunks[i].world.shelters,&cooked.world.shelters){(Some(old),Some(new))=>new.transfer_runtime(old).map_err(|_|Error::ForeignSource)?,(Some(_),None)=>return Err(Error::ForeignSource),_=>{}}}
+        if self.chunks.iter().enumerate().filter(|(i,_)|Some(*i)!=old).map(|(_,c)|c.panes.len()).sum::<usize>()+cooked.panes.len()>shelters::CAPACITY{return Err(Error::Limit);}
         if let Some(i) = old
             && let Some(trunks) = &self.trunks
         {
@@ -575,15 +582,24 @@ impl Scene {
         }
         Ok(old)
     }
-    fn commit_install(&mut self, ticket: Ticket, cooked: Cooked, old: Option<usize>) {
+    fn commit_install(&mut self, ticket: Ticket, mut cooked: Cooked, old: Option<usize>) {
         if let Some(i)=old&&let Some(b)=self.benches.as_mut(){b.replace(self.chunks[i].ticket,ticket,&cooked.world);}
         if let Some(i)=old && let Some(trunks)=self.trunks.as_mut(){
             trunks.replace(self.chunks[i].ticket,ticket,&cooked.world,&mut self.backend);
         }
         if let Some(i)=old && let Some(steps)=self.doorsteps.as_mut(){steps.replace(self.chunks[i].ticket,ticket);}
         let mut colliders = Vec::with_capacity(cooked.colliders.len());
-        for collider in cooked.colliders {
+        let mut panes=Vec::with_capacity(cooked.panes.len());
+        for row in cooked.panes.iter().filter(|r|r.collider_index.is_none()){panes.push(shelters::Record{pane:row.pane,handle:None,keepers:None,whole_bytes:0,keeper_bytes:0});}
+        for (index,collider) in cooked.colliders.into_iter().enumerate() {
+            let record=cooked.panes.iter_mut().find(|r|r.collider_index==Some(index));
+            let collider=if let Some(row)=&record&&cooked.world.shelters.as_ref().unwrap().panes()[row.pane as usize].broken(){
+                let row=record.unwrap();cooked.shape_bytes-=row.whole_bytes;row.whole_bytes=0;
+                let collider=row.keepers.take().map(|shape|rapier3d_f64::prelude::ColliderBuilder::new(shape).friction(0.7).restitution(0.25).build());
+                if collider.is_none(){panes.push(shelters::Record{pane:row.pane,handle:None,keepers:None,whole_bytes:0,keeper_bytes:row.keeper_bytes});continue;}collider.unwrap()
+            }else{collider};
             let handle = self.backend.insert_static(collider);
+            if let Some(row)=cooked.panes.iter_mut().find(|r|r.collider_index==Some(index)){panes.push(shelters::Record{pane:row.pane,handle:Some(handle),keepers:row.keepers.take(),whole_bytes:row.whole_bytes,keeper_bytes:row.keeper_bytes});}
             if self.r2.is_some() {
                 let aabb = self.backend.world.colliders[handle].compute_aabb();
                 self.backend.world.broad_phase.set_aabb(
@@ -595,6 +611,7 @@ impl Scene {
             colliders.push(handle);
         }
         let next = Chunk {
+            panes,
             ticket,
             world: cooked.world,
             digest: cooked.digest,
@@ -853,6 +870,7 @@ impl Scene {
             + self.poses.capacity() * std::mem::size_of::<Pose>()
             + self.knocks.capacity() * std::mem::size_of::<Knock>()
             + std::mem::size_of::<boards::Batch>() // escaping drained receipt table; live table is in Self
+            + std::mem::size_of::<shelters::Batch>()
             + self.trunks.as_ref().map_or(0,|_|trunks::Trunks::records_bytes())
             + self.doorsteps.as_ref().map_or(0,|_|steps::Steps::records_bytes())
             + self.benches.as_ref().map_or(0,|b|b.records_bytes())
@@ -860,8 +878,7 @@ impl Scene {
                 .chunks
                 .iter()
                 .map(|c| {
-                    c.colliders.capacity()
-                        * std::mem::size_of::<rapier3d_f64::prelude::ColliderHandle>()
+                    c.colliders.capacity()*std::mem::size_of::<rapier3d_f64::prelude::ColliderHandle>()+c.panes.capacity()*std::mem::size_of::<shelters::Record>()
                 })
                 .sum::<usize>();
         Status {

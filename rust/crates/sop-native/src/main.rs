@@ -15,6 +15,7 @@ mod native_controls_help;
 mod native_first_person_settings;
 mod native_bin_assets;
 mod native_benches;
+mod native_shelter_effects;
 #[cfg(feature="rapier-physics")]
 #[allow(dead_code, reason="Strict legacy contracts also remain covered by standalone CPU checks")]
 mod native_physics;
@@ -2882,6 +2883,17 @@ impl App {
         self.physics.with_board_knocks(u64::from(self.scene_epoch),|sequence,source,speed,mass,point,_by|events.board_knock(sequence,source,speed,mass,point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
         #[cfg(feature="rapier-physics")]
         self.physics.with_tree_knocks(u64::from(self.scene_epoch),|hit|events.tree_knock(audio::crash::TreeKey{epoch:self.scene_epoch,tile:[hit.ticket.tile.0,hit.ticket.tile.1],ordinal:hit.ordinal,digest:hit.digest},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
+        #[cfg(feature="rapier-physics")]
+        if let Some(stream)=&mut self.streaming {
+            let camera=self.camera.context("actual shelter listener camera")?;let random=&mut self.random;
+            self.physics.with_shelter_shatters(u64::from(self.scene_epoch),|sequence,hit|{
+                stream.shelter_effects.shatter(self.scene_epoch,sequence,hit,camera,events,board_listener,board_sound.as_deref_mut(),random)
+            })?;
+        }
+        if !self.game.paused && let Some(stream)=&mut self.streaming {
+            let (cache,coverage)=(&stream.cache,&stream.coverage);
+            stream.shelter_effects.advance(self.scene_epoch,dt,|x,y|coverage.at([x,y]).filter(|id|cache.playable(*id)).and_then(|id|cache.resident(id)).and_then(|r|r.payload.as_ref()).map_or(f64::NAN,|p|p.world.ground(x,y)))?;
+        }
         // Optional city graph/bank waits do not stop the source job clock.
         // Existing CPU owners can update an accepted job while new acceptance
         // still requires actual GPU pictures through RenderReady.preflight.
@@ -4997,6 +5009,7 @@ impl App {
         record["weather_fx"]=self.weather_status();
         record["standing_trees"]=self.standing_tree_status();
         record["foot_shade"] = self.foot_shade_status();
+        record["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
         record["close_facades"]=self.streaming.as_ref().map_or(serde_json::Value::Null,|s|s.close.status(&s.cache));
         if record["close_facades"].is_object(){record["close_facades"]["board_gpu_bytes"]=r.frontage_board_buffer_bytes().into();record["close_facades"]["board_materials_ready"]=r.close_materials_ready().into();}
         record["paint_material"] = self.paint_status();
@@ -6632,6 +6645,10 @@ impl App {
         self.street_lamps.error=self.update_street_lamps(camera_dt).err().map(|e|format!("{e:#}"));
         self.standing_view_error=self.standing_tree_cut().and_then(|cut|self.update_standing_trees(cut)).err().map(|e|format!("{e:#}"));
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
+        if let (Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){
+            let result=stream.shelter_effects.refresh(self.scene_epoch,camera,gpu.config.width as f32/gpu.config.height as f32,&mut gpu.renderer);
+            stream.shelter_effects.error=result.err().map(|e|format!("{e:#}"));
+        }
         self.signal_head_view_error = self
             .update_signal_heads()
             .err()
@@ -6896,6 +6913,7 @@ impl App {
             value["weather_fx"]=self.weather_status();
             value["standing_trees"]=self.standing_tree_status();
             value["foot_shade"] = self.foot_shade_status();
+            value["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
             value["close_facades"]=self.streaming.as_ref().map_or(serde_json::Value::Null,|s|s.close.status(&s.cache));
             if value["close_facades"].is_object(){value["close_facades"]["board_gpu_bytes"]=self.gpu.as_ref().map_or(0,|g|g.renderer.frontage_board_buffer_bytes()).into();value["close_facades"]["board_materials_ready"]=self.gpu.as_ref().is_some_and(|g|g.renderer.close_materials_ready()).into();}
             value["paint_material"] = self.paint_status();

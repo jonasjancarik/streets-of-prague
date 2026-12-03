@@ -451,6 +451,7 @@ impl Streaming {
                 (Some(_),None)=>anyhow::bail!("standing runtime owner omitted"),
                 _=>{},
             }
+            match (&prior.shelters,&candidate.tile.world.shelters){(Some(old),Some(new))=>new.transfer_runtime(old)?,(Some(_),None)=>anyhow::bail!("shelter runtime owner omitted"),_=>{}}
             let page = renderer.prepare_tile_replacement(old, next, normal, typed)?;
             let mut cache = self.cache.prepare_reserved_replacement(
                 &pending.key.replacement,

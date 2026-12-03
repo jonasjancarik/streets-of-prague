@@ -513,6 +513,12 @@ impl Events {
         if self.boards.len()==16{self.boards.pop_front();}self.board_total=self.board_total.saturating_add(1);
         self.boards.push_back(BoardRecord{key,sequence,speed,mass,point,result});Ok(())
     }
+    #[cfg(feature="rapier-physics")]
+    pub fn shelter_shatter(&mut self,key:audio::crash::ShelterKey,speed:f64,point:[f64;3],listener:audio::PassingListener,sound:Option<&mut audio::Sound>)->Result<Option<audio::CrashSubmission>,&'static str>{
+        if u64::from(key.epoch)!=self.epoch()||!speed.is_finite()||speed<6.||!point.into_iter().all(f64::is_finite){return Err("actual Source shelter audio owner");}
+        let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right};
+        Ok(sound.map(|s|s.shelter_crash(audio::crash::ShelterInput{key,speed,x:point[0],y:-point[2]},ears)))
+    }
     pub fn status(&self, sound: Option<&audio::Sound>) -> serde_json::Value {
         let mut value = self.base_status(sound);
         #[cfg(feature="rapier-physics")]

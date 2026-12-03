@@ -25,6 +25,8 @@ struct Landmark {
     solid: Option<bool>,
 }
 struct SolidLandmark {
+    solid:bool,
+    divadlo:bool,
     tiles: Vec<TileId>,
     polygons: Vec<Polygon>,
 }
@@ -84,9 +86,6 @@ impl TileSources {
                 record.name.len() <= 4096 && record.tiles.len() <= 4096,
                 "landmark evidence exceeds text/reference budget"
             );
-            if record.name != "hus" && record.solid != Some(true) {
-                continue;
-            }
             let tiles = record
                 .tiles
                 .into_iter()
@@ -131,7 +130,7 @@ impl TileSources {
                     center,
                 });
             }
-            if record.solid == Some(true) {
+            {
                 ensure!(
                     record.polygons.len() <= 16384
                         && record.polygons.iter().all(|p| !p.is_empty()
@@ -141,6 +140,7 @@ impl TileSources {
                     "invalid solid landmark geometry"
                 );
                 solid.push(SolidLandmark {
+                    solid:record.solid==Some(true),divadlo:record.name=="divadlo",
                     tiles,
                     polygons: record.polygons,
                 });
@@ -162,12 +162,17 @@ impl TileSources {
         Ok(self
             .solid
             .iter()
-            .filter(move |s| s.tiles.contains(&id))
+            .filter(move |s| s.solid&&s.tiles.contains(&id))
             .flat_map(|s| &s.polygons))
     }
     pub fn known(&self) -> bool {
         self.known
     }
+    pub(crate) fn shelter_hides(&self,id:TileId)->Result<impl Iterator<Item=&Polygon>>{
+        ensure!(self.known,"shelter actual landmark manifest unavailable");
+        Ok(self.solid.iter().filter(move|s|s.tiles.contains(&id)).flat_map(|s|&s.polygons))
+    }
+    pub(crate) fn shelter_porch(&self,id:TileId)->bool{self.solid.iter().any(|s|s.divadlo&&s.tiles.contains(&id))}
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.solid.capacity() * std::mem::size_of::<SolidLandmark>()
