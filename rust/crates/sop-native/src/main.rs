@@ -681,6 +681,7 @@ struct App {
     minimap_error: Option<String>,
     follow_error: Option<sop_core::follow_camera::Error>,
     presentation_error: Option<sop_core::presentation::ExtractError>,
+    presentation_frame_ready: bool,
     player_vehicle: native_player_vehicle::NativePlayerVehicle,
     carried_bag: sop_core::driving::cycle::bags::Carried,
     controlled_appearance: Option<presentation::ControlledAppearance>,
@@ -4749,6 +4750,7 @@ impl App {
     fn capture(&mut self, path: &Path) -> Result<()> { self.capture_frame(path,false) }
     fn capture_photo(&mut self, path: &Path) -> Result<()> { self.capture_frame(path,true) }
     fn capture_frame(&mut self, path: &Path, clean: bool) -> Result<()> {
+        anyhow::ensure!(self.presentation_frame_ready,"native presentation is preparing; retained packets do not yet share the current camera");
         let render_detail=self.render_detail();
         let life_size=self.render_life_size();
         self.update_bins()?;
@@ -4968,6 +4970,7 @@ impl App {
         record["traffic_signals"] = self.traffic_signals.status();
         record["street_lamps"]=self.street_lamp_status();
         record["signal_heads"] = self.signal_heads_status();
+        record["presentation_frame_ready"] = self.presentation_frame_ready.into();
         record["metro_markers"] = self.metro_status();
         record["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
         record["crowd"] = self.crowd_status();
@@ -5933,6 +5936,10 @@ impl App {
             "bank":self.stop_bank.status(self.gpu.as_ref().map(|g|&g.renderer))})
     }
     fn refresh(&mut self, dt: f64) {
+        // A normal support hold may return after computing a new camera but
+        // before refreshing all retained draw packets. Keep the last presented
+        // surface until this complete extraction reaches its publication point.
+        self.presentation_frame_ready = false;
         // A CPU view survives recovery; its prior-device base packet does not.
         // Only the final successful static update may republish this input.
         self.street_lamps.input = None;
@@ -6657,6 +6664,7 @@ impl App {
             self.metro_error = Some(format!("{error:#}"));
         }
         if let Err(e)=self.refresh_metro_picture(false,0.){self.metro_trip.gpu_error=Some(format!("{e:#}"));}
+        self.presentation_frame_ready = true;
     }
     fn refresh_people_view(&mut self) -> Result<()> {
         let detail=self.render_detail();let life_size=self.render_life_size();
@@ -6868,6 +6876,7 @@ impl App {
             value["vehicle_damage"] = self.vehicle_damage_status();
             value["hospital_error"] = serde_json::json!(self.hospital_error);
             value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
+            value["presentation_frame_ready"] = self.presentation_frame_ready.into();
             value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
                 "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
                 "cycle_poses":self.city_traffic.as_ref().map(|t|t.cycle_poses()),
@@ -8603,7 +8612,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 // Early redraws can precede asynchronous map/model/light input
                 // preparation. No source packet is required before GPU readiness.
-                if self.gpu.is_none() || self.camera.is_none() {
+                if self.gpu.is_none() || self.camera.is_none() || !self.presentation_frame_ready {
                     return;
                 }
                 let dimensions = self
@@ -9376,6 +9385,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         minimap_error: None,
         follow_error: None,
         presentation_error: None,
+        presentation_frame_ready: false,
         player_vehicle: Default::default(),
         carried_bag: Default::default(),
         controlled_appearance: None,
