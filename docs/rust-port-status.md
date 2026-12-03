@@ -2,6 +2,17 @@
 
 ## Playable integration checkpoint, 3 December
 
+R22 now collects these complete slices in one candidate: authentic mapped
+benches and overhead board retention (`11ac4886`/`43f02d84`), actual police
+sight readiness and Source small-tree fall/render/grid/timber (`c5c6271d`),
+whole bus pending-constructor/FigureKit readiness, compact car contacts,
+moving-funicular wake-up and the shared native/browser zoom policy. Lane focused
+actual-data checks pass; combined strict/default, production joint invoice,
+affected warm Main checks, native OS zoom, release and shared Wasm run once.
+The production joint test shares the already-linked Main carrier, avoiding a
+duplicate standalone physics code-generation cycle. Live qualification remains
+pending; prior immutable binaries and failed receipts are preserved.
+
 Next candidate integrates compact real-car contact batches, the complete pending
 civilian/FigureKit readiness fix and measured eight-picture cohort, plus moving
 kinematic wake-up after station waits. Full50-car IDs/f64/order remain; host
