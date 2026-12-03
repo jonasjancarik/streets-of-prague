@@ -56,7 +56,7 @@ function pollPad(dt){
   if(change.key==='Enter'&&paused)pause(false);
  }
  const label=state.using?'Controller: left stick move · RT/LT pedals · X enter/exit · A jump/brake · Menu pause · B/A resume':'';
- if(label!==padLabel){padLabel=label;const hint=document.querySelector('#controller');hint.textContent=label;hint.hidden=!label;}
+ if(label!==padLabel){padLabel=label;document.documentElement.classList.toggle('controller-input',!!label);const hint=document.querySelector('#controller');hint.textContent=label;hint.hidden=!label;}
 }
 function fail(error){message.classList.remove('toast');stopped=true;haptics.gate(false);audio.gate(false);cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();if(xr.session)void xr.session.end();if(game&&!xrPreparing){game.pause(true);document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
 async function recover(){
