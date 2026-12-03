@@ -102,3 +102,19 @@ fn actual_officer_skin_bounds_reuse_the_same_source_pose(){
  assert_eq!(native_police::r2_bounds::bounds(&mut cache,&prepared.officer,&controller).unwrap(),bounds);
  assert_eq!(cache.as_ref().unwrap().scans,1,"unchanged retained palette must not reskin");
 }
+
+#[allow(dead_code)]
+#[path="../src/native_medical_assets.rs"]
+mod native_medical_assets;
+
+#[allow(dead_code)]
+#[path="../src/native_medical_pose.rs"]
+mod native_medical_pose;
+
+#[allow(dead_code)]
+#[path="../src/native_medical_people.rs"]
+mod native_medical_people;
+
+#[allow(dead_code)]
+#[path="../src/native_medical.rs"]
+mod native_medical;

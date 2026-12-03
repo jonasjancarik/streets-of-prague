@@ -125,6 +125,28 @@ impl AvatarClips {
     }
 }
 impl AvatarEvaluator {
+    /// Reusable Source-role scratch. No actor action/time is advanced and no
+    /// source random draw occurs. Reset every mutable mixer field before a
+    /// different full identity supplies its complete current action snapshot.
+    pub fn reset_source_action(&mut self, source:&AvatarSource, clips:&AvatarClips)->Result<()> {
+        ensure!(source.owns(&self.source) && clips.owns(source)
+            && Arc::ptr_eq(&self.clips.0,&clips.evaluation_identity.0),
+            "shared avatar scratch source/clip owner mismatch");
+        self.locals.clone_from_slice(&self.rest);
+        self.position_bound.fill(false);self.rotation_bound.fill(false);
+        self.position_weight.fill(0.);self.rotation_weight.fill(0.);
+        for (position,rotation) in self.position.iter_mut().zip(&mut self.rotation) {
+            for (i,rest) in self.rest.iter().enumerate(){
+                position[i]=rest.translation;
+                rotation[i]=rest.rotation;
+            }
+        }
+        self.index=0;self.registration.fill(0);self.registered.fill(false);
+        self.registration_len=0;self.times.fill(0.);self.weights.fill(0.);
+        for(i,c)in clips.clips.iter().enumerate(){if !c.action{self.register(clips,i);}}
+        self.refresh(source);
+        Ok(())
+    }
     fn register(&mut self, clips: &AvatarClips, clip: usize) {
         if self.registered[clip] {
             return;

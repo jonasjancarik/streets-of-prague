@@ -81,6 +81,7 @@ pub enum Mutation {
 /// Full actor generation and real owner; effect delivery must match both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum ExternalOwner {
+    Medic,
     #[allow(
         dead_code,
         reason = "Actual police owner is wired with the complete arrest feature"

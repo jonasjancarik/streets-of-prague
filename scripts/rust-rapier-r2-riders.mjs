@@ -71,7 +71,7 @@ export function riderReceipt(s,old,event){
  return{finite_mass:dynamic.body,event:structuredClone(event),solved:structuredClone(solved),impact:structuredClone(impact),
   cycle_before:structuredClone(old),cycle_after:structuredClone(loose),person:structuredClone(person),bag:structuredClone(bag)};
 }
-export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTurn}){
+export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTurn,leaveOnFoot=false}){
  let s=await call({op:'status'});validateCycles(s);guard(s);
  assert(s.game.driving&&!s.game.boarding.play);await call({op:'view',view:'third'});
  const start={steps:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],collisions:s.game.collisions,damage:s.game.car.damage};
@@ -240,6 +240,7 @@ export async function observeRiders({call,step,shot,mark,guard,turnTo,parkingTur
  assert(eye.capture_draw.simple_person_instances>0||eye.capture_draw.city_avatar_instances>0);
  captures.push({view:'pedestrian-eye',eye:eye.camera.eye,view_state:eye.cycles.view,draw:eye.capture_draw});
  await call({op:'pause',value:false});await call({op:'view',view:'third'});
+ if(leaveOnFoot)return{status:await call({op:'status'}),receipt:{start,accepted,captures,steps:ticks,target:accepted.event.car,original_remounted:false,forced_encounter:false}};
  s=await call({op:'interact'});
  if(!s.game.boarding.play&&accepted.bag){
   assert(s.cycles.carried_bag.carried!==null,'ordinary E selected neither real bag nor car');s=await call({op:'interact'});

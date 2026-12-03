@@ -60,6 +60,11 @@ impl CityIds {
         let state = self.0.lock().expect("city identity lock");
         state.free.len() - state.reserved
     }
+    /// Actual host population storage, including currently leased slots. This
+    /// is not a local visibility/physics envelope and allocates no identity.
+    pub fn capacity(&self) -> usize {
+        self.0.lock().expect("city identity lock").slots.len()
+    }
     pub fn allocate(&self) -> Result<ActorLease, NetworkError> {
         let mut state = self.0.lock().expect("city identity lock");
         if state.reserved != 0 && state.free.len() == state.reserved {

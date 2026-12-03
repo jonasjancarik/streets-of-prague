@@ -415,6 +415,7 @@ impl State {
     pub fn assets(&self) -> &Arc<Assets> {
         &self.assets
     }
+    pub(crate) fn medical_routes(&mut self)->&mut native_police_routes::State{&mut self.routes}
     pub fn actor_obligations(&self) -> usize {
         self.crew.len() + self.officers.len()
     }

@@ -107,6 +107,9 @@ pub enum CourierColour {
     #[serde(rename = "#0a9fdc")]
     Blue,
 }
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+#[serde(rename_all="lowercase")]
+pub enum Beacon {Lights,Siren,Off}
 impl CourierColour {
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -131,6 +134,10 @@ impl CourierColour {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(try_from = "chassis::BodyWire")]
 pub struct Car {
+    /// Actual Source transient player emergency-light selection. It follows
+    /// this body through entry/exit, and Source saves intentionally omit it.
+    #[serde(skip)]
+    pub beacon:Option<Beacon>,
     #[serde(flatten)]
     chassis: Chassis,
     /// Source transient rental association. Source SaveData deliberately omits
@@ -372,6 +379,7 @@ impl Car {
     ) -> Self {
         Self {
             chassis,
+            beacon:None,
             share: None,
             rider: None,
             rider_seed: None,

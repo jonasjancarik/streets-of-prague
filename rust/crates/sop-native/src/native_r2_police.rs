@@ -194,6 +194,7 @@ pub(super) fn append(
 }
 pub(super) fn begin(
     police: &mut native_police_main::State,
+    medical: Option<&mut crate::native_medical::State>,
     input: &Inputs,
     stamp: (u64, u64),
 ) -> Result<()> {
@@ -202,6 +203,7 @@ pub(super) fn begin(
     let mut n = 0;
     for s in input.iter() {
         if let Key::ExternalPerson(id) = s.key {
+            if medical.as_deref().is_some_and(|m|m.crew().iter().any(|m|m.id()==id)){continue;}
             if police
                 .inspector
                 .as_ref()
@@ -229,6 +231,7 @@ pub(super) fn begin(
     if let Some(i) = police.inspector.as_mut() {
         i.r2_people.begin(stamp, inspector)?;
     }
+    if let Some(m)=medical{m.begin_r2_people(input,stamp)?;}
     Ok(())
 }
 #[allow(

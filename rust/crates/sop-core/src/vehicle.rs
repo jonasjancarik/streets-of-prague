@@ -17,6 +17,7 @@ pub enum FourWheelClass {
     Police,
     Bus,
     Minibus,
+    Ambulance,
 }
 impl FourWheelClass {
     pub const fn body_key(self) -> &'static str {
@@ -32,6 +33,7 @@ impl FourWheelClass {
             Self::Police => "police",
             Self::Bus => "bus",
             Self::Minibus => "minibus",
+            Self::Ambulance => "ambulance",
         }
     }
 }
@@ -148,7 +150,7 @@ impl Profile {
     /// Admit only exact exported source records for this bounded catalog. No
     /// arbitrary dimensions/masses or unsupported chassis reach preparation.
     pub fn valid(&self) -> bool {
-        let Some(record) = CATALOG.iter().chain(BUS_CATALOG.iter()).find(|r| {
+        let Some(record) = CATALOG.iter().chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter()).find(|r| {
             r.class == self.class
                 && r.body_style == self.body_style
                 && r.variant.map(|v| v.1) == self.variant.as_ref().map(|v| v.name.as_str())
@@ -197,6 +199,7 @@ impl Record {
 }
 include!("vehicle_profiles.rs");
 include!("vehicle_bus_profiles.rs");
+include!("vehicle_service_profiles.rs");
 /// Source identity uses Car.setVariant's exact make|model|engine string. None
 /// selects the base TYPES record, not a random traffic/refit distribution.
 pub fn profile(class: FourWheelClass, variant: Option<&str>) -> Option<Profile> {
@@ -209,7 +212,7 @@ pub fn profile_with_style(
 ) -> Option<Profile> {
     CATALOG
         .iter()
-        .chain(BUS_CATALOG.iter())
+        .chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter())
         .find(|r| {
             r.class == class && r.body_style == body_style && r.variant.map(|v| v.1) == variant
         })
@@ -222,7 +225,7 @@ pub fn profiles() -> impl Iterator<Item = Profile> {
 /// Live physics/presentation admission must not allocate variant or door storage.
 pub fn matches_car(car: &crate::driving::Car) -> bool {
     let Some(c) = car.four_wheel() else { return false };
-    CATALOG.iter().chain(BUS_CATALOG.iter()).any(|r| {
+    CATALOG.iter().chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter()).any(|r| {
         r.class == c.class
             && r.body_style == c.body_style
             && r.variant.map(|v| v.0) == c.variant.as_ref().map(|v| v.id.as_str())
