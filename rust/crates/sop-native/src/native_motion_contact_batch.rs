@@ -3,7 +3,7 @@ use super::*;
 use sop_core::{city_identity::CityIds,network::GraphBudget};
 fn payload(source:Key,other:Key,n:usize)->CarContact{
     let x=n as f64+0.25;
-    CarContact{source,other,response:if n%2==0{ExternalResponse::AlreadySolved}else{ExternalResponse::LegacyRelay},
+    CarContact{source,other,response:if n.is_multiple_of(2){ExternalResponse::AlreadySolved}else{ExternalResponse::LegacyRelay},
         contact:Contact{hit:x,point:[x,-x],normal:[1.,0.],impulse:true},impulse:[x*2.,-x],incoming_velocity:[x+3.,x+4.],other_velocity:[x+5.,x+6.]}
 }
 #[test]
