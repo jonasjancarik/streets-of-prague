@@ -246,6 +246,13 @@ fn reserve<T>(
             required <= next
                 && m.held
                     .saturating_add(other)
+                    // A growing Vec may allocate the replacement before the
+                    // old block is released. Both belong to this cold phase.
+                    .saturating_add(if next > to.capacity() {
+                        to.capacity().saturating_mul(std::mem::size_of::<T>())
+                    } else {
+                        0
+                    })
                     .saturating_add(next.saturating_mul(std::mem::size_of::<T>()))
                     <= m.limit,
             "R1 tunnel split phase byte limit"
@@ -300,21 +307,7 @@ pub(crate) fn split_captured(mesh: Mesh, index: &Index, limit: usize) -> Result<
         limit <= 128 * 1024 * 1024,
         "R1 tunnel split phase allowance"
     );
-    let parts = 5usize
-        .checked_pow(index.prisms.len().try_into().unwrap_or(u32::MAX))
-        .unwrap_or(usize::MAX);
-    let corners = 3usize.saturating_add(index.prisms.len().saturating_mul(10));
-    // Conservative per-triangle simultaneous clip lists/plane distances and
-    // lookup scratch. Refuse dense cuts before allocation; never drop a face.
-    let temporary = parts.saturating_mul(
-        corners
-            .saturating_mul(12 * std::mem::size_of::<usize>())
-            .saturating_add(512),
-    );
-    ensure!(
-        temporary <= 32 * 1024 * 1024,
-        "R1 tunnel split temporary limit"
-    );
+    let temporary = temporary_bytes(&mesh, index, limit)?;
     let memory = Memory {
         limit,
         held: mesh_bytes(&mesh)
@@ -326,6 +319,98 @@ pub(crate) fn split_captured(mesh: Mesh, index: &Index, limit: usize) -> Result<
         "R1 tunnel split phase byte limit"
     );
     split_inner(mesh, index, Some(memory))
+}
+fn temporary_bytes(mesh: &Mesh, index: &Index, limit: usize) -> Result<usize> {
+    const LIMIT: usize = 32 * 1024 * 1024;
+    // near() owns a first-seen BTreeSet and a doubling Vec while clipping.
+    // Reserve its complete worst-case index lookup separately, including node,
+    // allocator and Vec slack, before making even the preflight lookup.
+    let lookup = index.prisms.len().saturating_mul(144).saturating_add(1024);
+    ensure!(lookup <= LIMIT, "R1 tunnel lookup temporary limit");
+    ensure!(
+        mesh_bytes(mesh)
+            .saturating_add(index.retained_bytes())
+            .saturating_add(lookup)
+            <= limit,
+        "R1 tunnel lookup phase byte limit"
+    );
+    ensure!(
+        mesh.vertices.len().is_multiple_of(3) && mesh.vertices.len() <= MAX_VERTICES,
+        "invalid or excessive tunnel cut input"
+    );
+    let mut candidates = 0;
+    for tri in mesh.vertices.as_chunks::<3>().0 {
+        let points = tri.map(|v| v.position.map(f64::from));
+        ensure!(
+            points.iter().flatten().all(|v| v.is_finite()),
+            "nonfinite tunnel cut input"
+        );
+        let b = Bounds::new(points);
+        let n = index
+            .near(b.map)?
+            .into_iter()
+            .filter(|&k| b.overlaps(&index.prisms[k]))
+            .count();
+        candidates = candidates.max(n);
+    }
+    // These lists belong to ONE input triangle. Distant or vertically separate
+    // prisms cannot branch it; charging 5^all-city-tile-prisms rejected even two
+    // disjoint real bores before their actual spatial/height lookup ran.
+    let parts = 5usize
+        .checked_pow(candidates.try_into().unwrap_or(u32::MAX))
+        .unwrap_or(usize::MAX);
+    let corners = 3usize.saturating_add(candidates.saturating_mul(10));
+    // Conservative per-triangle simultaneous clip lists/plane distances and
+    // lookup scratch. Refuse dense cuts before allocation; never drop a face.
+    let temporary = lookup.saturating_add(
+        parts.saturating_mul(
+            corners
+                .saturating_mul(12 * std::mem::size_of::<usize>())
+                .saturating_add(512),
+        ),
+    );
+    ensure!(temporary <= LIMIT, "R1 tunnel split temporary limit");
+    #[cfg(test)]
+    OBSERVED.with(|s| {
+        let old = s.get();
+        s.set((
+            old.0.max(index.prisms.len()),
+            old.1.max(candidates),
+            old.2.max(temporary),
+        ));
+    });
+    Ok(temporary)
+}
+#[cfg(test)]
+thread_local! { static OBSERVED: std::cell::Cell<(usize,usize,usize)> = const { std::cell::Cell::new((0,0,0)) }; }
+struct Bounds {
+    map: [f64; 4],
+    lo: f64,
+    hi: f64,
+}
+impl Bounds {
+    fn new([a, b, c]: [[f64; 3]; 3]) -> Self {
+        Self {
+            map: [
+                a[0].min(b[0]).min(c[0]),
+                -a[2].max(b[2]).max(c[2]),
+                a[0].max(b[0]).max(c[0]),
+                -a[2].min(b[2]).min(c[2]),
+            ],
+            lo: a[1].min(b[1]).min(c[1]),
+            hi: a[1].max(b[1]).max(c[1]),
+        }
+    }
+    fn overlaps(&self, p: &Prism) -> bool {
+        let [x0, y0, x1, y1] = self.map;
+        let b = p.bounds;
+        x0 <= b[2]
+            && x1 >= b[0]
+            && y0 <= b[3]
+            && y1 >= b[1]
+            && self.lo <= p.top
+            && self.hi >= p.bottom
+    }
 }
 fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh> {
     mesh.validate_materials()?;
@@ -395,26 +480,11 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
             .map_or(crate::render_roles::Role::default(), |r| r.role);
         let ids = [start, start + 1, start + 2];
         let [a, b, c] = ids.map(|i| points[i]);
-        let bounds = [
-            a[0].min(b[0]).min(c[0]),
-            -a[2].max(b[2]).max(c[2]),
-            a[0].max(b[0]).max(c[0]),
-            -a[2].min(b[2]).min(c[2]),
-        ];
-        let lo = a[1].min(b[1]).min(c[1]);
-        let hi = a[1].max(b[1]).max(c[1]);
+        let bounds = Bounds::new([a, b, c].map(|p| [p[0], p[1], p[2]]));
         let mut parts = None;
-        for k in index.near(bounds)? {
+        for k in index.near(bounds.map)? {
             let prism = &index.prisms[k];
-            let [x0, y0, x1, y1] = bounds;
-            let p = prism.bounds;
-            if x0 > p[2]
-                || x1 < p[0]
-                || y0 > p[3]
-                || y1 < p[1]
-                || lo > prism.top
-                || hi < prism.bottom
-            {
+            if !bounds.overlaps(prism) {
                 continue;
             }
             let mut rest = Vec::new();
@@ -617,6 +687,55 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
 #[cfg(test)]
 mod capture_tests {
     use super::*;
+    #[test]
+    fn actual_police_cell_source_keeps_complete_tunnels_within_capture_budget() {
+        use crate::{
+            AssetSource, MapIndex, streaming::TileId, tile_job::TileBytes,
+            tile_sources::TileSources,
+        };
+        use std::{
+            future::Future,
+            path::PathBuf,
+            sync::Arc,
+            task::{Context, Poll, Waker},
+        };
+        struct Disk(PathBuf);
+        impl AssetSource for Disk {
+            async fn read(&self, p: &str) -> Result<Vec<u8>> {
+                Ok(std::fs::read(self.0.join(p))?)
+            }
+        }
+        fn ready<T>(f: impl Future<Output = T>) -> T {
+            let mut f = std::pin::pin!(f);
+            match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(v) => v,
+                _ => panic!("immediate real file source"),
+            }
+        }
+        let files =
+            Disk(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let context = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        OBSERVED.with(|s| s.set((0, 0, 0)));
+        let tile = ready(TileBytes::fetch(&files, &index, TileId(54, 62)))
+            .unwrap()
+            .build_r1(index.clone(), Some(context), None, || false)
+            .unwrap();
+        let ir = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        assert!(ir.stats().triangles > 0 && ir.retained_bytes() <= 32 * 1024 * 1024);
+        assert!(
+            tile.chunks.iter().any(|c| c.visibility.earth_bore),
+            "actual underground earth visibility survives"
+        );
+        let observed = OBSERVED.with(std::cell::Cell::get);
+        println!(
+            "actual54_62 tunnel scratch total/local-prisms/bytes={observed:?}, IR={:?}, render-cpu={}",
+            ir.stats(),
+            tile.cpu_budget_bytes
+        );
+        assert_eq!(observed.0, 6, "same real cell route tile");
+        assert!(observed.1 < observed.0 && observed.2 <= 32 * 1024 * 1024);
+    }
     #[test]
     fn bounded_visibility_split_preserves_complete_attributes_and_refuses_overlap() {
         let polys = vec![vec![vec![[0., 0.], [8., 0.], [8., 8.], [0., 8.]]]];
