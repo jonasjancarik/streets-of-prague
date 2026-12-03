@@ -8,7 +8,10 @@ use sop_world::models::{
 };
 use std::{mem::size_of, sync::Arc};
 
-pub const MAX_PEOPLE: usize = 7;
+/// Same approved eight-person local Crowd/ejection envelope, including a
+/// non-default ambient refill. These are instances of the shared FigureKit;
+/// this does not add actors, immutable models or GPU instance capacity.
+pub const MAX_PEOPLE: usize = 8;
 
 /// Only the real FigureKit part sidecar. The existing model/VAT stays with Mvp;
 /// preparing this owner does not prepare cycles, bags, M013 or another atlas.
@@ -188,7 +191,7 @@ impl PeopleView {
         let mut count = 0;
         for p in poses {
             count += 1;
-            ensure!(count <= MAX_PEOPLE + 1, "extra Crowd input capacity");
+            ensure!(count <= MAX_PEOPLE, "extra Crowd input capacity");
             if p.is_ambient() {
                 ensure!(ambient.is_none(), "duplicate ambient Crowd figure");
                 ensure!(
