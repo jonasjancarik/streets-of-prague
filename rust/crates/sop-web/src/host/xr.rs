@@ -37,6 +37,9 @@ impl WebGame {
         if x.driving!=self.game.driving{if x.driving{x.foot_heading=x.anchor_heading;}x.seat_turn=0.;}
         x.driving=self.game.driving;
         x.anchor_heading=if x.driving{self.game.car.h-x.head_heading+x.seat_turn}else{x.foot_heading};
+        // The compositor still tracks the head while paused. Do not copy that
+        // camera-only motion into the shared paused Game/next body aim.
+        if self.game.paused{return Ok(());}
         let forward=DQuat::from_rotation_y(x.anchor_heading-std::f64::consts::FRAC_PI_2)*head.transform_vector3(-DVec3::Z);
         let heading=(-forward.z).atan2(forward.x);
         let body=if self.game.driving{self.game.car.h}else{self.game.walker.h};

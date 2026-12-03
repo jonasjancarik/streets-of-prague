@@ -17,12 +17,22 @@ right select interaction and left select jump. Source phone fallback toggles
 hands-free walking after looking down for one second without controller input;
 pause/visibility clear that walking latch. `?daydream` offers the existing
 experimental Bluetooth19-byte controller protocol, app-run and30-degree volume
-turns, with permission/disconnection handling. These controls are being checked;
+turns, with permission/disconnection handling. Synthetic-input integration passes;
 physical controller/Daydream, haptics, headset UX and eye/head collision still
 need acceptance/implementation. Full browser city/Rapier/audio remain
 separate required B1 work. This adapter does not close those gates.
 
 ## Checked integration, 3 December
+
+Source control follow-up `c865c5e9` passes strict/release. WebGPU check
+`1796278716177-17212` and GL2 `1796279006996-24244` batch the existing playable
+walking/driving/Source saves/audio/recovery with actual standard-controller
+turning and synthetic headset look-down walking. The final WebGPU
+`1796279070065-25880` also observes real player displacement after looking
+forward, and the pause latch clears. Source save/load during the active session
+retains the same headset owner/Eye view. No physical Daydream/controller claim.
+Paused head motion is restricted to compositor tracking rather than mutating
+the shared Game; the affected existing XR check covers that follow-up.
 
 Strict locked Wasm Clippy and release pass (`browser-xr-20261203`). Actual Chrome
 GL2 check `1796275860492-25260` passes the existing walking/driving, Source saves,

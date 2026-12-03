@@ -42,13 +42,17 @@ export async function observeXR(page,out,record){
  const heading=await page.evaluate(()=>__rust.status().game.walker.h);
  await page.waitForFunction(h=>Math.abs(__rust.status().game.walker.h-h)>.05,heading);await page.evaluate(()=>{__xrPad=null;__xrProbe.pitch=-1.1;__xrProbe.fastClock=true;});
  await page.waitForFunction(()=>__rust.xrStatus().gazeWalking,null,{timeout:5000});
- await page.evaluate(()=>{__xrProbe.pitch=0;__rust.pause(true);});assert(!(await page.evaluate(()=>__rust.xrStatus())).gazeWalking,'pause kept hands-free walking latched');
+ const gazeDistance=await page.evaluate(()=>{__xrProbe.pitch=0;return __rust.status().game.distance_walked;});
+ await page.waitForFunction(d=>__rust.status().game.distance_walked>d+.02,gazeDistance,{timeout:5000});
+ await page.evaluate(()=>__rust.pause(true));assert(!(await page.evaluate(()=>__rust.xrStatus())).gazeWalking,'pause kept hands-free walking latched');
  await page.evaluate(()=>{__xrProbe.axes[3]=0;__rust.pause(true);});
  const saved=await page.evaluate(()=>{const slot='hand:1910000000073';__rust.saveSlot(slot,1910000000073);__rust.loadSlot(slot);return __rust.status();});
  assert(saved.xr?.active&&saved.game.paused&&saved.game.view==='eye','Source load replaced the live headset eye owner');
  const held=await page.evaluate(()=>({game:__rust.status().game,progress:__rust.status().progress,frames:__rust.xrStatus().frames}));
+ await page.evaluate(()=>__xrProbe.pitch=.2);
  await page.waitForFunction(f=>__rust.xrStatus().frames>=f+4,held.frames);
  let after=await page.evaluate(()=>__rust.status());assert.deepEqual(after.game,held.game);assert.deepEqual(after.progress,held.progress,'stereo eyes advanced paused world');
+ await page.evaluate(()=>__xrProbe.pitch=0);
  const pixels=await page.evaluate(()=>{
   const gl=__xrProbe.gl,old=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);gl.bindFramebuffer(gl.READ_FRAMEBUFFER,__xrProbe.framebuffer);
   const bytes=new Uint8Array(960*640*4);gl.readPixels(0,0,960,640,gl.RGBA,gl.UNSIGNED_BYTE,bytes);gl.bindFramebuffer(gl.READ_FRAMEBUFFER,old);
