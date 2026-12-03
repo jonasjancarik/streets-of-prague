@@ -405,7 +405,7 @@ impl State {
     pub fn officers_mut(&mut self) -> &mut [Officer] {
         &mut self.officers
     }
-    #[cfg(feature="rapier-physics")]
+    // Source cannon LOS and Rapier contacts read the same actual officer slice.
     pub fn contact_officers(&self) -> &[Officer] { &self.officers }
     pub fn fault(&self) -> Option<NetworkError> {
         self.fault
