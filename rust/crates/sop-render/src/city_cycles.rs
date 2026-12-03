@@ -440,7 +440,7 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
  let model=mat4x4<f32>(m0,m1,m2,m3);var out:Output;let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);out.color=color*mix(vec3(1.),paint.rgb,own-2.*lamp);out.lit=0.;
  if(lamp>.5){{let flags=u32(paint.w);let tail=f32((flags/32u)%4u);out.lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if((flags/u32(exp2(lamp-1.)))%2u>0u){{out.lit=-1.;out.color=vec3(.05,.05,.055);}}}}
  let brightness=dot(color,vec3(.3,.59,.11));let glazed=brightness<.04&&color.b>color.r*1.25;out.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness)),own==0.&&!glazed);out.plate=vec2(-1.);
- if u32(paint.w)&128u!=0u{{let baked=color*mix(vec3(1.),paint.rgb,select(0.,1.,own==1.));let g=.02+.05*(baked.r+baked.g+baked.b)/3.;out.color=vec3(g,g,g*1.05);out.lit=-2.;out.coat=mix(.08,1.,smoothstep(.035,.17,g));}}
+ if (u32(paint.w)&128u)!=0u{{let baked=color*mix(vec3(1.),paint.rgb,select(0.,1.,own==1.));let g=.02+.05*(baked.r+baked.g+baked.b)/3.;out.color=vec3(g,g,g*1.05);out.lit=-2.;out.coat=mix(.08,1.,smoothstep(.035,.17,g));}}
  let world=model*vec4(position,1.);out.world=world.xyz;out.normal=cycle_normal(model,normal);out.clip=camera.view_projection*world;{depth}return out;
 }}
 "#

@@ -240,12 +240,14 @@ impl Sources {
         self.complete = true;
         Ok(())
     }
-    pub fn retire_unreferenced(&mut self, key: Key, referenced: bool) {
+    pub fn retire_unreferenced(&mut self, key: Key, referenced: bool)->bool {
         if !referenced && let Key::City(id) = key
             && let Some(i)=self.retired.iter().position(|v|v.id()==id){
                 self.retired.remove(i);
                 self.retired_driven.remove(i);
+            return true;
         }
+        false
     }
     pub fn prune_retired(&mut self,fires:&mut native_fires::State,mut referenced:impl FnMut(Key)->bool)->Result<(),NetworkError>{
         for i in (0..self.retired.len()).rev(){
@@ -601,5 +603,31 @@ impl native_fire::Targets for Sources {
             self.retired_driven.push(driven);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::{city_identity::CityIds, vehicle::{self,FourWheelClass}};
+    #[test]
+    fn actual_retirement_keeps_one_lease_only_for_real_source_references() {
+        let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),1).unwrap();
+        let mut sources=Sources::new(&graph,1).unwrap();let mut fires=native_fires::State::new(&graph,1).unwrap();
+        let mut previous=None;
+        for generation in 1..=8 {
+            let car=Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),1.,2.,0.).unwrap();
+            let vehicle=CityVehicle::from_restored_four_wheel(graph.budget(),&ids,car,Support::default(),"#123456").unwrap();
+            let id=vehicle.id();assert_eq!(id.generation(),generation);if let Some(old)=previous {assert_ne!(id,old);}
+            fires.blame(Key::City(id)).unwrap();
+            sources.retire_actual(vehicle,&mut fires,generation%2==0,false).unwrap();
+            if generation%2==0 {
+                assert!(ids.is_live(id));assert_eq!(sources.retired().len(),1);assert_eq!(sources.retired()[0].id(),id);
+                sources.prune_retired(&mut fires,|_|true).unwrap();assert!(ids.is_live(id));
+                sources.prune_retired(&mut fires,|_|false).unwrap();
+            }
+            assert!(!ids.is_live(id));assert!(sources.retired().is_empty());previous=Some(id);
+        }
+        assert!(sources.actual_bytes()<=Sources::capacity_bytes(1));
     }
 }

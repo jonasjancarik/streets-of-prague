@@ -46,7 +46,7 @@ struct Output {
  n=vec3(swing(n.xz,hinge.z).x,n.y,swing(n.xz,hinge.z).y);
  let world=car.model*vec4(p,1.);out.world=world.xyz;out.normal=(car.model*vec4(n,0.)).xyz;
  out.clip=camera.view_projection*world;
- if u32(car.paint.w)&128u!=0u{let baked=color*mix(vec3(1.),car.paint.rgb,select(0.,1.,own==1.));let g=.02+.05*(baked.r+baked.g+baked.b)/3.;out.color=vec3(g,g,g*1.05);out.lit=-2.;out.coat=mix(.08,1.,smoothstep(.035,.17,g));if hinge.z<0.{out.coat=mix(.045,.45,smoothstep(.045,.24,g));}if hinge.z>11.5{out.coat=.065;}}return out;
+ if (u32(car.paint.w)&128u)!=0u{let baked=color*mix(vec3(1.),car.paint.rgb,select(0.,1.,own==1.));let g=.02+.05*(baked.r+baked.g+baked.b)/3.;out.color=vec3(g,g,g*1.05);out.lit=-2.;out.coat=mix(.08,1.,smoothstep(.035,.17,g));if hinge.z<0.{out.coat=mix(.045,.45,smoothstep(.045,.24,g));}if hinge.z>11.5{out.coat=.065;}}return out;
 }
 fn light(in:Output,front:bool,plate_color:vec3<f32>,coat:f32)->vec3<f32>{
  let diffuse=in.color*plate_color;let n=normalize(select(-in.normal,in.normal,front));let sun=normalize(vec3(-.4,.8,.3));

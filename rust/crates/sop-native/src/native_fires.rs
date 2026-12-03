@@ -98,7 +98,8 @@ pub(crate) trait Host {
         random: &mut impl FnMut() -> f64,
     ) -> Result<(), NetworkError>;
     fn particles(&mut self, dt: f64) -> Result<(), NetworkError>;
-    fn retired(&mut self, key: Key) -> Result<(), NetworkError>;
+    /// True only if the last strong Source object was actually dropped.
+    fn retired(&mut self, key: Key) -> Result<bool, NetworkError>;
 }
 struct Entry {
     key: Key,
@@ -365,8 +366,9 @@ impl State {
                         random,
                     )?;
                     if step.retire {
-                        host.retired(key)?;
+                        let collected=host.retired(key)?;
                         self.entries.remove(self.index);
+                        if collected{self.forget_retired(key)?;}
                         self.pending = None;
                         continue;
                     }
@@ -457,7 +459,7 @@ impl State {
 #[cfg(test)]
 mod tests{
     use super::*;
-    struct Callback{body:Body,defer:bool,ready:bool,ignites:usize,particle_steps:usize}
+    struct Callback{body:Body,defer:bool,ready:bool,ignites:usize,particle_steps:usize,collected:bool}
     impl Host for Callback{
         fn body(&self,key:Key)->Result<Option<Body>,NetworkError>{Ok((key==self.body.key).then_some(self.body))}
         fn candidates(&self,visit:&mut dyn FnMut(Body)->Result<(),NetworkError>)->Result<(),NetworkError>{visit(self.body)}
@@ -471,13 +473,13 @@ mod tests{
         fn steam(&mut self,_:Body,_:&mut Blaze,_:f64,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{Ok(())}
         fn fireball(&mut self,_:Body,_:&mut impl FnMut()->f64)->Result<(),NetworkError>{unreachable!()}
         fn particles(&mut self,_:f64)->Result<(),NetworkError>{self.particle_steps+=1;Ok(())}
-        fn retired(&mut self,_:Key)->Result<(),NetworkError>{Ok(())}
+        fn retired(&mut self,_:Key)->Result<bool,NetworkError>{Ok(self.collected)}
     }
     #[test]
     fn driver_capacity_defers_before_fuse_and_chosen_birth_holds_one_prefix(){
         let graph=DriveGraph::default();let mut state=State::new(&graph,1024).unwrap();
         let mut host=Callback{body:Body{key:Key::Original,point:[0.;2],ground:0.,heading:0.,length:3.9,width:1.75,height:1.5,
-            state:fire::Body{damage:90.,burnt:false,pedal_bike:false,driven:true}},defer:true,ready:false,ignites:0,particle_steps:0};
+            state:fire::Body{damage:90.,burnt:false,pedal_bike:false,driven:true}},defer:true,ready:false,ignites:0,particle_steps:0,collected:false};
         let mut draws=0;let mut random=||{draws+=1;0.5};
         assert!(state.update(1,1,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
         assert_eq!(state.entries[0].blaze.fuse,-1.);assert_eq!(host.particle_steps,1);
@@ -490,6 +492,9 @@ mod tests{
         assert!(state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
         assert!(state.finished(2));
         assert!(matches!(state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random),Err(NetworkError::Invalid("fire Source prefix already consumed"))));
-        assert_eq!(host.ignites,1);assert_eq!(host.particle_steps,2);assert_eq!(draws,1);
+        assert_eq!(host.ignites,1);assert_eq!(host.particle_steps,2);
+        state.blame(Key::Original).unwrap();host.collected=true;host.body.point=[800.,0.];
+        assert!(state.update(1,3,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
+        assert!(state.entries.is_empty()&&state.blamed.is_empty());assert_eq!(draws,1);
     }
 }

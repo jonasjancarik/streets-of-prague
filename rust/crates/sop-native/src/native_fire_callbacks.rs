@@ -628,13 +628,12 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
         self.particles.water(dt, jets.chain(cannon));
         Ok(())
     }
-    fn retired(&mut self, key: Key) -> Result<(), NetworkError> {
+    fn retired(&mut self, key: Key) -> Result<bool, NetworkError> {
         let referenced = self
             .bodies
             .fire
             .as_deref()
             .is_some_and(|f| f.references(key));
-        self.sources.retire_unreferenced(key, referenced);
-        Ok(())
+        Ok(self.sources.retire_unreferenced(key, referenced))
     }
 }

@@ -4693,61 +4693,6 @@ impl App {
                     let ready = renderer.prepare_ground_bags(&source.parts).await?;
                     renderer.install_ground_bags(ready, &source.parts)?;
                 }
-                if let Some(source) = near_source {
-                    match source {
-                        Ok(source) => {
-                            self.near_traffic_source = Some(source.bodies);
-                            match source.formed_sedan_cpu {
-                                Ok(formed) => self.formed_sedan_source = Some(formed),
-                                Err(error) => self.formed_sedan_error = Some(error),
-                            }
-                            match source.formed_coupe_cpu {
-                                Ok(formed) => self.formed_coupe_source = Some(formed),
-                                Err(error) => self.formed_coupe_error = Some(error),
-                            }
-                            match source.drivers {
-                                Ok(drivers) => self.traffic_driver_source = Some(drivers),
-                                Err(error) => {
-                                    tracing::warn!(%error,"traffic driver source unavailable");
-                                    self.traffic_driver_error = Some(error);
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error,"near traffic cache unavailable");
-                            self.near_traffic_error = Some(error);
-                        }
-                    }
-                }
-                self.sky_encoded = sky_encoded;
-                if let Some(seed) = seed {
-                    match Streaming::new_with_physics_mode(
-                        *seed,
-                        &self.options.data,
-                        self.options.facade_cache.as_deref(),
-                        self.profiler.trace.clone(),
-                        self.physics.requested(),
-                        self.options.rapier_r2,
-                    ) {
-                        Ok(mut stream) => {if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
-                        Err(e) => {
-                            self.fail(event_loop, format!("{e:#}"));
-                            return;
-                        }
-                    }
-                    let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target));
-                    if let Some(at) = at {
-                        self.game.walker.x = at[0];
-                        self.game.walker.y = at[1];
-                        if !resume.as_ref().is_some_and(|r| r.is_cycle()) {
-                            self.game.car = sop_core::driving::Car::new(
-                                at[0] - 2.,
-                                at[1] + 5.,
-                                self.game.walker.h,
-                            );
-                        }
-                    }
-                }
                 if let Some(source) = people_source {
                     anyhow::ensure!(!renderer.simple_people_ready(), "two simple-person source owners");
                     let model = &mvp.as_ref().context("extra Crowd model absent")?.avatar;
@@ -8231,6 +8176,61 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
                 if !self.crowd_visuals.as_ref().zip(civilian_source.as_ref()).is_some_and(|(old,new)|Arc::ptr_eq(&old.prepared,new)){self.crowd_visuals=civilian_source.map(native_crowd_view::CivilianView::new);}
+                if let Some(source) = near_source {
+                    match source {
+                        Ok(source) => {
+                            self.near_traffic_source = Some(source.bodies);
+                            match source.formed_sedan_cpu {
+                                Ok(formed) => self.formed_sedan_source = Some(formed),
+                                Err(error) => self.formed_sedan_error = Some(error),
+                            }
+                            match source.formed_coupe_cpu {
+                                Ok(formed) => self.formed_coupe_source = Some(formed),
+                                Err(error) => self.formed_coupe_error = Some(error),
+                            }
+                            match source.drivers {
+                                Ok(drivers) => self.traffic_driver_source = Some(drivers),
+                                Err(error) => {
+                                    tracing::warn!(%error,"traffic driver source unavailable");
+                                    self.traffic_driver_error = Some(error);
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error,"near traffic cache unavailable");
+                            self.near_traffic_error = Some(error);
+                        }
+                    }
+                }
+                self.sky_encoded = sky_encoded;
+                if let Some(seed) = seed {
+                    match Streaming::new_with_physics_mode(
+                        *seed,
+                        &self.options.data,
+                        self.options.facade_cache.as_deref(),
+                        self.profiler.trace.clone(),
+                        self.physics.requested(),
+                        self.options.rapier_r2,
+                    ) {
+                        Ok(mut stream) => {if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
+                        Err(e) => {
+                            self.fail(event_loop, format!("{e:#}"));
+                            return;
+                        }
+                    }
+                    let at = startup_position(&self.options.at, resume.as_ref().map(|r| r.target));
+                    if let Some(at) = at {
+                        self.game.walker.x = at[0];
+                        self.game.walker.y = at[1];
+                        if !resume.as_ref().is_some_and(|r| r.is_cycle()) {
+                            self.game.car = sop_core::driving::Car::new(
+                                at[0] - 2.,
+                                at[1] + 5.,
+                                self.game.walker.h,
+                            );
+                        }
+                    }
+                }
                 if let Some(source) = people_source {
                     let result=if let Some(stream)=&self.streaming{native_people_view::PeopleView::new_bounded(source,&mvp.avatar,stream.navigation.drive.budget())}else{native_people_view::PeopleView::new(source,&mvp.avatar)};
                     match result {

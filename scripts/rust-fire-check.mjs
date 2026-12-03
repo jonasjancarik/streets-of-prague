@@ -83,8 +83,22 @@ export async function observeFire(c,validator){
  while(s.save.busy||s.save.completed===count){assert(Date.now()<until,'owned Source fire save did not finish');await new Promise(r=>setTimeout(r,20));s=await call({op:'status'});}
  const data=validator.upgrade(JSON.parse(readFileSync(join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json'))));
  assert(data?.car?.type==='fire'&&data.car.paint==='#c4161c');assert.equal(data.car.damage,s.game.car.damage);assert(!('crew'in data.car)&&!('id'in data.car)&&!('beacon'in data.car));
- mark('fire-owned-source-save',s);s=await call({op:'interact'});for(let n=0;n<420&&(s.player_vehicle.id||s.game.boarding.play);n++)s=await step({},1);
- assert(!s.game.driving&&!s.player_vehicle.id);assert(s.player_vehicle.loose_cabins.some(v=>same(v.id,id)&&v.empty&&v.car.class==='fire'));
+ mark('fire-owned-source-save',s);
+ // The ordinary saved-games dialog performs the genuine Source-owned restore,
+ // including a new lease/Scene epoch. Runtime crew/beacons are not save fields.
+ s=await call({op:'pause_menu',action:'toggle'});
+ for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});
+ assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});
+ const listed=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await new Promise(r=>setTimeout(r,20));}while(Date.now()<listed);
+ assert(s.saved_games.state.open&&s.saved_games.operation==='Idle');
+ for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!==slot;n++)s=await call({op:'saved_games',action:'down'});
+ assert.equal(s.saved_games.state.selected_slot,slot);const epoch=s.pause_menu.scene_epoch;
+ await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await c.ready('fire-owned-source-reload');
+ assert.equal(s.pause_menu.scene_epoch,epoch+1);const restored=structuredClone(s.player_vehicle.id);assert(restored);
+ s=await step({handbrake:true},1);owned(s,restored);assert.equal(s.game.car.damage,data.car.damage);assert.equal(s.fire.owned.beacon,'lights');
+ await shot('fire-source-restored-third','third');mark('fire-owned-source-reload',s);
+ s=await call({op:'interact'});for(let n=0;n<420&&(s.player_vehicle.id||s.game.boarding.play);n++)s=await step({},1);
+ assert(!s.game.driving&&!s.player_vehicle.id);assert(s.player_vehicle.loose_cabins.some(v=>same(v.id,restored)&&v.empty&&v.car.class==='fire'));
  await c.saved('hand:1');await c.menuReload('fire-foot-menu-reload');
  return{ignition,engine:id,crew:crewIds,driven_steps:driven,source_owned_slot:slot,forced_encounter:false,all_map_qualified:false,audio_output_qualified:false,visual_review_required:true};
 }

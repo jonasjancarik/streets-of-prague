@@ -400,7 +400,7 @@ impl App {
                         lights.pending()
                     }
                 } else if let Some(body) = b.city_four_wheel.filter(|b| b.id == id) {
-                    let picture = if sop_core::traffic::CityVehicle::supported_ambulance_body(c) {
+                    let picture = if crate::native_medical::source_body(id,c) {
                         gpu.renderer.ambulance_light_picture(id)?.then_some((false,
                             self.medical.assets.as_ref().map(|a|a.body.headlamp())))
                     } else if crate::native_fire::source_body(id,c){
@@ -456,7 +456,7 @@ impl App {
                     gpu.renderer
                         .police_light_picture(p.id)?
                         .then_some((false, None))
-                } else if sop_core::traffic::CityVehicle::supported_ambulance_body(c) {
+                } else if crate::native_medical::source_body(p.id,c) {
                     gpu.renderer.ambulance_light_picture(p.id)?.then_some((false,
                         self.medical.assets.as_ref().map(|a|a.body.headlamp())))
                 } else if crate::native_fire::source_body(p.id,c){
