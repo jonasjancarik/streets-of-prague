@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     task::{Context as TaskContext, Poll, Waker},
 };
-struct Files(PathBuf);
+pub(super) struct Files(pub(super) PathBuf);
 impl AssetSource for Files {
     async fn read(&self, key: &str) -> Result<Vec<u8>> {
         Ok(std::fs::read(self.0.join(key))?)
@@ -22,7 +22,7 @@ impl AssetSource for Files {
         }
     }
 }
-fn ready<F: Future>(f: F) -> F::Output {
+pub(super) fn ready<F: Future>(f: F) -> F::Output {
     let mut f = std::pin::pin!(f);
     match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())) {
         Poll::Ready(v) => v,
@@ -31,6 +31,7 @@ fn ready<F: Future>(f: F) -> F::Output {
 }
 #[test]
 fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale_drop() {
+    for &capture in if cfg!(feature="rapier-physics"){&[false,true][..]}else{&[false][..]} {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -67,6 +68,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
         .unwrap();
     let key = Key {
+        capture,scene:capture,passage_admitted:false,neighbors:Vec::new(),
         fences_admitted:false,land_admitted:false,tram_admitted:false,shell_admitted:false, // this actual old fixture requests no optional family
         epoch: 7,
         replacement: cache.begin_replacement(ticket, 0).unwrap(),
@@ -77,7 +79,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     };
     assert!(!key.current(8, &cache));
     let cancel=Arc::new(AtomicBool::new(false));
-    let pending=Pending{key:key.clone(),cancel:cancel.clone(),candidate:None,gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false};
+    let pending=Pending{key:key.clone(),cancel:cancel.clone(),candidate:None,gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
     assert!(pending.current(7,&cache,true));
     assert!(!pending.current(7,&cache,false)); // genuine Source demand leaves
     cancel.store(true,Ordering::Release); // update seals worker cancellation
@@ -85,9 +87,10 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert!(!pending.current(7,&cache,true),"returning demand cannot turn the cancelled worker acknowledgement into permanent data failure");
     assert_eq!(cache.resident(id).unwrap().ticket,ticket);
     let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
-    let scope=crate::native_physics_main::MapScope::prepare(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue,&cache).unwrap();
-    let shared_bytes=scope.bytes();
+    let scope=capture.then(||crate::native_physics_main::MapScope::prepare(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue,&cache).unwrap());
+    let shared_bytes=scope.as_ref().map_or(0,|s|s.bytes());
     let work = Work {
+        neighbors:Vec::new(),
         budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum,
         key: key.clone(),
         cancel: Arc::new(AtomicBool::new(false)),
@@ -101,7 +104,9 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         None,
     );
     let (candidate, cooked) = finished.result.unwrap();
-    assert!(candidate.physics.as_ref().unwrap().is_some());
+    assert_eq!(candidate.physics.as_ref().unwrap().is_some(),capture);
+    assert_eq!(cooked.is_some(),capture);
+    assert!(candidate.world.source_ground);
     assert_eq!(candidate.source_digest, digest);
     assert!(key.current(7, &cache));
     assert!(Arc::ptr_eq(
@@ -125,11 +130,15 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         cache.counts().cpu_bytes,
         old_bytes + sop_world::tile_job::physics_budget::WORKER_BYTES + shared_bytes
     );
+    #[cfg(feature="rapier-physics")]
     drop(cooked);
+    #[cfg(not(feature="rapier-physics"))]
+    if let Some(never)=cooked{match never{}}
     drop(candidate);
     drop(finished.permit);
     drop(finished.map_scope);
     assert_eq!(cache.counts().cpu_bytes, old_bytes);
+    }
 }
 
 #[test]

@@ -194,12 +194,18 @@ impl TileBytes {
     /// Dedicated native qualification path. Facade phases run only after
     /// genuine source capture, under the SAME384MiB worker permit.
     pub fn build_r1(
-        mut self,
+        self,
         index: Arc<MapIndex>,
         sources: Option<Arc<crate::tile_sources::TileSources>>,
         catalogue: Option<Arc<crate::native_bins::Catalogue>>,
         cancelled: impl Fn() -> bool,
     ) -> Result<PreparedTile> {
+        self.build_r1_with_coverage(index,sources,catalogue,&[],cancelled)
+    }
+    pub fn build_r1_with_coverage(
+        mut self,index:Arc<MapIndex>,sources:Option<Arc<crate::tile_sources::TileSources>>,
+        catalogue:Option<Arc<crate::native_bins::Catalogue>>,coverage:&[crate::native_wires::Coverage],cancelled:impl Fn()->bool,
+    )->Result<PreparedTile>{
         ensure!(!cancelled(), "R1 tile cancelled");
         self.check_worker_profile()?;
         // Optional fetch failure can already have destroyed its cache Vec.
@@ -256,7 +262,7 @@ impl TileBytes {
         let prepared = self.build_with_sources_and_coverage_and_bins_and_physics(
             index,
             sources,
-            &[],
+            coverage,
             catalogue,
             true,
             cancelled,

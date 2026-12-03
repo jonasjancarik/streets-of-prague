@@ -36,6 +36,12 @@ pub struct Coverage {
     bytes: usize,
 }
 impl Coverage {
+    /// Same actual world/ticket owner, with the existing precise ground-world
+    /// pin charge. No normal chunks or sealed IR are retained by this Arc.
+    pub fn from_prepared_ground(ticket:Ticket,tile:&crate::tile_job::PreparedTile)->Result<Self,Error>{
+        let mut result=Self::from_prepared(ticket,tile)?;
+        result.bytes=tile.ground_world_pin_bytes();Ok(result)
+    }
     pub fn from_prepared(
         ticket: Ticket,
         tile: &crate::tile_job::PreparedTile,

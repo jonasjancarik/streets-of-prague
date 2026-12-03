@@ -141,6 +141,7 @@ impl World {
             None,
             None,
             None,
+            &[],
         )
     }
     /// Build one collision/render tile away from the frame thread. Streamed tiles
@@ -210,19 +211,21 @@ impl World {
             None,
             None,
             None,
+            &[],
         )
     }
     /// Render append location for an optional native Source facade shell.
     /// This does not capture physical faces or reconstruct them from Mesh.
     pub(crate) fn streamed_tile_with_shell_span(index:Arc<MapIndex>,tile:Tile,mesh:Mesh,buildings:usize,surfaces:TileSurfaces)->Result<(Self,usize)>{
         let bounds=tile.metadata.r#box;let mut span=None;
-        let world=Self::build(index,vec![tile],mesh,(0,buildings),bounds,false,surfaces,None,Some(&mut span),None,None)?;
+        let world=Self::build(index,vec![tile],mesh,(0,buildings),bounds,false,surfaces,None,Some(&mut span),None,None,&[])?;
         Ok((world,span.context("shell actual IPR append location missing")?))
     }
     /// Opt-in R1 build: source f64 collider faces beside coherent kerb support.
     /// The returned World.mesh is remaining structural/IPR scratch, NOT the
     /// complete display world. The sole TileJob consumer must finish RenderParts
     /// with that scratch (after the authenticated IPR splice) into one ChunkArc.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn streamed_tile_with_capture(
         index: Arc<MapIndex>,
         tile: Tile,
@@ -230,6 +233,7 @@ impl World {
         building_triangles: usize,
         surfaces: TileSurfaces,
         capture: &mut crate::physics_source::Collector<'_>,
+        passage_coverage:&[crate::native_wires::Coverage],
     ) -> Result<(Self, IprSpan, physics::RenderParts)> {
         let bounds = tile.metadata.r#box;
         let pristine = IprSpan::pristine(&mesh)?;
@@ -247,16 +251,17 @@ impl World {
             Some(&mut span),
             Some(&mut render),
             None,
+            passage_coverage,
         )?;
         Ok((world, pristine.at(span.context("captured IPR append span missing")?), render))
     }
     /// Same Source ground/render producer without allocating an IR Collector.
     /// Called only after actual input and phase admission by the tile worker.
     pub(crate) fn streamed_tile_with_source_ground(
-        index:Arc<MapIndex>,tile:Tile,mesh:Mesh,buildings:usize,surfaces:TileSurfaces,cancelled:&dyn Fn()->bool,
+        index:Arc<MapIndex>,tile:Tile,mesh:Mesh,buildings:usize,surfaces:TileSurfaces,cancelled:&dyn Fn()->bool,passage_coverage:&[crate::native_wires::Coverage],
     )->Result<(Self,usize,physics::RenderParts)>{
         let bounds=tile.metadata.r#box;let mut span=None;let mut render=physics::RenderParts::default();
-        let world=Self::build(index,vec![tile],mesh,(0,buildings),bounds,false,surfaces,None,Some(&mut span),Some(&mut render),Some(cancelled))?;
+        let world=Self::build(index,vec![tile],mesh,(0,buildings),bounds,false,surfaces,None,Some(&mut span),Some(&mut render),Some(cancelled),passage_coverage)?;
         Ok((world,span.context("Source ground actual IPR append location missing")?,render))
     }
     // Keep source owners explicit at the one cold builder boundary.
@@ -273,6 +278,7 @@ impl World {
         ipr_span: Option<&mut Option<usize>>,
         mut render_parts: Option<&mut physics::RenderParts>,
         ground_cancel:Option<&dyn Fn()->bool>,
+        passage_coverage:&[crate::native_wires::Coverage],
     ) -> Result<Self> {
         let captured = capture.is_some();
         let source_ground=captured||ground_cancel.is_some();
@@ -394,7 +400,7 @@ impl World {
             kerbs: source_kerbs.as_ref().and_then(|k| k.raster.clone()),
         };
         let mut passage_state=std::mem::take(&mut world.passages);
-        passage_state.verify(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice));world.passages=passage_state;
+        passage_state.verify(&world,surfaces.ipr_source.as_deref().map(Vec::as_slice),passage_coverage);world.passages=passage_state;
         if let Some(p)=&world.passages.prepared{
             let bound=crate::roof_surface::RoofSurface::passage_preparation_bound(p)?;
             let retained=world.retained_bytes()?;

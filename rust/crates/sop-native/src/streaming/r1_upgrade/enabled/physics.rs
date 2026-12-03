@@ -1,0 +1,64 @@
+//! Optional REAL Scene consumer of the common Source-world transaction. The
+//! regular path has no cooked object, Scene token or fabricated physics owner.
+use super::*;
+#[cfg(feature="rapier-physics")]
+pub(super) use crate::native_physics::Cooked;
+#[cfg(not(feature="rapier-physics"))]
+pub(super) enum Cooked {}
+pub(super) fn epoch(p:&Physics,regular:u64)->u64{
+    #[cfg(feature="rapier-physics")]
+    if p.requested(){return p.epoch();}
+    let _=p;regular
+}
+pub(super) fn expect(p:&mut Physics,epoch:u64,next:Ticket,capture:bool)->Result<()>{
+    #[cfg(feature="rapier-physics")]
+    if capture{return p.expect_upgrade(epoch,next);}
+    ensure!(!capture,"captured Source replacement requires actual Rapier Scene");let _=(p,epoch,next);Ok(())
+}
+pub(super) fn cancel(p:&mut Physics,epoch:u64,next:Ticket,capture:bool)->Result<()>{
+    #[cfg(feature="rapier-physics")]
+    if capture{return p.cancel_upgrade(epoch,next);}
+    ensure!(!capture,"captured replacement cancellation requires actual Scene");let _=(p,epoch,next);Ok(())
+}
+pub(super) fn cook(tile:&PreparedTile,capture:bool,cancel:&AtomicBool,worker_bytes:usize,pin_bytes:usize)->Result<Option<Cooked>>{
+    if !capture{return Ok(None);}
+    #[cfg(feature="rapier-physics")]
+    {let source=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual Source IR required")?;
+        let peak=sop_world::streaming::checked_bytes([tile.cpu_budget_bytes,pin_bytes,Cooked::conversion_bytes(source).map_err(|e|anyhow::anyhow!("R1 upgrade conversion: {e:?}"))?,crate::native_physics::CookLimits::default().reservation_bytes])?;
+        ensure!(peak<=worker_bytes,"R1 upgrade cook phase exceeds admitted worker");
+        crate::native_physics::Cooked::prepare(source,crate::native_physics::CookLimits::default(),||cancel.load(Ordering::Acquire)).map(Some).map_err(|e|anyhow::anyhow!("Source replacement cook: {e:?}"))}
+    #[cfg(not(feature="rapier-physics"))]
+    {let _=(tile,cancel,worker_bytes,pin_bytes);anyhow::bail!("actual Source capture requires compiled Rapier")}
+}
+pub(super) fn check(p:&Physics,epoch:u64,next:Ticket,cooked:Option<&Cooked>)->Result<()>{
+    #[cfg(feature="rapier-physics")]
+    if let Some(cooked)=cooked{return p.check_upgrade_install(epoch,next,cooked);}
+    #[cfg(not(feature="rapier-physics"))]
+    if let Some(never)=cooked{match *never{}}
+    let _=(p,epoch,next);Ok(())
+}
+#[cfg(feature="rapier-physics")]
+pub(super) struct Install<'a>(crate::native_physics::PreparedInstall<'a>);
+#[cfg(not(feature="rapier-physics"))]
+pub(super) struct Install<'a>{never:std::convert::Infallible,_borrow:std::marker::PhantomData<&'a ()>}
+impl Install<'_>{pub(super) fn publish(self){
+    #[cfg(feature="rapier-physics")]
+    self.0.publish();
+    #[cfg(not(feature="rapier-physics"))]
+    match self.never{}
+}}
+pub(super) fn install(p:&mut Physics,epoch:u64,next:Ticket,cooked:Option<Cooked>)->Result<Option<Install<'_>>>{
+    #[cfg(feature="rapier-physics")]
+    if let Some(cooked)=cooked{return p.prepare_upgrade_install(epoch,next,cooked).map(|p|Some(Install(p)));}
+    #[cfg(not(feature="rapier-physics"))]
+    if let Some(never)=cooked{match never{}}
+    let _=(p,epoch,next);Ok(None)
+}
+
+pub(super) fn preparation_after_upgrade(p:&Physics,cache:&Cache<PreparedTile>,next:Ticket,cooked:Option<&Cooked>,budget:sop_world::tile_job::physics_budget::WorkerBudget)->Result<usize>{
+    #[cfg(feature="rapier-physics")]
+    if let Some(cooked)=cooked{return p.preparation_after_upgrade(cache,next,cooked,budget);}
+    #[cfg(not(feature="rapier-physics"))]
+    if let Some(never)=cooked{match *never{}}
+    let _=(p,cache,next,budget);Ok(0)
+}

@@ -13,6 +13,7 @@ pub mod physics_budget;
 mod r1_facades;
 
 pub struct TileBytes {
+    source_ground_requested:bool,
     worker_budget:physics_budget::WorkerBudget,
     passages:crate::passages::State,
     shell:Result<Option<crate::building_shell::Inputs>,String>,
@@ -114,6 +115,9 @@ impl PreparedTile {
     }
 }
 impl TileBytes {
+    /// Actual Source ground/render producer without an IR Collector. Required
+    /// neighboring support uses the same producer; never a readiness flag alone.
+    pub fn with_source_ground(mut self)->Self{self.source_ground_requested=true;self}
     /// Host must hold this SAME validated recipe through worker/completion.
     /// Every cold phase below uses its ceiling before allocating.
     pub fn with_worker_budget(mut self, budget: physics_budget::WorkerBudget) -> Self {
@@ -205,6 +209,7 @@ impl TileBytes {
         let declared=declared_passages.get("passages").and_then(serde_json::Value::as_array).map_or(0,Vec::len);
         let passages=crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared);
         Ok(Self {
+            source_ground_requested:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
             passages,
             shell:Ok(None),shell_requested:false,
@@ -414,10 +419,11 @@ impl TileBytes {
             .len()
             .checked_mul(16)
             .context("metadata budget overflow")?;
-        metadata_budget=checked_bytes([metadata_budget,self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes))])?;
+        let coverage_bytes=checked_bytes(coverage.iter().map(crate::native_wires::Coverage::temporary_bytes))?;
+        metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes))])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
         let source_ground_inputs=(||->Result<()>{
-            if !capture_physics&&self.passages.prepared.is_none(){return Ok(());}
+            if !capture_physics&&!self.source_ground_requested&&self.passages.prepared.is_none(){return Ok(());}
             // These are mandatory effective kerb inputs. serde defaults must not
             // certify a missing road/area object as a positive empty producer.
             #[derive(serde::Deserialize)]
@@ -449,6 +455,7 @@ impl TileBytes {
             Ok(())
         })().map_err(|e|format!("{e:#}"));
         if let Err(e)=&source_ground_inputs{self.passages.prepared=None;self.passages.error=Some(format!("actual Source ground inputs: {e}"));}
+        if self.source_ground_requested{source_ground_inputs.as_ref().map_err(|e|anyhow::anyhow!("requested actual Source ground: {e}"))?;}
         let mut capture = (|| -> Result<_> {
             if !capture_physics{return Ok(None);}
             source_ground_inputs.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
@@ -522,7 +529,7 @@ impl TileBytes {
             .map_or_else(|e| e.capacity(), crate::navigation::Input::retained_bytes);
         let grid = HeightGrid::decode(&unpack(&self.heights)?, &index.terrain, index.reference())?;
         let source_capture = matches!(&capture, Ok(Some(_)));
-        let source_render=source_capture||self.passages.prepared.is_some();
+        let source_render=source_capture||self.source_ground_requested||self.passages.prepared.is_some();
         let captured_input = if source_render {
             checked_bytes([
                 metadata_budget,decoded_metadata.capacity(),navigation_bytes,parking_bytes,sound_bytes,
@@ -667,7 +674,7 @@ impl TileBytes {
             facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),
             facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024,
         ]);
-        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{physics_budget::CAPTURE_BYTES.checked_add(self.facade_staging_bytes).ok_or(crate::pavement_laying::Error::Limit)?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
+        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([physics_budget::CAPTURE_BYTES,self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
             pavement_budget:Some(pavement_budget),
@@ -686,11 +693,12 @@ impl TileBytes {
                 building_triangles,
                 surfaces,
                 c,
+                coverage,
             )
             .with_context(|| format!("R1 World source capture at {:?}", c.observed_stats()))?;
             (world, Some(span), Some(parts))
-        } else if has_passages {
-            let(w,start,parts)=World::streamed_tile_with_source_ground(index,tile,mesh,building_triangles,surfaces,&cancelled)?;
+        } else if has_passages||self.source_ground_requested {
+            let(w,start,parts)=World::streamed_tile_with_source_ground(index,tile,mesh,building_triangles,surfaces,&cancelled,coverage)?;
             shell_start=Some(start);(w,None,Some(parts))
         } else if self.shell_requested {
             let(w,start)=World::streamed_tile_with_shell_span(index,tile,mesh,building_triangles,surfaces)?;

@@ -84,6 +84,7 @@ pub struct Streaming {
     wire_backpressure: Option<&'static str>,
     physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
     upgrades: r1_upgrade::State,
+    source_epoch:u64,
     // Acquire conservative source-worker credit after restore placement. Live
     // workers retain their token; optional close work uses the same lane.
     pub(super) worker_pool: worker_pool::SourceWorkerPool,
@@ -161,6 +162,9 @@ impl Streaming {
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update_navigation_with_interests(&mut self,epoch:u64,from:[f64;2],goal:Option<[f64;2]>,mission:Option<[f64;2]>,extra:&[TileId],runtime:&tokio::runtime::Runtime,proxy:&EventLoopProxy<Event>){
+        // The real Main scene epoch is also the regular Source replacement
+        // epoch; navigation goal readiness is not its identity authority.
+        self.source_epoch=epoch;
         self.route_request=goal.or(mission).map(|goal|crate::native_route_interest::Interest{epoch,from,goal});
         let a=self.route_interest.reconcile(&self.coverage,goal.map(|goal|crate::native_route_interest::Interest{epoch,from,goal}));
         let b=self.mission_interest.reconcile(&self.coverage,mission.map(|goal|crate::native_route_interest::Interest{epoch,from,goal}));
@@ -437,6 +441,7 @@ impl Streaming {
             wire_backpressure: None,
             physics_jobs: BTreeMap::new(),
             upgrades: Default::default(),
+            source_epoch:0,
             worker_pool: Default::default(),
             cpu_admission_attempts:0,
             cpu_admission_recent:[None;8],
@@ -586,6 +591,7 @@ impl Streaming {
                     if let Some(old)=demand.iter_mut().find(|d|d.tile==needed.tile){old.required=true;old.priority=old.priority.min(needed.priority);}else{demand.push(*needed);}
                 }
             }
+            self.add_passage_ground_demands(&mut demand)?;
             // These are normal retirement tickets, not discarded actors. All
             // actual support and Source owner pins above remain required.
             if self.worker_pool.priority() {

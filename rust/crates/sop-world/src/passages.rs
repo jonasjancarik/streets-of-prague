@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::{collections::BTreeMap,io::Read,mem::size_of,sync::Arc};
 mod descriptor;
 mod render;
+mod ground;
 pub const ENCODED_LIMIT:usize=2*1024*1024;
 pub const DECODED_LIMIT:usize=8*1024*1024;
 pub const RETAINED_LIMIT:usize=16*1024*1024;
@@ -28,16 +29,18 @@ pub struct Prepared {
     pub ground_samples:Vec<[f64;3]>,pub lining:Option<Lining>,
 }
 #[derive(Default)]
-pub struct State {pub prepared:Option<Arc<Prepared>>,pub error:Option<String>,pub declared:usize}
+pub struct State {pub prepared:Option<Arc<Prepared>>,pending_ground:Option<Arc<Prepared>>,needed_ground:Vec<TileId>,required_ground:Vec<TileId>,pub error:Option<String>,pub declared:usize}
 impl State {
-    pub fn from_fetch(result:Result<Option<Arc<Prepared>>>,declared:usize)->Self{match result{Ok(prepared)=>Self{prepared,error:None,declared},Err(e)=>Self{prepared:None,error:Some(format!("{e:#}")),declared}}}
-    pub fn retained_bytes(&self)->usize{self.prepared.as_ref().map_or(0,|p|p.retained_bytes()+2*size_of::<usize>())+self.error.as_ref().map_or(0,String::capacity)}
-    pub fn status(&self)->serde_json::Value{serde_json::json!({"declared":self.declared,"ready":self.declared==0||self.prepared.is_some(),"scope":if self.prepared.is_some(){"actual_source_passages"}else{"coarse_blocked"},"error":self.error,"parents":self.prepared.as_ref().map_or(0,|p|p.edits.len()),"lining_triangles":self.prepared.as_ref().and_then(|p|p.lining.as_ref()).map_or(0,|l|l.position.len()/9),"bytes":self.retained_bytes()})}
-    pub(crate) fn verify(&mut self,world:&World,raw:Option<&[u8]>){
+    pub fn from_fetch(result:Result<Option<Arc<Prepared>>>,declared:usize)->Self{match result{Ok(prepared)=>Self{prepared,error:None,declared,..Default::default()},Err(e)=>Self{error:Some(format!("{e:#}")),declared,..Default::default()}}}
+    pub fn pending_ground_neighbors(&self)->&[TileId]{&self.needed_ground}
+    pub fn required_ground_neighbors(&self)->&[TileId]{&self.required_ground}
+    pub fn retained_bytes(&self)->usize{self.prepared.as_ref().or(self.pending_ground.as_ref()).map_or(0,|p|p.retained_bytes()+2*size_of::<usize>())+(self.needed_ground.capacity()+self.required_ground.capacity())*size_of::<TileId>()+self.error.as_ref().map_or(0,String::capacity)}
+    pub fn status(&self)->serde_json::Value{serde_json::json!({"declared":self.declared,"ready":self.declared==0||self.prepared.is_some(),"scope":if self.prepared.is_some(){"actual_source_passages"}else{"coarse_blocked"},"error":self.error,"needed_ground_tiles":self.needed_ground,"required_ground_tiles":self.required_ground,"parents":self.prepared.as_ref().map_or(0,|p|p.edits.len()),"lining_triangles":self.prepared.as_ref().and_then(|p|p.lining.as_ref()).map_or(0,|l|l.position.len()/9),"bytes":self.retained_bytes()})}
+    pub(crate) fn verify(&mut self,world:&World,raw:Option<&[u8]>,coverage:&[crate::native_wires::Coverage]){
         if let Some(p)=self.prepared.take(){
-            let result=(||->Result<()>{p.verify_ground(world)?;let raw=raw.context("passage original IPR source required")?;ensure!(raw.len()>=8+18*p.ipr_triangles,"passage raw source count");
-                for e in &p.edits{let t=e.parent as usize;let points=std::array::from_fn(|v|{let at=8+t*18+v*6;let word=|i|f64::from(i16::from_le_bytes([raw[at+i],raw[at+i+1]]))/100.;[p.r#box[0]+word(0),p.r#box[1]+word(4),word(2)]});p.cut(e.parent,points,|_|Ok(()))?;}Ok(())})();
-            match result{Ok(())=>self.prepared=Some(p),Err(e)=>self.error=Some(format!("{e:#}"))}
+            let result=(||->Result<(Vec<TileId>,Vec<TileId>)>{let neighbors=p.ground_check(world,coverage)?;let raw=raw.context("passage original IPR source required")?;ensure!(raw.len()>=8+18*p.ipr_triangles,"passage raw source count");
+                for e in &p.edits{let t=e.parent as usize;let points=std::array::from_fn(|v|{let at=8+t*18+v*6;let word=|i|f64::from(i16::from_le_bytes([raw[at+i],raw[at+i+1]]))/100.;[p.r#box[0]+word(0),p.r#box[1]+word(4),word(2)]});p.cut(e.parent,points,|_|Ok(()))?;}Ok(neighbors)})();
+            match result{Ok((required,missing))=>{self.required_ground=required;if missing.is_empty(){self.prepared=Some(p);}else{self.needed_ground=missing;self.pending_ground=Some(p);self.error=Some("actual compatible neighboring ground coverage pending".into());}},Err(e)=>self.error=Some(format!("{e:#}"))}
         }
     }
 }
@@ -87,13 +90,7 @@ impl Prepared {
         }Ok(())
     }
     pub fn verify_ground(&self,world:&World)->Result<()>{
-        ensure!(world.tiles.len()==1&&[world.tiles[0].metadata.i,world.tiles[0].metadata.j]==self.tile,"passage support world owner");
-        for &[x,y,h]in &self.ground_samples{
-            // Neighbor inputs are authenticated during fetch. Cross-tile banks
-            // remain held until the actual compatible ground owner is supplied.
-            ensure!(x>=self.r#box[0]&&x<=self.r#box[2]&&y>=self.r#box[1]&&y<=self.r#box[3],"passage requires actual compatible neighboring ground coverage before publication");
-            {ensure!((world.ground(x,y)-h).abs()<0.001,"effective passage ground/profile differs at [{x},{y}]: actual={} prepared={h}",world.ground(x,y));}
-        }Ok(())
+        ensure!(self.ground_check(world,&[])?.1.is_empty(),"passage requires actual compatible neighboring ground coverage before publication");Ok(())
     }
 }
 /// Same actual AssetSource/map scope as the tile. Missing assets are an explicit

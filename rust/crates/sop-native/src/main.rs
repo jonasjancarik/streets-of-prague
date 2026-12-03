@@ -391,7 +391,6 @@ enum Event {
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature Work is uninhabited; no cook event can be constructed"))]
     PhysicsCookFailed(native_physics_main::Key,String),
     StreamPhysicsTile(Box<native_physics_io::TileFinished>),
-    #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature upgrade result is uninhabited"))]
     PhysicsUpgrade(Box<streaming::UpgradeFinished>),
     StreamTile(
         sop_world::streaming::Ticket,

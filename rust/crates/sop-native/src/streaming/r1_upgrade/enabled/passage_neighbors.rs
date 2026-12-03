@@ -1,0 +1,95 @@
+use super::*;
+use sop_world::streaming::Demand;
+use sop_world::native_wires::Coverage as GroundPin;
+#[derive(Clone)]
+pub(super) struct GroundNeighbor{ticket:Ticket,digest:[u8;32],world:Weak<World>,index:Weak<MapIndex>}
+impl GroundNeighbor{
+    pub(super) fn from_prepared(ticket:Ticket,p:&PreparedTile)->Result<Self>{
+        ensure!(p.world.source_ground&&p.world.tiles.len()==1&&[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j]==[ticket.tile.0,ticket.tile.1],"actual Source ground donor ticket/profile");
+        Ok(Self{ticket,digest:p.source_digest,world:Arc::downgrade(&p.world),index:Arc::downgrade(&p.world.index)})
+    }
+    pub(super) fn status(&self,cache:&Cache<PreparedTile>)->serde_json::Value{serde_json::json!({"ticket":self.ticket,"source_digest":self.digest,"current_ground_owner":self.current(cache)})}
+    pub(super) fn current(&self,cache:&Cache<PreparedTile>)->bool{
+        cache.resident(self.ticket.tile).filter(|r|r.ticket==self.ticket&&matches!(r.readiness,Readiness::Coarse|Readiness::Fine)).and_then(|r|r.payload.as_ref()).is_some_and(|p|
+            p.world.source_ground&&p.source_digest==self.digest&&self.world.as_ptr()==Arc::as_ptr(&p.world)&&self.index.as_ptr()==Arc::as_ptr(&p.world.index))
+    }
+}
+pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile)->Result<Option<(Vec<GroundPin>,Vec<GroundNeighbor>)>>{
+    let needed=home.world.passages.required_ground_neighbors();ensure!(needed.len()<=8,"actual passage neighbor bound");
+    let mut pins=Vec::new();let mut stamps=Vec::new();pins.try_reserve_exact(needed.len())?;stamps.try_reserve_exact(needed.len())?;
+    for &id in needed{
+        let Some(row)=cache.resident(id).filter(|r|r.payload.is_some()&&matches!(r.readiness,Readiness::Coarse|Readiness::Fine))else{return Ok(None);};let p=row.payload.as_ref().unwrap();
+        if !p.world.source_ground{return Ok(None);}
+        ensure!(Arc::ptr_eq(&home.world.index,&p.world.index),"actual passage neighbor map scope changed");
+        pins.push(GroundPin::from_prepared_ground(row.ticket,p)?);
+        stamps.push(GroundNeighbor::from_prepared(row.ticket,p)?);
+    }
+    Ok(Some((pins,stamps)))
+}
+
+impl Streaming {
+    /// Real Source ground donors of the current actor/camera/retained-support
+    /// selection. Do not recurse from added donor-only pages: their own passage
+    /// opening is independent of supplying a genuine height field.
+    pub(crate) fn add_passage_ground_demands(&mut self,demand:&mut Vec<Demand>)->Result<()> {
+        let base:std::collections::BTreeSet<_>=demand.iter().map(|d|d.tile).collect();
+        let mut wanted=base.clone();
+        let mut refused=false;
+        for row in self.cache.residents().filter(|r|base.contains(&r.ticket.tile)) {
+            let Some(tile)=row.payload.as_ref()else{continue;};
+            let priority=demand.iter().find(|d|d.tile==row.ticket.tile).unwrap().priority;
+            for &id in tile.world.passages.required_ground_neighbors() {
+                if let Some(old)=demand.iter_mut().find(|d|d.tile==id) {
+                    old.required=true;old.priority=old.priority.min(priority.saturating_add(1));
+                }else if wanted.len()<49 {
+                    demand.try_reserve(1)?;wanted.insert(id);
+                    demand.push(Demand{tile:id,priority:priority.saturating_add(1),required:true});
+                }else{refused=true;}
+            }
+        }
+        if refused {
+            self.upgrades.ground_demand_refusals=self.upgrades.ground_demand_refusals.saturating_add(1);
+            self.upgrades.wait=Some("actual_passage_neighbor_cache_demand_limit");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::tests::{Files,ready};
+    use sop_world::{AssetSource,streaming::{Budget,TileId}};
+    use std::path::PathBuf;
+    #[test]
+    fn actual_regular_ground_donor_rejects_reloaded_ticket_digest_and_world_scope() {
+        let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let sources=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+        let id=TileId(2,2);
+        let mut cache=Cache::new(Budget{cpu_bytes:768*1024*1024,gpu_bytes:512*1024*1024,..Budget::default()}).unwrap();
+        let mut old=None;
+        let mut digest=None;
+        for _ in 0..2 {
+            cache.reconcile([Demand{tile:id,priority:0,required:true}]).unwrap();
+            let ticket=cache.requests()[0];
+            let tile=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+                .build_with_sources(index.clone(),Some(sources.clone())).unwrap();
+            assert!(tile.world.source_ground&&matches!(tile.physics,Ok(None)));
+            let stamp=GroundNeighbor::from_prepared(ticket,&tile).unwrap();
+            if let Some(expected)=digest{assert_eq!(tile.source_digest,expected);}else{digest=Some(tile.source_digest);}
+            let bytes=tile.cpu_budget_bytes;
+            assert!(cache.finish(ticket,Ok((tile,bytes))));
+            // CPU cache-owner fixture only; no GPU or appearance qualification.
+            assert!(cache.coarse_ready(ticket,0));
+            assert!(stamp.current(&cache));
+            if let Some(old)=old.as_ref(){assert!(!GroundNeighbor::current(old,&cache));}
+            let mut bad=stamp.clone();bad.digest[0]^=1;assert!(!bad.current(&cache));
+            let mut bad=stamp.clone();bad.world=Weak::new();assert!(!bad.current(&cache));
+            let mut bad=stamp.clone();bad.index=Weak::new();assert!(!bad.current(&cache));
+            cache.reconcile([]).unwrap();assert!(!stamp.current(&cache));
+            old=Some(stamp);
+        }
+        assert_eq!(cache.counts().cpu_bytes,0);
+    }
+}

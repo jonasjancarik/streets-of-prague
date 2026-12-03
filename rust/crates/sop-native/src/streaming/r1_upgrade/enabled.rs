@@ -1,5 +1,6 @@
 use super::super::*;
-use crate::native_physics::{CookLimits, Cooked};
+mod physics;
+use physics::Cooked;
 use crate::native_physics_main::State as Physics;
 use anyhow::{Context, ensure};
 use sop_world::{
@@ -10,9 +11,15 @@ use std::sync::{
     Weak,
     atomic::{AtomicBool, Ordering},
 };
+mod passage_neighbors;
+use passage_neighbors::{GroundNeighbor,ground_neighbors};
 
 #[derive(Clone)]
 struct Key {
+    capture:bool,
+    scene:bool,
+    passage_admitted:bool,
+    neighbors:Vec<GroundNeighbor>,
     epoch: u64,
     replacement: Replacement,
     digest: [u8; 32],
@@ -36,7 +43,7 @@ impl Key {
                         && self.world.as_ptr() == Arc::as_ptr(&p.world)
                         && self.chunks.as_ptr() == Arc::as_ptr(&p.chunks)
                         && self.index.as_ptr() == Arc::as_ptr(&p.world.index)
-                })
+                })&&self.neighbors.iter().all(|n|n.current(cache))
     }
     fn same(&self, other: &Self) -> bool {
         self.epoch == other.epoch
@@ -50,7 +57,7 @@ struct Candidate {
     cooked: Option<Cooked>,
     _permit: TemporaryCpu,
     gpu_bytes: usize,
-    _map_scope:Arc<crate::native_physics_main::MapScope>,
+    _map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
 struct Pending {
     key: Key,
@@ -60,6 +67,8 @@ struct Pending {
     uploaded: usize,
     gpu_bytes: usize,
     charged: bool,
+    scene_expected:bool,
+    budget:sop_world::tile_job::physics_budget::WorkerBudget,
 }
 impl Pending {
     /// Cancellation is sealed even if demand returns before the worker's ack.
@@ -78,6 +87,7 @@ pub(crate) struct State {
     published: u64,
     cancelled: u64,
     budget_refusals: u64,
+    ground_demand_refusals:u64,
     budget_before: usize,
     budget_after: usize,
     retired: Vec<Ticket>,
@@ -117,17 +127,18 @@ impl Drop for State {
     }
 }
 struct Work {
+    neighbors:Vec<sop_world::native_wires::Coverage>,
     budget:sop_world::tile_job::physics_budget::WorkerBudget,
     key: Key,
     cancel: Arc<AtomicBool>,
     permit: TemporaryCpu,
-    map_scope:Arc<crate::native_physics_main::MapScope>,
+    map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
 pub(crate) struct Finished {
     key: Key,
-    result: Result<(PreparedTile, Cooked), String>,
+    result: Result<(PreparedTile, Option<Cooked>), String>,
     permit: Option<TemporaryCpu>,
-    map_scope:Arc<crate::native_physics_main::MapScope>,
+    map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
 impl Work {
     fn failed(self, error: String) -> Finished {
@@ -153,9 +164,14 @@ impl Work {
                 "R1 upgrade map owner changed"
             );
             let (standing,standing_admitted,land,fences,tram)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some(),old.land_use_request,old.mapped_fences_request,old.static_tram_request)};
-            let tile = bytes.with_worker_budget(self.budget).with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram).build_r1(index, sources, catalogue, || {
-                self.cancel.load(Ordering::Acquire)
-            })?;
+            let bytes=bytes.with_worker_budget(self.budget).with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram);
+            let tile=if self.key.capture {
+                bytes.build_r1_with_coverage(index,sources,catalogue,&self.neighbors,||self.cancel.load(Ordering::Acquire))?
+            }else{bytes.with_source_ground().build_with_sources_and_coverage_and_bins(index,sources,&self.neighbors,catalogue,||self.cancel.load(Ordering::Acquire))?};
+            ensure!(tile.cpu_budget_bytes<=self.permit.bytes(),"Source candidate exceeds its actual worker reservation");
+            ensure!(tile.world.source_ground,"requested actual Source ground candidate refused; retaining old World");
+            ensure!(!self.key.capture||matches!(&tile.physics,Ok(Some(_))),"captured Source candidate lost actual IR; retaining old World");
+            ensure!(!self.key.passage_admitted||tile.world.passages.prepared.is_some(),"actual neighboring passage candidate refused; retaining coherent old World");
             ensure!(!self.key.shell_admitted||tile.shell.as_ref().is_ok_and(|p|p.as_ref().is_some_and(|p|p.owns(&tile.world.index))),"R1 Source shell candidate refused; retaining old family");
             ensure!(!self.key.tram_admitted||tile.static_tram.as_ref().is_ok_and(|p|p.is_some()),"R1 static tram candidate refused; retaining old family");
             ensure!(tile.world.static_tram_request==tram,"R1 static tram request lost");
@@ -169,18 +185,8 @@ impl Work {
                 tile.source_digest == self.key.digest,
                 "R1 upgrade actual source inputs changed"
             );
-            let source = tile
-                .physics
-                .as_ref()
-                .map_err(|e| anyhow::anyhow!("{e}"))?
-                .as_ref()
-                .context("R1 upgrade sealed receipt missing")?;
-            let cook_peak=tile.cpu_budget_bytes.checked_add(Cooked::conversion_bytes(source).map_err(|e|anyhow::anyhow!("R1 upgrade conversion: {e:?}"))?).and_then(|n|n.checked_add(CookLimits::default().reservation_bytes)).context("R1 upgrade cook phase overflow")?;
-            ensure!(cook_peak<=self.permit.bytes(),"R1 upgrade cook phase exceeds admitted worker");
-            let cooked = Cooked::prepare(source, CookLimits::default(), || {
-                self.cancel.load(Ordering::Acquire)
-            })
-            .map_err(|e| anyhow::anyhow!("R1 upgrade source cook: {e:?}"))?;
+            ensure!(!self.key.scene||self.map_scope.is_some(),"actual required Scene map owner missing");
+            let cooked=physics::cook(&tile,self.key.scene,&self.cancel,self.permit.bytes(),sop_world::streaming::checked_bytes(self.neighbors.iter().map(sop_world::native_wires::Coverage::temporary_bytes))?)?;
             Ok((tile, cooked))
         })()
         .map_err(|e| format!("{e:#}"));
@@ -193,12 +199,22 @@ impl Work {
     }
 }
 impl Streaming {
+    fn cancel_upgrade_scene(&mut self,physics:&mut Physics,pending:&mut Pending)->Result<()>{
+        if pending.scene_expected{
+            physics::cancel(physics,pending.key.epoch,pending.key.replacement.next(),true)?;
+            if pending.key.epoch==physics::epoch(physics,self.source_epoch)&&self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.ticket==pending.key.replacement.old()){
+                physics::expect(physics,pending.key.epoch,pending.key.replacement.old(),true)?;
+            }
+            pending.scene_expected=false;
+        }Ok(())
+    }
     fn make_r1_replacement_room(
         &mut self,physics:&mut Physics,renderer:&mut Renderer,eye:[f64;2],keep:Ticket,bytes:usize,
     )->Result<bool>{
         let camera=self.coverage.at(eye);
         let room=self.cache.replacement_room_candidates(bytes,|tile|{
             tile==keep.tile||physics.capture_required(tile)
+                ||self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|p|p.world.passages.required_ground_neighbors().contains(&tile))
                 ||camera.is_some_and(|c|c.0.abs_diff(tile.0)<=1&&c.1.abs_diff(tile.1)<=1)
                 ||self.cache.resident(tile).is_some_and(|r|matches!(r.priority(),1750|super::super::PHOTO_TARGET_PRIORITY))
         });
@@ -261,8 +277,8 @@ impl Streaming {
         bytes_left: &mut usize,
         eye: [f64;2],
     ) -> Result<()> {
-        if self.upgrades.epoch != physics.epoch() {
-            self.upgrades.epoch = physics.epoch();
+        if self.upgrades.epoch != physics::epoch(physics,self.source_epoch) {
+            self.upgrades.epoch = physics::epoch(physics,self.source_epoch);
             self.upgrades.failed.clear();
             self.upgrades.error = None;
         }
@@ -270,8 +286,8 @@ impl Streaming {
             return Ok(());
         };
         let outcome = (|| -> Result<bool> {
-            let current = pending.current(physics.epoch(),&self.cache,
-                physics.capture_required(pending.key.replacement.old().tile));
+            let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,
+                pending.key.scene==physics.capture_required(pending.key.replacement.old().tile));
             if !current {
                 pending.cancel.store(true, Ordering::Release);
                 // Still-running workers retain their real shared slot/permit
@@ -281,7 +297,7 @@ impl Streaming {
                 }
                 self.release_upgrade_gpu(&mut pending, renderer)?;
                 self.cache.cancel_replacement(&pending.key.replacement);
-                physics.cancel_upgrade(pending.key.epoch, pending.key.replacement.next())?;
+                self.cancel_upgrade_scene(physics,&mut pending)?;
                 self.upgrades.cancelled += 1;
                 return Ok(false);
             }
@@ -311,8 +327,8 @@ impl Streaming {
                 return Ok(true);
             }
             let candidate = pending.candidate.as_ref().unwrap();
-            let next_room=physics.preparation_after_upgrade(&self.cache,pending.key.replacement.next(),
-                candidate.cooked.as_ref().context("R1 candidate cooked source absent")?,self.r1_worker_budget())?;
+            let next_room=physics::preparation_after_upgrade(physics,&self.cache,pending.key.replacement.next(),
+                candidate.cooked.as_ref(),self.r1_worker_budget())?;
             if !self.cache.replacement_leaves_temporary_room(
                 &pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,
                 next_room,
@@ -366,11 +382,6 @@ impl Streaming {
                 pending.uploaded += 1;
                 *bytes_left -= bytes;
             }
-            physics.check_upgrade_install(
-                pending.key.epoch,
-                next,
-                candidate.cooked.as_ref().unwrap(),
-            )?;
             renderer.check_tile_replacement(old, next, normal, typed)?;
             self.cache.check_reserved_replacement(
                 &pending.key.replacement,
@@ -378,6 +389,10 @@ impl Streaming {
                 candidate.gpu_bytes,
                 &candidate._permit,
             )?;
+            if pending.key.scene{
+                physics::expect(physics,pending.key.epoch,next,true)?;pending.scene_expected=true;
+            }
+            physics::check(physics,pending.key.epoch,next,candidate.cooked.as_ref())?;
             // Exact OLD owner, before releasing/replacing its base accounting.
             let stamp = crate::native_foot_shade::OwnerStamp::new(
                 old,
@@ -393,10 +408,10 @@ impl Streaming {
             self.navigation.retire(old);
             self.uploads.remove(&old);
             let mut candidate = pending.candidate.take().unwrap();
-            let scene = physics.prepare_upgrade_install(
+            let scene = physics::install(physics,
                 pending.key.epoch,
                 next,
-                candidate.cooked.take().unwrap(),
+                candidate.cooked.take(),
             )?;
             let page = renderer.prepare_tile_replacement(old, next, normal, typed)?;
             let cache = self.cache.prepare_reserved_replacement(
@@ -408,7 +423,7 @@ impl Streaming {
             // All three tokens are exclusive and infallible. No event/tick/
             // present can observe their internal order at this frame boundary.
             page.publish();
-            scene.publish();
+            if let Some(scene)=scene{scene.publish();}
             cache.publish(candidate.tile);
             drop(candidate._permit);
             self.navigation.queue(next);
@@ -441,7 +456,7 @@ impl Streaming {
                     return Err(cleanup);
                 }
                 self.cache.cancel_replacement(&pending.key.replacement);
-                physics.cancel_upgrade(pending.key.epoch, pending.key.replacement.next())?;
+                self.cancel_upgrade_scene(physics,&mut pending)?;
                 self.upgrades.fail(
                     pending.key.epoch,
                     pending.key.replacement.old(),
@@ -461,7 +476,7 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) -> Result<()> {
-        if self.upgrades.pending.is_some() || !physics.requested() || physics.epoch() == 0 {
+        if self.upgrades.pending.is_some() || physics::epoch(physics,self.source_epoch) == 0 {
             return Ok(());
         }
         if self.r1_worker_lent(){self.upgrades.wait=Some("direct_source_cook");return Ok(());}
@@ -474,41 +489,41 @@ impl Streaming {
         if !self.physics_jobs.is_empty(){return Ok(());}
         self.upgrades
             .failed
-            .retain(|(epoch, _)| *epoch == physics.epoch());
+            .retain(|(epoch, _)| *epoch == physics::epoch(physics,self.source_epoch));
         let mut selected = None;
-        for demand in physics.demands() {
-            let Some(r) = self.cache.resident(demand.tile) else {
-                continue;
-            };
-            let Some(p) = r.payload.as_ref() else {
-                continue;
-            };
-            if !matches!(r.readiness, Readiness::Coarse | Readiness::Fine)
-                || !matches!(&p.physics, Ok(None))
-                || self.upgrades.failed.contains(&(physics.epoch(), r.ticket))
-            {
-                continue;
-            }
-            selected = Some((
-                r.ticket,
-                p.source_digest,
-                Arc::downgrade(&p.world),
-                Arc::downgrade(&p.chunks),
-            ));
-            break;
+        for required_phase in [true,false] {
+        for r in self.cache.residents() {
+            let Some(p)=r.payload.as_ref()else{continue;};
+            let scene=physics.capture_required(r.ticket.tile);
+            if scene!=required_phase{continue;}
+            let needs_ir=scene&&matches!(&p.physics,Ok(None));
+            let pending=!p.world.passages.pending_ground_neighbors().is_empty();
+            let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile));
+            if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(needs_ir||pending||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket)){continue;}
+            let capture=scene||matches!(&p.physics,Ok(Some(_)));
+            let neighbors=ground_neighbors(&self.cache,p)?;
+            let Some((pins,stamps))=neighbors.or_else(||(!p.world.source_ground||needs_ir).then(||(Vec::new(),Vec::new())))else{self.upgrades.wait=Some("actual_passage_neighbor_ground");continue;};
+            selected=Some((r.ticket,p.source_digest,Arc::downgrade(&p.world),Arc::downgrade(&p.chunks),pins,stamps,capture,scene));break;
         }
-        let Some((old, digest, world, chunks)) = selected else {
+        if selected.is_some(){break;}
+        }
+        let Some((old, digest, world, chunks,pins,neighbors,capture,scene)) = selected else {
             return Ok(());
         };
-        let mut permit=self.take_r1_worker().or_else(||self.cache.reserve_temporary_cpu(self.r1_worker_budget().bytes()));
+        let budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
+        let mut permit=self.take_r1_worker();
+        // take() succeeds only for the actual un-lent credit. Release a
+        // different recipe before reserving this one; never relabel/add loans.
+        if permit.as_ref().is_some_and(|p|p.bytes()!=budget.bytes()){drop(permit.take());}
+        let mut permit=permit.or_else(||self.cache.reserve_temporary_cpu(budget.bytes()));
         if permit.is_none() {
             self.upgrades.budget_refusals = self.upgrades.budget_refusals.saturating_add(1);
             self.upgrades.budget_before = self.cache.counts().cpu_bytes;
-            if !self.make_r1_replacement_room(physics,renderer,eye,old,self.r1_worker_budget().bytes())? {
+            if !self.make_r1_replacement_room(physics,renderer,eye,old,budget.bytes())? {
                 self.upgrades.wait = Some("required_gameplay_or_camera_cpu_pins");
                 return Ok(());
             }
-            permit=self.cache.reserve_temporary_cpu(self.r1_worker_budget().bytes());
+            permit=self.cache.reserve_temporary_cpu(budget.bytes());
         }
         let Some(permit) = permit else {
             self.upgrades.wait = Some("other_retained_worker_cpu");
@@ -518,12 +533,11 @@ impl Streaming {
             self.worker_pool.give_back(permit);
             return Ok(());
         };
-        if let Err(e) = physics.expect_upgrade(physics.epoch(), replacement.next()) {
-            self.cache.cancel_replacement(&replacement);
-            return Err(e);
-        }
         let key = Key {
-            epoch: physics.epoch(),
+            capture,scene,
+            passage_admitted:!neighbors.is_empty()||self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.passages.prepared.is_some()),
+            neighbors,
+            epoch: physics::epoch(physics,self.source_epoch),
             replacement,
             digest,
             shell_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.shell.as_ref().is_ok_and(|p|p.is_some())),
@@ -536,11 +550,12 @@ impl Streaming {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let work = Work {
-            budget:self.r1_worker_budget(),
+            neighbors:pins,
+            budget,
             key: key.clone(),
             cancel: cancel.clone(),
             permit,
-            map_scope:self.map_scope.as_ref().context("R1 upgrade source map scope absent")?.clone(),
+            map_scope:self.map_scope.clone(),
         };
         self.upgrades.pending = Some(Pending {
             key,
@@ -550,6 +565,8 @@ impl Streaming {
             uploaded: 0,
             gpu_bytes: 0,
             charged: false,
+            scene_expected:false,
+            budget,
         });
         self.upgrades.wait = None;
         let source = self.source.clone();
@@ -607,15 +624,14 @@ impl Streaming {
         if !matching {
             return Ok(());
         }
-        let current = self.upgrades.pending.as_ref().unwrap().current(physics.epoch(),&self.cache,
-            physics.capture_required(done.key.replacement.old().tile));
+        let current = self.upgrades.pending.as_ref().unwrap().current(physics::epoch(physics,self.source_epoch),&self.cache,
+            done.key.scene==physics.capture_required(done.key.replacement.old().tile));
         if !current {
             self.cache.cancel_replacement(&done.key.replacement);
             self.upgrades.pending = None;
             self.upgrades.cancelled += 1;
-            physics.cancel_upgrade(done.key.epoch, done.key.replacement.next())?;
+            // No required Scene expectation is withdrawn during cold preparation.
             // Drop rejected data/cook output BEFORE returning its shared credit.
-            // A cancellation is not a permanent source failure or ticket latch.
             drop(done.result);drop(done.permit);drop(done.map_scope);
             self.upgrades.wait=Some("cancelled_source_retry");
             return Ok(());
@@ -629,7 +645,7 @@ impl Streaming {
                     + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes());
                 self.upgrades.pending.as_mut().unwrap().candidate = Some(Candidate {
                     tile,
-                    cooked: Some(cooked),
+                    cooked,
                     _permit: permit,
                     gpu_bytes,
                     _map_scope:done.map_scope,
@@ -638,7 +654,7 @@ impl Streaming {
             }
             Err(error) => {
                 self.cache.cancel_replacement(&done.key.replacement);
-                physics.cancel_upgrade(done.key.epoch, done.key.replacement.next())?;
+                if let Some(mut pending)=self.upgrades.pending.take(){self.cancel_upgrade_scene(physics,&mut pending)?;}
                 self.upgrades
                     .fail(done.key.epoch, done.key.replacement.old(), error)?;
                 self.upgrades.pending = None;
@@ -649,12 +665,12 @@ impl Streaming {
     pub(crate) fn r1_upgrade_status(&self) -> serde_json::Value {
         serde_json::json!({"preparing":self.upgrades.pending.is_some(),"prepared":self.upgrades.prepared,
             "published":self.upgrades.published,"cancelled":self.upgrades.cancelled,"error":self.upgrades.error,"wait":self.upgrades.wait,
-            "budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
+            "ground_demand_refusals":self.upgrades.ground_demand_refusals,"budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
             "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),
             "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,
-                "old":p.key.replacement.old(),"next":p.key.replacement.next(),"cpu_ready":p.candidate.is_some(),
+                "old":p.key.replacement.old(),"next":p.key.replacement.next(),"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
                 "cpu_bytes":p.candidate.as_ref().map_or(0,|c|c.tile.cpu_budget_bytes),"uploaded":p.uploaded,
-                "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"worker_reservation_bytes":self.r1_worker_budget().bytes()}))})
+                "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"worker_reservation_bytes":p.budget.bytes(),"worker_profile":format!("{:?}",p.budget)}))})
     }
 }
 

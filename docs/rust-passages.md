@@ -97,11 +97,44 @@ its packet retains 13,268,890 bytes and has no physics IR. This is data-driven
 passage admission, with no station coordinate exception or new runtime mode.
 Missing or incompatible Source inputs retain the coarse blocked passage scope.
 
+Cross-tile banks now retain a typed pending-ground owner and their needed tile
+IDs while keeping the coarse raster, raw walls and IR coherent. Verification uses
+the same floor-selected home tile as Source `groundAt`, including exact shared
+edges. Genuine `Coverage` pins use the existing precise `WorldPin` charge; they
+require the same map owner, actual shared Source ground and matching support.
+They do not require each other's complete passages, so initial ground readiness
+has no passage cycle. Their bytes stay in the same worker phase invoice.
+
+The native R1 consumer reuses the whole-world source-upgrade transaction and
+common worker pool. Full neighbor tickets, source digests and weak World owners
+must remain current through publication. Raster, cut/lining IR and all matching
+render pages replace together. Old owners remain usable until the candidate is
+complete; cancellation, stale completion and GPU recovery follow that existing
+transaction. Existing admitted source families must survive the replacement.
+
+The actual CPU check `passage_neighbors_cpu DATA BANK_DIRECTORY` qualifies the
+connected `64_51` / `64_52` passage with genuine issued cache tickets. Both
+initial worlds are ground-ready with blocked passages. Repreparation with the
+actual neighbor validates 3,903 and 150 support samples, opens both boundary
+cells, preserves each source digest and seals matching IR. Retained packets are
+34,215,845 and 24,573,935 bytes. GPU/ordinary walking is still Root acceptance.
+The local production banks (not published by the lane) are:
+
+| Tile | Encoded bytes | SHA-256 |
+| --- | ---: | --- |
+| `64_51` | 532,612 | `fb1bf44fe7efd34d76e298ee2d0f9c1fe9a039167c0445955b035724e3bfbd63` |
+| `64_52` | 14,073 | `8e83b4dc85fb6ffff572e5e0e0185f5cdda344b997227e89462ffcbbe45a0c34` |
+
+Both use the same published LF-canonical producer descriptor above and actual
+cross-tile raw inputs. Root review precedes derived-bank publication. The existing
+short shell observer adds `--passages`, selecting the actual ordinary Source
+walk nodes `[-1117.77,-82.33]` → `[-1118.68,-57.3]`, about 25 m across the tile
+boundary, with R1, complete material/owner gates and third/eye/overhead views.
+Its existing Home/Praha/OBUV/plate/house/functionalist modes remain available.
+
 Required ordered follow-ons remain migration of the other regular ground scopes
-to this shared producer, actual compatible neighboring-ground coverage for
-cross-tile banks (currently held), OSM-only building openings and map-wide asset
-preparation/ordinary coverage. The tool resolves neighbor dependencies; the native
-consumer does not claim their effective-ground readiness without their owner.
+to this shared producer, regular non-IR neighbor replacement through this same
+transaction, OSM-only building openings and map-wide preparation/ordinary coverage.
 The regular noncapture ground profile must not become a permanent feature cut.
 No Stage 4/7, global population, audible/device/performance or full-port gate closes
 from this bounded slice alone.

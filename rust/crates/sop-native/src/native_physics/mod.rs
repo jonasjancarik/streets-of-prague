@@ -319,7 +319,7 @@ impl Scene {
         }
         // Local actors, props and explicit support owners share the named
         // footprint envelope; distinct resident tile pins remain capped at64.
-        let pins = pins::Pins::new(map.clone(), limits.chunks, limits.props + 5 + actors::CAPACITY)
+        let pins = pins::Pins::new(map.clone(), limits.chunks, limits.props + 5 + actors::PROXY_CAPACITY)
             .map_err(|_| Error::Limit)?;
         Ok(Self {
             epoch,
