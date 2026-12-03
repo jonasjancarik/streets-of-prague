@@ -1,7 +1,8 @@
 // A real hurt person is supplied by the existing ordinary rider encounter.
 // This observer changes only controls, view, pause, E/X and normal save/menu UI.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {pursuit} from './rust-driving-controls.mjs';
@@ -124,8 +125,19 @@ export async function observeMedicalPatient({call,step,mark,parkingTurn}){
  }
 }
 function owned(s,id){medical(s,{ready:true});assert(same(s.player_vehicle.id,id)&&s.game.car.class==='ambulance');assert(!s.medical.runtime.rigs.some(r=>same(r.id,id)),'service retained a second body authority');assert(s.game.car.physical==null);const v=s.physics.r2.owned_four_wheel;assert(same(v?.id,id)&&v.class==='ambulance');const w=v.readback?.motion;assert(w?.owner===s.physics.epoch&&w.sequence===s.physics.scene.steps&&w.wheel_count===4);assert.equal(s.game.car.physical_spec.mass,3200);assert(w.wheel_rotation.length===4&&w.wheel_rotation.every(Number.isFinite));return s;}
+export function medicalDriveTargets(data,index,s){
+ const c=s.game.car,ij=[c.x,c.y].map((v,i)=>Math.floor((v+index.origin[i])/index.tile));
+ const file=join(data,`tiles/${ij[0]}_${ij[1]}.json`);assert(statSync(file).size<=2*1024*1024,'bounded actual clinical road tile');
+ const raw=readFileSync(file),edges=JSON.parse(raw).drive;assert(Array.isArray(edges)&&edges.length<=8192);
+ const targets=new Map();for(const e of edges){assert(e.pts?.length>=2);for(const point of[e.pts[0],e.pts.at(-1)]){
+  assert(point.length===2&&point.every(Number.isFinite));const dx=point[0]-c.x,dy=point[1]-c.y,d=Math.hypot(dx,dy),forward=(dx*Math.cos(c.h)+dy*Math.sin(c.h))/Math.max(d,1);
+  if(d<20||d>150||forward<.2||e.bridge||e.tunnel)continue;
+  const key=point.join(',');if(!targets.has(key))targets.set(key,{point,edge:e.id,score:d+40*(1-forward)});
+ }}
+ return{tile:ij,sha256:createHash('sha256').update(raw).digest('hex'),targets:[...targets.values()].sort((a,b)=>a.score-b.score||a.edge.localeCompare(b.edge)).slice(0,6)};
+}
 export async function observeMedical(context,patient,validator){
- const{call,step,shot,mark,walkTo,profile}=context;let s=await call({op:'status'});medical(s);assert(!s.game.driving&&!s.game.boarding.play,'clinical continuation uses the real exited player');
+ const{call,step,shot,mark,walkTo,profile,data:mapData,index}=context;let s=await call({op:'status'});medical(s);assert(!s.game.driving&&!s.game.boarding.play,'clinical continuation uses the real exited player');
  let rig=null,ticks=0;const patientPoint=()=>s.crowd.state.poses.find(p=>same(p.id,patient));
  clinicalReady(s);assert(patientPoint()?.hurt!==null&&patientPoint()?.hurt!==undefined&&patientPoint()?.state==='down','same real fallen patient is not injured');
  const before=structuredClone(s.medical.runtime.totals);
@@ -147,9 +159,15 @@ export async function observeMedical(context,patient,validator){
  owned(s,id);assert(crewIds.every(id=>s.medical.runtime.crew.some(m=>same(m.id,id)&&m.chase>0)),'same crew did not begin genuine theft chase');
  for(const expected of['siren','off','lights']){s=await call({op:'pad_step',connected:true,focused:true,axes:[0,0,0,0],buttons:1<<11,triggers:[0,0],count:1});s=await call({op:'pad_step',connected:true,focused:true,axes:[0,0,0,0],buttons:0,triggers:[0,0],count:1});owned(s,id);assert.equal(s.medical.owned.beacon,expected,'ordinary pad X beacon cycle changed');}
  await shot('medical-owned-third','third');await shot('medical-owned-eye','eye');await shot('medical-owned-overhead','overhead');
- const goal=[s.game.car.x+Math.cos(s.game.car.h)*30,s.game.car.y+Math.sin(s.game.car.h)*30];let way;
- for(let n=0;n<120&&!way;n++){const q=await call({op:'drive_route',x:goal[0],y:goal[1]});if(q.drive_route.state==='ready')way=usableWay(q,goal,10);else{s=await step({handbrake:true},1);}}
- assert(way,'actual medical drive directions unavailable');const start=[s.game.car.x,s.game.car.y];let segment=1,driven=0;
+ // The attending rig can face across a street. Pick real authored road nodes,
+ // then require actual current directions instead of aiming into a building.
+ const drivePreflight=medicalDriveTargets(mapData,index,s);drivePreflight.queries=[];let way;
+ for(const {point:goal,edge}of drivePreflight.targets){
+  let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:goal[0],y:goal[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);owned(s,id);}
+  const r=q.drive_route;drivePreflight.queries.push({goal,edge,state:r.state,reached:r.reached,gap:r.gap,length:r.length});
+  if(r.state==='ready'&&r.reached&&r.gap<=3&&r.length>=20&&r.length<=300){way=usableWay(q,goal,3);drivePreflight.selected={goal,edge};break;}
+ }
+ assert(way,'actual medical drive directions unavailable: '+JSON.stringify(drivePreflight));const start=[s.game.car.x,s.game.car.y];let segment=1,driven=0;
  while(segment<way.points.length&&driven<3600){const c=pursuit(s,segment,start,way.points,{wheelbase:3.6,radius:s.game.car.physical_spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(c.reached){segment++;continue;}s=await step(c.input,1);driven++;owned(s,id);}
  assert(segment===way.points.length&&Math.hypot(s.game.car.x-start[0],s.game.car.y-start[1])>10,'ordinary ambulance R2 drive did not complete');
  for(let n=0;n<300&&speed(s)>.1;n++)s=await step({handbrake:true},1);owned(s,id);
@@ -157,5 +175,5 @@ export async function observeMedical(context,patient,validator){
  const raw=readFileSync(join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json'));const data=validator.upgrade(JSON.parse(raw));assert(data&&data.car?.type==='ambulance'&&data.car.paint==='#e6dc24');assert.equal(data.car.damage,s.game.car.damage);assert(!('beacon'in data.car)&&!('crew'in data.car)&&!('id'in data.car),'runtime state leaked into Source save');mark('medical-owned-source-save',s);
  s=await call({op:'interact'});for(let n=0;n<420&&(s.player_vehicle.id||s.game.boarding.play);n++)s=await step({},1);assert(!s.game.driving&&!s.player_vehicle.id);assert(s.player_vehicle.loose_cabins.some(c=>same(c.id,id)&&c.empty&&c.car.class==='ambulance'),'same vacant ambulance was not returned');
  await context.saved('hand:1');await context.menuReload('medical-foot-menu-reload');
- return{clinical:outcome,patient,vehicle:id,crew:crewIds,source_owned_slot:slot,driven_steps:driven,source_timers:'one shared Source prefix',all_map_qualification:false,audio_output_qualified:false,visual_review_required:true};
+ return{clinical:outcome,patient,vehicle:id,crew:crewIds,source_owned_slot:slot,driven_steps:driven,drive_preflight:drivePreflight,source_timers:'one shared Source prefix',all_map_qualification:false,audio_output_qualified:false,visual_review_required:true};
 }
