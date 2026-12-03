@@ -4,6 +4,15 @@
 
 Current ordered blockers (older assignments below are historical):
 
+R32`e740b457`/source`5fb2878c` passes all four build gates; Týn eastern five-model
+walk/draw/recovery1796332340958-22388 PASSES (night; five views reviewed). Next
+clinical blocker is Crowd's omitted responder velocity (Root fix strict passes).
+Transit owns the now-identified high-speed Bike7:g2/conservative sweep failure and
+separate deferred Population support refusal, preserving the existing cursors.
+Fire remains end-to-end with actual lifetime/Graph/Scene integration; World owns
+remaining Malá Strana/Fantova authored closures, then full19/8 survey coverage.
+Batch these fixes/ready slices; reuse accepted Týn/four-model/funicular/Bus routes.
+
 R31`24a6a142`/source`c2057958` passes strict/default/release/sharedWasm.
 Four-model Square1796328391058-27428 passes actual frontage/night views/recovery.
 Whole funicular`1796325615024-28276` now works through Petřín/alight/GPU/menu/fresh.

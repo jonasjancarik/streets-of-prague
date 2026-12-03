@@ -2,6 +2,21 @@
 
 ## Playable integration checkpoint, 3 December
 
+**R32:** frozen`e740b457`/source`5fb2878c` passes combined strict/default/release/
+shared Wasm (51.62/38.78/191.10/16.33s). Whole Týn eastern route
+`1796332340958-22388` PASSES all five Square models, genuine footway/support,
+subject draws and paused recovery. Five Eye/TPV/top views reviewed: bounded
+night coverage with original texture detail; daylight/full19/8 remains open.
+Clinical`1796332198332-11652` next exposes a missing responder velocity in Crowd's
+existing frozen-car lookup. The fix borrows all actual HostBodies external cars
+into the existing full-ID table, preserving absent/duplicate-owner errors and
+adding no actor table or movement; affected all-target strict passes.
+Manual`1796332225888-25716` now identifies the real standing refusal: loose
+Bike7:g2 speed106.2529m/s and Sedan39:g1 spin22.7393rad/s give6.5426m conservative
+sweep, above the5m bound. No cap or velocity is clamped; Transit traces authority/
+sweep semantics. Scheduled`1796332274312-24536` separately fails deferred
+population with unready Traffic support. Those failed receipts stay unchanged.
+
 Whole Týn is integrated as `4463ebea` (returned aggregate `2d193e56`): one home
 mesh/collider plus authenticated eastern base-grid completion and persistent
 physics support. Cold and same-five-model recapture, genuine eastern Core walk,
