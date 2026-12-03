@@ -3017,7 +3017,10 @@ impl App {
                 .crowd_visuals
                 .as_ref()
                 .context("civilian CPU input absent")?;
-            crowd.admit(&world, &mut |p| view.ready_person(p))?;
+            let extra=gpu.renderer.simple_people_ready()&&gpu.renderer.simple_people_owns(&mvp.avatar);
+            crowd.admit(&world, &mut |p| view.ready_person(p)||extra&&(
+                self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))
+                ||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))))?;
         }
         let traffic = self.city_traffic.as_mut().expect("city owner prepared");
         if let Some(error) = traffic.fault() {

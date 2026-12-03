@@ -177,7 +177,10 @@ impl App {
         if self.gpu.as_ref().is_some_and(|g|g.renderer.city_avatars_ready())
             && let (Some(crowd),Some(view))=(&mut self.city_crowd,&self.crowd_visuals)
         {
-            crowd.prepare_r2_pending(&world,&mut|p|view.ready_person(p))?;
+            let extra=self.gpu.as_ref().is_some_and(|g|g.renderer.simple_people_ready()&&g.renderer.simple_people_owns(&mvp.avatar));
+            crowd.prepare_r2_pending(&world,&mut|p|view.ready_person(p)||extra&&(
+                self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))
+                ||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))))?;
         }
         let source_at=self.player_vehicle.body(&self.game,Key::Foreground).map_or([self.game.walker.x,self.game.walker.y],|(c,_)|[c.x,c.y]);
         let source_owned=self.player_vehicle.city_id().and_then(|id|self.player_vehicle.body(&self.game,Key::City(id))).map_or(source_at,|(c,_)|[c.x,c.y]);
