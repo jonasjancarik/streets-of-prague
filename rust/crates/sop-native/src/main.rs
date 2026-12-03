@@ -6220,7 +6220,7 @@ impl App {
                     .filter(|s| s.height > 0)
                     .map_or(1., |s| f64::from(s.width) / f64::from(s.height));
                 let motion = self.audio_events.gait_motion();
-                let result = self.eye_camera.frame(
+                let result = self.eye_camera.frame_with_clearance(
                     sop_core::camera::EyeInput {
                         x: w.x,
                         y: w.y,
