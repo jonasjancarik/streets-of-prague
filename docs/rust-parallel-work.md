@@ -4,17 +4,20 @@
 
 Current ordered blockers (supersede older assignment snapshots below):
 
-Complete one-star police/arrest/cell/recovery/save lifecycle passes on `e6e3dedc`
-(`1796277101897-24244`); actual board knock/current-pose recovery also executes.
-R24 integrates whole scheduled tram R2 and measured bench/contact/admission fixes,
-frozen as `2a2874f9`/`c9af3fb9`. Builds pass, but its four cold routes stop at the
-same host invoice guard before gameplay. `886f270c` counts the inline Scene once;
-real production State/MapScope configuration now passes both R1 and R2 CPU cases.
-No failed receipt is relabeled. Finish one shared corrected build and affected
-bench/scheduled-tram/bus/funicular routes; reuse unchanged accepted evidence.
+R25 `e68489b7`/`ad11cb6c` builds and the ordinary bench hit/current-pose
+recovery lifecycle pass (`1796280078232-22788`). Complete one-star
+police/arrest/cell/recovery/save remains accepted on `e6e3dedc`
+(`1796277101897-24244`); actual board and style4 house views also execute.
+The host invoice is repaired. The remaining transit holds expose genuine cold
+preparation/resource requirements. Integrate their compatible fixes and returned
+shelters into one build; reuse unchanged accepted evidence and failed receipts.
 
-1. Integration owns the corrected whole native candidate and remaining two-star
-   local approach / reachable house viewpoint. Reuse one-star, passages, plates, close OBUV views
+1. Integration owns the combined readiness/content candidate and remaining two-star
+   local approach / reachable interwar viewpoint (observer-only, same R25 binary).
+   The actual1_2 walk now reproduces a real land preparation hold; complete
+   CPU preparation passes139,756,903 work/37,262,186B under the measured
+  200M/64MiB family envelope within the existing worker. Include this Source
+   repair in the shared build. Reuse one-star, bench, house, passages, plates, close OBUV views
    and unchanged vehicle/save lifecycles. Integrate the next compatible whole
    responder/tram/shelter batch; no release rebuild for an observer-only repair.
 2. Physics returned the real sight/tree consumers and Source-height refinement.
@@ -27,19 +30,27 @@ bench/scheduled-tram/bus/funicular routes; reuse unchanged accepted evidence.
    route176 platform demand, F takeover and complete bus lifecycle work together.
    Whole scheduled tram R2 is integrated: all442 Source identities/1326 parts,
    full contacts/phase/token/event wiring. Actual five-tile geometry requires
-   R2-only128MiB/19 records/109 shapes, prepaid inside the same768MiB cache;
-   pure R1 stays96/2/94. Manual F takeover/driving now advances in its lane;
+   R2-only128MiB/19 records/109 shapes. Measured bus pins plus the largest
+   worker need827,838,528B; R2 cache is now800MiB, preserving672MiB outside
+   the Scene. Pure R1/default stay768MiB/96/2/94, GPU512MiB. Transit first
+   fixes genuine seven-region Crowd cold proof readiness, then returns manual
+   F takeover/driving;
    detached logical IDs/refill survive beyond442, with the local union explicit.
 4. Presentation returned complete Source benches (`11ac4886`/`43f02d84`) with
    all standing instances, atomic same32-prop knock ownership, sound and practical
    wiring, including actual birth-tile retirement/return proof. It preflights
-   actual ordinary bench899 run-up exposed a genuine post-contact backend
-   failure. Actual cold96,068B replaces the64MiB blanket; the proven255-point
-   contact reader repair is integrated. The owner now includes the genuine
-   adjacent tree27 in the coupled reproduction; live sign-off remains open.
+   actual ordinary bench899 run-up now passes hit/current-pose recovery on R25.
+   Actual cold96,068B replaces the64MiB blanket; the proven255-point contact
+   reader repair is integrated. Older Backend receipts remain failed and their
+   exact cause unproven. Actual two-tree authored wood-span preparation passes
+   and is integrated as `3712b5bc`; scheduled-tram device retry follows the batch.
    Authentic real51_57 shelters now connect geometry, worker-cooked glass/keeper
    colliders, shatter/audio and900 alpha-fading cosmetic chips. Whole invoice and
-   Anděl ordinary acceptance remain. Home has no Source shelters.
+   Anděl ordinary acceptance remain. Before integration the owner finishes one
+   shared persistent break identity across genuine Source tile aliases; then
+   implements authentic native landmarks, starting with the existing National
+   Theatre asset/placement. All19 Praha landmarks remain in scope. Home has no
+   Source shelters.
 5. Browser touch and shared wheel/pinch/controller zoom are integrated and
    WebGPU/GL2-qualified as `ee0152d004b0`; full browser/mobile/XR/platform remains
    required. Native OS zoom checks passed R22c. Root's isolated XR adapter compiles

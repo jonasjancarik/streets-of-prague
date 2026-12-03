@@ -5,6 +5,32 @@ profile with the actual ordered dry-ground polygons, seasonal palettes and
 patterns. Ground/support geometry and physical IR are unchanged. The bounded
 connected native route below passes; full appearance and performance remain open.
 
+## Streamed Ujezd1_2 correction, 3 December
+
+The focused interwar walk on R25 `e68489b7`, receipt
+`1796283558881-24872`, reaches a genuine cold ground replacement refusal. Its
+completed ground/paved preparation already consumes about80M work units; the
+former100M combined bound leaves too little for the requested dry layers.
+The same real tile also exceeds32MiB during output-vector overlap. That failed
+receipt remains failed; this is a source preparation repair, not another path
+or collision exception.
+
+The complete candidate now has a200M combined work bound and a64MiB land phase
+allowance, still capped by the **actual remaining384MiB worker loan** and96MiB
+captured packet. All prior/land work, temporary overlap, retained data and
+cancellation stay billed. No geometry, layer, batch, actor or Source validator
+is dropped. A fully contained render face can keep its original f64 vertices
+without arranging artificial interior coverage edges; outside/physical clipping
+is unchanged. Four focused coverage/height/hole/cancellation tests pass.
+
+The real no-facade-cache captured tile regression
+`actual_ujezd_1_2_land_survives_captured_ground_upgrade` passes in0.41s:
+34,475,038B whole packet,4,513,980B land bank,203,051 triangles/152 parts,
+59,728,256 new +80,028,647 prior work,37,262,186B phase peak. This is measured
+preparation/admission evidence; the combined native route, RSS and frame-time
+qualification remain separate. Earlier limits and receipts below describe their
+historical candidates and are not relabeled.
+
 ## Connected native route, 2 December
 
 Frozen `720b0ff4` (source `f4175279`) passes the combined ordinary route
@@ -55,14 +81,15 @@ height offset, flatten anything, change support/cells or cook a collider. Exact
 height comes only from those completed triangles. Original bore/above-only flags
 survive layer grouping; the dense1_1 fixture exercises them.
 
-A32MiB bounded preparation allowance is additionally capped by the real remaining
+A64MiB bounded preparation allowance is additionally capped by the real remaining
 384MiB worker budget. Captured R1 retained output must fit the actual remaining
 96MiB packet budget. Ordinary builds have their existing different facade and
 ground layout: their land output remains inside the SAME remaining preparation
 envelope (at most32MiB), and the complete final packet, including the bank, is
 charged to normal Streaming's existing768MiB CPU residency admission. There is
-no extra land residency allowance. The existing100M shared clip/work ceiling is not widened: actual prior
-terrain/paved/laying work is reserved before new work. Candidate/index/mask/
+no extra land residency allowance. The current200M shared whole-candidate work
+ceiling includes actual prior terrain/paved/laying work before new work. Individual
+coverage masks retain their existing100M bound. Candidate/index/mask/
 subdivision caps and cancellation remain enforced. Any failure drops the whole
 optional family and reports unavailable, preserving the existing ground picture.
 There is no partial-tile or guessed material Ready result.

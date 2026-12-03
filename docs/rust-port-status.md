@@ -2,6 +2,20 @@
 
 ## Playable integration checkpoint, 3 December
 
+The interwar-only observer now follows a genuine reached street node, then
+exposes a real Ujezd1_2 ground replacement refusal on unchanged R25
+(`1796283558881-24872`); the child exits cleanly and the receipt stays failed.
+The actual CPU regression now passes complete Source ground, physics IR and
+all requested land:34,475,038B packet,4,513,980B bank,139,756,903 total work,
+37,262,186B phase peak. The former100M total/32MiB family allowance was too
+small. Current200M/64MiB stays inside the same actual384MiB worker/96MiB packet
+and normal cache admission, with full geometry and batches retained. A narrow
+whole-inside render-face shortcut preserves f64 inputs; four geometry tests
+pass and physical/outside clipping is unchanged. See
+[land preparation](rust-native-land-use.md#streamed-ujezd1_2-correction-3-december).
+The combined device retry follows the transit/shelter batch. Upgrade errors now
+retain the actual family cause and the observer surfaces terminal errors early.
+
 **Ordinary bench lifecycle passes** on R25 `e68489b7`/`ad11cb6c`, receipt
 `1796280078232-22788` (27.31s): real Source foot approach, Hatch entry/run-up,
 same-body standing-to-moving handoff, typed timber audio, TPV/Eye/Overhead and

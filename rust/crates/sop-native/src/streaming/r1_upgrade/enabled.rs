@@ -176,7 +176,10 @@ impl Work {
             ensure!(!self.key.tram_admitted||tile.static_tram.as_ref().is_ok_and(|p|p.is_some()),"R1 static tram candidate refused; retaining old family");
             ensure!(tile.world.static_tram_request==tram,"R1 static tram request lost");
             ensure!(!self.key.fences_admitted||tile.mapped_fences.as_ref().is_ok_and(|p|p.is_some()),"R1 mapped fence candidate refused; retaining old family");
-            ensure!(!self.key.land_admitted||tile.land_use.as_ref().is_ok_and(|p|p.is_some()),"R1 land candidate refused; retaining old family");
+            if self.key.land_admitted {
+                tile.land_use.as_ref().map_err(|e|anyhow::anyhow!("R1 land candidate refused; retaining old family: {e}"))?
+                    .as_ref().context("R1 land candidate missing; retaining old family")?;
+            }
             ensure!(tile.world.land_use_request==land,"R1 land-use request lost");
             ensure!(tile.world.mapped_fences_request==fences,"R1 mapped fences request lost");
             ensure!(tile.world.standing_request==standing,"R1 standing request lost");
