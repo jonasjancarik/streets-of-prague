@@ -147,7 +147,10 @@ impl crate::Renderer {
             self.native_landmarks.is_none() && [1, 2, 4, 8].contains(&samples),
             "landmark pipeline initial preparation"
         );
-        ensure!(self.native_windows_ready(),"landmark actual Source cutaway consumer unavailable; retain original IPR");
+        ensure!(
+            self.native_windows_ready(),
+            "landmark actual Source cutaway consumer unavailable; retain original IPR"
+        );
         let shared = self
             .shared_atmosphere
             .as_ref()
@@ -476,12 +479,38 @@ impl crate::Renderer {
             "landmark actual texture resource limits"
         );
         self.poll_device_loss()?;
-        let vertices = crate::buffer_upload::create(
-            &self.device,
-            "authored landmark vertices",
-            bytemuck::cast_slice(&model.vertices),
-            wgpu::BufferUsages::VERTEX,
-        )?;
+        // The already cache-charged GPU buffer is its own mapped cold upload
+        // target. Reconstruct one32B vertex on the stack, avoiding an uncharged
+        // full display-position Vec during initial upload and device recovery.
+        let bytes = model
+            .vertices
+            .len()
+            .checked_mul(32)
+            .context("landmark vertex upload size overflow")?;
+        ensure!(
+            bytes != 0 && bytes as u64 <= self.device.limits().max_buffer_size,
+            "landmark vertex upload device bound"
+        );
+        let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("authored landmark vertices"),
+            size: bytes as u64,
+            usage: wgpu::BufferUsages::VERTEX,
+            mapped_at_creation: true,
+        });
+        {
+            let mut mapped = vertices
+                .get_mapped_range_mut(..)
+                .context("landmark vertex cold mapping")?;
+            for at in 0..model.vertices.len() {
+                let vertex = model
+                    .display_vertex(at)
+                    .context("landmark authoritative position/attribute domain")?;
+                mapped
+                    .slice(at * 32..(at + 1) * 32)
+                    .copy_from_slice(bytemuck::bytes_of(&vertex));
+            }
+        }
+        vertices.unmap();
         let indices = crate::buffer_upload::create(
             &self.device,
             "authored landmark original indices",

@@ -212,7 +212,10 @@ fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
         .unwrap();
     let world = &tile.world;
     let bank = &world.landmarks;
-    assert!(bank.attempted,"current-World unsupported offers must settle before optional replanning");
+    assert!(
+        bank.attempted,
+        "current-World unsupported offers must settle before optional replanning"
+    );
     assert_eq!(
         bank.replacements
             .iter()
@@ -355,5 +358,241 @@ fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
         bank.gpu_bytes(),
         ir.stats().triangles,
         ir.stats().vertices
+    );
+}
+
+#[test]
+fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget() {
+    use crate::{
+        native_wires::Coverage,
+        streaming::{Budget, Cache, Demand},
+    };
+    use sop_core::play::{Ground, foot_blocked};
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files(public.join("data/praha_now"));
+    let assets = Files(public);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        crate::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let id = TileId(57, 64);
+    let donor = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .with_source_ground()
+        .build_with_sources(index.clone(), Some(sources.clone()))
+        .unwrap();
+    let mut cache = Cache::new(Budget {
+        cpu_bytes: 768 * 1024 * 1024,
+        gpu_bytes: 512 * 1024 * 1024,
+        ..Default::default()
+    })
+    .unwrap();
+    cache
+        .reconcile([Demand {
+            tile: id,
+            priority: 0,
+            required: true,
+        }])
+        .unwrap();
+    let ticket = cache.requests()[0];
+    let donor_bytes = donor.cpu_budget_bytes;
+    let coverage = [Coverage::from_prepared_ground(ticket, &donor).unwrap()];
+    assert!(cache.finish(ticket, Ok((donor, donor_bytes))));
+    assert!(cache.coarse_ready(ticket, 0));
+    let mut input = ready(TileBytes::fetch(&files, &index, TileId(56, 64))).unwrap();
+    ready(input.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+    ready(input.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], &coverage))
+        .unwrap();
+    let home = input
+        .with_standing_request(crate::standing_trees::Request::Requested)
+        .with_land_use_request(crate::land_use::Request::Requested)
+        .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+        .with_static_tram_request(crate::static_tram::Request::Requested)
+        .build_r1_with_coverage(
+            index.clone(),
+            Some(sources.clone()),
+            Some(catalogue.clone()),
+            &coverage,
+            || false,
+        )
+        .unwrap();
+    assert!(home.world.landmarks.errors.is_empty());
+    assert_eq!(home.world.tiles.len(), 1);
+    assert_eq!(
+        home.world
+            .landmarks
+            .replacements
+            .iter()
+            .map(|m| m.model.name.as_ref())
+            .collect::<Vec<_>>(),
+        ["tyn", "radnice", "mikulas", "hus", "sloup"]
+    );
+    assert!(home.cpu_budget_bytes <= crate::tile_job::physics_budget::RETAINED_BYTES);
+    assert!(
+        home.land_use.as_ref().unwrap().is_some()
+            && home.mapped_fences.as_ref().unwrap().is_some()
+            && home.static_tram.as_ref().unwrap().is_some()
+    );
+    let tyn = &home.world.landmarks.replacements[0];
+    assert_eq!(tyn.parents.len(), 924);
+    assert_eq!(tyn.partial_solids, [35]);
+    assert_eq!(tyn.houses, [92]);
+    assert_eq!(tyn.neighbors.len(), 1);
+    let patch = &tyn.neighbors[0];
+    let donor = cache.resident(id).unwrap().payload.as_ref().unwrap();
+    assert!(patch.changed_cells() > 0 && patch.prepared_owner(&donor.world));
+    assert!(patch.current_source(ticket, donor.source_digest, &donor.world));
+    // A later actual IR/source recapture transfers these SAME decoded assets;
+    // they stay in the worker total, never the48MiB terrain decoder category.
+    let mut again = ready(TileBytes::fetch(&files, &index, TileId(56, 64))).unwrap();
+    ready(again.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+    ready(again.fetch_landmarks_with_neighbors(
+        &assets,
+        &files,
+        &index,
+        &sources,
+        &home.world.landmarks.replacements,
+        &coverage,
+    ))
+    .unwrap();
+    let recaptured = again
+        .with_standing_request(crate::standing_trees::Request::Requested)
+        .with_land_use_request(crate::land_use::Request::Requested)
+        .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+        .with_static_tram_request(crate::static_tram::Request::Requested)
+        .build_r1_with_coverage(
+            index.clone(),
+            Some(sources.clone()),
+            Some(catalogue),
+            &coverage,
+            || false,
+        )
+        .unwrap();
+    assert!(recaptured.world.landmarks.errors.is_empty());
+    assert_eq!(recaptured.cpu_budget_bytes, home.cpu_budget_bytes);
+    assert!(
+        home.world
+            .landmarks
+            .replacements
+            .iter()
+            .zip(&recaptured.world.landmarks.replacements)
+            .all(|(a, b)| Arc::ptr_eq(&a.model, &b.model))
+    );
+    let mut false_digest = donor.source_digest;
+    false_digest[0] ^= 1;
+    assert!(!patch.current_source(ticket, false_digest, &donor.world));
+    struct East<'a> {
+        world: &'a crate::bounded::World,
+        patch: &'a crate::landmarks::NeighborGrid,
+    }
+    impl Ground for East<'_> {
+        fn height(&self, x: f64, y: f64) -> f64 {
+            self.world.ground(x, y)
+        }
+        fn solid(&self, x: f64, y: f64) -> bool {
+            self.world.blocked_with_base(x, y, self.patch.base_at(x, y))
+        }
+        fn cell_at(&self, x: f64, y: f64, l: i32, z: f64) -> u8 {
+            self.world
+                .cell_at_with_base(x, y, l, z, self.patch.base_at(x, y))
+        }
+    }
+    let east = East {
+        world: &donor.world,
+        patch,
+    };
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&ready(files.read("tiles/57_64.json")).unwrap()).unwrap();
+    let path = metadata["walk"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "25660107>8600037681>0")
+        .unwrap()["pts"]
+        .as_array()
+        .unwrap();
+    for pair in path.windows(2) {
+        let a = [pair[0][0].as_f64().unwrap(), pair[0][1].as_f64().unwrap()];
+        let b = [pair[1][0].as_f64().unwrap(), pair[1][1].as_f64().unwrap()];
+        for n in 0..=64 {
+            let f = n as f64 / 64.;
+            let p = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+            assert!(
+                !foot_blocked(&east, p[0], p[1]),
+                "actual Tyn eastern Source walk blocked {p:?}"
+            );
+        }
+    }
+    // Both unrelated partial-row cells and every cell outside the genuine
+    // footprint/model envelope remain precisely the current donor's grid.
+    let entry = sources
+        .landmark_entries(id)
+        .unwrap()
+        .find(|e| e.name == "tyn")
+        .unwrap();
+    let bounds = donor.world.bounds;
+    let mut protected = 0;
+    for row in 0..500 {
+        for col in 0..500 {
+            let p = [
+                bounds[0] + col as f64 * 0.5 + 0.25,
+                bounds[1] + row as f64 * 0.5 + 0.25,
+            ];
+            let authored = p[0] + 0.25 >= tyn.model.bounds[0][0]
+                && p[0] - 0.25 <= tyn.model.bounds[1][0]
+                && p[1] + 0.25 >= -tyn.model.bounds[1][2]
+                && p[1] - 0.25 <= -tyn.model.bounds[0][2];
+            if !authored
+                && !entry
+                    .polygons
+                    .iter()
+                    .any(|r| crate::bounded::in_polygon(r, p[0], p[1]))
+            {
+                assert!(patch.base_at(p[0], p[1]).is_none());
+                protected += 1;
+            }
+        }
+    }
+    let digest = donor.source_digest;
+    drop(coverage);
+    cache.reconcile([]).unwrap();
+    cache
+        .reconcile([Demand {
+            tile: id,
+            priority: 0,
+            required: true,
+        }])
+        .unwrap();
+    let returned_ticket = cache.requests()[0];
+    assert_ne!(ticket, returned_ticket);
+    let returned = ready(TileBytes::fetch(&files, &index, id))
+        .unwrap()
+        .with_source_ground()
+        .build_with_sources(index.clone(), Some(sources))
+        .unwrap();
+    assert_eq!(returned.source_digest, digest);
+    assert!(!patch.prepared_owner(&returned.world));
+    assert!(patch.current_source(returned_ticket, returned.source_digest, &returned.world));
+    let ir = home.physics.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(
+        ir.layers()
+            .iter()
+            .filter(|l| l.provenance() == crate::physics_source::Provenance::Landmark)
+            .map(|l| l.triangles().len() + l.degenerate_triangles())
+            .sum::<usize>(),
+        68560
+    );
+    eprintln!(
+        "whole Tyn five-family CPU={} east changed={} other protected={} IR={:?}",
+        home.cpu_budget_bytes,
+        patch.changed_cells(),
+        protected,
+        ir.stats()
     );
 }

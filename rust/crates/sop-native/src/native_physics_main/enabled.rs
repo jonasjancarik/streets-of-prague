@@ -140,6 +140,7 @@ pub struct State {
     knocks: u64,
     last_knocks: Vec<crate::native_physics::Knock>,
     step_required:[Option<TileId>;16],
+    landmark_required:Option<TileId>,
     step_wait:Option<&'static str>,
 }
 impl Drop for State {
@@ -267,6 +268,7 @@ impl State {
             knocks: 0,
             last_knocks: Vec::new(),
             step_required:[None;16],
+            landmark_required:None,
             bin_support:None,
             step_wait:None,
         }
@@ -344,6 +346,22 @@ impl State {
         if !self.requested{return Ok(true);}
         let Some(scene)=&self.scene else{return Ok(true);};
         scene.can_retire_step(epoch,flight,walker).map_err(|e|anyhow::anyhow!("actual doorway support lifetime: {e:?}"))
+    }
+    pub fn landmark_supported(&self,map:&Arc<MapIndex>,bounds:[[f64;3];2],walker:Option<[f64;2]>)->Result<bool>{
+        let Some(scene)=self.scene.as_ref().filter(|_|self.requested)else{return Ok(false);};
+        scene.landmark_supported(self.epoch,map,bounds,walker).map_err(|e|anyhow::anyhow!("actual landmark static-source support: {e:?}"))
+    }
+    pub fn plan_landmark_source(&mut self,map:&Arc<MapIndex>,tile:Option<TileId>)->Result<()> {
+        if !self.requested||self.scene.is_none(){self.landmark_required=None;return Ok(());}
+        ensure!(self.map.as_ref().is_some_and(|own|Arc::ptr_eq(own,map)),"landmark Scene map owner");
+        if let Some(tile)=tile {
+            let p=[(f64::from(tile.0)+0.5)*map.tile-map.origin[0],(f64::from(tile.1)+0.5)*map.tile-map.origin[1]];
+            ensure!(self.coverage.as_ref().and_then(|c|c.at(p))==Some(tile),"landmark actual home Source tile");
+            let added=!self.required.iter().any(|d|d.tile==tile);
+            self.add_demand(tile)?;
+            if added{self.ready=false;}
+        }
+        self.landmark_required=tile;Ok(())
     }
     pub fn plan_board_sources(&mut self,epoch:u64,boards:&[Arc<sop_world::building_close::Board>])->Result<()>{
         if !self.requested||self.scene.is_none(){return Ok(());}
@@ -739,6 +757,7 @@ impl State {
         self.home = Some(home);
         self.home_rows = home_rows;
         self.bin_support = None;
+        self.landmark_required=None;
         self.scene = Some(scene);
         self.assets = Some(assets);
         self.map = Some(index);
@@ -792,6 +811,7 @@ impl State {
         }
         let steps=self.step_required;
         for tile in steps.into_iter().flatten(){self.add_demand(tile)?;}
+        if let Some(tile)=self.landmark_required{self.add_demand(tile)?;}
         if let Some(tile)=self.bin_support {self.add_demand(tile)?;}
         self.coverage
             .as_ref()
@@ -1186,6 +1206,7 @@ impl State {
     }
     pub fn status(&self) -> serde_json::Value {
         let mut status=serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_ref().map(Scene::r2_status),"trunks":self.scene.as_ref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_ref().map(Scene::step_status),"boards":self.scene.as_ref().map(Scene::board_status),"shelters":self.scene.as_ref().map(Scene::shelter_status),"benches":self.scene.as_ref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":self._charge.as_ref().map_or(0,|c|c.bytes()),"owner_record_reservation_bytes":record_budget(self.r2_requested),"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+scene_inline_bytes()+128*1024+if self.r2_requested{Scene::r2_record_capacity_bytes(crate::native_physics::Limits::default())}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::shelter_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default())),"shape_reservation_limit_bytes":shape_budget(self.r2_requested),"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|_|CookLimits::default().reservation_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {p.scene_reservation_bytes}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_ref().map(Scene::status),"installed":self.scene.as_ref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_ref().map(Scene::poses)});
+        status["landmark_source_home"] = serde_json::json!(self.landmark_required);
         status["bin_support_wait"]=serde_json::to_value(self.bin_support).expect("serializable tile identifier");
         status
     }

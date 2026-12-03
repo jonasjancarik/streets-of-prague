@@ -14,10 +14,17 @@ impl GroundNeighbor{
             p.world.source_ground&&p.source_digest==self.digest&&self.world.as_ptr()==Arc::as_ptr(&p.world)&&self.index.as_ptr()==Arc::as_ptr(&p.world.index))
     }
 }
-pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile)->Result<Option<(Vec<GroundPin>,Vec<GroundNeighbor>)>>{
-    let needed=home.world.passages.required_ground_neighbors();ensure!(needed.len()<=8,"actual passage neighbor bound");
+pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile,landmarks:bool)->Result<Option<(Vec<GroundPin>,Vec<GroundNeighbor>)>>{
+    let mut needed=home.world.passages.required_ground_neighbors().to_vec();
+    if landmarks && let Some(source)=home.source_context.as_ref(){
+        let id=TileId(home.world.tiles[0].metadata.i,home.world.tiles[0].metadata.j);
+        for entry in source.landmark_entries(id)?.filter(|e|e.name=="tyn"&&e.home==Some(id)&&e.tiles.len()==2){
+            for &neighbor in entry.tiles.iter().filter(|&&tile|tile!=id){if !needed.contains(&neighbor){needed.push(neighbor);}}
+        }
+    }
+    ensure!(needed.len()<=8,"actual Source neighbor bound");
     let mut pins=Vec::new();let mut stamps=Vec::new();pins.try_reserve_exact(needed.len())?;stamps.try_reserve_exact(needed.len())?;
-    for &id in needed{
+    for id in needed{
         let Some(row)=cache.resident(id).filter(|r|r.payload.is_some()&&matches!(r.readiness,Readiness::Coarse|Readiness::Fine))else{return Ok(None);};let p=row.payload.as_ref().unwrap();
         if !p.world.source_ground{return Ok(None);}
         ensure!(Arc::ptr_eq(&home.world.index,&p.world.index),"actual passage neighbor map scope changed");

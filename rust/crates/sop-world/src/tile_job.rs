@@ -127,6 +127,18 @@ impl TileBytes {
         ensure!(self.landmarks.is_none(),"landmark asset job already requested");
         self.landmarks=Some(crate::landmarks::Inputs::fetch(assets,index,sources,self.id,previous).await?);self.source_ground_requested=true;Ok(())
     }
+    pub async fn fetch_landmarks_with_neighbors(&mut self,assets:&impl AssetSource,data:&impl AssetSource,index:&Arc<MapIndex>,sources:&crate::tile_sources::TileSources,previous:&[Arc<crate::landmarks::Replacement>],donors:&[crate::native_wires::Coverage])->Result<()> {
+        ensure!(self.landmarks.is_none(),"landmark asset job already requested");
+        let mut input=crate::landmarks::Inputs::fetch_coupled(assets,index,sources,self.id,previous,donors).await?;
+        input.fetch_neighbors(data,index,sources,self.id,donors).await?;
+        self.landmarks=Some(input);self.source_ground_requested=true;Ok(())
+    }
+    pub(crate) fn with_landmark_alias(mut self,model:Arc<crate::models::landmarks::Prepared>)->Self {
+        self.landmarks=Some(crate::landmarks::Inputs::alias(model));self.source_ground_requested=true;self
+    }
+    pub(crate) fn build_landmark_neighbor(self,index:Arc<MapIndex>,sources:Arc<crate::tile_sources::TileSources>,coverage:&[crate::native_wires::Coverage],available:usize)->Result<PreparedTile>{
+        self.build_with_source_allowance(index,Some(sources),coverage,None,false,||false,available)
+    }
     /// Actual owned input buffers at the host's cold landmark IO boundary.
     /// The caller still owns one Source-worker permit across this await.
     pub fn landmark_input_bytes(&self)->Result<usize>{checked_bytes([std::mem::size_of::<Self>(),self.metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facades.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,Vec::capacity)),self.facade_index.as_ref().map_or(0,Vec::capacity),self.passages.retained_bytes(),self.shell.as_ref().map_or_else(|e|e.capacity(),|v|v.as_ref().map_or(0,|p|p.bytes)),self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::held_bytes)])}
@@ -288,7 +300,7 @@ impl TileBytes {
         .await
         .map_err(|e: anyhow::Error| format!("{e:#}"));
     }
-    fn source_digest(&self) -> [u8; 32] {
+    pub(crate) fn source_digest(&self) -> [u8; 32] {
         let mut identity = [0u8; 161];
         identity[0] = u8::from(self.ipr.is_some())
             | u8::from(self.tin.is_some()) << 1
@@ -419,7 +431,7 @@ impl TileBytes {
         )
     }
     pub fn build_with_sources_and_coverage_and_bins_and_physics(
-        mut self,
+        self,
         index: Arc<MapIndex>,
         sources: Option<Arc<crate::tile_sources::TileSources>>,
         coverage: &[crate::native_wires::Coverage],
@@ -427,8 +439,17 @@ impl TileBytes {
         capture_physics: bool,
         cancelled: impl Fn() -> bool,
     ) -> Result<PreparedTile> {
+        let allowance=self.worker_budget.bytes();
+        self.build_with_source_allowance(index,sources,coverage,catalogue,capture_physics,cancelled,allowance)
+    }
+    #[allow(clippy::too_many_arguments,reason="same Source builder with an explicitly bounded remaining parent-worker loan")]
+    fn build_with_source_allowance(
+        mut self,index:Arc<MapIndex>,sources:Option<Arc<crate::tile_sources::TileSources>>,
+        coverage:&[crate::native_wires::Coverage],catalogue:Option<Arc<crate::native_bins::Catalogue>>,
+        capture_physics:bool,cancelled:impl Fn()->bool,allowance:usize,
+    )->Result<PreparedTile>{
         ensure!(!cancelled(), "tile preparation cancelled");
-        let worker_bytes=self.worker_budget.bytes();
+        let worker_bytes=self.worker_budget.bytes().min(allowance);
         self.check_worker_profile()?;
         let source_digest = self.source_digest();
         let decoded_metadata = unpack(&self.metadata)?;
@@ -615,9 +636,11 @@ impl TileBytes {
             .unwrap_or_default();
         drop(captured_levels);
         if source_render {
-            let input=checked_bytes([captured_input,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),
+            let model_pins=self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::retained_model_bytes);
+            let input=checked_bytes([captured_input.checked_sub(model_pins).context("landmark decoded model input ownership")?,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),
                 levels.iter().map(crate::levels::Level::retained_bytes).sum()])?;
             ensure!(input<=physics_budget::INPUT_BYTES,"R1 retained terrain/level input category");
+            ensure!(input.checked_add(model_pins).is_some_and(|n|n<=worker_bytes),"R1 actual terrain/decoded model worker overlap");
             #[cfg(test)]
             eprintln!("R1 retained input category={input}/{} includes encoded facade={}",
                 physics_budget::INPUT_BYTES,self.facade_staging_bytes);
@@ -638,7 +661,7 @@ impl TileBytes {
             if let Some(input)=self.landmarks.take(){
                 let held=input.held_bytes();
                 let live=checked_bytes([captured_input,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),levels.iter().map(crate::levels::Level::retained_bytes).sum()])?.checked_sub(held).context("landmark input phase ownership")?;
-                landmarks=input.prepare(&index,sources.as_deref().context("landmark actual manifest context")?,&tile,&bytes,&decoded_metadata,live,worker_bytes);
+                landmarks=input.prepare(&index,sources.as_ref().context("landmark actual manifest context")?,&tile,&bytes,&decoded_metadata,live,worker_bytes,coverage);
             }
             let mut ipr = Mesh::ipr(&bytes, [tile.r#box[0], tile.r#box[1]], counts)?;
             roofs = crate::roof_surface::RoofSurface::ipr_filtered(&ipr, &bytes,&landmarks.parents())?;
@@ -957,8 +980,8 @@ impl TileBytes {
         // Wires' checked_bytes owns a combined <=256MiB staging category.
         // Encoded/metadata inputs remain in the independently enforced48MiB
         // category. Bins follow it, with their own preallocation64MiB ceiling.
-        ensure!(physics_budget::INPUT_BYTES+4*crate::MAX_ASSET_BYTES<=worker_bytes,"wire phase exceeds admitted worker");
-        let wires = crate::native_wires::prepare(
+        let wire_limit=worker_bytes.checked_sub(physics_budget::INPUT_BYTES).context("wire phase remaining actual worker")?;
+        let wires = crate::native_wires::prepare_with_limit(
             Arc::clone(&world),
             &decoded_metadata,
             sources.as_deref(),
@@ -966,6 +989,7 @@ impl TileBytes {
             coverage,
             source_digest,
             &cancelled,
+            wire_limit,
         );
         if matches!(wires, Err(crate::native_wires::Error::Cancelled)) {
             anyhow::bail!("tile preparation cancelled");
@@ -1021,7 +1045,7 @@ impl TileBytes {
                 // in full by Streaming's residency admission. Their land output
                 // still fits inside this SAME bounded preparation phase.
                 let retained_bytes=if capture_physics {
-                    physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("land remaining R1 packet")?
+                    physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("land remaining R1 packet")?
                 }else{preparation_bytes};
                 let mut prepared=crate::land_use::prepare(&world,&chunks,source_digest,crate::land_use::Budget{preparation_bytes,retained_bytes,prior_work:prior},&cancelled)?;
                 prepared.stats.preparation_peak=prepared.stats.preparation_peak.max(extra_peak);Ok(Some(prepared))
@@ -1032,7 +1056,7 @@ impl TileBytes {
             (||->Result<Option<Box<crate::mapped_fences::Prepared>>>{
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
                 let preparation_bytes=worker_bytes.checked_sub(live).context("mapped fences actual remaining phase")?.min(crate::mapped_fences::PREPARATION_BYTES);
-                let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("mapped fences remaining R1 packet")?}else{preparation_bytes};
+                let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("mapped fences remaining R1 packet")?}else{preparation_bytes};
                 Ok(Some(Box::new(crate::mapped_fences::prepare(&world,source_digest,crate::mapped_fences::Budget{preparation_bytes,retained_bytes},&cancelled)?)))
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
@@ -1041,7 +1065,7 @@ impl TileBytes {
             (||->Result<Option<Box<crate::static_tram::Prepared>>>{
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
                 let preparation_bytes=worker_bytes.checked_sub(live).context("static tram remaining worker phase")?.min(crate::static_tram::PREPARATION_BYTES);
-                let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("static tram remaining R1 packet")?}else{preparation_bytes};
+                let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("static tram remaining R1 packet")?}else{preparation_bytes};
                 Ok(Some(Box::new(crate::static_tram::prepare(&world,source_digest,crate::static_tram::Budget{preparation_bytes,retained_bytes},&cancelled)?)))
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
@@ -1051,11 +1075,14 @@ impl TileBytes {
             // Actual encoded inputs/final owners remain live during this preparation.
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
             let phase=worker_bytes.checked_sub(live).context("Charles remaining phase")?.min(crate::street_lamps::rails::PREPARATION_BYTES);
-            let retained=if capture_physics {physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("Charles remaining R1 packet")?}else{crate::street_lamps::rails::RETAINED_BYTES};
+            let retained=if capture_physics {physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("Charles remaining R1 packet")?}else{crate::street_lamps::rails::RETAINED_BYTES};
             Ok(crate::street_lamps::rails::prepare(&world,source_digest,&decoded_metadata,retained,phase,&cancelled)?.map(Box::new))
         })().map_err(|e|format!("{e:#}"));
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,lamp_rails.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;
         ensure!(!cancelled(),"tile preparation cancelled");
+        // Coverage Arcs belong to the still-charged outer worker, never this payload.
+        // Keep their overlap in every phase above; drop only the false retained charge.
+        let cpu_budget_bytes=cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor retained accounting")?;
         #[cfg(test)]
         if capture_physics {eprintln!("R1 retained tile={:?} total={} World={} normal={} facadeOwner={} typed={} IR={} metadata={} meshCapacity={}",
             self.id,cpu_budget_bytes,world.retained_bytes()?,chunks.iter().map(crate::chunks::Chunk::retained_bytes).sum::<usize>(),

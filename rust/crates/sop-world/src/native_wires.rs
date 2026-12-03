@@ -38,9 +38,13 @@ pub struct Coverage {
 impl Coverage {
     /// Same actual world/ticket owner, with the existing precise ground-world
     /// pin charge. No normal chunks or sealed IR are retained by this Arc.
-    pub fn from_prepared_ground(ticket:Ticket,tile:&crate::tile_job::PreparedTile)->Result<Self,Error>{
-        let mut result=Self::from_prepared(ticket,tile)?;
-        result.bytes=tile.ground_world_pin_bytes();Ok(result)
+    pub fn from_prepared_ground(
+        ticket: Ticket,
+        tile: &crate::tile_job::PreparedTile,
+    ) -> Result<Self, Error> {
+        let mut result = Self::from_prepared(ticket, tile)?;
+        result.bytes = tile.ground_world_pin_bytes();
+        Ok(result)
     }
     pub fn from_prepared(
         ticket: Ticket,
@@ -61,7 +65,16 @@ impl Coverage {
                 ticket,
                 source_digest: tile.source_digest,
             },
-            bytes: tile.cpu_budget_bytes.checked_add(tile.world.index.retained_bytes().map_err(|_|Error::Limit)?+2*std::mem::size_of::<usize>()).ok_or(Error::Limit)?,
+            bytes: tile
+                .cpu_budget_bytes
+                .checked_add(
+                    tile.world
+                        .index
+                        .retained_bytes()
+                        .map_err(|_| Error::Limit)?
+                        + 2 * std::mem::size_of::<usize>(),
+                )
+                .ok_or(Error::Limit)?,
         })
     }
     pub(crate) fn world(&self) -> &Arc<World> {
@@ -285,6 +298,35 @@ pub(crate) fn prepare(
     source_digest: [u8; 32],
     cancelled: impl Fn() -> bool,
 ) -> Result<Receipt, Error> {
+    prepare_with_limit(
+        world,
+        json,
+        solids,
+        old_staging,
+        neighbors,
+        source_digest,
+        cancelled,
+        usize::MAX,
+    )
+}
+#[allow(
+    clippy::too_many_arguments,
+    reason = "same source wire recipe within an inherited remaining worker loan"
+)]
+pub(crate) fn prepare_with_limit(
+    world: Arc<World>,
+    json: &[u8],
+    solids: Option<&TileSources>,
+    old_staging: usize,
+    neighbors: &[Coverage],
+    source_digest: [u8; 32],
+    cancelled: impl Fn() -> bool,
+    limit: usize,
+) -> Result<Receipt, Error> {
+    let checked = |parts: &[usize]| -> Result<usize, Error> {
+        let n = crate::streaming::checked_bytes(parts.iter().copied()).map_err(|_| Error::Limit)?;
+        if n > limit { Err(Error::Limit) } else { Ok(n) }
+    };
     if cancelled() {
         return Err(Error::Cancelled);
     }
@@ -320,20 +362,19 @@ pub(crate) fn prepare(
         .iter()
         .try_fold(0usize, |a, n| a.checked_add(n.bytes))
         .ok_or(Error::Limit)?;
-    crate::streaming::checked_bytes([old_staging, pinned_bytes]).map_err(|_| Error::Limit)?;
+    checked(&[old_staging, pinned_bytes])?;
     let context = solids.ok_or(Error::UnreadySolids)?;
     let solid_bound = context
         .wire_solids(tile)
         .map_err(|_| Error::UnreadySolids)?
         .map(|p| 24 + p.len() * 48 + p.iter().map(|r| r.len() * 32).sum::<usize>())
         .sum::<usize>();
-    crate::streaming::checked_bytes([
+    checked(&[
         old_staging,
         pinned_bytes,
         json.len().checked_mul(16).ok_or(Error::Limit)?,
         solid_bound,
-    ])
-    .map_err(|_| Error::Limit)?;
+    ])?;
     let solids = context
         .wire_solids(tile)
         .map_err(|_| Error::UnreadySolids)?;
@@ -387,8 +428,7 @@ pub(crate) fn prepare(
         + 2 * decks.capacity() * std::mem::size_of::<usize>()
         + neighbors.len() * std::mem::size_of::<Provenance>()
         + scratch;
-    crate::streaming::checked_bytes([old_staging, pinned_bytes, staging_bytes])
-        .map_err(|_| Error::Limit)?;
+    checked(&[old_staging, pinned_bytes, staging_bytes])?;
     let initial = 6 * json.len() as u64 + (source_bytes(&source) as u64 / 8) + decks.len() as u64;
     let remaining = MAX_WORK.checked_sub(initial).ok_or(Error::Limit)?;
     // Partition a single existing host budget; neither independent side may
@@ -431,15 +471,14 @@ pub(crate) fn prepare(
     })?;
     let work = initial + work.work + heights.work.get();
     drop(heights);
-    crate::streaming::checked_bytes([
+    checked(&[
         old_staging,
         staging_bytes,
         geometry.retained_bytes()
             + neighbors.len() * std::mem::size_of::<Provenance>()
             + std::mem::size_of::<Receipt>()
             + 2 * std::mem::size_of::<usize>(),
-    ])
-    .map_err(|_| Error::Limit)?;
+    ])?;
     Ok(Receipt {
         geometry,
         tile,

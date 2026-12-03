@@ -15,6 +15,14 @@ struct Named {
 }
 pub struct Inputs {
     files: Vec<Named>,
+    neighbors: Vec<NeighborInput>,
+    alias: bool,
+}
+struct NeighborInput {
+    bytes: Box<crate::tile_job::TileBytes>,
+    ticket: crate::streaming::Ticket,
+    digest: [u8; 32],
+    world: std::sync::Weak<crate::bounded::World>,
 }
 #[derive(Default)]
 pub struct Outcome {
@@ -144,6 +152,16 @@ impl Inputs {
         id: TileId,
         previous: &[Arc<Replacement>],
     ) -> Result<Self> {
+        Self::fetch_coupled(source, index, context, id, previous, &[]).await
+    }
+    pub async fn fetch_coupled(
+        source: &impl AssetSource,
+        index: &Arc<MapIndex>,
+        context: &TileSources,
+        id: TileId,
+        previous: &[Arc<Replacement>],
+        donors: &[crate::native_wires::Coverage],
+    ) -> Result<Self> {
         let mut files = Vec::new();
         let mut encoded = 0usize;
         for entry in context.landmark_entries(id)?.filter(|e| e.home == Some(id)) {
@@ -155,7 +173,15 @@ impl Inputs {
                 !files.iter().any(|e: &Named| e.name == entry.name),
                 "duplicate Source landmark name/home"
             );
-            let input = if entry.tiles.as_slice() != [id] {
+            let coupled = entry.name == "tyn"
+                && entry.home == Some(id)
+                && entry.tiles.as_slice() == [TileId(56, 64), TileId(57, 64)]
+                && donors.iter().any(|d| {
+                    d.provenance().ticket.tile == TileId(57, 64)
+                        && d.world().source_ground
+                        && Arc::ptr_eq(&d.world().index, index)
+                });
+            let input = if entry.tiles.as_slice() != [id] && !coupled {
                 Input::Refused("complete multi-tile landmark ownership pending".into())
             } else if let Some(old) = previous
                 .iter()
@@ -188,22 +214,99 @@ impl Inputs {
                 input,
             });
         }
-        Ok(Self { files })
+        Ok(Self {
+            files,
+            neighbors: Vec::new(),
+            alias: false,
+        })
     }
-    pub fn held_bytes(&self) -> usize {
-        self.files.capacity() * size_of::<Named>()
-            + self
+    pub(crate) fn alias(model: Arc<Prepared>) -> Self {
+        Self {
+            files: vec![Named {
+                name: model.name.to_string(),
+                input: Input::Ready(model),
+            }],
+            neighbors: Vec::new(),
+            alias: true,
+        }
+    }
+    pub async fn fetch_neighbors(
+        &mut self,
+        source: &impl AssetSource,
+        index: &Arc<MapIndex>,
+        context: &TileSources,
+        id: TileId,
+        donors: &[crate::native_wires::Coverage],
+    ) -> Result<()> {
+        for entry in context
+            .landmark_entries(id)?
+            .filter(|e| e.home == Some(id) && e.tiles.len() > 1)
+        {
+            if !self
                 .files
                 .iter()
-                .map(|n| {
-                    n.name.capacity()
-                        + match &n.input {
-                            Input::Encoded(b) => b.capacity(),
-                            Input::Ready(p) => p.retained_bytes() + 2 * size_of::<usize>(),
-                            Input::Refused(e) => e.capacity(),
-                        }
-                })
-                .sum::<usize>()
+                .any(|n| n.name == entry.name && !matches!(n.input, Input::Refused(_)))
+            {
+                continue;
+            }
+            ensure!(
+                entry.name == "tyn" && self.neighbors.is_empty(),
+                "bounded genuine Tyn neighbor inputs"
+            );
+            let donor = donors
+                .iter()
+                .find(|d| d.provenance().ticket.tile == TileId(57, 64))
+                .context("multi-tile landmark actual donor missing")?;
+            let identity = donor.provenance();
+            let bytes =
+                crate::tile_job::TileBytes::fetch(source, index, identity.ticket.tile).await?;
+            ensure!(
+                bytes.source_digest() == identity.source_digest,
+                "multi-tile landmark current donor digest"
+            );
+            self.neighbors.push(NeighborInput {
+                bytes: Box::new(bytes),
+                ticket: identity.ticket,
+                digest: identity.source_digest,
+                world: Arc::downgrade(donor.world()),
+            });
+        }
+        Ok(())
+    }
+    pub fn held_bytes(&self) -> usize {
+        let neighbors = self
+            .neighbors
+            .iter()
+            .map(|n| n.bytes.landmark_input_bytes().unwrap_or(usize::MAX))
+            .fold(0usize, usize::saturating_add);
+        (self.neighbors.capacity() * size_of::<NeighborInput>())
+            .saturating_add(neighbors)
+            .saturating_add(self.files.capacity() * size_of::<Named>())
+            .saturating_add(
+                self.files
+                    .iter()
+                    .map(|n| {
+                        n.name.capacity()
+                            + match &n.input {
+                                Input::Encoded(b) => b.capacity(),
+                                Input::Ready(p) => p.retained_bytes() + 2 * size_of::<usize>(),
+                                Input::Refused(e) => e.capacity(),
+                            }
+                    })
+                    .sum::<usize>(),
+            )
+    }
+    /// Existing immutable decoded assets are transferred to the resulting
+    /// World. Their escaping pins remain in the SAME worker total, but are not
+    /// terrain/level decoder inputs or a new48MiB allowance.
+    pub(crate) fn retained_model_bytes(&self) -> usize {
+        self.files
+            .iter()
+            .map(|n| match &n.input {
+                Input::Ready(p) => p.retained_bytes() + 2 * size_of::<usize>(),
+                _ => 0,
+            })
+            .sum()
     }
     #[allow(
         clippy::too_many_arguments,
@@ -212,18 +315,21 @@ impl Inputs {
     pub fn prepare(
         self,
         index: &Arc<MapIndex>,
-        context: &TileSources,
+        context: &Arc<TileSources>,
         tile: &TileMetadata,
         raw: &[u8],
         metadata: &[u8],
         other_live: usize,
         budget: usize,
+        coverage: &[crate::native_wires::Coverage],
     ) -> Outcome {
         let mut out = Outcome {
             attempted: true,
             ..Default::default()
         };
         let held = self.held_bytes();
+        let mut neighbors = self.neighbors;
+        let alias = self.alias;
         for named in self.files {
             let prepared = (|| -> Result<Arc<Replacement>> {
                 let entry = context
@@ -275,9 +381,37 @@ impl Inputs {
                             .is_some_and(|n| n <= budget),
                     "landmark plan actual remaining worker envelope"
                 );
-                Ok(Arc::new(Replacement::prepare(
-                    index, entry, tile, raw, metadata, model,
-                )?))
+                let mut replacement =
+                    Replacement::prepare(index, entry, tile, raw, metadata, model)?;
+                if entry.tiles.len() > 1 && !alias {
+                    ensure!(
+                        neighbors.len() == 1,
+                        "complete multi-tile landmark donor preparation pending"
+                    );
+                    let neighbor = neighbors.remove(0);
+                    let live = crate::streaming::checked_bytes([
+                        other_live,
+                        held,
+                        out.retained_bytes(),
+                        replacement.retained_bytes(),
+                        64 * 1024,
+                    ])?;
+                    let available = budget
+                        .checked_sub(live)
+                        .context("landmark neighbor remaining worker")?;
+                    replacement.neighbors.push(NeighborGrid::prepare(
+                        *neighbor.bytes,
+                        neighbor.ticket,
+                        neighbor.digest,
+                        neighbor.world,
+                        index,
+                        context,
+                        replacement.model.clone(),
+                        coverage,
+                        available,
+                    )?);
+                }
+                Ok(Arc::new(replacement))
             })();
             match prepared {
                 Ok(p) => out.replacements.push(p),
