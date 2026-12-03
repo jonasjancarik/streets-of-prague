@@ -446,11 +446,15 @@ impl Streaming {
     }
     pub fn physics_map_scope(&self)->Option<&Arc<crate::native_physics_main::MapScope>>{self.map_scope.as_ref()}
     pub fn physics_tile_complete(&mut self,ticket:Ticket) {self.physics_jobs.remove(&ticket);self.restore_r1_worker();}
+    fn r1_worker_budget(&self) -> sop_world::tile_job::physics_budget::WorkerBudget {
+        sop_world::tile_job::physics_budget::WorkerBudget::for_facade_cache(self.facades.is_some())
+    }
     pub(crate) fn restore_r1_worker(&mut self) {
         if self.map_scope.is_some() {
-            self.worker_pool.restore(
+            self.worker_pool.restore_with_budget(
                 &self.cache,
                 !self.physics_jobs.is_empty() || self.upgrades.active(),
+                self.r1_worker_budget(),
             );
         }
     }
@@ -475,7 +479,7 @@ impl Streaming {
             "direct_cook_worker_reservation_bytes":self.worker_pool.lent_bytes(),
             "optional_source_worker_reservation_bytes":self.worker_pool.optional_bytes(),
             "shared_map_scope":self.map_scope.as_ref().map(|s|s.status()),
-            "captured_worker_reservation_bytes":self.physics_jobs.len()*sop_world::tile_job::physics_budget::WORKER_BYTES,
+            "captured_worker_reservation_bytes":self.physics_jobs.len()*self.r1_worker_budget().bytes(),
             "cache_cpu_bytes_including_temporary":self.cache.counts().cpu_bytes,
             "cancelled_jobs":self.physics_jobs.values().filter(|c|c.load(std::sync::atomic::Ordering::Acquire)).count(),"upgrade":self.r1_upgrade_status(),"cpu_admission":self.cpu_admission_status()})
     }
@@ -554,6 +558,12 @@ impl Streaming {
             p.retire_unused()?;
             self.update_r1_upgrade(p,renderer,&mut bytes_left,eye)?;
         }
+        // A completed final source/cook changes CPU priority at this SAME
+        // boundary. Physics mode or a renderer hold cannot retain idle credit.
+        let cpu_needed=physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache));
+        let busy=!self.physics_jobs.is_empty()||self.upgrades.active()||physics.as_deref().is_some_and(|p|p.pending_jobs()!=0);
+        let bootstrap=!cpu_needed&&(load_target.is_some()||physics.as_deref().is_some_and(|p|p.awaiting_configuration()));
+        if self.worker_pool.set_phase(cpu_needed,bootstrap,busy){self.last_demand=None;}
         self.restore_r1_worker();
         if self
             .last_demand
@@ -641,6 +651,7 @@ impl Streaming {
         let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu)>;2]=[None,None];
         let mut reserved=0;
+        let worker_budget=self.r1_worker_budget();
         let mut idle_worker=self.take_r1_worker();
         let worker_lent=self.r1_worker_lent();
         let optional_worker=self.worker_pool.optional_jobs()!=0;
@@ -657,11 +668,12 @@ impl Streaming {
             }
             // Preserve the existing conservative capture worker overlap.
             if let Some(rejected)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)
-                && cache.cpu_headroom()<(if idle_worker.is_some(){0}else{sop_world::tile_job::physics_budget::WORKER_BYTES}).saturating_add(rejected.needed_bytes){return false;}
+                && cache.cpu_headroom()<(if idle_worker.is_some(){0}else{worker_budget.bytes()}).saturating_add(rejected.needed_bytes){return false;}
             // One bounded source cook at a time; ordinary work may use the
             // other shared slot. Idle credit is lent, never reserved twice.
             if worker_lent || optional_worker || reserved!=0 || !self.physics_jobs.is_empty() || self.upgrades.active(){return false;}
-            let Some(permit)=idle_worker.take().or_else(||cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)) else{return false;};
+            let Some(permit)=idle_worker.take().or_else(||cache.reserve_temporary_cpu(worker_budget.bytes())) else{return false;};
+            if permit.bytes()<worker_budget.bytes(){idle_worker=Some(permit);return false;}
             permits[reserved]=Some((ticket,permit));reserved+=1;
             true
         });
@@ -675,6 +687,7 @@ impl Streaming {
             let map_scope=self.map_scope.clone();
             let permit=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_)|*t==ticket)).and_then(Option::take).map(|(_,permit)|permit);
             anyhow::ensure!(capture==permit.is_some(),"R1 capture reservation mismatch");
+            anyhow::ensure!(permit.as_ref().is_none_or(|p|p.bytes()>=worker_budget.bytes()),"R1 capture recipe not reserved");
             let retry_permit=retry_permits.iter_mut().find(|p|p.as_ref().is_some_and(|p|p.ticket()==ticket)).and_then(Option::take);
             let retry_scope=retry_permit.as_ref().map(|_|self._cpu_admission_charge.clone());
             let cancel=capture.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
@@ -689,7 +702,7 @@ impl Streaming {
                     let build_scope=map_scope.clone();
                     let (result,_build_scope)=tokio::task::spawn_blocking(move|| {
                         let begin=Instant::now();
-                        let result=if capture {bytes.build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||false)};
+                        let result=if capture {bytes.with_worker_budget(worker_budget).build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||false)};
                         trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));(result,build_scope)
                     }).await?;
                     result

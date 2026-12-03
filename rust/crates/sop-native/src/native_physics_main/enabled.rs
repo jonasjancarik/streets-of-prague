@@ -26,6 +26,23 @@ const HOME: TileId = TileId(2, 1);
 // Reserve this native Scene share from the existing 768 MiB cache before
 // optional scenery; do not lower collider fidelity or increase that cache.
 use super::SCENE_RESERVATION;
+fn cook_worker_bytes(
+    tile: &PreparedTile,
+    source: &sop_world::physics_source::Prepared,
+) -> Result<usize> {
+    let conversion = Cooked::conversion_bytes(source)
+        .map_err(|e| anyhow::anyhow!("R1 converted input preflight: {e:?}"))?;
+    let bytes = tile
+        .cpu_budget_bytes
+        .checked_add(conversion)
+        .and_then(|n| n.checked_add(CookLimits::default().reservation_bytes))
+        .context("R1 source/conversion/construction pin overflow")?;
+    ensure!(
+        bytes <= sop_world::tile_job::physics_budget::WORKER_BYTES,
+        "R1 sealed cook staging exceeds shared worker envelope"
+    );
+    Ok(bytes)
+}
 const SHAPES: usize = SCENE_RESERVATION - crate::native_physics::OWNER_RECORD_BYTES;
 // Final shape topology plus bounded host records. Sealed-worker conversion
 // overlap is separately charged beside its escaping source pin. Backend opaque
@@ -356,6 +373,48 @@ impl State {
             .unwrap()
             .prepare_install(epoch, ticket, cooked)
             .map_err(|e| anyhow::anyhow!("R1 checked upgrade install: {e:?}"))
+    }
+    /// Validate the candidate before excluding it from the CURRENT required
+    /// work census. A completed final capture needs no hypothetical next full
+    /// capture credit; sealed-but-uninstalled sources need their exact cook pin.
+    /// Unknown/unsealed current demand still keeps the complete admitted recipe.
+    pub fn preparation_after_upgrade(
+        &self,
+        cache: &Cache<PreparedTile>,
+        ticket: Ticket,
+        cooked: &Cooked,
+        budget: sop_world::tile_job::physics_budget::WorkerBudget,
+    ) -> Result<usize> {
+        self.check_upgrade_install(self.epoch, ticket, cooked)?;
+        let scene = self.scene.as_ref().context("R1 next phase Scene absent")?;
+        let mut bytes = 0;
+        for demand in &self.required {
+            if demand.tile == ticket.tile {
+                continue;
+            }
+            let Some(r) = cache.resident(demand.tile) else {
+                bytes = bytes.max(budget.bytes());
+                continue;
+            };
+            let Some(p) = &r.payload else {
+                bytes = bytes.max(budget.bytes());
+                continue;
+            };
+            let Some(source) = p
+                .physics
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("R1 required tile {:?}: {e}", r.ticket.tile))?
+                .as_ref()
+            else {
+                bytes = bytes.max(budget.bytes());
+                continue;
+            };
+            source.check_world(&p.world.index, &p.world, r.ticket.tile, p.source_digest)?;
+            if !scene.matches_source(r.ticket, source) {
+                bytes = bytes.max(cook_worker_bytes(p, source)?);
+            }
+        }
+        Ok(bytes)
     }
     pub fn retire_unused(&mut self) -> Result<()> {
         let Some(scene) = self.scene.as_mut() else {
@@ -726,15 +785,7 @@ impl State {
             }
             let conversion_bytes = Cooked::conversion_bytes(source)
                 .map_err(|e| anyhow::anyhow!("R1 converted input preflight: {e:?}"))?;
-            let pin_bytes = p
-                .cpu_budget_bytes
-                .checked_add(conversion_bytes)
-                .and_then(|n| n.checked_add(CookLimits::default().reservation_bytes))
-                .context("R1 source/conversion/construction pin overflow")?;
-            ensure!(
-                pin_bytes <= sop_world::tile_job::physics_budget::WORKER_BYTES,
-                "R1 sealed cook staging exceeds shared worker envelope"
-            );
+            let pin_bytes = cook_worker_bytes(p,source)?;
             let pin=if let Some(credit)=credit.filter(|c|cache.owns_temporary_cpu(c)&&c.bytes()>=pin_bytes){
                 // Reuse the already charged cook lane, including an escaping
                 // Source/converted-input pin. Arc keeps it charged through

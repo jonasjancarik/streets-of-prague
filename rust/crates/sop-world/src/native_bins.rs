@@ -21,7 +21,7 @@ const MAX_SURVEY_ROWS: usize = 262_144;
 const MAX_SURVEY_ENCODED: usize = 2 * 1024 * 1024;
 const MAX_SURVEY_DECODED: usize = 4 + MAX_SURVEY_ROWS * 9;
 const MAX_BINS: usize = 1024;
-const MAX_PREP: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_PREP: usize = 64 * 1024 * 1024;
 #[derive(Clone, Copy)]
 struct Row {
     index: u32,

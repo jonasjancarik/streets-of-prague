@@ -2,6 +2,7 @@
 //! Temporary topology only; UV.x is published after every fallible step succeeds.
 use crate::{MaterialFamily, Mesh};
 use std::{collections::HashMap, mem::size_of};
+pub const SCRATCH_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Error {
@@ -30,7 +31,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             corners: 262144,
-            bytes: 32 * 1024 * 1024,
+            bytes: SCRATCH_BYTES,
             work: 10_000_000,
         }
     }
@@ -325,6 +326,7 @@ pub(crate) fn apply_family(
 /// Existing worker/capture reservations supplied by the actual TileJob owner.
 #[derive(Clone, Copy, Debug)]
 pub struct PreparationBudget {
+    pub(crate) phase_limit: usize,
     pub(crate) external_bytes: usize,
     pub(crate) phase_base: usize,
 }
@@ -355,7 +357,6 @@ pub(crate) fn prepare_optional_family(
     cancel: &dyn Fn() -> bool,
     family: MaterialFamily,
 ) -> Receipt {
-    const CAP: usize = 384 * 1024 * 1024;
     let mut receipt = Receipt {
         error: Some(Error::Unbudgeted),
         stats: None,
@@ -367,11 +368,13 @@ pub(crate) fn prepare_optional_family(
     };
     let result = (|| -> Result<Stats, Error> {
         let b = budget.ok_or(Error::Unbudgeted)??;
+        let cap=b.phase_limit;
+        if cap>384*1024*1024 {return Err(Error::Limit);}
         let live = live?;
         receipt.phase_base = b.phase_base;
         receipt.live_before = Some(live.checked_add(b.external_bytes).ok_or(Error::Limit)?);
-        let available = CAP.checked_sub(b.phase_base).ok_or(Error::Limit)?.min(
-            CAP.checked_sub(receipt.live_before.ok_or(Error::Invalid)?)
+        let available = cap.checked_sub(b.phase_base).ok_or(Error::Limit)?.min(
+            cap.checked_sub(receipt.live_before.ok_or(Error::Invalid)?)
                 .ok_or(Error::Limit)?,
         );
         let limits = Limits {

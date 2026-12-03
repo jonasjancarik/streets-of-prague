@@ -88,6 +88,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     let scope=crate::native_physics_main::MapScope::prepare(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue,&cache).unwrap();
     let shared_bytes=scope.bytes();
     let work = Work {
+        budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum,
         key: key.clone(),
         cancel: Arc::new(AtomicBool::new(false)),
         permit,

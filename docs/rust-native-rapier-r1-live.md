@@ -1,5 +1,41 @@
 # R1 mapped-bin integration, awaiting device acceptance
 
+## Current worker admission, 3 December
+
+The active uncached Source profile uses the admitted Generated recipe: 336 MiB
+capture categories plus the unchanged 32 MiB pavement scratch,368 MiB total.
+Maximum remains 384 MiB for offline facade caches and existing default callers.
+A Generated builder rejects archive buffers before preparation. The same typed
+budget flows through TIN, pavement and paved areas, shell, passage, normal/final
+partition, trees, land, fences, static trams, rails and facade phase preflights.
+Wires retain their combined 256 MiB staging category beside 48 MiB inputs; bins
+follow with their 64 MiB preparation category, also within 368 MiB. The native cook
+checks actual tile + converted arrays +64 MiB construction before allocating.
+These are owned-buffer reservations; existing component/data limits and the
+96 MiB packet,96/94/2 MiB Scene and768 MiB cache partitions stay in force.
+
+Current required work controls postpublication headroom. The real cooked
+candidate is checked before excluding its tile: another unknown/unsealed
+required source keeps the full selected capture recipe; another sealed but
+uninstalled source needs its exact tile/conversion/64 MiB cook pin; completed
+current sources need no hypothetical next worker. Cache still validates old,
+candidate, retained delta, temporary owners and the real next phase. The pool
+refreshes this priority immediately after publication and preserves escaping
+loans through acknowledgement. Future demand must pass ordinary admission.
+
+Failed bus receipt 1796257764611-12976 stays failed. Its 417,493,446B cache leaves
+387,812,922B, admitting 368 MiB but not 384 MiB. Actual 52_60 grows from 14,204,320B
+to 22,101,324B, so reserving another full capture would reach 811,266,418B and
+correctly refuses. This candidate completes all current missing captures and is
+already cooked; exact transfer instead leaves 425,390,450B. A CPU check preserves
+that hypothetical-next failure, verifies the transfer and verifies future full
+capture still refuses until normal admission can provide its credit. Complete
+render attributes/indices/policies and sealed IR match the same input built with
+the maximum recipe; shell/tree/land/fence/tram content remains present. Live bus
+continuation still needs the combined native candidate. The earlier capture
+recipes/results below remain historical; blanket idle-worker requirements are
+superseded by this current-work policy.
+
 ## First live startup failure, 1 December
 
 Receipt `docs/evidence/rust-playable-route/1796147838104-13468` remains failed

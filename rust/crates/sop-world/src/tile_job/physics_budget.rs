@@ -3,6 +3,29 @@
 use super::*;
 use std::io::Read;
 pub const WORKER_BYTES: usize = 384 * 1024 * 1024;
+pub const CAPTURE_BYTES: usize = 336 * 1024 * 1024;
+/// Same geometry recipe plus the unchanged Source pavement scratch. Offline
+/// facade buffers use the separately qualified maximum recipe instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerBudget {
+    Maximum,
+    Generated,
+}
+impl WorkerBudget {
+    pub const fn for_facade_cache(cache: bool) -> Self {
+        if cache {
+            Self::Maximum
+        } else {
+            Self::Generated
+        }
+    }
+    pub const fn bytes(self) -> usize {
+        match self {
+            Self::Maximum => WORKER_BYTES,
+            Self::Generated => CAPTURE_BYTES + crate::pavement_laying::SCRATCH_BYTES,
+        }
+    }
+}
 pub const READ_BYTES: usize = 2 * 1024 * 1024;
 const METADATA: usize = 256 * 1024;
 const IPR: usize = 1024 * 1024;
@@ -25,7 +48,7 @@ pub struct FacadePhases {
     pub splice: usize,
     pub partition: usize,
 }
-fn phase_sum(parts: impl IntoIterator<Item = usize>) -> Result<usize> {
+pub(super) fn phase_sum(parts: impl IntoIterator<Item = usize>) -> Result<usize> {
     parts.into_iter().try_fold(0usize, |sum, n| {
         sum.checked_add(n).context("R1 phase byte overflow")
     })
@@ -36,6 +59,21 @@ pub fn facade_phases(
     world_vertices: usize,
     p: &crate::facade_route::Plan,
 ) -> Result<FacadePhases> {
+    facade_phases_with_budget(
+        encoded,
+        persistent,
+        world_vertices,
+        p,
+        WorkerBudget::Maximum,
+    )
+}
+pub(super) fn facade_phases_with_budget(
+    encoded: usize,
+    persistent: usize,
+    world_vertices: usize,
+    p: &crate::facade_route::Plan,
+    budget: WorkerBudget,
+) -> Result<FacadePhases> {
     ensure!(
         world_vertices <= 262_144 && p.normal_vertices <= 3_000_000,
         "R1 facade phase vertex bound"
@@ -45,7 +83,7 @@ pub fn facade_phases(
         .context("R1 facade vertex overflow")?;
     let phases = FacadePhases {
         // Original bounded capture recipe totals336MiB; keep facade Vecs live.
-        capture: phase_sum([336 * 1024 * 1024, encoded])?,
+        capture: phase_sum([CAPTURE_BYTES, encoded])?,
         prepare: phase_sum([persistent, p.prepare_peak])?,
         apply: phase_sum([persistent, p.apply_peak, p.normal_vertices * 44])?,
         splice: phase_sum([
@@ -76,7 +114,7 @@ pub fn facade_phases(
             phases.partition
         ]
         .into_iter()
-        .all(|n| n <= WORKER_BYTES),
+        .all(|n| n <= budget.bytes()),
         "R1 facade phase exceeds384MiB: {phases:?}"
     );
     Ok(phases)
@@ -163,6 +201,7 @@ impl TileBytes {
         cancelled: impl Fn() -> bool,
     ) -> Result<PreparedTile> {
         ensure!(!cancelled(), "R1 tile cancelled");
+        self.check_worker_profile()?;
         // Optional fetch failure can already have destroyed its cache Vec.
         // Charge only actual live buffers; keep its explicit error diagnostic.
         self.facade_staging_bytes = self
@@ -173,7 +212,7 @@ impl TileBytes {
             .map_or(0, Vec::capacity)
             + self.facade_index.as_ref().map_or(0, Vec::capacity);
         ensure!(
-            336 * 1024 * 1024 + self.facade_staging_bytes <= WORKER_BYTES,
+            CAPTURE_BYTES + self.facade_staging_bytes <= self.worker_budget.bytes(),
             "R1 live facade staging exceeds capture phase budget"
         );
         ensure!(
@@ -242,6 +281,8 @@ mod tests {
     use super::*;
     #[path = "tin_tests.rs"]
     mod tin_tests;
+    #[path = "worker_profile_tests.rs"]
+    mod worker_profile_tests;
     #[test]
     fn actual_bridge_level_inputs_are_bounded_and_missing_is_not_absence() {
         let root =

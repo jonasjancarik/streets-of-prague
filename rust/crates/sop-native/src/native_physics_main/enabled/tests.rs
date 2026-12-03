@@ -10,6 +10,61 @@ use std::{
     task::{Context as TaskContext, Poll, Waker},
 };
 struct Files(PathBuf);
+#[test]
+fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_work() {
+    let (mut state, mut cache, _game, world) = setup();
+    let home = cache.resident(HOME).unwrap();
+    let source = home
+        .payload
+        .as_ref()
+        .unwrap()
+        .physics
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap();
+    let cooked = Cooked::prepare(source, CookLimits::default(), || false).unwrap();
+    let next = Ticket {
+        tile: HOME,
+        generation: home.ticket.generation + 1,
+    };
+    state.expect_upgrade(1, next).unwrap();
+    let budget = sop_world::tile_job::physics_budget::WorkerBudget::Generated;
+    assert_eq!(
+        state
+            .preparation_after_upgrade(&cache, next, &cooked, budget)
+            .unwrap(),
+        0
+    );
+    let north = TileId(2, 2);
+    state.add_demand(north).unwrap();
+    assert_eq!(
+        state
+            .preparation_after_upgrade(&cache, next, &cooked, budget)
+            .unwrap(),
+        budget.bytes()
+    );
+    cache.reconcile(state.demands().iter().copied()).unwrap();
+    let ticket = cache.requests()[0];
+    assert_eq!(ticket.tile, north);
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let tile = ready(TileBytes::fetch(&files, &world.index, north))
+        .unwrap()
+        .build_r1(world.index.clone(), None, None, || false)
+        .unwrap();
+    let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+    let expected = cook_worker_bytes(&tile, source).unwrap();
+    assert!(expected < budget.bytes());
+    let bytes = tile.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((tile, bytes))));
+    assert_eq!(
+        state
+            .preparation_after_upgrade(&cache, next, &cooked, budget)
+            .unwrap(),
+        expected
+    );
+}
 
 #[test]
 fn actual_home_two_page_cleanup_keeps_canonical_southern_flight_source(){

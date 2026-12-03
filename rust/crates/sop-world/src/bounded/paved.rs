@@ -136,7 +136,7 @@ impl World {
                 .checked_add(OUTPUT + SCRATCH)
                 .context("paved phase overflow")?;
             ensure!(
-                receipt.stats.phase_peak <= 384 * 1024 * 1024,
+                b.phase_limit <= 384 * 1024 * 1024 && receipt.stats.phase_peak <= b.phase_limit,
                 "paved phase limit"
             );
             phase_admitted = true;
@@ -351,6 +351,7 @@ mod tests {
             (None, false),
             (
                 Some(Ok(PreparationBudget {
+                    phase_limit:384*1024*1024,
                     external_bytes: 0,
                     phase_base: 384 * 1024 * 1024,
                 })),
@@ -358,6 +359,7 @@ mod tests {
             ),
             (
                 Some(Ok(PreparationBudget {
+                    phase_limit:384*1024*1024,
                     external_bytes: 0,
                     phase_base: 0,
                 })),

@@ -117,6 +117,7 @@ impl Drop for State {
     }
 }
 struct Work {
+    budget:sop_world::tile_job::physics_budget::WorkerBudget,
     key: Key,
     cancel: Arc<AtomicBool>,
     permit: TemporaryCpu,
@@ -146,12 +147,13 @@ impl Work {
     ) -> Finished {
         let result = (|| -> Result<_> {
             ensure!(!self.cancel.load(Ordering::Acquire), "R1 upgrade cancelled");
+            ensure!(self.permit.bytes()>=self.budget.bytes(),"R1 upgrade worker budget not reserved");
             ensure!(
                 self.key.index.as_ptr() == Arc::as_ptr(&index),
                 "R1 upgrade map owner changed"
             );
             let (standing,standing_admitted,land,fences,tram)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some(),old.land_use_request,old.mapped_fences_request,old.static_tram_request)};
-            let tile = bytes.with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram).build_r1(index, sources, catalogue, || {
+            let tile = bytes.with_worker_budget(self.budget).with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram).build_r1(index, sources, catalogue, || {
                 self.cancel.load(Ordering::Acquire)
             })?;
             ensure!(!self.key.shell_admitted||tile.shell.as_ref().is_ok_and(|p|p.as_ref().is_some_and(|p|p.owns(&tile.world.index))),"R1 Source shell candidate refused; retaining old family");
@@ -173,6 +175,8 @@ impl Work {
                 .map_err(|e| anyhow::anyhow!("{e}"))?
                 .as_ref()
                 .context("R1 upgrade sealed receipt missing")?;
+            let cook_peak=tile.cpu_budget_bytes.checked_add(Cooked::conversion_bytes(source).map_err(|e|anyhow::anyhow!("R1 upgrade conversion: {e:?}"))?).and_then(|n|n.checked_add(CookLimits::default().reservation_bytes)).context("R1 upgrade cook phase overflow")?;
+            ensure!(cook_peak<=self.permit.bytes(),"R1 upgrade cook phase exceeds admitted worker");
             let cooked = Cooked::prepare(source, CookLimits::default(), || {
                 self.cancel.load(Ordering::Acquire)
             })
@@ -307,13 +311,15 @@ impl Streaming {
                 return Ok(true);
             }
             let candidate = pending.candidate.as_ref().unwrap();
+            let next_room=physics.preparation_after_upgrade(&self.cache,pending.key.replacement.next(),
+                candidate.cooked.as_ref().context("R1 candidate cooked source absent")?,self.r1_worker_budget())?;
             if !self.cache.replacement_leaves_temporary_room(
                 &pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,
-                sop_world::tile_job::physics_budget::WORKER_BYTES,
+                next_room,
             ) {
                 let growth=candidate.tile.cpu_budget_bytes.saturating_sub(self.cache.resident(old.tile).unwrap().cpu_bytes);
                 if !self.make_r1_replacement_room(physics,renderer,eye,old,growth)?
-                    ||!self.cache.replacement_leaves_temporary_room(&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,sop_world::tile_job::physics_budget::WORKER_BYTES){
+                    ||!self.cache.replacement_leaves_temporary_room(&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,next_room){
                     self.upgrades.wait=Some("replacement_retained_cook_headroom");
                     return Ok(true);
                 }
@@ -494,15 +500,15 @@ impl Streaming {
         let Some((old, digest, world, chunks)) = selected else {
             return Ok(());
         };
-        let mut permit=self.take_r1_worker().or_else(||self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES));
+        let mut permit=self.take_r1_worker().or_else(||self.cache.reserve_temporary_cpu(self.r1_worker_budget().bytes()));
         if permit.is_none() {
             self.upgrades.budget_refusals = self.upgrades.budget_refusals.saturating_add(1);
             self.upgrades.budget_before = self.cache.counts().cpu_bytes;
-            if !self.make_r1_replacement_room(physics,renderer,eye,old,sop_world::tile_job::physics_budget::WORKER_BYTES)? {
+            if !self.make_r1_replacement_room(physics,renderer,eye,old,self.r1_worker_budget().bytes())? {
                 self.upgrades.wait = Some("required_gameplay_or_camera_cpu_pins");
                 return Ok(());
             }
-            permit=self.cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES);
+            permit=self.cache.reserve_temporary_cpu(self.r1_worker_budget().bytes());
         }
         let Some(permit) = permit else {
             self.upgrades.wait = Some("other_retained_worker_cpu");
@@ -530,6 +536,7 @@ impl Streaming {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let work = Work {
+            budget:self.r1_worker_budget(),
             key: key.clone(),
             cancel: cancel.clone(),
             permit,
@@ -647,7 +654,7 @@ impl Streaming {
             "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,
                 "old":p.key.replacement.old(),"next":p.key.replacement.next(),"cpu_ready":p.candidate.is_some(),
                 "cpu_bytes":p.candidate.as_ref().map_or(0,|c|c.tile.cpu_budget_bytes),"uploaded":p.uploaded,
-                "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"worker_reservation_bytes":sop_world::tile_job::physics_budget::WORKER_BYTES}))})
+                "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"worker_reservation_bytes":self.r1_worker_budget().bytes()}))})
     }
 }
 

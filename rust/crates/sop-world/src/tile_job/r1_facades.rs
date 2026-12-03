@@ -42,11 +42,11 @@ impl TileBytes {
             encoded,
             64 * 1024,
         ])?;
-        let _phases = physics_budget::facade_phases(
+        let _phases = physics_budget::facade_phases_with_budget(
             self.facade_staging_bytes,
             persistent,
             world.mesh.vertices.len(),
-            &plan,
+            &plan,self.worker_budget,
         )?;
         #[cfg(test)]
         eprintln!("R1 facade persistent={persistent} phases={_phases:?}");

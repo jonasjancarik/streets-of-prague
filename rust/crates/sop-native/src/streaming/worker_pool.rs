@@ -37,13 +37,34 @@ impl SourceWorkerPool {
     pub(crate) fn optional_jobs(&self) -> usize {
         usize::from(self.optional.strong_count() > 0)
     }
+    #[cfg(test)]
     pub(crate) fn restore<T>(&mut self, cache: &Cache<T>, other_busy: bool) {
+        self.restore_with_budget(
+            cache,
+            other_busy,
+            sop_world::tile_job::physics_budget::WorkerBudget::Maximum,
+        );
+    }
+    pub(crate) fn restore_with_budget<T>(
+        &mut self,
+        cache: &Cache<T>,
+        other_busy: bool,
+        budget: sop_world::tile_job::physics_budget::WorkerBudget,
+    ) {
+        if self
+            .idle
+            .as_ref()
+            .is_some_and(|p| p.bytes() != budget.bytes())
+            && !self.lent()
+        {
+            self.idle = None;
+        }
         if !self.priority() {
             self.release_idle();
             return;
         }
         if self.idle.is_none() && !self.busy && !other_busy && self.optional_jobs() == 0 {
-            self.idle = cache.reserve_temporary_cpu(PHYSICS_BYTES).map(Arc::new);
+            self.idle = cache.reserve_temporary_cpu(budget.bytes()).map(Arc::new);
         }
     }
     #[cfg(any(feature = "rapier-physics", test))]
@@ -120,6 +141,32 @@ mod tests {
             gpu_bytes: 1,
         })
         .unwrap()
+    }
+    #[test]
+    fn actual_bus_plain_credit_fits_and_old_loan_survives_recipe_change() {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let cache = cache();
+        let _actual = cache.reserve_temporary_cpu(417_493_446).unwrap();
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(true, false, false);
+        pool.restore_with_budget(&cache, false, WorkerBudget::Generated);
+        assert_eq!(pool.idle_bytes(), WorkerBudget::Generated.bytes());
+        let loan = pool.credit().unwrap().clone();
+        let held = cache.counts().cpu_bytes;
+        pool.restore_with_budget(&cache, false, WorkerBudget::Maximum);
+        assert!(pool.take().is_none());
+        assert_eq!(cache.counts().cpu_bytes, held);
+        drop(loan);
+        pool.restore_with_budget(&cache, false, WorkerBudget::Maximum);
+        assert_eq!(pool.idle_bytes(), 0);
+        assert_eq!(cache.counts().cpu_bytes, 417_493_446);
+        pool.set_phase(false, false, false);
+        pool.restore_with_budget(&cache, false, WorkerBudget::Generated);
+        assert_eq!(
+            pool.idle_bytes(),
+            0,
+            "enabled physics alone cannot retain an idle capture recipe"
+        );
     }
     #[test]
     fn restore_keeps_search_room_then_normal_retirement_returns_required_credit() {
@@ -332,7 +379,10 @@ mod tests {
             }
         }
         let search_bytes = cache.counts().cpu_bytes;
-        assert!(search_bytes+PHYSICS_BYTES>768*MIB,"the old eager384MiB must genuinely prevent this actual search");
+        assert!(
+            search_bytes + PHYSICS_BYTES > 768 * MIB,
+            "the old eager384MiB must genuinely prevent this actual search"
+        );
         let world = cache
             .resident(home)
             .unwrap()

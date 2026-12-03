@@ -13,6 +13,7 @@ pub mod physics_budget;
 mod r1_facades;
 
 pub struct TileBytes {
+    worker_budget:physics_budget::WorkerBudget,
     passages:crate::passages::State,
     shell:Result<Option<crate::building_shell::Inputs>,String>,
     shell_requested:bool,
@@ -113,6 +114,21 @@ impl PreparedTile {
     }
 }
 impl TileBytes {
+    /// Host must hold this SAME validated recipe through worker/completion.
+    /// Every cold phase below uses its ceiling before allocating.
+    pub fn with_worker_budget(mut self, budget: physics_budget::WorkerBudget) -> Self {
+        self.worker_budget = budget;
+        self
+    }
+    fn check_worker_profile(&self) -> Result<()> {
+        ensure!(
+            self.worker_budget == physics_budget::WorkerBudget::Maximum
+                || (self.facades.as_ref().is_ok_and(Option::is_none) || self.facades.is_err())
+                    && self.facade_index.is_none(),
+            "plain worker cannot prepare offline facade buffers"
+        );
+        Ok(())
+    }
     pub async fn fetch_shell(&mut self,source:&impl AssetSource,index:&Arc<MapIndex>,request:crate::building_shell::Request){
         self.shell_requested=request==crate::building_shell::Request::Requested;
         self.shell=if self.shell_requested&&self.ipr.is_some(){crate::building_shell::Inputs::fetch(source,index,self.id).await.map(Some).map_err(|e|format!("{e:#}"))}else{Ok(None)};
@@ -189,6 +205,7 @@ impl TileBytes {
         let declared=declared_passages.get("passages").and_then(serde_json::Value::as_array).map_or(0,Vec::len);
         let passages=crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared);
         Ok(Self {
+            worker_budget:physics_budget::WorkerBudget::Maximum,
             passages,
             shell:Ok(None),shell_requested:false,
             standing_request:Default::default(),land_use_request:Default::default(),mapped_fences_request:Default::default(),static_tram_request:Default::default(),
@@ -389,6 +406,8 @@ impl TileBytes {
         cancelled: impl Fn() -> bool,
     ) -> Result<PreparedTile> {
         ensure!(!cancelled(), "tile preparation cancelled");
+        let worker_bytes=self.worker_budget.bytes();
+        self.check_worker_profile()?;
         let source_digest = self.source_digest();
         let decoded_metadata = unpack(&self.metadata)?;
         let mut metadata_budget = decoded_metadata
@@ -521,9 +540,9 @@ impl TileBytes {
             physics_budget::tin(self.tin.as_deref(),&tile,&index)?
                 .map(|raw| {
                     let peak=checked_bytes([captured_input,raw.capacity(),physics_budget::TIN_BUILD_BYTES,self.facade_staging_bytes])?;
-                    ensure!(peak<=physics_budget::WORKER_BYTES,"R1 actual TIN build phase budget");
+                    ensure!(peak<=worker_bytes,"R1 actual TIN build phase budget");
                     #[cfg(test)]
-                    eprintln!("R1 TIN build phase={peak}/{} raw={} includes encoded facade={}",physics_budget::WORKER_BYTES,raw.capacity(),self.facade_staging_bytes);
+                    eprintln!("R1 TIN build phase={peak}/{} raw={} includes encoded facade={}",worker_bytes,raw.capacity(),self.facade_staging_bytes);
                     crate::tin::File::decode(&raw,tile.r#box)?.build_captured(&cancelled)
                 }).transpose()?
         } else {
@@ -648,7 +667,7 @@ impl TileBytes {
             facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),
             facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024,
         ]);
-        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{(336usize*1024*1024).checked_add(self.facade_staging_bytes).ok_or(crate::pavement_laying::Error::Limit)?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base})});
+        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{physics_budget::CAPTURE_BYTES.checked_add(self.facade_staging_bytes).ok_or(crate::pavement_laying::Error::Limit)?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
             pavement_budget:Some(pavement_budget),
@@ -741,8 +760,8 @@ impl TileBytes {
                 capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),
                 self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
                 facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
-            ensure!(live+crate::building_shell::preparation_bound(input,raw)?<=physics_budget::WORKER_BYTES,"shell same actual worker envelope");
-            let mut prepared=crate::building_shell::prepare_limited(&world,input,raw,&excluded,physics_budget::WORKER_BYTES-live)?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
+            ensure!(live+crate::building_shell::preparation_bound(input,raw)?<=worker_bytes,"shell same actual worker envelope");
+            let mut prepared=crate::building_shell::prepare_limited(&world,input,raw,&excluded,worker_bytes-live)?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
             facade_chunks.try_reserve_exact(prepared.chunks.len())?;let(receipt,mut chunks)=prepared.install(&mut world.mesh,start)?;
             facade_chunks.append(&mut chunks);Ok(Some(Box::new(receipt)))
         })().map_err(|e|format!("{e:#}"));
@@ -756,7 +775,7 @@ impl TileBytes {
                 self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),
                 facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),
                 facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),64*1024])?;
-            ensure!(checked_bytes([live,p.render_preparation_bound(&world.mesh)?])?<=physics_budget::WORKER_BYTES,"passage same actual worker envelope");
+            ensure!(checked_bytes([live,p.render_preparation_bound(&world.mesh)?])?<=worker_bytes,"passage same actual worker envelope");
             p.apply_render(&mut world.mesh,passage_start.context("passage original IPR append location")?).context("Source passage coherent visual publication")?;
         }
         drop(captured_ipr);
@@ -787,7 +806,7 @@ impl TileBytes {
                 facade_chunks.capacity() * std::mem::size_of::<crate::facade_route::FacadeChunk>(),
                 64 * 1024,
             ])?;
-            let budget = physics_budget::WORKER_BYTES
+            let budget = worker_bytes
                 .checked_sub(live)
                 .context("R1 final partition persistent budget")?;
             parts.finish(std::mem::take(&mut world.mesh), budget, facades.is_some())?
@@ -806,7 +825,7 @@ impl TileBytes {
             self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),
             self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),self.facade_staging_bytes,
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024])?;
-        let tree_budget=physics_budget::WORKER_BYTES.checked_sub(tree_live).map(|n|n.min(crate::standing_trees::PREPARATION_BYTES));
+        let tree_budget=worker_bytes.checked_sub(tree_live).map(|n|n.min(crate::standing_trees::PREPARATION_BYTES));
         match tree_budget.map_or_else(||Err(anyhow::anyhow!("standing actual worker phase unavailable")),|budget|crate::standing_trees::prepare(&world,&decoded_metadata,budget)){
             Ok(prepared)=>world.standing=Some(prepared),Err(error)=>world.standing_error=Some(format!("{error:#}")),
         }
@@ -862,6 +881,10 @@ impl TileBytes {
                 },
             ),
         ])?;
+        // Wires' checked_bytes owns a combined <=256MiB staging category.
+        // Encoded/metadata inputs remain in the independently enforced48MiB
+        // category. Bins follow it, with their own preallocation64MiB ceiling.
+        ensure!(physics_budget::INPUT_BYTES+4*crate::MAX_ASSET_BYTES<=worker_bytes,"wire phase exceeds admitted worker");
         let wires = crate::native_wires::prepare(
             Arc::clone(&world),
             &decoded_metadata,
@@ -883,6 +906,8 @@ impl TileBytes {
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
         let bin_catalogue = catalogue.clone();
+        ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,crate::native_bins::MAX_PREP])?<=worker_bytes,
+            "bin phase exceeds admitted worker");
         let bins = match catalogue {
             Some(c) => crate::native_bins::prepare(
                 Arc::clone(&world),
@@ -912,7 +937,7 @@ impl TileBytes {
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
             let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);
             (||->Result<Option<crate::land_use::Prepared>>{
-                let preparation_bytes=physics_budget::WORKER_BYTES.checked_sub(live).context("land final phase budget")?.min(crate::land_use::PREPARATION_BYTES);
+                let preparation_bytes=worker_bytes.checked_sub(live).context("land final phase budget")?.min(crate::land_use::PREPARATION_BYTES);
                 let extra_peak=crate::land_use::validate_extra(&self.metadata,preparation_bytes)?;
                 // The96MiB packet contract belongs to the captured R1 builder.
                 // Ordinary packets retain their existing layout and are charged
@@ -929,7 +954,7 @@ impl TileBytes {
         let mapped_fences=if self.mapped_fences_request==crate::mapped_fences::Request::Requested {
             (||->Result<Option<Box<crate::mapped_fences::Prepared>>>{
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
-                let preparation_bytes=physics_budget::WORKER_BYTES.checked_sub(live).context("mapped fences actual remaining phase")?.min(crate::mapped_fences::PREPARATION_BYTES);
+                let preparation_bytes=worker_bytes.checked_sub(live).context("mapped fences actual remaining phase")?.min(crate::mapped_fences::PREPARATION_BYTES);
                 let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("mapped fences remaining R1 packet")?}else{preparation_bytes};
                 Ok(Some(Box::new(crate::mapped_fences::prepare(&world,source_digest,crate::mapped_fences::Budget{preparation_bytes,retained_bytes},&cancelled)?)))
             })().map_err(|e|format!("{e:#}"))
@@ -938,7 +963,7 @@ impl TileBytes {
         let static_tram=if self.static_tram_request==crate::static_tram::Request::Requested {
             (||->Result<Option<Box<crate::static_tram::Prepared>>>{
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
-                let preparation_bytes=physics_budget::WORKER_BYTES.checked_sub(live).context("static tram remaining worker phase")?.min(crate::static_tram::PREPARATION_BYTES);
+                let preparation_bytes=worker_bytes.checked_sub(live).context("static tram remaining worker phase")?.min(crate::static_tram::PREPARATION_BYTES);
                 let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("static tram remaining R1 packet")?}else{preparation_bytes};
                 Ok(Some(Box::new(crate::static_tram::prepare(&world,source_digest,crate::static_tram::Budget{preparation_bytes,retained_bytes},&cancelled)?)))
             })().map_err(|e|format!("{e:#}"))
@@ -948,7 +973,7 @@ impl TileBytes {
             if !crate::street_lamps::rails::requested(&world){return Ok(None)}
             // Actual encoded inputs/final owners remain live during this preparation.
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
-            let phase=physics_budget::WORKER_BYTES.checked_sub(live).context("Charles remaining phase")?.min(crate::street_lamps::rails::PREPARATION_BYTES);
+            let phase=worker_bytes.checked_sub(live).context("Charles remaining phase")?.min(crate::street_lamps::rails::PREPARATION_BYTES);
             let retained=if capture_physics {physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes).context("Charles remaining R1 packet")?}else{crate::street_lamps::rails::RETAINED_BYTES};
             Ok(crate::street_lamps::rails::prepare(&world,source_digest,&decoded_metadata,retained,phase,&cancelled)?.map(Box::new))
         })().map_err(|e|format!("{e:#}"));
