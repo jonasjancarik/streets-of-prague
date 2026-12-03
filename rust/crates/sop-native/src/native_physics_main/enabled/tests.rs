@@ -95,6 +95,25 @@ fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
     }
 }
 #[test]
+fn actual_coarse_vit_home_bootstraps_required_capture_without_solving() {
+    let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files=Files(public.join("data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue=Arc::new(Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let home=TileId(50,66);let tile=ready(TileBytes::fetch(&files,&index,home)).unwrap().build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false).unwrap();
+    assert!(matches!(tile.physics,Ok(None)));let bytes=tile.cpu_budget_bytes;
+    let mut cache=Cache::new(Budget{cpu_bytes:800*1024*1024,gpu_bytes:512*1024*1024,..Default::default()}).unwrap();
+    cache.reconcile([Demand{tile:home,priority:0,required:true}]).unwrap();let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok((tile,bytes))));assert!(cache.coarse_ready(ticket,0));
+    let scope=MapScope::prepare_for_mode(index.clone(),Arc::new(Coverage::new(&index)),Some(sources),catalogue,&cache,true).unwrap();
+    let before=cache.counts().cpu_bytes;let mut state=State::new_mode(true,true).unwrap();
+    state.configure_without_original(1,scope,Arc::new(PreparedBins::prepare().unwrap()),[-4705.72,3449.42],&cache).unwrap();
+    assert!(state.scene.is_some());assert_eq!(state.home,Some(home));assert!(state.capture_required(home));assert_eq!(state.epoch(),1);
+    assert!(!state.sources_ready(&cache));state.synchronize(&cache).unwrap();assert!(!state.ready());assert_eq!(state.realtime_steps(DT,true).unwrap(),0);
+    assert!(state.plan(&cache,0).unwrap().is_none(),"coarse World cannot be cooked as invented IR");
+    assert_eq!(state.scene.as_ref().unwrap().steps(),0);assert_eq!(cache.counts().cpu_bytes,before,"Scene borrows the same prepaid mode credit");
+}
+#[test]
 fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
     assert_eq!((record_budget(false),shape_budget(false)),(2*1024*1024,94*1024*1024));
     assert_eq!((record_budget(true),shape_budget(true)),(19*1024*1024,125*1024*1024));

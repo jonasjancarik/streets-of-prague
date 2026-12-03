@@ -12,7 +12,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 mod passage_neighbors;
-use passage_neighbors::{GroundNeighbor,ground_neighbors};
+use passage_neighbors::{GroundNeighbor,ground_neighbors,ground_neighbors_ready};
 
 #[derive(Clone)]
 struct Key {
@@ -92,8 +92,14 @@ pub(crate) struct State {
     budget_after: usize,
     retired: Vec<Ticket>,
     wait: Option<&'static str>,
+    required_credit_wait: Option<Ticket>,
 }
 impl State {
+    fn requires_cpu_room(&self,cache:&Cache<PreparedTile>)->bool {
+        self.required_credit_wait.is_some_and(|ticket|
+            cache.resident(ticket.tile).is_some_and(|r|
+                r.ticket==ticket&&r.required()&&r.payload.is_some()))
+    }
     fn fail(&mut self, epoch: u64, old: Ticket, mut error: String) -> Result<()> {
         ensure!(self.failed.len() < 9, "R1 failed upgrade record limit");
         if self.failed.capacity() < 9 {
@@ -214,6 +220,9 @@ impl Streaming {
             pending.scene_expected=false;
         }Ok(())
     }
+    pub(crate) fn required_source_cpu_wait(&self) -> bool {
+        self.upgrades.requires_cpu_room(&self.cache)
+    }
     fn make_r1_replacement_room(
         &mut self,physics:&mut Physics,renderer:&mut Renderer,eye:[f64;2],keep:Ticket,bytes:usize,
     )->Result<bool>{
@@ -294,6 +303,7 @@ impl Streaming {
     ) -> Result<()> {
         if self.upgrades.epoch != physics::epoch(physics,self.source_epoch) {
             self.upgrades.epoch = physics::epoch(physics,self.source_epoch);
+            self.upgrades.required_credit_wait=None;
             self.upgrades.failed.clear();
             self.upgrades.error = None;
         }
@@ -552,6 +562,11 @@ impl Streaming {
             .failed
             .retain(|(epoch, _)| *epoch == physics::epoch(physics,self.source_epoch));
         let mut selected = None;
+        let distance=|tile:TileId| {
+            let x=(f64::from(tile.0)+0.5)*self.index.tile-self.index.origin[0]-eye[0];
+            let y=(f64::from(tile.1)+0.5)*self.index.tile-self.index.origin[1]-eye[1];
+            x*x+y*y
+        };
         for required_phase in [true,false] {
         for r in self.cache.residents() {
             let Some(p)=r.payload.as_ref()else{continue;};
@@ -565,19 +580,23 @@ impl Streaming {
             if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket)){continue;}
             let capture=scene||matches!(&p.physics,Ok(Some(_)));
             let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
-            let neighbors=ground_neighbors(&self.cache,p,landmark_coupled)?;
             let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(r.ticket.tile))));
-            let Some((pins,stamps))=neighbors.or_else(||(!requires_landmark_donor&&(!p.world.source_ground||needs_ir||landmark_needed)).then(||(Vec::new(),Vec::new())))else{self.upgrades.wait=Some("actual_source_neighbor_ground");continue;};
-            selected=Some((r.ticket,p.source_digest,Arc::downgrade(&p.world),Arc::downgrade(&p.chunks),pins,stamps,capture,scene));break;
+            if !ground_neighbors_ready(&self.cache,p,landmark_coupled)? && (requires_landmark_donor||p.world.source_ground&&!needs_ir&&!landmark_needed){self.upgrades.wait=Some("actual_source_neighbor_ground");continue;}
+            if selected.as_ref().is_none_or(|(old,_,_,_,_,_):&(Ticket,_,_,_,_,_)|distance(r.ticket.tile)<distance(old.tile)) {
+                selected=Some((r.ticket,p.source_digest,Arc::downgrade(&p.world),Arc::downgrade(&p.chunks),capture,scene));
+            }
         }
         if selected.is_some(){break;}
         }
-        let Some((old, digest, world, chunks,pins,neighbors,capture,scene)) = selected else {
+        let Some((old, digest, world, chunks,capture,scene)) = selected else {
             // A completed source cohort has no outstanding admission wait.
             // Preserve a real failed publication's diagnostic separately.
+            self.upgrades.required_credit_wait=None;
             if self.upgrades.error.is_none(){self.upgrades.wait=None;}
             return Ok(());
         };
+        let selected_tile=self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).context("selected actual Source owner absent")?;
+        let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
         let budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
         let mut permit=self.take_r1_worker();
         // take() succeeds only for the actual un-lent credit. Release a
@@ -588,6 +607,10 @@ impl Streaming {
             self.upgrades.budget_refusals = self.upgrades.budget_refusals.saturating_add(1);
             self.upgrades.budget_before = self.cache.counts().cpu_bytes;
             if !self.make_r1_replacement_room(physics,renderer,eye,old,budget.bytes())? {
+                // The next ordinary reconcile may retire optional camera
+                // detail, retaining every real required support/source owner.
+                self.upgrades.required_credit_wait=self.cache.resident(old.tile)
+                    .filter(|r|r.ticket==old&&r.required()).map(|r|r.ticket);
                 self.upgrades.wait = Some("required_gameplay_or_camera_cpu_pins");
                 return Ok(());
             }
@@ -597,6 +620,7 @@ impl Streaming {
             self.upgrades.wait = Some("other_retained_worker_cpu");
             return Ok(());
         };
+        self.upgrades.required_credit_wait=None;
         let Some(replacement) = self.cache.begin_replacement(old, external) else {
             self.worker_pool.give_back(permit);
             return Ok(());
@@ -743,7 +767,7 @@ impl Streaming {
     }
     pub(crate) fn r1_upgrade_status(&self) -> serde_json::Value {
         serde_json::json!({"preparing":self.upgrades.pending.is_some(),"prepared":self.upgrades.prepared,
-            "published":self.upgrades.published,"cancelled":self.upgrades.cancelled,"error":self.upgrades.error,"wait":self.upgrades.wait,
+            "published":self.upgrades.published,"cancelled":self.upgrades.cancelled,"error":self.upgrades.error,"wait":self.upgrades.wait,"required_credit_wait":self.upgrades.required_credit_wait,
             "ground_demand_refusals":self.upgrades.ground_demand_refusals,"budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
             "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),
             "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,

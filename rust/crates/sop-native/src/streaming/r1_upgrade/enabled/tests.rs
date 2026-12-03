@@ -64,6 +64,15 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert!(cache.finish(ticket, Ok((old, old_bytes))));
     // Fixture bookkeeping only; no GPU construction or readiness qualification.
     assert!(cache.coarse_ready(ticket, 0));
+    let mut credit_wait=State::default();credit_wait.required_credit_wait=Some(ticket);
+    assert!(credit_wait.requires_cpu_room(&cache));
+    credit_wait.required_credit_wait=Some(Ticket{generation:ticket.generation+1,..ticket});
+    assert!(!credit_wait.requires_cpu_room(&cache),"stale full ticket cannot retain priority");
+    credit_wait.required_credit_wait=Some(ticket);
+    cache.reconcile([Demand{tile:id,priority:100,required:false}]).unwrap();
+    assert!(!credit_wait.requires_cpu_room(&cache),"distant optional content cannot evict current support");
+    cache.reconcile([Demand{tile:id,priority:0,required:true}]).unwrap();
+    assert!(credit_wait.requires_cpu_room(&cache));
     let permit = cache
         .reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES)
         .unwrap();
