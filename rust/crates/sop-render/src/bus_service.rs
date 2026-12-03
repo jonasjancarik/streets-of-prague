@@ -179,6 +179,7 @@ pub struct ReadyBuses {
     frame: Frame,
 }
 impl ReadyBuses {
+    pub(crate) fn cockpit_id(&self)->Option<u64>{self.frame.status.cockpit}
     fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
         let s = r.source_scene.as_ref().context("bus Source scene")?;

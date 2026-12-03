@@ -265,3 +265,23 @@ fn actual_source_sedan_cabin_uses_its_own_anchor_and_dashboard() {
             .local_eye
     );
 }
+
+#[test]
+#[ignore = "requires the existing authenticated complete bus model bank, never regenerates it"]
+fn actual_source_bus_minibus_cab_uses_full_body_pose_and_original_clock() {
+    let bytes=std::fs::read(std::env::var_os("SOP_BUS_MODEL_CACHE").expect("actual bus bank")).unwrap();
+    let drivers=std::fs::read(root().join("public/car-drivers.glb")).unwrap();
+    let bank=sop_world::models::bus_service::PreparedBuses::decode(std::sync::Arc::from(bytes),&drivers).unwrap();
+    for (class,cab) in [(FourWheelClass::Bus,[1.1,1.95]),(FourWheelClass::Minibus,[1.05,1.85])]{
+        let g=game(class);let d=g.car.dimensions();let b=body();let elapsed=g.elapsed;
+        let f=frame(&g,Cabin::Bus(&bank),b).unwrap();
+        assert_eq!(f.local_eye,[d.length/2.-cab[0],cab[1],-(d.width/2.-0.6)]);
+        close(f.camera.eye.into(),b.render_matrix_f64().transform_point3(f.local_eye.into()));
+        assert!(f.visibility.hide_self&&f.visibility.hide_own_glazing);
+        assert!(g.car.four_wheel().unwrap().physical_spec.cabin.is_none(),"camera admission does not invent a solver cabin");
+        ALLOCS.with(|a|a.set(Some(0)));
+        for _ in 0..120{std::hint::black_box(frame(&g,Cabin::Bus(&bank),b).unwrap());}
+        assert_eq!(ALLOCS.with(|a|a.replace(None).unwrap()),0);assert_eq!(g.elapsed,elapsed);
+        assert_eq!(frame(&g,Cabin::Unavailable,b).unwrap_err(),Error::Unready);
+    }
+}

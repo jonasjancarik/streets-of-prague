@@ -12,6 +12,13 @@ export function ownedBus(s,id){
  const r=validateOwnedCarR2(s,s.game.car.class);if(r)assert(same(r.id,id));
  assert(s.game.car.physical==null,'legacy and Rapier cannot both own the bus');return s.game.car;
 }
+export function busDriverEye(s,id=s.player_vehicle.id){
+ assert.equal(s.cockpit?.refusal,null);assert.equal(s.cockpit?.profile,'NativeCockpit');assert(same(s.cockpit.body?.bus,id));
+ const geometry=s.game.car.interaction_geometry,cab=s.game.car.class==='minibus'?[1.05,1.85]:[1.1,1.95];
+ assert.deepEqual(s.cockpit.local_eye,[geometry.length/2-cab[0],cab[1],-(geometry.width/2-.6)]);
+ assert(s.cockpit.hide_self&&s.cockpit.hide_own_glazing);assert.equal(s.buses.render.cockpit,id.generation*4294967296+id.slot,'actual body kit did not publish its owned cab mask');
+ assert.equal(s.cockpit.render.bus,s.buses.render.cockpit);assert(s.cockpit.render.self_hidden);
+}
 export async function observeBusDriving({call,step,mark,shot,recordRoute,onOwnedSave},{id,actor,money}){
  let s=await call({op:'status'});passenger(s,id);assert(actor.driving_goal?.length===2&&actor.driving_goal.every(Number.isFinite),'actual route lookahead missing');
  const expected=money-46;assert.equal(s.progress.money,expected);
@@ -19,10 +26,7 @@ export async function observeBusDriving({call,step,mark,shot,recordRoute,onOwned
  for(let ticks=0;!s.game.driving||s.game.boarding.play;ticks+=6){assert(ticks<420,'Source timed bus entry did not complete');s=await step({handbrake:true},6);assert.equal(s.progress.money,expected);}
  ownedBus(s,id);assert.equal(s.player_vehicle.phase,'Seated');assert(!s.buses.driver_pending);assert(s.buses.last_driver,'actual shared driver was not published');assert(!same(s.buses.last_driver,id));assert(s.crowd.state.poses.some(p=>same(p.id,s.buses.last_driver)),'driver missing from shared pedestrian provider');mark('actual-bus176-driver-released-seated',s);
  await shot('bus-driving-third','third');const eye=await shot('bus-driving-eye','eye');
- assert.equal(eye.cockpit?.refusal,null);assert.equal(eye.cockpit?.profile,'NativeCockpit');assert(same(eye.cockpit.body?.bus,id));
- const geometry=eye.game.car.interaction_geometry,cab=actor.kind==='minibus'?[1.05,1.85]:[1.1,1.95];
- assert.deepEqual(eye.cockpit.local_eye,[geometry.length/2-cab[0],cab[1],-(geometry.width/2-.6)]);
- assert(eye.cockpit.hide_self&&eye.cockpit.hide_own_glazing);assert.equal(eye.buses.render.cockpit,id.generation*4294967296+id.slot,'actual body kit did not publish its owned cab mask');
+ busDriverEye(eye,id);
  await shot('bus-driving-top','overhead');
  s=await call({op:'bus',key:'doors'});assert(s.stop_waiting.player_bus,'Source X must open only by actual stop queue');const at=[s.game.car.x,s.game.car.y];
  s=await step({throttle:1},24);ownedBus(s,id);assert(Math.hypot(s.game.car.x-at[0],s.game.car.y-at[1])<.25,'bus moved off while passenger doors were open');assert.equal(s.progress.money,expected);

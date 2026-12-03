@@ -56,7 +56,7 @@ pub struct Frame {
     pub visibility: VisibilityPolicy,
 }
 
-/// Fully seated original Hatch/default Sedan only. The caller must pass the
+/// Fully seated canonical prepared body only. The caller must pass the
 /// genuine BodyFrame transform paired with the actual prepared body. Inactive
 /// and Unready use the existing chase path; malformed inputs are diagnostics.
 /// All work is bounded by 57 layout scalars and fixed-size vector/matrix math.

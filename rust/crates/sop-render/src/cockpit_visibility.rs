@@ -6,6 +6,7 @@ use sop_core::city_identity::CityActorId;
 pub struct CockpitVisibility {
     pub original_hatch: bool,
     pub city: Option<CityActorId>,
+    pub bus: Option<u64>,
     pub self_hidden: bool,
 }
 impl CockpitVisibility {
@@ -13,6 +14,7 @@ impl CockpitVisibility {
         Self {
             original_hatch,
             city,
+            bus: None,
             self_hidden: original_hatch || city.is_some(),
         }
     }
@@ -27,7 +29,7 @@ impl Renderer {
                 "original cockpit requires actual formed Hatch resources"
             );
             ensure!(
-                self.cockpit_visibility().city.is_none(),
+                self.cockpit_visibility().city.is_none()&&self.cockpit_visibility().bus.is_none(),
                 "simultaneous original/city cockpit selection"
             );
         }
@@ -36,10 +38,13 @@ impl Renderer {
     }
     /// Stack-only diagnostics; shared city-avatar bank is deliberately unrelated.
     pub fn cockpit_visibility(&self) -> CockpitVisibility {
-        CockpitVisibility::new(
+        let mut visibility=CockpitVisibility::new(
             self.original_hatch_cockpit,
             self.near_city_cars.as_ref().and_then(|n| n.cockpit_id()),
-        )
+        );
+        visibility.bus=self.bus_service.as_ref().and_then(|b|b.cockpit_id());
+        visibility.self_hidden|=visibility.bus.is_some();
+        visibility
     }
     pub(crate) fn cockpit_self_hidden(&self) -> bool {
         self.cockpit_visibility().self_hidden
@@ -47,9 +52,14 @@ impl Renderer {
     pub(crate) fn check_cockpit_visibility(&self, source: bool) -> Result<()> {
         let s = self.cockpit_visibility();
         ensure!(
-            !(s.original_hatch && s.city.is_some()),
+            usize::from(s.original_hatch)+usize::from(s.city.is_some())+usize::from(s.bus.is_some())<=1,
             "simultaneous cockpit bodies"
         );
+        if let Some(id)=s.bus{
+            ensure!(source,"Bus cockpit requires actual Source family");
+            let bus=self.bus_service.as_ref().context("Bus cockpit family removed")?;
+            ensure!(bus.cockpit_id()==Some(id),"Bus cockpit publication/body proof missing");
+        }
         if s.original_hatch {
             ensure!(self.hatch.is_some(), "original cockpit cabin removed");
         }
