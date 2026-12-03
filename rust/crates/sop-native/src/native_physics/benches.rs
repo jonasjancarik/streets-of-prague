@@ -726,7 +726,9 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        let scope = cache.reserve_temporary_cpu(96 * 1024 * 1024).unwrap();
+        // This fixture reaches the real R2 Hatch/bench solve. Its shared owner
+        // must fund the complete R2 mode before that owner is constructed.
+        let scope = cache.reserve_temporary_cpu(super::super::R2_SHAPE_BYTES + super::super::R2_OWNER_RECORD_BYTES).unwrap();
         let _inputs = cache
             .reserve_temporary_cpu(
                 catalogue.retained_bytes()
@@ -772,11 +774,12 @@ mod tests {
             index.clone(),
             assets,
             Limits {
-                shape_bytes: 94 * 1024 * 1024,
+                shape_bytes: super::super::R2_SHAPE_BYTES,
                 ..Default::default()
             },
         )
         .unwrap();
+        scene.configure_r2_budget().unwrap();
         scene.expect(1, ticket).unwrap();
         scene.prepare_install(1, ticket, cooked).unwrap().publish();
         let sources = [Source {
@@ -916,9 +919,8 @@ mod tests {
         assert!((fixing.damage - fixing.fixing_speed.unwrap() * GIVE * 0.5 * 0.85).abs() < 1e-10);
         assert_eq!(scene.bench_detached(&bench), Some(true));
         assert!(scene.bench_pose(1, &bench).unwrap().is_some());
-        assert!(
-            matches!(scene.prepare_benches(1,&sources,&[],&model,Work::prepare(&cache,&scope,&scratch).unwrap()),Err(Error::Pinned(t))if t==home)
-        );
+        let refusal=scene.prepare_benches(1,&sources,&[],&model,Work::prepare(&cache,&scope,&scratch).unwrap()).err();
+        assert!(matches!(refusal,Some(Error::Pinned(t))if t==home), "same real detached bench must pin home: {refusal:?}");
         // Explicit downward-velocity fixture on the SAME genuine bench and
         // captured Source ground, separate from the ordinary car-hit claim.
         let chassis = scene.r2_body().unwrap();
