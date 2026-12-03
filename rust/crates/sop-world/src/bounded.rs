@@ -489,7 +489,7 @@ impl World {
         if captured_ground.is_some() {
             cut_index = None;
         }
-        let mut captured_bores=if source_ground {Some(world.tunnel_index_inner(true)?)}else{None};
+        let mut captured_bores=if source_ground {Some(world.tunnel_index()?)}else{None};
         let mut paved_areas=Mesh::default();
         if !perimeter {
             let mut terrain = if let Some(g) = captured_ground.as_mut() {
@@ -1344,8 +1344,9 @@ impl World {
     }
     /// Cold actual-level geometry, before Float32 upload. This does not seal a
     /// physics receipt or imply the other required World producers are ready.
-    /// Missing declared deck height refuses; default rendering keeps its
-    /// historical explicit terrain fallback unchanged.
+    /// Source ground.ts uses the original terrain sampler where a declared
+    /// level sample is NaN, including authored polygon edges. Capture uses the
+    /// same producer; raw level/support queries remain separate.
     pub fn bridge_mesh_with_source(&self, emit: &mut BridgeSource<'_>) -> Result<Mesh> {
         self.bridge_mesh(Some(emit))
     }
@@ -1357,11 +1358,10 @@ impl World {
             if s.kind != crate::levels::Kind::Bridge {
                 continue;
             }
-            let terrain = |x, y| self.ground(x, y);
-            let capture = source.is_some();
+            let terrain = |x, y| if self.source_ground {self.capture_height(x,y)}else{self.ground(x, y)};
             let height = |x, y| {
                 let h = self.unmasked_level_height(l, s, x, y);
-                if h.is_nan() && !capture { terrain(x, y) } else { h }
+                if h.is_nan() { terrain(x, y) } else { h }
             };
             let geometry = if let Some(source) = source.as_deref_mut() {
                 crate::bridges::slab_with_source(
@@ -1381,15 +1381,16 @@ impl World {
     }
     fn level_floor(&self, l: &crate::levels::Level, s: &Structure, x: f64, y: f64) -> f64 {
         let h = self.unmasked_level_height(l, s, x, y);
-        if h.is_nan() { self.ground(x, y) } else { h }
+        if h.is_nan() {
+            if self.source_ground {self.capture_height(x,y)}else{self.ground(x,y)}
+        } else { h }
     }
-    fn tunnel_index(&self) -> Result<crate::tunnel_earth::Index> { self.tunnel_index_inner(false) }
-    fn tunnel_index_inner(&self, captured: bool) -> Result<crate::tunnel_earth::Index> {
+    fn tunnel_index(&self) -> Result<crate::tunnel_earth::Index> {
         let mut bores = Vec::new();
         for (l, s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {
             if s.kind == crate::levels::Kind::Tunnel {
                 bores.extend(crate::tunnel_earth::prisms(&s.polys, |x, y| {
-                    if captured { self.unmasked_level_height(l,s,x,y) }else{ self.level_floor(l, s, x, y) }
+                    self.level_floor(l, s, x, y)
                 })?);
             }
         }
