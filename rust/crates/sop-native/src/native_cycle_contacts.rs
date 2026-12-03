@@ -55,10 +55,25 @@ pub struct Inputs<'a> {
     pub random: &'a mut dyn FnMut() -> f64,
     pub ready: &'a mut dyn FnMut(&Person) -> bool,
 }
+#[cfg(feature = "rapier-physics")]
+struct ActualThrow {
+    key: Key,
+    stamp: (u64, u64),
+    velocity: [f64; 2],
+    hurt: u8,
+    position: [f64; 3],
+    prepared: Option<ejection::PreparedThrow>,
+}
 pub struct NativeCycleContacts {
+    #[cfg(feature = "rapier-physics")]
+    actual: Option<ActualThrow>,
+    #[cfg(feature = "rapier-physics")]
+    support: Option<[[f64; 2]; 2]>,
+    _actual_charge: sop_core::network::GraphMemory,
     #[cfg(feature = "rapier-physics")]
     external: Option<(crate::native_crowd::rider_reservation::Token, (u64, u64))>,
     external_active: bool,
+    source_open: bool,
     external_preparation_work: usize,
     last_external_refusal: Option<NetworkError>,
     bags: bags::Bags,
@@ -74,17 +89,21 @@ pub struct Step<'a, 'b, G> {
     owner: &'a mut NativeCycleContacts,
     world: &'a G,
     input: &'a mut Inputs<'b>,
-    retain_external:bool,
+    retain_external: bool,
 }
 impl<'b, G> Step<'_, 'b, G> {
     /// Only the combined rigid car/standing/tram bridge extends this scope.
     /// It retains the original pre-solver token; no new reservation is made.
-    pub(super) fn retain_external_contacts(&mut self,retain:bool){self.retain_external=retain;}
-    pub(super) fn finish_external_contacts(&mut self)->Result<(),native_motion::Error>{
-        self.retain_external=false;
-        #[cfg(feature="rapier-physics")]
-        self.owner.cancel_external(self.input.crowd).map_err(|_|native_motion::Error::Sequence)?;
-        self.owner.external_active=false;
+    pub(super) fn retain_external_contacts(&mut self, retain: bool) {
+        self.retain_external = retain;
+    }
+    pub(super) fn finish_external_contacts(&mut self) -> Result<(), native_motion::Error> {
+        self.retain_external = false;
+        #[cfg(feature = "rapier-physics")]
+        self.owner
+            .cancel_external(self.input.crowd)
+            .map_err(|_| native_motion::Error::Sequence)?;
+        self.owner.external_active = false;
         Ok(())
     }
     /// Reborrow the same real Crowd/RNG only after begin_step completed Bags.
@@ -94,6 +113,36 @@ impl<'b, G> Step<'_, 'b, G> {
     }
 }
 impl NativeCycleContacts {
+    fn actual_record_bytes() -> usize {
+        std::mem::size_of::<bool>() + std::mem::size_of::<sop_core::network::GraphMemory>() + {
+            #[cfg(feature = "rapier-physics")]
+            {
+                std::mem::size_of::<Option<ActualThrow>>()
+                    + std::mem::size_of::<Option<[[f64; 2]; 2]>>()
+            }
+            #[cfg(not(feature = "rapier-physics"))]
+            {
+                0
+            }
+        }
+    }
+    fn actual_bytes(&self) -> usize {
+        Self::actual_record_bytes() + {
+            #[cfg(feature = "rapier-physics")]
+            {
+                self.actual
+                    .as_ref()
+                    .and_then(|a| a.prepared.as_ref())
+                    .map_or(0, |p| {
+                        p.retained_bytes() - std::mem::size_of::<ejection::PreparedThrow>()
+                    })
+            }
+            #[cfg(not(feature = "rapier-physics"))]
+            {
+                0
+            }
+        }
+    }
     fn external_bytes(&self) -> usize {
         std::mem::size_of::<bool>()
             + std::mem::size_of::<usize>()
@@ -113,10 +162,19 @@ impl NativeCycleContacts {
     }
     #[cfg(feature = "rapier-physics")]
     pub(crate) fn cancel_external(&mut self, crowd: &mut NativeCrowd) -> Result<(), Error> {
+        if let Some(mut pending) = self.actual.take()
+            && let Some(prepared) = pending.prepared.take()
+        {
+            crowd
+                .cancel_actual_r2_ejection(prepared)
+                .map_err(Error::Ejection)?;
+        }
+        self.support = None;
         if let Some((token, _)) = self.external.take() {
             crowd.release_r2_ejections(token).map_err(Error::Crowd)?;
         }
         self.external_active = false;
+        self.source_open = false;
         self.external_preparation_work = 0;
         Ok(())
     }
@@ -130,6 +188,9 @@ impl NativeCycleContacts {
         requests: &[Option<crate::native_crowd::rider_reservation::Request>; 8],
         support: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
     ) -> Result<(), Error> {
+        if self.actual.is_some() || self.source_open {
+            return Err(Error::Sequence);
+        }
         self.cancel_external(crowd)?;
         let count = requests.iter().flatten().count();
         if count == 0 {
@@ -166,8 +227,16 @@ impl NativeCycleContacts {
         }
         Ok(Self {
             #[cfg(feature = "rapier-physics")]
+            actual: None,
+            #[cfg(feature = "rapier-physics")]
+            support: None,
+            _actual_charge: budget
+                .reserve_memory(Self::actual_record_bytes())
+                .map_err(|_| Error::Limit)?,
+            #[cfg(feature = "rapier-physics")]
             external: None,
             external_active: false,
+            source_open: false,
             external_preparation_work: 0,
             last_external_refusal: None,
             bags: bags::Bags::new(budget, 128).map_err(|_| Error::Limit)?,
@@ -179,6 +248,24 @@ impl NativeCycleContacts {
             fault: None,
             work: 0,
         })
+    }
+    #[cfg(feature = "rapier-physics")]
+    pub(crate) fn held(&self) -> bool {
+        self.actual.is_some()
+    }
+    #[cfg(feature = "rapier-physics")]
+    pub(crate) fn support_region(&self) -> Option<[[f64; 2]; 2]> {
+        self.support
+    }
+    pub(crate) fn held_scope(&self) -> Option<(u64, u64)> {
+        #[cfg(feature = "rapier-physics")]
+        {
+            self.actual.as_ref().map(|a| a.stamp)
+        }
+        #[cfg(not(feature = "rapier-physics"))]
+        {
+            None
+        }
     }
     pub fn fault(&self) -> Option<Error> {
         self.fault
@@ -239,6 +326,7 @@ impl NativeCycleContacts {
             + self.events.capacity() * std::mem::size_of::<Event>()
             + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<BagPose>()
             + self.external_bytes()
+            + self.actual_bytes()
     }
     /// Bridge invokes only for an actual new successful Traffic step, after Crowd
     /// update and before both body passes. Initialization/Held never ages bags.
@@ -259,6 +347,7 @@ impl NativeCycleContacts {
         if !dt.is_finite() || !(0. ..=0.05).contains(&dt) || !eye.into_iter().all(f64::is_finite) {
             return Err(Error::Invalid);
         }
+        self.source_open = self.retains_external();
         self.events.clear();
         self.stamp = Some(stamp);
         self.work = self.external_preparation_work;
@@ -285,7 +374,37 @@ impl NativeCycleContacts {
             owner: self,
             world,
             input,
-            retain_external:false,
+            retain_external: false,
+        })
+    }
+    pub(super) fn retains_external(&self) -> bool {
+        #[cfg(feature = "rapier-physics")]
+        {
+            self.external.is_some()
+        }
+        #[cfg(not(feature = "rapier-physics"))]
+        {
+            false
+        }
+    }
+    pub(super) fn resume_step<'a, 'b, G: Ground>(
+        &'a mut self,
+        stamp: u64,
+        world: &'a G,
+        input: &'a mut Inputs<'b>,
+    ) -> Result<Step<'a, 'b, G>, Error> {
+        if self.fault.is_some()
+            || self.stamp != Some(stamp)
+            || !self.retains_external()
+            || !self.source_open
+        {
+            return Err(Error::Sequence);
+        }
+        Ok(Step {
+            owner: self,
+            world,
+            input,
+            retain_external: true,
         })
     }
     /// One post-contact CPU packet extraction. Newly dropped bags are age0 and
@@ -320,8 +439,18 @@ impl NativeCycleContacts {
         std::mem::swap(&mut self.poses, &mut self.next);
         Ok(())
     }
+    fn actual_status(&self) -> serde_json::Value {
+        #[cfg(feature = "rapier-physics")]
+        {
+            self.actual.as_ref().map_or(serde_json::Value::Null,|a|serde_json::json!({"car":format!("{:?}",a.key),"scope":a.stamp,"source_work":a.prepared.as_ref().map_or(0,|p|p.work()),"ready_candidate":a.prepared.as_ref().is_some_and(|p|p.complete()),"support":self.support,"retained_bytes":self.actual_bytes()}))
+        }
+        #[cfg(not(feature = "rapier-physics"))]
+        {
+            serde_json::Value::Null
+        }
+    }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"last_external_refusal":self.last_external_refusal.map(|e|format!("{e:?}")),"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground","courier_cycle_box_transfer"]})
+        serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"actual_birth":self.actual_status(),"last_external_refusal":self.last_external_refusal.map(|e|format!("{e:?}")),"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground","courier_cycle_box_transfer"]})
     }
 }
 impl<G: Ground> CycleEffects for Step<'_, '_, G> {
@@ -342,9 +471,11 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
     }
     fn end_external_contacts(&mut self) -> Result<(), native_motion::Error> {
         #[cfg(feature = "rapier-physics")]
-        if !self.retain_external{self.owner
-            .cancel_external(self.input.crowd)
-            .map_err(|_| native_motion::Error::Sequence)?;}
+        if !self.retain_external {
+            self.owner
+                .cancel_external(self.input.crowd)
+                .map_err(|_| native_motion::Error::Sequence)?;
+        }
         self.owner.external_active = false;
         Ok(())
     }
@@ -362,7 +493,7 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
             return Err(native_motion::Error::Limit);
         }
         #[cfg(feature = "rapier-physics")]
-        if self.owner.external_active {
+        if self.owner.external.is_some() {
             let Key::City(id) = key else {
                 return Err(native_motion::Error::MissingCycleEffects);
             };
@@ -390,6 +521,85 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
                 native_motion::Error::Provider
             })?;
         }
+        Ok(())
+    }
+    fn prepare_throw(
+        &mut self,
+        key: Key,
+        car: &Car,
+        velocity: [f64; 2],
+        hurt: u8,
+    ) -> Result<(), native_motion::Error> {
+        #[cfg(feature = "rapier-physics")]
+        if let Some((token, stamp)) = &self.owner.external {
+            if car.cycle_rider().is_none() {
+                return Ok(());
+            }
+            let Key::City(id) = key else {
+                return Err(native_motion::Error::MissingCycleEffects);
+            };
+            if self.owner.actual.is_none() {
+                self.owner.actual = Some(ActualThrow {
+                    key,
+                    stamp: *stamp,
+                    velocity,
+                    hurt,
+                    position: [car.x, car.y, car.h],
+                    prepared: None,
+                });
+            }
+            let pending = self.owner.actual.as_mut().unwrap();
+            if pending.key != key
+                || pending.stamp != *stamp
+                || pending.velocity != velocity
+                || pending.hurt != hurt
+                || pending.position != [car.x, car.y, car.h]
+            {
+                return Err(native_motion::Error::Sequence);
+            }
+            let mut input = EjectionInput {
+                graph: self.input.graph,
+                owner: &mut self.owner.throw,
+                bags: &mut self.owner.bags,
+                wardrobe: self.input.wardrobe,
+                random: self.input.random,
+                ready: self.input.ready,
+            };
+            let outcome = self
+                .input
+                .crowd
+                .prepare_actual_r2_ejection(
+                    token,
+                    id,
+                    self.world,
+                    car,
+                    velocity,
+                    hurt,
+                    &mut pending.prepared,
+                    &mut input,
+                    &mut |bounds| self.world.ready_region(bounds),
+                )
+                .map_err(|error| {
+                    self.owner.fault = Some(Error::Ejection(error));
+                    native_motion::Error::Provider
+                })?;
+            self.owner.support = match outcome {
+                crate::native_crowd::rider_reservation::ActualReadiness::Ready => None,
+                crate::native_crowd::rider_reservation::ActualReadiness::Support(bounds) => {
+                    Some(bounds)
+                }
+                crate::native_crowd::rider_reservation::ActualReadiness::Picture => None,
+            };
+            return if matches!(
+                outcome,
+                crate::native_crowd::rider_reservation::ActualReadiness::Ready
+            ) {
+                Ok(())
+            } else {
+                Err(native_motion::Error::Held)
+            };
+        }
+        let _ = (key, car, velocity, hurt);
         Ok(())
     }
     fn throw_rider(
@@ -426,7 +636,7 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
             ready: self.input.ready,
         };
         #[cfg(feature = "rapier-physics")]
-        let result = if self.owner.external_active {
+        let result = if self.owner.external.is_some() {
             let Key::City(id) = key else {
                 return Err(native_motion::Error::MissingCycleEffects);
             };
@@ -435,9 +645,16 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
                 .external
                 .as_ref()
                 .ok_or(native_motion::Error::Sequence)?;
-            self.input
-                .crowd
-                .throw_r2_rider(token, id, self.world, car, velocity, hurt, &mut input)
+            self.input.crowd.throw_r2_rider(
+                token,
+                id,
+                self.world,
+                car,
+                velocity,
+                hurt,
+                &mut input,
+                self.owner.actual.as_ref().and_then(|a| a.prepared.as_ref()),
+            )
         } else {
             self.input
                 .crowd
@@ -459,6 +676,11 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
             })?;
         match result {
             Ok(Some(out)) => {
+                #[cfg(feature = "rapier-physics")]
+                {
+                    self.owner.actual = None;
+                    self.owner.support = None;
+                }
                 let Key::City(id) = key else {
                     return Err(native_motion::Error::MissingCycleEffects);
                 };

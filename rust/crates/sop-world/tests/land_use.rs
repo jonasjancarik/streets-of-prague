@@ -30,6 +30,27 @@ fn ready<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 #[test]
+#[ignore = "actual local Ujezd1_2; no directed facade cache"]
+fn actual_ujezd_1_2_land_survives_captured_ground_upgrade() -> Result<()> {
+    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json"))?,&ready(files.read("lamps.bin.gz"))?)?);
+    let tile=ready(TileBytes::fetch(&files,&index,TileId(1,2)))?
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .with_land_use_request(Request::Requested)
+        .build_r1(index,Some(sources),Some(catalogue),||false)?;
+    let land=tile.land_use.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().expect("requested complete land family");
+    assert!(tile.world.source_ground);
+    assert!(tile.physics.as_ref().is_ok_and(|p|p.is_some()));
+    assert!(tile.cpu_budget_bytes<=96*1024*1024);
+    assert!(land.stats.prior_work>70_000_000);
+    assert!(land.stats.prior_work+land.stats.work<=land_use::WORK);
+    assert!(land.parts.iter().any(|p|land_use::SPECS[p.layer as usize].name=="dtm_green"));
+    println!("Actual Ujezd1_2 captured packet={} land={} stats={:?}",tile.cpu_budget_bytes,land.heap_bytes(),land.stats);
+    Ok(())
+}
+#[test]
 #[ignore = "actual local Ujezd directed cache; explicit path"]
 fn actual_land_packets_and_refusal() -> Result<()> {
     let files =

@@ -108,7 +108,10 @@ impl RenderParts {
         budget: usize,
         fine: bool,
     ) -> Result<Vec<crate::chunks::Chunk>> {
-        let bound = if fine { 3_000_000 } else { 262_144 };
+        // Same512K allocation envelope checked by captured append. The actual
+        // retained/input/grouping/reallocation invoice below must still fit
+        // the caller's remaining Source worker bytes before partitioning.
+        let bound = if fine { 3_000_000 } else { 524_288 };
         ensure!(mesh.vertices.len() <= bound, "R1 final raw corner bound");
         if !fine {
             ensure!(

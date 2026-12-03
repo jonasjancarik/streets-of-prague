@@ -2,6 +2,136 @@
 
 ## Playable integration checkpoint, 3 December
 
+Whole ambulance policy/runtime/render/audio/HUD/save wiring is merged as
+`3cdad0a5`, with the authentic member0 male10/member1 female05 role companion
+`988a84f4`. Clinical device qualification remains open; actual two-role resource
+and owned Source-save CPU filters run in the next warm batch. Fire development
+now owns the complete Fires/Brigade/Cannon follow-on, using the existing local
+reservation and global actor identities. Police's later avatarId-selected
+female role remains a separate required presentation gap; accepted one-star
+gameplay evidence is unchanged.
+
+The Anděl neighbor producer bundle `110e6fbf` now passes coupled actual State
+admission of all13 same bin rows, with the original Home ticket and zero
+simulation steps. Installed51_57/50_57/51_58 packets are19,300,178/32,726,565/
+31,504,340B. Checked live nested clip lists replace an impossible3.3GB exponential
+estimate; exact append/range overlap stays charged. Scratch32MiB, bore phase128MiB,
+worker384MiB, packet96MiB, Scene/cache limits and Source geometry stay enforced.
+Only the next combined ordinary Anděl walk/shatter/recovery remains to qualify.
+
+Bus receipt `1796288115492-26592` executes ordinary takeover,1332 driving ticks,
+owned F5 and same-body return, then genuinely refuses the valid owned Bus menu
+restore (notice Unsupported; prior Foot scene/save preserved). This is required
+compatibility work, alongside actual driver Eye (currently UnsupportedBody/TPV).
+The complete receipt remains failed; prior observer-only partition/nearby-stop
+assumptions are corrected without a native rebuild.
+
+Interwar `1796289266863-25012` passes the previously obstructed elbow with normal
+intermediate-node steering, then fails its ordinary readiness/blocked guard.
+The Source eye lens can independently enter a wall through its final forward/sway
+offset after the old forward probes. Native now uses a bounded final-clearance
+path: preserve the clear lens exactly, remove sway/retract to the real body when
+blocked, and retain prior lens state on missing data. Three focused Core tests
+pass (including all existing Source lens cases); no actor position, collision
+grid or frozen diagnostic is changed. Device acceptance follows the shared batch.
+
+Combined R26b is built/frozen as `d80e7b69`, native source `7eef7d32`.
+Feature all-target strict55.17s, default all-target strict37.99s, release176.02s
+and shared browser compilation16.14s pass. One serialized affected batch now
+checks Anděl shelter, scheduled tram, bus driving/waiting, interwar frontage and
+the two-star approach. Accepted R25 bench/R23 one-star and unchanged saves are
+reused. The original R26 strict receipt remains failed at a tree-span sentinel;
+equivalent0..0/first-authored-id initialization corrects that lint.
+
+R26b's affected batch remains failed. Anděl reaches a real neighboring-bin
+support refusal; the owner returns a typed demand/hold repair and fixes the
+actual neighbor's preparation. Tram runs boarding/pause/recovery, then a normal
+preparation return leaves retained signal draws with an older camera. Main now
+publishes a frame only after complete extraction; incomplete refresh keeps the
+last presented surface and capture reports preparation. Existing camera checks
+stay enforced. Combined strict/device verification of this publication fix is
+pending the next feature batch. Bus reaches the genuine176 boarding/F takeover,
+released driver and seated R2 owner, then an obsolete observer rejects128MiB.
+The observer now checks the actual128/19/109 partition and full rail roster;
+its actual recorded Bus frame and invalid-bound rejection checks pass. Only the
+affected Bus lifecycle reruns on unchanged `d80e7b69`. Interwar's later physical
+obstruction and two-star's local corridor failure stay explicit pending work.
+
+Funicular's fully-cold seven-rider preflight proof needed51 actual Worlds,
+exceeding49 cache slots. Its private `95e3abe4` is **not** a live fix and is not
+integrated. The transit owner instead retains a bounded actual-event spawn/contact
+cursor: choose Source's real ejection once, prepare that support, then continue
+the sealed contact effects without repeating the solve or earlier Source phases.
+It shares explicit continuation phases with medical. Both whole features remain
+unfinished; no blocked funicular rerun or global-demand cap increase is planned.
+
+**Complete Source shelter feature is integrated** as `8fb45e7b`/`9b9482e3`:
+opaque roofs/posts/lightboxes, worker-cooked glass/keeper collision, one actual
+body response, typed panel audio and900 fading cosmetic chips. The real
+98_65-first↔98_64 check passes one hit/all-alias withdrawal, retirement/return,
+new Source epoch and stale publication rejection; actual Anděl/43 unrelated IPR
+cells also pass. Shared49,360B map state is charged once; Source tile-edge height
+sampling preserves the actual vertical guard. No new Scene/collider/global cap.
+Ordinary Anděl device/appearance acceptance remains pending; see
+[shelters](rust-native-stop-shelters.md). The owner now implements native landmarks.
+
+The corrected two-star approach reaches a genuine patrol, then its actual53_59
+tile fails cold capture (`1796284707524-24440`). Source `ground.ts` explicitly
+uses terrain T where a level height is NaN. Native capture had rejected that
+same legitimate geometry fallback. The shared producer now retains Source's
+fallback for bridge/tunnel geometry and bores, using the existing tile-edge
+sampler; raw level/support queries remain strict. Actual53_59 full IR now
+passes:9 layers/93,495 triangles,13,433,650B packet, all uploaded positions
+finite (0.16s CPU). No guessed deck, masked support waiver or missing geometry.
+The failed receipt stays failed. The shared candidate includes this repair;
+its broader strict/build/device checks follow as one batch.
+
+The interwar-only observer now follows a genuine reached street node, then
+exposes a real Ujezd1_2 ground replacement refusal on unchanged R25
+(`1796283558881-24872`); the child exits cleanly and the receipt stays failed.
+The actual CPU regression now passes complete Source ground, physics IR and
+all requested land:34,475,038B packet,4,513,980B bank,139,756,903 total work,
+37,262,186B phase peak. The former100M total/32MiB family allowance was too
+small. Current200M/64MiB stays inside the same actual384MiB worker/96MiB packet
+and normal cache admission, with full geometry and batches retained. A narrow
+whole-inside render-face shortcut preserves f64 inputs; four geometry tests
+pass and physical/outside clipping is unchanged. See
+[land preparation](rust-native-land-use.md#streamed-ujezd1_2-correction-3-december).
+The combined device retry follows the transit/shelter batch. Upgrade errors now
+retain the actual family cause and the observer surfaces terminal errors early.
+
+**Ordinary bench lifecycle passes** on R25 `e68489b7`/`ad11cb6c`, receipt
+`1796280078232-22788` (27.31s): real Source foot approach, Hatch entry/run-up,
+same-body standing-to-moving handoff, typed timber audio, TPV/Eye/Overhead and
+paused GPU current-pose recovery. Standing Eye and Overhead/TPV context were
+reviewed; the damaged-car Eye view partly occludes the moved bench, so that is
+not a blanket cockpit/appearance sign-off. Earlier Backend failures stay failed;
+their exact cause was not reproduced by the private replay.
+
+R25 scheduled tram reaches real boarding/ticket/pause recovery and17,420 world
+steps, then holds on canonical wood cold-work accounting. `ff86d871` limits each
+temporary index map to its real authored wood span, avoiding unrelated asset
+vertices while preserving geometry and the65,536 work cap. Actual two-tree and
+mature-crown/contact proofs pass. Funicular's current blocker is the genuine
+seven-rider Crowd work reservation, not the previously repaired terrain/rail
+stages. Transit owns its bounded cold-union fix. Both failed receipts remain.
+
+Bus's required425,185,344B working set plus the largest402,653,184B covered cook
+needs827,838,528B. The old768MiB cache cannot admit it. R2's declared cache is
+now800MiB: the same32MiB added by the full96→128MiB Scene. The non-Scene
+allowance stays672MiB; pure R1/default remain768MiB and GPU512MiB. Exact loans,
+geometry, source validators and admission checks stay enforced, with the mode
+limit exposed in status. This revises the earlier internal768 assumption from
+actual integrated workload; old failed evidence is retained. It is not an RSS,
+whole-city fit or performance qualification claim.
+
+The Home route also completed the real style4 house/frontage pictures after
+board recovery. Its later interwar approach targeted an isolated courtyard edge;
+the actual partial route identifies a real adjacent Source node at5.40m. The
+observer now targets that node and faces the same wall, keeping reached-path,
+collision, distance and current-source requirements. Only the affected view is
+pending; earlier board/house success is preserved separately.
+
 R24 immutable `2a2874f9`/`c9af3fb9` builds pass, but all four cold routes stop
 before gameplay at the same host invoice guard. `886f270c` removes the duplicate
 inline Scene payload and an allowance incorrectly counted as another allocation;

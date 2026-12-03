@@ -36,6 +36,7 @@ pub mod static_tram;
 pub mod metro_markers;
 pub mod native_bins;
 pub mod native_benches;
+pub mod stop_shelters;
 pub mod native_wires;
 pub mod navigation;
 pub mod parking_inputs;

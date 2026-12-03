@@ -290,6 +290,11 @@ impl ForegroundPoses {
         );
         let mounted = bodies.and_then(|b| b.cycle);
         let four_wheel = bodies.and_then(|b| b.city_four_wheel);
+        if game.driving&&bodies.is_some_and(|b|b.no_source_driver){
+            // Authentic procedural ambulance pages have no Source driver seat.
+            // Retain SELF ownership/clock without drawing a fabricated cabin.
+            renderer.detailed_avatar_visible(false)?;controller.release(&prepared.source)?;return Ok(());
+        }
         if let Some(body) = four_wheel {
             let picture = city
                 .as_ref()

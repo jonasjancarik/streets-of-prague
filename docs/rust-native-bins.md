@@ -226,3 +226,56 @@ same `42f4` executable. It holds cruise feedback for at most 0.1 s while every p
 camera, audio and readiness callback still runs at 1/60 s. Close controls/turns,
 walking, boarding and inspections remain single-step. These muted checks do not
 qualify frame rate, sound, collision/knock behavior or the remaining furniture.
+
+
+## Neighbor support during cold admission, 3 December
+
+The actual Anděl 51_57 Home contains thirteen eligible mapped-bin rows. The
+first row's full support footprint also needs 50_57. A typed Scene Support
+refusal now holds readiness and keeps that real neighbor required across pin
+refreshes. The already cooked Home and complete row intention remain intact;
+no unsupported body is inserted, and all other admission errors remain errors.
+The pending tile is reported as bin_support_wait and clears after all unchanged
+Home rows admit. The Option record is included in the existing State invoice.
+
+Focused actual-Source State check
+actual_andel_bin_neighbor_support_holds_cooked_home_and_rows passes against
+existing R26 dependencies: repeated holds keep the same Home ticket, zero
+steps, unchanged rows/poses and unchanged cache charge. The subsequent genuine
+50_57 Source preparation separately refuses the historical tunnel temporary
+bound; this check does not claim the full Anděl gameplay route has passed.
+The original R26b startup failure and private full-continuation refusal remain
+preserved. Native/GPU acceptance belongs to the next combined candidate.
+
+
+### Complete Anděl neighbor preparation
+
+Follow-up preparation retains every authored face and all thirteen rows. The
+old tunnel preflight counted 5^8 nearby prism branches (3,312,509,520 logical
+scratch bytes). Source clipping now charges each actual polygon/list allocation,
+its nested owners, partially consumed iterators and old/new allocation overlap
+through a local drop ledger. Lookup plus lists remain inside the same 32 MiB
+scratch category; complete bore splitting retains its 128 MiB phase ceiling.
+Vertex, face and Source work limits and the clipping/order/attributes remain.
+
+Actual 51_58 additionally needed more than the historical 256K aggregate/final
+raw-corner gate. Captured append now checks both complete Mesh inputs plus all
+replacement vertex/policy/material/role arrays within 64 MiB before reserving;
+it preserves the existing 512K allocation ceiling. Final partition uses that
+same ceiling and its existing measured-live-owner/640B-per-corner preflight
+against the remaining real worker credit. The 384 MiB worker and 96 MiB retained
+packet limits stay in force; no new allowance, content truncation or collider
+substitution is introduced.
+
+Actual requested-Shell/catalogue retained packets are 51_57=19,300,178B,
+50_57=32,726,565B,50_58=32,924,414B,51_58=31,504,340B. These are logical retained
+packet invoices, not RSS or measured GPU performance. Both actual State cases
+pass together in 1.21 s: Home remains ticket1, all thirteen unchanged rows finally
+admit, readiness becomes true and pending-bin support clears without advancing
+the game/Scene. Installed support is 51_57,50_57,51_58; 50_58 was genuinely requested
+and prepared before the final demand converged. The local growth/nested partial
+iterator guard also passes. World Clippy metadata passes with warnings denied.
+Existing third-party artifacts were reused for the affected World leaf and
+Native carrier. No Cargo build, Native GPU run or new appearance acceptance
+is claimed. Original startup/producer failures remain preserved; Main owns the
+combined executable and ordinary Anděl walk/shatter/recovery qualification.

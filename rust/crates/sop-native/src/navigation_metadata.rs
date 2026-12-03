@@ -25,6 +25,7 @@ pub struct MetadataKey {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetadataCompletion {
+    Deferred,
     Installed,
     Cancelled,
     Stale,
@@ -47,6 +48,11 @@ pub(super) struct State {
     backpressure: bool,
 }
 impl State {
+    pub(super) fn acknowledge_discarded(&mut self, key: MetadataKey) {
+        if self.pending.as_ref().is_some_and(|p| p.key == key) {
+            self.pending = None;
+        }
+    }
     pub(super) fn clear_error(&mut self, tile: TileId) {
         self.errors.remove(&tile);
     }
@@ -184,6 +190,7 @@ impl Navigation {
         epoch: u64,
         wanted: &[TileId],
     ) -> Result<()> {
+        ensure!(self.city_hold.stamp.is_none(),"navigation topology retained by actual city prefix");
         ensure!(wanted.len() <= MAX_TILES, "metadata navigation tile limit");
         ensure!(index.tiles.len() <= 1_000_000, "metadata index work limit");
         let tables = if self.metadata.tables.is_none() {
@@ -264,6 +271,7 @@ impl Navigation {
         Ok(())
     }
     pub fn next_metadata_work(&mut self) -> Result<Option<MetadataWork>> {
+        if self.city_hold.stamp.is_some(){return Ok(None);}
         if self.metadata.pending.is_some() {
             return Ok(None);
         }
@@ -369,6 +377,13 @@ impl Navigation {
         Ok(MetadataCompletion::Failed)
     }
     pub fn complete_metadata(&mut self, finished: MetadataFinished) -> Result<MetadataCompletion> {
+        if self.city_hold.stamp.is_some(){
+            if self.metadata.pending.as_ref().is_none_or(|p|p.key!=finished.key()){return Ok(MetadataCompletion::Stale);}
+            ensure!(self.city_hold.finished.is_none(),"duplicate held metadata result");
+            // MetadataWork's existing reservation remains with the real input.
+            // Nothing is copied or installed into the sealed Source topology.
+            self.city_hold.finished=Some(finished);return Ok(MetadataCompletion::Deferred);
+        }
         let MetadataFinished { work, result } = finished;
         let key = work.key;
         let Some(p) = self.metadata.pending.as_ref().filter(|p| p.key == key) else {

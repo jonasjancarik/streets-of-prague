@@ -7,20 +7,33 @@ pub(crate) enum Outcome {
     Live,
     RetiredBeforeEffects,
 }
-#[derive(Default)]
-pub(crate) struct Frame {
+pub(crate) struct Frame<const N: usize = 8> {
     stamp: Option<(u64, u64)>,
-    ids: [Option<CityActorId>; 8],
-    retired: [bool; 8],
-    delivered: [bool; 8],
+    ids: [Option<CityActorId>; N],
+    retired: [bool; N],
+    delivered: [bool; N],
 }
-impl Frame {
-    pub fn prepared(&self)->bool{self.stamp.is_some()}
-    pub fn contains(&self,id:CityActorId)->bool{self.ids.contains(&Some(id))}
+impl<const N: usize> Default for Frame<N> {
+    fn default() -> Self {
+        Self {
+            stamp: None,
+            ids: [None; N],
+            retired: [false; N],
+            delivered: [false; N],
+        }
+    }
+}
+impl<const N: usize> Frame<N> {
+    pub fn prepared(&self) -> bool {
+        self.stamp.is_some()
+    }
+    pub fn contains(&self, id: CityActorId) -> bool {
+        self.ids.contains(&Some(id))
+    }
     pub fn begin(
         &mut self,
         stamp: (u64, u64),
-        ids: [Option<CityActorId>; 8],
+        ids: [Option<CityActorId>; N],
     ) -> Result<(), NetworkError> {
         if self.stamp == Some(stamp)
             && self.ids == ids
@@ -79,7 +92,7 @@ impl Frame {
         })
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"stamp":self.stamp,"ids":self.ids,"retired_by_source":self.retired,"delivered":self.delivered})
+        serde_json::json!({"stamp":self.stamp,"ids":self.ids.as_slice(),"retired_by_source":self.retired.as_slice(),"delivered":self.delivered.as_slice()})
     }
 }
 #[cfg(test)]

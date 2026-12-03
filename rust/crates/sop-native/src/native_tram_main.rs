@@ -409,7 +409,7 @@ impl App {
             self.tram_service.hold = Some("city_preparing");
             return Ok(false);
         }
-        if !self.game.paused
+        if self.city_continuation.is_none()&&!self.game.paused
             && !self.game.step_ready_with_options(
                 &GroundView::new(&mvp.world, Some(stream)),
                 real_dt.min(1. / 60.),
@@ -481,7 +481,7 @@ impl App {
         }
         let mut frame = self.tram_service.frame.take().unwrap();
         while frame.next < frame.steps.count {
-            if self.funicular.active(){let world=GroundView::new(&self.mvp.as_ref().context("funicular world")?.world,self.streaming.as_ref());if !self.funicular.ride_ready(self.progress.clock.t,frame.steps.dt,&world){self.tram_service.frame=Some(frame);self.tram_service.hold=Some("funicular_support_preparing");return Ok(false);}}
+            if self.city_continuation.is_none()&&self.funicular.active(){let world=GroundView::new(&self.mvp.as_ref().context("funicular world")?.world,self.streaming.as_ref());if !self.funicular.ride_ready(self.progress.clock.t,frame.steps.dt,&world){self.tram_service.frame=Some(frame);self.tram_service.hold=Some("funicular_support_preparing");return Ok(false);}}
             anyhow::ensure!(
                 self.tram_service.completed_world_steps < u64::MAX,
                 "tram world step counter"
@@ -489,7 +489,7 @@ impl App {
             // The rail mover may cross a streamed tile boundary during a scaled
             // frame. Certify the Source acceleration-bound next centre before
             // advancing the common Clock; no invented support or large step.
-            if let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) {
+            if self.city_continuation.is_none()&&let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) {
                 let actor = owner.ride.actual(&owner.service)?;
                 let next = owner
                     .service

@@ -137,6 +137,7 @@ impl Mask {
             ];
             candidates.clear();
             planes.clear();
+            let mut wholly_covered = false;
             if signed.abs() > 1e-14 {
                 self.index.query(
                     &self.footprints,
@@ -150,6 +151,17 @@ impl Mask {
                     let m = &self.footprints[id];
                     if !m.overlaps(p, signed.signum()) {
                         continue;
+                    }
+                    // A convex coverage triangle containing all three input
+                    // corners contains their whole face. Its internal Earcut
+                    // edges cannot change the union's inside/outside result;
+                    // avoid arranging those artificial divisions.
+                    if inside {
+                        checked(self.budget.take(12))?;
+                        if p.into_iter().all(|q|m.contains(q)) {
+                            wholly_covered = true;
+                            break;
+                        }
                     }
                     let need = candidates.len() + 1;
                     reserve(
@@ -187,6 +199,10 @@ impl Mask {
                 );
                 emit(t.map(|v| v.0))
             };
+            if wholly_covered {
+                if inside { output(original, &mut self.budget)?; }
+                continue;
+            }
             if candidates.is_empty() {
                 if !inside {
                     output(original, &mut self.budget)?;
@@ -242,6 +258,19 @@ impl Mask {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn whole_inside_face_keeps_original_f64_vertices_without_arrangement() -> Result<()> {
+        let at=|x,y|[x,y,2.*x+3.*y+0.000000001];
+        let cover=[at(-1.,-1.),at(10.,-1.),at(-1.,10.)];
+        let source=[at(0.000000001,0.),at(1.,0.),at(0.,1.)];
+        let mut mask=Mask::source_triangles([cover],Limits::default(),None)?;
+        let mut output=Vec::new();
+        mask.intersect_source_cancellable(&[source],None,|t|{output.push(t);Ok(())})?;
+        assert_eq!(output,[source]);
+        assert!(mask.work()<1_000,"whole contained face must not expand an arrangement");
+        assert!(mask.intersect_source_cancellable(&[source],Some(&||true),|_|panic!("cancelled face emitted")).is_err());
+        Ok(())
+    }
     #[test]
     fn source_union_preserves_heights_winding_and_sub_float32_coordinates() -> Result<()> {
         let offset = 80.600000001;

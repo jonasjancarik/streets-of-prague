@@ -184,6 +184,7 @@ impl App {
         if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){
             contacts.cancel_external(crowd)?;
         }
+        if let (Some(medical),Some((motion,_)))=(&mut self.medical.owner,&mut self.city_motion){medical.consume_retirements(&mut self.physics,motion,u64::from(self.scene_epoch))?;}
         self.audio_events.r2_prop_preflight(u64::from(self.scene_epoch)).map_err(anyhow::Error::msg)?;
         self.physics.r2_consumer_wait(None);
         if let Some((motion,_))=&mut self.city_motion{motion.prepare_external_capacity().map_err(|e|anyhow::anyhow!("R2 cold receipt capacity: {e:?}"))?;}
@@ -197,6 +198,13 @@ impl App {
                 self.r2_input=Some(input);
                 return Ok(false);
             }};
+        }
+        if let Some(stream)=&self.streaming{
+            if !stream.navigation.city_hold_ready(){hold!("actual_navigation_contact_prefix_capacity");}
+            if self.contact_record.is_none(){
+                let bytes=crate::native_city_continuation::contact_record_bytes();
+                self.contact_record=match stream.navigation.drive.budget().reserve_memory(bytes){Ok(credit)=>Some(credit),Err(_)=>hold!("actual_contact_prefix_record_credit")};
+            }
         }
         let road=self.play_options().road_conditions;
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
@@ -218,12 +226,13 @@ impl App {
         let source_at=self.player_vehicle.body(&self.game,Key::Foreground).map_or([self.game.walker.x,self.game.walker.y],|(c,_)|[c.x,c.y]);
         let source_owned=self.player_vehicle.city_id().and_then(|id|self.player_vehicle.body(&self.game,Key::City(id))).map_or(source_at,|(c,_)|[c.x,c.y]);
         crate::native_r2_police::return_far(&mut self.physics,self.police.owner.as_mut(),self.city_motion.as_mut().map(|m|&mut m.0),[source_at,source_owned],&world,u64::from(self.scene_epoch))?;
+        if let Some(medical)=self.medical.owner.as_deref_mut(){medical.return_far_r2(&mut self.physics,[source_at,source_owned],&world,u64::from(self.scene_epoch))?;}
         let original_body=self.player_vehicle.body(&self.game,Key::Foreground);
         let owned_id=self.physics.r2_owned_id().or_else(||self.player_vehicle.city_id().filter(|_|{
             // Cold source-restored cars can transfer directly. An already
             // legacy-simulated takeover keeps its existing authority until the
             // explicit hot handoff is implemented; never erase its state.
-            ((sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)||sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car))&&self.game.car.physical.is_none())||matches!(self.game.car.kind(),sop_core::driving::VehicleKind::TwoWheel(_))
+            ((sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)||sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car))&&self.game.car.physical.is_none())||matches!(self.game.car.kind(),sop_core::driving::VehicleKind::TwoWheel(_))
         }));
         if owned_id.is_some()&&self.player_vehicle.city_id().is_some_and(|id|Some(id)!=owned_id){hold!("actual_second_owned_vehicle_unsupported");}
         let owned=if let Some(id)=owned_id{
@@ -256,11 +265,11 @@ impl App {
         // player may occupy three different places. Never use a stale Walker
         // location after returning to driving.
         let centres=[at,owned.map_or(at,|(_,c,_)|[c.x,c.y]),if self.game.driving{at}else{[self.game.walker.x,self.game.walker.y]}];
-        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.physics.r2_ridden_ids(),owned_id,centres,&world){Ok(p)=>p,Err(reason)=>hold!(reason)};
+        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.physics.r2_ridden_ids(),owned_id,centres,&world){Ok(p)=>p,Err(reason)=>hold!(reason)};
         let mut riders=[None;8];
         let mut rider_count=0;
         let mut peer_centres=[None;crate::native_ridden_host::CAPACITY];
-        for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref()).enumerate(){peer_centres[i]=Some(p);}
+        for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref()).enumerate(){peer_centres[i]=Some(p);}
         let mut prop_centres=[None;32];
         for(i,p)in self.physics.r2_prop_centres().enumerate(){ensure!(i<prop_centres.len(),"actual retained prop centre envelope");prop_centres[i]=Some(p);}
         let near = |x: f64, y: f64, v: f64| -> bool {
@@ -274,23 +283,24 @@ impl App {
             .chain(self.city_motion.iter().flat_map(|m|m.0.loose()).map(|v|&v.vehicle().car).filter(|c|near(c.x,c.y,c.speed())))
             .map(|c|{let spin=c.external_motion.map_or(c.w.abs(),|m|glam::DVec3::from_array(m.angular_velocity).length());c.speed().max(c.vmax())+spin*c.dimensions().length}).fold(0.,f64::max);
         ensure!(peer_speed.is_finite(),"R2 actual incoming rider velocity bound");
+        // Reserve real civilian/Look/bag obligations for every mounted Source
+        // peer, including far legacy peers. This does not admit extra bodies or
+        // demand speculative birth geometry before an actual contact occurs.
+        for (v,held) in self.city_traffic.iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()))))
+            .chain(self.city_motion.iter().flat_map(|m|m.0.loose().iter().map(|a|(a.vehicle(),a.held())))) {
+            if Some(v.id())==owned_id||held{continue;}
+            if let Some(rider)=v.car.cycle_rider(){
+                if rider_count==riders.len(){hold!("actual_rider_capacity");}
+                riders[rider_count]=Some(crate::native_crowd::rider_reservation::Request{id:v.id(),rider,bag:v.car.courier.is_some(),region:[[v.car.x,v.car.y];2]});rider_count+=1;
+            }
+        }
+        let _=peer_speed;
         if let Some(traffic) = &self.city_traffic {
             for a in traffic.agents() {
                 let v = a.vehicle();
                 if Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||near(v.car.x, v.car.y, v.car.speed())) {
                     let held=traffic.actor_held(v.id());
                     if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{hold!(reason);}
-                    if !held && let Some(rider)=v.car.cycle_rider(){
-                        if v.support.level!=Some(0)||v.support.height.is_none(){hold!("actual_rider_level_support");}
-                        if rider_count==riders.len(){hold!("actual_rider_capacity");}
-                        let d=v.car.dimensions();
-                        let speed=v.car.speed().max(v.car.vmax()).max(peer_speed*2.5+3.);
-                        let reach=d.width/2.+0.5+speed*0.05+3.2+1.;
-                        riders[rider_count]=Some(crate::native_crowd::rider_reservation::Request{
-                            id:v.id(),rider,bag:v.car.courier.is_some(),
-                            region:[[v.car.x-reach,v.car.y-reach],[v.car.x+reach,v.car.y+reach]],
-                        });rider_count+=1;
-                    }
                     if ridden_plan.contains(v.id()){continue;}
                     let pose = if held { traffic.poses().iter().find(|p|p.id==v.id()).map(|p|p.transform)
                         .or_else(||traffic.cycle_poses().iter().find(|p|p.id==v.id()).map(|p|p.transform))
@@ -370,6 +380,7 @@ impl App {
         }
         ensure!(road_peers<=crate::native_physics::actors::contact_capacity::ROAD_PEERS&&police_peers<=crate::native_physics::actors::contact_capacity::POLICE_CARS,"R2 local road/police peer envelope");
         if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),&ridden_plan)?{hold!(reason);}
+        if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world)?{hold!(reason);}
         if let Some(crowd) = &self.city_crowd {
             for (id, p, held) in crowd.contact_people() {
                 if near(p.x, p.y, p.vx.hypot(p.vy)) {
@@ -451,7 +462,7 @@ impl App {
                 .map_err(|e| anyhow::anyhow!("R2 car receipt capacity: {e:?}"))?;
             ensure!(bridge.fault().is_none(), "R2 car bridge fault");
             if let Some((_,car,_))=owned{
-                let ready=self.gpu.as_ref().is_some_and(|g|if let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind(){self.cycle_visuals.as_ref().is_some_and(|s|s.assets.owns(&mvp.avatar)&&g.renderer.city_two_wheel_wheels_ready(&s.assets.bodies,kind))}else{self.near_traffic_source.as_ref().is_some_and(|s|g.renderer.check_near_city_source(s).is_ok())});
+                let ready=self.gpu.as_ref().is_some_and(|g|if let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind(){self.cycle_visuals.as_ref().is_some_and(|s|s.assets.owns(&mvp.avatar)&&g.renderer.city_two_wheel_wheels_ready(&s.assets.bodies,kind))}else if sop_core::traffic::CityVehicle::supported_ambulance_body(car){self.medical.assets.as_ref().is_some_and(|a|g.renderer.ambulances_ready(&a.body))}else{self.near_traffic_source.as_ref().is_some_and(|s|g.renderer.check_near_city_source(s).is_ok())});
                 if !ready{hold!("actual_owned_vehicle_picture");}
             }
             if cars==0 {
@@ -515,7 +526,7 @@ impl App {
             && self.gpu.as_ref().is_none_or(|g|!g.renderer.standing_tree_owns(source)){
             hold!("actual_trunk_model_picture_owner");
         }
-        let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),&world)?;
+        let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),&world)?;
         let walker=(!self.game.driving).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
         if !self.physics.prepare_r2_original(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired)?
         {
@@ -523,7 +534,7 @@ impl App {
             self.r2_input=Some(input);
             return Ok(false);
         }
-        crate::native_r2_police::begin(&mut self.police,&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;
+        crate::native_r2_police::begin(&mut self.police,self.medical.owner.as_deref_mut(),&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;
         if let Some(crowd) = self.city_crowd.as_mut() {
             let mut ids = [None; 8];
             let mut n = 0;
@@ -678,6 +689,7 @@ pub fn tick(
     motion:Option<&mut crate::native_motion::NativeMotion>,
     traffic:Option<&mut crate::native_traffic::NativeTraffic>,
     police:Option<&mut crate::native_police::State>,
+    medical:Option<&mut crate::native_medical::State>,
     plan:&crate::native_ridden_host::Plan,
     game: &mut Game,
     world: &impl Ground,
@@ -692,7 +704,7 @@ pub fn tick(
     let original_present=player.original_present();
     let original_in_game = player_city.is_none();
     let owned_id=physics.r2_owned_id();
-    let mut borrowed=crate::native_ridden_host::borrow(plan,traffic,motion,police,world,if original_in_game{owned_id}else{None})?;
+    let mut borrowed=crate::native_ridden_host::borrow(plan,traffic,motion,police,medical,world,if original_in_game{owned_id}else{None})?;
     if !original_present&&options.car_absent{
         if !game.step_ready_with_options(world,dt,options){return Ok(false);}
         if let Some(id)=owned_id{

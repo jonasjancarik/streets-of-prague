@@ -834,17 +834,17 @@ impl AvatarSource {
             identity: ModelIdentity(Arc::new(())),
         })
     }
-    pub(super) fn install_police_uniform(&mut self,bytes:&[u8])->Result<()> {
-        ensure!(self.choice.index()==10,"source police role requires male-adult-10");
+    pub(super) fn install_service_uniform(&mut self,bytes:&[u8])->Result<()> {
+        ensure!(matches!(self.choice.index(),2|10|12),"source uniform requires female-adult-05, male-adult-10 or male-adult-17");
         let info=TextureInfo::inspect(bytes,TextureSpace::Srgb)?;
         let body:Vec<_>=self.materials.iter().enumerate().filter(|(_,m)|m.name.ends_with("_body")).map(|(i,_)|i).collect();
-        ensure!(body.len()==1,"source police body material is ambiguous");
+        ensure!(body.len()==1,"source uniform body material is ambiguous");
         let body=body[0];let old=self.materials[body].color_image;
-        let image=AvatarImage{name:"police-male-adult-10".into(),encoded:bytes.to_vec(),info};
+        let image=AvatarImage{name:format!("uniform-{}",self.choice.id()),encoded:bytes.to_vec(),info};
         if self.materials.iter().enumerate().any(|(i,m)|i!=body&&(m.color_image==old||m.normal_image==Some(old))){
             self.materials[body].color_image=self.images.len();self.images.push(image);
         }else{self.images[old]=image;}
-        self.encoded_bytes=self.encoded_bytes.checked_add(bytes.len()).context("police source input bytes")?;
+        self.encoded_bytes=self.encoded_bytes.checked_add(bytes.len()).context("uniform source input bytes")?;
         Ok(())
     }
     pub fn decode_textures(&self) -> Result<Vec<Texture>> {

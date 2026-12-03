@@ -38,6 +38,7 @@ pub mod sky_admission;
 pub mod sky_composition;
 pub mod sky_textures;
 pub mod source_scene;
+mod shelter_chips;
 mod source_shaders;
 use actors::{Actor, Pose};
 pub mod canopy;
@@ -54,6 +55,7 @@ pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_service;
 pub mod bus_service;
+pub mod ambulance_service;
 pub mod funicular;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
@@ -148,6 +150,7 @@ pub struct Renderer {
     street_lamps:Option<street_lamps::Ready>,
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
+    shelter_chips:Option<shelter_chips::Ready>,
     native_stone: Option<native_stone::ReadyNativeStone>,
     native_display: Option<native_display::ReadyNativeDisplay>,
     native_windows: Option<native_windows::ReadyNativeWindow>,
@@ -170,6 +173,7 @@ pub struct Renderer {
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
     police_people: Option<city_avatars::ReadyCityAvatars>,
+    medical_people: [Option<city_avatars::ReadyCityAvatars>;2],
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
     police_cars: Option<police_cars::ReadyPoliceCars>,
     formed_sedan: Option<native_formed_sedan::Installed>,
@@ -184,6 +188,7 @@ pub struct Renderer {
     tram_service: Option<tram_service::ReadyTrams>,
     funicular:Option<funicular::Ready>,
     bus_service:Option<bus_service::ReadyBuses>,
+    ambulance_service:Option<ambulance_service::ReadyAmbulances>,
     native_wires: Option<native_wires::ReadyNativeWires>,
 }
 /// Shared camera prefix remains compatible with the world/actor shaders.
@@ -376,6 +381,7 @@ impl Renderer {
             signal_heads: None,
             city_avatars: None,
             police_people: None,
+            medical_people: [None,None],
             near_city_cars: None,
             police_cars: None,
             formed_sedan: None,
@@ -390,6 +396,7 @@ impl Renderer {
             tram_service: None,
             funicular:None,
             bus_service:None,
+            ambulance_service:None,
             native_wires: None,
             lighting_owner,
             device_loss,
@@ -398,6 +405,7 @@ impl Renderer {
             street_lamps:None,
             source_generation: 0,
             source_scene: None,
+            shelter_chips:None,
             native_stone: None,
             native_display: None,
             native_windows: None,

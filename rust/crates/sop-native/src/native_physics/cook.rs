@@ -110,13 +110,15 @@ impl Cooked {
                 .checked_add(l.triangles().len())
                 .ok_or(CookError::Limit)?;
         }
+        let shelters=super::shelters::invoice(source.world())?;
+        vertices=vertices.checked_add(shelters.vertices).ok_or(CookError::Limit)?;triangles=triangles.checked_add(shelters.triangles).ok_or(CookError::Limit)?;
         if vertices > hard.vertices || triangles > hard.triangles {
             return Err(CookError::Limit);
         }
         vertices
             .checked_mul(24)
             .and_then(|v| triangles.checked_mul(12).and_then(|t| v.checked_add(t)))
-            .ok_or(CookError::Limit)
+            .and_then(|b|b.checked_add(shelters.raw_positions)).and_then(|b|b.checked_add(shelters.metadata)).ok_or(CookError::Limit)
     }
     pub fn prepare(
         source: &Prepared,
@@ -210,6 +212,11 @@ impl Cooked {
                 )?)
                 .ok_or(CookError::Limit)?;
         }
+        let shelters=super::shelters::invoice(source.world())?;
+        stats.layers=stats.layers.checked_add(shelters.layers).ok_or(CookError::Limit)?;
+        stats.vertices=stats.vertices.checked_add(shelters.vertices).ok_or(CookError::Limit)?;
+        stats.triangles=stats.triangles.checked_add(shelters.triangles).ok_or(CookError::Limit)?;
+        stats.construction_reservation_bytes=stats.construction_reservation_bytes.checked_add(shelters.construction).ok_or(CookError::Limit)?;
         if stats.layers > limits.layers
             || stats.vertices > limits.vertices
             || stats.triangles > limits.triangles
@@ -225,7 +232,7 @@ impl Cooked {
                     .checked_mul(12)
                     .and_then(|t| v.checked_add(t))
             })
-            .ok_or(CookError::Limit)?;
+            .and_then(|b|b.checked_add(shelters.raw_positions)).and_then(|b|b.checked_add(shelters.metadata)).ok_or(CookError::Limit)?;
         if conversion.map_or_else(
             || {
                 stats
@@ -291,7 +298,9 @@ impl Cooked {
                 return Err(CookError::Cancelled);
             }
         }
+        let panes=super::shelters::cook(source.world(),&mut stats,&mut colliders,&cancelled)?;
         Ok(Self {
+            panes,
             world: source.world().clone(),
             digest: source.source_digest(),
             tile: source.tile(),

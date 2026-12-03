@@ -670,6 +670,9 @@ impl Scene {
                 )?;
             }
             r.riders.update(&mut self.backend,ridden,road)?;
+            if let(Some((car,_)),Some(body))=(original.as_mut(),chassis){self.shatter_shelters_body(car,None,body)?;}
+            if let(Some((id,car,_)),Some(body))=(owned.as_mut(),peer){self.shatter_shelters_body(car,Some(*id),body)?;}
+            for p in ridden.iter_mut().flatten(){let id=p.vehicle.id();let body=r.riders.bodies().find(|(actual,_)|*actual==id).ok_or(Error::ForeignSource)?.1;self.shatter_shelters_body(&mut p.vehicle.car,Some(id),body)?;}
             let am=chassis.map(|c|super::prop_impacts::Motion::sample(&self.backend,c)).transpose()?;
             let bm = peer
                 .map(|p| super::prop_impacts::Motion::sample(&self.backend, p))
@@ -1016,7 +1019,7 @@ mod tests {
         let proposed=records;
         eprintln!("Ridden preflight BikeInline={} Wheel={} Vector={} per_controller={npc_controller} actor_pairs={actor_pairs} conservative_records={proposed}",size_of::<super::super::bike::Bike>(),size_of::<rapier3d_f64::control::Wheel>(),size_of::<rapier3d_f64::math::Vector>());
         assert!(records < super::super::R2_OWNER_RECORD_BYTES);
-        let aggregate=records+139*105+size_of::<Scene>().max(64*1024)+128*1024+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::bench_record_capacity_bytes(Limits::default());
+        let aggregate=records+139*105+size_of::<Scene>().max(64*1024)+128*1024+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::shelter_record_capacity_bytes()+Scene::bench_record_capacity_bytes(Limits::default());
         eprintln!("Actual Prague aggregate owner reservation={aggregate}/{} fixed_scene_inline={} key={} proxy_slots={} road_dynamic_slots={} solver_pairs={} host_pairs={}",super::super::R2_OWNER_RECORD_BYTES,size_of::<Scene>(),size_of::<actors::Key>(),actors::PROXY_CAPACITY,actors::CAPACITY,actors::contact_capacity::SOLVER_PAIRS,actors::contact_capacity::HOST_CAR_PAIRS);
         assert!(aggregate<=super::super::R2_OWNER_RECORD_BYTES);
         assert!(size_of::<Inputs>()<=64);

@@ -27,6 +27,7 @@ use sop_core::{
 
 #[derive(Clone, Copy, Debug)]
 pub enum Error {
+    Held,
     Traffic(NetworkError),
     Motion(native_motion::Error),
     Pose,
@@ -85,6 +86,7 @@ impl native_motion::StandingTrafficAccess for Access<'_> {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Held=>f.write_str("native actual rider birth is held"),
             Self::Traffic(e) => write!(f, "native traffic: {e:?}"),
             Self::Motion(e) => write!(f, "native motion: {e:?}"),
             Self::Pose => f.write_str("native body pose unavailable"),
@@ -138,7 +140,10 @@ enum BodyReadiness<'a> {
     )]
     Vehicles(VehicleAdmission, &'a mut dyn FnMut(VehicleNeed) -> bool),
 }
+#[derive(Clone,Copy)]
+enum ContactPhase{Cars,Standing,Trams}
 pub struct NativeMotionBridge {
+    contact_phase:Option<ContactPhase>,
     external: Vec<ExternalBody>,
     poses: Vec<Pose>,
     next: Vec<Pose>,
@@ -156,6 +161,7 @@ pub struct NativeMotionBridge {
     host_transforms: [Option<(Key, presentation::Transform)>; 2],
 }
 impl NativeMotionBridge {
+    pub(crate) fn continuation_bytes()->usize{std::mem::size_of::<Option<ContactPhase>>()}
     pub fn pre_snapshot_return(&self,motion:&NativeMotion,epoch:u64,stamp:u64,id:CityActorId)->Result<native_motion::PreSnapshotReturn,Error>{
         if self.fault.is_some()||self.pending.is_some(){return Err(Error::Sequence)}
         motion.pre_snapshot_return(epoch,stamp,id).map_err(Error::Motion)
@@ -171,6 +177,7 @@ impl NativeMotionBridge {
         let mut seen = reserve(1024)?;
         seen.resize(1024, None);
         Ok(Self {
+            contact_phase:None,
             external: reserve(1024)?,
             poses: reserve(1024)?,
             next: reserve(1024)?,
@@ -612,7 +619,8 @@ impl NativeMotionBridge {
                 b.held,
                 host.controls(key),
             )
-            .map_err(Error::Traffic)?;
+            .map_err(Error::Traffic)?
+            .with_emergency(host.controls(key)&&matches!(key,Key::City(_))&&sop_core::traffic::CityVehicle::supported_ambulance_body(b.car)&&b.car.beacon==Some(sop_core::driving::Beacon::Siren));
             if let Some(position) = host.borrowed_loose_index(key) {
                 if borrowed.is_some() || host.controls(key) {
                     return Err(Error::Ownership);
@@ -879,36 +887,35 @@ impl NativeMotionBridge {
                 } else {
                     [g.walker.x, g.walker.y]
                 };
-                match state.begin_step(sequence, dt, eye, world, input) {
-                    Ok(mut effects) => {
-                        let retain=trams.as_ref().is_some_and(|frame|frame.rigid());
+                let resume=self.contact_phase.is_some();
+                let retain=state.retains_external()||trams.as_ref().is_some_and(|frame|frame.rigid());
+                let step=if resume{state.resume_step(sequence,world,input)}else{state.begin_step(sequence,dt,eye,world,input)};
+                match step{
+                    Ok(mut effects)=>{
                         effects.retain_external_contacts(retain);
-                        let result=effects
-                        .with_inputs(|input| after_bags(input, game, traffic, motion))
-                        .and_then(|()| {
-                            motion
-                                .collide_owned_with_contacts(game,&mut Access(traffic),world,&mut effects,&mut|motion,host,access,effects,notice|effects.with_inputs(|input|contact(Some(input),host,access.0,motion,notice)).map_err(|_|native_motion::Error::ContactCallback))
-                                .and_then(|()| {
-                                    motion.collide_standing_owned(
-                                        game,
-                                        &mut Access(traffic),
-                                        world,
-                                        &mut effects,
-                                    )
-                                })
-                                .and_then(|()| {if let Some(frame)=trams.take(){motion.collide_trams(game,&mut Access(traffic),world,&mut effects,frame)}else{Ok(())}})
-                                .map_err(Error::Motion)
-                        });
-                        // Even a fused partial error releases every unused
-                        // pre-solver credit once, after its final Source pass.
-                        let finished=if retain{effects.finish_external_contacts().map_err(Error::Motion)}else{Ok(())};
-                        result.and(finished)
-                    },
-                    Err(e) => {
+                        let result=(||{
+                            if !resume{effects.with_inputs(|input|after_bags(input,game,traffic,motion))?;}
+                            let mut phase=self.contact_phase.unwrap_or(ContactPhase::Cars);
+                            loop{self.contact_phase=Some(phase);match phase{
+                                ContactPhase::Cars=>{
+                                    motion.collide_owned_with_contacts(game,&mut Access(traffic),world,&mut effects,&mut|motion,host,access,effects,notice|effects.with_inputs(|input|contact(Some(input),host,access.0,motion,notice)).map_err(|_|native_motion::Error::ContactCallback)).map_err(Error::Motion)?;
+                                    phase=ContactPhase::Standing;
+                                }
+                                ContactPhase::Standing=>{motion.collide_standing_owned(game,&mut Access(traffic),world,&mut effects).map_err(Error::Motion)?;phase=ContactPhase::Trams;}
+                                ContactPhase::Trams=>{if let Some(frame)=trams.take(){motion.collide_trams(game,&mut Access(traffic),world,&mut effects,frame).map_err(Error::Motion)?;}self.contact_phase=None;break;}
+                            }}Ok(())
+                        })();
+                        let held=matches!(result,Err(Error::Motion(native_motion::Error::Held)));
+                        if held{Err(Error::Held)}else{
+                            let finished=if retain{effects.finish_external_contacts().map_err(Error::Motion)}else{Ok(())};
+                            result.and(finished)
+                        }
+                    }
+                    Err(e)=>{
                         #[cfg(feature="rapier-physics")]
                         state.cancel_external(input.crowd).map_err(Error::Cycle)?;
                         Err(Error::Cycle(e))
-                    },
+                    }
                 }
             } else {
                 motion
@@ -937,6 +944,8 @@ impl NativeMotionBridge {
                 Ok(())
             }
         };
+        if matches!(result,Err(Error::Held)){self.pending=Some((sequence,receipt,dt));return result;}
+        self.contact_phase=None;
         self.latch(result)
     }
     /// Preflight before cosmetic clocks, close claims or pose extraction. Only
@@ -1280,7 +1289,7 @@ impl NativeMotionBridge {
         self.latch(result)
     }
     pub fn scratch_bytes(&self) -> usize {
-        self.external.capacity() * std::mem::size_of::<ExternalBody>()
+        Self::continuation_bytes()+self.external.capacity() * std::mem::size_of::<ExternalBody>()
             + (self.poses.capacity() + self.next.capacity()) * std::mem::size_of::<Pose>()
             + (self.cycle_poses.capacity() + self.next_cycles.capacity())
                 * std::mem::size_of::<CyclePose>()

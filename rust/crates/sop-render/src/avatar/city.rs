@@ -16,6 +16,9 @@ use sop_world::models::{
 use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 8;
+/// Internal dedicated Source role banks share the real City population ceiling.
+/// The public ordinary/civilian constructor remains explicitly1..8.
+const MAX_ROLE_INSTANCES: usize = 1024;
 pub const PACKED_POSE_BYTES: usize = 5392;
 #[derive(Clone, Copy)]
 pub struct Instance<'a> {
@@ -37,18 +40,28 @@ pub struct Status {
     /// Full generation-qualified IDs in current packed order; zero is unused.
     pub ids: [u64; MAX_INSTANCES],
 }
+#[derive(serde::Serialize)]
+pub struct MedicalPeopleStatus<'a>{pub capacity:usize,pub visible:usize,pub ids:[Option<&'a[u64]>;2],pub buffers:u64,pub textures:u64,pub cpu:usize}
 struct Frame {
     packed: Vec<Packed>,
+    ids: Vec<u64>,
+    identity_scratch: Vec<u64>,
     status: Status,
 }
 impl Frame {
     fn new(capacity: usize) -> Result<Self> {
+        ensure!((1..=MAX_INSTANCES).contains(&capacity), "city avatar capacity must be 1..=8");
+        Self::role(capacity)
+    }
+    fn role(capacity: usize) -> Result<Self> {
         ensure!(
-            (1..=MAX_INSTANCES).contains(&capacity),
-            "city avatar capacity must be 1..=8"
+            (1..=MAX_ROLE_INSTANCES).contains(&capacity),
+            "role avatar capacity exceeds actual City population"
         );
         Ok(Self {
             packed: Vec::with_capacity(capacity),
+            ids: Vec::with_capacity(capacity),
+            identity_scratch: Vec::with_capacity(capacity),
             status: Status {
                 capacity,
                 ..Default::default()
@@ -56,41 +69,47 @@ impl Frame {
         })
     }
     fn prepare(&mut self, source: &AvatarSource, instances: &[Instance<'_>]) -> Result<()> {
+        self.prepare_iter(source,instances.iter().copied())
+    }
+    fn prepare_iter<'a>(&mut self,source:&AvatarSource,instances:impl ExactSizeIterator<Item=Instance<'a>>+Clone)->Result<()>{
         ensure!(
             instances.len() <= self.status.capacity,
             "city avatar instance capacity exceeded"
         );
         // Validate everything before modifying the last drawable frame or writes.
-        for (i, instance) in instances.iter().enumerate() {
+        self.identity_scratch.clear();
+        for instance in instances.clone() {
             ensure!(
                 instance.packet.owns(source),
                 "city avatar packet/model owner mismatch"
             );
-            ensure!(
-                instances[..i].iter().all(|old| old.id != instance.id),
-                "duplicate city avatar identity"
-            );
+            self.identity_scratch.push(instance.id.encoded());
         }
+        self.identity_scratch.sort_unstable_by_key(|id|*id as u32);
+        ensure!(self.identity_scratch.windows(2).all(|p|p[0]as u32!=p[1]as u32),"duplicate city avatar identity/generation slot");
         self.packed.clear();
+        self.ids.clear();
         let mut status = Status {
             capacity: self.status.capacity,
             visible: instances.len(),
             ..Default::default()
         };
-        for (i, instance) in instances.iter().enumerate() {
+        for (i, instance) in instances.enumerate() {
             let visible = instance.packet.phone_visible();
             self.packed.push(Packed {
                 pose: *instance.packet.uniform(),
                 control: [u32::from(visible), 0, 0, 0],
             });
             status.phones += usize::from(visible);
-            status.ids[i] = instance.id.encoded();
+            if i < MAX_INSTANCES { status.ids[i] = instance.id.encoded(); }
+            self.ids.push(instance.id.encoded());
         }
         self.status = status;
         Ok(())
     }
     fn clear(&mut self) {
         self.packed.clear();
+        self.ids.clear();
         self.status = Status {
             capacity: self.status.capacity,
             ..Default::default()
@@ -98,13 +117,15 @@ impl Frame {
     }
     fn cpu_bytes(&self) -> usize {
         size_of::<Self>() + self.packed.capacity() * size_of::<Packed>()
+            + (self.ids.capacity()+self.identity_scratch.capacity())*size_of::<u64>()
     }
 }
 pub fn validate_limits(limits: &wgpu::Limits, capacity: usize) -> Result<()> {
-    ensure!(
-        (1..=MAX_INSTANCES).contains(&capacity),
-        "city avatar capacity must be 1..=8"
-    );
+    ensure!((1..=MAX_INSTANCES).contains(&capacity),"city avatar capacity must be 1..=8");
+    validate_role_limits(limits,capacity)
+}
+fn validate_role_limits(limits: &wgpu::Limits, capacity: usize) -> Result<()> {
+    ensure!((1..=MAX_ROLE_INSTANCES).contains(&capacity),"role avatar capacity exceeds actual City population");
     ensure!(
         limits.max_storage_buffers_per_shader_stage >= 1
             && limits.max_bind_groups >= 3
@@ -121,6 +142,10 @@ pub fn gpu_bytes(
     capacity: usize,
 ) -> Result<super::AvatarGpuBytes> {
     validate_limits(limits, capacity)?;
+    role_gpu_bytes(source,limits,capacity)
+}
+fn role_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->Result<super::AvatarGpuBytes>{
+    validate_role_limits(limits,capacity)?;
     let mut bytes = super::validate_source(source, limits)?;
     bytes.buffers = bytes.buffers - 5376 + (capacity * PACKED_POSE_BYTES) as u64;
     ensure!(
@@ -128,6 +153,10 @@ pub fn gpu_bytes(
         "city avatar GPU budget exceeded"
     );
     Ok(bytes)
+}
+/// Same actual admission used by preparation; no device or allocation needed.
+pub fn medical_people_gpu_bytes(source:&PreparedAvatar,limits:&wgpu::Limits,capacity:usize)->Result<super::AvatarGpuBytes>{
+    role_gpu_bytes(source,limits,capacity)
 }
 fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
     ensure!(
@@ -446,11 +475,14 @@ impl Renderer {
         source: &PreparedAvatar,
         capacity: u8,
     ) -> Result<ReadyCityAvatars> {
+        ensure!((1..=MAX_INSTANCES).contains(&usize::from(capacity)),"city avatar capacity must be 1..=8");
+        self.prepare_role_avatars(source,usize::from(capacity)).await
+    }
+    pub(crate) async fn prepare_role_avatars(&self,source:&PreparedAvatar,capacity:usize)->Result<ReadyCityAvatars>{
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let capacity = usize::from(capacity);
-        let bytes = gpu_bytes(source, &self.device.limits(), capacity)?;
-        let frame = Frame::new(capacity)?;
+        let bytes = role_gpu_bytes(source, &self.device.limits(), capacity)?;
+        let frame = if capacity <= MAX_INSTANCES { Frame::new(capacity)? } else { Frame::role(capacity)? };
         let scene = self.source_scene.as_ref().map(SceneOwner::new);
         if let Some(scene) = &self.source_scene {
             self.check_source_owner(scene)?;
@@ -759,6 +791,43 @@ impl Renderer {
         self.police_people
             .as_ref()
             .map_or(0, ReadyCityAvatars::retained_cpu_bytes)
+    }
+    pub async fn prepare_medical_people(&self,source:&PreparedAvatar,city_capacity:usize)->Result<ReadyCityAvatars>{
+        ensure!(self.source_scene.is_some(),"medical role requires actual Source scene");
+        self.prepare_role_avatars(source,city_capacity).await
+    }
+    pub fn install_medical_people(&mut self,member:usize,ready:ReadyCityAvatars,source:&AvatarSource)->Result<()> {
+        ready.check(self)?;ensure!(ready.owns(source),"medical person model owner");
+        ensure!(member<2,"actual Source medic member");self.medical_people[member]=Some(ready);Ok(())
+    }
+    pub fn medical_people_ready(&self,member:usize,source:&AvatarSource,city_capacity:usize)->bool {
+        self.medical_people.get(member).and_then(Option::as_ref).is_some_and(|p|p.check(self).is_ok()&&p.owns(source)&&p.frame.status.capacity==city_capacity)
+    }
+    pub fn update_medical_people(&mut self,member:usize,source:&AvatarSource,input:&[Instance<'_>])->Result<()> {
+        let p=self.medical_people.get(member).and_then(Option::as_ref).context("actual medical role not installed")?;
+        p.check(self)?;ensure!(p.owns(source),"medical person update model owner");
+        let p=self.medical_people[member].as_mut().unwrap();p.frame.prepare(source,input)?;
+        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);
+            if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}
+        Ok(())
+    }
+    pub fn update_medical_packets(&mut self,member:usize,source:&AvatarSource,input:&[(CityActorId,AvatarDrawPacket)])->Result<()>{
+        let p=self.medical_people.get(member).and_then(Option::as_ref).context("actual medical role not installed")?;p.check(self)?;ensure!(p.owns(source),"medical person packet model owner");
+        let p=self.medical_people[member].as_mut().unwrap();p.frame.prepare_iter(source,input.iter().map(|(id,packet)|Instance{id:*id,packet}))?;
+        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}Ok(())
+    }
+    pub fn clear_medical_people(&mut self){for p in self.medical_people.iter_mut().flatten(){p.frame.clear();}}
+    pub(crate) fn check_medical_people_source(&self)->Result<()>{for p in self.medical_people.iter().flatten(){p.check(self)?;ensure!(p.source.is_some(),"medical role Source profile");}Ok(())}
+    pub fn medical_people_status(&self)->Option<MedicalPeopleStatus<'_>>{
+        if self.medical_people.iter().all(Option::is_none){return None;}
+        Some(MedicalPeopleStatus{
+            capacity:self.medical_people.iter().flatten().map(|p|p.frame.status.capacity).max().unwrap_or(0),
+            visible:self.medical_people.iter().flatten().map(|p|p.frame.status.visible).sum(),
+            ids:std::array::from_fn(|i|self.medical_people[i].as_ref().map(|p|p.frame.ids.as_slice())),
+            buffers:self.medical_people.iter().flatten().map(ReadyCityAvatars::buffer_bytes).sum(),
+            textures:self.medical_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
+            cpu:self.medical_people.iter().flatten().map(ReadyCityAvatars::retained_cpu_bytes).sum(),
+        })
     }
 }
 

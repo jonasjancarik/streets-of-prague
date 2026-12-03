@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use glam::{DMat4, DVec3, DVec4};
 use sop_world::models::{
     ModelIdentity,
-    avatar::{AvatarController, AvatarPalette, PreparedAvatar},
+    avatar::{AvatarController, AvatarEvaluator, AvatarPalette, PreparedAvatar},
 };
 pub(crate) struct Cache {
     owner: ModelIdentity,
@@ -21,8 +21,15 @@ pub(crate) fn bounds(
     // The existing packet constructor authenticates this exact source/evaluator
     // pair without evaluating or advancing an animation.
     let _ = prepared.pose(controller)?;
+    evaluator_bounds(cache,prepared,controller.evaluator())
+}
+pub(crate) fn evaluator_bounds(
+    cache:&mut Option<Box<Cache>>,
+    prepared:&PreparedAvatar,
+    evaluator:&AvatarEvaluator,
+)->Result<[[f64;3];2]>{
+    let _=prepared.source_evaluator_packet(evaluator)?;
     let source = &prepared.source;
-    let evaluator = controller.evaluator();
     let mesh = evaluator.globals()[source.rig.mesh]
         .w_axis
         .truncate()

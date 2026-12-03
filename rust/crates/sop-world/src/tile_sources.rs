@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 #[derive(Default)]
 pub struct TileSources {
+    shelters:std::sync::Arc<crate::stop_shelters::Runtime>,
     known: bool,
     hus: Vec<Hus>,
     solid: Vec<SolidLandmark>,
@@ -25,6 +26,8 @@ struct Landmark {
     solid: Option<bool>,
 }
 struct SolidLandmark {
+    solid:bool,
+    divadlo:bool,
     tiles: Vec<TileId>,
     polygons: Vec<Polygon>,
 }
@@ -40,6 +43,7 @@ impl TileSources {
     pub fn decode(bytes: Option<&[u8]>) -> Result<Self> {
         let Some(bytes) = bytes else {
             return Ok(Self {
+                shelters:Default::default(),
                 known: true,
                 hus: Vec::new(),
                 solid: Vec::new(),
@@ -84,9 +88,6 @@ impl TileSources {
                 record.name.len() <= 4096 && record.tiles.len() <= 4096,
                 "landmark evidence exceeds text/reference budget"
             );
-            if record.name != "hus" && record.solid != Some(true) {
-                continue;
-            }
             let tiles = record
                 .tiles
                 .into_iter()
@@ -131,7 +132,7 @@ impl TileSources {
                     center,
                 });
             }
-            if record.solid == Some(true) {
+            {
                 ensure!(
                     record.polygons.len() <= 16384
                         && record.polygons.iter().all(|p| !p.is_empty()
@@ -141,18 +142,20 @@ impl TileSources {
                     "invalid solid landmark geometry"
                 );
                 solid.push(SolidLandmark {
+                    solid:record.solid==Some(true),divadlo:record.name=="divadlo",
                     tiles,
                     polygons: record.polygons,
                 });
             }
         }
         let result = Self {
+            shelters:Default::default(),
             known: true,
             hus,
             solid,
         };
         ensure!(
-            result.retained_bytes() <= 16 * bytes.len() + std::mem::size_of::<Self>(),
+            result.retained_bytes() <= 16 * bytes.len() + std::mem::size_of::<Self>()+crate::stop_shelters::Runtime::reservation_bytes(),
             "landmark retained capacity budget"
         );
         Ok(result)
@@ -162,14 +165,21 @@ impl TileSources {
         Ok(self
             .solid
             .iter()
-            .filter(move |s| s.tiles.contains(&id))
+            .filter(move |s| s.solid&&s.tiles.contains(&id))
             .flat_map(|s| &s.polygons))
     }
     pub fn known(&self) -> bool {
         self.known
     }
+    pub(crate) fn shelter_hides(&self,id:TileId)->Result<impl Iterator<Item=&Polygon>>{
+        ensure!(self.known,"shelter actual landmark manifest unavailable");
+        Ok(self.solid.iter().filter(move|s|s.tiles.contains(&id)).flat_map(|s|&s.polygons))
+    }
+    pub(crate) fn shelter_porch(&self,id:TileId)->bool{self.solid.iter().any(|s|s.divadlo&&s.tiles.contains(&id))}
+    pub(crate) fn shelter_runtime(&self)->&std::sync::Arc<crate::stop_shelters::Runtime>{&self.shelters}
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            +self.shelters.retained_bytes()
             + self.solid.capacity() * std::mem::size_of::<SolidLandmark>()
             + self
                 .solid

@@ -22,6 +22,20 @@ fn immediate<F: std::future::Future>(f: F) -> F::Output {
 }
 
 #[test]
+fn actual_praha_53_59_captures_source_level_terrain_fallback() -> Result<()> {
+    let source=Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&std::fs::read(source.0.join("index.json"))?)?);
+    let tile=immediate(TileBytes::fetch(&source,&index,TileId(53,59)))?
+        .build_r1(index,None,None,||false)?;
+    assert!(tile.world.source_ground);
+    assert!(tile.world.tiles[0].metadata.structures.iter().any(|s|s.kind==Kind::Bridge));
+    let ir=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().expect("whole Source capture");
+    assert!(tile.chunks.iter().flat_map(|c|&c.vertices).all(|v|v.position.into_iter().all(f32::is_finite)));
+    assert!(tile.cpu_budget_bytes<=96*1024*1024);
+    println!("Actual53_59 whole captured packet={} stats={:?}",tile.cpu_budget_bytes,ir.stats());
+    Ok(())
+}
+#[test]
 fn actual_praha_49_58_prepares_complete_tunnel_tile() -> Result<()> {
     let source =
         Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));

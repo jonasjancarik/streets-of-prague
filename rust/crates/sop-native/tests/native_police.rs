@@ -102,3 +102,43 @@ fn actual_officer_skin_bounds_reuse_the_same_source_pose(){
  assert_eq!(native_police::r2_bounds::bounds(&mut cache,&prepared.officer,&controller).unwrap(),bounds);
  assert_eq!(cache.as_ref().unwrap().scans,1,"unchanged retained palette must not reskin");
 }
+
+#[allow(dead_code)]
+#[path="../src/native_medical_assets.rs"]
+mod native_medical_assets;
+
+#[allow(dead_code)]
+#[path="../src/native_medical_pose.rs"]
+mod native_medical_pose;
+
+#[allow(dead_code)]
+#[path="../src/native_medical_people.rs"]
+mod native_medical_people;
+
+#[allow(dead_code)]
+#[path="../src/native_medical.rs"]
+mod native_medical;
+
+#[test]
+fn actual_source_medic_members_have_distinct_roles_and_bounded_resources(){
+    use std::sync::atomic::AtomicBool;
+    let runtime=tokio::runtime::Runtime::new().unwrap();
+    let input=assets::Assets::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public").to_str().unwrap()).unwrap();
+    let prepared=runtime.block_on(native_medical_assets::Assets::prepare(&input,&AtomicBool::new(false))).unwrap();
+    assert_eq!(prepared.medics[0].source.choice.id(),"male-adult-10");
+    assert_eq!(prepared.medics[1].source.choice.id(),"female-adult-05");
+    assert!(!prepared.medics[0].source.owns(&prepared.medics[1].source.identity()));
+    assert_eq!(native_medical_assets::Assets::staging_bound(),208*1024*1024);
+    let retained=prepared.retained_bytes();
+    assert!(retained<=16*1024*1024+2*sop_world::models::avatar::MAX_FOREGROUND_AVATAR_CPU_BYTES);
+    let gpu_extra=if retained+sop_render::ambulance_service::PREPARATION_CPU_BYTES>native_medical_assets::Assets::staging_bound(){sop_render::ambulance_service::PREPARATION_CPU_BYTES}else{0};
+    let mut gpu=0;
+    for (member,role) in prepared.medics.iter().enumerate(){
+        let bytes=sop_render::city_avatars::medical_people_gpu_bytes(role,&wgpu::Limits::default(),1024).unwrap();
+        gpu+=bytes.total();
+        eprintln!("actual member{member} {} vertices={} retained={} GPU_buffers={} GPU_textures={}",role.source.choice.id(),role.source.vertices.len(),role.retained_bytes(),bytes.buffers,bytes.textures);
+    }
+    eprintln!("actual medic pair assets={retained} GPU_roles={gpu} worker={} GPU_phase={} conditional_extra={gpu_extra}; owner={} scratch={}",native_medical_assets::Assets::staging_bound(),sop_render::ambulance_service::PREPARATION_CPU_BYTES,std::mem::size_of::<native_medical::State>(),std::mem::size_of::<native_medical_pose::Scratch>());
+    #[cfg(feature="rapier-physics")]
+    eprintln!("actual Rapier medical phase={}",std::mem::size_of::<native_crowd::rigid_contacts::Frame<16>>());
+}

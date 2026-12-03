@@ -11,6 +11,8 @@ use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 mod avoidance;
 mod arrival;
 mod ejection;
+mod spawn_cursor;
+pub use spawn_cursor::{SpawnAtCursor, SpawnProgress};
 mod passenger;
 mod paths;
 mod rider_preflight;
@@ -487,6 +489,19 @@ impl Crowd {
         let serial = self.serial;
         let next = serial.checked_add(1).ok_or(Error::Limit("crowd serial"))?;
         let q = Queries::new(env, work);
+        let mut p = self.construct_person(spot, wardrobe, &q, r)?;
+        self.place(graph, &q, &mut p, r);
+        self.last_work = work - q.left.get();
+        if let Some(e) = q.fault.get() {
+            self.fault = Some(e);
+            return Err(e);
+        }
+        self.serial = next;
+        self.pending = Some(p);
+        Ok(self.pending.as_ref().unwrap())
+    }
+    fn construct_person(&self, spot:Spot, wardrobe:Wardrobe, q:&Queries<'_>, r:&mut dyn FnMut()->f64) -> Result<Person,Error> {
+        let serial=self.serial;
         let forward = q.random(r) > 0.5;
         let side = if q.random(r) > 0.5 { 1. } else { -1. };
         let lane = q.random(r);
@@ -500,7 +515,7 @@ impl Crowd {
             phase: (animation.t / Clip::Walk.duration()) % 1.,
             ..animation
         };
-        let look = random_look(&q, r, wardrobe);
+        let look = random_look(q, r, wardrobe);
         let person =
             usize::try_from(serial).map_err(|_| Error::Limit("crowd appearance ordinal"))?;
         let choice = (7919u64
@@ -511,7 +526,7 @@ impl Crowd {
             )
             .ok_or(Error::Limit("avatar ordinal"))?
             % 14) as usize;
-        let mut p = Person {
+        let p = Person {
             edge: spot.edge,
             station: spot.station,
             forward,
@@ -548,15 +563,7 @@ impl Crowd {
             target: None,
             hold: None,
         };
-        self.place(graph, &q, &mut p, r);
-        self.last_work = work - q.left.get();
-        if let Some(e) = q.fault.get() {
-            self.fault = Some(e);
-            return Err(e);
-        }
-        self.serial = next;
-        self.pending = Some(p);
-        Ok(self.pending.as_ref().unwrap())
+        Ok(p)
     }
     /// Readiness callback must identify the exact candidate's actual authored
     /// model + Look. False retains it and consumes neither a lease nor RNG.

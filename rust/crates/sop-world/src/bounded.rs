@@ -52,6 +52,7 @@ pub struct Tile {
 }
 #[derive(Default)]
 pub struct TileSurfaces {
+    pub shelter_rows:Vec<u32>,
     pub passages:crate::passages::State,
     pub ipr_source:Option<Arc<Vec<u8>>>,
     pub pavement_budget:Option<Result<crate::pavement_laying::PreparationBudget,crate::pavement_laying::Error>>,
@@ -60,6 +61,7 @@ pub struct TileSurfaces {
     pub roofs: Option<crate::roof_surface::RoofSurface>,
 }
 pub struct World {
+    pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
     /// Actual shared f64 ground/render producer; independent of IR emission.
     pub source_ground:bool,
     pub passages:crate::passages::State,
@@ -371,6 +373,7 @@ impl World {
         };
         let pavement_budget=surfaces.pavement_budget;
         let mut world = Self {
+            shelters:None,
             source_ground,
             index,
             tiles,
@@ -486,7 +489,7 @@ impl World {
         if captured_ground.is_some() {
             cut_index = None;
         }
-        let mut captured_bores=if source_ground {Some(world.tunnel_index_inner(true)?)}else{None};
+        let mut captured_bores=if source_ground {Some(world.tunnel_index()?)}else{None};
         let mut paved_areas=Mesh::default();
         if !perimeter {
             let mut terrain = if let Some(g) = captured_ground.as_mut() {
@@ -522,10 +525,9 @@ impl World {
             let m = &tile.metadata;
             if m.solid.is_empty() {
                 polys.extend(
-                    m.buildings
-                        .iter()
-                        .filter(|b| !b.part && b.minh < 0.5)
-                        .map(|b| &b.rings),
+                    m.buildings.iter().enumerate()
+                        .filter(|(row,b)|!b.part&&b.minh<0.5&&!surfaces.shelter_rows.contains(&(*row as u32)))
+                        .map(|(_,b)| &b.rings),
                 );
             } else {
                 polys.extend(&m.solid);
@@ -1105,7 +1107,7 @@ impl World {
     /// Roofs belonging to this world, including faces extending into a neighbour.
     /// The streaming host combines the source 3x3 home-tile neighbourhood.
     pub fn rooftop_owned(&self, x: f64, y: f64) -> f64 {
-        self.roofs.at(x, y)
+        self.roofs.at(x,y).max(self.shelters.as_ref().map_or(f64::NEG_INFINITY,|s|s.roof_at(x,y)))
     }
     pub fn water_at(&self, x: f64, y: f64) -> Option<bool> {
         self.tiles.iter().zip(&self.water).find_map(|(t, w)| {
@@ -1233,7 +1235,7 @@ impl World {
         Ok(())
     }
     pub fn standing_tree_blocked(&self,x:f64,y:f64,level:i32)->bool{level==0&&self.standing.as_ref().is_some_and(|s|s.occupancy.blocked(x,y))}
-    pub fn blocked(&self,x:f64,y:f64)->bool{self.base_blocked(x,y)||self.standing_tree_blocked(x,y,0)}
+    pub fn blocked(&self,x:f64,y:f64)->bool{self.base_blocked(x,y)||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
     fn base_blocked(&self, x: f64, y: f64) -> bool {
         let margin = if self.perimeter { 0.5 } else { 0. };
         if !x.is_finite()
@@ -1342,8 +1344,9 @@ impl World {
     }
     /// Cold actual-level geometry, before Float32 upload. This does not seal a
     /// physics receipt or imply the other required World producers are ready.
-    /// Missing declared deck height refuses; default rendering keeps its
-    /// historical explicit terrain fallback unchanged.
+    /// Source ground.ts uses the original terrain sampler where a declared
+    /// level sample is NaN, including authored polygon edges. Capture uses the
+    /// same producer; raw level/support queries remain separate.
     pub fn bridge_mesh_with_source(&self, emit: &mut BridgeSource<'_>) -> Result<Mesh> {
         self.bridge_mesh(Some(emit))
     }
@@ -1355,11 +1358,10 @@ impl World {
             if s.kind != crate::levels::Kind::Bridge {
                 continue;
             }
-            let terrain = |x, y| self.ground(x, y);
-            let capture = source.is_some();
+            let terrain = |x, y| if self.source_ground {self.capture_height(x,y)}else{self.ground(x, y)};
             let height = |x, y| {
                 let h = self.unmasked_level_height(l, s, x, y);
-                if h.is_nan() && !capture { terrain(x, y) } else { h }
+                if h.is_nan() { terrain(x, y) } else { h }
             };
             let geometry = if let Some(source) = source.as_deref_mut() {
                 crate::bridges::slab_with_source(
@@ -1379,15 +1381,16 @@ impl World {
     }
     fn level_floor(&self, l: &crate::levels::Level, s: &Structure, x: f64, y: f64) -> f64 {
         let h = self.unmasked_level_height(l, s, x, y);
-        if h.is_nan() { self.ground(x, y) } else { h }
+        if h.is_nan() {
+            if self.source_ground {self.capture_height(x,y)}else{self.ground(x,y)}
+        } else { h }
     }
-    fn tunnel_index(&self) -> Result<crate::tunnel_earth::Index> { self.tunnel_index_inner(false) }
-    fn tunnel_index_inner(&self, captured: bool) -> Result<crate::tunnel_earth::Index> {
+    fn tunnel_index(&self) -> Result<crate::tunnel_earth::Index> {
         let mut bores = Vec::new();
         for (l, s) in self.levels.iter().zip(&self.tiles[0].metadata.structures) {
             if s.kind == crate::levels::Kind::Tunnel {
                 bores.extend(crate::tunnel_earth::prisms(&s.polys, |x, y| {
-                    if captured { self.unmasked_level_height(l,s,x,y) }else{ self.level_floor(l, s, x, y) }
+                    self.level_floor(l, s, x, y)
                 })?);
             }
         }
@@ -1469,6 +1472,7 @@ impl World {
         }
         if self.standing_tree_blocked(x,y,level){return 255;}
         let cell = if self.base_blocked(x, y) { 255 } else { 0 };
+        let cell=self.shelters.as_ref().map_or(cell,|s|s.overlay_cell(cell,x,y,level));
         if level == 0 && cell == 0 {
             return 0;
         }
@@ -1493,6 +1497,7 @@ impl World {
         // Shared MapIndex is counted by the host once. Metadata's serde buffers are
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
+            self.shelters.as_deref().map_or(0,crate::stop_shelters::Prepared::retained_bytes),
             self.mesh.vertices.capacity() * std::mem::size_of::<crate::Vertex>(),
             self.mesh.double_sided.capacity() * std::mem::size_of::<std::ops::Range<usize>>(),
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
@@ -1565,6 +1570,13 @@ impl World {
     }
 }
 impl sop_core::play::Ground for World {
+    fn ready_region(&self,bounds:[[f64;2];2])->bool {
+        if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}
+        let lo=[((bounds[0][0]+self.index.origin[0])/self.index.tile).floor(),((bounds[0][1]+self.index.origin[1])/self.index.tile).floor()];
+        let hi=[((bounds[1][0]+self.index.origin[0])/self.index.tile).floor(),((bounds[1][1]+self.index.origin[1])/self.index.tile).floor()];
+        if lo.into_iter().any(|v|v<0.)||(hi[0]-lo[0]+1.)*(hi[1]-lo[1]+1.)>16.{return false;}
+        (lo[0]as u32..=hi[0]as u32).all(|i|(lo[1]as u32..=hi[1]as u32).all(|j|self.tiles.iter().any(|t|t.metadata.i==i&&t.metadata.j==j)))
+    }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         self.road_at(x, y)
     }

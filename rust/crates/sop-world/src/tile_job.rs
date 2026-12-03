@@ -43,6 +43,10 @@ impl WorldPin {
             // A worker can outlive Streaming's shared map scope. Its real
             // World→MapIndex pin remains conservatively charged until drop.
             world.index.retained_bytes()?,
+            // Same map-owned shelter keys/bitset can escape with this World.
+            // Regular residents charge it once through TileSources; this is
+            // only the separately reserved asynchronous source-owner pin.
+            world.shelters.as_ref().map_or(0,|s|s.shared_runtime_bytes()),
             2 * std::mem::size_of::<usize>(),
             decoded_metadata_bytes
                 .checked_mul(16)
@@ -136,7 +140,8 @@ impl TileBytes {
     }
     pub async fn fetch_shell(&mut self,source:&impl AssetSource,index:&Arc<MapIndex>,request:crate::building_shell::Request){
         self.shell_requested=request==crate::building_shell::Request::Requested;
-        self.shell=if self.shell_requested&&self.ipr.is_some(){crate::building_shell::Inputs::fetch(source,index,self.id).await.map(Some).map_err(|e|format!("{e:#}"))}else{Ok(None)};
+        let shelter=self.shell_requested&&self.ipr.is_none()&&unpack(&self.metadata).and_then(|raw|crate::stop_shelters::Inputs::decode(index,self.id,&raw,&[],false,48*1024*1024)).is_ok_and(|p|p.has_glass());
+        if self.shell_requested&&(self.ipr.is_some()||shelter)&&!self.shell.as_ref().is_ok_and(Option::is_some){self.shell=crate::building_shell::Inputs::fetch(source,index,self.id).await.map(Some).map_err(|e|format!("{e:#}"));}
     }
     /// A request is NOT a readiness proof. Native must require its picture bank
     /// before admitting the matching scene. Off-profile callers remain unchanged.
@@ -424,6 +429,13 @@ impl TileBytes {
         let shell_input_bytes=self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes));
         metadata_budget=checked_bytes([metadata_budget,coverage_bytes,self.passages.retained_bytes(),shell_input_bytes])?;
         let tile = TileMetadata::decode(&decoded_metadata, &index, self.id.0, self.id.1)?;
+        let hides=sources.as_deref().map(|s|s.shelter_hides(self.id).map(|v|v.collect::<Vec<_>>())).transpose()?.unwrap_or_default();
+        let shelter_inputs=crate::stop_shelters::Inputs::decode(&index,self.id,&decoded_metadata,&hides,sources.as_ref().is_some_and(|s|s.shelter_porch(self.id)),crate::stop_shelters::PREPARATION_BYTES)?.source_digest(source_digest);
+        if shelter_inputs.has_glass(){ensure!(sources.as_ref().is_some_and(|s|s.known()),"Source shelter requires actual effective landmark context");}
+        let shelter_rows=shelter_inputs.glass_rows().collect::<Vec<_>>();
+        let shelter_input_bytes=checked_bytes([shelter_inputs.bytes,shelter_rows.capacity()*4,hides.capacity()*std::mem::size_of::<&crate::bounded::Polygon>()])?;
+        metadata_budget=checked_bytes([metadata_budget,shelter_input_bytes])?;
+        drop(hides);
         let source_ground_inputs=(||->Result<()>{
             if !capture_physics&&!self.source_ground_requested&&self.passages.prepared.is_none(){return Ok(());}
             // These are mandatory effective kerb inputs. serde defaults must not
@@ -679,6 +691,7 @@ impl TileBytes {
         let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([physics_budget::CAPTURE_BYTES,self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
+            shelter_rows,
             pavement_budget:Some(pavement_budget),
             ipr_source:captured_ipr.clone(),
             passages:std::mem::take(&mut self.passages),
@@ -775,6 +788,20 @@ impl TileBytes {
             facade_chunks.try_reserve_exact(prepared.chunks.len())?;let(receipt,mut chunks)=prepared.install(&mut world.mesh,start)?;
             facade_chunks.append(&mut chunks);Ok(Some(Box::new(receipt)))
         })().map_err(|e|format!("{e:#}"));
+        if shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0 {
+            let live=checked_bytes([metadata_budget,world.retained_bytes()?,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),facade_chunks.iter().map(|c|c.retained_bytes()).sum(),self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),64*1024])?;
+            let budget=worker_bytes.checked_sub(live).context("shelter same actual worker envelope")?.min(crate::stop_shelters::PREPARATION_BYTES);
+            let sky=self.shell.as_ref().ok().and_then(Option::as_ref);
+            let runtime=sources.as_ref().context("Source shelter map runtime context")?.shelter_runtime();
+            let mut prepared=shelter_inputs.prepare(&world,sky,self.shell_requested,runtime,budget,&cancelled)?;
+            facade_chunks.try_reserve_exact(prepared.chunks.len())?;
+            facade_chunks.extend(std::mem::take(&mut prepared.chunks).into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::Shelter,geometry}));
+            world.shelters=Some(Box::new(prepared));
+        }else{drop(shelter_inputs);}
+        // The lean decode and pre-raster row list no longer exist. Retained
+        // panes/cells/roof/query state is now charged by World, and picture
+        // arrays by the ordinary typed chunks. Do not retain scratch credit.
+        metadata_budget=metadata_budget.checked_sub(shelter_input_bytes).context("shelter decoded input charge")?;
         self.shell=Ok(None);
         // The temporary nine-tile footprints/map rays have actually dropped.
         // The retained close Source/walls are independently charged below.

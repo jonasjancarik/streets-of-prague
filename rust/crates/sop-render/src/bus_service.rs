@@ -234,7 +234,7 @@ pub fn shader() -> Result<String> {
         include_str!("bus_service.wgsl")
     ))
 }
-fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
+pub(crate) fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
     let mut out = vec![0; (nw * nh * 4) as usize];
     for y in 0..nh {

@@ -254,7 +254,8 @@ fn pit_target(car: &Car) -> bool {
             | FourWheelClass::Estate
             | FourWheelClass::Taxi
             | FourWheelClass::Pickup
-            | FourWheelClass::Police => true,
+            | FourWheelClass::Police
+            | FourWheelClass::Ambulance => true,
         },
     }
 }

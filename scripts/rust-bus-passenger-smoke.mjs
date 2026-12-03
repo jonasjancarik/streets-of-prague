@@ -18,7 +18,7 @@ import {routeSummary} from './rust-courier-route.mjs';
 import {observeBus,selfTest} from './rust-bus-passenger-check.mjs';
 import {observeBusDriving,ownedBus} from './rust-bus-driving-check.mjs';
 import {observeStopWaitingAt176,selfTest as stopWaitingSelfTest} from './rust-stop-waiting-check.mjs';
-import {observeStopBankAt176,assertStopBankRetired,selfTest as stopBankSelfTest} from './rust-stop-bank-check.mjs';
+import {observeStopBankAt176,assertStopBankRetired,stopBankSnapshot,selfTest as stopBankSelfTest} from './rust-stop-bank-check.mjs';
 const heldBody=car=>{const {door,...body}=car;return body;};
 const root=resolve(import.meta.dirname,'..'),hash=b=>createHash('sha256').update(b).digest('hex');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -100,7 +100,13 @@ export async function main(argv){
   }
   try{await lease.take();deadline=Date.now()+600000;let s=await start(seedSlot,'genuine-cold-foot');assert.equal(s.progress.clock,seed.clock);assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003);
     evidence=await observeBus({call,step,mark,shot,pauseResume:recover,onPlatform:async()=>{if(stopCache)stopReceipt=await observeStopBankAt176({call,step,mark,shot});if(waitingOn)waitingReceipt=await observeStopWaitingAt176({call,step,mark,shot});},recordWalkRoute:r=>record(walks,'walk',r),onBoarded:driving?context=>observeBusDriving({call,step,mark,shot,recordRoute:r=>record(directions,'drive',r),onOwnedSave:async s=>{saved=await save({owned:true,expectedMoney:s.progress.money});}},context):null});
-    if(stopReceipt)assertStopBankRetired(last,stopReceipt);
+    if(stopReceipt){
+      // Takeover uses the next genuine road lookahead, only74m from this
+      // platform in the actual176 route. Its same-key stop images legitimately
+      // remain resident. The passenger ride owns the separate far-retirement check.
+      if(driving){const bank=stopBankSnapshot(last);assert(bank?.runtime.ready);assert(bank.runtime.status.uploads>=stopReceipt.uploads);}
+      else assertStopBankRetired(last,stopReceipt);
+    }
     if(!driving)saved=await save();assert(saved);await menuLoad();await shot('bus-source-menu-third','third');await retire();s=await fresh(await start(saved.slot,'bus-fresh-source-resume'));await shot('bus-fresh-eye','eye');await shot('bus-fresh-top','overhead');await retire();passed=true;
   }catch(e){error=e;}finally{try{
     for(const a of runs)clearTimeout(a.timer);if(child&&!child.exited){if(child.confirmed)try{await send({op:'shutdown'},child.port);}catch{}await Promise.race([child.done,sleep(3000)]);if(!child.exited){child.process.kill();await Promise.race([child.done,sleep(3000)]);}}
