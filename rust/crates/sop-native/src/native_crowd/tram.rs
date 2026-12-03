@@ -51,7 +51,7 @@ impl NativeCrowd {
         point: [f64; 2],
         random: &mut dyn FnMut() -> f64,
     ) -> Result<(), NetworkError> {
-        let people:[Option<(CityActorId,[f64;2])>;16]=std::array::from_fn(|i|self.core.people().get(i).and_then(|a|{let p=a.person();
+        let people:[Option<(CityActorId,[f64;2])>;super::MAX_CIVILIANS]=std::array::from_fn(|i|self.core.people().get(i).and_then(|a|{let p=a.person();
             (matches!(p.state,crowd::State::Walk|crowd::State::Rejoin|crowd::State::Hold)&&(p.x-point[0]).hypot(p.y-point[1])<=10.).then_some((a.id(),[p.x,p.y]))}));
         for (id,p) in people.into_iter().flatten(){
             let a=(p[1]-point[1]).atan2(p[0]-point[0])+(random()-0.5)*0.8;

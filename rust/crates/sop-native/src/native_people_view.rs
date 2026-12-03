@@ -8,11 +8,13 @@ use sop_world::models::{
 };
 use std::{mem::size_of, sync::Arc};
 
-/// Base eight-person Crowd/ejection envelope plus eight lifetime-tagged tram people, including a
+/// Base eight-person Crowd/ejection envelope plus tagged tram and Fire driver people, including a
 /// non-default ambient refill. These are instances of the shared FigureKit;
 /// admission belongs to NativeCrowd. Immutable models and the existing shared
 /// GPU instance envelope are reused.
-pub const MAX_PEOPLE: usize = 16;
+pub const MAX_PEOPLE: usize = crate::native_crowd::MAX_CIVILIANS;
+/// Same shared stream also retains every already-admitted mounted person.
+pub const MAX_PRESENTED_PEOPLE: usize = MAX_PEOPLE + 7;
 
 /// Only the real FigureKit part sidecar. The existing model/VAT stays with Mvp;
 /// preparing this owner does not prepare cycles, bags, M013 or another atlas.

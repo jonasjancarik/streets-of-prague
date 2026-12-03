@@ -301,32 +301,365 @@ mod tests {
     use std::cell::Cell;
     struct Flat(Cell<bool>);
     impl Ground for Flat {
-        fn height(&self,_:f64,_:f64)->f64{0.}
-        fn solid(&self,_:f64,_:f64)->bool{false}
-        fn ready_region(&self,_:[[f64;2];2])->bool{self.0.get()}
-        fn road_at(&self,_:f64,_:f64)->Option<bool>{Some(false)}
+        fn height(&self, _: f64, _: f64) -> f64 {
+            0.
+        }
+        fn solid(&self, _: f64, _: f64) -> bool {
+            false
+        }
+        fn ready_region(&self, _: [[f64; 2]; 2]) -> bool {
+            self.0.get()
+        }
+        fn road_at(&self, _: f64, _: f64) -> Option<bool> {
+            Some(false)
+        }
     }
     #[test]
-    fn actual_callback_retains_choice_without_identity_and_cancel_never_clears_a_new_token(){
-        let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();
-        let mut graph=WalkGraph::default();let _batch=graph.add_batch(serde_json::from_value(fixture["cases"][0]["definition"]["edges"].clone()).unwrap()).unwrap();
-        let ids=CityIds::new(graph.budget(),64).unwrap();let source=ids.allocate().unwrap();let key=SourceBirthKey{epoch:3,stamp:7,source:source.id()};
-        let world=Flat(Cell::new(false));let p=graph.edges()[0].path().at(2.);let point=[p.x,p.y];
-        let mut c=NativeCrowd::new_with_capacity(&graph,ids.clone(),0,8).unwrap();let baseline=ids.available();
-        assert!(c.reserve_source_birth(&graph,key,SourceBirthKind::FireDriver,0).unwrap().is_none(),"unadmitted Fire bank cannot borrow baseline or transit places");
-        let mut birth=c.reserve_source_birth(&graph,key,SourceBirthKind::Base,0).unwrap().unwrap();assert_eq!(ids.available(),baseline-1);assert!(c.core.people().is_empty());
-        c.begin_source_birth(&mut birth,key,&graph,point,None).unwrap();let bytes=birth.retained_bytes();let mut draws=0;
-        assert!(!c.advance_source_birth(&mut birth,key,&graph,&world,point,None,Wardrobe::default(),&mut||{draws+=1;0.4},&mut|_|false,&mut|_|true).unwrap());
-        let held=draws;for _ in 0..3{assert!(!c.advance_source_birth(&mut birth,key,&graph,&world,point,None,Wardrobe::default(),&mut||panic!("held actual choice cannot reroll"),&mut|_|false,&mut|_|true).unwrap());}
-        assert_eq!(draws,held);assert_eq!(birth.retained_bytes(),bytes);assert!(birth.support_region().is_some());assert!(c.core.people().is_empty());assert_eq!(ids.available(),baseline-1);
-        world.0.set(true);assert!(!c.advance_source_birth(&mut birth,key,&graph,&world,point,None,Wardrobe::default(),&mut||{draws+=1;0.4},&mut|_|true,&mut|_|false).unwrap());
-        let heading=birth.pending().unwrap().heading;let prepared=draws;
-        assert!(c.advance_source_birth(&mut birth,key,&graph,&world,point,None,Wardrobe::default(),&mut||panic!("parked constructor cannot draw again"),&mut|_|true,&mut|_|true).unwrap());
-        let id=c.publish_source_birth_flee(&mut birth,key,&world,[5.,0.],3.).unwrap();assert_eq!(draws,prepared);assert_eq!(ids.available(),baseline-1);
-        let person=c.core.people().iter().find(|p|p.id()==id).unwrap().person();assert_eq!((person.state,person.time,person.vx,person.vy,person.heading),(crowd::State::Flee,3.,5.,0.,heading));
-        let next=c.reserve_source_birth(&graph,SourceBirthKey{stamp:8,..key},SourceBirthKind::Base,0).unwrap().unwrap();
-        c.cancel_source_birth(birth).unwrap();assert_eq!(c.source_birth_kind(),Some(SourceBirthKind::Base));assert!(ids.is_live(id));
-        c.cancel_source_birth(next).unwrap();assert_eq!(c.source_birth_kind(),None);assert_eq!(ids.available(),baseline-1);
-        eprintln!("actual callback retained{bytes}B, constructor draws{draws}, no ID until publication, exact Flee3s/5m/s, cancel preserves next token and born actor");
+    fn actual_callback_retains_choice_without_identity_and_cancel_never_clears_a_new_token() {
+        let fixture: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json"))
+                .unwrap();
+        let mut graph = WalkGraph::default();
+        let _batch = graph
+            .add_batch(
+                serde_json::from_value(fixture["cases"][0]["definition"]["edges"].clone()).unwrap(),
+            )
+            .unwrap();
+        let ids = CityIds::new(graph.budget(), 64).unwrap();
+        let source = ids.allocate().unwrap();
+        let key = SourceBirthKey {
+            epoch: 3,
+            stamp: 7,
+            source: source.id(),
+        };
+        let world = Flat(Cell::new(false));
+        let p = graph.edges()[0].path().at(2.);
+        let point = [p.x, p.y];
+        let mut c = NativeCrowd::new_with_capacity(&graph, ids.clone(), 0, 8).unwrap();
+        let baseline = ids.available();
+        assert!(
+            c.reserve_source_birth(&graph, key, SourceBirthKind::FireDriver, 0)
+                .unwrap()
+                .is_none(),
+            "unadmitted Fire bank cannot borrow baseline or transit places"
+        );
+        let mut birth = c
+            .reserve_source_birth(&graph, key, SourceBirthKind::Base, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ids.available(), baseline - 1);
+        assert!(c.core.people().is_empty());
+        c.begin_source_birth(&mut birth, key, &graph, point, None)
+            .unwrap();
+        let bytes = birth.retained_bytes();
+        let mut draws = 0;
+        assert!(
+            !c.advance_source_birth(
+                &mut birth,
+                key,
+                &graph,
+                &world,
+                point,
+                None,
+                Wardrobe::default(),
+                &mut || {
+                    draws += 1;
+                    0.4
+                },
+                &mut |_| false,
+                &mut |_| true
+            )
+            .unwrap()
+        );
+        let held = draws;
+        for _ in 0..3 {
+            assert!(
+                !c.advance_source_birth(
+                    &mut birth,
+                    key,
+                    &graph,
+                    &world,
+                    point,
+                    None,
+                    Wardrobe::default(),
+                    &mut || panic!("held actual choice cannot reroll"),
+                    &mut |_| false,
+                    &mut |_| true
+                )
+                .unwrap()
+            );
+        }
+        assert_eq!(draws, held);
+        assert_eq!(birth.retained_bytes(), bytes);
+        assert!(birth.support_region().is_some());
+        assert!(c.core.people().is_empty());
+        assert_eq!(ids.available(), baseline - 1);
+        world.0.set(true);
+        assert!(
+            !c.advance_source_birth(
+                &mut birth,
+                key,
+                &graph,
+                &world,
+                point,
+                None,
+                Wardrobe::default(),
+                &mut || {
+                    draws += 1;
+                    0.4
+                },
+                &mut |_| true,
+                &mut |_| false
+            )
+            .unwrap()
+        );
+        let heading = birth.pending().unwrap().heading;
+        let prepared = draws;
+        assert!(
+            c.advance_source_birth(
+                &mut birth,
+                key,
+                &graph,
+                &world,
+                point,
+                None,
+                Wardrobe::default(),
+                &mut || panic!("parked constructor cannot draw again"),
+                &mut |_| true,
+                &mut |_| true
+            )
+            .unwrap()
+        );
+        let id = c
+            .publish_source_birth_flee(&mut birth, key, &world, [5., 0.], 3.)
+            .unwrap();
+        assert_eq!(draws, prepared);
+        assert_eq!(ids.available(), baseline - 1);
+        let person = c
+            .core
+            .people()
+            .iter()
+            .find(|p| p.id() == id)
+            .unwrap()
+            .person();
+        assert_eq!(
+            (
+                person.state,
+                person.time,
+                person.vx,
+                person.vy,
+                person.heading
+            ),
+            (crowd::State::Flee, 3., 5., 0., heading)
+        );
+        let next = c
+            .reserve_source_birth(
+                &graph,
+                SourceBirthKey { stamp: 8, ..key },
+                SourceBirthKind::Base,
+                0,
+            )
+            .unwrap()
+            .unwrap();
+        c.cancel_source_birth(birth).unwrap();
+        assert_eq!(c.source_birth_kind(), Some(SourceBirthKind::Base));
+        assert!(ids.is_live(id));
+        c.cancel_source_birth(next).unwrap();
+        assert_eq!(c.source_birth_kind(), None);
+        assert_eq!(ids.available(), baseline - 1);
+        eprintln!(
+            "actual callback retained{bytes}B, constructor draws{draws}, no ID until publication, exact Flee3s/5m/s, cancel preserves next token and born actor"
+        );
+    }
+    #[test]
+    fn fire_driver_bank_keeps_all_base_and_tram_people_and_releases_only_its_lifetime() {
+        let fixture: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json"))
+                .unwrap();
+        let mut graph = WalkGraph::default();
+        let _batch = graph
+            .add_batch(
+                serde_json::from_value(fixture["cases"][0]["definition"]["edges"].clone()).unwrap(),
+            )
+            .unwrap();
+        let ids = CityIds::new(graph.budget(), 64).unwrap();
+        let source = ids.allocate().unwrap();
+        let world = Flat(Cell::new(true));
+        let p = graph.edges()[0].path().at(2.);
+        let point = [p.x, p.y];
+        let mut c = NativeCrowd::new_with_capacity(
+            &graph,
+            ids.clone(),
+            8,
+            super::super::local_capacity(true, true),
+        )
+        .unwrap();
+        for _ in 0..8 {
+            assert!(
+                c.prepare_first(&graph, &world, point, Wardrobe::default(), &mut || 0.4)
+                    .unwrap()
+            );
+            assert!(c.admit(&world, &mut |_| true).unwrap().is_some());
+        }
+        let mut driver = c.reserve_tram_driver(&graph).unwrap();
+        let mut cursor = None;
+        let mut region = None;
+        let exit = super::super::bus_driver::DriverExit {
+            point,
+            side: [0., 1.],
+            forward: [1., 0.],
+            shared: false,
+            pulled: false,
+        };
+        assert!(
+            c.prepare_tram_driver(
+                &mut driver,
+                &mut cursor,
+                &mut region,
+                exit,
+                &graph,
+                &world,
+                Wardrobe::default(),
+                &mut || 0.4,
+                &mut |_| true
+            )
+            .unwrap()
+        );
+        c.publish_tram_driver(&mut driver, 0., &world, &mut || 0.4)
+            .unwrap();
+        assert!(c.reserve_tram_wave(7));
+        for _ in 0..7 {
+            assert!(
+                c.tram_alighter(
+                    &graph,
+                    &world,
+                    point,
+                    0.,
+                    Wardrobe::default(),
+                    7,
+                    &mut || 0.4,
+                    &mut |_| true
+                )
+                .unwrap()
+                .is_some()
+            );
+        }
+        let original = c.core.people().iter().map(|p| p.id()).collect::<Vec<_>>();
+        assert_eq!(original.len(), 16);
+        assert_eq!(c.spare_ejections(), 0);
+        assert_eq!(c.tram_available(), 0);
+        assert_eq!(c.fire_driver_available(), 32);
+        let mut fire = Vec::new();
+        let mut draws = 0;
+        for n in 0..32 {
+            let key = SourceBirthKey {
+                epoch: 3,
+                stamp: 100 + n,
+                source: source.id(),
+            };
+            let mut birth = c
+                .reserve_source_birth(&graph, key, SourceBirthKind::FireDriver, 7)
+                .unwrap()
+                .unwrap();
+            c.begin_source_birth(&mut birth, key, &graph, point, None)
+                .unwrap();
+            let available = ids.available();
+            world.0.set(false);
+            assert!(
+                !c.advance_source_birth(
+                    &mut birth,
+                    key,
+                    &graph,
+                    &world,
+                    point,
+                    None,
+                    Wardrobe::default(),
+                    &mut || {
+                        draws += 1;
+                        0.4
+                    },
+                    &mut |_| false,
+                    &mut |_| true
+                )
+                .unwrap()
+            );
+            let held = draws;
+            assert!(
+                !c.advance_source_birth(
+                    &mut birth,
+                    key,
+                    &graph,
+                    &world,
+                    point,
+                    None,
+                    Wardrobe::default(),
+                    &mut || panic!("held actual choice must not redraw"),
+                    &mut |_| false,
+                    &mut |_| true
+                )
+                .unwrap()
+            );
+            assert_eq!(draws, held);
+            assert_eq!(ids.available(), available);
+            world.0.set(true);
+            assert!(
+                c.advance_source_birth(
+                    &mut birth,
+                    key,
+                    &graph,
+                    &world,
+                    point,
+                    None,
+                    Wardrobe::default(),
+                    &mut || {
+                        draws += 1;
+                        0.4
+                    },
+                    &mut |_| true,
+                    &mut |_| true
+                )
+                .unwrap()
+            );
+            let id = c
+                .publish_source_birth_flee(&mut birth, key, &world, [5., 0.], 3.)
+                .unwrap();
+            fire.push(id);
+            c.cancel_source_birth(birth).unwrap();
+        }
+        assert_eq!(c.core.people().len(), 48);
+        assert_eq!(c.fire_driver_live(), 32);
+        assert_eq!(c.fire_driver_available(), 0);
+        let key = SourceBirthKey {
+            epoch: 3,
+            stamp: 200,
+            source: source.id(),
+        };
+        assert!(
+            c.reserve_source_birth(&graph, key, SourceBirthKind::FireDriver, 7)
+                .unwrap()
+                .is_none()
+        );
+        for id in &original {
+            assert!(c.core.people().iter().any(|p| p.id() == *id));
+        }
+        assert!(c.retire(fire[0]));
+        assert_eq!(c.fire_driver_available(), 1);
+        assert_eq!(c.spare_ejections(), 0);
+        assert_eq!(c.tram_available(), 0);
+        let next = c
+            .reserve_source_birth(&graph, key, SourceBirthKind::FireDriver, 7)
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.fire_driver_available(), 0);
+        c.cancel_source_birth(next).unwrap();
+        assert_eq!(c.fire_driver_available(), 1);
+        assert_eq!(c.core.people().len(), 47);
+        assert_eq!(c.fire_driver_live(), 31);
+        assert!(!ids.is_live(fire[0]));
+        eprintln!(
+            "actual base8+tram8+Fire32 retained without eviction; Fire32 choice draws{draws}; retired fullID returns only Fire credit; Graph{}B Native{}B",
+            graph.budget().usage().bytes,
+            c.retained_bytes()
+        );
     }
 }

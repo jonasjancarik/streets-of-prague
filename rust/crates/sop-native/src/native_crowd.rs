@@ -178,11 +178,20 @@ pub(crate) struct EjectionInput<'a> {
     pub random: &'a mut dyn FnMut() -> f64,
     pub ready: &'a mut dyn FnMut(&Person) -> bool,
 }
+pub const BASE_PEOPLE: usize = 8;
+pub const TRAM_PEOPLE: usize = 8;
+pub const FIRE_DRIVER_PEOPLE: usize = 32;
+pub const MAX_CIVILIANS: usize = BASE_PEOPLE + TRAM_PEOPLE + FIRE_DRIVER_PEOPLE;
+/// Storage for the actual enabled lifetime owners; ordinary admission stays eight.
+#[allow(dead_code, reason = "Whole Fire Main consumer is integrated with this bounded companion")]
+pub const fn local_capacity(trams: bool, fire: bool) -> usize {
+    if fire { MAX_CIVILIANS } else if trams { BASE_PEOPLE + TRAM_PEOPLE } else { BASE_PEOPLE }
+}
 pub struct NativeCrowd {
     #[cfg(feature="rapier-physics")]
     riders: Option<rider_reservation::Reservation>,
     #[cfg(feature="rapier-physics")]
-    pub(crate) rigid_contacts:rigid_contacts::Frame<16>,
+    pub(crate) rigid_contacts:rigid_contacts::Frame<MAX_CIVILIANS>,
     core: Crowd,
     ids: CityIds,
     revision: Option<u64>,
@@ -194,7 +203,7 @@ pub struct NativeCrowd {
     people: Vec<PersonObstacle>,
     velocities: Vec<Option<Velocity>>,
     threats: Vec<Threat>,
-    held: [bool; 16],
+    held: [bool; MAX_CIVILIANS],
     fault: Option<NetworkError>,
     steps: u64,
     last_traffic: Option<u64>,
@@ -214,7 +223,7 @@ pub struct NativeCrowd {
     base_capacity: usize,
     source_birth_marker:std::sync::Arc<std::sync::atomic::AtomicU64>,
     source_birth_serial:u64,
-    shared_people:[Option<(CityActorId,shared_admission::Role)>;16],
+    shared_people:[Option<(CityActorId,shared_admission::Role)>;MAX_CIVILIANS],
     shared_admission:shared_admission::Snapshot,
 }
 impl NativeCrowd {
@@ -251,14 +260,14 @@ impl NativeCrowd {
         ambient: usize,
         capacity: usize,
     ) -> Result<Self, NetworkError> {
-        if capacity == 0 || capacity > 16 || ambient > capacity.min(8) {
+        if capacity == 0 || capacity > MAX_CIVILIANS || ambient > capacity.min(8) {
             return Err(NetworkError::Limit("native crowd capacity"));
         }
         let limit = ambient;
         let extra=capacity.saturating_sub(8);
-        let extra_records=extra*(2*std::mem::size_of::<Pose>()+std::mem::size_of::<PersonObstacle>())+8*(std::mem::size_of::<Option<(CityActorId,shared_admission::Role)>>()+1)+std::mem::size_of::<Option<sop_core::city_identity::ActorCapacity>>();
+        let extra_records=extra*(2*std::mem::size_of::<Pose>()+std::mem::size_of::<PersonObstacle>())+(MAX_CIVILIANS-BASE_PEOPLE)*(std::mem::size_of::<Option<(CityActorId,shared_admission::Role)>>()+1)+std::mem::size_of::<Option<sop_core::city_identity::ActorCapacity>>();
         #[cfg(feature="rapier-physics")]
-        let extra_records=extra_records+std::mem::size_of::<rigid_contacts::Frame<16>>()-std::mem::size_of::<rigid_contacts::Frame<8>>();
+        let extra_records=extra_records+std::mem::size_of::<rigid_contacts::Frame<MAX_CIVILIANS>>()-std::mem::size_of::<rigid_contacts::Frame<8>>();
         let tram_memory=graph.budget().reserve_memory(std::mem::size_of::<Option<tram::Spawn>>()+extra_records+32+48)?;
         let core = Crowd::new(
             graph,
@@ -284,7 +293,7 @@ impl NativeCrowd {
             people: Vec::with_capacity(capacity),
             velocities: vec![None; 1024],
             threats: Vec::with_capacity(1025),
-            held: [false; 16],
+            held: [false; MAX_CIVILIANS],
             fault: None,
             steps: 0,
             last_traffic: None,
@@ -296,7 +305,7 @@ impl NativeCrowd {
             ambient_pending: None,
             waiting_spawn: None,
             driver_reserved: false,tram_spawn:None,_tram_memory:tram_memory,
-            shared_people:[None;16],shared_admission:Default::default(),
+            shared_people:[None;MAX_CIVILIANS],shared_admission:Default::default(),
         })
     }
     pub fn future_actor_obligations(&self)->usize{usize::from(self.source_birth_kind().is_some())+usize::from(self.driver_reserved)+self.waiting_future()+self.tram_reserved+self.mission.as_ref().map_or(0,|r|r.future_count())+usize::from(self.core.pending().is_some())+usize::from(self.ambient_pending.is_some())}
@@ -774,7 +783,7 @@ impl NativeCrowd {
                     vy: game.walker.vy,
                     height: game.walker_support.height.unwrap_or(0.),
                 });
-            let ids: [Option<CityActorId>; 16] =
+            let ids: [Option<CityActorId>; MAX_CIVILIANS] =
                 std::array::from_fn(|i| self.core.people().get(i).map(|p| p.id()));
             let held = self.held;
             self.core.update(

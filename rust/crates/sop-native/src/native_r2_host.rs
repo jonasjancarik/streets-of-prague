@@ -515,7 +515,7 @@ impl App {
             let Some(crowd)=self.city_crowd.as_mut()else{hold!("actual_rider_people_owner");};
             let mounted=self.city_traffic.as_ref().map_or(0,|t|t.mounted_riders())
                 +self.city_motion.as_ref().map_or(0,|m|m.0.mounted_riders());
-            if mounted+crowd.extra_picture_count()>crate::native_people_view::MAX_PEOPLE{hold!("actual_rider_aggregate_picture_capacity");}
+            if mounted+crowd.extra_picture_count()>crate::native_people_view::MAX_PRESENTED_PEOPLE{hold!("actual_rider_aggregate_picture_capacity");}
             crowd.sync_graph(&stream.navigation.walk,stream.navigation.revision())?;
             let Some(contacts)=self.cycle_contacts.as_mut()else{hold!("actual_rider_effect_owner");};
             let stamp=(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?);
@@ -542,7 +542,7 @@ impl App {
         }
         crate::native_r2_police::begin(&mut self.police,self.medical.owner.as_deref_mut(),self.fire.owner.as_deref_mut(),&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;
         if let Some(crowd) = self.city_crowd.as_mut() {
-            let mut ids = [None; 16];
+            let mut ids = [None; crate::native_crowd::MAX_CIVILIANS];
             let mut n = 0;
             for p in input.iter() {
                 if let ActorKey::Person(id) = p.key {

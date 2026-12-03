@@ -744,7 +744,7 @@ impl NativePersonContacts {
                     [game.walker.x, game.walker.y]
                 }
             };
-            let people: [Option<CityActorId>; 16] =
+            let people: [Option<CityActorId>; crate::native_crowd::MAX_CIVILIANS] =
                 std::array::from_fn(|i| crowd.contact_people().nth(i).map(|p| p.0));
             for id in people.into_iter().flatten() {
                 self.charge()?;

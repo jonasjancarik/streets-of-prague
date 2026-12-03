@@ -32,7 +32,7 @@ const MAX_CYCLES: usize = 1024;
 const MAX_MOUNTED: usize = 7;
 // Mounted admission/claims remain seven. The same shared eight-person owner
 // can also contain an alighter, non-default ambient refill and real F driver.
-const MAX_COHORT: usize = crate::native_people_view::MAX_PEOPLE;
+const MAX_COHORT: usize = crate::native_people_view::MAX_PRESENTED_PEOPLE;
 const FIRST_SEED: u64 = 104729;
 pub type OutfitResolver = fn(&[[f64; 3]], AvatarLook) -> i8;
 
