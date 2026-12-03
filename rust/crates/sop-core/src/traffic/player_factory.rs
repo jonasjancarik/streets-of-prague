@@ -127,7 +127,7 @@ impl CityVehicle {
         let identity = ids.allocate()?;
         Ok(Self {
             identity,
-            cabin: if Self::supported_bus_body(&car){CabinProvenance::SourceBusDriverReleased}else{CabinProvenance::RestoredPlayer},
+            cabin: if Self::supported_bus_body(&car){CabinProvenance::SourceBusDriverReleased}else if Self::supported_ambulance_body(&car){CabinProvenance::SourceAmbulanceCrewReleased}else{CabinProvenance::RestoredPlayer},
             car,support,paint:Cow::Owned(owned_paint),
             _allocation: allocation,
         })
