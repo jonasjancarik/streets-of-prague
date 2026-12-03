@@ -96,7 +96,7 @@ impl Riders {
                         return Err(Error::ForeignSource);
                     }
                 } else if p.vehicle.car.external_motion.is_some()
-                    || (p.vehicle.car.two_wheel().is_some() && p.vehicle.car.cycle_rider().is_none())
+                    || (p.vehicle.car.two_wheel().is_some() && p.vehicle.car.cycle_rider().is_none()&&!matches!(p.intent,Some(Intent::SourceLoose)))
                 {
                     return Err(Error::ForeignSource);
                 }
@@ -130,7 +130,7 @@ impl Riders {
                 .iter()
                 .position(Option::is_none)
                 .ok_or(Error::Limit)?;
-            let mut bike = Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?;
+            let mut bike = if matches!(p.intent,Some(Intent::SourceLoose)){Controller::insert_source_loose(backend,&p.vehicle.car,p.matrix,sequence)?}else{Controller::insert_near(backend, &p.vehicle.car, p.matrix, sequence)?};
             let body = Body {
                 body: bike.body(),
                 collider: bike.collider(),
@@ -195,7 +195,10 @@ impl Riders {
 /// Ordinary normalized pedals/steering. Speed error affects bounded drive/brake
 /// forces through the existing controller; it never replaces solver velocity.
 pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Controls>, Error> {
-    let i = match intent {None=>return Ok(None),Some(Intent::Police(controls))=>{
+    let i = match intent {None=>return Ok(None),Some(Intent::SourceLoose)=>{
+        if car.two_wheel().is_none()||car.cycle_rider().is_some(){return Err(Error::ForeignSource);}
+        return Ok(None);
+    },Some(Intent::Police(controls))=>{
         if !police_profile(car){return Err(Error::ForeignSource);}
         if controls.is_some_and(|c|![c.throttle,c.steer].into_iter().chain(c.cap).chain(c.aim.into_iter().flat_map(|a|[a.h,a.mag])).all(f64::is_finite)){return Err(Error::Invalid);}
         return Ok(controls);
@@ -270,6 +273,33 @@ mod tests{
     impl sop_core::play::Ground for Flat{
         fn height(&self,_:f64,_:f64)->f64{0.}
         fn solid(&self,_:f64,_:f64)->bool{false}
+    }
+    #[test]
+    fn captured_finite_sedan_moto_pair_keeps_both_masses_and_same_body_after_ejection(){
+        use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle::{self,FourWheelClass}};
+        use rapier3d_f64::{prelude::ColliderBuilder,math::Vector};
+        let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,4).unwrap();
+        let car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,None).unwrap(),-4365.344428791128,2333.5966250844263,0.2625).unwrap();
+        let mut sedan=CityVehicle::from_restored_four_wheel(&graph,&ids,car,Support::default(),"#123456").unwrap();
+        let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Moto,-4367.114052558466,2335.566699666949,-1.4664054016347992).unwrap();
+        let mut moto=CityVehicle::from_restored_cycle(&graph,&ids,car,Support::default(),"#123456").unwrap();moto.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
+        sedan.car.vx= -5.042222050720968;sedan.car.vy=27.005093989191813;moto.car.vx=0.16432528072982677;moto.car.vy= -1.5684115901058249;
+        let mut backend=Backend::new();let floor=backend.insert_static(ColliderBuilder::cuboid(200.,0.1,200.).translation(Vector::new(-4365.,-0.1,-2335.)).build());let aabb=backend.world.colliders[floor].compute_aabb();backend.world.broad_phase.set_aabb(&backend.world.integration_parameters,floor,aabb);
+        let mut riders=Riders::default();let matrix=|v:&CityVehicle|sop_core::presentation::car_transform(&v.car,&v.support,&Flat).unwrap().render_matrix_f64().to_cols_array_2d();
+        let mut saw_contact=false;let mut handles=None;let mut max_moto:f64=0.;
+        for step in 0..8 {
+            let sm=matrix(&sedan);let mm=matrix(&moto);let mut prepared=std::array::from_fn(|_|None);prepared[0]=Some(Prepared{vehicle:&sedan,matrix:sm,intent:None});prepared[1]=Some(Prepared{vehicle:&moto,matrix:mm,intent:None});
+            riders.prepare(&mut backend,&prepared,2,step,&[]).unwrap();
+            let sh=riders.slots.iter().flatten().find(|r|r.id==sedan.id()).unwrap().bike.body();let mh=riders.slots.iter().flatten().find(|r|r.id==moto.id()).unwrap().bike.body();
+            if let Some(old)=handles{assert_eq!((sh,mh),old);}handles=Some((sh,mh));assert_eq!(backend.world.bodies[mh].mass(),260.);assert_eq!(backend.world.bodies[sh].mass(),sedan.car.mass());
+            let mc=riders.slots.iter().flatten().find(|r|r.id==moto.id()).unwrap().bike.collider();
+            let mut input=std::array::from_fn(|_|None);input[0]=Some(Input{vehicle:&mut sedan,matrix:sm,intent:None});input[1]=Some(Input{vehicle:&mut moto,matrix:mm,intent:None});riders.update(&mut backend,&mut input,Default::default()).unwrap();backend.step();
+            saw_contact|=backend.world.contact_pairs_with(mc).any(|p|p.collider1!=floor&&p.collider2!=floor&&p.has_any_active_contact());riders.publish(&backend,&mut input,2).unwrap();
+            max_moto=max_moto.max(moto.car.speed());assert!(moto.car.speed()<60.,"same finite pair must not receive the old106m/s kinematic relay");
+            if step==0{moto.car.leave_cycle().unwrap();moto.car.tip_cycle(1.,0.).unwrap();}
+        }
+        assert!(saw_contact);assert!(moto.car.cycle_rider().is_none());assert!(moto.car.two_wheel().unwrap().tipped.is_some());assert!(ids.is_live(moto.id()));
+        eprintln!("captured finite pair: Moto maxspeed={max_moto}; body retained through same Source ejection");
     }
     #[test]
     fn sedan_admission_never_erases_a_live_legacy_solver(){

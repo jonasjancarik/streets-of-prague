@@ -230,6 +230,7 @@ impl NativeMotionBridge {
         self.latch(result)
     }
     #[cfg(test)]
+    #[allow(dead_code, reason="Standalone body-picture integration carriers exercise this test-only getter")]
     pub fn loose_poses(&self) -> &[Pose] {
         &self.poses
     }

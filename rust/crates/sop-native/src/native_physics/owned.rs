@@ -7,6 +7,9 @@ pub(super) enum Controller {
     Bike(Bike),
 }
 impl Controller {
+    pub fn insert_source_loose(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        Ok(Self::Bike(Bike::insert_source_loose(b,c,m,sequence)?))
+    }
     pub fn insert_near(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{
         match c.kind(){
             sop_core::driving::VehicleKind::TwoWheel(_)=>Ok(Self::Bike(Bike::insert_ridden(b,c,m,sequence)?)),

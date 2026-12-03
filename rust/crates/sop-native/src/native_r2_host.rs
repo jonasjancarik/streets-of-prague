@@ -48,6 +48,7 @@ pub(super) struct Prefix {
     pub epoch: u32,
     pub dt: f64,
     pub controls: Controls,
+    pub support:Option<crate::native_physics::driver::AdmissionSupport>,
 }
 
 /// Whole actual playable tile owners, not sparse probes pretending to certify
@@ -265,7 +266,10 @@ impl App {
         // player may occupy three different places. Never use a stale Walker
         // location after returning to driving.
         let centres=[at,owned.map_or(at,|(_,c,_)|[c.x,c.y]),if self.game.driving{at}else{[self.game.walker.x,self.game.walker.y]}];
-        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.physics.r2_ridden_ids(),owned_id,centres,&world){Ok(p)=>p,Err(reason)=>hold!(reason)};
+        if let Some(proof)=self.r2_prefix.and_then(|p|p.support){ensure!(crate::native_ridden_host::support_current(proof,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref()),"R2 held finite admission body changed");}
+        if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=None;}
+        let mut admission_support=None;
+        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.physics.r2_ridden_ids(),owned_id,centres,[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support){Ok(p)=>p,Err(reason)=>{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason)}};
         let mut riders=[None;8];
         let mut rider_count=0;
         let mut peer_centres=[None;crate::native_ridden_host::CAPACITY];

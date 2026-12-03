@@ -2758,7 +2758,7 @@ impl App {
             let ctl=self.recovery.before_arrest(&mut self.progress,self.input,dt);
             self.step_police_arrest(dt,false)?;
             let ctl=self.recovery.after_arrest(&mut self.game,&mut self.progress,&mut self.random,&mvp.world.index,ctl,dt)?;
-            if self.options.rapier_r2 {self.r2_prefix=Some(native_r2_host::Prefix{epoch:self.scene_epoch,dt,controls:ctl});}
+            if self.options.rapier_r2 {self.r2_prefix=Some(native_r2_host::Prefix{epoch:self.scene_epoch,dt,controls:ctl,support:None});}
             ctl
         };
         #[cfg(not(feature="rapier-physics"))]
@@ -8662,7 +8662,7 @@ impl ApplicationHandler<Event> for App {
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
                     let tram_region=self.tram_service.takeover.as_ref().and_then(|t|t.support_region()).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
-                    let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or(tram_region);
+                    let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
                     stream.set_rider_support(tram_region);
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,

@@ -46,6 +46,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + size_of::<Inputs>()
         + Inputs::heap_capacity_bytes()
         + 2*size_of::<super::ridden::Inputs<'static>>() // prepared + mutable lease tables
+        + 2*size_of::<Option<super::driver::AdmissionSupport>>() // retained Main prefix + transactional full-ID admission request
         + 2*size_of::<super::driver::Plan>() // exact retained/candidate local48 full-ID/AI plans
         + size_of::<[Option<[f64;2]>;super::driver::CAPACITY]>() // actual read-only peer centres
         + actors::contact_capacity::police_phase_bytes() // actual Source AI next-controls/readback table

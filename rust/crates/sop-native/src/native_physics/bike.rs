@@ -39,20 +39,24 @@ impl Bike {
         matrix: [[f64; 4]; 4],
         sequence: u64,
     ) -> Result<Self, Error> {
-        Self::insert_policy(backend,car,matrix,sequence,false)
+        Self::insert_policy(backend,car,matrix,sequence,false,false)
     }
     pub fn insert_ridden(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
         if car.cycle_rider().is_none(){return Err(Error::ForeignSource);}
-        Self::insert_policy(backend,car,matrix,sequence,true)
+        Self::insert_policy(backend,car,matrix,sequence,true,false)
     }
-    fn insert_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64,npc:bool)->Result<Self,Error>{
+    pub fn insert_source_loose(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
+        if car.two_wheel().is_none()||car.cycle_rider().is_some(){return Err(Error::ForeignSource);}
+        Self::insert_policy(backend,car,matrix,sequence,true,true)
+    }
+    fn insert_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64,npc:bool,source_loose:bool)->Result<Self,Error>{
         let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind() else{return Err(Error::ForeignSource);};
         if car.courier.is_some() && !npc
             || car.external_motion.is_some()
             || car.physical.is_some()
             || car
                 .two_wheel()
-                .is_none_or(|s| s.wheels.is_some() && !npc || s.fell.is_some() || s.tipped.is_some())
+                .is_none_or(|s| s.wheels.is_some() && !npc || !source_loose&&(s.fell.is_some() || s.tipped.is_some()) || s.tipped.is_some_and(|s|s!=1&&s!=-1))
         {
             return Err(Error::ForeignSource);
         }
@@ -141,7 +145,7 @@ impl Bike {
             braking: false,
             roll_target: 0.,
             roll_impulse: 0.,
-            fall: None,
+            fall: if source_loose{car.two_wheel().and_then(|s|s.fell)}else{None},
             had_ground: false,
             recovering: 0,
             was_driven: false,
@@ -432,6 +436,17 @@ mod tests {
         v.update(b, ctl, t, c.two_wheel().unwrap().tipped).unwrap();
         b.step();
         v.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn actual_bare_source_moto_imports_tipped_pose_once_without_generic_rider_admission(){
+        struct Flat;impl sop_core::play::Ground for Flat{fn height(&self,_:f64,_:f64)->f64{0.}fn solid(&self,_:f64,_:f64)->bool{false}}
+        let mut car=Car::from_two_wheel(Kind::Moto,0.,0.,0.4).unwrap();car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();car.leave_cycle().unwrap();car.tip_cycle(1.,0.).unwrap();car.advance_cycle_lean(1./60.).unwrap();car.vx=2.;car.vy=1.;car.w=0.3;
+        let matrix=sop_core::presentation::car_transform(&car,&sop_core::support::Support::default(),&Flat).unwrap().render_matrix_f64().to_cols_array_2d();let mut b=Backend::new();
+        assert!(matches!(Bike::insert_ridden(&mut b,&car,matrix,3),Err(Error::ForeignSource)));assert!(b.world.bodies.is_empty());
+        let mut bike=Bike::insert_source_loose(&mut b,&car,matrix,3).unwrap();bike.prepare_queries(&mut b).unwrap();let body=bike.body();let pose=*b.world.bodies[body].position();
+        assert!((glam::DVec3::from_array(pose.translation.to_array())-glam::DMat4::from_cols_array_2d(&matrix).w_axis.truncate()).length()<1e-12);assert_eq!(b.world.bodies[body].mass(),260.);
+        let targets=bike.tire_targets(Default::default(),false).unwrap();bike.update(&mut b,None,targets,car.two_wheel().unwrap().tipped).unwrap();b.step();bike.publish(&b,2,&mut car).unwrap();assert_eq!(bike.body(),body);assert_eq!(car.external_motion.unwrap().sequence,4);assert!(car.cycle_rider().is_none());assert!(car.two_wheel().unwrap().tipped.is_some());
+        assert!(matches!(Bike::insert_source_loose(&mut b,&car,matrix,4),Err(Error::ForeignSource)));assert_eq!(b.world.bodies.len(),1);
     }
     #[test]
     fn actual_bike_two_rays_drive_balance_and_park_on_the_same_body(){cycle_drive_balance_park(Kind::Bike);}
