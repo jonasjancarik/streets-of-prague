@@ -14,6 +14,49 @@ pub(super) struct WallKit {
     pub plaques: Vec<f32>,
     pub doors: Vec<f32>,
 }
+/// Source's two outward-lettered slates and four narrow timber feet.
+pub(super) fn chalkboard(x: f64, outward: f64, paint: [f64; 3], word: i32) -> Vec<Face> {
+    let mut out = Vec::new();
+    let (width, height, spread) = (0.56, 0.86, 0.26);
+    let (left, right) = (x - width * 0.5, x + width * 0.5);
+    for side in [-1., 1.] {
+        let foot = outward + side * spread * 0.5;
+        let at = |along: f64, y: f64, depth: f64| {
+            let mut p = P::new(along, y, depth);
+            p.light = if y == 0.02 { 0. } else { 1. };
+            p.word = Some(if side > 0. {
+                0.1 + 0.8 * (right - along) / width
+            } else {
+                0.1 + 0.8 * (along - left) / width
+            });
+            p
+        };
+        let (a, b, c, d) = (
+            at(left, 0.02, foot),
+            at(right, 0.02, foot),
+            at(right, height, outward),
+            at(left, height, outward),
+        );
+        quad(&mut out, [a, b, c, d], 13, 1.);
+        let n = out.len();
+        for face in &mut out[n - 4..] {
+            face.paint = Some(color(0x262b28));
+            face.finish = Some(f64::from(word));
+        }
+        for along in [left - 0.02, right + 0.02] {
+            let a = P::new(along, 0., foot);
+            let b = P::new(along, height + 0.03, outward);
+            let c = P::new(along, height + 0.03, outward + 0.03 * side);
+            face(&mut out, vec![a, b, c], 11, 0.9);
+            face(&mut out, vec![a, c, b], 11, 0.9);
+            let n = out.len();
+            for f in &mut out[n - 2..] {
+                f.paint = Some(paint);
+            }
+        }
+    }
+    out
+}
 fn face(out: &mut Vec<Face>, points: Vec<P>, kind: i32, ao: f64) {
     out.push(Face {
         points,

@@ -287,6 +287,7 @@ impl Effects {
 pub(super) struct Applied { pub receipt:Receipt, pub wall:Option<sop_core::driving::motion::Impact>, pub knock:Option<super::Knock> }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core::city_identity::CityActorId>,car:&mut Car,chassis:Body,am:Motion,bm:Motion,sequence:u64)->Result<Option<Applied>,Error>{
+        let row=prop.row.ok_or(Error::ForeignSource)?;
         let Some(hit) = solved(b, chassis, prop.body, am, bm)? else {
             return Ok(None);
         };
@@ -358,7 +359,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
         }
         let r = Receipt {
             body:source,
-            row: prop.row,
+            row,
             home: prop.home,
             source_digest: prop.digest,
             rule,
@@ -382,7 +383,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
                 mass: car.mass(),
             }),
             knock: fallback.then_some(super::Knock {
-                row: prop.row,
+                row,
                 speed: hit.closing,
                 point: hit.point.to_array(),
                 normal: hit.normal.to_array(),
@@ -458,7 +459,7 @@ pub(super) fn exercise_pair_fixture(
         [0., 0., 0., 1.],
     );
     let mut prop = Prop {
-        row: 905,
+        row: Some(905),
         home: receipt.tile(),
         digest: receipt.source_digest(),
         body: pb,
@@ -466,7 +467,7 @@ pub(super) fn exercise_pair_fixture(
         heard_step: None,
         pending_fixing: None,
         pending_fixing_by:None,
-        source: sop_world::native_bins::RigidSource::from_receipt(receipt, 905).unwrap(),
+        source: super::PropSource::Bin(sop_world::native_bins::RigidSource::from_receipt(receipt, 905).unwrap()),
     };
     let mut effects = Effects::default();
     let mut sequence = 0;

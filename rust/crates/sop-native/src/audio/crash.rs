@@ -36,6 +36,13 @@ pub struct Input {
     pub y: f64,
     pub mass: f64,
 }
+/// Actual Source board identity, disjoint from car/bin scalar cooldown keys.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub struct BoardKey {pub epoch:u32,pub tile:[u32;2],pub wall:u32,pub bay:u32,pub digest:[u8;32]}
+#[derive(Clone,Copy,Debug)]
+pub struct BoardInput {pub key:BoardKey,pub speed:f64,pub mass:f64,pub x:f64,pub y:f64}
+#[derive(Clone,Copy)]
+struct BoardRecent {key:BoardKey,time:f64,speed:f64}
 #[derive(Clone, Copy, Debug)]
 pub struct Listener {
     pub x: f64,
@@ -132,6 +139,7 @@ struct Recent {
 #[derive(Clone, Copy)]
 struct State {
     recent: [Option<Recent>; 512],
+    boards:[Option<BoardRecent>;16],
     ends: [Option<f64>; 16],
     last_time: f64,
 }
@@ -139,6 +147,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             recent: [None; 512],
+            boards:[None;16],
             ends: [None; 16],
             last_time: 0.0,
         }
@@ -181,13 +190,9 @@ impl Control {
     pub fn set_state(&mut self, gate: Gate) {
         self.gate = gate;
     }
-    pub fn begin_epoch(&mut self, _epoch: u64) {} // actual context/actor lifetimes own this state
-    pub fn inspect(
-        &mut self,
-        input: Input,
-        listener: Listener,
-        mut clock: impl FnMut() -> f64,
-    ) -> Result<Inspection<'_>, Error> {
+    pub fn begin_epoch(&mut self, _epoch: u64) {self.state.boards.fill(None);} // actual context/actor lifetimes own this state
+    pub fn inspect(&mut self,input:Input,listener:Listener,clock:impl FnMut()->f64)->Result<Inspection<'_>,Error>{self.inspect_keyed(input,listener,clock,None)}
+    fn inspect_keyed(&mut self,input:Input,listener:Listener,mut clock:impl FnMut()->f64,board:Option<BoardKey>)->Result<Inspection<'_>,Error>{
         if ![
             input.x,
             input.y,
@@ -222,7 +227,7 @@ impl Control {
         if t < self.state.last_time {
             return Err(Error::ClockReversed);
         }
-        let mine = listener
+        let mine = board.is_none() && listener
             .occupied
             .is_some_and(|k| k == input.a || input.b == Some(k));
         let mut loud = if mine {
@@ -235,6 +240,15 @@ impl Control {
             return Ok(Inspection::Suppressed(Suppressed::Quiet));
         }
         let mut next = self.state;
+        if let Some(key)=board {
+            for entry in &mut next.boards {if entry.is_some_and(|e|t-e.time>=1.){*entry=None;}}
+            if let Some(last)=next.boards.iter().flatten().find(|e|e.key==key){
+                if t-last.time<0.3&&input.speed<last.speed*1.5{return Ok(Inspection::Suppressed(Suppressed::Cooldown));}
+                if t-last.time<1.&&input.speed<last.speed*1.5{loud*=0.6;}
+            }
+            let slot=next.boards.iter().position(|e|e.is_some_and(|e|e.key==key)).or_else(||next.boards.iter().position(Option::is_none)).ok_or(Error::RecentFull)?;
+            next.boards[slot]=Some(BoardRecent{key,time:t,speed:input.speed});
+        }else{
         for entry in &mut next.recent {
             if entry.is_some_and(|e| t - e.time >= 1.0) {
                 *entry = None;
@@ -262,6 +276,7 @@ impl Control {
                 time: t,
                 speed: input.speed,
             });
+        }
         }
         let mut kept = 0;
         for end in next.ends.into_iter().flatten() {

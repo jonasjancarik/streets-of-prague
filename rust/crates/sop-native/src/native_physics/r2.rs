@@ -676,7 +676,7 @@ impl Scene {
                             .velocity_at_point(Vector::from_array(hit.point))
                             .dot(Vector::from_array(hit.normal))
                             .max(0.);
-                        if bins::detaches(speed)
+                        if speed>prop.tough()
                             && best.as_ref().is_none_or(|(_, s, _, _)| speed > *s)
                         {
                             best = Some((id, speed, hit.point, hit.normal));
@@ -688,12 +688,7 @@ impl Scene {
                     prop.detached = true;
                     prop.pending_fixing = Some(speed);
                     prop.pending_fixing_by = by;
-                    self.knocks.push(Knock {
-                        row: prop.row,
-                        speed,
-                        point,
-                        normal,
-                    });
+                    if let Some(row)=prop.row {self.knocks.push(Knock{row,speed,point,normal});}
                 }
             }
             self.backend.step();
@@ -746,10 +741,16 @@ impl Scene {
             for (slot,p) in ridden.iter_mut().flatten().enumerate(){
                 let id=p.vehicle.id();let (_,body,am,_)=dynamic[..n].iter().flatten().find(|v|v.0==Some(id)).copied().ok_or(Error::ForeignSource)?;
                 let mut prop_wall=None;
-                for(i,prop)in self.props.iter_mut().enumerate(){if let Some(k)=r.npc_prop_effects.contact(&mut self.backend,prop,id,&mut p.vehicle.car,body,am,props[i],self.steps,&mut prop_wall)?{self.knocks.push(k);}}
+                let mut board_wall:Option<motion::Impact>=None;
+                for(i,prop)in self.props.iter_mut().enumerate(){
+                    if prop.row.is_none(){
+                        if let Some(hit)=super::boards::contact(&mut self.backend,&mut self.board_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?
+                            && board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}
+                    }else if let Some(k)=r.npc_prop_effects.contact(&mut self.backend,prop,id,&mut p.vehicle.car,body,am,props[i],self.steps,&mut prop_wall)?{self.knocks.push(k);}
+                }
                 let landing=r.riders.slots.iter_mut().flatten().find(|v|v.id==id).ok_or(Error::ForeignSource)?.bike.take_landing();
                 let(v,w)=am.components();
-                let(world_wall,landing)=self.solved_world_impacts(&p.vehicle.car,body,v,w,landing,None)?;
+                let(world_wall,landing)=self.solved_world_impacts(&p.vehicle.car,body,v,w,landing,board_wall)?;
                 let prop_wins=prop_wall.is_some_and(|p|world_wall.is_none_or(|w|p.contact.closing_speed>=w.speed));
                 let world_wall=if prop_wins{r.npc_prop_effects.finish_car(slot,&mut p.vehicle.car,prop_wall)?;None}else{world_wall};
                 let car=&mut p.vehicle.car;let before=car.damage;
@@ -790,6 +791,11 @@ impl Scene {
     ) -> Result<native_car::Step, Error> {
         let mut wall: Option<motion::Impact> = None;
         for (i, prop) in self.props.iter_mut().enumerate() {
+            if prop.row.is_none(){
+                if let Some(hit)=super::boards::contact(&mut self.backend,&mut self.board_events,prop,source,car,chassis,am,props[i],self.steps)?
+                    && wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}
+                continue;
+            }
             let (hit, knock) = effects.contact_owned(
                 &mut self.backend,
                 prop,
@@ -956,7 +962,7 @@ mod tests {
         let proposed=records;
         eprintln!("Ridden preflight BikeInline={} Wheel={} Vector={} per_controller={npc_controller} actor_pairs={actor_pairs} conservative_records={proposed}",size_of::<super::super::bike::Bike>(),size_of::<rapier3d_f64::control::Wheel>(),size_of::<rapier3d_f64::math::Vector>());
         assert!(records < super::super::OWNER_RECORD_BYTES);
-        let aggregate=records+139*105+64*1024+128*1024+Scene::step_record_capacity_bytes();
+        let aggregate=records+139*105+64*1024+128*1024+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes();
         eprintln!("Actual Prague aggregate owner reservation={aggregate}/{} fixed_scene_inline={} key={} proxy_slots={} road_dynamic_slots={} solver_pairs={} host_pairs={}",super::super::OWNER_RECORD_BYTES,size_of::<Scene>(),size_of::<actors::Key>(),actors::PROXY_CAPACITY,actors::CAPACITY,actors::contact_capacity::SOLVER_PAIRS,actors::contact_capacity::PAIRS);
         assert!(aggregate<=super::super::OWNER_RECORD_BYTES);
         assert!(size_of::<Scene>()<64*1024);

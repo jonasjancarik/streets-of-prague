@@ -206,7 +206,7 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     // Controlled CPU contact setup, not an ordinary Prague driving receipt.
     // Genuine source row/model/cooker; start just OUTSIDE the fixed bin so
     // the sole pipeline, not the pre-overlap query, discovers first contact.
-    let target=scene.props.iter().find(|p|p.row==905).unwrap();
+    let target=scene.props.iter().find(|p|p.row==Some(905)).unwrap();
     let centre=scene.backend.pose(target.body).0;
     let half_length=sop_core::driving::Car::new(0.,0.,0.).dimensions().length/2.;
     let mut car=sop_core::driving::Car::new(centre[0]-scene.assets.half()[0]-half_length-0.045,-centre[2],0.);
@@ -234,7 +234,7 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     assert!((accepted.damage-speed*0.05*0.5*0.85).abs()<1e-12);
     assert_eq!(accepted.dent_force,speed*0.05);
     assert_eq!(accepted.notice.is_some(),speed*0.3>=1.2);
-    assert!(scene.props.iter().find(|p|p.row==905).unwrap().detached);
+    assert!(scene.props.iter().find(|p|p.row==Some(905)).unwrap().detached);
     prop_impacts::exercise_pair_fixture(&assets,receipt);
     npc_prop_impacts::exercise_scene_fixture(&tile,assets.clone(),receipt);
     assert_eq!(scene.steps(),before+60);assert!(car.external_motion.unwrap().wheel_contact.into_iter().any(|v|v));
@@ -482,7 +482,7 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
         "preserve the failed construction-estimate receipt"
     );
     let retained = scene.status().shape_reservation_bytes;
-    assert_eq!(retained, 72_549_296);
+    assert_eq!(retained, 72_549_296 + base_shape_capacity_bytes(scene.limits));
     assert!(historical + 320_896 + r2::SHAPE_CAPACITY_BYTES > scene.limits.shape_bytes);
     assert!(
         retained + 2 * 431_552 + r2::SHAPE_CAPACITY_BYTES < scene.limits.shape_bytes,

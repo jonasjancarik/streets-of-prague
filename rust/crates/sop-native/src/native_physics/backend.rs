@@ -33,10 +33,13 @@ impl Backend {
         self.world.remove_collider(collider);
     }
     pub fn insert_bin(&mut self, half: [f64; 3], centre: [f64; 3], rotation: [f64; 4]) -> Body {
+        self.insert_prop(half, centre, rotation, super::bins::MASS)
+    }
+    pub fn insert_prop(&mut self, half: [f64; 3], centre: [f64; 3], rotation: [f64; 4], mass:f64) -> Body {
         let (body, collider) = self.world.insert(
             RigidBodyBuilder::fixed().pose(pose(centre, rotation)),
             ColliderBuilder::cuboid(half[0], half[1], half[2])
-                .mass(super::bins::MASS)
+                .mass(mass)
                 .friction(0.7)
                 .restitution(0.25)
                 .active_collision_types(

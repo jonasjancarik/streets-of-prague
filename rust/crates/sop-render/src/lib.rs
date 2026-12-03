@@ -17,6 +17,7 @@ pub use cockpit_visibility::CockpitVisibility;
 pub mod formed_coupe;
 pub mod formed_sedan;
 pub mod furniture_bins;
+pub mod frontage_boards;
 pub mod hatch;
 mod hud;
 pub mod minimap;
@@ -125,6 +126,7 @@ pub struct Renderer {
     pub preparation_ms: Vec<(&'static str, f64)>,
     diagnostic_repeat: u32,
     pages: std::collections::BTreeMap<sop_world::streaming::Ticket, pages::Page>,
+    frontage_boards:Option<frontage_boards::Bank>,
     world_view: (bool, bool),
     ground_picture_street: bool,
     tunnel_materials: Option<tunnel_materials::TunnelMaterials>,
@@ -428,6 +430,7 @@ impl Renderer {
             uploads: Mutex::new((0, 0)),
             diagnostic_repeat: 1,
             pages: Default::default(),
+            frontage_boards:None,
             preparation_ms: vec![
                 ("adapter", (adapter_ready - started).as_secs_f64() * 1000.),
                 (
@@ -1000,6 +1003,7 @@ impl Renderer {
             + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
             + self.retained_furniture_bin_buffer_bytes()
+            + self.frontage_board_buffer_bytes()as u64
             + self.retained_signal_head_buffer_bytes()
             + self.pages.values().map(|p| p.buffer_bytes()).sum::<u64>()
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
@@ -1169,8 +1173,7 @@ impl Renderer {
                     }
                 }
                 pass.set_pipeline(&self.pipeline);
-                for page in self.pages.values().filter(|p| p.ready) {
-                    for chunk in page.stone.iter().chain(page.close.iter().flat_map(|p|&p.parts)) {
+                for (chunk,is_board) in self.pages.values().filter(|p|p.ready).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).map(|c|(c,false)).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|(&p.chunk,true)))) {
                         stats.world_chunks += 1;
                         if !chunk
                             .visibility
@@ -1185,6 +1188,7 @@ impl Renderer {
                         }
                         chunk.draw(&mut pass, false);
                         stats.world_draws += 1;
+                        if is_board {stats.frontage_board_draws+=1;}
                         if chunk.family == sop_world::facade_route::FacadeFamily::Stone {
                             stats.world_stone_draws += 1;
                             stats.world_stone_fallback_draws += 1;
@@ -1213,7 +1217,6 @@ impl Renderer {
                             stats.world_atlas_fallback_draws += 1;
                         }
                         stats.triangles += u64::from(chunk.count) / 3;
-                    }
                 }
             }
             if let Some(wires) = &self.native_wires {

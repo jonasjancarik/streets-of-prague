@@ -1,5 +1,5 @@
 //! Whole authored clusters only; support-held flights reserve their real slots.
-use sop_world::building_close::{Complete, Flight};
+use sop_world::building_close::{Board, Complete, Flight};
 use std::sync::Arc;
 pub(super) const FLIGHTS: usize = 16;
 pub(super) fn same(a: &Flight, b: &Flight) -> bool {
@@ -11,6 +11,8 @@ pub(super) fn same(a: &Flight, b: &Flight) -> bool {
 pub(super) fn select(
     mut candidates: Vec<(f64, Arc<Complete>)>,
     supported: &[Arc<Flight>],
+    boards: &[Arc<Board>],
+    board_capacity: usize,
 ) -> (Vec<Arc<Complete>>, usize) {
     candidates.sort_by(|a, b| {
         a.0.total_cmp(&b.0)
@@ -19,6 +21,7 @@ pub(super) fn select(
     });
     let mut selected = Vec::new();
     let mut reserved = supported.to_vec();
+    let mut board_reserved = boards.to_vec();
     let mut deferred = 0;
     for (_, c) in candidates {
         let extra = c
@@ -26,13 +29,23 @@ pub(super) fn select(
             .iter()
             .filter(|f| !reserved.iter().any(|old| same(old, f)))
             .count();
-        if reserved.len() + extra > FLIGHTS {
+        let board_extra = c
+            .boards
+            .iter()
+            .filter(|b| !board_reserved.iter().any(|old| super::boards::same(old, b)))
+            .count();
+        if reserved.len() + extra > FLIGHTS || board_reserved.len() + board_extra > board_capacity {
             deferred += 1;
             continue;
         }
         for f in &c.flights {
             if !reserved.iter().any(|old| same(old, f)) {
                 reserved.push(f.clone());
+            }
+        }
+        for b in &c.boards {
+            if !board_reserved.iter().any(|old| super::boards::same(old, b)) {
+                board_reserved.push(b.clone());
             }
         }
         selected.push(c);
