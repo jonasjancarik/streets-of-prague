@@ -137,8 +137,8 @@ impl Resume {
             "saved weather is not implemented by native presentation; original retained"
         );
         ensure!(
-            self.plan.vitals.heat == 0. || self.police_admitted&&(0. ..4.).contains(&self.plan.vitals.heat),
-            "saved heat requires the supported one-star police profile; original retained"
+            self.plan.vitals.heat == 0. || self.police_admitted&&(0. ..sop_core::police::TWO_STAR_HEAT_LIMIT).contains(&self.plan.vitals.heat),
+            "saved heat requires the supported two-star police profile; original retained"
         );
         if self.cycle.is_none()
             && self.four_wheel.is_none()

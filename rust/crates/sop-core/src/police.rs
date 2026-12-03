@@ -6,6 +6,8 @@ use crate::{
 };
 use serde::Serialize;
 mod foot;
+mod pit;
+pub use pit::{PitPhase, PitPolicy, Response, TWO_STAR_HEAT_LIMIT, response};
 mod officer;
 mod routes;
 pub use foot::{FootRoute, Footway, foot_samples, footway, walkable};

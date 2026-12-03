@@ -47,6 +47,7 @@ pub mod arrest;
 mod contact_capacity;
 pub const MAX_CARS: usize = contact_capacity::POLICE_CARS;
 pub const MAX_OFFICERS: usize = contact_capacity::OFFICERS;
+pub const MAX_SUPPORTED_STARS: u8 = 2;
 /// Real renderer/aggregate-capacity proof. No public bool can admit an officer.
 pub trait Pictures {
     fn preflight(&self, assets: &Assets, additional_people: usize) -> Result<(), NetworkError>;
@@ -75,6 +76,7 @@ pub struct Frame<'a, E: Environment, H: HostBodies> {
     pub protected_ids: usize,
 }
 pub struct Chase {
+    pub pit: police::PitPolicy,
     pub vehicle: CityVehicle,
     #[cfg(feature="rapier-physics")]
     pub(crate) r2_controls:contact_capacity::PoliceControls,
@@ -198,6 +200,7 @@ fn unavailable(error: NetworkError) -> bool {
                 | "police candidate receipts unavailable"
                 | "police sight support unavailable"
                 | "actual police signal gathering unavailable"
+                | "PIT collision support unavailable"
         )
     )
 }
@@ -328,7 +331,7 @@ impl State {
     }
     pub fn status(&self, traffic: &NativeTraffic) -> serde_json::Value {
         #[allow(unused_mut,reason="Actual R2 diagnostics are appended only in the opt-in build")]
-        let mut status=serde_json::json!({"profile":"native_known_one_star_police","last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}})).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["higher_star_response","police_car_theft","armed_police","PIT","helicopters","roadblocks","R2_external_police"]});
+        let mut status=serde_json::json!({"profile":"native_known_two_star_police","max_supported_stars":MAX_SUPPORTED_STARS,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}})).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["three_plus_star_response","police_car_theft","armed_police","PIT_above_two_stars","helicopters","roadblocks","car_shooting","cutoff_multi_car","R2_external_police"]});
         #[cfg(feature="rapier-physics")]
         {status["r2_motion"]=self.r2_movers.map(|(owner,sequence,ids)|serde_json::json!({"owner":owner,"sequence":sequence,"ids":ids,"next_controls":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"controls":c.r2_controls,"legacy_solver":c.vehicle.car.physical.is_some()})).collect::<Vec<_>>()})).unwrap_or(serde_json::Value::Null);status["r2_contacts"]=serde_json::json!({"witness":self.r2_people.status(),"pending_retirements":self.r2_retired,"skin_source_vertex_limit":16384,"skin_actor_limit":MAX_OFFICERS,"skin":self.officers.iter().filter_map(|o|o.r2_bounds.as_ref().map(|b|serde_json::json!({"id":o.id(),"scans":b.scans,"vertices":b.vertices}))).collect::<Vec<_>>()});if self.r2_people.prepared(){status["missing"].as_array_mut().unwrap().retain(|v|v!="R2_external_police");}}
         status
@@ -531,6 +534,7 @@ impl State {
             .map_err(|_| NetworkError::Invalid("police retained body transform"))?;
         let car = vehicle.id();
         self.cars.push(Chase {
+            pit: Default::default(),
             vehicle,
             #[cfg(feature="rapier-physics")]
             r2_controls:Some(Controls::default()),
@@ -860,12 +864,13 @@ impl State {
             frame.dt,
             !self.wanted.seen() && self.wanted.heat() > 0.,
         )?;
-        if self.wanted.stars() > 1 {
+        if self.wanted.stars() > MAX_SUPPORTED_STARS {
             return Err(NetworkError::Invalid(
-                "higher-star police consumer unavailable",
+                "three-plus-star police consumers remain required",
             ));
         }
-        let want = usize::from(self.wanted.stars() > 0);
+        let response = police::response(self.wanted.stars())?;
+        let want = response.chasers;
         let mut chasing = self.cars.iter().filter(|c| !c.calm && !c.wrecked).count();
         if chasing < want {
             // Source patrol insertion order, without sorting or allocating.
@@ -890,6 +895,7 @@ impl State {
                     .enlist_police(id)
                     .ok_or(NetworkError::Invalid("police patrol transfer"))?;
                 self.cars.push(Chase {
+                    pit: Default::default(),
                     vehicle,
                     #[cfg(feature="rapier-physics")]
                     r2_controls:Some(Controls::default()),
@@ -909,7 +915,7 @@ impl State {
         }
         if chasing < want {
             match self.send_t {
-                None => self.send_t = Some(10. * (1. + sample(random)?)),
+                None => self.send_t = Some(response.send * (1. + sample(random)?)),
                 Some(t) => {
                     let t = t - frame.dt;
                     if t < 0. {
@@ -978,6 +984,8 @@ impl State {
                     self.cars[index].follower.replan = 0.;
                 }
             }
+            let other_pit = self.cars.iter().enumerate()
+                .any(|(i, c)| i != index && c.pit.active());
             let c = &mut self.cars[index];
             c.wrecked |= c.vehicle.car.damage > 90. || c.vehicle.car.rollover().is_some() || c.vehicle.car.overturned();
             if !native_car::ready(&c.vehicle.car, frame.environment.world(), frame.dt) {
@@ -1004,6 +1012,9 @@ impl State {
                     goal,
                     self.wanted.seen(),
                     self.wanted.heat(),
+                    self.wanted.stars(),
+                    other_pit,
+                    traffic,
                     random,
                 ) {
                     Ok(controls) => Some(controls),
@@ -1146,7 +1157,7 @@ impl State {
             let mut support = Support::default();
             support.track(frame.environment.world(), p[0], p[1]);
             let mut vehicle = candidate.adopt(&frame.navigation.drive, &self.ids, support)?;
-            if sample(random)? < 0.2 {
+            if sample(random)? < police::response(self.wanted.stars())?.ram {
                 vehicle
                     .car
                     .armour_police()
@@ -1570,6 +1581,10 @@ impl<E: Environment> police::FootScene for FootScene<'_, E> {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Real Source chase policy, actual controlled body and shared frozen obstacle phase remain explicit"
+)]
 fn chase_controls<E: Environment, H: HostBodies>(
     chase: &mut Chase,
     routes: &mut native_police_routes::State,
@@ -1577,6 +1592,9 @@ fn chase_controls<E: Environment, H: HostBodies>(
     goal: Target,
     seen: bool,
     heat: f64,
+    stars: u8,
+    other_pit: bool,
+    traffic: &NativeTraffic,
     random: &mut impl FnMut() -> f64,
 ) -> Result<Controls, NetworkError> {
     let c = &chase.vehicle.car;
@@ -1594,7 +1612,29 @@ fn chase_controls<E: Environment, H: HostBodies>(
         heading: c.h,
         forward_speed: c.forward(),
     };
-    let mut aim = if !hunting
+    let pit = if !hunting && goal.in_car && dist < 40. && level {
+        let target = frame.bodies.body(frame.bodies.controlled_key())
+            .ok_or(NetworkError::Invalid("PIT actual controlled body"))?.car;
+        let key = chase.vehicle.id();
+        chase.pit.update(
+            stars, c, target, goal.speed, other_pit, frame.dt,
+            &mut |p| {
+                if !frame.environment.world().ready(p[0], p[1]) {
+                    return Err(NetworkError::Invalid("PIT collision support unavailable"));
+                }
+                // Source pitting uses the base grid and the same frozen
+                // cars/trams/pieces obstacle phase as its ordinary bodyAt.
+                Ok(frame.environment.world().base_cell(p[0], p[1]) != 0
+                    || body_at(traffic, p, 0.8, Some(key))?)
+            }, random,
+        )?
+    } else {
+        chase.pit.clear();
+        None
+    };
+    let mut aim = if let Some(pit) = pit {
+        pit
+    } else if !hunting
         && goal.in_car
         && dist < 40.
         && level

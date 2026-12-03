@@ -364,7 +364,7 @@ fn unsupported_ram_and_malformed_geometry_do_not_mutate_the_original_save() {
 }
 struct Flat;
 #[test]
-fn one_star_heat_is_owned_opt_in_and_new_capture_keeps_source_schema() {
+fn supported_police_heat_is_owned_opt_in_and_new_capture_keeps_source_schema() {
     let data=capture(&game()).patched([
         SavePatch::from_raw(&["heat"],"2.5"),
         SavePatch::from_raw(&["car"],"null"),
@@ -379,7 +379,8 @@ fn one_star_heat_is_owned_opt_in_and_new_capture_keeps_source_schema() {
     assert_eq!(saved.field_value(&["heat"]).unwrap(),Some(json!(1.25)));
     assert!(saved.field_raw(&["confiscated"]).unwrap().is_none());
     assert_eq!(persistence::encode(&data).unwrap(),original);
-    for raw in ["4","25"]{let data=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();assert!(restore::Resume::from_data(Arc::new(data),&index()).unwrap().with_police(true).qualify("#a03f3f").is_err());}
+    for raw in ["4","8.999"]{let data=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();restore::Resume::from_data(Arc::new(data),&index()).unwrap().with_police(true).qualify("#a03f3f").unwrap();}
+    for raw in ["9","25"]{let data=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();assert!(restore::Resume::from_data(Arc::new(data),&index()).unwrap().with_police(true).qualify("#a03f3f").is_err());}
 }
 #[test]
 fn fixed_weather_source_load_and_new_capture_preserve_opaque_siblings(){

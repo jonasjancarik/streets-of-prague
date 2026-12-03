@@ -23,8 +23,8 @@ const savePath=(profile,slot)=>join(profile,`kv-${Buffer.from(`save:${slot}`).to
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,value){const raw=JSON.stringify(value,null,2);assert(Buffer.byteLength(raw)<=16*1024*1024,'evidence bound');writeFileSync(p,raw);}
 export async function main(argv){
-  assert(argv.every(a=>a==='--rapier-r2'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported police option; this is silent fixed1/60 correctness');
-  const rapier=argv.includes('--rapier-r2');
+  assert(argv.every(a=>a==='--rapier-r2'||a==='--two-stars'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported police option; this is silent fixed1/60 correctness');
+  const rapier=argv.includes('--rapier-r2'),twoStars=argv.includes('--two-stars');assert(!twoStars||rapier,'two-star maneuver acceptance uses the real R2 backend');
   const option=k=>argv.find(a=>a.startsWith(`--${k}=`))?.slice(k.length+3);
   assert(option('near-traffic-cache'),'--near-traffic-cache=FILE required');
   const data=resolve(root,option('data')??'public/data/praha_now'),indexRaw=read(join(data,'index.json'),4*1024*1024),index=JSON.parse(indexRaw);
@@ -35,7 +35,7 @@ export async function main(argv){
   const inputs=Object.fromEntries(['index.json','lines.json','signals.json','tiles/52_61.json'].map(n=>{const b=read(join(data,n),4*1024*1024);return[n,{bytes:b.length,sha256:hash(b)}];}));
   const sourceHashes=Object.fromEntries(['src/police.ts','src/arrest.ts','src/physicalHandling.ts','src/main.ts','scripts/rust-police-smoke.mjs','scripts/rust-police-check.mjs','scripts/rust-metro-check.mjs','scripts/rust-fixed-steps.mjs','scripts/rust-control.mjs','scripts/rust-rapier-r2-local.mjs','scripts/game-lock.mjs'].map(p=>[p,hash(read(join(root,p),1024*1024))]));
   const out=join(root,'docs/evidence/rust-police-smoke',`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(savePath(profile,seedSlot),seedRaw,{flag:'wx'});
-  const runs=[],trace=[],captures=[],directions=[],walks=[];let child,last,error,deadline,interrupted=false,passed=false,evidence,saved;
+  const runs=[],trace=[],captures=[],directions=[],walks=[];let child,last,error,deadline,interrupted=false,passed=false,evidence,saved,wantedSaved;
   const signals=['SIGINT','SIGTERM','SIGHUP'],prior=new Map(signals.map(s=>[s,process.listeners(s)]));const lease=await checkIn('bench','Exclusive native ordinary Source police correctness');
   for(const s of signals)for(const l of process.listeners(s))if(!prior.get(s).includes(l))process.removeListener(s,l);
   const interrupt=()=>{interrupted=true;child?.process.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive game lock; no game started'});lease.out();process.exit(130);}};for(const s of signals)process.on(s,interrupt);
@@ -82,6 +82,17 @@ export async function main(argv){
     const raw=read(savePath(profile,s.save.last_slot),1024*1024),data=validator.upgrade(JSON.parse(raw));assert(data&&data.car===null);assert.equal(data.money,evidence.expected_money);assert.equal(data.clock,s.progress.clock);
     const xy=proj4('EPSG:4326',projection(index),[data.lon,data.lat]);assert(Math.hypot(xy[0]-s.game.walker.x,xy[1]-s.game.walker.y)<.003,'source foot save changed geography');assert.equal(data.heat,0);assert(!Object.hasOwn(data,'confiscated'),'transient absence leaked into Source schema');return{slot:s.save.last_slot,data,sha256:hash(raw)};
   }
+  async function checkpointWanted(s){
+    const held={heat:s.police.runtime.heat,clock:s.progress.clock,money:s.progress.money};assert(held.heat>=4&&held.heat<9);s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused);
+    const until=Date.now()+15000;while(s.save.busy&&Date.now()<until){await sleep(30);s=await call({op:'status'});}const before=s.save.completed;await call({op:'save'});
+    do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>before)break;await sleep(30);}while(Date.now()<until);assert(!s.save.busy&&s.save.completed>before);
+    const slot=s.save.last_slot,raw=read(savePath(profile,slot),1024*1024),sha256=hash(raw),data=validator.upgrade(JSON.parse(raw));assert(data&&data.car);wantedSaved={slot,sha256,heat:data.heat,clock:data.clock,money:data.money};assert.equal(data.heat,held.heat);assert.equal(data.money,held.money);assert.equal(data.clock,held.clock);
+    for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});
+    do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games?.state.open);
+    for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!==slot;n++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,slot);const epoch=s.pause_menu.scene_epoch;
+    await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await ready('police-two-star-source-reloaded');assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(s.progress.clock,held.clock);assert.equal(s.progress.money,held.money);assert.equal(s.police.heat,held.heat);assert.equal(hash(read(savePath(profile,slot),1024*1024)),sha256);
+    mark('police-two-star-source-heat-restored',s);return s;
+  }
   async function fresh(s){assert(!s.game.driving&&!s.game.boarding.play);assert.equal(s.progress.money,evidence.expected_money);assert.equal(s.progress.clock,saved.data.clock);assert.equal(s.police.arrest?.active??false,false);assert.equal(s.police.runtime?.heat??0,0);assert.equal(s.police.body_presence.original,true,'whole-scene Source startup stock must be newly constructed');const xy=proj4('EPSG:4326',projection(index),[saved.data.lon,saved.data.lat]);assert(Math.hypot(s.game.walker.x-xy[0],s.game.walker.y-xy[1])<.003);return s;}
   async function menuLoad(){let s=await call({op:'pause_menu',action:'toggle'});for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});
     const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games?.state.open&&s.saved_games.operation==='Idle');
@@ -89,15 +100,15 @@ export async function main(argv){
     await call({op:'saved_games',action:'activate'});s=await call({op:'status'});assert(s.saved_games.state.confirming&&!s.restoring);await call({op:'saved_games',action:'activate'});s=await fresh(await ready('police-menu-reloaded'));assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(savePath(profile,'auto'),1024*1024)),saved.sha256);return s;
   }
   try{await lease.take();deadline=Date.now()+600000;let s=await start(seedSlot,'genuine-cold-foot');assert.equal(s.progress.clock,seed.clock);assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003);
-    evidence=await observePolice({call,step,mark,shot,recover,recordRoute:r=>record(directions,'drive',r),recordWalkRoute:r=>record(walks,'walk',r)},{data,index});
+    evidence=await observePolice({call,step,mark,shot,recover,recordRoute:r=>record(directions,'drive',r),recordWalkRoute:r=>record(walks,'walk',r),checkpointWanted:twoStars?checkpointWanted:undefined},{data,index,twoStars});
     saved=await save();await menuLoad();await shot('police-source-menu-third','third');await retire();s=await fresh(await start(saved.slot,'police-fresh-source-resume'));await shot('police-fresh-eye','eye');await shot('police-fresh-top','overhead');await retire();passed=true;
   }catch(e){error=e;}finally{try{
     for(const a of runs)clearTimeout(a.timer);if(child&&!child.exited){if(child.confirmed)try{await send({op:'shutdown'},child.port);}catch{}await Promise.race([child.done,sleep(3000)]);if(!child.exited){child.process.kill();await Promise.race([child.done,sleep(3000)]);}}
     for(const a of runs)if(a.exited)a.cleanup??={exited:true,exit:a.exit??null};
     try{assert.equal(hash(read(savePath(seedProfile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(savePath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
-      if(saved)assert.equal(hash(read(savePath(profile,saved.slot),1024*1024)),saved.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),1024*1024)),h);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),4*1024*1024)),b.sha256);
+      if(wantedSaved)assert.equal(hash(read(savePath(profile,wantedSaved.slot),1024*1024)),wantedSaved.sha256);if(saved)assert.equal(hash(read(savePath(profile,saved.slot),1024*1024)),saved.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),1024*1024)),h);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),4*1024*1024)),b.sha256);
     }catch(e){error??=e;passed=false;}passed=passed&&!error&&!interrupted&&runs.length===2&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
-    json(join(out,'result.json'),{rapier_r2_local:rapier,passed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,source_hashes:sourceHashes,save_source_sha256:validator.sha256,initial_local:initial,near_cache:near,near_sha256:nearHash,police:evidence,saved,directions,walk_directions:walks,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.process.pid,args:a.args,cleanup:a.cleanup??null,timeout:!!a.timeout})),error:error?.stack??null});
+    json(join(out,'result.json'),{rapier_r2_local:rapier,two_star_requested:twoStars,passed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,source_hashes:sourceHashes,save_source_sha256:validator.sha256,initial_local:initial,near_cache:near,near_sha256:nearHash,police:evidence,saved,wanted_saved:wantedSaved,directions,walk_directions:walks,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.process.pid,args:a.args,cleanup:a.cleanup??null,timeout:!!a.timeout})),error:error?.stack??null});
   }finally{for(const s of signals)process.removeListener(s,interrupt);lease.out();}}
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed ordinary Source police arrest: ${out}`);
 }
