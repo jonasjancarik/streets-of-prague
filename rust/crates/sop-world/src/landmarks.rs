@@ -114,7 +114,7 @@ impl Replacement {
             buildings: Vec<House>,
         }
         ensure!(
-            metadata.len() <= 256 * 1024,
+            metadata.len() <= 512 * 1024,
             "landmark actual metadata decode bound"
         );
         let identities = if entry.name == "divadlo" {

@@ -111,7 +111,7 @@ fn short(error: impl std::fmt::Display) -> String {
 }
 fn decode(
     index: &Arc<MapIndex>,
-    name: &str,
+    entry: &LandmarkEntry,
     bytes: &[u8],
     available: usize,
     held: usize,
@@ -119,7 +119,17 @@ fn decode(
 ) -> Result<Arc<Prepared>> {
     #[cfg(any(feature = "landmark-assets", feature = "compat"))]
     {
-        let mut model = Prepared::custom_with_budget(index, name, bytes, available)?;
+        let mut model = if crate::landmark_roofs::custom_placement(
+            &entry.name,
+            &index.projection()?,
+            index.reference(),
+        )?
+        .is_some()
+        {
+            Prepared::custom_with_budget(index, &entry.name, bytes, available)?
+        } else {
+            Prepared::survey_with_budget(index, entry, bytes, available)?
+        };
         ensure!(
             model.preparation_bytes <= available,
             "landmark geometry actual worker envelope"
@@ -129,8 +139,23 @@ fn decode(
     }
     #[cfg(not(any(feature = "landmark-assets", feature = "compat")))]
     {
-        let _ = (index, name, bytes, available, held, remaining);
+        let _ = (index, entry, bytes, available, held, remaining);
         anyhow::bail!("landmark-assets codec feature is required")
+    }
+}
+/// Authored overrides live at --assets; manifest survey files live in --data.
+struct AssetRoots<'a, A, D> {
+    assets: &'a A,
+    data: &'a D,
+}
+impl<A: AssetSource, D: AssetSource> AssetSource for AssetRoots<'_, A, D> {
+    async fn read(&self, path: &str) -> Result<Vec<u8>> {
+        crate::validate_path(path)?;
+        if path.starts_with("landmarks/") {
+            self.data.read(path).await
+        } else {
+            self.assets.read(path).await
+        }
     }
 }
 impl Inputs {
@@ -153,6 +178,29 @@ impl Inputs {
         previous: &[Arc<Replacement>],
     ) -> Result<Self> {
         Self::fetch_coupled(source, index, context, id, previous, &[]).await
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "two real asset roots and the existing exact Source/map/tile/previous/donor context"
+    )]
+    pub async fn fetch_with_data(
+        assets: &impl AssetSource,
+        data: &impl AssetSource,
+        index: &Arc<MapIndex>,
+        context: &TileSources,
+        id: TileId,
+        previous: &[Arc<Replacement>],
+        donors: &[crate::native_wires::Coverage],
+    ) -> Result<Self> {
+        Self::fetch_coupled(
+            &AssetRoots { assets, data },
+            index,
+            context,
+            id,
+            previous,
+            donors,
+        )
+        .await
     }
     pub async fn fetch_coupled(
         source: &impl AssetSource,
@@ -207,7 +255,31 @@ impl Inputs {
                     Err(error) => Input::Refused(short(error)),
                 }
             } else {
-                Input::Refused("actual survey landmark producer pending".into())
+                if matches!(
+                    entry.name.as_str(),
+                    "manes" | "obecni" | "mostecka" | "vit" | "vysehrad" | "emauzy"
+                ) {
+                    let file = entry
+                        .file
+                        .as_deref()
+                        .context("actual survey file missing")?;
+                    crate::validate_path(file)?;
+                    match source.read(file).await {
+                        Ok(bytes) => {
+                            encoded = encoded
+                                .checked_add(bytes.capacity())
+                                .context("landmark encoded input overflow")?;
+                            ensure!(
+                                encoded <= ENCODED_BYTES,
+                                "aggregate landmark encoded input bound"
+                            );
+                            Input::Encoded(bytes)
+                        }
+                        Err(error) => Input::Refused(short(error)),
+                    }
+                } else {
+                    Input::Refused("actual multi-material survey producer pending".into())
+                }
             };
             files.push(Named {
                 name: entry.name.clone(),
@@ -350,7 +422,7 @@ impl Inputs {
                             .min(crate::models::landmarks::PREPARATION_BYTES);
                         decode(
                             index,
-                            &named.name,
+                            entry,
                             bytes,
                             available,
                             held,

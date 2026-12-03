@@ -1,10 +1,10 @@
 //! Cold R1 source faces. The constrained mesh, side labels and packed source
 //! heights are the same retained owner used by native support/render queries.
 use super::*;
-// Revised finite INPUT count (previously 8192), not a larger phase/work budget.
-// 51_61 has 9914 genuine points. The existing 32 MiB phase still bounds all
-// decoded/delaunay/constraint/lookup coexistence before allocation.
-pub(crate) const CAPTURE_POINTS: usize = 12_288;
+// Revised finite INPUT count (previously12288), not a larger phase/work budget.
+// Actual55_54 has12831 points and22,576,128B conservative transient.
+// The same32MiB phase bounds decoded/delaunay/constraint/lookup coexistence.
+pub(crate) const CAPTURE_POINTS: usize = 16_384;
 pub(crate) const CAPTURE_SEGMENTS: usize = 8192;
 pub(crate) const CAPTURE_REFERENCES: usize = 262_144;
 pub(crate) const CAPTURE_RETAINED: usize = 8 * 1024 * 1024;

@@ -43,6 +43,7 @@ pub(crate) struct GpuModel {
     indices: wgpu::Buffer,
     count: u32,
     _texture: wgpu::Texture,
+    style: wgpu::Buffer,
     bind: wgpu::BindGroup,
     bounds: [[f32; 3]; 2],
     texture_bytes: u64,
@@ -52,7 +53,7 @@ impl GpuModel {
         self.buffer_bytes() + self.texture_bytes
     }
     pub(crate) fn buffer_bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.size()
+        self.vertices.size() + self.indices.size() + self.style.size()
     }
     pub(crate) fn texture_bytes(&self) -> u64 {
         self.texture_bytes
@@ -196,6 +197,16 @@ impl crate::Renderer {
                     },
                     wgpu::BindGroupLayoutEntry {
                         binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: std::num::NonZeroU64::new(16),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Uniform,
@@ -527,6 +538,12 @@ impl crate::Renderer {
             4,
         );
         let view = texture.create_view(&Default::default());
+        let style = crate::buffer_upload::create(
+            &self.device,
+            "static Source landmark style",
+            bytemuck::cast_slice(&[model.style as u32, 0, 0, 0]),
+            wgpu::BufferUsages::UNIFORM,
+        )?;
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("whole authored landmark atlas"),
             layout: &kit.layout,
@@ -543,6 +560,10 @@ impl crate::Renderer {
                     binding: 2,
                     resource: kit.cut.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: style.as_entire_binding(),
+                },
             ],
         });
         self.poll_device_loss()?;
@@ -554,6 +575,7 @@ impl crate::Renderer {
             indices,
             count: u32::try_from(model.triangles.len() * 3)?,
             _texture: texture,
+            style,
             bind,
             bounds: model.bounds.map(|p| p.map(|v| v as f32)),
             texture_bytes: model.texture.mip_bytes() as u64,

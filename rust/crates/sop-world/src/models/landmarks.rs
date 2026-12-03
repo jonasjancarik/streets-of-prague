@@ -1,6 +1,7 @@
-//! Actual authored custom landmark geometry/atlas, independent of render LOD.
+//! Actual authored and survey landmark geometry/atlases, independent of render LOD.
 //! The same f64 source positions feed the static physics producer; rendering
-//! receives indexed f32 attributes and the original embedded JPEG.
+//! receives indexed f32 attributes and the original embedded JPEG. Survey display
+//! normals use the Source up-normal photo-lighting policy; collision uses geometry.
 use super::ModelIdentity;
 use crate::{
     MapIndex, asset_hash,
@@ -14,6 +15,8 @@ use std::{
 };
 pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
 pub const ATLAS_2K_BYTES: usize = 96 * 1024 * 1024;
+/// Measured survey4K child profile; always bounded by actual shared worker remainder.
+pub const ATLAS_4K_BYTES: usize = 288 * 1024 * 1024;
 pub const MAX_VERTICES: usize = 200_000;
 pub const MAX_TRIANGLES: usize = 200_000;
 #[repr(C)]
@@ -58,9 +61,17 @@ impl Texture {
         }
     }
 }
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style {
+    Authored = 0,
+    SurveyPlain = 1,
+    SurveyRoof = 2,
+}
 pub struct Prepared {
     pub name: Box<str>,
-    pub file: &'static str,
+    pub file: Box<str>,
+    pub style: Style,
     pub digest: [u8; 32],
     pub identity: ModelIdentity,
     map: Weak<MapIndex>,
@@ -84,6 +95,50 @@ impl Prepared {
         bytes: &[u8],
         budget: usize,
     ) -> Result<Self> {
+        let (file, scene) =
+            landmark_roofs::custom_placement(name, &index.projection()?, index.reference())?
+                .context("no actual custom landmark override")?;
+        Self::prepare_profile(index, name, file, scene, Style::Authored, bytes, budget)
+    }
+    pub fn survey_with_budget(
+        index: &Arc<MapIndex>,
+        entry: &crate::tile_sources::LandmarkEntry,
+        bytes: &[u8],
+        budget: usize,
+    ) -> Result<Self> {
+        ensure!(
+            landmark_roofs::custom_placement(&entry.name, &index.projection()?, index.reference())?
+                .is_none(),
+            "survey must preserve actual custom override"
+        );
+        let file = entry
+            .file
+            .as_deref()
+            .context("actual survey landmark asset missing")?;
+        crate::validate_path(file)?;
+        Self::prepare_profile(
+            index,
+            &entry.name,
+            file,
+            landmark_roofs::IDENTITY,
+            if entry.plain {
+                Style::SurveyPlain
+            } else {
+                Style::SurveyRoof
+            },
+            bytes,
+            budget,
+        )
+    }
+    fn prepare_profile(
+        index: &Arc<MapIndex>,
+        name: &str,
+        file: &str,
+        scene: landmark_roofs::Matrix,
+        style: Style,
+        bytes: &[u8],
+        budget: usize,
+    ) -> Result<Self> {
         ensure!(
             budget <= PREPARATION_BYTES,
             "landmark bounded preparation category"
@@ -92,9 +147,7 @@ impl Prepared {
             bytes.len() <= 16 * 1024 * 1024,
             "custom landmark encoded bound"
         );
-        let (file, scene) =
-            landmark_roofs::custom_placement(name, &index.projection()?, index.reference())?
-                .context("no actual custom landmark override")?;
+
         let glb = gltf::binary::Glb::from_slice(bytes)?;
         ensure!(
             glb.json.len() <= 4 * 1024 * 1024 && bytes.len() + glb.json.len() * 16 <= budget,
@@ -130,6 +183,12 @@ impl Prepared {
         let bin = bin.get(..declared).context("landmark declared BIN range")?;
         let doc = Document { json: &json, bin };
         let selected = json.get("scene").and_then(Value::as_u64).unwrap_or(0) as usize;
+        if style != Style::Authored {
+            ensure!(
+                json["scenes"][selected]["extras"]["landmarkColourVersion"] == 1,
+                "actual prewarmed survey colour version"
+            );
+        }
         let roots = json["scenes"][selected]["nodes"]
             .as_array()
             .context("landmark selected roots")?;
@@ -158,23 +217,33 @@ impl Prepared {
         );
         let p = &primitives[0];
         let pos = doc.accessor(number(&p["attributes"]["POSITION"])?)?;
-        let normal = doc.accessor(number(&p["attributes"]["NORMAL"])?)?;
+        let normal = if style == Style::Authored {
+            Some(doc.accessor(number(&p["attributes"]["NORMAL"])?)?)
+        } else {
+            ensure!(
+                p["attributes"].get("NORMAL").is_none(),
+                "actual survey up-normal profile"
+            );
+            None
+        };
         let uv = doc.accessor(number(&p["attributes"]["TEXCOORD_0"])?)?;
         let ix = doc.accessor(number(&p["indices"])?)?;
         ensure!(
             pos.count <= MAX_VERTICES
-                && pos.count == normal.count
+                && normal.as_ref().is_none_or(|n| pos.count == n.count)
                 && pos.count == uv.count
                 && ix.count.is_multiple_of(3)
                 && ix.count / 3 <= MAX_TRIANGLES,
             "whole custom landmark geometry bounds"
         );
-        ensure!(
-            normal.json["type"] == "VEC3"
-                && matches!(normal.kind, 5120 | 5122 | 5126)
-                && (normal.kind == 5126 || normal.normalized),
-            "authored custom landmark normals"
-        );
+        if let Some(normal) = &normal {
+            ensure!(
+                normal.json["type"] == "VEC3"
+                    && matches!(normal.kind, 5120 | 5122 | 5126)
+                    && (normal.kind == 5126 || normal.normalized),
+                "authored custom landmark normals"
+            );
+        }
         ensure!(
             uv.json["type"] == "VEC2"
                 && matches!(uv.kind, 5121 | 5123 | 5126)
@@ -218,8 +287,10 @@ impl Prepared {
                 world,
                 std::array::from_fn(|axis| pos.component(i, axis)),
             );
-            let n = normal_matrix
-                * glam::DVec3::from_array(std::array::from_fn(|axis| normal.component(i, axis)));
+            let n = normal.as_ref().map_or(glam::DVec3::Y, |normal| {
+                normal_matrix
+                    * glam::DVec3::from_array(std::array::from_fn(|axis| normal.component(i, axis)))
+            });
             let n = n.normalize_or_zero();
             let tex = [uv.component(i, 0), uv.component(i, 1)];
             ensure!(
@@ -266,10 +337,16 @@ impl Prepared {
         );
         let texture = &json["textures"]
             [number(&material["pbrMetallicRoughness"]["baseColorTexture"]["index"])?];
-        ensure!(
-            texture.get("sampler").is_none(),
-            "custom landmark Source default sampler profile"
-        );
+        if let Some(sampler) = texture.get("sampler") {
+            let sampler = &json["samplers"][number(sampler)?];
+            ensure!(
+                sampler.get("magFilter").is_none_or(|v| v == 9729)
+                    && sampler.get("minFilter").is_none_or(|v| v == 9987)
+                    && sampler.get("wrapS").is_none_or(|v| v == 10497)
+                    && sampler.get("wrapT").is_none_or(|v| v == 10497),
+                "actual landmark repeat/trilinear sampler"
+            );
+        }
         let image = &json["images"][number(&texture["source"])?];
         ensure!(
             image["mimeType"] == "image/jpeg" && image.get("uri").is_none(),
@@ -294,7 +371,8 @@ impl Prepared {
         );
         let out = Self {
             name: name.into(),
-            file,
+            file: file.into(),
+            style,
             digest: asset_hash::sha256(bytes),
             identity: ModelIdentity(Arc::new(())),
             map: Arc::downgrade(index),
@@ -338,20 +416,13 @@ impl Prepared {
             "landmark atlas already decoded"
         );
         let rgba = self.texture.rgba_bytes();
-        let phase = self
-            .retained_bytes()
-            .checked_add(held)
-            .and_then(|n| n.checked_add(2 * self.texture.jpeg.len()))
-            // Pinned image0.25.8/zune-jpeg0.4.21: input copy, baseline
-            // component/row scratch, RGB output and simultaneous RGBA output.
-            .and_then(|n| n.checked_add(4 * rgba + 64 * 1024))
-            .context("landmark atlas preparation overflow")?;
+        let phase = self.atlas_preparation_bytes(held)?;
         ensure!(
             phase
                 <= budget.min(if self.texture.size.into_iter().all(|n| n <= 2048) {
                     ATLAS_2K_BYTES
                 } else {
-                    PREPARATION_BYTES
+                    ATLAS_4K_BYTES
                 }),
             "landmark atlas actual worker envelope"
         );
@@ -378,9 +449,22 @@ impl Prepared {
         self.preparation_bytes = self.preparation_bytes.max(phase);
         Ok(())
     }
+    pub fn atlas_preparation_bytes(&self, held: usize) -> Result<usize> {
+        let rgba = self.texture.rgba_bytes();
+        let phase = self
+            .retained_bytes()
+            .checked_add(held)
+            .and_then(|n| n.checked_add(2 * self.texture.jpeg.len()))
+            // Pinned image0.25.8/zune-jpeg0.4.21: input copy, baseline
+            // component/row scratch, RGB output and simultaneous RGBA output.
+            .and_then(|n| n.checked_add(4 * rgba + 64 * 1024))
+            .context("landmark atlas preparation overflow")?;
+        Ok(phase)
+    }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + self.name.len()
+            + self.file.len()
             + self.vertices.capacity() * size_of::<Attributes>()
             + self.positions.capacity() * 24
             + self.triangles.capacity() * 12
@@ -394,6 +478,7 @@ impl Prepared {
         self.vertices.len() * size_of::<Vertex>()
             + self.triangles.len() * 12
             + self.texture.mip_bytes()
+            + 16 // immutable per-model Source style uniform
     }
 }
 fn number(v: &Value) -> Result<usize> {
@@ -446,8 +531,11 @@ fn jpeg_dimensions(bytes: &[u8]) -> Result<[u32; 2]> {
                     && size == 17
                     && bytes[at + 2] == 8
                     && bytes[at + 7] == 3
-                    && [bytes[at + 9], bytes[at + 12], bytes[at + 15]] == [17, 17, 17],
-                "authored baseline RGB 4:4:4 landmark JPEG profile"
+                    && matches!(
+                        [bytes[at + 9], bytes[at + 12], bytes[at + 15]],
+                        [17, 17, 17] | [34, 17, 17]
+                    ),
+                "baseline8bit RGB444/420 landmark JPEG profile"
             );
             return Ok([
                 u32::from(u16::from_be_bytes(bytes[at + 5..at + 7].try_into()?)),

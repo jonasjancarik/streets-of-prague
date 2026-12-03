@@ -129,7 +129,7 @@ impl TileBytes {
     }
     pub async fn fetch_landmarks_with_neighbors(&mut self,assets:&impl AssetSource,data:&impl AssetSource,index:&Arc<MapIndex>,sources:&crate::tile_sources::TileSources,previous:&[Arc<crate::landmarks::Replacement>],donors:&[crate::native_wires::Coverage])->Result<()> {
         ensure!(self.landmarks.is_none(),"landmark asset job already requested");
-        let mut input=crate::landmarks::Inputs::fetch_coupled(assets,index,sources,self.id,previous,donors).await?;
+        let mut input=crate::landmarks::Inputs::fetch_with_data(assets,data,index,sources,self.id,previous,donors).await?;
         input.fetch_neighbors(data,index,sources,self.id,donors).await?;
         self.landmarks=Some(input);self.source_ground_requested=true;Ok(())
     }
