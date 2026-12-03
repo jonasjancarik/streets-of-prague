@@ -56,6 +56,7 @@ impl View {
         street: bool,
         eye: bool,
         night: bool,
+        time: f64,
         visible: &impl Fn([f64; 2]) -> bool,
     ) -> Result<()> {
         ensure!(
@@ -79,6 +80,11 @@ impl View {
                     r.vehicle.id(),
                     &r.vehicle.car,
                     r.transform,
+                    if r.policy.wrecked {
+                        [0.; 2]
+                    } else {
+                        flash(time)
+                    },
                     street,
                     false,
                     night,
@@ -95,6 +101,7 @@ impl View {
                     v.id(),
                     &v.car,
                     transform,
+                    [0.; 2],
                     street,
                     false,
                     night,
@@ -111,6 +118,11 @@ impl View {
                 id,
                 &game.car,
                 transform,
+                if car_beacon(&game.car) {
+                    flash(time)
+                } else {
+                    [0.; 2]
+                },
                 street,
                 eye && game.driving,
                 night,
@@ -131,6 +143,7 @@ impl View {
         id: CityActorId,
         car: &Car,
         transform: Transform,
+        flash: [f32; 2],
         street: bool,
         hide_glass: bool,
         night: bool,
@@ -192,7 +205,8 @@ impl View {
             )
         };
         let on = night && (physical || car.speed() >= 0.5);
-        let lamps = if on { 16 } else { 0 }
+        let lamps = u32::from(car.damage_state().map_or(0, |d| d.broken()))
+            + if on { 16 } else { 0 }
             + if car.braking {
                 64
             } else if on {
@@ -212,7 +226,23 @@ impl View {
             external,
             street,
             hide_glass,
+            flash,
         });
         Ok(())
     }
+}
+
+fn car_beacon(car: &Car) -> bool {
+    car.beacon != Some(sop_core::driving::Beacon::Off)
+}
+fn flash(time: f64) -> [f32; 2] {
+    let p = (time * 1.6) % 1.;
+    let on = |q: f64| {
+        if (0. ..0.5).contains(&q) && q % 0.25 < 0.13 {
+            1.
+        } else {
+            0.
+        }
+    };
+    [on(p), on(p - 0.5)]
 }

@@ -63,6 +63,18 @@ impl NativePlayerVehicle {
         Ok(())
     }
     pub fn retain_bus_refusal(&mut self,rejected:RejectedControl)->Error{let error=rejected.error;self.stranded=Some(rejected.transfer);self.fault=Some(error);error}
+    /// Read-only ordinary entry proof before the service releases either crew
+    /// member or transfers its linear body. Vacancy itself is still sealed by
+    /// AmbulanceCrew after the two genuine leases have been published.
+    pub fn preflight_medical_entry(&self,game:&Game,vehicle:&CityVehicle,world:&impl Ground,look:Look)->Result<(),Error>{
+        self.validate_adoption_state(game,look)?;
+        if !CityVehicle::supported_ambulance_body(&vehicle.car){return Err(Error::InvalidGame);}
+        if self.original_present()&&self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
+        native_car::readiness(&vehicle.car,world,0.05).map_err(|_|Error::Unready)?;
+        let support=super::seat::tracked(&vehicle.car,&vehicle.support,world)?;
+        game.interaction_plan_for_car(&vehicle.car,&support,world).ok_or(Error::Unreachable)?;
+        Ok(())
+    }
     /// Actual ambulance service released both real crew before this transfer.
     /// Logical Source doors remain real=false; no donor driver is manufactured.
     #[allow(clippy::result_large_err)]

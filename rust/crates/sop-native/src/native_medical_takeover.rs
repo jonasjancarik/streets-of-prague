@@ -43,7 +43,6 @@ impl State {
             && (!f
                 .environment
                 .scope(rig.patient.point, rig.patient.point, 2.)?
-                || self.ids.available() < f.protected_ids + 2
                 || self.crew.len() + 2 > self.crew.capacity())
         {
             return Ok(None);
@@ -77,11 +76,11 @@ impl State {
             person.memo = memo;
             person.policy.taken();
         }
-        let rig = self.rigs.remove(proof.index);
-        if !rig.vehicle.empty_source_ambulance() {
+        if !self.rigs[proof.index].vehicle.empty_source_ambulance() {
             return Err(NetworkError::Invalid("medical actual crew release absent"));
         }
         self.event(Event::Taken { car: proof.id })?;
+        let rig = self.rigs.remove(proof.index);
         // The SAME finite body now moves to the existing owned slot. This is
         // deliberately not a physical retirement or a new car/lease.
         Ok(rig.vehicle)

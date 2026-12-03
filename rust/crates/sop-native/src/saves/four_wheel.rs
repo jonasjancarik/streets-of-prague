@@ -301,3 +301,7 @@ pub(super) fn ambulance_capture_baseline(data:&SaveData,descriptor:sop_app::pers
     ensure!(data.field_raw(&["car","type"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v=="ambulance")),"ambulance normalization cannot repair a foreign baseline");
     Ok(data.patched([SavePatch::set(&["car","paint"],serde_json::json!(CityVehicle::SOURCE_AMBULANCE_PAINT)),SavePatch::set(&["car","variant"],serde_json::json!(null))])?)
 }
+
+#[cfg(test)]
+#[path="four_wheel/ambulance_tests.rs"]
+mod ambulance_tests;

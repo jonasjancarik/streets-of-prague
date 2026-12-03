@@ -34,19 +34,23 @@ const RUNTIME_BYTES: usize = 16 * 1024 * 1024;
 const CALL_BYTES: usize = 1024 * 1024;
 #[path = "native_medical_dispatch.rs"]
 mod dispatch;
-#[path = "native_medical_takeover.rs"]
-mod takeover;
-pub(crate) use takeover::Takeover;
 #[path = "native_medical_environment.rs"]
 mod environment;
+#[path = "native_medical_takeover.rs"]
+mod takeover;
 #[cfg(feature = "rapier-physics")]
-#[path = "native_medical_r2.rs"]
-mod r2;
+pub(crate) struct R2Skin {
+    pub id: CityActorId,
+    pub cache: Option<Box<crate::native_police::r2_bounds::Cache>>,
+}
 pub(crate) use environment::Environment;
 
 pub(crate) struct Rig {
     pub vehicle: CityVehicle,
     crew_authority: sop_core::traffic::AmbulanceCrew,
+    // Future crew reserve capacity without drawing early actor IDs. A member
+    // returning to this same rig releases its lease before renewing this slot.
+    crew_capacity: [Option<sop_core::city_identity::ActorCapacity>; 2],
     pub policy: ambulance::Rig,
     pub patient: PatientTarget,
     pub controls: Option<Controls>,
@@ -107,6 +111,7 @@ pub(crate) struct Frame<'a, E: Environment> {
     pub navigation: &'a Navigation,
     pub coverage: &'a Coverage,
     pub traffic: &'a NativeTraffic,
+    pub motion: &'a native_motion::NativeMotion,
     /// The SAME Police-owned emergency Network, not a second route graph.
     pub routes: &'a mut native_police_routes::State,
     pub crowd: &'a mut NativeCrowd,
@@ -120,13 +125,15 @@ pub(crate) struct Frame<'a, E: Environment> {
 pub(crate) struct State {
     owner: DriveGraphIdentity,
     ids: CityIds,
-    assets: Arc<Assets>,
-    rigs: Vec<Rig>,
-    crew: Vec<Medic>,
+    pub(crate) assets: Arc<Assets>,
+    pub(crate) rigs: Vec<Rig>,
+    pub(crate) crew: Vec<Medic>,
     calls: Vec<Waiting>,
-    scratch: Scratch,
+    pub(crate) scratch: Scratch,
     packets: Vec<(CityActorId, AvatarDrawPacket)>,
     events: Vec<Event>,
+    totals: [u64; 7],
+    last_case: Option<(CityActorId, CityActorId)>,
     scan_t: f64,
     spawn_t: f64,
     dispatch: Option<dispatch::Pending>,
@@ -136,11 +143,11 @@ pub(crate) struct State {
     fault: Option<NetworkError>,
     hold: Option<&'static str>,
     r2_movers: Option<(u64, u64, [Option<CityActorId>; ambulance::RETAINED_RIGS])>,
-    retired: [Option<CityActorId>; ambulance::RETAINED_RIGS],
+    pub(crate) retired: [Option<CityActorId>; ambulance::RETAINED_RIGS],
     #[cfg(feature = "rapier-physics")]
     pub(crate) r2_people: crate::native_crowd::rigid_contacts::Frame<16>,
     #[cfg(feature = "rapier-physics")]
-    local_skins: Vec<r2::Skin>,
+    pub(crate) local_skins: Vec<R2Skin>,
     impacts: [Option<(native_motion::Key, native_car::Impacts)>; ambulance::RETAINED_RIGS],
     _memory: GraphMemory,
 }
@@ -171,7 +178,7 @@ impl State {
             + nav.drive.budget().limits().candidates * std::mem::size_of::<usize>();
         #[cfg(feature = "rapier-physics")]
         let bytes = bytes
-            + 16 * (std::mem::size_of::<r2::Skin>()
+            + 16 * (std::mem::size_of::<R2Skin>()
                 + std::mem::size_of::<crate::native_police::r2_bounds::Cache>()
                 + 2 * std::mem::size_of::<usize>());
         if bytes > RUNTIME_BYTES - native_medical_pose::SCRATCH_BYTES {
@@ -188,6 +195,8 @@ impl State {
             calls: Vec::with_capacity(CALL_BYTES / std::mem::size_of::<Waiting>()),
             packets: Vec::with_capacity(population),
             events: Vec::with_capacity(population * 2 + 32),
+            totals: [0; 7],
+            last_case: None,
             scratch,
             scan_t: 0.,
             spawn_t: 0.,
@@ -237,13 +246,51 @@ impl State {
             .find(|r| r.vehicle.id() == id)
             .map(|r| &mut r.vehicle)
     }
+    pub fn rebind_physics(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.credit.is_none() && self.impacts.iter().all(Option::is_none),
+            "medical Source effects remain before presentation reset"
+        );
+        self.r2_movers = None;
+        self.retired.fill(None);
+        #[cfg(feature = "rapier-physics")]
+        {
+            self.r2_people = Default::default();
+        }
+        Ok(())
+    }
+    pub fn completed_stamp(&self) -> Option<u64> {
+        self.completed
+    }
     pub fn actor_obligations(&self) -> usize {
-        self.crew.len() + self.rigs.iter().filter(|r| r.policy.crew_aboard).count() * 2
+        self.crew.len()
+            + self
+                .rigs
+                .iter()
+                .flat_map(|r| &r.crew_capacity)
+                .flatten()
+                .map(|p| p.remaining())
+                .sum::<usize>()
     }
     fn event(&mut self, event: Event) -> Result<(), NetworkError> {
         if self.events.len() == self.events.capacity() {
             return Err(NetworkError::Limit("medical per-prefix events"));
         }
+        let i = match event {
+            Event::Dispatched { car, patient } => {
+                self.last_case = Some((car, patient));
+                0
+            }
+            Event::CrewOut { .. } => 1,
+            Event::Revived { .. } => 2,
+            Event::Loaded { .. } => 3,
+            Event::Returned { .. } => 4,
+            Event::Retired { .. } => 5,
+            Event::Taken { .. } => 6,
+        };
+        self.totals[i] = self.totals[i]
+            .checked_add(1)
+            .ok_or(NetworkError::Limit("medical event counter"))?;
         self.events.push(event);
         Ok(())
     }
@@ -583,7 +630,10 @@ impl State {
                     if let Some(p) = f.crowd.medical_patient(memo.patient.id) {
                         memo.patient = p;
                     }
-                    if let Some(body) = bodies.logical_car(native_motion::Key::City(car)) {
+                    if let Some(body) = bodies
+                        .logical_car(native_motion::Key::City(car))
+                        .or_else(|| f.motion.vehicle(car).map(|v| &v.car))
+                    {
                         memo.car = MedicalCar::from_car(car, body)?;
                     }
                     let mut feet = environment::Feet {
@@ -602,8 +652,13 @@ impl State {
                     )?;
                     if self.crew[i].policy.gone {
                         let id = self.crew[i].id();
+                        let member = usize::from(self.crew[i].policy.member);
                         self.retire_person(id);
                         self.crew.remove(i);
+                        if let Some(j) = index.filter(|&j| !self.rigs[j].policy.wrecked) {
+                            self.rigs[j].crew_capacity[member] =
+                                Some(self.ids.reserve_capacity(1)?);
+                        }
                         self.event(Event::Returned { person: id })?;
                         self.stage = Stage::Walk(i);
                     } else {
@@ -640,7 +695,10 @@ impl State {
         }
         if step.get_out
             && (self.crew.len() + 2 > self.crew.capacity()
-                || self.ids.available() < f.protected_ids + 2)
+                || self.rigs[i].crew_capacity.iter().any(|p| {
+                    p.as_ref()
+                        .is_none_or(|p| !self.ids.owns_capacity(p) || p.remaining() != 1)
+                }))
         {
             return Ok(false);
         }
@@ -706,8 +764,12 @@ impl State {
             while j < self.crew.len() {
                 if self.crew[j].memo.car.id == id {
                     let person = self.crew[j].id();
+                    let member = usize::from(self.crew[j].policy.member);
                     self.retire_person(person);
                     self.crew.remove(j);
+                    // This is actual freed capacity, after the old actor's
+                    // lease has dropped, not hypothetical future retirement.
+                    self.rigs[i].crew_capacity[member] = Some(self.ids.reserve_capacity(1)?);
                     self.event(Event::Returned { person })?;
                 } else {
                     j += 1;
@@ -720,7 +782,11 @@ impl State {
         if !self.rigs[i].policy.crew_aboard {
             return Err(NetworkError::Invalid("medical duplicate crew exit"));
         }
-        if self.crew.len() + 2 > self.crew.capacity() || self.ids.available() < f.protected_ids + 2
+        if self.crew.len() + 2 > self.crew.capacity()
+            || self.rigs[i].crew_capacity.iter().any(|p| {
+                p.as_ref()
+                    .is_none_or(|p| !self.ids.owns_capacity(p) || p.remaining() != 1)
+            })
         {
             return Err(NetworkError::Limit("medical actual global crew capacity"));
         }
@@ -743,15 +809,14 @@ impl State {
                 memo,
             )?);
         }
-        let mut capacity = self.ids.reserve_capacity(2)?;
         let a = prepared[0]
             .take()
             .unwrap()
-            .adopt(&self.ids, &mut capacity)?;
+            .adopt(&self.ids, self.rigs[i].crew_capacity[0].as_mut().unwrap())?;
         let b = prepared[1]
             .take()
             .unwrap()
-            .adopt(&self.ids, &mut capacity)?;
+            .adopt(&self.ids, self.rigs[i].crew_capacity[1].as_mut().unwrap())?;
         {
             let r = &mut self.rigs[i];
             r.crew_authority
@@ -774,9 +839,6 @@ impl State {
     }
     pub fn retired_before_contacts(&self, id: CityActorId) -> bool {
         self.retired.contains(&Some(id))
-    }
-    pub fn retired_ids(&self) -> impl Iterator<Item = CityActorId> + '_ {
-        self.retired.iter().flatten().copied()
     }
     pub fn take_impacts(
         &mut self,
@@ -836,9 +898,9 @@ impl State {
         &self.packets
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_ambulance","stamp":self.completed,"held_prefix":self.credit.map(|c|c.stamp),
+        serde_json::json!({"profile":"source_ambulance","stamp":self.completed,"totals":{"dispatched":self.totals[0],"crew_out":self.totals[1],"revived":self.totals[2],"loaded":self.totals[3],"returned":self.totals[4],"retired":self.totals[5],"taken":self.totals[6]},"last_case":self.last_case,"held_prefix":self.credit.map(|c|c.stamp),
             "hold":self.hold,"fault":self.fault.map(|e|format!("{e:?}")),"calls":self.calls.iter().map(|c|serde_json::json!({"patient":c.call.patient,"waited":c.call.waited,"roads":c.call.roads})).collect::<Vec<_>>(),
-            "rigs":self.rigs.iter().map(|r|serde_json::json!({"id":r.vehicle.id(),"patient":r.patient.id,"point":[r.vehicle.car.x,r.vehicle.car.y],"phase":r.policy.phase,"crew":r.policy.crew_aboard,"wrecked":r.policy.wrecked,"treated":r.policy.treated,"load":r.policy.load,"controls":r.controls,"wheel_picture":WheelPicture::from_car(&r.vehicle.car)})).collect::<Vec<_>>(),
+            "rigs":self.rigs.iter().map(|r|serde_json::json!({"id":r.vehicle.id(),"patient":r.patient.id,"point":[r.vehicle.car.x,r.vehicle.car.y],"h":r.vehicle.car.h,"height":r.vehicle.support.height,"level":r.vehicle.support.level,"speed":r.vehicle.car.speed(),"entry_points":r.vehicle.car.interaction_vehicle().geometry.doors.iter().map(|d|{let v=r.vehicle.car.interaction_vehicle();v.beside(*d,0.8)}).collect::<Vec<_>>(),"phase":r.policy.phase,"crew":r.policy.crew_aboard,"wrecked":r.policy.wrecked,"treated":r.policy.treated,"load":r.policy.load,"controls":r.controls,"wheel_picture":WheelPicture::from_car(&r.vehicle.car)})).collect::<Vec<_>>(),
             "crew":self.crew.iter().map(|m|serde_json::json!({"id":m.id(),"car":m.memo.car.id,"member":m.policy.member,"point":m.policy.point,"animation":m.policy.animation,"revision":m.revision,"down":m.policy.down,"back":m.policy.back,"chase":m.policy.chase})).collect::<Vec<_>>(),"events":self.events})
     }
 }

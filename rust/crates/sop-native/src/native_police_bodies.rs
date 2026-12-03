@@ -97,7 +97,7 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
             .map_or_else(|| self.base.external_active(key), |i| !self.cars()[i].held || self.cars()[i].vehicle.car.external_motion.is_some())
     }
     fn external_emergency(&self, key: Key) -> bool {
-        if let Some(i)=self.medical_index(key){return !self.medical.as_deref().unwrap().rigs()[i].policy.wrecked;}
+        if let Some(i)=self.medical_index(key){let p=&self.medical.as_deref().unwrap().rigs()[i].policy;return !p.wrecked&&p.phase==sop_core::ambulance::Phase::Go;}
         self.index(key).map_or_else(
             || self.base.external_emergency(key),
             |i| {

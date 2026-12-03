@@ -179,11 +179,7 @@ impl State {
             }
             // Capacity is withheld before issuing the genuine car identity and
             // reserves source crew obligations across all owners, not4*2global.
-            if self.ids.available()
-                < f.protected_ids
-                    + self.rigs.iter().filter(|r| r.policy.crew_aboard).count() * 2
-                    + 3
-            {
+            if self.ids.available() < f.protected_ids + 3 {
                 return Ok(false);
             }
         }
@@ -192,6 +188,10 @@ impl State {
             let c = best.constructor.car();
             let mut support = Support::default();
             support.track(f.environment.world(), c.x, c.y);
+            let crew_capacity = [
+                Some(self.ids.reserve_capacity(1)?),
+                Some(self.ids.reserve_capacity(1)?),
+            ];
             let (vehicle, crew_authority) =
                 best.constructor
                     .adopt(&f.navigation.drive, &self.ids, support)?;
@@ -209,6 +209,7 @@ impl State {
             self.rigs.push(Rig {
                 vehicle,
                 crew_authority,
+                crew_capacity,
                 policy,
                 patient: pending.patient,
                 controls: None,

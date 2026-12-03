@@ -400,9 +400,12 @@ impl App {
                         lights.pending()
                     }
                 } else if let Some(body) = b.city_four_wheel.filter(|b| b.id == id) {
-                    if let Some((fitted, overridden)) =
+                    let picture = if sop_core::traffic::CityVehicle::supported_ambulance_body(c) {
+                        gpu.renderer.ambulance_light_picture(id)?.then_some((false, None))
+                    } else {
                         gpu.renderer.city_light_picture(id, body.class)?
-                    {
+                    };
+                    if let Some((fitted, overridden)) = picture {
                         light_body(
                             &env,
                             lights,
@@ -449,6 +452,8 @@ impl App {
                     gpu.renderer
                         .police_light_picture(p.id)?
                         .then_some((false, None))
+                } else if sop_core::traffic::CityVehicle::supported_ambulance_body(c) {
+                    gpu.renderer.ambulance_light_picture(p.id)?.then_some((false, None))
                 } else if gpu.renderer.near_city_cars_ready() {
                     gpu.renderer.city_light_picture(p.id, p.class)?
                 } else {
@@ -521,6 +526,20 @@ impl App {
                     models.headlamp_body(c.body_key()),
                     false,
                 )?;
+            }
+        }
+        if let Some(medical) = self.medical.owner.as_ref() {
+            for rig in medical.rigs() {
+                let v = &rig.vehicle;
+                let c = &v.car;
+                if !near(c) { continue; }
+                if !gpu.renderer.ambulance_light_picture(v.id())? {
+                    lights.pending();
+                    continue;
+                }
+                light_body(&env, lights, Key::City(v.id()), c, &v.support,
+                    if rig.policy.wrecked { Mode::Loose } else { Mode::Driven },
+                    rig.transform, None, false)?;
             }
         }
         let on = self

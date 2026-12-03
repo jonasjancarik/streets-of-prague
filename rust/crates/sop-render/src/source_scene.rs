@@ -1805,6 +1805,7 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(people)=&self.medical_people {
+                stats.medical_person_instances+=people.status().visible as u64;
                 people.draw(&mut pass,&mut stats,true);
                 pass.set_bind_group(2,&source.empty,&[]);
             }

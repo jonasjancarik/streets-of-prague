@@ -1,13 +1,27 @@
 //! Bounded actually-near Medic skin caches. All global crew keep policy/lease;
 //! only this explicit16-person finite envelope owns current skinned bounds.
-use super::*;
+use crate::native_medical::{R2Skin, State};
+use crate::native_motion;
 use crate::native_physics::actors::{Inputs, Key, Primitive, Snapshot};
 use anyhow::{Result, ensure};
-pub(super) struct Skin {
-    id: CityActorId,
-    cache: Option<Box<crate::native_police::r2_bounds::Cache>>,
-}
+use sop_core::{play::Ground, presentation};
 impl State {
+    #[cfg(feature = "rapier-physics")]
+    pub fn consume_retirements(
+        &mut self,
+        physics: &mut crate::native_physics_main::State,
+        motion: &mut native_motion::NativeMotion,
+        epoch: u64,
+    ) -> anyhow::Result<()> {
+        for slot in &mut self.retired {
+            let Some(id) = *slot else { continue };
+            physics.retire_r2_car(epoch, Some(id))?;
+            motion.retire_external_body(native_motion::Key::City(id));
+            *slot = None;
+        }
+        Ok(())
+    }
+
     pub fn append_r2(
         &mut self,
         input: &mut Inputs,
@@ -40,7 +54,7 @@ impl State {
                     self.local_skins.len() < 16,
                     "medical actual local skin envelope"
                 );
-                self.local_skins.push(Skin {
+                self.local_skins.push(R2Skin {
                     id: medic.id(),
                     cache: None,
                 });

@@ -12,6 +12,10 @@ use sop_core::city_identity::CityActorId;
 use sop_world::models::{ModelIdentity, ambulance_service::PreparedAmbulance};
 use std::{mem::size_of, ops::Range, sync::Arc};
 pub const CAPACITY: usize = 1024;
+/// Cold actual GPU preparation: authored avatar upload64MiB, canonical
+/// 2048x1024 lossless livery decode/mip staging32MiB, role rows/wrappers32MiB.
+/// Native holds this same-cache credit before either preparation allocates.
+pub const PREPARATION_CPU_BYTES: usize = 128 * 1024 * 1024;
 const GPU_BYTES: u64 = 64 * 1024 * 1024;
 #[derive(serde::Serialize)]
 pub struct Status<'a> {
@@ -28,6 +32,7 @@ pub struct Instance {
     pub external: Option<ExternalWheels>,
     pub street: bool,
     pub hide_glass: bool,
+    pub flash: [f32; 2],
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -60,11 +65,14 @@ pub struct ReadyAmbulances {
     empty: wgpu::BindGroup,
     opaque: wgpu::RenderPipeline,
     glass: wgpu::RenderPipeline,
+    led: wgpu::RenderPipeline,
+    halo: wgpu::RenderPipeline,
     geometry: [Vec<(Range<u32>, usize)>; 2],
     rows: Vec<Packed>,
     ids: Vec<u64>,
     identity_scratch: Vec<u64>,
     ranges: [Range<u32>; 4],
+    beacons: [Range<u32>; 2],
     buffers: u64,
     textures: u64,
     sequence: u64,
@@ -91,6 +99,7 @@ impl ReadyAmbulances {
         if self.rows.is_empty() {
             return;
         }
+        stats.ambulance_instances += self.ids.len() as u64;
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.empty, &[]);
         p.set_bind_group(3, shared, &[]);
@@ -117,6 +126,20 @@ impl ReadyAmbulances {
                 }
             }
         }
+        // Reuse the same actual body row and Source eight-lamp recipe. Hidden
+        // pulses produce no fragments; there is no second body or pose clock.
+        for (pipeline, vertices) in [(&self.led, 36), (&self.halo, 6)] {
+            p.set_pipeline(pipeline);
+            for rows in &self.beacons {
+                if !rows.is_empty() {
+                    let instances = rows.start * 8..rows.end * 8;
+                    p.draw(0..vertices, instances.clone());
+                    stats.actor_draws += 1;
+                    stats.triangles +=
+                        u64::from(vertices / 3) * u64::from(instances.end - instances.start);
+                }
+            }
+        }
     }
     fn update(&mut self, source: &PreparedAmbulance, input: &[Instance]) -> Result<()> {
         ensure!(
@@ -126,6 +149,10 @@ impl ReadyAmbulances {
         self.identity_scratch.clear();
         for i in input {
             i.pose.validate()?;
+            ensure!(
+                i.flash.into_iter().all(|v| v == 0. || v == 1.),
+                "medical actual Source flash"
+            );
             i.external.unwrap_or_default().validate()?;
             self.identity_scratch.push(i.id.encoded());
         }
@@ -143,7 +170,16 @@ impl ReadyAmbulances {
                 let first = self.rows.len() as u32;
                 for i in input
                     .iter()
-                    .filter(|i| i.street == street && !(glass && i.hide_glass))
+                    .filter(|i| {
+                        i.street == street
+                            && !(glass && i.hide_glass)
+                            && i.flash.into_iter().any(|v| v > 0.)
+                    })
+                    .chain(input.iter().filter(|i| {
+                        i.street == street
+                            && !(glass && i.hide_glass)
+                            && !i.flash.into_iter().any(|v| v > 0.)
+                    }))
                 {
                     let p = i.pose;
                     self.rows.push(Packed {
@@ -153,11 +189,18 @@ impl ReadyAmbulances {
                         level: p.level,
                         shift: p.shift,
                         wheels: i.external.unwrap_or_default().values,
-                        control: [f32::from(street), f32::from(glass), 0., 0.],
+                        control: [f32::from(street), f32::from(glass), i.flash[0], i.flash[1]],
                     });
                     if !glass {
                         self.ids.push(i.id.encoded());
                     }
+                }
+                if !glass {
+                    let lit = input
+                        .iter()
+                        .filter(|i| i.street == street && i.flash.into_iter().any(|v| v > 0.))
+                        .count() as u32;
+                    self.beacons[usize::from(street)] = first..first + lit;
                 }
                 self.ranges[usize::from(street) * 2 + usize::from(glass)] =
                     first..self.rows.len() as u32;
@@ -186,8 +229,11 @@ fn pipeline(
     module: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     samples: u32,
-    glass: bool,
+    kind: u8,
 ) -> wgpu::RenderPipeline {
+    let glass = kind == 1;
+    let effect = kind >= 2;
+    let halo = kind == 3;
     const ATTR: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2,6=>Float32];
     r.device
         .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -195,21 +241,33 @@ fn pipeline(
             layout: Some(layout),
             vertex: wgpu::VertexState {
                 module,
-                entry_point: Some("vs_medical"),
+                entry_point: Some(match kind {
+                    2 => "vs_medical_led",
+                    3 => "vs_medical_halo",
+                    _ => "vs_medical",
+                }),
                 compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &ATTR,
-                })],
+                buffers: if effect {
+                    &[]
+                } else {
+                    &[Some(wgpu::VertexBufferLayout {
+                        array_stride: 64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &ATTR,
+                    })]
+                },
             },
             fragment: Some(wgpu::FragmentState {
                 module,
-                entry_point: Some("fs_medical"),
+                entry_point: Some(match kind {
+                    2 => "fs_medical_led",
+                    3 => "fs_medical_halo",
+                    _ => "fs_medical",
+                }),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: SCENE_FORMAT,
-                    blend: glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: (glass || halo).then_some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -219,7 +277,7 @@ fn pipeline(
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(!glass),
+                depth_write_enabled: Some(!glass && !halo),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
@@ -253,7 +311,8 @@ impl Renderer {
                 && w <= 4096
                 && h <= 4096
                 && w <= self.device.limits().max_texture_dimension_2d
-                && h <= self.device.limits().max_texture_dimension_2d,
+                && h <= self.device.limits().max_texture_dimension_2d
+                && u64::from(w) * u64::from(h) <= 2_097_152,
             "ambulance livery dimensions"
         );
         let image = image::load_from_memory(source.livery())?.to_rgba8();
@@ -463,8 +522,10 @@ impl Renderer {
                 label: Some("actual Source ambulance materials/wheels"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
             });
-        let opaque = pipeline(self, &shader, &layout, scene.sample_count(), false);
-        let glass = pipeline(self, &shader, &layout, scene.sample_count(), true);
+        let opaque = pipeline(self, &shader, &layout, scene.sample_count(), 0);
+        let glass = pipeline(self, &shader, &layout, scene.sample_count(), 1);
+        let led = pipeline(self, &shader, &layout, scene.sample_count(), 2);
+        let halo = pipeline(self, &shader, &layout, scene.sample_count(), 3);
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);
@@ -491,6 +552,8 @@ impl Renderer {
             empty,
             opaque,
             glass,
+            led,
+            halo,
             geometry: std::array::from_fn(|i| {
                 source.metadata.pages[i]
                     .groups
@@ -502,6 +565,7 @@ impl Renderer {
             ids: Vec::with_capacity(CAPACITY),
             identity_scratch: Vec::with_capacity(CAPACITY),
             ranges: std::array::from_fn(|_| 0..0),
+            beacons: std::array::from_fn(|_| 0..0),
             buffers,
             textures,
             sequence: 0,
@@ -521,6 +585,14 @@ impl Renderer {
         self.ambulance_service
             .as_ref()
             .is_some_and(|p| p.check(self).is_ok() && source.owns(&p.asset))
+    }
+    /// Only a current accepted actual body picture authorizes its light pools.
+    pub fn ambulance_light_picture(&self, id: CityActorId) -> Result<bool> {
+        let Some(p) = &self.ambulance_service else {
+            return Ok(false);
+        };
+        p.check(self)?;
+        Ok(p.ids.contains(&id.encoded()))
     }
     pub fn update_ambulances(
         &mut self,

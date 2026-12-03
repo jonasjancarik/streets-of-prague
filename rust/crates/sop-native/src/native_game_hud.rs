@@ -75,6 +75,7 @@ pub struct Input<'a> {
     pub speed_kmh: f64,
     /// Actual last controller output: source speed limit and latched turn.
     pub lane_assist: Option<(f64, i8)>,
+    pub beacon:Option<sop_core::driving::Beacon>,
     pub enter_vehicle: bool,
     /// Actual host readiness for ordinary J jobs. False preserves the base HUD.
     pub jobs_available: bool,
@@ -165,6 +166,7 @@ struct Key {
     flight: Option<bool>,
     speed: Number,
     lane_assist: Option<(Number, i8)>,
+    beacon:Option<sop_core::driving::Beacon>,
     enter_vehicle: bool,
     jobs_available: bool,
     map_available: bool,
@@ -236,6 +238,11 @@ impl State {
             });
         }
         self.picture[1].push_str(t("   P PAUSE   F1 HELP", "   P PAUZA   F1 NÁPOVĚDA"));
+        if let Some(beacon)=k.beacon {
+            self.picture[1].clear();
+            self.picture[1].push_str(t("E EXIT  X BLUE LIGHTS: ","E VYSTOUPIT  X MAJÁKY: "));
+            self.picture[1].push_str(match beacon{sop_core::driving::Beacon::Lights=>t("LIGHTS","SVĚTLA"),sop_core::driving::Beacon::Siren=>t("SIREN","SIRÉNA"),sop_core::driving::Beacon::Off=>t("OFF","VYPNUTO")});
+        }
         self.picture[2].push_str(&self.lines[6]);
         let mut count = 3;
         if k.phase != Phase::Active {
@@ -294,6 +301,7 @@ impl State {
             lane_assist: input
                 .lane_assist
                 .map(|(limit, intent)| (Number::new(limit), intent)),
+            beacon:input.beacon,
             enter_vehicle: input.enter_vehicle,
             jobs_available: input.jobs_available,
             map_available: input.map_available,
