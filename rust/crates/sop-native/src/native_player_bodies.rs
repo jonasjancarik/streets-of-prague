@@ -308,6 +308,13 @@ impl HostBodies for Bodies<'_> {
             None
         }
     }
+    fn retired_original_storage(&self)->Option<(&Car,&Support)>{
+        self.player.original_absent.then(||self.player.original_storage(self.game))
+    }
+    fn retired_original_storage_mut(&mut self)->Option<&mut Car>{
+        if !self.player.original_absent{return None;}
+        Some(self.player.parked.as_mut().map_or(&mut self.game.car,|p|&mut p.car))
+    }
     fn pair_mut(&mut self, a: Key, b: Key) -> Option<(&mut Car, &mut Car)> {
         if self.player.original_absent && (a == Key::Foreground || b == Key::Foreground) {
             return None;

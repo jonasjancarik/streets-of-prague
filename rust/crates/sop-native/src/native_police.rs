@@ -65,6 +65,7 @@ pub trait Environment {
     fn red_against(&self, point: Point, heading: f64, far: f64) -> Result<bool, NetworkError>;
 }
 pub struct Frame<'a, E: Environment, H: HostBodies> {
+    pub retirement:Option<&'a crate::native_traffic::SourceRetirement<'a>>,
     pub environment: &'a E,
     pub bodies: &'a mut H,
     pub navigation: &'a Navigation,
@@ -372,7 +373,7 @@ impl State {
         base: &[crate::native_traffic::PersonObstacle],
         out: &mut Vec<crate::native_traffic::PersonObstacle>,
     ) -> Result<(), NetworkError> {
-        if base.len() > 16 || out.capacity() < base.len() + self.officers.len() {
+        if base.len() > crate::native_crowd::MAX_CIVILIANS || out.capacity() < base.len() + self.officers.len() {
             return Err(NetworkError::Limit("actual civilian/officer snapshot"));
         }
         for (i, o) in self.officers.iter().enumerate() {
@@ -404,7 +405,7 @@ impl State {
     pub fn officers_mut(&mut self) -> &mut [Officer] {
         &mut self.officers
     }
-    #[cfg(feature="rapier-physics")]
+    // Source cannon LOS and Rapier contacts read the same actual officer slice.
     pub fn contact_officers(&self) -> &[Officer] { &self.officers }
     pub fn fault(&self) -> Option<NetworkError> {
         self.fault
@@ -1264,6 +1265,10 @@ impl State {
                 self.emit(Event::Retired {
                     car: c.vehicle.id(),
                 })?;
+                if let Some(retirement)=frame.retirement{
+                    let driven=!c.wrecked||c.vehicle.car.rollover().is_some();
+                    (retirement.borrow_mut())(c.vehicle,driven)?;
+                }
                 continue;
             }
             if c.calm && !c.wrecked && !waiting && c.crew && c.vehicle.car.forward().abs() < 0.5 {

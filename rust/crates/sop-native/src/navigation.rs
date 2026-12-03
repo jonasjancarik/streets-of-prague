@@ -1,5 +1,5 @@
-//! Graph receipts follow CPU tile generations, independently of surface resets.
-//! Installation is ordered by accepted worker completion, at most one tile/frame.
+// Graph receipts follow CPU tile generations, independently of surface resets.
+// Installation is ordered by accepted worker completion, at most one tile/frame.
 use sop_core::network::{DriveBatch, DriveGraph, GraphBudget, GraphLimits, WalkBatch, WalkGraph};
 use sop_world::{
     streaming::{Cache, Coverage, NearbyTiles, Ticket, TileId},

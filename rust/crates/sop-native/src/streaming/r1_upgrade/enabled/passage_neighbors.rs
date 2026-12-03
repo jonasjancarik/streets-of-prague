@@ -14,6 +14,19 @@ impl GroundNeighbor{
             p.world.source_ground&&p.source_digest==self.digest&&self.world.as_ptr()==Arc::as_ptr(&p.world)&&self.index.as_ptr()==Arc::as_ptr(&p.world.index))
     }
 }
+// Selection must inspect donor readiness without cloning its potentially large
+// sampled ground. Only the single selected job constructs/charges those pins.
+pub(super) fn ground_neighbors_ready(cache:&Cache<PreparedTile>,home:&PreparedTile,landmarks:bool)->Result<bool>{
+    let current=|id|cache.resident(id).filter(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine)).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.source_ground&&Arc::ptr_eq(&home.world.index,&p.world.index));
+    if !home.world.passages.required_ground_neighbors().iter().copied().all(current){return Ok(false);}
+    if landmarks&&let Some(source)=home.source_context.as_ref(){
+        let id=TileId(home.world.tiles[0].metadata.i,home.world.tiles[0].metadata.j);
+        for entry in source.landmark_entries(id)?.filter(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(id)){
+            if !entry.tiles.iter().copied().filter(|&tile|tile!=id).all(current){return Ok(false);}
+        }
+    }
+    Ok(true)
+}
 pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile,landmarks:bool)->Result<Option<(Vec<GroundPin>,Vec<GroundNeighbor>)>>{
     let mut needed=home.world.passages.required_ground_neighbors().to_vec();
     if landmarks && let Some(source)=home.source_context.as_ref(){

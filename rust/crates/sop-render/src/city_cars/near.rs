@@ -208,7 +208,7 @@ impl Frame {
                 paint: i.paint,
             })?;
             ensure!(
-                i.lamps < 128
+                i.lamps < 256
                     && i.position.iter().all(|v| v.is_finite() && v.abs() < 1e7)
                     && [i.heading, i.forward_speed, i.angular_velocity]
                         .iter()
@@ -284,6 +284,7 @@ impl Frame {
             if let Some(p) = driven {
                 h.motion = p.motion;
             }
+            h.near&=i.paint[3]==1.&&i.lamps&128==0;
             if h.near {
                 if let Some(p) = driven {
                     self.tagged.push(Tagged {
@@ -349,7 +350,7 @@ impl Frame {
                 self.far.push(super::Instance {
                     class: i.class,
                     model: i.model,
-                    paint: i.paint,
+                    paint: [i.paint[0],i.paint[1],i.paint[2],if i.lamps&128!=0||i.paint[3]==2.{2.}else{1.}],
                 });
                 status.far += 1;
             }
@@ -1660,7 +1661,7 @@ mod tests {
         let old_history = f.history[0].motion.unwrap().registration();
         let old_ranges = f.ranges.clone();
         let mut invalid = car;
-        invalid.lamps = 128;
+        invalid.lamps = 256;
         assert!(f.prepare(camera(), view, &mounts(), &[invalid]).is_err());
         assert!(f.prepare(camera(), view, &mounts(), &[car, car]).is_err());
         let mut wrong = car;

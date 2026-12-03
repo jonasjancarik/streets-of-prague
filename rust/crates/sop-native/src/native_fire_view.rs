@@ -1,0 +1,351 @@
+//! Read-only actual service/owned/loose body pictures. Wheel history follows
+//! each full City ID; no renderer extraction advances a gameplay clock or RNG.
+use crate::{
+    native_fire::State, native_motion::NativeMotion, native_player_vehicle::NativePlayerVehicle,
+};
+use anyhow::{Context, Result, ensure};
+use sop_core::{
+    city_identity::CityActorId,
+    driving::Car,
+    network::{GraphBudget, GraphMemory},
+    play::{Game, Ground},
+    presentation::{self, Transform},
+    traffic::CityVehicle,
+};
+use sop_render::{
+    Renderer,
+    fire_service::{self, Instance},
+    hatch::{ExternalWheels, HatchAppearance, HatchMotion, HatchPose},
+};
+struct Wheel {
+    id: CityActorId,
+    motion: HatchMotion,
+}
+pub(crate) struct View {
+    wheels: Vec<Wheel>,
+    input: Vec<Instance>,
+    hoses: Vec<[[f64; 4]; 4]>,
+    _memory: GraphMemory,
+}
+impl View {
+    pub const fn capacity_bytes(population:usize)->usize{sop_render::fire_gear::HOSES * std::mem::size_of::<[[f64; 4]; 4]>()
+            + population * (std::mem::size_of::<Wheel>() + std::mem::size_of::<Instance>())
+            + std::mem::size_of::<Self>()}
+    pub fn new(budget: &GraphBudget, population: usize) -> Result<Self> {
+        ensure!(
+            population > 0 && population <= fire_service::CAPACITY,
+            "fire actual City draw envelope"
+        );
+        let bytes=Self::capacity_bytes(population);
+        let memory = budget.reserve_memory(bytes)?;
+        Ok(Self {
+            wheels: Vec::with_capacity(population),
+            input: Vec::with_capacity(population),
+            hoses: Vec::with_capacity(sop_render::fire_gear::HOSES),
+            _memory: memory,
+        })
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual service, owned and Source loose bodies retain independent owners"
+    )]
+    pub fn update(
+        &mut self,
+        state: &mut State,
+        packets:&mut crate::native_service_packets::Packets,
+        sources: &crate::native_fire_sources::Sources,
+        motion: &NativeMotion,
+        player: &NativePlayerVehicle,
+        game: &Game,
+        ground: &impl Ground,
+        renderer: &mut Renderer,
+        street: bool,
+        eye: bool,
+        night: bool,
+        time: f64,
+        visible: &impl Fn([f64; 2]) -> bool,
+    ) -> Result<()> {
+        ensure!(
+            renderer.fire_engines_ready(&state.assets().body),
+            "actual fire_engine GPU model owner"
+        );
+        self.input.clear();
+        // Keep history for each genuinely live same model body even outside the
+        // current view. Visual LOD changes never manufacture a new registration.
+        self.wheels.retain(|w| {
+            state.vehicle(w.id).is_some()
+                || motion
+                    .vehicle(w.id)
+                    .is_some_and(|v| crate::native_fire::source_body(v.id(), &v.car))
+                || player.city_id() == Some(w.id)
+        });
+        for r in state.rigs() {
+            if visible([r.vehicle.car.x, r.vehicle.car.y]) {
+                self.body(
+                    &state.assets().body,
+                    r.vehicle.id(),
+                    &r.vehicle.car,
+                    r.transform,
+                    if r.policy.wrecked {
+                        [0.; 2]
+                    } else {
+                        flash(time)
+                    },
+                    street,
+                    false,
+                    night,
+                )?;
+            }
+        }
+        for loose in motion.loose() {
+            let v = loose.vehicle();
+            if crate::native_fire::source_body(v.id(), &v.car) && visible([v.car.x, v.car.y]) {
+                let transform = presentation::car_transform(&v.car, &v.support, ground)
+                    .map_err(|e| anyhow::anyhow!("actual loose fire_engine view: {e:?}"))?;
+                self.body(
+                    &state.assets().body,
+                    v.id(),
+                    &v.car,
+                    transform,
+                    [0.; 2],
+                    street,
+                    false,
+                    night,
+                )?;
+            }
+        }
+        if let Some(id) = player.city_id()
+            && crate::native_fire::source_body(id, &game.car)
+        {
+            let transform = presentation::car_transform(&game.car, &game.car_support, ground)
+                .map_err(|e| anyhow::anyhow!("actual owned fire_engine view: {e:?}"))?;
+            self.body(
+                &state.assets().body,
+                id,
+                &game.car,
+                transform,
+                if game.car.burnt != Some(true) && car_beacon(&game.car) {
+                    flash(time)
+                } else {
+                    [0.; 2]
+                },
+                street,
+                eye && game.driving,
+                night,
+            )?;
+        }
+        renderer.update_fire_engines(&state.assets().body, &self.input)?;
+        state.begin_pictures();
+        for member in 0..2 {
+            state.pictures_into(member,street,|m|visible(m.policy.point),packets)?;
+            renderer.update_fire_packets(
+                member,
+                &state.assets().fighters[member].source,
+                &packets.entries,
+            )?;
+        }
+        renderer.update_fire_gear(&state.assets().body, state.gear())?;
+        self.hoses.clear();
+        for f in state
+            .crew()
+            .iter()
+            .filter(|f| f.policy.spraying && visible(f.policy.point))
+        {
+            if self.hoses.len() == sop_render::fire_gear::HOSES {
+                break;
+            }
+            let key = sop_core::fire::Key::City(f.memo.car.id);
+            let car = sources
+                .body(key)
+                .context("Source spraying hose actual engine reference")?;
+            let h = car.heading;
+            let (cx, cy) = (h.cos(), h.sin());
+            let foot = f.policy.point;
+            let side = if (foot[1] - car.point[1]) * cx - (foot[0] - car.point[0]) * cy >= 0. {
+                1.
+            } else {
+                -1.
+            };
+            let pump = [
+                car.point[0] - cx * (car.length / 2. - 0.55),
+                car.point[1] - cy * (car.length / 2. - 0.55),
+            ];
+            let mut p = [glam::DVec3::ZERO; 7];
+            p[0] = glam::DVec3::new(
+                pump[0] - side * cy * car.width / 2.,
+                car.ground + 0.97,
+                -pump[1] - side * cx * car.width / 2.,
+            );
+            p[1] = p[0] + glam::DVec3::new(-side * cy * 0.30, -0.19, -side * cx * 0.30);
+            p[2] = p[1] + glam::DVec3::new(-side * cy * 0.34, 0., -side * cx * 0.34);
+            let level = f
+                .support
+                .level
+                .context("actual spraying firefighter level")?;
+            p[2].y = ground.level_height(p[2].x, -p[2].z, level) + 0.035;
+            let (fx, fy) = (f.policy.heading.cos(), f.policy.heading.sin());
+            p[6] = glam::DVec3::new(
+                foot[0] - 1.30 * fx - 0.51 * fy,
+                f.support
+                    .height
+                    .context("actual spraying firefighter support")?
+                    + 0.04,
+                -foot[1] + 1.30 * fy - 0.51 * fx,
+            );
+            for i in 3..6 {
+                let t = (i - 2) as f64 / 4.;
+                p[i] = p[2].lerp(p[6], t);
+                p[i].x -= side * cy * 0.24 * (std::f64::consts::PI * t).sin();
+                p[i].z -= side * cx * 0.24 * (std::f64::consts::PI * t).sin();
+                p[i].y = ground.level_height(p[i].x, -p[i].z, level) + 0.035;
+            }
+            ensure!(
+                p.iter().all(|v| v.is_finite()),
+                "Source hose current support preparing"
+            );
+            for pair in p.windows(2) {
+                if self.hoses.len() == sop_render::fire_gear::HOSES {
+                    break;
+                }
+                let delta = pair[0] - pair[1];
+                let len = delta.length();
+                let z = if len == 0. {
+                    glam::DVec3::Z
+                } else {
+                    delta / len
+                };
+                let mut x = glam::DVec3::Y.cross(z);
+                if x.length_squared() == 0. {
+                    let z = (z + glam::DVec3::new(0.0001, 0., 0.)).normalize();
+                    x = glam::DVec3::Y.cross(z);
+                }
+                x = x.normalize();
+                let y = z.cross(x);
+                let m = glam::DMat4::from_cols(
+                    x.extend(0.),
+                    y.extend(0.),
+                    (z * (len + 0.015)).extend(0.),
+                    ((pair[0] + pair[1]) * 0.5).extend(1.),
+                );
+                self.hoses.push(m.to_cols_array_2d());
+            }
+        }
+        renderer.update_fire_hoses(&state.assets().body, &self.hoses)?;
+        Ok(())
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "One actual body and its independent view/light controls"
+    )]
+    fn body(
+        &mut self,
+        source: &sop_world::models::fire_service::PreparedFire,
+        id: CityActorId,
+        car: &Car,
+        transform: Transform,
+        flash: [f32; 2],
+        street: bool,
+        hide_glass: bool,
+        night: bool,
+    ) -> Result<()> {
+        ensure!(
+            CityVehicle::supported_fire_body(car)
+                && !self.input.iter().any(|i| i.id == id)
+                && self.input.len() < self.input.capacity(),
+            "fire actual draw body/full-ID capacity"
+        );
+        let i = if let Some(i) = self.wheels.iter().position(|w| w.id == id) {
+            i
+        } else {
+            ensure!(
+                self.wheels.len() < self.wheels.capacity(),
+                "fire retained wheel owner capacity"
+            );
+            let c = source.metadata.visual_wheels.street.centres;
+            let mounts = std::array::from_fn(|i| c[i / 3][i % 3]);
+            self.wheels.push(Wheel {
+                id,
+                motion: HatchMotion::from_mounts(&mounts, [car.x, car.y])?,
+            });
+            self.wheels.len() - 1
+        };
+        let physical = car.physical.is_some() || car.external_motion.is_some();
+        let steer = if physical {
+            car.steer
+        } else if car.forward().abs() > 0.25 {
+            (car.w * (source.metadata.axles.front - source.metadata.axles.rear) / car.forward())
+                .atan()
+                .clamp(-0.55, 0.55)
+        } else {
+            0.
+        };
+        let (wheels, external) = if let Some(e) = car.external_motion {
+            ensure!(
+                e.valid_wheels() && e.wheel_count == 4 && car.physical.is_none(),
+                "actual fire_engine sole four-wheel readback"
+            );
+            let motion = &mut self.wheels[i].motion;
+            let wheels = motion.external([car.x, car.y], car.steer, e.wheel_rotation[0])?;
+            let offset = motion.external_offset().unwrap();
+            (
+                wheels,
+                Some(ExternalWheels::from_readback(
+                    e.wheel_rotation.map(|v| v - offset),
+                    car.travel,
+                    e.wheel_steering,
+                )?),
+            )
+        } else {
+            (
+                self.wheels[i].motion.update(
+                    [car.x, car.y],
+                    car.h,
+                    steer,
+                    if physical { car.travel } else { [0.; 4] },
+                )?,
+                None,
+            )
+        };
+        let on = car.burnt != Some(true) && night && (physical || car.speed() >= 0.5);
+        let lamps = u32::from(car.damage_state().map_or(0, |d| d.broken()))
+            + if on { 16 } else { 0 }
+            + if car.braking {
+                64
+            } else if on {
+                32
+            } else {
+                0
+            };
+        let pose = HatchPose::new(
+            transform.render_matrix(),
+            HatchAppearance::from_hex(CityVehicle::SOURCE_FIRE_PAINT, lamps)?,
+            [0.; 4],
+            wheels,
+        )?;
+        self.input.push(Instance {
+            id,
+            pose,
+            external,
+            street: street && car.burnt != Some(true),
+            burnt: car.burnt == Some(true),
+            hide_glass,
+            flash,
+        });
+        Ok(())
+    }
+}
+
+fn car_beacon(car: &Car) -> bool {
+    car.beacon != Some(sop_core::driving::Beacon::Off)
+}
+fn flash(time: f64) -> [f32; 2] {
+    let p = (time * 1.2) % 1.;
+    let on = |q: f64| {
+        if (0. ..0.5).contains(&q) && q % 0.25 < 0.13 {
+            1.
+        } else {
+            0.
+        }
+    };
+    [on(p), on(p - 0.5)]
+}

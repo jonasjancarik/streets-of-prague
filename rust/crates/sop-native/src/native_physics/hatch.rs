@@ -50,7 +50,7 @@ impl Hatch {
     /// Same controller, only for exact profiles already admitted by the game.
     /// City lease/role and complete source support are the host's preflight.
     pub(super) fn insert_owned_four_wheel(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
-        if !(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||sop_core::traffic::CityVehicle::supported_ambulance_body(car)){return Err(Error::ForeignSource);}
+        if !(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||sop_core::traffic::CityVehicle::supported_ambulance_body(car)||sop_core::traffic::CityVehicle::supported_fire_body(car)||super::ridden::live_burn_profile(car)){return Err(Error::ForeignSource);}
         let class=car.four_wheel().ok_or(Error::ForeignSource)?.class;
         let mut vehicle=Self::insert_class(backend,car,matrix,class,false)?;
         // A later-admitted body joins the existing Scene clock, never starts a
@@ -68,6 +68,9 @@ impl Hatch {
     }
     pub(super) fn matches(&self,car:&Car)->bool{
         car.four_wheel().is_some_and(|c|c.class==self.class&&c.physical_spec==self.spec&&c.axles==self.axles)
+    }
+    pub(super) fn source_reference(&self,backend:&Backend)->rapier3d_f64::math::Vector{
+        let b=&backend.world.bodies[self.body()];b.position().translation+b.rotation()*Vector::Y*self.reference_up
     }
     fn insert_class(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass,importing:bool)->Result<Self,Error>{
         let c = car.four_wheel().ok_or(Error::Invalid)?;
@@ -372,6 +375,14 @@ impl Hatch {
         epoch: u64,
         car: &mut Car,
     ) -> Result<(), Error> {
+        self.readback(backend,epoch,car,true)
+    }
+    /// Once-only Source effects occur after the actual solver step. Refresh
+    /// that same readback without inventing another fixed-step sequence.
+    pub(super) fn refresh_source_effect(&mut self,backend:&Backend,epoch:u64,car:&mut Car)->Result<(),Error>{
+        self.readback(backend,epoch,car,false)
+    }
+    fn readback(&mut self,backend:&Backend,epoch:u64,car:&mut Car,advance:bool)->Result<(),Error>{
         let s = self
             .vehicle
             .snapshot_after_step(&backend.world)
@@ -389,7 +400,7 @@ impl Hatch {
         if !m.is_finite() || !v.is_finite() {
             return Err(Error::Backend);
         }
-        self.sequence = self.sequence.checked_add(1).ok_or(Error::Limit)?;
+        if advance{self.sequence = self.sequence.checked_add(1).ok_or(Error::Limit)?;}
         if car.physical.is_some() || self.importing { return Err(Error::ForeignSource); }
         car.origin = pose.origin;
         car.axes = pose.axes;

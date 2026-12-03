@@ -7,6 +7,7 @@ pub struct Bodies<'a, H: HostBodies> {
     pub base: &'a mut H,
     pub police: Option<&'a mut State>,
     pub medical: Option<&'a mut crate::native_medical::State>,
+    pub fire: Option<&'a mut crate::native_fire::State>,
 }
 impl<'a, H: HostBodies> Bodies<'a, H> {
     pub fn new(base: &'a mut H, police: &'a mut State) -> Result<Self, NetworkError> {
@@ -22,12 +23,13 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
             base,
             police: Some(police),
             medical: None,
+            fire: None,
         })
     }
     pub fn optional(base: &'a mut H, police: Option<&'a mut State>) -> Result<Self, NetworkError> {
         match police {
             Some(police) => Self::new(base, police),
-            None => Ok(Self { base, police: None, medical: None }),
+            None => Ok(Self { base, police: None, medical: None, fire: None }),
         }
     }
     #[allow(dead_code,reason="Whole ambulance Main adapter is assembled in this feature lane")]
@@ -39,6 +41,14 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
         self.medical=medical;Ok(self)
     }
     fn medical_index(&self,key:Key)->Option<usize>{match key{Key::City(id)=>self.medical.as_deref()?.rigs().iter().position(|r|r.vehicle.id()==id),_=>None}}
+    pub fn with_fire(mut self,fire:Option<&'a mut crate::native_fire::State>)->Result<Self,NetworkError>{
+        if let Some(f)=fire.as_deref(){
+            if self.external_count()+f.rigs().len()>1024{return Err(NetworkError::Limit("fire aggregate body table"));}
+            for r in f.rigs(){if self.body(Key::City(r.vehicle.id())).is_some(){return Err(NetworkError::Invalid("duplicate actual Fire body"));}}
+        }
+        self.fire=fire;Ok(self)
+    }
+    fn fire_index(&self,key:Key)->Option<usize>{match key{Key::City(id)=>self.fire.as_deref()?.rigs().iter().position(|r|r.vehicle.id()==id),_=>None}}
     fn cars(&self) -> &[Chase] {
         self.police.as_deref().map_or(&[], |p| p.cars.as_slice())
     }
@@ -56,7 +66,25 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
     }
 }
 impl<H: HostBodies> HostBodies for Bodies<'_, H> {
-    fn retired_before_contacts(&self,id:CityActorId)->bool{self.base.retired_before_contacts(id)||self.police.as_ref().is_some_and(|p|p.retired_before_contacts(id))||self.medical.as_ref().is_some_and(|p|p.retired_before_contacts(id))}
+    fn retired_original_storage(&self)->Option<(&Car,&Support)>{self.base.retired_original_storage()}
+    fn retired_original_storage_mut(&mut self)->Option<&mut Car>{self.base.retired_original_storage_mut()}
+    fn source_storage(&self,key:Key)->Option<(&Car,&Support)>{
+        self.base.source_storage(key).or_else(||self.police.as_deref()?.retired_logical.iter().find_map(|r|match r{
+            crate::native_player_vehicle::Retired::City(c) if c.key()==key=>Some((&c.vehicle().car,&c.vehicle().support)),_=>None,
+        }))
+    }
+    fn source_storage_car_mut(&mut self,key:Key)->Option<&mut Car>{
+        if self.base.source_storage(key).is_some(){return self.base.source_storage_car_mut(key);}
+        self.police.as_deref_mut()?.retired_logical.iter_mut().find_map(|r|match r{
+            crate::native_player_vehicle::Retired::City(c) if c.key()==key=>Some(&mut c.vehicle_mut().car),_=>None,
+        })
+    }
+    fn visit_source_storage(&self,visit:&mut dyn FnMut(Key,&Car,&Support)->Result<(),NetworkError>)->Result<(),NetworkError>{
+        self.base.visit_source_storage(visit)?;
+        if let Some(police)=self.police.as_deref(){for r in &police.retired_logical{if let crate::native_player_vehicle::Retired::City(c)=r{visit(c.key(),&c.vehicle().car,&c.vehicle().support)?;}}}
+        Ok(())
+    }
+    fn retired_before_contacts(&self,id:CityActorId)->bool{self.base.retired_before_contacts(id)||self.police.as_ref().is_some_and(|p|p.retired_before_contacts(id))||self.medical.as_ref().is_some_and(|p|p.retired_before_contacts(id))||self.fire.as_ref().is_some_and(|p|p.retired_before_contacts(id))}
     fn game(&self) -> &Game {
         self.base.game()
     }
@@ -79,7 +107,7 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
         self.base.borrowed_loose_index(key)
     }
     fn external_count(&self) -> usize {
-        self.base.external_count() + self.cars().len()+self.medical.as_deref().map_or(0,|m|m.rigs().len())
+        self.base.external_count() + self.cars().len()+self.medical.as_deref().map_or(0,|m|m.rigs().len())+self.fire.as_deref().map_or(0,|f|f.rigs().len())
     }
     fn external_key(&self, index: usize) -> Option<Key> {
         let n = self.base.external_count();
@@ -89,14 +117,20 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
             self.cars()
                 .get(index - n)
                 .map(|c| Key::City(c.vehicle.id()))
-        } else {self.medical.as_deref()?.rigs().get(index-n-self.cars().len()).map(|r|Key::City(r.vehicle.id()))}
+        } else {
+            let i=index-n-self.cars().len();let medical=self.medical.as_deref().map_or(&[][..],|m|m.rigs());
+            if i<medical.len(){Some(Key::City(medical[i].vehicle.id()))}
+            else{self.fire.as_deref()?.rigs().get(i-medical.len()).map(|r|Key::City(r.vehicle.id()))}
+        }
     }
     fn external_active(&self, key: Key) -> bool {
+        if self.fire_index(key).is_some(){return true;}
         if self.medical_index(key).is_some(){return true;}
         self.index(key)
             .map_or_else(|| self.base.external_active(key), |i| !self.cars()[i].held || self.cars()[i].vehicle.car.external_motion.is_some())
     }
     fn external_emergency(&self, key: Key) -> bool {
+        if let Some(i)=self.fire_index(key){let p=&self.fire.as_deref().unwrap().rigs()[i].policy;return !p.wrecked&&p.phase==sop_core::brigade::Phase::Go;}
         if let Some(i)=self.medical_index(key){let p=&self.medical.as_deref().unwrap().rigs()[i].policy;return !p.wrecked&&p.phase==sop_core::ambulance::Phase::Go;}
         self.index(key).map_or_else(
             || self.base.external_emergency(key),
@@ -107,6 +141,7 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
         )
     }
     fn body(&self, key: Key) -> Option<Body<'_>> {
+        if let Some(i)=self.fire_index(key){let r=&self.fire.as_deref()?.rigs()[i];return Some(Body{car:&r.vehicle.car,support:&r.vehicle.support,held:false,transform:Some(r.transform)});}
         if let Some(i)=self.medical_index(key){let r=&self.medical.as_deref()?.rigs()[i];return Some(Body{car:&r.vehicle.car,support:&r.vehicle.support,held:false,transform:Some(r.transform)});}
         if let Some(i) = self.index(key) {
             let c = &self.cars()[i];
@@ -136,6 +171,7 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
             .or_else(|| self.base.logical_car(key))
     }
     fn car_mut(&mut self, key: Key) -> Option<&mut Car> {
+        if let Some(i)=self.fire_index(key){return Some(&mut self.fire.as_deref_mut()?.rigs_mut()[i].vehicle.car);}
         if let Some(i)=self.medical_index(key){return Some(&mut self.medical.as_deref_mut()?.rigs_mut()[i].vehicle.car);}
         if let Some(i) = self.index(key) {
             Some(&mut self.cars_mut()[i].vehicle.car)
@@ -146,6 +182,14 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
     fn pair_mut(&mut self, a: Key, b: Key) -> Option<(&mut Car, &mut Car)> {
         if a == b {
             return None;
+        }
+        match(self.fire_index(a),self.fire_index(b)){
+            (Some(i),Some(j))=>{let cars=self.fire.as_deref_mut()?.rigs_mut();return if i<j{let(l,r)=cars.split_at_mut(j);Some((&mut l[i].vehicle.car,&mut r[0].vehicle.car))}else{let(l,r)=cars.split_at_mut(i);Some((&mut r[0].vehicle.car,&mut l[j].vehicle.car))};}
+            (Some(i),None)=>{let mi=self.medical_index(b);let pi=self.index(b);let fire=&mut self.fire.as_deref_mut()?.rigs_mut()[i].vehicle.car;
+                let other=if let Some(j)=mi{&mut self.medical.as_deref_mut()?.rigs_mut()[j].vehicle.car}else if let Some(j)=pi{&mut self.police.as_deref_mut()?.cars[j].vehicle.car}else{self.base.car_mut(b)?};return Some((fire,other));}
+            (None,Some(j))=>{let mi=self.medical_index(a);let pi=self.index(a);let fire=&mut self.fire.as_deref_mut()?.rigs_mut()[j].vehicle.car;
+                let other=if let Some(i)=mi{&mut self.medical.as_deref_mut()?.rigs_mut()[i].vehicle.car}else if let Some(i)=pi{&mut self.police.as_deref_mut()?.cars[i].vehicle.car}else{self.base.car_mut(a)?};return Some((other,fire));}
+            (None,None)=>{}
         }
         match (self.medical_index(a),self.medical_index(b)){
             (Some(i),Some(j))=>{let cars=self.medical.as_deref_mut()?.rigs_mut();return if i<j{let(l,r)=cars.split_at_mut(j);Some((&mut l[i].vehicle.car,&mut r[0].vehicle.car))}else{let(l,r)=cars.split_at_mut(i);Some((&mut r[0].vehicle.car,&mut l[j].vehicle.car))};}
@@ -177,6 +221,11 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
         }
     }
     fn resume_contact_support(&mut self,key:Key,world:&impl Ground)->Result<(),Error>{
+        if let Some(i)=self.fire_index(key){
+            let r=&self.fire.as_deref().unwrap().rigs()[i];
+            if !sop_core::play::native_car::ready(&r.vehicle.car,world,0.05){return Err(Error::Unready);}
+            presentation::car_transform(&r.vehicle.car,&r.vehicle.support,world).map_err(|_|Error::MissingBody)?;return Ok(());
+        }
         if let Some(i)=self.medical_index(key){
             let r=&self.medical.as_deref().unwrap().rigs()[i];
             if !sop_core::play::native_car::ready(&r.vehicle.car,world,0.05){return Err(Error::Unready);}
@@ -190,6 +239,7 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
         }else{self.base.resume_contact_support(key,world)}
     }
     fn refresh_transform(&mut self, key: Key, world: &impl Ground) -> Result<(), Error> {
+        if let Some(i)=self.fire_index(key){let r=&mut self.fire.as_deref_mut().unwrap().rigs_mut()[i];r.transform=presentation::car_transform(&r.vehicle.car,&r.vehicle.support,world).map_err(|_|Error::Unready)?;return Ok(());}
         if let Some(i)=self.medical_index(key){let r=&mut self.medical.as_deref_mut().unwrap().rigs_mut()[i];r.transform=presentation::car_transform(&r.vehicle.car,&r.vehicle.support,world).map_err(|_|Error::Unready)?;return Ok(());}
         if let Some(i) = self.index(key) {
             let c = &mut self.cars_mut()[i];

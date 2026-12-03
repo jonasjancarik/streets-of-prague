@@ -49,6 +49,10 @@ pub enum PresentationReadiness {
     Ready,
     SupportUnavailable,
 }
+impl native_motion::FireTrafficAccess for NativeTraffic {
+    fn fire_vehicle(&self,id:CityActorId)->Option<&CityVehicle>{self.vehicle(id)}
+    fn release_source_fire(&mut self,id:CityActorId)->Option<CityVehicle>{NativeTraffic::release_source_fire(self,id)}
+}
 impl native_motion::StandingTrafficAccess for Access<'_> {
     fn traffic_actors(
         &self,
@@ -501,6 +505,48 @@ impl NativeMotionBridge {
         self.latch(result)
     }
     #[allow(clippy::too_many_arguments, dead_code)]
+    pub(crate) fn finish_population_with_sources(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        population: native_traffic::Population,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+        on_city_life: impl FnOnce(
+            &native_traffic::CityLife,
+            &mut dyn FnMut() -> f64,
+            &mut NativeMotion,
+        ) -> Result<(), NetworkError>,
+        on_bus_refill:Option<&mut native_traffic::BusRefillFn<'_>>,
+        on_retired:&mut dyn FnMut(sop_core::traffic::CityVehicle)->Result<(),NetworkError>,
+    ) -> Result<Receipt, Error> {
+        if let Some(e) = self.fault {
+            return Err(e);
+        }
+        if self.pending.is_some() || motion.frame_pending() {
+            return Err(Error::Sequence);
+        }
+        let result = traffic
+            .finish_population_with_sources(
+                population,
+                graph,
+                world,
+                frame,
+                random,
+                admission,
+                ready,
+                |life, random| on_city_life(life, random, motion),
+                on_bus_refill,
+                on_retired,
+            )
+            .map_err(Error::Traffic);
+        self.latch(result)
+    }
+    #[allow(clippy::too_many_arguments, dead_code)]
     pub(crate) fn finish_population_with_buses(
         &mut self,
         traffic: &mut NativeTraffic,
@@ -622,7 +668,7 @@ impl NativeMotionBridge {
                 host.controls(key),
             )
             .map_err(Error::Traffic)?
-            .with_emergency(host.controls(key)&&matches!(key,Key::City(_))&&sop_core::traffic::CityVehicle::supported_ambulance_body(b.car)&&b.car.beacon==Some(sop_core::driving::Beacon::Siren));
+            .with_emergency(host.controls(key)&&matches!(key,Key::City(_))&&(sop_core::traffic::CityVehicle::supported_ambulance_body(b.car)||sop_core::traffic::CityVehicle::supported_fire_body(b.car))&&b.car.beacon==Some(sop_core::driving::Beacon::Siren));
             if let Some(position) = host.borrowed_loose_index(key) {
                 if borrowed.is_some() || host.controls(key) {
                     return Err(Error::Ownership);
@@ -1088,7 +1134,7 @@ impl NativeMotionBridge {
                         id,
                         kind,
                         courier: c.courier,
-                        paint: color,
+                        paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                         x: c.x,
                         y: c.y,
                         h: c.h,
@@ -1106,7 +1152,7 @@ impl NativeMotionBridge {
                     VehicleKind::FourWheel(class) => self.next.push(Pose {
                         id,
                         class,
-                        paint: color,
+                        paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
                         x: c.x,
                         y: c.y,
                         h: c.h,

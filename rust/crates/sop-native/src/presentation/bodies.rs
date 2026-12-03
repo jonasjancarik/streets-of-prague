@@ -45,7 +45,7 @@ impl ControlledAppearance {
             rider.look
         } else {
             ensure!(
-                (supported_four_wheel(&game.car)||(sop_core::traffic::CityVehicle::supported_bus_body(&game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car))),
+                (supported_four_wheel(&game.car)||(sop_core::traffic::CityVehicle::supported_bus_body(&game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&game.car))),
                 "controlled four-wheel body unsupported"
             );
             let profile = game.car.four_wheel().unwrap();
@@ -125,7 +125,7 @@ impl<'a> BodyContext<'a> {
         if let Some(id) = owner.city_id() {
             ensure!(
                 owner.city_kind() == Some(game.car.kind())
-                    && (game.car.two_wheel().is_some() || (supported_four_wheel(&game.car)||(sop_core::traffic::CityVehicle::supported_bus_body(&game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)))),
+                    && (game.car.two_wheel().is_some() || (supported_four_wheel(&game.car)||(sop_core::traffic::CityVehicle::supported_bus_body(&game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&game.car)))),
                 "unsupported controlled body role"
             );
             let a = appearance.context("cold SELF appearance absent")?;
@@ -227,7 +227,7 @@ impl<'a> BodyContext<'a> {
         ) }
         .map_err(|e| anyhow::anyhow!("explicit foreground pose: {e:?}"))?;
         let c = &self.game.car;
-        if sop_core::traffic::CityVehicle::supported_ambulance_body(c) {
+        if sop_core::traffic::CityVehicle::supported_ambulance_body(c)||sop_core::traffic::CityVehicle::supported_fire_body(c) {
             frame.actors[0].visible &= !self.game.driving;
             return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night),cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:true});
         }
@@ -260,7 +260,7 @@ impl<'a> BodyContext<'a> {
                     forward_speed: c.vx * c.h.cos() + c.vy * c.h.sin(),
                     travel: c.travel,
                     doors: c.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
-                    lamps: u32::from(c.damage_state().map_or(0, |d| d.broken()))
+                    lamps: if c.burnt==Some(true){128}else{0}+u32::from(c.damage_state().map_or(0, |d| d.broken()))
                         + if on { 16 } else { 0 }
                         + if c.braking && self.game.driving {
                             64

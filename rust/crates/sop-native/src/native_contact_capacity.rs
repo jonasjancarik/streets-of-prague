@@ -3,8 +3,10 @@
 pub const ROAD_PEERS: usize = 32;
 pub const POLICE_CARS: usize = 16;
 // Eight ordinary/mission/ejection places, plus eight lifetime-tagged actual
-// tram driver/alighter places. This is local storage, never global density.
-pub const CROWD_PEOPLE: usize = 16;
+// tram driver/alighter and32Fire-driver places. Local storage, never global density.
+#[allow(dead_code, reason = "Each owner consumes its subset of the same pure capacity constants")]
+mod civilian_capacity { include!("native_civilian_capacity.rs"); }
+pub const CROWD_PEOPLE: usize = civilian_capacity::MAX_CIVILIANS;
 pub const OFFICERS: usize = 8;
 pub const INSPECTORS: usize = 1;
 // Joint reserved local responder envelope; actual medical/fire consumers own
@@ -40,9 +42,10 @@ pub const FOOTPRINTS: usize = 32 + 5 + ACTORS + FUNICULAR_PARTS+TRAM_PARTS;
 // Actual production service Phase<4,16>600B +Phase<4,24>712B. This reservation
 // remains explicit until their owners are integrated, alongside a conservative
 //32KiB double charge for their otherwise Graph-owned wrappers.
-pub const SERVICE_PHASE_BYTES:usize=1312+32*1024;
+pub const SERVICE_WRAPPER_BYTES: usize = 36_936;
+pub const SERVICE_PHASE_BYTES:usize=1312+SERVICE_WRAPPER_BYTES;
 pub fn status() -> serde_json::Value {
-    serde_json::json!({"scope":"local_road_police_inspector_full_scheduled_rail_reserved_services","road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
+    serde_json::json!({"scope":"local_road_police_inspector_full_scheduled_rail_reserved_services","road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
 }
 
 // Actual production Source police phase records, also covered by its existing

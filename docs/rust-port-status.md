@@ -1,5 +1,55 @@
 # Rust engine port: remaining-stage ledger
 
+## Combined Fire and world candidate, 4 December
+
+R33 b73bf26a/source7c163e13 passes all four build gates. Its seven practical
+receipts remain FAILED: clinical1796337129815-15604 reaches genuine treatment,
+revival and ambulance theft, then its chosen driving goal lies off the real road;
+manual tram exceeds the local proxy union; scheduled tram holds readiness;
+Mala/Vit expose cold R1-only setup limitations; Fantova cannot reach the selected
+walking edge; Obecni waits on source-credit priority. The clinical observer now
+selects actual authored road endpoints (7b6), but its next retry fails earlier
+stochastic patient setup; no new complete clinical pass is claimed.
+
+The next combined candidate integrates whole Fire ed03c7ed, including its full
+runtime, crew/hose/particles/audio/UI, R2 takeover/driving, Source saves and
+ordinary scenario. Its fieldless proxy repair selects26 rather than33 recorded
+physics cars while preserving all81 Source actors, actual prop queries and caps.
+World9e18c60e repairs genuine coarse-home setup, typed required-source credit,
+nearest-eye publication priority and the actual Fantova walking connector; the
+landmark observer explicitly requires R2. Focused owner CPU/strict checks pass;
+combined build and live acceptance remain pending. Reuse accepted Tyn NIGHT,
+Bus/funicular/Theatre/Andel and unchanged browser evidence.
+
+First combined R34 build68d96758 fails only at its strict all-target stage:
+app-only Fire budget tests were registered in navigation.rs, which standalone
+fixtures include without application view modules. The owner returns a narrow
+Main-only registration wrapper; this failed build receipt is retained.
+
+The genuine owned ambulance autosave from1796337129815-15604 is unchanged.
+Continuing it on R33 fails before stepping: the cold body factory rejects its
+valid saved dents under a bus-only guard. Root8da8bf39 admits validated ambulance
+and Fire dents while retaining canonical profiles, fresh state and private cabin
+ownership. Seven affected Core tests pass (0.06s execution). A small existing-runner
+continuation skips repeated random injury setup and reuses the actual snapshot;
+new live owned drive/save/return still needs the corrected combined executable.
+
+Combined standalone compatibility is now checked across ALL native feature
+targets (strict17.72s). Shared civilian limits are one pure Source contract used
+by Crowd, presentation and contact owners; no application import is required by
+standalone views. Fire motion borrows the real traffic provider through the
+existing bridge, preserving readiness/transform/detach/one-lease order. Focused
+cabin-fixture lint scope records that Fire is consumed in the application route.
+The failed R34/R34b and intermediate strict logs remain separate receipts.
+Three existing R33 clinical views were reviewed: ambulance body/livery is readable
+at street height/TPV/top; crew is occluded, so uniform appearance is still open.
+
+Critical path: Integration qualifies this compatible batch and finishes clinical
+owned driving/save/return; Physics diagnoses the actual scheduled-tram hold;
+World completes Vysehrad and the remaining real landmark families; Transit owns
+complete P2 ferry then other boats. All stages4–10, all vehicle classes, full
+landmark scope, browser/platform/audio/performance gates remain required.
+
 ## Playable integration checkpoint, 3 December
 
 **R32:** frozen`e740b457`/source`5fb2878c` passes combined strict/default/release/

@@ -828,6 +828,42 @@ impl Renderer {
             textures:self.medical_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
             cpu:self.medical_people.iter().flatten().map(ReadyCityAvatars::retained_cpu_bytes).sum(),
         })
+    }    pub async fn prepare_fire_people(&self,source:&PreparedAvatar,city_capacity:usize)->Result<ReadyCityAvatars>{
+        ensure!(self.source_scene.is_some(),"fire role requires actual Source scene");
+        self.prepare_role_avatars(source,city_capacity).await
+    }
+    pub fn install_fire_people(&mut self,member:usize,ready:ReadyCityAvatars,source:&AvatarSource)->Result<()> {
+        ready.check(self)?;ensure!(ready.owns(source),"fire person model owner");
+        ensure!(member<2,"actual Source medic member");self.fire_people[member]=Some(ready);Ok(())
+    }
+    pub fn fire_people_ready(&self,member:usize,source:&AvatarSource,city_capacity:usize)->bool {
+        self.fire_people.get(member).and_then(Option::as_ref).is_some_and(|p|p.check(self).is_ok()&&p.owns(source)&&p.frame.status.capacity==city_capacity)
+    }
+    pub fn update_fire_people(&mut self,member:usize,source:&AvatarSource,input:&[Instance<'_>])->Result<()> {
+        let p=self.fire_people.get(member).and_then(Option::as_ref).context("actual fire role not installed")?;
+        p.check(self)?;ensure!(p.owns(source),"fire person update model owner");
+        let p=self.fire_people[member].as_mut().unwrap();p.frame.prepare(source,input)?;
+        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);
+            if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}
+        Ok(())
+    }
+    pub fn update_fire_packets(&mut self,member:usize,source:&AvatarSource,input:&[(CityActorId,AvatarDrawPacket)])->Result<()>{
+        let p=self.fire_people.get(member).and_then(Option::as_ref).context("actual fire role not installed")?;p.check(self)?;ensure!(p.owns(source),"fire person packet model owner");
+        let p=self.fire_people[member].as_mut().unwrap();p.frame.prepare_iter(source,input.iter().map(|(id,packet)|Instance{id:*id,packet}))?;
+        if !p.frame.packed.is_empty(){let bytes=bytemuck::cast_slice(&p.frame.packed);self.queue.write_buffer(&p.pose,0,bytes);if self.profiling{let mut n=self.uploads.lock().unwrap();n.0+=bytes.len()as u64;n.1+=1;}}Ok(())
+    }
+    pub fn clear_fire_people(&mut self){for p in self.fire_people.iter_mut().flatten(){p.frame.clear();}}
+    pub(crate) fn check_fire_people_source(&self)->Result<()>{for p in self.fire_people.iter().flatten(){p.check(self)?;ensure!(p.source.is_some(),"fire role Source profile");}Ok(())}
+    pub fn fire_people_status(&self)->Option<MedicalPeopleStatus<'_>>{
+        if self.fire_people.iter().all(Option::is_none){return None;}
+        Some(MedicalPeopleStatus{
+            capacity:self.fire_people.iter().flatten().map(|p|p.frame.status.capacity).max().unwrap_or(0),
+            visible:self.fire_people.iter().flatten().map(|p|p.frame.status.visible).sum(),
+            ids:std::array::from_fn(|i|self.fire_people[i].as_ref().map(|p|p.frame.ids.as_slice())),
+            buffers:self.fire_people.iter().flatten().map(ReadyCityAvatars::buffer_bytes).sum(),
+            textures:self.fire_people.iter().flatten().map(ReadyCityAvatars::texture_bytes).sum(),
+            cpu:self.fire_people.iter().flatten().map(ReadyCityAvatars::retained_cpu_bytes).sum(),
+        })
     }
 }
 

@@ -21,7 +21,7 @@ pub(super) struct Pending {
     roads: bool,
     far: f64,
     stop: Point,
-    edges: Vec<Arc<DriveEdge>>,
+    edges: native_police_routes::ReservedEdges,
     attempts: usize,
     found: usize,
     choice: Option<Choice>,
@@ -56,7 +56,7 @@ impl State {
             };
             let edges = f
                 .routes
-                .edges(f.navigation, f.coverage, waiting.patient.point, far)?;
+                .reserved_edges(f.navigation, f.coverage, waiting.patient.point, far)?;
             self.dispatch = Some(Pending {
                 patient: waiting.patient,
                 roads: waiting.call.roads,

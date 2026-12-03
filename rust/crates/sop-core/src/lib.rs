@@ -2,14 +2,17 @@
 pub mod ambulance;
 pub mod bike_share;
 pub mod boarding;
+pub mod brigade;
 pub mod buses;
 pub mod camera;
+pub mod cannon;
 pub mod city_identity;
 pub mod clock;
 pub mod damage;
 pub mod driving;
 pub mod fetch_mission;
 pub mod ferries;
+pub mod fire;
 pub mod flight;
 pub mod follow_camera;
 pub mod foot_courier;

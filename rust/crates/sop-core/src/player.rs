@@ -35,6 +35,9 @@ pub enum Clip {
     Pinned,
     Cuffedup,
     Attend,
+    Hose,
+    #[serde(rename="hosewalk")]
+    HoseWalk,
 }
 impl Clip {
     pub const fn as_str(self) -> &'static str {
@@ -63,6 +66,8 @@ impl Clip {
             Self::Pinned => "pinned",
             Self::Cuffedup => "cuffedup",
             Self::Attend => "attend",
+            Self::Hose => "hose",
+            Self::HoseWalk => "hosewalk",
         }
     }
     /// Source FigureKit quantizes these figures.glb clips to 24 fps.
@@ -85,6 +90,8 @@ impl Clip {
             Self::Tackled => 25. / 24.,
             Self::Cuffedup => 33. / 24.,
             Self::Attend => 1., // actual actions.bin25 frames at24fps, looping
+            Self::Hose => 16. /24., // actual figures.glb/actions.bin17 frames
+            Self::HoseWalk => 32. /24., // actual33-frame Source clip
         }
     }
     pub fn looping(self) -> bool {
@@ -99,6 +106,8 @@ impl Clip {
                 | Self::Cuff
                 | Self::Pin
                 | Self::Attend
+                | Self::Hose
+                | Self::HoseWalk
         )
     }
     fn gait(self) -> Option<usize> {

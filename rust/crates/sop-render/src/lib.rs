@@ -56,6 +56,9 @@ pub mod metro_ride;
 pub mod tram_service;
 pub mod bus_service;
 pub mod ambulance_service;
+pub mod fire_service;
+pub mod fire_gear;
+pub mod fire_particles;
 pub mod funicular;
 pub mod ferry_service;
 pub mod tram_wires;
@@ -176,6 +179,7 @@ pub struct Renderer {
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
     police_people: Option<city_avatars::ReadyCityAvatars>,
+    fire_people:[Option<city_avatars::ReadyCityAvatars>;2],
     medical_people: [Option<city_avatars::ReadyCityAvatars>;2],
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
     police_cars: Option<police_cars::ReadyPoliceCars>,
@@ -192,6 +196,9 @@ pub struct Renderer {
     funicular:Option<funicular::Ready>,
     ferry_service:Option<ferry_service::Ready>,
     bus_service:Option<bus_service::ReadyBuses>,
+    fire_service:Option<fire_service::ReadyFireEngines>,
+    fire_gear:Option<fire_gear::ReadyGear>,
+    fire_particles:Option<fire_particles::ReadyParticles>,
     ambulance_service:Option<ambulance_service::ReadyAmbulances>,
     native_wires: Option<native_wires::ReadyNativeWires>,
 }
@@ -386,6 +393,7 @@ impl Renderer {
             city_avatars: None,
             police_people: None,
             medical_people: [None,None],
+            fire_people:[None,None],
             near_city_cars: None,
             police_cars: None,
             formed_sedan: None,
@@ -402,6 +410,9 @@ impl Renderer {
             ferry_service:None,
             bus_service:None,
             ambulance_service:None,
+            fire_service:None,
+            fire_gear:None,
+            fire_particles:None,
             native_wires: None,
             lighting_owner,
             device_loss,

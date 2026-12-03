@@ -6,6 +6,8 @@ use super::{
     *,
 };
 use rapier3d_f64::math::Vector;
+#[path="fire_effects.rs"]
+mod fire_effects;
 use sop_core::{
     driving::{Car, Controls, motion},
     play::native_car,
@@ -389,6 +391,7 @@ impl Scene {
     }
     pub fn prepare_r2_original(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,input:&Inputs)->Result<(),Error>{
         self.check_epoch(epoch)?;
+        if original.as_ref().is_some_and(|(car,_)|car.burnt==Some(true)&&!u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::Original))){return Err(Error::ForeignSource);}
         self.validate_step_sources()?;
         // A returned owned body keeps its dynamic owner through LEFT/Rise/loose.
         // Reject contradictory proxy input before support pins or backend mutation.
@@ -492,6 +495,7 @@ impl Scene {
     }
     pub fn prepare_r2_owned_original(&mut self,epoch:u64,id:sop_core::city_identity::CityActorId,car:&Car,matrix:[[f64;4];4],original:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
         self.check_epoch(epoch)?;
+        if car.burnt==Some(true)&&!u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::City(id))){return Err(Error::ForeignSource);}
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
         if r.proxies.snapshots().any(|p|p.key==actors::Key::Car(Some(id))) {return Err(Error::ForeignSource);}
         if r.pending {
@@ -618,6 +622,8 @@ impl Scene {
         let before_step = self.steps;
         let mut r = self.r2.take().ok_or(Error::ForeignSource)?;
         let result = (|| {
+            if let Some((car,_))=original.as_ref()&&car.burnt==Some(true)&&!u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::Original)){return Err(Error::ForeignSource);}
+            if let Some((id,car,_))=owned.as_ref()&&car.burnt==Some(true)&&!u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::City(*id))){return Err(Error::ForeignSource);}
             if self.trunks.as_ref().is_some_and(|t|t.pending_knocks()){return Err(Error::ForeignSource);}
             if r.pending
                 || r.hatch.is_some()!=original.is_some()

@@ -17,6 +17,7 @@ fn medical_spin(p:vec3<f32>,r:vec2<f32>,steer:f32)->vec3<f32>{let q=vec3(r.x*p.x
    if actual.w>.5 {p.y+=travel;} else {p.y+=sign(-mount.x*mount.z)*.0025*floor((pose.roll.z+1.)*.5);if pose.roll.w<0. {let pivot=vec3(0.,.44,0.);let q=p-pivot;p=pivot+q+2.*cross(pose.level.xyz,cross(pose.level.xyz,q)+pose.level.w*q)+pose.shift.xyz;n=n+2.*cross(pose.level.xyz,cross(pose.level.xyz,n)+pose.level.w*n);}}
    coat=mix(.045,.45,smoothstep(.045,.24,brightness));
  }
+ if (u32(pose.paint.w)&128u)!=0u{let baked=colour*mix(vec3(1.),pose.paint.rgb,select(0.,1.,own==1.));let g=.02+.05*(baked.r+baked.g+baked.b)/3.;c=vec3(g,g,g*1.05);lit=0.;coat=mix(.08,1.,smoothstep(.035,.17,g));}
  let world=pose.model*vec4(p,1.);var o:MedicalOutput;o.clip=camera.view_projection*world;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.world=world.xyz;o.depth=o.clip.w;o.uv=select(vec2(-1.),uv,pose.control.x>.5);o.lit=lit;o.coat=coat;o.glass=u32(pose.control.y);return o;
 }
 @fragment fn fs_medical(i:MedicalOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{

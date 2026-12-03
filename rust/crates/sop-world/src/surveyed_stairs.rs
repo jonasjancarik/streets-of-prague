@@ -22,6 +22,7 @@ pub struct Prepared {
     pub body: Arrays,
     pub edges: Arrays,
 }
+impl Prepared{pub(crate) fn retained_bytes(&self)->usize{size_of::<Self>()+[&self.body,&self.edges].into_iter().map(|a|a.position.capacity()*12+a.normal.capacity()*12+a.index.capacity()*4+a.track_coord.capacity()*4).sum::<usize>()}}
 fn vector<T>(n: usize) -> Result<Vec<T>> {
     let mut v = Vec::new();
     v.try_reserve_exact(n)?;

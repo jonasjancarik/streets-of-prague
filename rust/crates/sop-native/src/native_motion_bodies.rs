@@ -47,6 +47,20 @@ pub trait HostBodies {
     /// Logical rental references may outlive genuine world-body retirement.
     /// They are NEVER enumerated for movement, contacts, support or rendering.
     fn logical_car(&self,key:Key)->Option<&Car>{self.body(key).map(|b|b.car)}
+    /// Source fire/call references to the SAME confiscated Original storage.
+    /// These are never keys/bodies, movers, contacts or collider/support pins.
+    fn retired_original_storage(&self)->Option<(&Car,&Support)>{None}
+    fn retired_original_storage_mut(&mut self)->Option<&mut Car>{None}
+    fn source_storage(&self,key:Key)->Option<(&Car,&Support)>{
+        (key==Key::Foreground).then(||self.retired_original_storage()).flatten()
+    }
+    fn source_storage_car_mut(&mut self,key:Key)->Option<&mut Car>{
+        if key==Key::Foreground{self.retired_original_storage_mut()}else{None}
+    }
+    fn visit_source_storage(&self,visit:&mut dyn FnMut(Key,&Car,&Support)->Result<(),sop_core::network::NetworkError>)->Result<(),sop_core::network::NetworkError>{
+        if let Some((car,support))=self.retired_original_storage(){visit(Key::Foreground,car,support)?;}
+        Ok(())
+    }
     fn car_mut(&mut self, key: Key) -> Option<&mut Car>;
     fn pair_mut(&mut self, a: Key, b: Key) -> Option<(&mut Car, &mut Car)>;
     /// Called only after the actual retained contact has authenticated current

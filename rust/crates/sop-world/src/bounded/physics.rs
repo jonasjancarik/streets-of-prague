@@ -5,7 +5,7 @@ use super::*;
 use crate::physics_source::{Collector, Kind, Provenance, Role, kerbs};
 use crate::stair_ground::{Limits, Mask, SOURCE_GROUND_WORK};
 mod render_parts;
-pub(crate) use render_parts::RenderParts;
+pub(crate) use render_parts::{RenderParts,StageScope};
 pub(super) const TRIANGLES: usize = 131_072;
 /// Authenticated render-only span from the actual pristine IPR append. This
 /// does not expose a path for recovering physical faces from a display mesh.
@@ -395,7 +395,7 @@ pub(crate) fn coverage<'a>(
             continue;
         }
         polygon(p, &mut |t| {
-            ensure!(triangles.len() < 4096, "R1 coverage footprint limit");
+            ensure!(triangles.len() < 8192, "R1 coverage footprint limit");
             push(&mut triangles, t.map(|p| [p[0], p[1], 0.]))
         })?;
     }
@@ -404,13 +404,14 @@ pub(crate) fn coverage<'a>(
         if !relevant(&mut t.into_iter().map(|p| [p[0], p[1]]))? {
             continue;
         }
-        ensure!(triangles.len() < 4096, "R1 coverage footprint limit");
+        ensure!(triangles.len() < 8192, "R1 coverage footprint limit");
         push(&mut triangles, t)?;
     }
     let mask = Mask::source_triangles(
         triangles,
         Limits {
             bytes: 8 * 1024 * 1024,
+            footprints:8192,
             work: work - scans,
             ..Limits::default()
         },

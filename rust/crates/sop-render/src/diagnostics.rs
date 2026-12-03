@@ -9,6 +9,8 @@ use web_time::Instant;
 pub struct DrawStats {
     pub landmark_draws:u64,pub landmark_triangles:u64,pub landmark_culled:u64,
     pub stop_shelter_draws:u64,pub stop_shelter_fallback_draws:u64,pub shelter_crumb_draws:u64,pub shelter_crumbs:u64,
+    pub fire_engine_instances:u64,
+    pub fire_person_instances:u64,
     pub ambulance_instances:u64,pub medical_person_instances:u64,
     pub ferry_draws:u64,pub ferry_parts:u64,pub ferry_glass_draws:u64,pub ferry_wake_draws:u64,
     pub funicular_draws:u64,pub funicular_parts:u64,pub funicular_glass_draws:u64,
@@ -77,6 +79,7 @@ pub struct DrawStats {
     pub world_culled: u64,
     pub world_hidden: u64,
     pub actor_draws: u64,
+    pub fire_particle_instances:u64,
     pub frontage_board_draws:u64,
     pub city_car_draws: u64,
     pub city_car_instances: u64,

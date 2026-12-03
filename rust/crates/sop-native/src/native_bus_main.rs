@@ -8,6 +8,54 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+/// Source's lost-bus leave after Fires, borrowing the same owners as the
+/// ordinary E path. A pure landing query can wait before any leave/Wallet/ID
+/// mutation; the caller retains its existing late Source cursor.
+#[allow(clippy::too_many_arguments,reason="Actual linear city owners remain separately borrowed")]
+pub(crate) fn late_fire_alight<H:native_motion::HostBodies,E:native_police::Environment>(
+    state:&mut State,bodies:&mut native_police::Bodies<'_,H>,traffic:&mut native_traffic::NativeTraffic,
+    motion:&native_motion::NativeMotion,world:&GroundView<'_>,inspector:&mut Option<native_police::inspector::Inspector>,
+    environment:&E,fire_environment:&native_fire_main::Environment<'_,'_>,crowd:&native_crowd::NativeCrowd,
+    model:&sop_world::models::Model,figures:&sop_world::models::figure_parts::PreparedFigureParts,
+    wardrobe:sop_core::crowd::Wardrobe,epoch:u64,dim:f64,random:&mut dyn FnMut()->f64,
+    wallet:&mut sop_core::money::Wallet,follow:&mut native_follow::NativeFollow,eye:&mut sop_core::camera::EyeCamera,
+)->Result<bool>{
+    let Some(owner)=state.owner.as_ref().filter(|o|o.active())else{return Ok(true);};
+    if !owner.ride.lost(traffic.core_traffic())?{return Ok(true);}
+    let id=owner.ride.vehicle.context("lost bus actual full ID")?;
+    let v=traffic.vehicle(id).or_else(||motion.vehicle(id)).context("lost bus same leased body")?;
+    let exit=owner.ride.exit_at(v)?;
+    let mut preparing=false;
+    let point=sop_world::placement::nearest_walkable(|x,y|{
+        if !native_fire::Environment::scope(fire_environment,[x,y],[x,y],0.)?{
+            preparing=true;anyhow::bail!("late bus landing source preparing");
+        }
+        Ok(world.base_cell(x,y))
+    },exit.position[0],exit.position[1],60.);
+    if preparing{return Ok(false);}
+    let point=point?;
+    let run=inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);
+    if run{
+        for side in [0.,1.,-1.]{let h=exit.heading+side*std::f64::consts::FRAC_PI_2;let d=if side==0.{0.}else{1.5};
+            let p=[point[0]+h.cos()*d,point[1]+h.sin()*d];
+            if !native_fire::Environment::scope(fire_environment,p,p,0.)?{return Ok(false);}
+        }
+    }
+    let route=owner.route_of(id).context("late bus actual Source line")?;
+    let halt=traffic.core_traffic().bus_agent(id).and_then(|a|a.bus()).map_or_else(||owner.last_halt(id).unwrap_or(0),|r|r.stop);
+    state.owner.as_mut().unwrap().leave(traffic,Some(native_buses::Landing{id,route,halt,exit:exit.position,point}))?;
+    let game=bodies.base.game_mut();[game.walker.x,game.walker.y]=point;game.walker.h=exit.heading;
+    game.walker.vx=0.;game.walker.vy=0.;game.walker_support.track(world,point[0],point[1]);
+    state.permit=None;state.ride_at=None;state.pid.leave();
+    if run&&let(Some(i),Some(police))=(inspector.as_mut(),bodies.police.as_deref_mut()){
+        i.update_with_transit(epoch,0.,&*bodies.base,police,traffic,crowd,&fire_environment.stream.navigation,
+            &fire_environment.stream.coverage,environment,dim,wardrobe,model,figures,random,wallet,false,false,false,true)?;
+    }
+    if let Some(i)=inspector{i.cancel_trip();}
+    follow.reset().map_err(|e|anyhow::anyhow!("late bus camera reset: {e:?}"))?;*eye=Default::default();
+    Ok(true)
+}
+
 pub struct Completed {
     scope: Arc<()>,
     epoch: u32,

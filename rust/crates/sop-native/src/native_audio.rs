@@ -569,7 +569,7 @@ pub fn foreground(
     let c = &game.car;
     audio::ForegroundFrame {
         source_dt: dt.clamp(0., 0.05),
-        actor: game.driving.then(|| audio::ForegroundCar {
+        actor: (game.driving&&c.burnt!=Some(true)).then(|| audio::ForegroundCar {
             key,
             kind: audio::engine_kind(
                 c.logical_key(),

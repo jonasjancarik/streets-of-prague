@@ -153,6 +153,58 @@ impl NativeTraffic {
         Ok(receipt)
     }
     #[allow(clippy::too_many_arguments, dead_code)]
+    pub(crate) fn finish_population_with_sources(
+        &mut self,
+        population: Population,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+        on_city_life: impl FnOnce(&CityLife, &mut dyn FnMut() -> f64) -> Result<(), NetworkError>,
+        mut on_bus_refill:Option<&mut BusRefillFn<'_>>,
+        on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,
+    ) -> Result<Receipt, NetworkError> {
+        if !Arc::ptr_eq(&self.population_owner, &population.owner) {
+            return Err(NetworkError::Invalid("foreign native population owner"));
+        }
+        self.check(frame)?;
+        let m = population.meta;
+        if self
+            .pending_population
+            .is_none_or(|p| p.sequence != m.sequence)
+            || self.steps != m.sequence
+            || frame.dt != m.dt
+            || frame.clock != m.clock
+            || frame.density != m.density
+            || std::ptr::from_ref(graph) as usize != m.graph
+            || graph.edges().len() != m.edges
+        {
+            return Err(NetworkError::Invalid("stale native population inputs"));
+        }
+        let mut readiness = Readiness::Vehicles { admission, ready };
+        readiness.validate()?;
+        let mut receipt = Receipt {
+            updated: true,
+            ..Default::default()
+        };
+        let result = self.advance_population_with_sources(
+            graph,
+            world,
+            frame,
+            random,
+            &mut readiness,
+            &mut receipt,
+            on_city_life,
+            &mut on_bus_refill,
+            on_retired,
+        );
+        self.latch(result)?;
+        self.pending_population = None;
+        Ok(receipt)
+    }
+    #[allow(clippy::too_many_arguments, dead_code)]
     pub(crate) fn finish_population_with_buses(
         &mut self,
         population: Population,
@@ -216,7 +268,9 @@ impl NativeTraffic {
         self.advance_population_with_bus(graph,world,frame,random,ready,receipt,on_city_life,&mut None)
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn advance_population_with_bus(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:impl FnOnce(&CityLife,&mut dyn FnMut()->f64)->Result<(),NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>)->Result<(),NetworkError>{
+    pub(super) fn advance_population_with_bus(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:impl FnOnce(&CityLife,&mut dyn FnMut()->f64)->Result<(),NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>)->Result<(),NetworkError>{self.advance_population_with_sources(graph,world,frame,random,ready,receipt,on_city_life,on_bus_refill,&mut|vehicle|{drop(vehicle);Ok(())})}
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn advance_population_with_sources(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:impl FnOnce(&CityLife,&mut dyn FnMut()->f64)->Result<(),NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let g = frame.game;
         // A resource/readiness-interrupted batch resumes its remaining attempts.
         // Population timers freeze while interrupted; real admitted cars still move.
@@ -245,7 +299,7 @@ impl NativeTraffic {
                 }
                 for i in 0..self.retire.len() {
                     let (id, reason) = self.retire[i];
-                    self.recycle(id, reason, receipt)?;
+                    self.recycle(id, reason, receipt,on_retired)?;
                 }
                 self.wanted = self.target(frame.clock, frame.density)?;
                 let mut surplus = self.agents().len().saturating_sub(self.wanted).min(3);
@@ -268,7 +322,7 @@ impl NativeTraffic {
                 }
                 for i in 0..self.retire.len() {
                     let (id, reason) = self.retire[i];
-                    self.recycle(id, reason, receipt)?;
+                    self.recycle(id, reason, receipt,on_retired)?;
                 }
                 let life = CityLife {
                     sequence: self.steps,

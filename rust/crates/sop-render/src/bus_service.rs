@@ -80,7 +80,7 @@ impl Frame {
             ensure!(
                 i.id >> 32 > 0
                     && i.kind < 2
-                    && i.lamps < 128
+                    && i.lamps < 256
                     && i.surface <= 6
                     && i.route < source.metadata.captions.routes.len()
                     && i.slot

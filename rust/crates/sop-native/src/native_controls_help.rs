@@ -7,6 +7,7 @@ pub const ROWS: usize = 15;
 pub enum Mode {
     Foot,
     Car,
+    Fire,
     Bike,
     Moto,
     Tram,
@@ -52,7 +53,7 @@ impl Panel {
         }
         let mode = match context.mode {
             Mode::Foot => t("ON FOOT", "PĚŠKY"),
-            Mode::Car => t("DRIVING", "V AUTĚ"),
+            Mode::Car|Mode::Fire => t("DRIVING", "V AUTĚ"),
             Mode::Bike => t("CYCLING", "NA KOLE"),
             Mode::Moto => t("RIDING", "NA MOTORCE"),
             Mode::Tram => t("TRAM PASSENGER", "CESTUJICI TRAMVAJE"),
@@ -68,7 +69,7 @@ impl Panel {
                 "W / S WALK    A / D MOVE OR TURN",
                 "W / S CHŮZE    A / D POHYB NEBO OTOČENÍ",
             ),
-            Mode::Car => t(
+            Mode::Car|Mode::Fire => t(
                 "W ACCELERATE    S BRAKE / HOLD TO REVERSE",
                 "W PLYN    S BRZDIT / DRŽET PRO COUVÁNÍ",
             ),
@@ -96,12 +97,13 @@ impl Panel {
             "E ENTER / EXIT / INTERACT WHEN NEARBY",
             "E NASTOUPIT / VYSTOUPIT / PŘEDAT ZBLÍZKA",
         ));
-        if matches!(context.mode, Mode::Car) && context.streaming {
+        if matches!(context.mode, Mode::Car|Mode::Fire) && context.streaming {
             self.lines[5].push_str(t(
                 "HOLD SHIFT: LANE ASSIST; A / D PICK NEXT TURN",
                 "DRŽET SHIFT: ASISTENT; A / D DALŠÍ ODBOČENÍ",
             ));
         }
+        if matches!(context.mode,Mode::Fire){self.lines[5].clear();self.lines[5].push_str(t("HOLD F WATER CANNON    X LIGHTS / SIREN","DRŽET F VODNÍ DĚLO    X MAJÁKY / SIRÉNA"));}
         self.lines[6].push_str(t(
             "1 THIRD PERSON    2 OVERHEAD    3 FIRST PERSON",
             "1 TŘETÍ OSOBA    2 SHORA    3 PRVNÍ OSOBA",
@@ -217,6 +219,7 @@ impl crate::App {
                 match self.game.car.logical_key() {
                     "bike" => Mode::Bike,
                     "moto" => Mode::Moto,
+                    "fire" => Mode::Fire,
                     _ => Mode::Car,
                 }
             };

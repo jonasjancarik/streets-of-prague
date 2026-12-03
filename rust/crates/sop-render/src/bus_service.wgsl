@@ -12,6 +12,7 @@ fn bus_swing(p:vec2<f32>,tag:f32,doors:vec4<f32>)->vec2<f32>{if tag<.5||tag>4.5{
  if surface<3u{p=vec3(hinge.x+bus_swing(p.xz-hinge.xy,hinge.z,pose.doors).x,p.y,hinge.y+bus_swing(p.xz-hinge.xy,hinge.z,pose.doors).y);n=vec3(bus_swing(n.xz,hinge.z,pose.doors).x,n.y,bus_swing(n.xz,hinge.z,pose.doors).y);let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);c*=mix(vec3(1.),vec3(.5775804,.005181517,.027320891),own-2.*lamp);if lamp>.5{let flags=u32(pose.control.w);let tail=f32((flags/32u)%4u);lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if (flags/u32(exp2(lamp-1.)))%2u>0u{lit=-1.;c=vec3(.05,.05,.055);}}}
  if surface==3u{let fitted=bus_fittings.drivers[kind];p=(fitted*vec4(p,1.)).xyz;n=normalize((fitted*vec4(n,0.)).xyz);c*=.78;}
  if surface>=4u{let at=bus_fittings.boards[kind*3u+surface-4u];p=(at*vec4(p,1.)).xyz;n=normalize((at*vec4(n,0.)).xyz);}
+ if (u32(pose.control.w)&128u)!=0u{let own=f32(u32(floor(painted))%16u);let baked=colour*mix(vec3(1.),vec3(.5775804,.005181517,.027320891),select(0.,1.,own==1.));let g=.02+.05*(baked.r+baked.g+baked.b)/3.;c=vec3(g,g,g*1.05);lit=0.;}
  let world=pose.model*vec4(p,1.);var o:BusOutput;o.clip=camera.view_projection*world;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.world=world.xyz;o.depth=o.clip.w;o.uv=position.xy+vec2(.5);o.lit=lit;o.surface=surface;o.caption=u32(pose.control.z);return o;
 }
 @fragment fn fs_bus(i:BusOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
