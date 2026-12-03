@@ -34,6 +34,16 @@ ownership. Seven affected Core tests pass (0.06s execution). A small existing-ru
 continuation skips repeated random injury setup and reuses the actual snapshot;
 new live owned drive/save/return still needs the corrected combined executable.
 
+Combined standalone compatibility is now checked across ALL native feature
+targets (strict17.72s). Shared civilian limits are one pure Source contract used
+by Crowd, presentation and contact owners; no application import is required by
+standalone views. Fire motion borrows the real traffic provider through the
+existing bridge, preserving readiness/transform/detach/one-lease order. Focused
+cabin-fixture lint scope records that Fire is consumed in the application route.
+The failed R34/R34b and intermediate strict logs remain separate receipts.
+Three existing R33 clinical views were reviewed: ambulance body/livery is readable
+at street height/TPV/top; crew is occluded, so uniform appearance is still open.
+
 Critical path: Integration qualifies this compatible batch and finishes clinical
 owned driving/save/return; Physics diagnoses the actual scheduled-tram hold;
 World completes Vysehrad and the remaining real landmark families; Transit owns

@@ -12,7 +12,9 @@ use std::{mem::size_of, sync::Arc};
 /// non-default ambient refill. These are instances of the shared FigureKit;
 /// admission belongs to NativeCrowd. Immutable models and the existing shared
 /// GPU instance envelope are reused.
-pub const MAX_PEOPLE: usize = crate::native_crowd::MAX_CIVILIANS;
+#[allow(dead_code, reason = "Each owner consumes its subset of the same pure capacity constants")]
+mod civilian_capacity { include!("native_civilian_capacity.rs"); }
+pub const MAX_PEOPLE: usize = civilian_capacity::MAX_CIVILIANS;
 /// Same shared stream also retains every already-admitted mounted person.
 pub const MAX_PRESENTED_PEOPLE: usize = MAX_PEOPLE + 7;
 

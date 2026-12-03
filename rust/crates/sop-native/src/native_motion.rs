@@ -174,6 +174,12 @@ impl CycleEffects for NoCycleEffects {
 pub enum PairPhase { Preflight, Released, Resolved }
 #[derive(Clone,Copy,Debug)]
 pub struct PairNotice {pub phase:PairPhase,pub a:Key,pub b:Key,pub traffic:bool,pub shunted:bool,pub closing:f64,pub hit:f64}
+/// Real Source ignition detaches the same Traffic lease without contact vacancy.
+/// The application bridge supplies the provider; shared motion has no host dependency.
+pub(crate) trait FireTrafficAccess {
+    fn fire_vehicle(&self, id: CityActorId) -> Option<&CityVehicle>;
+    fn release_source_fire(&mut self, id: CityActorId) -> Option<CityVehicle>;
+}
 pub trait TrafficAccess {
     fn retired_before_contacts(&self,_id:CityActorId)->bool{false}
     fn candidates(&self, center: [f64; 2], radius: f64, out: &mut Candidates) -> Result<(), Error>;
@@ -553,9 +559,9 @@ impl NativeMotion {
         if self.fatal.is_some()||self.advanced||self.standing_pending||self.index(id).is_some(){return Err(Error::Sequence);}
         if id.slot() as usize>=self.indices.len()||self.loose.len()+self.reserved_returns()>=self.limits.loose{return Err(Error::Limit);}Ok(())
     }
-    pub(crate) fn release_source_fire(&mut self,traffic:&mut crate::native_traffic::NativeTraffic,id:CityActorId,ground:&impl Ground)->Result<(),Error>{
+    pub(crate) fn release_source_fire(&mut self,traffic:&mut impl FireTrafficAccess,id:CityActorId,ground:&impl Ground)->Result<(),Error>{
         self.fire_release_ready(id)?;
-        let vehicle=traffic.vehicle(id).ok_or(Error::MissingBody)?;
+        let vehicle=traffic.fire_vehicle(id).ok_or(Error::MissingBody)?;
         let transform=presentation::car_transform(&vehicle.car,&vehicle.support,ground).map_err(|_|Error::MissingBody)?;
         let vehicle=traffic.release_source_fire(id).ok_or(Error::Provider)?;
         let i=self.loose.len();

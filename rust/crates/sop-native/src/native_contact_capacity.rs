@@ -4,7 +4,9 @@ pub const ROAD_PEERS: usize = 32;
 pub const POLICE_CARS: usize = 16;
 // Eight ordinary/mission/ejection places, plus eight lifetime-tagged actual
 // tram driver/alighter and32Fire-driver places. Local storage, never global density.
-pub const CROWD_PEOPLE: usize = 48;
+#[allow(dead_code, reason = "Each owner consumes its subset of the same pure capacity constants")]
+mod civilian_capacity { include!("native_civilian_capacity.rs"); }
+pub const CROWD_PEOPLE: usize = civilian_capacity::MAX_CIVILIANS;
 pub const OFFICERS: usize = 8;
 pub const INSPECTORS: usize = 1;
 // Joint reserved local responder envelope; actual medical/fire consumers own

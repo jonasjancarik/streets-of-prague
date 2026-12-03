@@ -49,6 +49,10 @@ pub enum PresentationReadiness {
     Ready,
     SupportUnavailable,
 }
+impl native_motion::FireTrafficAccess for NativeTraffic {
+    fn fire_vehicle(&self,id:CityActorId)->Option<&CityVehicle>{self.vehicle(id)}
+    fn release_source_fire(&mut self,id:CityActorId)->Option<CityVehicle>{NativeTraffic::release_source_fire(self,id)}
+}
 impl native_motion::StandingTrafficAccess for Access<'_> {
     fn traffic_actors(
         &self,

@@ -182,10 +182,9 @@ pub(crate) struct EjectionInput<'a> {
     pub random: &'a mut dyn FnMut() -> f64,
     pub ready: &'a mut dyn FnMut(&Person) -> bool,
 }
-pub const BASE_PEOPLE: usize = 8;
-pub const TRAM_PEOPLE: usize = 8;
-pub const FIRE_DRIVER_PEOPLE: usize = 32;
-pub const MAX_CIVILIANS: usize = BASE_PEOPLE + TRAM_PEOPLE + FIRE_DRIVER_PEOPLE;
+#[allow(dead_code, reason = "Each owner consumes its subset of the same pure capacity constants")]
+mod civilian_capacity { include!("native_civilian_capacity.rs"); }
+pub use civilian_capacity::{BASE_PEOPLE, TRAM_PEOPLE, FIRE_DRIVER_PEOPLE, MAX_CIVILIANS};
 /// Storage for the actual enabled lifetime owners; ordinary admission stays eight.
 #[allow(dead_code, reason = "Whole Fire Main consumer is integrated with this bounded companion")]
 pub const fn local_capacity(trams: bool, fire: bool) -> usize {

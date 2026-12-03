@@ -1,3 +1,4 @@
+#[allow(dead_code, reason = "Focused cabin fixture; complete Fire cabin is consumed by the application scenario")]
 #[path = "../src/native_vehicle_eye.rs"]
 mod native_vehicle_eye;
 use glam::{DVec3, DVec4};
