@@ -2,6 +2,38 @@
 
 ## Playable integration checkpoint, 3 December
 
+**Ordinary bench lifecycle passes** on R25 `e68489b7`/`ad11cb6c`, receipt
+`1796280078232-22788` (27.31s): real Source foot approach, Hatch entry/run-up,
+same-body standing-to-moving handoff, typed timber audio, TPV/Eye/Overhead and
+paused GPU current-pose recovery. Standing Eye and Overhead/TPV context were
+reviewed; the damaged-car Eye view partly occludes the moved bench, so that is
+not a blanket cockpit/appearance sign-off. Earlier Backend failures stay failed;
+their exact cause was not reproduced by the private replay.
+
+R25 scheduled tram reaches real boarding/ticket/pause recovery and17,420 world
+steps, then holds on canonical wood cold-work accounting. `ff86d871` limits each
+temporary index map to its real authored wood span, avoiding unrelated asset
+vertices while preserving geometry and the65,536 work cap. Actual two-tree and
+mature-crown/contact proofs pass. Funicular's current blocker is the genuine
+seven-rider Crowd work reservation, not the previously repaired terrain/rail
+stages. Transit owns its bounded cold-union fix. Both failed receipts remain.
+
+Bus's required425,185,344B working set plus the largest402,653,184B covered cook
+needs827,838,528B. The old768MiB cache cannot admit it. R2's declared cache is
+now800MiB: the same32MiB added by the full96→128MiB Scene. The non-Scene
+allowance stays672MiB; pure R1/default remain768MiB and GPU512MiB. Exact loans,
+geometry, source validators and admission checks stay enforced, with the mode
+limit exposed in status. This revises the earlier internal768 assumption from
+actual integrated workload; old failed evidence is retained. It is not an RSS,
+whole-city fit or performance qualification claim.
+
+The Home route also completed the real style4 house/frontage pictures after
+board recovery. Its later interwar approach targeted an isolated courtyard edge;
+the actual partial route identifies a real adjacent Source node at5.40m. The
+observer now targets that node and faces the same wall, keeping reached-path,
+collision, distance and current-source requirements. Only the affected view is
+pending; earlier board/house success is preserved separately.
+
 R24 immutable `2a2874f9`/`c9af3fb9` builds pass, but all four cold routes stop
 before gameplay at the same host invoice guard. `886f270c` removes the duplicate
 inline Scene payload and an allowance incorrectly counted as another allocation;

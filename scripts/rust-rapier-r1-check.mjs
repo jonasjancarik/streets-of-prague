@@ -89,7 +89,9 @@ export function neighborStatus(s) {
   assert(p?.requested&&p.compiled&&p.epoch>0&&!p.error&&!p.scene?.fault,'neighbor CPU scene failed');
   assert(u&&u.error===null,`captured neighbor refused: ${JSON.stringify(u)}`);
   sceneBudget(p);
-  assert(p.io.cache_cpu_bytes_including_temporary<=768*1024*1024,'inclusive captured-neighbor CPU bound');
+  const cpuLimit=p.io.cpu_admission?.limit_bytes??768*1024*1024;
+  assert.equal(cpuLimit,(p.io.cpu_admission?.limit_bytes!==undefined&&p.r2_requested&&p.owner_record_reservation_bytes===19*1024*1024?800:768)*1024*1024,'declared neighbor mode budget');
+  assert(p.io.cache_cpu_bytes_including_temporary<=cpuLimit,'inclusive captured-neighbor CPU bound');
   assert(Array.isArray(p.installed)&&p.installed.some(t=>sameTile(t,p.home??[2,1])),'Home collider/pin was lost');
   assert(p.poses.filter(x=>x.detached).every(x=>x.sleeping&&!x.proxy_contact),'sleeping Home prop changed while crossing');
   assert(!u.pending||u.pending.worker_reservation_bytes===384*1024*1024,'wrong upgrade worker reservation');

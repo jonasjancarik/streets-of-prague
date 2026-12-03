@@ -25,6 +25,12 @@ pub(crate) use r1_upgrade::Finished as UpgradeFinished;
 
 /// Source Photo terrain is optional support interest, never a gameplay gate.
 pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
+// Preserve the established non-Scene residency/worker allowance when full R2
+// grows its prepaid Scene from96 to128MiB. This is a declared native bound,
+// not allocator/RSS evidence; pure R1 and the default host retain768MiB.
+fn cpu_budget(r2:bool)->usize{
+    768*1024*1024+crate::native_physics_main::scene_reservation(r2)-crate::native_physics_main::SCENE_RESERVATION
+}
 #[derive(Clone,Copy,serde::Serialize)]
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}
 // Added fixed typed retry metadata and the bounded two worker envelopes.
@@ -372,7 +378,7 @@ impl Streaming {
         let mut cache = Cache::new(Budget {
             tiles: 49,
             jobs: 2,
-            cpu_bytes: 768 * 1024 * 1024,
+            cpu_bytes: cpu_budget(r2),
             gpu_bytes: 512 * 1024 * 1024,
         })?;
         let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
@@ -485,7 +491,7 @@ impl Streaming {
     }
     pub fn cpu_admission_status(&self)->serde_json::Value{
         let rows:Vec<_>=self.cache.residents().filter_map(|r|r.cpu_rejection.map(|rejection|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"rejection":rejection}))).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows})
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),
