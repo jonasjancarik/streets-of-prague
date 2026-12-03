@@ -496,6 +496,11 @@ impl World {
             cut_index = None;
         }
         let mut captured_bores=if source_ground {Some(world.tunnel_index()?)}else{None};
+        let stage_raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
+        macro_rules! stage_scope {($other:expr)=>{{
+            let budget=pavement_budget.as_ref().context("Source stage requires actual worker loan")?.as_ref().map_err(|e|anyhow::anyhow!("Source stage worker: {e:?}"))?;
+            physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr:stage_raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:crate::streaming::checked_bytes($other)?,capture:capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),bores:captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes),limit:budget.phase_limit}
+        }}}
         let mut paved_areas=Mesh::default();
         if !perimeter {
             let mut terrain = if let Some(g) = captured_ground.as_mut() {
@@ -521,7 +526,7 @@ impl World {
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
             world.terrain_triangles = terrain.vertices.len() / 3;
             if let Some(parts) = render_parts.as_deref_mut() {
-                parts.stage_visible(terrain,captured_bores.as_ref())?;
+                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(terrain,captured_bores.as_ref(),scope)?;
             } else {
                 physics::append(&mut world.mesh, terrain, captured)?;
             }
@@ -785,7 +790,7 @@ impl World {
             world.paved=Some(receipt);
             // Areas retain separate semantic materials, so depth policy never
             // changes the legacy road/base geometry or their collider receipt.
-            if captured {render_parts.as_deref_mut().context("paved render output missing")?.stage_visible(areas,captured_bores.as_ref())?;}else{world.mesh.append(areas);}
+            if captured {let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&mesh),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb))]);render_parts.as_deref_mut().context("paved render output missing")?.stage_visible(areas,captured_bores.as_ref(),scope)?;}else{world.mesh.append(areas);}
         }
         if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::Pavement){
             let live=world.retained_bytes().map_err(|_|crate::pavement_laying::Error::Limit).and_then(|world_bytes|crate::pavement_laying::sum_bytes([
@@ -801,7 +806,7 @@ impl World {
         crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundOverlay)?;
         world.surface_triangles = mesh.vertices.len() / 3 + world.paved.filter(|r|r.error.is_none()).map_or(0,|r|r.stats.triangles);
         if captured {
-            render_parts.as_deref_mut().context("captured render output missing")?.stage_visible(mesh,captured_bores.as_ref())?;
+            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb))]);render_parts.as_deref_mut().context("captured render output missing")?.stage_visible(mesh,captured_bores.as_ref(),scope)?;
         } else {
             world.mesh.append(mesh);
         }
@@ -809,7 +814,7 @@ impl World {
             crate::render_roles::mark(&mut g.kerb, crate::render_roles::Role::GroundKerb)?;
             world.surface_triangles += g.kerb.vertices.len() / 3;
             if let Some(parts) = render_parts.as_deref_mut() {
-                parts.stage(g.kerb)?;
+                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage(g.kerb,scope)?;
             } else {
                 physics::append(&mut world.mesh, g.kerb, captured)?;
             }

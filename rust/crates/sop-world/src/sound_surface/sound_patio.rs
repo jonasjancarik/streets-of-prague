@@ -1,6 +1,6 @@
 use super::{Error, Polygon, Result, SoundTile, distance, in_ring};
 use std::collections::BTreeMap;
-fn hash(s: &str) -> f64 {
+pub(super) fn hash(s: &str) -> f64 {
     let mut h = 2166136261u32;
     for u in s.encode_utf16() {
         h ^= u32::from(u);

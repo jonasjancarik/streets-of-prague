@@ -2,6 +2,14 @@
 //! with the existing full-attribute Chunk partition before later raw components.
 //! This output MUST accompany the scratch World until the final ChunkArc commit.
 use super::*;
+/// Snapshot of the real cold Source caller, after clipping/kerb scratch drops.
+/// Metadata/container estimates stay conservative; shared model data is billed once.
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct StageScope {
+ pub external:usize,pub world:usize,pub model_alias:usize,pub raw_ipr:usize,
+ pub buildings:usize,pub stairs:usize,pub other_meshes:usize,pub capture:usize,pub bores:usize,pub limit:usize,
+}
+impl StageScope{fn child(self)->Result<usize>{Ok(self.limit.checked_sub(self.held()?).context("Source stage remaining worker loan")?.min(192*1024*1024))}fn held(self)->Result<usize>{ensure!(self.limit<=crate::tile_job::physics_budget::WORKER_BYTES,"Source stage actual worker loan");crate::streaming::checked_bytes([self.external.checked_sub(self.model_alias).context("Source stage model alias invoice")?,self.world,self.raw_ipr,self.buildings,self.stairs,self.other_meshes,self.capture,self.bores])}}
 #[derive(Default)]
 pub(crate) struct RenderParts {
     chunks: Vec<crate::chunks::Chunk>,
@@ -14,16 +22,17 @@ impl RenderParts {
         &mut self,
         mesh: Mesh,
         bores: Option<&crate::tunnel_earth::Index>,
+        scope:StageScope,
     ) -> Result<()> {
         let mesh = if let Some(index) = bores {
-            let available = (128usize * 1024 * 1024)
+            let available = scope.child()?.min(128*1024*1024)
                 .checked_sub(self.retained_bytes())
                 .context("R1 staged tunnel phase budget")?;
             crate::tunnel_earth::split_captured(mesh, index, available)?
         } else {
             mesh
         };
-        self.stage(mesh)
+        self.stage(mesh,scope)
     }
     pub(crate) fn retained_bytes(&self) -> usize {
         self.chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>()
@@ -33,7 +42,7 @@ impl RenderParts {
                 .map(crate::chunks::Chunk::retained_bytes)
                 .sum::<usize>()
     }
-    pub(crate) fn stage(&mut self, mesh: Mesh) -> Result<()> {
+    pub(crate) fn stage(&mut self, mesh: Mesh, scope:StageScope) -> Result<()> {
         ensure!(
             mesh.vertices.len() <= 262_144,
             "R1 component raw corner limit"
@@ -46,9 +55,9 @@ impl RenderParts {
             self.processed_corners <= 3 * 262_144,
             "R1 processed render triangle limit"
         );
-        self.partition(mesh, 128 * 1024 * 1024)
+        self.partition(mesh, scope.child()?,Some(scope))
     }
-    fn partition(&mut self, mesh: Mesh, budget: usize) -> Result<()> {
+    fn partition(&mut self, mesh: Mesh, budget: usize,scope:Option<StageScope>) -> Result<()> {
         #[cfg(test)]
         self.reference.append(Mesh {
             vertices: mesh.vertices.clone(),
@@ -85,9 +94,12 @@ impl RenderParts {
             .retained_bytes()
             .checked_add(self.chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>())
             .context("R1 staged record growth overflow")?
+            .checked_add(crate::pavement_laying::mesh_bytes(&mesh))
+            .context("R1 component actual input owner overflow")?
             .checked_add(mesh.vertices.len() * 640)
             .context("R1 component partition overflow")?;
-        ensure!(next <= budget, "R1 staged partition budget");
+        ensure!(next <= budget,"R1 staged partition budget: role={:?} corners={} vertex_capacity={} input={} retained_parts={} need={next} child_limit={budget} caller={scope:?} caller_held={:?}",mesh.render_roles.first().map(|r|r.role),mesh.vertices.len(),mesh.vertices.capacity(),crate::pavement_laying::mesh_bytes(&mesh),self.retained_bytes(),scope.map(StageScope::held).transpose()?);
+        if let Some(scope)=scope{let whole=scope.held()?.checked_add(next).context("Source complete stage overlap overflow")?;ensure!(whole<=scope.limit,"Source complete stage exceeds actual worker: {whole}/{}",scope.limit);}
         let mut chunks = crate::chunks::partition_exact(&mesh, 64.)?;
         #[cfg(test)]
         prove_attributes(&mesh, &chunks);
@@ -119,7 +131,7 @@ impl RenderParts {
                 "R1 processed render triangle limit"
             );
         }
-        self.partition(mesh, budget)?;
+        self.partition(mesh, budget,None)?;
         #[cfg(test)]
         {
             let reference = crate::chunks::partition_exact(&self.reference, 64.)?;
