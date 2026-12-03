@@ -1,4 +1,4 @@
-//! Complete actual Source ambulance and male10 medic role. Preparing assets
+//! Complete actual Source ambulance and male10/female05 medic roles. Preparing assets
 //! acquires no patient, city identity, driver, solver or graphical readiness.
 use crate::assets::Assets as Source;
 use anyhow::{Context, Result, ensure};
@@ -13,7 +13,7 @@ use std::sync::{
 
 pub struct Assets {
     pub body: PreparedAmbulance,
-    pub medic: PreparedAvatar,
+    pub medics: [PreparedAvatar; 2],
 }
 impl Assets {
     pub async fn prepare(source: &Source, cancel: &AtomicBool) -> Result<Arc<Self>> {
@@ -31,25 +31,62 @@ impl Assets {
         let motion = input(source, "rocketbox/clips.bin", &mut left, cancel).await?;
         let actions = input(source, "rocketbox/actions.bin", &mut left, cancel).await?;
         let medic = PreparedAvatar::prepare_medic(&glb, &uniform, &motion, &actions)?;
+        drop(glb);
+        drop(uniform);
+        let female_glb = input(source, "rocketbox/female-adult-05.glb", &mut left, cancel).await?;
+        let female_uniform = input(
+            source,
+            "rocketbox/medic-female-adult-05.ktx2",
+            &mut left,
+            cancel,
+        )
+        .await?;
+        let female = PreparedAvatar::prepare_medic_member(
+            1,
+            &female_glb,
+            &female_uniform,
+            &motion,
+            &actions,
+        )?;
         ensure!(
-            medic.clips.index("attend").is_some(),
+            [&medic, &female]
+                .into_iter()
+                .all(|m| m.clips.index("attend").is_some()),
             "actual medic attend action missing"
         );
         ensure!(!cancel.load(Ordering::Acquire), "medical assets cancelled");
-        Ok(Arc::new(Self { body, medic }))
+        Ok(Arc::new(Self {
+            body,
+            medics: [medic, female],
+        }))
+    }
+    pub fn medic(&self, member: u8) -> &PreparedAvatar {
+        &self.medics[usize::from(member) % 2]
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             - std::mem::size_of::<PreparedAmbulance>()
-            - std::mem::size_of::<PreparedAvatar>()
+            - 2 * std::mem::size_of::<PreparedAvatar>()
             + self.body.retained_bytes()
-            + self.medic.retained_bytes()
+            + self
+                .medics
+                .iter()
+                .map(PreparedAvatar::retained_bytes)
+                .sum::<usize>()
             + 2 * std::mem::size_of::<usize>()
     }
     pub fn staging_bound() -> usize {
         // The encoded aggregate is checked before each read. Keep the existing
         // complete model and avatar construction bounds; no hidden cold scratch.
-        PREPARATION_PEAK_BYTES + MAX_FOREGROUND_AVATAR_CPU_BYTES + 16 * 1024 * 1024
+        // Model preparation finishes before roles start. The sequential second
+        // role holds body<=16MiB +first role<=64MiB +current role64MiB +encoded
+        // inputs<=16MiB =160MiB, inside the existing208MiB escaping permit.
+        const BOUND: usize =
+            PREPARATION_PEAK_BYTES + MAX_FOREGROUND_AVATAR_CPU_BYTES + 16 * 1024 * 1024;
+        const _: () = assert!(
+            16 * 1024 * 1024 + 2 * MAX_FOREGROUND_AVATAR_CPU_BYTES + 16 * 1024 * 1024 <= BOUND
+        );
+        BOUND
     }
 }
 async fn input(

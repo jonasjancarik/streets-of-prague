@@ -131,6 +131,7 @@ pub(crate) struct State {
     calls: Vec<Waiting>,
     pub(crate) scratch: Scratch,
     packets: Vec<(CityActorId, AvatarDrawPacket)>,
+    packet_ranges: [std::ops::Range<usize>; 2],
     events: Vec<Event>,
     totals: [u64; 7],
     last_case: Option<(CityActorId, CityActorId)>,
@@ -194,6 +195,7 @@ impl State {
             crew: Vec::with_capacity(population),
             calls: Vec::with_capacity(CALL_BYTES / std::mem::size_of::<Waiting>()),
             packets: Vec::with_capacity(population),
+            packet_ranges: [0..0, 0..0],
             events: Vec::with_capacity(population * 2 + 32),
             totals: [0; 7],
             last_case: None,
@@ -882,20 +884,28 @@ impl State {
         visible: impl Fn(&Medic) -> bool,
     ) -> Result<(), NetworkError> {
         self.packets.clear();
-        for medic in &self.crew {
-            if !visible(medic) {
-                continue;
+        for member in 0..2 {
+            let start = self.packets.len();
+            for medic in self
+                .crew
+                .iter()
+                .filter(|m| usize::from(m.policy.member) == member)
+            {
+                if !visible(medic) {
+                    continue;
+                }
+                let packet = self
+                    .scratch
+                    .packet(&self.assets, medic, life_size)
+                    .map_err(|_| NetworkError::Invalid("medical actual Source picture"))?;
+                self.packets.push((medic.id(), packet));
             }
-            let packet = self
-                .scratch
-                .packet(&self.assets, medic, life_size)
-                .map_err(|_| NetworkError::Invalid("medical actual Source picture"))?;
-            self.packets.push((medic.id(), packet));
+            self.packet_ranges[member] = start..self.packets.len();
         }
         Ok(())
     }
-    pub fn pictures(&self) -> &[(CityActorId, AvatarDrawPacket)] {
-        &self.packets
+    pub fn pictures(&self, member: usize) -> &[(CityActorId, AvatarDrawPacket)] {
+        &self.packets[self.packet_ranges[member].clone()]
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"source_ambulance","stamp":self.completed,"totals":{"dispatched":self.totals[0],"crew_out":self.totals[1],"revived":self.totals[2],"loaded":self.totals[3],"returned":self.totals[4],"retired":self.totals[5],"taken":self.totals[6]},"last_case":self.last_case,"held_prefix":self.credit.map(|c|c.stamp),

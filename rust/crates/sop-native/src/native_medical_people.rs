@@ -48,7 +48,7 @@ impl Prepared {
             return Err(NetworkError::Invalid("medical actual exit support"));
         }
         let policy = Policy::new(member, point, memo.car.heading, spot)?;
-        if assets.medic.clips.index("attend").is_none() {
+        if assets.medic(member).clips.index("attend").is_none() {
             return Err(NetworkError::Invalid("actual medic attend action"));
         }
         Ok(Self {

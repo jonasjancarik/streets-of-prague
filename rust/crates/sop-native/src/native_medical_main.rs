@@ -184,17 +184,20 @@ impl<'a, 'b> native_medical::Environment for Environment<'a, 'b> {
         people: usize,
     ) -> Result<bool, NetworkError> {
         if !assets.body.owns(&self.assets.body.identity())
-            || !assets
-                .medic
-                .source
-                .owns(&self.assets.medic.source.identity())
+            || !(0..2).all(|member| {
+                assets.medics[member]
+                    .source
+                    .owns(&self.assets.medics[member].source.identity())
+            })
             || people > self.population
         {
             return Err(NetworkError::Invalid("medical real model/population owner"));
         }
         Ok(self.renderer.is_some_and(|r| {
             r.ambulances_ready(&assets.body)
-                && r.medical_people_ready(&assets.medic.source, self.population)
+                && (0..2).all(|member| {
+                    r.medical_people_ready(member, &assets.medics[member].source, self.population)
+                })
         }))
     }
     fn scope(&self, a: [f64; 2], b: [f64; 2], padding: f64) -> Result<bool, NetworkError> {
@@ -311,9 +314,13 @@ impl App {
             return Ok(());
         };
         if !gpu.renderer.ambulances_ready(&owner.assets().body)
-            || !gpu
-                .renderer
-                .medical_people_ready(&owner.assets().medic.source, 1024)
+            || !(0..2).all(|member| {
+                gpu.renderer.medical_people_ready(
+                    member,
+                    &owner.assets().medics[member].source,
+                    1024,
+                )
+            })
         {
             return Ok(());
         }
@@ -472,9 +479,10 @@ impl App {
         };
         if let Some(gpu) = &mut self.gpu {
             let ready = gpu.renderer.ambulances_ready(&assets.body)
-                && gpu
-                    .renderer
-                    .medical_people_ready(&assets.medic.source, 1024);
+                && (0..2).all(|member| {
+                    gpu.renderer
+                        .medical_people_ready(member, &assets.medics[member].source, 1024)
+                });
             if !ready
                 && !self
                     .medical
@@ -499,20 +507,20 @@ impl App {
                 self.medical.gpu_attempt = Some(gpu.renderer.owner_stamp());
                 let result = self.runtime.block_on(async {
                     let body = gpu.renderer.prepare_ambulances(&assets.body).await?;
-                    let people = gpu
-                        .renderer
-                        .prepare_medical_people(&assets.medic, 1024)
-                        .await?;
                     gpu.renderer.install_ambulances(body, &assets.body)?;
-                    gpu.renderer
-                        .install_medical_people(people, &assets.medic.source)
+                    for (member, role) in assets.medics.iter().enumerate() {
+                        let people = gpu.renderer.prepare_medical_people(role, 1024).await?;
+                        gpu.renderer
+                            .install_medical_people(member, people, &role.source)?;
+                    }
+                    Ok::<(), anyhow::Error>(())
                 });
                 self.medical.gpu_error = result.err().map(|e| format!("{e:#}"));
             }
             let gpu_cpu = gpu.renderer.ambulance_status().map_or(0, |p| p.cpu)
                 + gpu.renderer.medical_people_status().map_or(0, |p| p.cpu);
             ensure!(
-                gpu_cpu <= 8 * 1024 * 1024,
+                gpu_cpu <= 16 * 1024 * 1024,
                 "medical actual retained renderer CPU invoice"
             );
             if !self.medical.compact

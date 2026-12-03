@@ -1132,7 +1132,7 @@ impl App {
                         return ready.basic()&&ready.detailed&&gpu.renderer.detailed_avatar_active()
                             && self.cycle_visuals.as_ref().is_some_and(|v|v.assets.owns(&mvp.avatar));
                     }
-                    if vehicle.empty_source_ambulance(){return self.options.ambulances&&self.medical.assets.as_ref().is_some_and(|a|gpu.renderer.ambulances_ready(&a.body)&&gpu.renderer.medical_people_ready(&a.medic.source,1024));}
+                    if vehicle.empty_source_ambulance(){return self.options.ambulances&&self.medical.assets.as_ref().is_some_and(|a|gpu.renderer.ambulances_ready(&a.body)&&(0..2).all(|member|gpu.renderer.medical_people_ready(member,&a.medics[member].source,1024)));}
                     if vehicle.empty_source_bus(){return self.options.rapier_r2&&self.bus_service.owner.as_ref().is_some_and(|b|gpu.renderer.buses_ready(&b.assets.models));}
                     let result = (|| -> Result<_> {
                         controlled_view.can_adopt(self.scene_epoch)?;
