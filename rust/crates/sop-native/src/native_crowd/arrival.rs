@@ -8,7 +8,7 @@ pub struct Receipt {
     pub kept: usize,
     pub unpicked: usize,
     pub held: usize,
-    moved_ids: [Option<CityActorId>; 8],
+    moved_ids: [Option<CityActorId>; 16],
     #[serde(skip)]
     owner: std::sync::Arc<()>,
 }
@@ -48,7 +48,7 @@ impl NativeCrowd {
         }
         let graph = sampler.graph();
         let kept = self.mission.as_ref().and_then(|r| r.active);
-        let mut actors = [None; 8];
+        let mut actors = [None; 16];
         for (i, p) in self.core.people().iter().enumerate() {
             actors[i] = Some(p.id());
         }
@@ -63,7 +63,7 @@ impl NativeCrowd {
             kept: 0,
             unpicked: 0,
             held: 0,
-            moved_ids: [None; 8],
+            moved_ids: [None; 16],
             owner: self.mission_owner.clone(),
         };
         for id in actors.into_iter().flatten() {

@@ -743,7 +743,7 @@ impl NativePersonContacts {
                     [game.walker.x, game.walker.y]
                 }
             };
-            let people: [Option<CityActorId>; 8] =
+            let people: [Option<CityActorId>; 16] =
                 std::array::from_fn(|i| crowd.contact_people().nth(i).map(|p| p.0));
             for id in people.into_iter().flatten() {
                 self.charge()?;

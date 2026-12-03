@@ -21,7 +21,9 @@ pub use waiting::Hold;
 pub use rider_preflight::SpawnRegionReceipt;
 pub use passenger::ParkedPerson;
 pub type Error = NetworkError;
-const MAX_PEOPLE: usize = 8;
+// Local storage only; Native keeps its ordinary admission at eight and tags
+// the extra eight exclusively for actual tram driver/alighter lifetimes.
+const MAX_PEOPLE: usize = 16;
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub people: usize,

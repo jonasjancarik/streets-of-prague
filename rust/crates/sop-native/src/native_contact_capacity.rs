@@ -2,7 +2,7 @@
 //! Owned city bodies are removed from peers; Original has no city lease.
 pub const ROAD_PEERS: usize = 32;
 pub const POLICE_CARS: usize = 16;
-pub const CROWD_PEOPLE: usize = 8;
+pub const CROWD_PEOPLE: usize = 16;
 pub const OFFICERS: usize = 8;
 pub const INSPECTORS: usize = 1;
 // Joint reserved local responder envelope; actual medical/fire consumers own

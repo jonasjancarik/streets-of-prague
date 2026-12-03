@@ -112,10 +112,10 @@ impl TrackNet {
                 straight = i;
             }
         }
-        let mut out = vec![OptionTurn {
+        let mut out = Vec::with_capacity(3);out.push(OptionTurn {
             turn: 0,
             node: scored[straight].0,
-        }];
+        });
         let mut left = None;
         let mut right = None;
         for (i, &(_, a)) in scored.iter().enumerate() {
@@ -310,7 +310,7 @@ impl Drive {
             pending: None,
             turning: 0.,
             _memory: budget.reserve_memory(
-                size_of::<Self>() - size_of::<Route>() + 3 * size_of::<OptionTurn>(),
+                size_of::<Self>() - size_of::<Route>() + 6 * size_of::<OptionTurn>()+net.outs.iter().map(Vec::len).max().unwrap_or(0)*size_of::<(usize,f64)>(),
             )?,
         };
         drive.extend(start, net)?;

@@ -13,6 +13,9 @@ use sop_world::{models::tram_service::PreparedTrams, tram_service::PreparedServi
 use std::{mem::size_of, sync::Arc};
 #[path="native_tram_passengers.rs"]
 mod passengers;
+#[cfg(test)]
+#[path="native_tram_driving_tests.rs"]
+mod driving_tests;
 #[cfg(all(test,feature="rapier-physics"))]
 #[path="native_tram_physics_tests.rs"]
 mod physics_tests;
@@ -197,7 +200,7 @@ impl State {
             let root=glam::DMat4::from_translation(glam::dvec3(xy[0],(hf+hb)/2.,-xy[1]))*glam::DMat4::from_rotation_y((a.y-b.y).atan2(a.x-b.x))*glam::DMat4::from_rotation_z((hf-hb).atan2(2.*spec.pivot));
             let eye=root.transform_point3(glam::dvec3(seat[0]+0.1,seat[1]+0.78,seat[2]));return Ok(Some(eye.to_array()));
         }
-        let p=v.parts[2];if !world.ready(p.x,p.y){return Ok(None);}Ok(Some([p.x+p.angle.cos()*3.6,world.height(p.x,p.y)+2.1,-p.y-p.angle.sin()*3.6]))
+        anyhow::bail!("actual canonical tram cab has no authored driver seat")
     }
     pub fn prepare_takeover(&mut self,budget:&GraphBudget)->Result<(sop_core::trams::manual::Drive,f64)>{
         ensure!(self.active()&&!self.driving(),"actual tram passenger takeover");self.service.reserve_takeover()?;

@@ -1015,20 +1015,7 @@ fn place_on(line: &Line, v: &mut Actor) {
     v.parts = parts;
     v.moved = true;
 }
-/*
-    for (n, p) in v.parts.iter_mut().enumerate() {
-        let o = (n as f64 - 1.) * STEP;
-        let a = line.at(v.station + o - BOGIE);
-        let b = line.at(v.station + o + BOGIE);
-        *p = Part {
-            x: (a.x + b.x) / 2.,
-            y: (a.y + b.y) / 2.,
-            angle: (b.y - a.y).atan2(b.x - a.x),
-        };
-    }
-    v.moved = true;
-}
-*/
+
 /// A disjoint borrow of the same real ordered population. No Actor is cloned,
 /// removed, replaced or moved into a speculative owner to step it.
 struct RailStep<'a> {

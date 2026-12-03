@@ -196,7 +196,7 @@ impl Pictures {
                 (row.opening + if doors { dt * 1.25 } else { -dt * 1.25 }).clamp(0., 1.)
             };
             row.detailed = detailed;
-            let destination = usize::from(line.headsign(v.station) == line.to);
+            let destination = usize::from(v.manual.is_some()||line.headsign(v.station) == line.to);
             for (part, spec) in model.sections.iter().enumerate() {
                 let c = v.station + model.length / 2. - spec.front - spec.length / 2.;
                 let a = service.path_at(v,c + spec.pivot);
@@ -255,7 +255,7 @@ impl Pictures {
                     if let Some(d) = spec.numbers {
                         push(d, Surface::Fleet, rigid)?
                     }
-                    if part == 0
+                    if part == 0 && !(v.manual.is_some()&&v.rider)
                         && let Some(seat) = spec.driver
                     {
                         push(

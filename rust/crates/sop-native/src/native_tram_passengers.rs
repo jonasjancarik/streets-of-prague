@@ -29,6 +29,8 @@ pub struct Passengers {
     pub next: Option<(usize, f64)>,
     pub at: Option<usize>,
     look_t: f64,
+    step_dt: Option<f64>,
+    open_requested: Option<TramId>,
     _memory: GraphMemory,
 }
 fn key(p: Part) -> i64 {
@@ -68,7 +70,7 @@ impl Passengers {
             pending: None,
             next: None,
             at: None,
-            look_t: 0.,
+            look_t: 0.,step_dt:None,open_requested:None,
             _memory: memory,
         })
     }
@@ -123,11 +125,12 @@ impl Passengers {
         let s = self.stops[n];
         &service.lines()[s.route].halts[s.halt].name
     }
+    pub(crate) fn open_pending(&self)->bool{self.open_requested.is_some()}
     pub fn open(
         &mut self,
         service: &mut Service,
         id: TramId,
-        crowd: &NativeCrowd,
+        crowd: &mut NativeCrowd,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<bool> {
         if self.vehicle.is_some()
@@ -138,15 +141,18 @@ impl Passengers {
         {
             return Ok(false);
         }
+        if crowd.tram_available()<7 || crowd.pending().is_some() {self.open_requested=Some(id);return Ok(false);}
+        self.open_requested=None;
         let v = service.actor(id).unwrap();
         let mid = v.parts[1];
-        self.vehicle = Some(id);
+        self.vehicle = Some(id);self.step_dt=None;
         self.on = 0;
         self.off = 0;
         self.timer = 0.;
         self.spawn_t = 0.;
         self.pending = None;
         self.leaving = 1 + (random() * 7.).floor() as usize;
+        ensure!(crowd.reserve_tram_wave(self.leaving),"actual tram alighter wave capacity");
         let mut people = crowd
             .tram_candidates()
             .filter(|(_, p, state, free)| {
@@ -182,7 +188,7 @@ impl Passengers {
             d.doors = false;
         }
         self.vehicle = None;
-        self.pending = None;
+        self.pending = None;self.step_dt=None;self.open_requested=None;
         crowd.tram_cancel_spawn();
         Ok(())
     }
@@ -203,20 +209,17 @@ impl Passengers {
         waiting: bool,
         random: &mut dyn FnMut() -> f64,
         ready: &mut dyn FnMut(&sop_core::crowd::Person) -> bool,
-    ) -> Result<()> {
-        if let Some(id) = active.filter(|id| service.driven(*id)) {
-            if let Some(d) = service.actor_mut(id).and_then(|v| v.manual.as_mut()) {
+    ) -> Result<bool> {
+        if let Some(id)=self.open_requested{
+            if active!=Some(id)||!service.driven(id)||service.actor(id).is_none_or(|v|v.speed>0.3)||self.at_vehicle(service,id).is_none(){self.open_requested=None;}
+            else if crowd.tram_available()>=7{self.open(service,id,crowd,random)?;}
+        }
+        if let Some(id) = active.filter(|id| service.driven(*id))
+            && let Some(d) = service.actor_mut(id).and_then(|v| v.manual.as_mut()) {
                 d.locked = self.vehicle == Some(id);
-            }
-            self.look_t -= dt;
-            if self.look_t < 0. {
-                self.look_t = 0.25;
-                self.next = self.ahead(service, id);
-                self.at = self.at_vehicle(service, id);
-            }
         }
         let Some(id) = self.vehicle else {
-            return Ok(());
+            self.look(service,active,dt);return Ok(true);
         };
         let v = service
             .actor(id)
@@ -226,8 +229,8 @@ impl Passengers {
             y: p.y - p.angle.cos() * 1.6,
             angle: p.angle,
         });
-        self.timer += dt;
-        self.spawn_t -= dt;
+        if let Some(previous)=self.step_dt{ensure!(previous==dt,"actual tram door fixed credit");}
+        else{self.timer += dt;self.spawn_t -= dt;self.step_dt=Some(dt);}
         if self.pending.is_some() || self.leaving > 0 && self.spawn_t <= 0. {
             let door = if let Some(p) = self.pending {
                 p
@@ -253,7 +256,7 @@ impl Passengers {
                 self.pending = None;
                 self.leaving -= 1;
                 self.off += 1;
-            }
+            }else{return Ok(false);}
         }
         let mut i = 0;
         while i < self.boarding.len() {
@@ -296,9 +299,12 @@ impl Passengers {
         {
             self.close(service, crowd)?;
         }
-        Ok(())
+        self.step_dt=None;self.look(service,active,dt);Ok(true)
+    }
+    fn look(&mut self,service:&Service,active:Option<TramId>,dt:f64){
+        if let Some(id)=active.filter(|id|service.driven(*id)){self.look_t-=dt;if self.look_t<0.{self.look_t=0.25;self.next=self.ahead(service,id);self.at=self.at_vehicle(service,id);}}
     }
     pub fn status(&self, service: &Service) -> serde_json::Value {
-        serde_json::json!({"vehicle":self.vehicle,"doors":self.vehicle.is_some(),"on":self.on,"off":self.off,"leaving":self.leaving,"timer":self.timer,"boarding":self.boarding,"pending":self.pending.is_some(),"at":self.at.map(|n|self.name(service,n)),"next":self.next.map(|(n,d)|serde_json::json!({"name":self.name(service,n),"distance":d}))})
+        serde_json::json!({"vehicle":self.vehicle,"doors":self.vehicle.is_some(),"on":self.on,"off":self.off,"leaving":self.leaving,"timer":self.timer,"boarding":self.boarding,"pending":self.pending.is_some(),"fixed_credit":self.step_dt,"open_capacity_wait":self.open_requested,"at":self.at.map(|n|self.name(service,n)),"next":self.next.map(|(n,d)|serde_json::json!({"name":self.name(service,n),"distance":d}))})
     }
 }

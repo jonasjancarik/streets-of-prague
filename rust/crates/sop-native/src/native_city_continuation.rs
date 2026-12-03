@@ -3,6 +3,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
     Medical,
+    TramDoors,
     Contacts,
 }
 #[derive(Clone, Copy, Debug)]

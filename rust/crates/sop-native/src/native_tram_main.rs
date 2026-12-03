@@ -80,8 +80,10 @@ pub struct Candidate {
     _staging: Option<TemporaryCpu>,
 }
 pub struct State {
+    driver_record_memory:Option<GraphMemory>,
+    driver_record_budget:Option<GraphBudget>,
     pub(crate) takeover:Option<crate::native_tram_driver_main::Takeover>,
-    pub(super) takeover_requested:bool,
+    pub(super) takeover_requested:Option<crate::native_tram_driver_main::Target>,
     pub owner: Option<native_tram_service::State>,
     frame: Option<TransitFrame>,
     pub world_step: bool,
@@ -110,7 +112,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            takeover:None,takeover_requested:false,
+            takeover:None,takeover_requested:None,driver_record_memory:None,driver_record_budget:None,
             owner: None,
             frame: None,
             world_step: false,
@@ -165,7 +167,7 @@ impl State {
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release)
         }
-        self.owner = None;self.takeover_requested=false;self.takeover=None;
+        self.owner = None;self.takeover_requested=None;self.takeover=None;self.driver_record_memory=None;self.driver_record_budget=None;
         self.permit = None;
         self.ride_at = None;
         self.frame = None;
@@ -193,6 +195,12 @@ impl State {
             self.map = Arc::downgrade(index);
         } else if self.epoch != epoch {
             self.rebind(epoch)
+        }
+        if self.driver_record_budget.as_ref().is_none_or(|old|!old.same_owner(budget)){self.driver_record_memory=None;self.driver_record_budget=None;}
+        if self.driver_record_memory.is_none(){
+            let bytes=std::mem::size_of::<Option<crate::native_tram_driver_main::Takeover>>()+std::mem::size_of::<Option<crate::native_tram_driver_main::Target>>()+std::mem::size_of::<Option<GraphMemory>>();
+            self.driver_record_memory=match budget.reserve_memory(bytes){Ok(credit)=>Some(credit),Err(_)=>{self.hold=Some("tram_driver_record_credit");return Ok(None);}};
+            self.driver_record_budget=Some(budget.clone());
         }
         if self.prepared.is_some() || self.pending.is_some() || self.error.is_some() {
             return Ok(None);
@@ -387,7 +395,7 @@ impl State {
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
         #[cfg(not(feature="rapier-physics"))] let fixed_remainder:Option<f64>=None;
-        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"takeover_pending":self.takeover.is_some()||self.takeover_requested,"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["F_driving","ambient_stop_queues","rapier_tram_interoperability_acceptance"]})
+        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["F_driving","ambient_stop_queues","rapier_tram_interoperability_acceptance"]})
     }
 }
 impl App {
@@ -431,6 +439,10 @@ impl App {
             )
         {
             return Ok(false);
+        }
+        if self.options.trams&&self.contact_record.is_none(){
+            if !stream.navigation.city_hold_ready(){self.tram_service.hold=Some("tram_door_continuation_credit");return Ok(false);}
+            self.contact_record=match stream.navigation.drive.budget().reserve_memory(native_city_continuation::contact_record_bytes()){Ok(credit)=>Some(credit),Err(_)=>{self.tram_service.hold=Some("tram_door_continuation_credit");return Ok(false);}};
         }
         if self.tram_service.frame.is_none() {
             anyhow::ensure!(
@@ -553,7 +565,7 @@ impl App {
             if owner.driving()&&self.keys.contains(&KeyCode::KeyQ){owner.horn_t-=frame.steps.real_dt;if owner.horn_t<0.{owner.horn_t=0.5;let v=owner.ride.actual(&owner.service)?;let p=v.parts[0];if let Some(crowd)=&mut self.city_crowd{crowd.tram_scare([p.x+p.angle.cos()*14.,p.y+p.angle.sin()*14.],&mut||self.random.draw())?;}}}
         }
         self.finish_tram_frame()?;
-        if self.tram_service.takeover_requested{self.tram_service.takeover_requested=false;self.tram_takeover()?;}
+        if self.tram_service.takeover_requested.is_some(){self.tram_takeover()?;}
         self.finish_bus_frame()?;
         self.finish_funicular_frame()?;
         self.tram_service.completed_frames += 1;
@@ -759,6 +771,7 @@ impl App {
         anyhow::ensure!(
             self.options.trams
                 && !self.game.paused
+                && self.city_continuation.is_none()&&self.tram_service.takeover.is_none()
                 && !self.menu_loading
                 && self.pending_restore.is_none()
                 && !self.photo.active()
@@ -804,6 +817,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|o| o.board.selected().is_some()));
         }
+        if self.tram_service.takeover.is_some(){return Ok(true);}
         if key==KeyCode::KeyF{return self.tram_takeover();}
         if self.tram_service.owner.as_ref().is_some_and(|o|o.driving()){
             return self.tram_driver_key(key);

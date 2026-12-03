@@ -1,5 +1,7 @@
 //! Ordinary F/X/Q and the actual Source driver exit/crime transaction.
 use super::*;
+#[derive(Clone,Copy)]
+pub(crate) struct Target{pub epoch:u32,pub id:sop_core::trams::TramId,pub region:Option<[[f64;2];2]>}
 pub(crate) struct Takeover {
     epoch: u32,
     id: sop_core::trams::TramId,
@@ -9,15 +11,19 @@ pub(crate) struct Takeover {
     exit: native_crowd::DriverExit,
     speed: f64,
     crime: [f64; 2],
+    cursor:Option<sop_core::crowd::SpawnAtCursor>,
+    region:Option<[[f64;2];2]>,
+    _memory:sop_core::network::GraphMemory,
 }
 impl Takeover {
+    pub(crate) fn support_region(&self)->Option<[[f64;2];2]>{self.region}
     pub(crate) fn pending(&self) -> Option<&sop_core::crowd::Person> {
         self.driver.pending()
     }
 }
 impl App {
     pub(super) fn cancel_tram_takeover(&mut self) {
-        self.tram_service.takeover_requested = false;
+        self.tram_service.takeover_requested = None;
         if let Some(t) = self.tram_service.takeover.take()
             && let Some(c) = &mut self.city_crowd
         {
@@ -37,14 +43,20 @@ impl App {
                 .as_ref()
                 .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide)
         {
-            return Ok(false);
+            self.tram_service.takeover_requested=None;return Ok(false);
         }
         if self.tram_service.takeover.is_some() {
             return Ok(true);
         }
+        let id=self.tram_service.owner.as_ref().unwrap().ride.vehicle.unwrap();
+        let target=Target{epoch:self.scene_epoch,id,region:None};
+        if self.tram_service.takeover_requested.is_some_and(|t|t.epoch!=target.epoch||t.id!=target.id){self.tram_service.takeover_requested=None;return Ok(false);}
         if self.tram_service.frame_pending() {
-            self.tram_service.takeover_requested = true;
+            self.tram_service.takeover_requested = Some(target);
             return Ok(true);
+        }
+        if self.city_crowd.as_ref().is_none_or(|c|c.tram_available()==0||c.pending().is_some()){
+            self.tram_service.takeover_requested=Some(target);self.tram_service.hold=Some("tram_circulation_capacity");return Ok(true);
         }
         let owner = self.tram_service.owner.as_ref().unwrap();
         let actor = owner.ride.actual(&owner.service)?;
@@ -63,18 +75,13 @@ impl App {
         let mut side = [cab.angle.sin(), -cab.angle.cos()];
         let point = |side: [f64; 2]| [cab.x + side[0] * 1.8, cab.y + side[1] * 1.8];
         let first = point(side);
-        anyhow::ensure!(
-            world.ready(first[0], first[1]),
-            "tram driver exit preparing"
-        );
+        let bounds=|p:[f64;2]|[[p[0]-0.3,p[1]-0.3],[p[0]+0.3,p[1]+0.3]];
+        if !world.ready_region(bounds(first)){self.tram_service.takeover_requested=Some(Target{region:Some(bounds(first)),..target});return Ok(true);}
         if sop_core::play::foot_blocked(&world, first[0], first[1]) {
             side = [-side[0], -side[1]];
         }
         let point = point(side);
-        anyhow::ensure!(
-            world.ready(point[0], point[1]),
-            "tram driver other exit preparing"
-        );
+        if !world.ready_region(bounds(point)){self.tram_service.takeover_requested=Some(Target{region:Some(bounds(point)),..target});return Ok(true);}
         let exit = native_crowd::DriverExit {
             point,
             side,
@@ -88,26 +95,13 @@ impl App {
             .as_mut()
             .unwrap()
             .prepare_takeover(stream.navigation.drive.budget())?;
-        let mounted = self
-            .city_traffic
-            .as_ref()
-            .context("tram takeover Traffic")?
-            .mounted_riders()
-            + self
-                .city_motion
-                .as_ref()
-                .context("tram takeover Motion")?
-                .0
-                .mounted_riders();
+        let memory=stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<Takeover>()+std::mem::size_of::<Target>())?;
         let driver = self
             .city_crowd
             .as_mut()
             .context("tram takeover Crowd")?
-            .reserve_bus_driver(
-                &stream.navigation.walk,
-                mounted,
-                self.options.stop_waiting || self.options.trams,
-            )?;
+            .reserve_tram_driver(&stream.navigation.walk)?;
+        self.tram_service.takeover_requested=None;
         self.tram_service.takeover = Some(Takeover {
             epoch: self.scene_epoch,
             id,
@@ -116,7 +110,7 @@ impl App {
             driver,
             exit,
             speed,
-            crime: [mid.x, mid.y],
+            crime: [mid.x, mid.y],cursor:None,region:None,_memory:memory,
         });
         self.finish_tram_takeover()?;
         Ok(true)
@@ -156,13 +150,9 @@ impl App {
             .city_crowd
             .as_mut()
             .context("tram driver Crowd")?
-            .prepare_driver_look(
-                &mut t.driver,
+            .prepare_tram_driver(
+                &mut t.driver,&mut t.cursor,&mut t.region,
                 t.exit,
-                Some(sop_core::crowd::Look {
-                    hex: [0x9fb7cf, 0x1f2a3d, 0xe3b99a, 0x3a2b20],
-                    sleeves: false,
-                }),
                 &stream.navigation.walk,
                 &world,
                 wardrobe,
@@ -240,7 +230,7 @@ impl App {
             KeyCode::KeyX => {
                 let owner = self.tram_service.owner.as_mut().unwrap();
                 let crowd = self.city_crowd.as_mut().context("tram doors Crowd")?;
-                if owner.passengers.vehicle.is_some() {
+                if owner.passengers.vehicle.is_some()||owner.passengers.open_pending() {
                     owner.passengers.close(&mut owner.service, crowd)?;
                 } else {
                     owner.passengers.open(
