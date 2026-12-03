@@ -98,6 +98,18 @@ fn actual_source_hatch_anchor_frames_dashboard_without_self_or_glass() {
         Error::Unready
     );
 }
+#[test]
+fn actual_source_ambulance_eye_uses_its_authored_cab_without_inventing_a_driver_seat() {
+    let mut p = sop_world::models::ambulance_service::PreparedAmbulance::prepare().unwrap();
+    let g = game(FourWheelClass::Ambulance);
+    assert!(p.metadata.pages.iter().all(|page| page.driver_seat.is_none()));
+    let f = frame(&g, Cabin::Ambulance(&p), body()).unwrap();
+    close(f.local_eye.into(), DVec3::new(1.15, 1.95, -0.45));
+    close(f.camera.eye.into(), body().render_matrix_f64().transform_point3(f.local_eye.into()));
+    assert!(f.visibility.hide_self && f.visibility.hide_own_glazing);
+    p.metadata.vr_cab[0] = f64::NAN;
+    assert_eq!(frame(&g, Cabin::Ambulance(&p), body()).unwrap_err(), Error::InvalidCabin);
+}
 struct Slope;
 impl Ground for Slope {
     fn height(&self, x: f64, y: f64) -> f64 {
