@@ -1410,6 +1410,14 @@ impl Renderer {
         let setts=if packet.native_setts&&asphalt.is_some(){if let Some(kit)=&self.native_setts{let shared=self.shared_atmosphere.as_ref().context("setts atmosphere absent")?;kit.check(&self.lighting_owner,&shared.token,source.samples)?;Some(kit)}else{None}}else{None};
         let static_tram=if packet.static_tram.is_some()&&asphalt.is_some()&&pavement.is_some(){self.static_tram.as_ref()}else{None};
         if let Some(kit)=static_tram{kit.check(self)?;}
+        let landmarks=self.pages.values().any(|p|p.ready&&!p.landmarks.is_empty());
+        let landmark_kit=if landmarks {
+            let kit=self.native_landmarks.as_ref().context("authored landmark pipeline missing")?;
+            kit.check(self)?;
+            packet.native_windows.as_ref().context("authored landmark requires actual Source cutaway frame")?.check(&camera,&packet.lighting)?;
+            for model in self.pages.values().filter(|p|p.ready).flat_map(|p|&p.landmarks){model.check()?;}
+            Some(kit)
+        }else{None};
         let water=packet.mapped_water.and(self.mapped_water.as_ref());
         if let Some(kit)=water{kit.check(self)?;}
         let fences=packet.mapped_fences.and(self.mapped_fences.as_ref());
@@ -1427,6 +1435,7 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
+        if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
         if let Some(shared)=&self.shared_atmosphere{let u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=32;stats.upload_calls+=1;}
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
@@ -1718,6 +1727,7 @@ impl Renderer {
                 }
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
                 if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,camera.view_projection,&mut stats);}
+                if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.ready).flat_map(|p|&p.landmarks),camera.view_projection,&mut stats);}
                 // Every other family retains its original exact group layouts.
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);

@@ -133,6 +133,14 @@ impl PreparedTile {
         // retained remains the conservative authenticated preparation upper bound.
     }
     pub fn passage_excluded_groups(&self)->usize{self.passage_excluded_groups}
+    /// A complete authored replacement owns these original parents. An
+    /// attributed cache group crossing that ownership falls back as a whole;
+    /// its unaffected original parents remain genuine coarse geometry.
+    pub(crate) fn exclude_landmark_parents(&mut self,landmarks:&crate::landmarks::Outcome){
+        self.groups.retain(|g|!g.parents.iter().any(|id|landmarks.excludes(*id)));
+        self.counts=[0;17];self.primary_triangles=0;
+        for g in &self.groups{for(i,n)in g.facade.triangle_counts().iter().enumerate(){self.counts[i]+=n;self.primary_triangles+=n;}}
+    }
     /// Only the ORIGINAL Mesh::ipr is accepted. All derived allocations and
     /// validation finish before mutation; rejected caches leave coarse intact.
     pub fn apply(&self, coarse: &mut Mesh) -> Result<Vec<StoneChunk>> {

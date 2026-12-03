@@ -17,6 +17,11 @@ fn key(u: i64, v: i64) -> i64 {
     u * 65536 + v
 }
 impl RoofSurface {
+    /// Full original triangles, temporary Float32 expansion and conservative
+    /// bounded bin ownership for one immutable authored landmark primitive.
+    pub(crate) fn landmark_preparation_bound(triangles:usize)->Result<usize>{
+        triangles.checked_mul(36).and_then(|n|triangles.max(4).checked_mul(72).and_then(|t|n.checked_add(t))).and_then(|n|n.checked_add(MAX_REFERENCES*132+1024)).context("landmark roof preparation overflow")
+    }
     /// Old roof lookup, new lookup and its position staging coexist until the
     /// verified replacement is complete. The caller charges this before work.
     pub(crate) fn passage_preparation_bound(p:&crate::passages::Prepared)->Result<usize>{
@@ -26,6 +31,9 @@ impl RoofSurface {
     /// Same validated f64 original-parent cuts as render and rigid capture.
     /// Do not keep raw, now-hidden roof faces as standing-volume obstacles.
     pub(crate) fn ipr_passages(bytes:&[u8],p:&crate::passages::Prepared)->Result<Self>{
+        Self::ipr_passages_filtered(bytes,p,&[])
+    }
+    pub(crate) fn ipr_passages_filtered(bytes:&[u8],p:&crate::passages::Prepared,excluded:&[u32])->Result<Self>{
         let n=p.ipr_triangles;let colors=(8+n*18+3)&!3;let legacy=colors+n*3;
         ensure!(bytes.len()==legacy||bytes.len()==legacy+n,"actual passage roof IPR payload");
         let material=(bytes.len()>legacy).then(||&bytes[legacy..]);
@@ -33,6 +41,7 @@ impl RoofSurface {
         ensure!(count.checked_mul(36).is_some_and(|b|b<=crate::MAX_ASSET_BYTES),"passage roof position budget");
         let mut positions=Vec::new();positions.try_reserve_exact(count*3)?;
         for parent in 0..n{
+            if excluded.binary_search(&(parent as u32)).is_ok(){continue;}
             if material.is_some_and(|m|matches!(m[parent]&15,10|11)){continue;}
             let points=std::array::from_fn(|v|{let at=8+parent*18+v*6;let word=|i|f64::from(i16::from_le_bytes([bytes[at+i],bytes[at+i+1]]))/100.;[p.r#box[0]+word(0),p.r#box[1]+word(4),word(2)]});
             p.cut(parent as u32,points,|tri|{positions.extend(tri.map(|v|[v[0]as f32,v[2]as f32,-v[1]as f32]));Ok(())})?;
@@ -43,6 +52,9 @@ impl RoofSurface {
     /// This covers raw IPR faces; generated facade/roof details and landmarks are
     /// added by their future builders, rather than treating earth as a roof.
     pub fn ipr(mesh: &crate::Mesh, bytes: &[u8]) -> Result<Self> {
+        Self::ipr_filtered(mesh,bytes,&[])
+    }
+    pub fn ipr_filtered(mesh:&crate::Mesh,bytes:&[u8],excluded:&[u32])->Result<Self>{
         let triangles = mesh.vertices.len() / 3;
         ensure!(
             mesh.vertices.len().is_multiple_of(3)
@@ -62,7 +74,7 @@ impl RoofSurface {
             .0
             .iter()
             .enumerate()
-            .filter(|(i, _)| material.is_none_or(|m| !matches!(m[*i] & 15, 10 | 11)))
+            .filter(|(i, _)| excluded.binary_search(&(*i as u32)).is_err()&&material.is_none_or(|m| !matches!(m[*i] & 15, 10 | 11)))
             .flat_map(|(_, tri)| tri.iter().map(|v| v.position))
             .collect();
         Self::new(&positions)
