@@ -6,6 +6,9 @@ use std::{ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 #[path="posts.rs"]
 mod posts;
+#[path="banners.rs"]
+mod banners;
+pub use banners::{BannerStatus,Banner,BANNER_CAPACITY,BANNER_CPU_BYTES,BANNER_GPU_ALLOWANCE_BYTES};
 pub use posts::{Post,POST_CPU_BYTES,POST_GPU_BYTES,POST_PEAK_BYTES,POST_UPLOAD_BYTES};
 pub const MAX_MODELS: usize = 7 * 4000 + 4 * 20;
 pub const MAX_POOLS: usize = 6000;
@@ -61,6 +64,7 @@ pub(crate) struct Ready {
     parts: Vec<Part>,
     models: wgpu::Buffer,
     posts:posts::Posts,
+    banners:banners::Banners,
     pools: wgpu::Buffer,
     glows: wgpu::Buffer,
     cables: wgpu::Buffer,
@@ -268,6 +272,7 @@ impl Ready {
         }
         if !transparent {
             self.posts.draw(self,p,stats);
+            self.banners.draw(p,stats);
             stats.street_lamp_models += self.status.models as u64;
             stats.street_lamp_close += self.status.close as u64;
         }
@@ -299,6 +304,7 @@ impl Renderer {
     pub async fn prepare_street_lamps(
         &mut self,
         source: Arc<Prepared>,
+        banner_source:Arc<sop_world::models::lamp_banners::Prepared>,
         samples: u32,
     ) -> Result<()> {
         ensure!(
@@ -521,6 +527,7 @@ impl Renderer {
                 groups: m.info.groups.clone(),
             })
             .collect();
+        let banners=banners::Banners::prepare(self,&models,&shared.layout,banner_source,samples)?;
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
@@ -536,6 +543,7 @@ impl Renderer {
             parts,
             models,
             posts,
+            banners,
             pools,
             glows,
             cables,
@@ -567,6 +575,7 @@ impl Renderer {
         pools: &[Pool],
         glows: &[Glow],
         cables: &[[f32; 3]],
+        banners:&[Banner],
         input: Input,
         gather: u64,
     ) -> Result<()> {
@@ -634,6 +643,7 @@ impl Renderer {
                     && p.colour.iter().all(|&v| (0. ..=2.).contains(&v))),
             "lamp genuine standing/pool/halo domains"
         );
+        s.banners.validate(banners,source,counts,models.len())?;
         let frame = s
             .status
             .frame
@@ -662,6 +672,7 @@ impl Renderer {
                 bytes += data.len() as u64;
             }
         }
+        s.banners.update(&self.queue,banners,gather);
         s.status = Status {
             police_spots:0,
             cable_vertices: cables.len(),
@@ -813,6 +824,7 @@ impl Renderer {
     pub fn street_lamps_ready(&self) -> bool {
         self.street_lamps.is_some()
     }
+    pub fn street_banner_status(&self)->Option<BannerStatus>{self.street_lamps.as_ref().map(|s|s.banners.status())}
     pub fn street_lamp_status(&self) -> Option<Status> {
         self.street_lamps.as_ref().map(|s| s.status)
     }
