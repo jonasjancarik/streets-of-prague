@@ -33,7 +33,6 @@ export async function main(argv){
   const [lon,lat]=proj4(projection(index),'EPSG:4326',BOAT_START);
   seed={...seed,lon,lat,clock:43200,season:338};const seedRaw=Buffer.from(JSON.stringify(seed)),seedHash=hash(seedRaw),initial=checkSeed(seed,index);assert(validator.upgrade(seed));
   const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024)),near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024));
-  assert(option('ferry-model-cache'),'--ferry-model-cache=FILE required');const ferryCache=resolve(root,option('ferry-model-cache'));read(ferryCache,4*1024*1024);
   assert(option('boat-model-cache'),'--boat-model-cache=FILE required');const modelCache=resolve(root,option('boat-model-cache')),modelHash=hash(read(modelCache,4*1024*1024));
   assert.equal(read(modelCache,4*1024*1024).subarray(0,8).toString(),'SOPBOAT1');
   assert(option('ferry-model-cache'),'--ferry-model-cache=FILE shared river owner required');const ferryCache=resolve(root,option('ferry-model-cache')),ferryHash=hash(read(ferryCache,4*1024*1024));
