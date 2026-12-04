@@ -26,6 +26,7 @@ pub struct Instance {
     pub lamps: u32,
     pub model: [[f64; 4]; 4],
     pub doors: [f32; 4],
+    pub dents: crate::city_cars::near::dents::Dents,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -33,7 +34,10 @@ struct Packed {
     model: [[f32; 4]; 4],
     doors: [f32; 4],
     control: [f32; 4],
+    driver_dent:[f32;4],
+    blows:crate::city_cars::near::dents::Dents,
 }
+const _:()=assert!(size_of::<Packed>()==368);
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Fittings {
@@ -77,6 +81,7 @@ impl Frame {
             "bus pose capacity/sequence"
         );
         for (n, i) in input.iter().enumerate() {
+            i.dents.validate()?;
             ensure!(
                 i.id >> 32 > 0
                     && i.kind < 2
@@ -111,6 +116,7 @@ impl Frame {
                     && m.w_axis.w == 1.,
                 "actual unscaled rigid bus transform"
             );
+            if i.surface==3{let at=source.metadata.bodies[i.kind as usize].pages[1].driver_seat.context("actual bus driver seat")?;i.dents.seat(at[0],at[1],at[2],at[3])?;}
         }
         if let Some(id)=cockpit{
             ensure!(id>>32>0&&input.iter().any(|i|i.id==id&&i.surface==1)&&!input.iter().any(|i|i.id==id&&matches!(i.surface,2|3)),"actual Bus cockpit requires its same street body without own glass/donor");
@@ -122,7 +128,10 @@ impl Frame {
         for draw in 0..DRAWS {
             let first = self.rows.len() as u32;
             for i in input.iter().filter(|i| draw_of(i) == draw) {
+                let donor=if i.surface==3{let at=source.metadata.bodies[i.kind as usize].pages[1].driver_seat.expect("validated actual donor seat");i.dents.seat(at[0],at[1],at[2],at[3]).expect("validated actual donor dent")}else{[0.,1.]};
                 self.rows.push(Packed {
+                    blows:i.dents,
+                    driver_dent:[donor[0] as f32,donor[1] as f32,0.,0.],
                     model: i.model.map(|c| c.map(|v| v as f32)),
                     doors: i.doors,
                     control: [
@@ -266,11 +275,12 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("bus Source shader seam")?;
     Ok(format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
+        crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","bus_poses[instance].blows.rows"),
         include_str!("bus_service.wgsl")
     ))
 }

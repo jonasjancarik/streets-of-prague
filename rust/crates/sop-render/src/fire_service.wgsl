@@ -1,4 +1,4 @@
-struct FirePose { model:mat4x4<f32>,paint:vec4<f32>,roll:vec4<f32>,level:vec4<f32>,shift:vec4<f32>,wheels:array<vec4<f32>,4>,control:vec4<f32> };
+struct FirePose { model:mat4x4<f32>,paint:vec4<f32>,roll:vec4<f32>,level:vec4<f32>,shift:vec4<f32>,wheels:array<vec4<f32>,4>,control:vec4<f32>,blows:DentRows };
 struct FireWheels { centres:array<vec4<f32>,8> };
 @group(1) @binding(0) var<storage,read> fire_poses:array<FirePose>;
 @group(1) @binding(1) var fire_livery:texture_2d<f32>;
@@ -10,10 +10,11 @@ fn fire_spin(p:vec3<f32>,r:vec2<f32>,steer:f32)->vec3<f32>{let q=vec3(r.x*p.x-r.
  let pose=fire_poses[i];var p=position;var n=normal;var c=colour;let own=f32(u32(floor(painted))%16u);let burnt=pose.control.x>=2.;let lamp=floor(own*.5+.01);c*=mix(vec3(1.),pose.paint.rgb,own-2.*lamp);var lit=0.;if burnt{let grey=.02+.05*(c.x+c.y+c.z)/3.;c=vec3(grey,grey,grey*1.05);}
  if lamp>.5 && !burnt {let flags=u32(pose.paint.w);let tail=f32((flags/32u)%4u);lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if (flags/u32(exp2(lamp-1.)))%2u>0u {lit=-1.;c=vec3(.05,.05,.055);}}
  let brightness=dot(colour,vec3(.3,.59,.11));var coat=mix(.035,1.,smoothstep(.035,.22,brightness));
+ if wheel<0. {n=dent_normal(p,n,i);p+=dent_move(p,i);}
  if wheel>=0. {let w=u32(wheel);let mount=fire_mounts.centres[(u32(pose.control.x)%2u)*4u+w].xyz;let actual=pose.wheels[w];
    var spin=pose.roll.xy;var steering=select(0.,asin(clamp(pose.roll.z-2.*floor((pose.roll.z+1.)*.5),-1.,1.)),w<2u);var travel=0.;
    if actual.w>.5 {spin=vec2(cos(actual.x),sin(actual.x));steering=actual.z;travel=actual.y;}
-   p=mount+fire_spin(p-mount,spin,steering);n=fire_spin(n,spin,steering);
+   p=mount+dent_wheel(mount,i)+fire_spin(p-mount,spin,steering);n=fire_spin(n,spin,steering);
    if actual.w>.5 {p.y+=travel;} else {p.y+=sign(-mount.x*mount.z)*.0025*floor((pose.roll.z+1.)*.5);if pose.roll.w<0. {let pivot=vec3(0.,.44,0.);let q=p-pivot;p=pivot+q+2.*cross(pose.level.xyz,cross(pose.level.xyz,q)+pose.level.w*q)+pose.shift.xyz;n=n+2.*cross(pose.level.xyz,cross(pose.level.xyz,n)+pose.level.w*n);}}
    coat=mix(.045,.45,smoothstep(.045,.24,brightness));
  }

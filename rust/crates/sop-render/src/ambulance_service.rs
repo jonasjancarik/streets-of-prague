@@ -33,6 +33,7 @@ pub struct Instance {
     pub street: bool,
     pub hide_glass: bool,
     pub flash: [f32; 2],
+    pub dents: crate::city_cars::near::dents::Dents,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -44,8 +45,9 @@ struct Packed {
     shift: [f32; 4],
     wheels: [[f32; 4]; 4],
     control: [f32; 4],
+    blows:crate::city_cars::near::dents::Dents,
 }
-const _: () = assert!(size_of::<Packed>() == 208);
+const _: () = assert!(size_of::<Packed>() == 464);
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Mounts {
@@ -199,6 +201,7 @@ impl ReadyAmbulances {
         self.identity_scratch.clear();
         for i in input {
             i.pose.validate()?;
+            i.dents.validate()?;
             ensure!(
                 i.flash.into_iter().all(|v| v == 0. || v == 1.),
                 "medical actual Source flash"
@@ -233,6 +236,7 @@ impl ReadyAmbulances {
                 {
                     let p = i.pose;
                     self.rows.push(Packed {
+                        blows:i.dents,
                         model: p.model,
                         paint: p.paint,
                         roll: p.roll,
@@ -266,11 +270,12 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("medical Source shader seam")?;
     Ok(format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
+        crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","medical_poses[instance].blows.rows"),
         include_str!("ambulance_service.wgsl")
     ))
 }
