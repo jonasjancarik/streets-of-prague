@@ -85,7 +85,7 @@ export async function main(args=process.argv.slice(2)){
     const recovered=await shot('weather-lamp-paused-recovered-eye','eye',target);weatherLampPictures.push(weatherCapture(recovered,'snow','eye'));mark('actual-night-weather-lamp-recovery',last);
     await stop();assert(!error&&!/panicked|uncaptured GPU error/i.test(log));passed=true;console.log('Passed ordinary Source particle lamp views; review '+out);return;
   }
-  await call({op:'view',view:'eye'});s=await walk(nearestFrontDoor(await call({op:'status'})));s=await call({op:'interact'});for(let n=0;n<360&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);assert(s.game.driving&&!s.game.boarding.play,'ordinary actual Hatch entry');
+  await call({op:'view',view:'eye'});s=await walk(nearestFrontDoor(await call({op:'status'})),.5);s=await call({op:'interact'});for(let n=0;n<360&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);assert(s.game.driving&&!s.game.boarding.play,'ordinary actual Hatch entry');
   const points=source.drive.points,start=[s.game.car.x,s.game.car.y];assert(Math.hypot(start[0]-source.cold[0],start[1]-source.cold[1])<20,'actual cold parked car is outside genuine road setup');
   const heading=Math.atan2(points[1][1]-start[1],points[1][0]-start[0]),reverse=Math.cos(heading-s.game.car.h)<0;let segment=1,stalled=0,best=Infinity,transitionHandle;
   driving={edges:source.drive.road_edges,points,reverse,start,samples:[],closest:Infinity,peak_speed:0};
