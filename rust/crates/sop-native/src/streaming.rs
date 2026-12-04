@@ -625,7 +625,10 @@ impl Streaming {
                 },
                 city,
                 options,
-                |tile| self.rider_support.is_some() && self.cache.playable(tile),
+                // GPU reset retains these accepted CPU/collision payloads while
+                // Coarse/Fine becomes Collision. Their actual current actors
+                // must keep the same support ticket until reupload completes.
+                |tile| self.rider_support.is_some() && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
             if let Some(p)=physics.as_deref() {
                 for needed in p.demands() {
@@ -1248,7 +1251,7 @@ fn actor_demands_with_current_support(
                             priority: tier,
                             // A held Source prefix still owes Population's
                             // support tracking for these actual current actors.
-                            // Keep only already-playable current support; far
+                            // Keep only already-prepared current support; far
                             // unknown bodies and predicted tiles stay optional.
                             required: tier == 1500 && retain_current(tile),
                         });
@@ -1810,7 +1813,7 @@ mod tests {
             let mut rows = actor_demands_with_current_support(
                 &coverage, &game, view(),
                 [([450.,50.],[550.,50.]),([650.,50.],[650.,50.])],
-                local(), |tile| cache.playable(tile),
+                local(), |tile| cache.resident(tile).is_some_and(|r|r.payload.is_some()),
             ).unwrap();
             // Same mandatory-residency pruning as a real held contact.
             rows.push(Demand { tile: TileId(2,0), priority: 0, required: true });
@@ -1825,6 +1828,14 @@ mod tests {
             assert!(cache.resident(TileId(5,0)).is_none(), "known prediction is still optional");
             assert!(cache.resident(TileId(6,0)).is_none(), "unknown actors do not acquire a hold");
         }
+        // Device loss must not prune a current actor's already accepted floor.
+        cache.reset_render();
+        assert!(!cache.playable(floor.tile));
+        assert!(cache.resident(floor.tile).unwrap().payload.is_some());
+        let retired = cache.reconcile(held(&cache)).unwrap();
+        assert!(!retired.contains(&floor));
+        assert_eq!(cache.resident(floor.tile).unwrap().ticket, floor);
+        assert!(cache.coarse_ready(floor,1));
         for ticket in cache.requests() {
             assert_eq!(ticket.tile, TileId(2,0));
             assert!(cache.finish(ticket, Ok(((),1))));
