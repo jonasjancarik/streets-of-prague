@@ -74,12 +74,12 @@ impl Outcome {
             .any(|p| p.houses.binary_search(&row).is_ok())
     }
     pub fn gpu_bytes(&self) -> usize {
-        // The reused ordered mip helper owns one4B zero-flip uniform through
-        // its submission. Keep this conservative cold overlap charged with the
-        // page, independently of the exact retained renderer byte counters.
+        // Keep actual level-zero queue staging and the4B mip uniform charged
+        // with each page through submission/recovery, independently of the
+        // exact retained renderer byte counters.
         self.replacements
             .iter()
-            .map(|p| p.model.gpu_bytes() + 4)
+            .map(|p| p.model.upload_bytes())
             .sum()
     }
     pub fn retained_bytes(&self) -> usize {
@@ -257,7 +257,7 @@ impl Inputs {
             } else {
                 if matches!(
                     entry.name.as_str(),
-                    "manes" | "obecni" | "mostecka" | "vit" | "vysehrad" | "emauzy"
+                    "manes" | "obecni" | "mostecka" | "vit" | "vysehrad" | "emauzy" | "rudolfinum" | "muzeum" | "ludmila"
                 ) {
                     let file = entry
                         .file
