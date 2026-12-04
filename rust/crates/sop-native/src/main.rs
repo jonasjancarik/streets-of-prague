@@ -12,6 +12,7 @@ mod native_audio;
 mod native_audio_preferences;
 mod native_audio_settings;
 mod native_controls_help;
+mod native_links;
 mod native_first_person_settings;
 mod native_bin_assets;
 mod native_benches;
@@ -725,6 +726,7 @@ struct App {
     audio_preference_receipt: Option<native_audio_preferences::Receipt>,
     audio_settings: native_audio_settings::Panel,
     controls_help: native_controls_help::Panel,
+    source_links:native_links::State,
     first_person_settings: native_first_person_settings::Panel,
     first_person_receipt: Option<native_audio_preferences::Persistence>,
     pause_menu: native_pause_menu::Menu,
@@ -5474,6 +5476,7 @@ impl App {
         record["buses"] = self.bus_status();
         record["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();
         record["controls_help"] = self.controls_help.status();
+        record["source_links"]=self.source_links.status();
         record["shared_bikes"]=self.shared_bikes_status();
         record["cockpit"] = self.cockpit_status();
         record["shared_lighting"] = self.lighting_status();
@@ -5933,7 +5936,7 @@ impl App {
         }
         if key==KeyCode::F1 || self.controls_help.is_open() {
             if state==ElementState::Pressed&&!repeat {
-                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
+                let action=match key {KeyCode::F1=>Some(sop_app::mvp::ControlsHelpAction::Toggle),KeyCode::KeyC=>Some(sop_app::mvp::ControlsHelpAction::Credits),KeyCode::Enter if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenCredits),KeyCode::KeyS if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenSource),KeyCode::KeyA if self.controls_help.credits_open()=>Some(sop_app::mvp::ControlsHelpAction::OpenAudio),KeyCode::Escape|KeyCode::KeyP=>Some(sop_app::mvp::ControlsHelpAction::Close),_=>None};
                 if let Some(action)=action&&let Err(error)=self.controls_help_action(action){tracing::warn!(%error,"controls help unavailable");}
             }
             self.window.as_ref().unwrap().request_redraw();return;
@@ -6400,6 +6403,7 @@ impl App {
             "bank":self.stop_bank.status(self.gpu.as_ref().map(|g|&g.renderer))})
     }
     fn refresh(&mut self, dt: f64) {
+        if let Some(opened)=self.source_links.poll()&&self.controls_help.credits_open(){self.controls_help.report_link(opened);}
         self.poll_live_weather();
         // A normal support hold may return after computing a new camera but
         // before refreshing all retained draw packets. Keep the last presented
@@ -7364,6 +7368,7 @@ impl App {
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["first_person_settings"] = self.first_person_status();
             value["controls_help"] = self.controls_help.status();
+            value["source_links"]=self.source_links.status();
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
             value["restoring"] = (self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())).into();
@@ -9880,6 +9885,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         audio_preference_receipt: None,
         audio_settings: Default::default(),
         controls_help: Default::default(),
+        source_links:Default::default(),
         first_person_settings: Default::default(),
         first_person_receipt: None,
         pause_menu: native_pause_menu::Menu::default(),
