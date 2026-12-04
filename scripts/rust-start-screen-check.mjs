@@ -2,13 +2,24 @@
 // --start-screen on and driven through the same start_screen actions as the
 // ordinary keyboard/controller routing. Two fresh processes on the route's
 // real profile: Continue the Source `auto` slot the previous run's exit save
-// wrote, then a new game with Source Time/Weather/View choices.
+// wrote, then a new game with Source Time/Weather/View choices. Character
+// (src/characters.ts): the picker's Esc/pick/take, the stored exact AVATARS
+// name, the actual body prepared and installed on the player before play,
+// kept for the next launch, then Random (key removed).
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 const autoPath = profile => join(profile, `kv-${Buffer.from('save:auto').toString('hex')}.json`);
 const viewPath = profile => join(profile, `kv-${Buffer.from('playerView').toString('hex')}.json`);
+const characterPath = profile => join(profile, `kv-${Buffer.from('character').toString('hex')}.json`);
+const stored = path => existsSync(path) ? readFileSync(path, 'utf8') : null;
+// Source characters.ts LOOKS / cs.ts for the two bodies used here.
+const LOOKS = {
+  'male-adult-04': {en: 'Black jacket over a hoodie', cs: 'Černá bunda přes mikinu'},
+  'female-adult-08': {en: 'Olive T-shirt and jeans', cs: 'Olivové tričko a džíny'},
+};
+const PICKER = {en: {title: 'Who do you want to be?', random: 'Random'}, cs: {title: 'Za koho chcete hrát?', random: 'Náhodná'}};
 const LABELS = {
   en: {go: 'Continue', fresh: 'New game', start: 'Start new game', saved: 'Saved game', night: 'Night', cloudy: 'Cloudy'},
   cs: {go: 'Pokračovat', fresh: 'Nová hra', start: 'Začít novou hru', saved: 'Uložená hra', night: 'Noc', cloudy: 'Oblačno'},
@@ -93,12 +104,52 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   s = await act('activate');
   assert(!s.start_screen.resuming);
   assert.equal(s.start_screen.screen.items[0].value, L.start);
-  for (const item of ['season', 'time', 'weather', 'view'])
+  for (const item of ['season', 'time', 'weather', 'view', 'character'])
     assert(s.start_screen.screen.items.some(i => i.item === item && i.editable), `${item} is not live`);
-  for (const item of ['place', 'character', 'graphics'])
+  for (const item of ['place', 'graphics'])
     assert(s.start_screen.screen.items.some(i => i.item === item && !i.editable), `${item} gate missing`);
   s = await act('back');
   assert(s.start_screen.resuming && s.start_screen.selected === 'go');
+  // Character: the Source picker over the start screen.
+  const target = s.start_screen.character.dressed === 'male-adult-04' ? 'female-adult-08' : 'male-adult-04';
+  const storedBefore = stored(characterPath(profile));
+  s = await select(s, 'character');
+  s = await act('activate');
+  let picker = s.start_screen.screen.picker;
+  assert(picker, 'Character did not open the picker');
+  assert.equal(picker.title, PICKER[lang].title);
+  assert.equal(picker.tiles.length, 15);
+  assert.equal(picker.tiles[9].id, 'male-adult-04');
+  // Esc/B closes it without a change, and without leaving the saved game.
+  s = await act('down');
+  s = await act('back');
+  assert(!s.start_screen.screen.picker && s.start_screen.resuming);
+  assert.equal(stored(characterPath(profile)), storedBefore, 'closing the picker wrote a character');
+  s = await act('activate');
+  for (let i = 0; i < 16 && s.start_screen.screen.picker.tiles.find(t => t.focused)?.id !== target; i++)
+    s = await act('down');
+  s = await act('activate');
+  assert.equal(s.start_screen.screen.picker.tiles.find(t => t.checked)?.id, target, 'first Enter picks');
+  s = await act('activate');
+  assert(!s.start_screen.screen.picker, 'second Enter takes it');
+  assert.equal(s.start_screen.screen.items.find(i => i.item === 'character').value, LOOKS[target][lang]);
+  assert.equal(stored(characterPath(profile)), target, 'Source saveCharacter stores the exact AVATARS name');
+  // The actual body is prepared and installed while the screen keeps the pause.
+  const dressedUntil = Date.now() + 60000;
+  for (;;) {
+    s = await call({op: 'status'});
+    const c = s.start_screen.character;
+    assert(s.start_screen.holds && s.game.paused, 'the start screen lost the pause while dressing');
+    assert.equal(c.error, null, `character preparation: ${c.error}`);
+    if (c.settled && c.dressed === target) break;
+    assert(Date.now() < dressedUntil, `character install timeout: ${JSON.stringify(c)}`);
+    await sleep(50);
+  }
+  assert.deepEqual({clock: s.progress.clock, elapsed: s.game.elapsed}, frozen, 'dressing advanced the clock');
+  assert.equal(s.detailed_avatar.body, target);
+  assert(s.detailed_avatar.gpu_ready, 'the new body is not on the renderer');
+  receipt.character = {target, cpu_bytes: s.detailed_avatar.cpu_bytes, texture_gpu_bytes: s.detailed_avatar.texture_gpu_bytes, swaps: s.start_screen.character.swaps};
+  s = await select(s, 'go');
   receipt.continue_capture = (await shot('start-screen-continue')).capture_samples ?? null;
   assert.equal(readFileSync(autoPath(profile), 'utf8'), autoBefore, 'the held start screen wrote the auto slot');
   s = await act('activate');
@@ -110,6 +161,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
     'Continue changed the saved geographic position');
   for (const field of ['clock', 'money', 'health', 'season'])
     assert.equal(s.progress[field], exited.progress[field], `Continue ${field}`);
+  assert.equal(s.detailed_avatar.body, target, 'the continued game is not in the chosen body');
   receipt.continued = {clock: s.progress.clock, walker: [s.game.walker.x, s.game.walker.y]};
   await stop();
 
@@ -117,6 +169,16 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   await start(['--start-screen', 'on']);
   s = await held('new-held');
   assert(s.start_screen.resuming, 'the continued game was not saved for the next start');
+  // The pick was kept for this launch: shown on its row, then dressed at launch.
+  assert.equal(s.start_screen.character.chosen, target);
+  assert.equal(s.start_screen.screen.items.find(i => i.item === 'character').value, LOOKS[target][lang]);
+  // Random: someone new each game, the key removed (Source removeItem).
+  s = await select(s, 'character');
+  s = await act('left');
+  assert.equal(s.start_screen.character.chosen, null);
+  assert.equal(s.start_screen.screen.items.find(i => i.item === 'character').value, PICKER[lang].random);
+  assert.equal(stored(characterPath(profile)), null, 'Random kept a stored character');
+  s = await select(s, 'go');
   s = await act('down');
   s = await act('activate');
   assert(!s.start_screen.resuming);
@@ -143,6 +205,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   assert.equal(s.progress.weather.kind, 'cloudy');
   assert.equal(s.game.view, 'overhead');
   assert.equal(readFileSync(viewPath(profile), 'utf8'), 'overhead', 'the start View was not kept for next time');
+  assert.equal(s.detailed_avatar.body, s.start_screen.character.wanted, 'someone new: this launch\'s body');
+  assert(s.start_screen.character.settled);
   receipt.new_game = {seconds, weather: s.progress.weather.kind, view: s.game.view,
     capture_samples: (await shot('start-screen-new-game-overhead')).capture_samples ?? null};
   await stop();

@@ -5,6 +5,7 @@ const ALL: Supports = Supports {
     season: true,
     weather: true,
     view: true,
+    character: true,
 };
 const TODAY: f64 = 200.; // summer
 fn open(saved: Saved, supports: Supports) -> Screen {
@@ -17,6 +18,7 @@ fn open(saved: Saved, supports: Supports) -> Screen {
             place: Place::Default,
             view: SourceView::Third,
             sound: true,
+            character: None,
             supports,
         },
         saved,
@@ -164,6 +166,7 @@ fn unsupported_rows_are_gates_and_never_edit() {
         season: false,
         weather: false,
         view: true,
+        character: false,
     };
     let mut s = open(Saved::Off, none);
     for item in [
@@ -345,4 +348,98 @@ fn source_season_helpers() {
     assert_eq!(season_start_day(Season::Winter, TODAY), 15.);
     assert_eq!(season_start_day(Season::Summer, TODAY), TODAY);
     assert_eq!(Time::Night.seconds(), Some(5400.));
+}
+
+#[test]
+fn character_row_opens_the_source_picker_and_tells_the_host() {
+    let mut s = open(found(), ALL);
+    select(&mut s, Item::Character);
+    assert!(shown(&mut s).iter().any(|r| r == " - Character     Random"));
+    // Choose someone: the modal picker, focused on the current pick.
+    assert_eq!(s.input(Key::Activate, TODAY), Action::Consumed);
+    assert!(s.picker_open());
+    let rows = s.rows(true).to_vec();
+    assert_eq!(rows[0], "Who do you want to be");
+    assert_eq!(rows[1], "Someone new each game");
+    assert_eq!(rows[3], " - * Someone new each game");
+    let items = s.items(true);
+    let picker = items.picker.expect("structured picker");
+    assert_eq!(picker.tiles.len(), 15);
+    assert_eq!(picker.tiles[9].id, Some("male-adult-04"));
+    // Left/Right do nothing in the list; Esc closes it without a change.
+    assert_eq!(s.input(Key::Right, TODAY), Action::Consumed);
+    assert_eq!(s.input(Key::Back, TODAY), Action::Consumed);
+    assert!(!s.picker_open());
+    assert!(s.resuming(), "Esc in the picker is not the screen's Back");
+    assert_eq!(s.character(), None);
+    // Pick the ninth body: focus previews, the first Enter picks, the second takes.
+    s.input(Key::Activate, TODAY);
+    for _ in 0..9 {
+        s.input(Key::Down, TODAY);
+    }
+    assert_eq!(s.input(Key::Activate, TODAY), Action::Consumed);
+    assert_eq!(s.input(Key::Activate, TODAY), Action::Character(Some(8)));
+    assert!(!s.picker_open());
+    assert_eq!(s.character(), Some(8));
+    assert_eq!(s.selected(), Item::Character, "focus returns to the row");
+    assert!(
+        shown(&mut s)
+            .iter()
+            .any(|r| r == " - Character     Black jacket over a hoodie")
+    );
+    s.set_language(Lang::Cs);
+    let row = s
+        .items(true)
+        .items
+        .into_iter()
+        .find(|i| i.item == Item::Character)
+        .unwrap();
+    assert_eq!(
+        (row.label, row.value.as_str()),
+        ("Postava", "Černá bunda přes mikinu")
+    );
+    assert!(row.editable);
+    // Source Random chip: someone new each game, told on at once.
+    assert_eq!(s.input(Key::Left, TODAY), Action::Character(None));
+    assert_eq!(s.character(), None);
+    assert!(
+        shown(&mut s)
+            .iter()
+            .any(|r| r == " - Postava       Náhodná")
+    );
+    // The button is unreachable while the picker is open.
+    s.input(Key::Activate, TODAY);
+    for _ in 0..30 {
+        assert!(!matches!(s.input(Key::Down, TODAY), Action::Start(_)));
+    }
+    s.input(Key::Back, TODAY);
+    select(&mut s, Item::Go);
+    assert!(matches!(s.input(Key::Activate, TODAY), Action::Start(c) if c.resume));
+}
+
+#[test]
+fn character_gate_without_host_support_keeps_its_value_hidden() {
+    let mut s = Screen::default();
+    s.open(
+        Open {
+            lang: Lang::En,
+            now: [9, 0],
+            today: TODAY,
+            place: Place::Default,
+            view: SourceView::Third,
+            sound: true,
+            character: Some(3),
+            supports: Supports {
+                character: false,
+                ..ALL
+            },
+        },
+        Saved::None,
+    );
+    select(&mut s, Item::Character);
+    assert_eq!(s.input(Key::Activate, TODAY), Action::Consumed);
+    assert_eq!(s.input(Key::Left, TODAY), Action::Consumed);
+    assert!(!s.picker_open());
+    assert_eq!(s.character(), Some(3), "a gate never rewrites the pick");
+    assert!(shown(&mut s).iter().any(|r| r == " - Character     -"));
 }

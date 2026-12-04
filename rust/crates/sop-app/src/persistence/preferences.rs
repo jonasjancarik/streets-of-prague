@@ -171,6 +171,10 @@ pub struct Preferences {
     /// Source post.ts blurOn: anything but a stored "off" (including read
     /// failure) is on. A one-run `motionblur=off` request is the host's, not this.
     pub motion_blur: bool,
+    /// Source characters.ts savedCharacter: the stored AVATARS name's place, or
+    /// None (someone new each game) when absent, unreadable or unknown. An
+    /// unknown stored value stays on disk untouched until the player picks.
+    pub character: crate::character::Character,
 }
 const LIMITS: DecodeLimits = DecodeLimits {
     max_bytes: 64 * 1024,
@@ -279,6 +283,7 @@ impl Preferences {
             minimap: read(store, "minimap").as_deref() != Some("off"),
             crash_slow_mo: read(store, "crashSlowMo").as_deref() == Some("on"),
             motion_blur: read(store, "motionBlur").as_deref() != Some("off"),
+            character: crate::character::saved(read(store, "character").as_deref()),
         }
     }
     pub fn handling(&self) -> Handling {
@@ -302,6 +307,23 @@ impl Preferences {
             let outcome = save_radio_intent(v, store);
             self.audio.radio_on = radio_intent(store);
             return outcome;
+        }
+        // Source saveCharacter: the avatar's exact name, or the key removed
+        // for someone new each game; caught, after main.ts's memory update.
+        if let PreferenceEdit::Character(c) = edit {
+            if c.is_some_and(|i| usize::from(i) >= crate::character::COUNT) {
+                return PersistenceOutcome::NotNeeded;
+            }
+            self.character = c;
+            let written = match crate::character::stored(c) {
+                Some(name) => store.set_item("character", name),
+                None => store.remove_item("character"),
+            };
+            return if written.is_ok() {
+                PersistenceOutcome::Stored
+            } else {
+                PersistenceOutcome::Failed
+            };
         }
         let (key, value) = match edit {
             PreferenceEdit::Language(v) => {
@@ -336,7 +358,7 @@ impl Preferences {
                 self.audio.anc = v;
                 ("anc", if v { "on" } else { "off" }.into())
             }
-            PreferenceEdit::Radio(_) => unreachable!(),
+            PreferenceEdit::Radio(_) | PreferenceEdit::Character(_) => unreachable!(),
             PreferenceEdit::Tab(v) => {
                 self.tab = v;
                 ("settingsTab", v.as_str().into())
@@ -368,6 +390,8 @@ pub enum PreferenceEdit {
     Tab(SettingsTab),
     Minimap(bool),
     MotionBlur(bool),
+    /// Source saveCharacter (start screen Character / picker).
+    Character(crate::character::Character),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PersistenceOutcome {
