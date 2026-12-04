@@ -69,6 +69,7 @@ pub struct SourceJob {
     flag: Arc<AtomicBool>,
     data: Data,
     permit: TemporaryCpu,
+    materials:bool,
 }
 #[wasm_bindgen]
 pub struct SourceResult {
@@ -88,11 +89,13 @@ impl SourceJob {
             flag,
             data,
             permit,
+            materials,
         } = self;
         let cancelled = || flag.load(Ordering::Acquire) || scene.strong_count() == 0;
         let result = async {
             ensure!(!cancelled(), "Source job cancelled");
-            let bytes = TileBytes::fetch(&data, &index, ticket.tile).await?;
+            let mut bytes = TileBytes::fetch(&data, &index, ticket.tile).await?;
+            if materials {bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;}
             ensure!(!cancelled(), "Source job cancelled");
             let tile = bytes
                 .with_source_ground()
@@ -105,6 +108,7 @@ impl SourceJob {
                     cancelled,
                 )?;
             ensure!(!cancelled(), "Source job cancelled");
+            if materials {check_shell(&tile,&tile.world.index)?;}
             let bytes = tile
                 .cpu_budget_bytes
                 .checked_add(sop_render::Renderer::streamed_page_cpu_bytes(&tile)?)
@@ -120,6 +124,10 @@ impl SourceJob {
         }
     }
 }
+fn check_shell(tile:&PreparedTile,index:&Arc<MapIndex>)->Result<()>{
+    let receipt=tile.shell.as_ref().map_err(|e|anyhow::anyhow!("Source material Shell: {e}"))?.as_ref().context("requested Source Shell producer absent")?;ensure!(receipt.owns(index),"Source material Shell owner");Ok(())
+}
+struct MaterialHold {pub pixels:Arc<sop_render::source_material_assets::Prepared>,_permit:TemporaryCpu}
 struct Upload {
     ticket: Ticket,
     normal: usize,
@@ -139,6 +147,9 @@ pub(crate) struct State {
     pub holds: u64,
     restore_target: Option<[f64; 2]>,
     restore_parked: Option<[f64; 2]>,
+    materials_requested:bool,
+    material:Option<MaterialHold>,
+    pub material_gpu_charge:usize,
 }
 impl Drop for State {
     fn drop(&mut self) {
@@ -151,6 +162,8 @@ impl State {
     pub async fn load(
         base: String,
         assets: &impl AssetSource,
+        materials:bool,
+        foreground:sop_app::mvp::ForegroundRequest,
     ) -> Result<(Self, sop_app::mvp::Mvp)> {
         ensure!(base.len()<=2048,"Source data URL exceeds bounded host metadata");
         let mut cache = Cache::new(Budget {
@@ -182,14 +195,14 @@ impl State {
             required: true,
         }])?;
         let ticket = cache.requests()[0];
-        let tile = TileBytes::fetch(&data, &index, id)
-            .await?
-            .with_source_ground()
-            .with_worker_budget(sop_world::tile_job::physics_budget::WorkerBudget::Maximum)
-            .build_with_sources(index.clone(), Some(sources.clone()))?;
-        let (mvp, tile) = sop_app::mvp::finish_prepared_home(assets, tile).await?;
-        let (foreground_cpu, actor_gpu) =
+        let mut tile_bytes=TileBytes::fetch(&data,&index,id).await?.with_source_ground().with_worker_budget(sop_world::tile_job::physics_budget::WorkerBudget::Maximum);
+        if materials{tile_bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;}
+        let tile=tile_bytes.build_with_sources(index.clone(),Some(sources.clone()))?;
+        if materials{check_shell(&tile,&index)?;}
+        let (mvp, tile) = sop_app::mvp::finish_prepared_home_with_foreground(assets, tile,foreground).await?;
+        let (foreground_cpu, portable_gpu) =
             sop_render::Renderer::portable_foreground_residency(&mvp.avatar, &mvp.car)?;
+        let actor_gpu=portable_gpu+crate::detailed::gpu_bytes(&mvp)?;
         // Actual actor buffers/textures plus their initial Queue copies, prepaid
         // separately from pages inside this same World-tile GPU admission.
         ensure!(actor_gpu * 2 < GPU, "Source actor GPU allowance");
@@ -209,6 +222,7 @@ impl State {
                 .as_ref()
                 .map_or(0, |a| a.iter().map(Vec::capacity).sum())
             + foreground_cpu
+            + crate::detailed::cpu_bytes(&mvp)
             + METADATA;
         let shared = cache
             .reserve_temporary_cpu(retained)
@@ -242,10 +256,37 @@ impl State {
                 holds: 0,
                 restore_target: None,
                 restore_parked: None,
+                materials_requested:materials,material:None,material_gpu_charge:0,
             },
             mvp,
         ))
     }
+    pub async fn load_materials(&mut self,assets:&impl AssetSource,tunnels:&[Vec<u8>;2])->Result<()> {
+        ensure!(self.materials_requested&&self.material.is_none(),"Source materials request/owner");
+        ensure!(sop_render::source_material_assets::Prepared::cold_bound()<COLD,"Source material cold child envelope");
+        sop_render::source_material_assets::Prepared::validate_tunnels(tunnels)?;
+        let cold=self.cache.reserve_temporary_cpu(COLD).context("Source material decode cold credit")?;
+        let pixels=Arc::new(sop_render::source_material_assets::Prepared::fetch(assets,4096).await?);
+        let permit=self.cache.reserve_temporary_cpu(pixels.retained_bytes()+sop_render::source_material_assets::META_CPU_BYTES).context("Source material retained CPU credit")?;
+        self.material=Some(MaterialHold{pixels,_permit:permit});drop(cold);Ok(())
+    }
+    pub fn materials(&self)->Option<Arc<sop_render::source_material_assets::Prepared>>{self.material.as_ref().map(|m|m.pixels.clone())}
+    pub fn actor_preparation_credit(&self)->Result<TemporaryCpu>{
+        self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES)
+            .context("Source detailed GPU preparation CPU credit")
+    }
+    pub fn begin_material_gpu(&mut self,target_bytes:usize)->Result<TemporaryCpu>{
+        let charge=usize::try_from(sop_render::source_material_assets::Prepared::gpu_bound()+sop_render::source_material_assets::Prepared::upload_overlap_bound())?.checked_add(target_bytes).context("Source material GPU charge overflow")?;
+        ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+charge<=GPU,"Source whole material/target GPU cold admission");
+        let permit=self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("Source GPU preparation CPU credit")?;
+        self.material_gpu_charge=charge;Ok(permit)
+    }
+    pub fn material_ready(&mut self,target_bytes:usize){self.material_gpu_charge=sop_render::source_material_assets::Prepared::gpu_bound()as usize+target_bytes;}
+    pub fn begin_target(&mut self,new_bytes:usize)->Result<usize>{
+        ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+self.material_gpu_charge+new_bytes<=GPU,"Source HDR target old/current overlap budget");
+        let prior=self.material_gpu_charge;self.material_gpu_charge+=new_bytes;Ok(prior)
+    }
+    pub fn target_failed(&mut self,prior:usize){self.material_gpu_charge=prior;}
     pub fn ground(&self) -> sop_world::cache_ground::CacheGround<'_> {
         sop_world::cache_ground::CacheGround {
             cache: &self.cache,
@@ -363,6 +404,7 @@ impl State {
             flag,
             data,
             permit: permit.context("Source admitted loan")?,
+            materials:self.materials_requested,
         }))
     }
     pub fn finish(&mut self, r: SourceResult) -> Result<()> {
@@ -397,7 +439,7 @@ impl State {
             let bytes = p.chunks.iter().map(|c| c.bytes()).sum::<usize>()
                 + p.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>();
             let used = self.cache.counts().gpu_bytes;
-            if bytes * 2 > GPU.saturating_sub(used + self.actor_gpu * 2)
+            if bytes * 2 > GPU.saturating_sub(used + self.actor_gpu * 2 + self.material_gpu_charge)
                 || !self.cache.reserve_upload(ticket, bytes * 2)
             {
                 return Ok(());
@@ -503,7 +545,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_ground_streaming","counts":self.cache.counts(),"cold_bytes":COLD,"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"page_upload_pending":self.upload.is_some(),"holds":self.holds,"resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
+        serde_json::json!({"profile":"source_ground_streaming","counts":self.cache.counts(),"cold_bytes":COLD,"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu_charge,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"page_upload_pending":self.upload.is_some(),"holds":self.holds,"resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
     }
 }
 

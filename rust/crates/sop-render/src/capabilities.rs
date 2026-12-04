@@ -7,6 +7,9 @@ pub enum Profile {
     NativeTimed,
     /// Diagnostic WebGL2-shaped layout/limit budget, not proof of browser execution.
     Portable,
+    /// Portable bindings with the authentic Source sky/material dimensions.
+    /// Optional posed lamp maps use6144 only when the adapter supports it.
+    PortableSource,
 }
 
 #[cfg(test)]
@@ -25,7 +28,7 @@ mod tests {
         c.available_features = wgpu::Features::empty();
         assert!(c.enabled_features().is_empty());
         c.available_features = wgpu::Features::all();
-        for p in [Profile::Native, Profile::Portable] {
+        for p in [Profile::Native, Profile::Portable, Profile::PortableSource] {
             c.profile = p;
             assert!(c.enabled_features().is_empty());
         }
@@ -54,6 +57,11 @@ impl Capabilities {
             required_limits: match self.profile {
                 Profile::Native | Profile::NativeTimed => wgpu::Limits::default(),
                 Profile::Portable => wgpu::Limits::downlevel_webgl2_defaults(),
+                Profile::PortableSource => {
+                    let mut limits=wgpu::Limits::downlevel_webgl2_defaults();
+                    limits.max_texture_dimension_2d=if self.available_limits.max_texture_dimension_2d>=6144 {6144}else{self.available_limits.max_texture_dimension_2d.clamp(crate::sky_textures::BANK_WIDTH,4096)};
+                    limits
+                },
             },
             ..Default::default()
         }

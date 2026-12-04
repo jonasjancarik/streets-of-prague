@@ -1,13 +1,7 @@
 //! Actual host clock/season/weather snapshot and explicit base-lighting packet.
 use anyhow::{Context, Result};
 use sop_core::play::View;
-use sop_render::{
-    lighting::{
-        GradeTune, LightTune, LightingWeather, SourceLightingInput, SourceLightingSnapshot,
-        source_lighting,
-    },
-    shared_lighting::LightingUniform,
-};
+use sop_render::{lighting::SourceLightingSnapshot, shared_lighting::LightingUniform};
 pub fn sample(
     progress: &sop_app::progress::Progress,
     view: View,
@@ -20,25 +14,15 @@ pub fn sample_with_street(
     street: bool,
     real_seconds: f64,
 ) -> Result<(SourceLightingSnapshot, LightingUniform)> {
-    let w = progress.weather.conditions();
-    let state = source_lighting(
-        SourceLightingInput {
-            sec_of_day: progress.clock.t % 86400.,
-            day_of_year: progress.season_day,
-            weather: LightingWeather {
-                cloud: w.cloud,
-                mist: w.mist,
-                cover: w.cover,
-                flash: w.flash,
-            },
-            street,
-            real_seconds,
-            curve: true,
-        },
-        LightTune::SOURCE,
-        GradeTune::SOURCE,
-    )?;
-    Ok((state, LightingUniform::from_snapshot(&state)?))
+    sop_render::source_host::Input {
+        clock: progress.clock.t,
+        season: progress.season_day,
+        phase: real_seconds,
+        weather: progress.weather.conditions(),
+        street,
+        show_sky: street,
+    }
+    .sample()
 }
 pub fn frame(
     state: &SourceLightingSnapshot,
@@ -75,37 +59,15 @@ pub fn sky_with_policy(
     real_seconds: f64,
     camera: sop_core::Camera,
 ) -> Result<sop_render::atmosphere::SourceSkyFrame> {
-    let w = progress.weather.conditions();
-    sop_render::atmosphere::source_sky(
-        sop_render::atmosphere::SourceAtmosphereInput {
-            lighting: SourceLightingInput {
-                sec_of_day: progress.clock.t % 86400.,
-                day_of_year: progress.season_day,
-                weather: LightingWeather {
-                    cloud: w.cloud,
-                    mist: w.mist,
-                    cover: w.cover,
-                    flash: w.flash,
-                },
-                street,
-                real_seconds,
-                curve: true,
-            },
-            rain: w.rain,
-            storm: w.storm,
-            snow: w.snow,
-            sky_height: if !street {
-                camera.eye[1] - camera.target[1]
-            } else {
-                300.
-            },
-            eye_reach: 400.,
-            mist_haze: 0.06,
-            show_dome: show_sky,
-        },
-        LightTune::SOURCE,
-        GradeTune::SOURCE,
-    )
+    sop_render::source_host::Input {
+        clock: progress.clock.t,
+        season: progress.season_day,
+        phase: real_seconds,
+        weather: progress.weather.conditions(),
+        street,
+        show_sky,
+    }
+    .sky(camera)
 }
 pub fn sky_frame(
     state: &sop_render::atmosphere::SourceSkyFrame,
@@ -113,18 +75,7 @@ pub fn sky_frame(
     extent: sop_render::source_scene::SourceExtent,
     wet: f32,
 ) -> Result<sop_render::source_scene::SourceFramePacket> {
-    let aspect = extent.width() as f32 / extent.height() as f32;
-    let (projection, view) = camera.matrices(aspect);
-    let view = sop_render::shared_atmosphere::AtmosphereView::new(
-        sop_render::CameraUniform::new(camera, aspect),
-        projection.inverse().to_cols_array_2d(),
-        view.inverse().to_cols_array_2d(),
-        extent,
-    )?;
-    sop_render::source_scene::SourceFramePacket::from_sky_frame(state, true, view)?
-        .with_native_stone(camera, extent, wet, true)?
-        .with_native_display(true)?
-        .with_native_windows(true)?
+    sop_render::source_host::facade_frame(state, camera, extent, wet)?
         .with_native_masonry()?
         .with_native_metals()?
         .with_native_finish()?
@@ -143,23 +94,32 @@ pub fn paint_input(
     )
 }
 pub fn sky_frame_with_paint(
-    state:&sop_render::atmosphere::SourceSkyFrame,
-    camera:sop_core::Camera,
-    extent:sop_render::source_scene::SourceExtent,
-    wet:f32,
-    paint:Option<sop_render::native_paint::NativePaintInput>,
-)->Result<sop_render::source_scene::SourceFramePacket>{
-    let packet=sky_frame(state,camera,extent,wet)?;
-    match paint {Some(input)=>packet.with_native_paint(input),None=>Ok(packet)}
+    state: &sop_render::atmosphere::SourceSkyFrame,
+    camera: sop_core::Camera,
+    extent: sop_render::source_scene::SourceExtent,
+    wet: f32,
+    paint: Option<sop_render::native_paint::NativePaintInput>,
+) -> Result<sop_render::source_scene::SourceFramePacket> {
+    let packet = sky_frame(state, camera, extent, wet)?;
+    match paint {
+        Some(input) => packet.with_native_paint(input),
+        None => Ok(packet),
+    }
 }
 pub fn sky_frame_with_surfaces(
-    state:&sop_render::atmosphere::SourceSkyFrame,
-    camera:sop_core::Camera,
-    extent:sop_render::source_scene::SourceExtent,
-    wet:f32,
-    paint:Option<sop_render::native_paint::NativePaintInput>,
-    asphalt:Option<sop_render::native_asphalt::Input>,
-)->Result<sop_render::source_scene::SourceFramePacket>{
-    let packet=sky_frame_with_paint(state,camera,extent,wet,paint)?.with_native_passages()?;
-    match asphalt {Some(input)=>packet.with_native_asphalt(input)?.with_native_pavement()?.with_native_setts(),None=>Ok(packet)}
+    state: &sop_render::atmosphere::SourceSkyFrame,
+    camera: sop_core::Camera,
+    extent: sop_render::source_scene::SourceExtent,
+    wet: f32,
+    paint: Option<sop_render::native_paint::NativePaintInput>,
+    asphalt: Option<sop_render::native_asphalt::Input>,
+) -> Result<sop_render::source_scene::SourceFramePacket> {
+    let packet = sky_frame_with_paint(state, camera, extent, wet, paint)?.with_native_passages()?;
+    match asphalt {
+        Some(input) => packet
+            .with_native_asphalt(input)?
+            .with_native_pavement()?
+            .with_native_setts(),
+        None => Ok(packet),
+    }
 }

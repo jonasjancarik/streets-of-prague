@@ -74,6 +74,7 @@ impl WebGame {
 }
 impl WebGame {
     async fn begin_xr(&mut self,canvas:web_sys::HtmlCanvasElement,head:js_sys::Float32Array,width:u32,height:u32)->Result<()>{
+        ensure!(!self.materials,"Source material XR requires the remaining off-axis atmosphere consumer; B1/plain Source XR is available");
         ensure!(self.xr_graphics.is_none()&&!self.game.paused&&!self.graphics_lost(),"XR entry awaits running graphics");
         ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"XR eye extent exceeds renderer bound");
         let head=transform(&head)?;
@@ -85,7 +86,7 @@ impl WebGame {
             if let Some(old)=self.gpu.take(){old.renderer.device.destroy();}
             source.reset_render();
         }
-        let mut gpu=crate::gpu::BrowserGpu::prepare_world(canvas,&self.mvp,"webgl2",self.source.is_some()).await?;
+        let mut gpu=crate::gpu::BrowserGpu::prepare_world(canvas,&self.mvp,"webgl2",self.source.is_some(),false,None).await?;
         if let Some(source)=self.source.as_mut(){source.restore_pages(&mut gpu.renderer).await?;}
         let heading=if self.game.driving{self.game.car.h}else{self.game.walker.h+self.game.orbit_yaw};
         let forward=head.transform_vector3(-DVec3::Z);
@@ -114,7 +115,7 @@ impl WebGame {
         match x.gpu.surface.get_current_texture(){
             wgpu::CurrentSurfaceTexture::Success(output)|wgpu::CurrentSurfaceTexture::Suboptimal(output)=>{
                 let view=output.texture.create_view(&wgpu::TextureViewDescriptor{format:Some(x.gpu.renderer.format),..Default::default()});
-                x.gpu.renderer.draw_projected_frame(&view,&x.gpu.depth,uniform,width,height,None);
+                x.gpu.renderer.draw_projected_frame(&view,x.gpu.depth.as_ref().context("XR depth")?,uniform,width,height,None);
                 x.gpu.renderer.queue.present(output);x.eye_frames+=1;
             }
             _=>bail!("XR canvas is unavailable"),

@@ -471,12 +471,7 @@ impl ReadyNativeWindow {
         let submission = queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(Duration::from_secs(30)),
-            })
-            .context("bounded display resource preparation")?;
+        crate::gpu_ready::wait(device, queue, submission, loss, owner, Duration::from_secs(30), "bounded native_windows resource preparation").await?;
         let validation = validation.await;
         let oom = oom.await;
         loss.poll_and_check(device, owner)?;

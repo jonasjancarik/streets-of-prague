@@ -1,3 +1,6 @@
+#[allow(dead_code)] // Same cold acknowledgement used by the included mip producer.
+#[path = "../src/gpu_ready.rs"]
+mod gpu_ready;
 #[path = "../src/building_stone_frame.rs"]
 mod building_stone_frame;
 use sop_render::sky_textures;

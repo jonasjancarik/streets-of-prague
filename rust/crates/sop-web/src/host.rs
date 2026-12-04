@@ -12,6 +12,9 @@ use sop_world::models::{ActionSample, BakedSample, PoseEvaluator};
 use wasm_bindgen::prelude::*;
 mod xr;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile { Base, Source, Materials, Detailed }
+
 fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
 }
@@ -27,6 +30,9 @@ pub struct WebGame {
     previous_loss_callback: bool,
     mvp: Mvp,
     source: Option<crate::source::State>,
+    materials:bool,
+    detailed:Option<crate::detailed::State>,
+    material_draws:Option<sop_render::diagnostics::DrawStats>,
     game: Game,
     avatar: PoseEvaluator,
     car: PoseEvaluator,
@@ -62,7 +68,7 @@ impl WebGame {
         season: f64,
     ) -> Result<WebGame, JsValue> {
         let session = crate::session::Session::new(day, seconds, season).map_err(js_error)?;
-        Self::prepare(canvas, data, assets, backend, session, false)
+        Self::prepare(canvas, data, assets, backend, session, Profile::Base)
             .await
             .map_err(js_error)
     }
@@ -70,7 +76,29 @@ impl WebGame {
     /// Opt-in real Source geometry streamed through the shared tile cache.
     pub async fn create_source(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue> {
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
-        Self::prepare(canvas,data,assets,backend,session,true).await.map_err(js_error)
+        Self::prepare(canvas,data,assets,backend,session,Profile::Source).await.map_err(js_error)
+    }
+    pub async fn create_source_materials(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue>{
+        let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
+        Self::prepare(canvas,data,assets,backend,session,Profile::Materials).await.map_err(js_error)
+    }
+    pub fn install_meshopt_decoder(decoder:js_sys::Function)->Result<(),JsValue>{
+        sop_world::models::meshopt_browser::install(decoder).map_err(js_error)
+    }
+    pub async fn create_source_detailed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue>{
+        let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
+        Self::prepare(canvas,data,assets,backend,session,Profile::Detailed).await.map_err(js_error)
+    }
+    pub async fn resize_materials(&mut self,width:u32,height:u32)->Result<(),JsValue>{
+        let bytes=crate::gpu::BrowserGpu::target_bytes(width,height).map_err(js_error)?;
+        if !self.materials { return Err(js_error("Source material profile absent")); }
+        let gpu=self.gpu.as_mut().ok_or_else(||js_error("Source renderer unavailable"))?;
+        let source=self.source.as_mut().ok_or_else(||js_error("Source material scope absent"))?;
+        let prior=source.begin_target(bytes).map_err(js_error)?;
+        match gpu.resize_materials(width,height,&self.canvas).await {
+            Ok(())=>{source.material_ready(bytes);Ok(())},
+            Err(e)=>{source.target_failed(prior);Err(js_error(e))}
+        }
     }
     pub fn source_job(&mut self)->Result<Option<crate::source::SourceJob>,JsValue> {
         self.source.as_mut().map_or(Ok(None),|s|s.job()).map_err(js_error)
@@ -321,6 +349,7 @@ impl WebGame {
     /// Game, collision world, model data and authoritative Source baseline.
     pub async fn recover_graphics(&mut self) -> Result<(), JsValue> {
         self.haptic_impact = 0.;
+        let initial=if self.materials{let mut query=self.game.clone();Some((query.camera(&crate::source::View::new(self.source.as_ref(),&self.mvp),0.),Self::source_input(&self.session,&self.game)))}else{None};
         if let Some(old) = self.gpu.take() {
             self.previous_loss_callback = old.renderer.device_loss().is_lost();
             old.renderer.device.destroy();
@@ -328,9 +357,18 @@ impl WebGame {
         }
         self.accumulator = 0.;
         if let Some(source)=self.source.as_mut(){source.reset_render();}
-        let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,self.source.is_some())
+        let actor_cold=if self.detailed.is_some(){Some(self.source.as_ref().ok_or_else(||js_error("detailed Source owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
+        let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,self.source.is_some(),self.materials,self.detailed.as_ref())
             .await
             .map_err(js_error)?;
+        drop(actor_cold);
+        if let Some((camera,input))=initial {
+            let source=self.source.as_mut().ok_or_else(||js_error("Source material scope"))?;
+            let bytes=crate::gpu::BrowserGpu::target_bytes(next.config.width,next.config.height).map_err(js_error)?;
+            let _cold=source.begin_material_gpu(bytes).map_err(js_error)?;
+            next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera).await.map_err(js_error)?;
+            source.material_ready(bytes);
+        }
         if let Some(source)=self.source.as_mut(){source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
         self.gpu = Some(next);
         self.graphics_generation += 1;
@@ -354,6 +392,12 @@ impl WebGame {
             self.game.view=View::Eye;x.seat_turn=0.;x.driving=self.game.driving;
             x.foot_heading=self.game.walker.h-x.head_heading;
             x.anchor_heading=if x.driving{self.game.car.h-x.head_heading}else{x.foot_heading};
+        }
+        self.detailed=crate::detailed::State::new(&self.mvp,&self.game).map_err(js_error)?;
+        if let Some(state)=self.detailed.as_mut(){
+            let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
+            let mut query=self.game.clone();let camera=query.camera(&ground,0.);
+            state.update(&self.mvp,&self.game,&ground,camera,0.,self.session.progress.clock.night()).map_err(js_error)?;
         }
         self.accumulator = 0.;
         self.pad.focus_lost();
@@ -458,23 +502,38 @@ impl WebGame {
         assets: String,
         backend: String,
         session: crate::session::Session,
-        streamed: bool,
+        profile:Profile,
     ) -> Result<Self> {
+        let streamed=profile!=Profile::Base;
+        let materials=matches!(profile,Profile::Materials|Profile::Detailed);
+        let foreground=if profile==Profile::Detailed{sop_app::mvp::ForegroundRequest::Detailed{character:0}}else{sop_app::mvp::ForegroundRequest::PortableCanonical};
+        let assets=FetchAssets(assets);
         let (mut source,mvp)=if streamed {
-            let (s,m)=crate::source::State::load(data,&FetchAssets(assets)).await?;(Some(s),m)
-        }else{(None,sop_app::mvp::load(&FetchAssets(data), &FetchAssets(assets)).await?)};
-        let mut gpu = crate::gpu::BrowserGpu::prepare_world(canvas.clone(), &mvp, &backend,streamed).await?;
+            let (s,m)=crate::source::State::load(data,&assets,materials,foreground).await?;(Some(s),m)
+        }else{(None,sop_app::mvp::load(&FetchAssets(data), &assets).await?)};
+        let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
+        ensure!(game.step_ready(mvp.world.as_ref(),1./60.),"initial browser collision support absent");
+        let mut detailed=crate::detailed::State::new(&mvp,&game)?;
+        if let Some(state)=detailed.as_mut(){let camera=game.camera(mvp.world.as_ref(),0.);state.update(&mvp,&game,mvp.world.as_ref(),camera,0.,session.progress.clock.night())?;}
+        let actor_cold=if detailed.is_some(){Some(source.as_ref().context("detailed Source owner absent")?.actor_preparation_credit()?)}else{None};
+        let mut gpu = crate::gpu::BrowserGpu::prepare_world(canvas.clone(), &mvp, &backend,streamed,materials,detailed.as_ref()).await?;
+        drop(actor_cold);
+        if materials {
+            let state=source.as_mut().context("Source material scope")?;
+            state.load_materials(&assets,mvp.tunnel_finishes.as_ref().context("Source tunnel inputs")?).await?;
+            let bytes=crate::gpu::BrowserGpu::target_bytes(gpu.config.width,gpu.config.height)?;
+            let _cold=state.begin_material_gpu(bytes)?;
+            let mut query=Game::default();query.refresh_support(mvp.world.as_ref());
+            let camera=query.camera(mvp.world.as_ref(),0.);
+            let input=Self::source_input(&session,&query);
+            gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera).await?;
+            state.material_ready(bytes);
+        }
         // Initial page is small and uses the same bounded upload batches. Yield
         // to the browser between them; no Game is published without real floor.
         if let Some(s)=source.as_mut(){s.restore_pages(&mut gpu.renderer).await?;}
         let avatar = mvp.avatar.evaluator();
         let car = mvp.car.evaluator();
-        let mut game = Game::default();
-        game.refresh_support(mvp.world.as_ref());
-        ensure!(
-            game.step_ready(mvp.world.as_ref(), 1. / 60.),
-            "initial browser collision support absent"
-        );
         Ok(Self {
             gpu: Some(gpu),
             canvas,
@@ -483,6 +542,7 @@ impl WebGame {
             previous_loss_callback: false,
             mvp,
             source,
+            materials,detailed,material_draws:None,
             game,
             avatar,
             car,
@@ -509,6 +569,9 @@ impl WebGame {
         self.xr_graphics.is_none()
     }
 
+    fn source_input(session:&crate::session::Session,game:&Game)->sop_render::source_host::Input {
+        sop_render::source_host::Input{clock:session.progress.clock.t,season:session.progress.season_day,phase:game.elapsed,weather:session.progress.weather.conditions(),street:game.view!=View::Overhead,show_sky:game.view!=View::Overhead}
+    }
     fn configure(&mut self, width: u32, height: u32) -> Result<()> {
         self.gpu
             .as_mut()
@@ -592,6 +655,7 @@ impl WebGame {
         let immersive=self.xr_graphics.is_some();
         let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("graphics recovery in progress")?;
         for actor in frame.actors {
+            if self.detailed.is_some() && (actor.model==ModelId::Hatchback||self.game.view!=View::Overhead){continue;}
             let a = actor.animation;
             let (slot, bones, sample) = match (actor.model, a.action) {
                 (ModelId::Avatar, Some(action)) => (
@@ -647,6 +711,10 @@ impl WebGame {
             if self.game.paused { 0. } else { dt },
         );
         let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
+        if let Some(state)=self.detailed.as_mut(){
+            state.update(&self.mvp,&self.game,&ground,camera,if self.game.paused{0.}else{dt},self.session.progress.clock.night())?;
+            state.publish(&self.mvp,&self.game,&mut gpu.renderer)?;
+        }
         self.last_camera=Some(camera);
         self.audio.doors(door_events, &self.game, camera)?;
         if immersive {return Ok(());}
@@ -654,17 +722,12 @@ impl WebGame {
             wgpu::CurrentSurfaceTexture::Success(output)
             | wgpu::CurrentSurfaceTexture::Suboptimal(output) => {
                 let view = output.texture.create_view(&wgpu::TextureViewDescriptor {
-                    format: Some(gpu.renderer.format),
+                    format: Some(if self.materials{gpu.config.format.remove_srgb_suffix()}else{gpu.renderer.format}),
                     ..Default::default()
                 });
-                gpu.renderer.draw_frame(
-                    &view,
-                    &gpu.depth,
-                    camera,
-                    gpu.config.width,
-                    gpu.config.height,
-                    None,
-                );
+                if self.materials {
+                    self.material_draws=Some(gpu.material_frame(&view,camera,Self::source_input(&self.session,&self.game))?);
+                }else{gpu.renderer.draw_frame(&view,gpu.depth.as_ref().context("legacy depth")?,camera,gpu.config.width,gpu.config.height,None);}
                 gpu.renderer.queue.present(output);
                 self.frames += 1;
                 self.unavailable_frames = 0;
@@ -688,7 +751,7 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "streaming":self.source.as_ref().map(|s|s.status()),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status()),"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
+            "source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status()),"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
 
         )?)
     }

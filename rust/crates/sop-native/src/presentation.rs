@@ -18,7 +18,7 @@ use sop_core::{
 use sop_render::hatch::{HatchAppearance, HatchMotion, HatchPose};
 use sop_render::{Renderer, actors::Pose};
 use sop_world::models::avatar::{
-    AvatarAction, AvatarController, AvatarDrawPacket, AvatarSeat, AvatarVisualInput,
+    AvatarController, AvatarDrawPacket, AvatarSeat, AvatarVisualInput,
 };
 use sop_world::models::{ActionSample, BakedSample, BonePalette, PoseEvaluator};
 pub struct CityBodyVisual<'a> {
@@ -338,7 +338,6 @@ impl ForegroundPoses {
                 return Ok(());
             }
         }
-        let a = game.walker.animation;
         let bus_seat=bodies.and_then(|b|b.bus_seat);
         if game.driving&&game.view==View::Eye&&bus_seat.is_some(){
             renderer.detailed_avatar_visible(false)?;controller.release(&prepared.source)?;return Ok(());
@@ -383,35 +382,8 @@ impl ForegroundPoses {
         };
         let action = if let Some(cycle) = mounted {
             cycle.action()
-        } else if game.driving {
-            // Actual CarPool.seatPlayer holds the simple getin clock at its end.
-            AvatarAction {
-                name: "getin",
-                time: sop_core::player::Clip::Getin.duration(),
-                from: None,
-                from_time: 0.,
-                from_weight: 0.,
-                looped: false,
-                from_looped: false,
-                blend: false,
-                gait: 0.,
-                phase: 0.,
-                foot_down: 0.,
-            }
         } else {
-            AvatarAction {
-                name: a.name.as_str(),
-                time: a.t,
-                from: a.from.map(|c| c.as_str()),
-                from_time: a.ft,
-                from_weight: a.w,
-                looped: a.name.looping(),
-                from_looped: a.from.is_some_and(|c| c.looping()),
-                blend: a.blend,
-                gait: a.gait,
-                phase: a.phase,
-                foot_down: 0.,
-            }
+            sop_app::player_visual::action(game)
         };
         let forward = (glam::DVec3::from_array(camera.target)
             - glam::DVec3::from_array(camera.eye))
