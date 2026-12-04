@@ -484,6 +484,8 @@ impl<T> Cache<T> {
     }
 }
 
+mod source_support;
+
 /// Indexed tile membership avoids scanning the entire city every redraw.
 pub struct Coverage {
     available: BTreeSet<TileId>,

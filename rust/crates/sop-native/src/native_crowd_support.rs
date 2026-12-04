@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use sop_core::network::{GraphBudget, GraphMemory};
 use sop_world::{
     MapIndex,
-    streaming::{Cache, Coverage, Replacement, Ticket, TileId},
+    streaming::{Cache, Coverage, Replacement, Ticket},
 };
 use std::{
     mem::size_of,
@@ -99,21 +99,9 @@ impl SupportPins {
                 && (0..2).all(|a| bounds[0][a] <= bounds[1][a]),
             "Source bootstrap chosen support bounds"
         );
-        let lo = coverage
-            .at(bounds[0])
-            .ok_or_else(|| anyhow::anyhow!("Source bootstrap support outside map"))?;
-        let hi = coverage
-            .at(bounds[1])
-            .ok_or_else(|| anyhow::anyhow!("Source bootstrap support outside map"))?;
-        ensure!(
-            u64::from(hi.0 - lo.0 + 1) * u64::from(hi.1 - lo.1 + 1) <= 16,
-            "Source bootstrap chosen support envelope"
-        );
-        for i in lo.0..=hi.0 {
-            for j in lo.1..=hi.1 {
-                if let Some(r) = cache.resident(TileId(i, j)).filter(|r| r.payload.is_some()) {
-                    self.add(r.ticket)?;
-                }
+        for id in coverage.source_support(bounds)? {
+            if let Some(r) = cache.resident(id).filter(|r| r.payload.is_some()) {
+                self.add(r.ticket)?;
             }
         }
         Ok(())

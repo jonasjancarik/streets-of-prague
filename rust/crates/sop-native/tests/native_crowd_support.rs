@@ -3,6 +3,96 @@
 mod support;
 
 #[test]
+fn actual_ujezd_scatter_hole_requires_only_indexed_source_and_pins_real_tickets() {
+    use sop_core::network::{GraphBudget, GraphLimits};
+    use sop_world::{
+        MapIndex,
+        streaming::{Budget, Cache, Coverage, Demand, TileId},
+    };
+    use std::{path::PathBuf, sync::Arc};
+    let data = std::env::var_os("SOP_TEST_UJEZD_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")
+        });
+    let map = Arc::new(MapIndex::decode(&std::fs::read(data.join("index.json")).unwrap()).unwrap());
+    let coverage = Coverage::new(&map);
+    // Exact R49 failed next scatter support, not a synthetic edge fixture.
+    let bounds = [[-373.66, -505.39], [-336.62, -363.22]];
+    assert_eq!(coverage.at(bounds[0]), None);
+    assert_eq!(coverage.at(bounds[1]), Some(TileId(1, 0)));
+    assert_eq!(
+        coverage.source_support(bounds).unwrap().collect::<Vec<_>>(),
+        [TileId(1, 0)]
+    );
+    let budget = GraphBudget::new(GraphLimits {
+        bytes: 128 * 1024 * 1024,
+        ..Default::default()
+    });
+    let mut pins = support::SupportPins::new(1, &map, &budget).unwrap();
+    let mut cache = Cache::<u8>::new(Budget {
+        tiles: 49,
+        jobs: 2,
+        cpu_bytes: 1024,
+        gpu_bytes: 1024,
+    })
+    .unwrap();
+    assert!(
+        !coverage
+            .source_support(bounds)
+            .unwrap()
+            .all(|id| cache.playable(id)),
+        "real missing indexed tile must hold"
+    );
+    pins.capture(&cache, &coverage, Some(bounds)).unwrap();
+    assert!(pins.tickets().is_empty());
+    cache
+        .reconcile(coverage.source_support(bounds).unwrap().map(|tile| Demand {
+            tile,
+            priority: 0,
+            required: true,
+        }))
+        .unwrap();
+    let request = cache.requests()[0];
+    assert_eq!(request.tile, TileId(1, 0));
+    assert!(cache.finish(request, Ok((1, 1))));
+    assert!(cache.coarse_ready(request, 1));
+    pins.capture(&cache, &coverage, Some(bounds)).unwrap();
+    assert_eq!(pins.tickets(), [request]);
+    assert!(
+        coverage
+            .source_support(bounds)
+            .unwrap()
+            .all(|id| cache.playable(id))
+    );
+    // Absence never changes indexed membership or certifies a floor/free cell.
+    assert_eq!(coverage.at(bounds[0]), None);
+    assert_eq!(
+        coverage
+            .source_support([[-10000., -10000.], [-9990., -9990.]])
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_eq!(
+        coverage
+            .source_support([[-600., -550.], [-590., -540.]])
+            .unwrap()
+            .count(),
+        0
+    );
+    assert!(
+        coverage
+            .source_support([[-1000., -1000.], [1000., 1000.]])
+            .is_err()
+    );
+    assert!(coverage.source_support([[f64::NAN, 0.], [1., 1.]]).is_err());
+    assert!(coverage.source_support([[1., 0.], [0., 1.]]).is_err());
+    cache.reconcile([]).unwrap();
+    assert!(pins.capture(&cache, &coverage, None).is_err());
+}
+
+#[test]
 fn accepted_constructor_support_survives_candidate_until_fixed_handoff() {
     use sop_core::network::{GraphBudget, GraphLimits};
     use sop_world::{

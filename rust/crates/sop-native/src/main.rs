@@ -9168,7 +9168,8 @@ impl ApplicationHandler<Event> for App {
                     let pins=self.source_crowd.sync_support(stream,self.scene_epoch,self.menu_candidate.as_ref().map(|c|c.epoch),population_region)
                         .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets));
                     if let Err(e)=pins{self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
-                    stream.set_rider_support(population_region.or(tram_region).or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region()));
+                    if let Some(bounds)=population_region { stream.set_source_crowd_support(bounds); }
+                    else { stream.set_rider_support(tram_region.or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region())); }
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,
                         StreamView {
