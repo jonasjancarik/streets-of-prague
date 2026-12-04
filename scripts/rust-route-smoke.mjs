@@ -1018,8 +1018,10 @@ try {
   if(weatherCheck){weatherStatus(s,weatherExpected);if(!weatherMore)assert.equal(s.progress.weather.conditions.cover,1);assert.equal(s.audio_preferences.volumes[6],weatherReceipt.weather_gain_after);}
   assert(!s.game.driving && !s.game.paused);
   assert(Math.hypot(s.game.walker.x - foot[0], s.game.walker.y - foot[1]) < .001, 'resume changed saved geographic position');
-  // Source on-foot resume intentionally ignores saved heading.
-  assert.equal(s.game.walker.h, Math.PI / 2);
+  // Source standAtStart chooses the street heading before on-foot resume;
+  // teleportTo preserves it and ignores the saved heading (main.ts746/1898).
+  const resumedHeading=s.startup_stock?.committed?s.startup_stock.selected.pose[2]:Math.PI/2;
+  assert.equal(s.game.walker.h,resumedHeading);
   for (const field of ['clock', 'money', 'health', 'season']) assert.equal(s.progress[field], progress[field], `resume ${field}`);
   assert(Math.abs(s.audio_preferences.volumes[0] - engineAfter) < 1e-12, 'live Engine edit did not survive process reload');
   if(firstPersonCheck) {
