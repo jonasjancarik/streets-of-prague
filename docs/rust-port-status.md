@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R37 integrated gameplay and next combined feature slice, 4 December
+
+Frozen cb6fe49f/source75a65e5c passes feature/default strict checks, native release and shared Wasm. Okamura1796355418670-23296, Dancing1796355447771-28588 and Museum1796355477025-26772 complete ordinary walking/draw/recovery. Root reviewed their TPV/Eye/top pictures: material groups and whole shapes draw, but night light, foreground tree/signal, close/cropped frontage and survey mesh distortions limit appearance acceptance. Museum Eye frontage reads; its top frame crops much of the model. This is runtime acceptance, not whole-family/daylight/performance qualification.
+
+The full police role/arrest/cell/Source lifecycle now passes on the same binary after the read-only capture readiness repair (native-r37-observer-repaired-20261204,85.07s). The earlier failed receipts remain failed. Ferry reaches real crossing, paid ticket, mid-ride save and recovered resources; its paused recovered frame still fails complete presentation after20s. Actual49_80 water now prepares without the former work/census refusal; frame recovery is fixed in source036c33c5: mandatory rider pruning had deleted accepted actor support after GPU reset demoted Coarse/Fine to Collision. Same-ticket CPU support now remains required until normal reupload; actual interest/Cache reset regression passes2.14s. Live acceptance waits for the next combined candidate.
+
+Boats initially failed launch/readiness observer copies (required ferry cache, explicit --boats, actual_source_boats profile); corrected boat and manual-tram observers are running against unchanged native Rust. Manual's old recovery check compared stale pre-screenshot state; it now reads live state immediately before pause. Fire's genuine crime setup lost its pursued police car to a real contact-release and spent626m following the loose owner; replace only this stochastic setup with bounded ordinary contact. Vit's genuine approach is obstructed and needs a reachable public stance. No timers, physics, data or outcomes are fabricated.
+
+Complete shrub/conifer contacts/reactions e24facca are integrated for the next combined candidate: Source flatten/pivot fall, counted-grid release, retained matrices, Hedge/Timber audio and same-owner recovery wiring. Focused actual Source/R2 proofs and strict metadata are reused; live variant device acceptance is pending. Visual weather wind is already connected; wind_deformation:false describes collision geometry. Vehicles owns complete NPC Hatch contact/ownership/dents/cab/Source restore; Physics owns the complete gated tier3. Remaining vehicles/activities, dynamic shadows/global density, native performance/audio, full secondary browser and platform/release remain required.
+
 ## R36 playable results and next complete batch, 4 December
 
 Frozen7e798cf1/source22fe7d26 passes all four build gates. Eleven affected

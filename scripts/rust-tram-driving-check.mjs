@@ -9,6 +9,9 @@ export async function observeTramDriving({call,step,mark,shot,id,before,initial,
  s=await call({op:'tram',key:'takeover'});
  let prepare=0;while(!s.trams.runtime.driving){assert(prepare++<600,'actual F driver/support did not finish');s=await step({},1);passenger(s,id);}
  const driver=s.trams.runtime.last_driver;assert(driver&&s.trams.runtime.takeovers===1);assert.equal(s.trams.runtime.pid,null);
+ // F publishes the actual shared person; its retained picture follows the next
+ // ordinary Crowd phase. Do not compare the previous phase's pose packet.
+ s=await step({},1);assert(same(s.trams.runtime.last_driver,driver));
  assert(s.crowd.state.poses.some(p=>same(p.id,driver)),'the actual displaced driver must own a live shared civilian');
  const check=state=>{const a=passenger(state,id);assert(state.trams.runtime.driving&&state.trams.runtime.manual);assert.equal(state.progress.money,paid);assert.equal(state.police.body_presence.original,original);assert.equal(state.crowd.state.ordinary_capacity,8);assert.equal(state.crowd.state.capacity,16);assert.equal(state.crowd.state.fault,null);return a;};
  check(s);mark('actual-line9-T15-F-driver',s);
