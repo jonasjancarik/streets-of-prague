@@ -477,11 +477,11 @@ impl crate::Renderer {
         let model = &source.model;
         let pixels = model
             .texture
-            .rgba
+            .rgb8
             .as_ref()
             .context("landmark actual decoded atlas")?;
         ensure!(
-            pixels.len() == model.texture.rgba_bytes()
+            pixels.len() == model.texture.rgb_bytes()
                 && model
                     .texture
                     .size
@@ -528,15 +528,13 @@ impl crate::Renderer {
             bytemuck::cast_slice(&model.triangles),
             wgpu::BufferUsages::INDEX,
         )?;
-        let texture = crate::native_asphalt::image::prepare_image(
+        let texture = crate::native_asphalt::image::prepare_rgb_image(
             &self.device,
             &self.queue,
             pixels,
             model.texture.size[0],
             model.texture.size[1],
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            4,
-        );
+        )?;
         let view = texture.create_view(&Default::default());
         let style = crate::buffer_upload::create(
             &self.device,

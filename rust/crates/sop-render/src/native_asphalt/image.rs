@@ -1,4 +1,4 @@
-//! Same raw linear-filter mip construction for authenticated RG and RGBA data.
+//! Same raw linear-filter mip construction for authenticated RG/RGBA and opaque RGB8.
 pub(crate) fn prepare_image(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -7,6 +7,102 @@ pub(crate) fn prepare_image(
     height: u32,
     format: wgpu::TextureFormat,
     channels: u32,
+) -> wgpu::Texture {
+    prepare_with_upload(device, queue, width, height, format, |texture| {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * channels),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    })
+}
+/// Exact opaque expansion of the retained three-component Source JPEG.
+/// Its bounded batch is prepaid by landmark PAGE_ALLOWANCE before this call.
+pub(crate) fn prepare_rgb_image(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    rgb: &[u8],
+    width: u32,
+    height: u32,
+) -> anyhow::Result<wgpu::Texture> {
+    anyhow::ensure!(
+        (1..=4096).contains(&width)
+            && (1..=4096).contains(&height)
+            && rgb.len() == width as usize * height as usize * 3,
+        "landmark actual RGB8 upload domain"
+    );
+    let stride = width as usize * 4;
+    let rows = (sop_world::models::landmarks::UPLOAD_SCRATCH_BYTES / stride).min(height as usize);
+    anyhow::ensure!(rows != 0, "landmark prepaid upload batch");
+    Ok(prepare_with_upload(
+        device,
+        queue,
+        width,
+        height,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        |texture| {
+            let mut batch = vec![0_u8; rows * stride];
+            for y in (0..height as usize).step_by(rows) {
+                let count = rows.min(height as usize - y);
+                let source = &rgb[y * width as usize * 3..(y + count) * width as usize * 3];
+                for (p, out) in source
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .zip(batch.as_chunks_mut::<4>().0.iter_mut())
+                {
+                    out[..3].copy_from_slice(p);
+                    out[3] = 255;
+                }
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: y as u32,
+                            z: 0,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &batch[..count * stride],
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(width * 4),
+                        rows_per_image: Some(count as u32),
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height: count as u32,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        },
+    ))
+}
+
+fn prepare_with_upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    upload: impl FnOnce(&wgpu::Texture),
 ) -> wgpu::Texture {
     let levels = 32 - width.max(height).leading_zeros();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -23,25 +119,7 @@ pub(crate) fn prepare_image(
         usage: crate::building_plaster_mips::USAGES,
         view_formats: &[],
     });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(width * channels),
-            rows_per_image: Some(height),
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
+    upload(&texture);
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("Source raw mask mip preparation"),
         entries: &crate::building_plaster_mips::layout_entries(),
