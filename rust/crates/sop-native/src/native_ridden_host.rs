@@ -138,7 +138,7 @@ pub fn borrow<'a>(
     owned: Option<CityActorId>,
 ) -> anyhow::Result<Borrowed<'a>> {
     let mut out = Borrowed {
-        riders: std::array::from_fn(|_| None),
+        riders: std::iter::repeat_with(||None).take(plan.len()).collect(),
         loose_owned: None,
     };
     let mut insert = |v: &'a mut CityVehicle| -> anyhow::Result<()> {
@@ -192,7 +192,7 @@ pub fn prepared<'a>(
     fire:Option<&'a crate::native_fire::State>,
     world: &impl Ground,
 ) -> anyhow::Result<crate::native_physics::ridden::PreparedInputs<'a>> {
-    let mut out = std::array::from_fn(|_| None);
+    let mut out = std::iter::repeat_with(||None).take(plan.len()).collect::<crate::native_physics::ridden::PreparedInputs>();
     for (i, p) in plan.values.iter().enumerate() {
         if let Some(p) = p {
             let v = traffic

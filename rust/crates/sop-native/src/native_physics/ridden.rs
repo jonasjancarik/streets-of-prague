@@ -10,8 +10,8 @@ use sop_core::{
 
 use super::driver::Intent;
 
-// Only the Source32 road +16 police slots can own vehicle controllers.
-// The17 people and Walker retain their existing proxy/person slots separately.
+// Car-count storage stays independent of global pedestrian identity slots.
+// People/Walker/rail retain their separately admitted kinematic owners.
 pub const CAPACITY: usize = actors::contact_capacity::CARS;
 /// Genuine mutable leases borrowed once across the sole Scene step. Fields are
 /// native-only; the test API never supplies an actor ID, pose or intent here.
@@ -25,19 +25,30 @@ pub struct Prepared<'a> {
     pub matrix: [[f64; 4]; 4],
     pub intent: Option<Intent>,
 }
-pub type PreparedInputs<'a> = [Option<Prepared<'a>>; CAPACITY];
-pub type Inputs<'a> = [Option<Input<'a>>; CAPACITY];
+pub type PreparedInputs<'a> = Vec<Option<Prepared<'a>>>;
+pub type Inputs<'a> = Vec<Option<Input<'a>>>;
+pub fn empty_prepared<'a>()->PreparedInputs<'a>{std::iter::repeat_with(||None).take(CAPACITY).collect()}
+pub fn empty_inputs<'a>()->Inputs<'a>{std::iter::repeat_with(||None).take(CAPACITY).collect()}
+/// Exact cold body witness. Resource/IO retries cannot demand a readback from
+/// a body whose first solve has not yet been admitted.
+#[derive(Clone,Copy)]
+pub(super) struct Birth { id:CityActorId,epoch:u64,sequence:u64,matrix:[[f64;4];4],pose:[f64;10] }
+impl Birth {
+    pub fn new(id:CityActorId,c:&Car,matrix:[[f64;4];4],epoch:u64,sequence:u64)->Self{Self{id,epoch,sequence,matrix,pose:[c.x,c.y,c.h,c.vx,c.vy,c.w,c.pitch,c.roll,c.lean(),c.mass()]}}
+    pub fn matches(self,id:CityActorId,c:&Car,matrix:[[f64;4];4],epoch:u64,sequence:u64)->bool{c.external_motion.is_none()&&c.physical.is_none()&&self.id==id&&self.epoch==epoch&&self.sequence==sequence&&self.matrix==matrix&&self.pose==Self::new(id,c,matrix,epoch,sequence).pose}
+}
 pub(super) struct Rider {
     pub id: CityActorId,
     pub bike: Controller,
+    pub birth:Option<Birth>,
 }
 pub(super) struct Riders {
-    pub slots: [Option<Rider>; CAPACITY],
+    pub slots: Box<[Option<Rider>; CAPACITY]>,
 }
 impl Default for Riders {
     fn default() -> Self {
         Self {
-            slots: std::array::from_fn(|_| None),
+            slots: std::iter::repeat_with(||None).take(CAPACITY).collect::<Vec<_>>().into_boxed_slice().try_into().unwrap_or_else(|_|panic!("Source controller bank length")),
         }
     }
 }
@@ -48,7 +59,7 @@ impl Riders {
     pub fn ids(&self) -> impl Iterator<Item = CityActorId> + '_ {
         self.slots.iter().flatten().map(|r| r.id)
     }
-    pub fn bodies(&self) -> impl Iterator<Item = (CityActorId, Body)> + '_ {
+    pub fn bodies(&self) -> impl Iterator<Item = (CityActorId, Body)> + Clone + '_ {
         self.slots.iter().flatten().map(|r| {
             (
                 r.id,
@@ -59,12 +70,12 @@ impl Riders {
             )
         })
     }
-    pub fn take(&mut self, id: CityActorId) -> Option<Controller> {
+    pub fn take(&mut self, id: CityActorId) -> Option<(Controller,Option<Birth>)> {
         let i = self
             .slots
             .iter()
             .position(|r| r.as_ref().is_some_and(|r| r.id == id))?;
-        Some(self.slots[i].take()?.bike)
+        let rider=self.slots[i].take()?;Some((rider.bike,rider.birth))
     }
     pub fn prepare(
         &mut self,
@@ -74,6 +85,7 @@ impl Riders {
         sequence: u64,
         retired: &[Option<CityActorId>],
     ) -> Result<(), Error> {
+        if input.len()>CAPACITY{return Err(Error::Limit);}
         for (i, p) in input.iter().enumerate() {
             if let Some(p) = p {
                 let id = p.vehicle.id();
@@ -88,6 +100,8 @@ impl Riders {
                     if !old.bike.matches(&p.vehicle.car){return Err(Error::ForeignSource);}
                     if old.bike.legacy_import_pending() {
                         old.bike.validate_import(backend,&p.vehicle.car)?;
+                    } else if let Some(birth)=old.birth{
+                        if !birth.matches(id,&p.vehicle.car,p.matrix,epoch,sequence){return Err(Error::ForeignSource);}
                     } else if p.vehicle.car.external_motion.is_none_or(|m| {
                         m.owner != epoch
                             || m.sequence != sequence
@@ -112,7 +126,7 @@ impl Riders {
                 return Err(Error::ForeignSource);
             }
         }
-        for slot in &mut self.slots {
+        for slot in self.slots.iter_mut() {
             if slot.as_ref().is_some_and(|r| retired.contains(&Some(r.id))) {
                 let r = slot.take().unwrap();
                 backend.remove(Body {
@@ -148,7 +162,8 @@ impl Riders {
                 backend.remove(body);
                 return Err(e);
             }
-            self.slots[i] = Some(Rider { id, bike });
+            let birth=(!bike.legacy_import_pending()).then(||Birth::new(id,&p.vehicle.car,p.matrix,epoch,sequence));
+            self.slots[i] = Some(Rider { id, bike, birth });
         }
         for p in input.iter().flatten(){let id=p.vehicle.id();let rider=self.slots.iter_mut().flatten().find(|r|r.id==id).ok_or(Error::ForeignSource)?;rider.bike.sync_source_mass(backend,&p.vehicle.car,epoch,id)?;}
         Ok(())
@@ -190,6 +205,7 @@ impl Riders {
                 .find(|p| p.vehicle.id() == r.id)
                 .ok_or(Error::ForeignSource)?;
             r.bike.publish(backend, epoch, &mut p.vehicle.car)?;
+            r.birth=None;
         }
         Ok(())
     }
@@ -306,12 +322,12 @@ mod tests{
         let mut riders=Riders::default();let matrix=|v:&CityVehicle|sop_core::presentation::car_transform(&v.car,&v.support,&Flat).unwrap().render_matrix_f64().to_cols_array_2d();
         let mut saw_contact=false;let mut handles=None;let mut max_moto:f64=0.;
         for step in 0..8 {
-            let sm=matrix(&sedan);let mm=matrix(&moto);let mut prepared=std::array::from_fn(|_|None);prepared[0]=Some(Prepared{vehicle:&sedan,matrix:sm,intent:None});prepared[1]=Some(Prepared{vehicle:&moto,matrix:mm,intent:None});
+            let sm=matrix(&sedan);let mm=matrix(&moto);let mut prepared=empty_prepared();prepared[0]=Some(Prepared{vehicle:&sedan,matrix:sm,intent:None});prepared[1]=Some(Prepared{vehicle:&moto,matrix:mm,intent:None});
             riders.prepare(&mut backend,&prepared,2,step,&[]).unwrap();
             let sh=riders.slots.iter().flatten().find(|r|r.id==sedan.id()).unwrap().bike.body();let mh=riders.slots.iter().flatten().find(|r|r.id==moto.id()).unwrap().bike.body();
             if let Some(old)=handles{assert_eq!((sh,mh),old);}handles=Some((sh,mh));assert_eq!(backend.world.bodies[mh].mass(),260.);assert_eq!(backend.world.bodies[sh].mass(),sedan.car.mass());
             let mc=riders.slots.iter().flatten().find(|r|r.id==moto.id()).unwrap().bike.collider();
-            let mut input=std::array::from_fn(|_|None);input[0]=Some(Input{vehicle:&mut sedan,matrix:sm,intent:None});input[1]=Some(Input{vehicle:&mut moto,matrix:mm,intent:None});riders.update(&mut backend,&mut input,Default::default()).unwrap();backend.step();
+            let mut input=empty_inputs();input[0]=Some(Input{vehicle:&mut sedan,matrix:sm,intent:None});input[1]=Some(Input{vehicle:&mut moto,matrix:mm,intent:None});riders.update(&mut backend,&mut input,Default::default()).unwrap();backend.step();
             saw_contact|=backend.world.contact_pairs_with(mc).any(|p|p.collider1!=floor&&p.collider2!=floor&&p.has_any_active_contact());riders.publish(&backend,&mut input,2).unwrap();
             max_moto=max_moto.max(moto.car.speed());assert!(moto.car.speed()<60.,"same finite pair must not receive the old106m/s kinematic relay");
             if step==0{moto.car.leave_cycle().unwrap();moto.car.tip_cycle(1.,0.).unwrap();}

@@ -19,17 +19,17 @@ pub struct Planned {
     pub id: CityActorId,
     pub intent: Option<Intent>,
 }
-/// Exact local32-road +16-chase owner table, within the already charged
-/// local66 actor envelope. Global city density remains a separate required gate.
+/// Same current1024 City-car union, retaining each full-ID motion authority.
+/// Actual sparse pair admission remains separate from logical/global density.
 pub struct Plan {
-    pub values: [Option<Planned>; CAPACITY],
-    pub retired: [Option<CityActorId>; CAPACITY],
+    pub values: Box<[Option<Planned>; CAPACITY]>,
+    pub retired: Box<[Option<CityActorId>; CAPACITY]>,
 }
 impl Default for Plan {
     fn default() -> Self {
         Self {
-            values: [None; CAPACITY],
-            retired: [None; CAPACITY],
+            values: vec![None; CAPACITY].into_boxed_slice().try_into().unwrap_or_else(|_|panic!("fixed Source owner length")),
+            retired: vec![None; CAPACITY].into_boxed_slice().try_into().unwrap_or_else(|_|panic!("fixed Source owner length")),
         }
     }
 }

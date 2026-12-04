@@ -29,11 +29,11 @@ pub struct Batch {
     sequence: u64,
     outcomes: [Option<Event>; SEMANTIC],
     len: usize,
-    walls: [Option<Event>; ACTORS],
-    intrinsic: [Option<Intrinsic>; ACTORS],
+    walls: Vec<Event>,
+    intrinsic: Vec<Intrinsic>,
 }
 impl Batch {
-    pub fn intrinsic(&self)->impl Iterator<Item=&Intrinsic>{self.intrinsic.iter().flatten()}
+    pub fn intrinsic(&self)->impl Iterator<Item=&Intrinsic>{self.intrinsic.iter()}
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -43,8 +43,7 @@ impl Batch {
     pub fn events(&self) -> impl Iterator<Item = &Event> {
         self.outcomes[..self.len]
             .iter()
-            .chain(self.walls.iter())
-            .flatten()
+            .flatten().chain(self.walls.iter())
     }
     pub fn prop_key(&self, row: u32) -> u64 {
         (self.epoch << 32) | 0x8000_0000 | u64::from(row)
@@ -53,8 +52,8 @@ impl Batch {
 pub(super) struct Effects {
     outcomes: [Option<Event>; SEMANTIC],
     len: usize,
-    walls: [Option<Event>; ACTORS],
-    intrinsic: [Option<Intrinsic>; ACTORS],
+    walls: Box<[Option<Event>; ACTORS]>,
+    intrinsic: Box<[Option<Intrinsic>; ACTORS]>,
     last: Option<Event>,
     pending: bool,
     current: (u64, u64),
@@ -69,8 +68,8 @@ impl Default for Effects {
         Self {
             outcomes: [None; SEMANTIC],
             len: 0,
-            walls: [None; ACTORS],
-            intrinsic: [None; ACTORS],
+            walls: vec![None; ACTORS].into_boxed_slice().try_into().unwrap_or_else(|_|panic!("fixed Source owner length")),
+            intrinsic: vec![None; ACTORS].into_boxed_slice().try_into().unwrap_or_else(|_|panic!("fixed Source owner length")),
             last: None,
             pending: false,
             current: (0, 0),
@@ -83,6 +82,7 @@ impl Default for Effects {
     }
 }
 impl Effects {
+    pub(super) const fn heap_capacity_bytes()->usize{ACTORS*(std::mem::size_of::<Option<Event>>()+std::mem::size_of::<Option<Intrinsic>>())}
     pub fn preflight(&self, car: &Car, count: usize, speed: f64) -> Result<(), Error> {
         if self.pending {
             return Err(Error::ForeignSource);
@@ -139,8 +139,8 @@ impl Effects {
             sequence,
             outcomes: self.outcomes,
             len: self.len,
-            walls: self.walls,
-            intrinsic: self.intrinsic,
+            walls: self.walls.iter().flatten().copied().collect(),
+            intrinsic: self.intrinsic.iter().flatten().copied().collect(),
         })
     }
     pub fn intrinsic(&mut self,slot:usize,body:CityActorId,records:[Option<sop_core::driving::motion::Impact>;2],damage_before:f64,damage_after:f64)->Result<(),Error>{
@@ -245,7 +245,7 @@ pub(super) fn capacity_bytes() -> usize {
     std::mem::size_of::<Effects>() + drained_capacity_bytes()
 }
 pub(super) fn drained_capacity_bytes() -> usize {
-    2 * std::mem::size_of::<Batch>() + std::mem::size_of::<Event>() + std::mem::size_of::<Intrinsic>()
+    2 * (std::mem::size_of::<Batch>() + ACTORS*(std::mem::size_of::<Event>()+std::mem::size_of::<Intrinsic>())) + std::mem::size_of::<Event>() + std::mem::size_of::<Intrinsic>()
 }
 /// Existing actual Home/cooker case calls this with the SAME complete Source
 /// receipt. Initial velocity/placement are explicit CPU fixture inputs, not an
@@ -333,7 +333,7 @@ pub(super) fn exercise_scene_fixture(
             speed: if detachment.is_none() { 6. } else { 0. },
             braking: detachment.is_some(),
         }));
-        let mut prepared = std::array::from_fn(|_| None);
+        let mut prepared = super::ridden::empty_prepared();
         prepared[0] = Some(ridden::Prepared {
             vehicle: &vehicle,
             matrix: bm,
@@ -359,7 +359,7 @@ pub(super) fn exercise_scene_fixture(
         }
         handle = Some(body);
         assert!((scene.backend.world.bodies[body].mass() - 90.).abs() < 1e-10);
-        let mut bodies = std::array::from_fn(|_| None);
+        let mut bodies = super::ridden::empty_inputs();
         bodies[0] = Some(ridden::Input {
             vehicle: &mut vehicle,
             matrix: bm,

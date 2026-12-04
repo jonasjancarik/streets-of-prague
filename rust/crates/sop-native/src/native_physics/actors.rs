@@ -520,6 +520,7 @@ impl Proxies {
             self.len+=1;
         }Ok(())
     }
+    pub(super) fn budget_slots(&self)->impl Iterator<Item=(&Snapshot,Body)>{self.slots.iter().flatten().map(|s|(&s.source,s.body))}
     pub fn snapshots(&self) -> impl Iterator<Item = &Snapshot> {
         self.slots.iter().flatten().map(|s| &s.source)
     }

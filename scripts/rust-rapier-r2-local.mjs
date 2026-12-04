@@ -9,15 +9,15 @@ export function checkLocalR2(s,{ready=false}={}){
   if(p.aggregate_owner_record_reservation_bytes!==null)assert(p.aggregate_owner_record_reservation_bytes<=recordLimit,'actual aggregate declared record reservation');
   if(full){assert.equal(p.shape_reservation_limit_bytes,(sixTile?125:109)*1024*1024,'measured R2 Scene shape partition');if(p.reservation_bytes)assert.equal(p.reservation_bytes,(sixTile?144:128)*1024*1024,'actual prepaid R2 Scene credit');}
   if(ready)assert(p.ready&&p.r2_ready&&!p.r2_consumer_wait&&!p.r2_unsupported_trunk,'actual R2 capture readiness');
-  if(p.r2?.active){const r=p.r2,e=r.local_envelope;assert.equal(e?.scope,full?'local_road_police_inspector_full_scheduled_rail_reserved_services':'local_road_police_inspector');
+  if(p.r2?.active){const r=p.r2,e=r.local_envelope,sparse=e?.sparse_contacts===true;assert.equal(e?.scope,sparse?'city_car_union_sparse_contacts_full_scheduled_rail_reserved_services':full?'local_road_police_inspector_full_scheduled_rail_reserved_services':'local_road_police_inspector');
     // Four genuine kinematic rail pieces have separate slots/footprints;
     // The measured Fire profile adds32 lifetime-only driver places. Host tables retain only actual
     // car/car receipts; people and rail keep their separate consumers.
     const railParts=4+(full?1326:0);
-    assert.deepEqual([e.road_peers,e.chase_peers,e.people,e.actors,e.car_bodies,e.pair_records,e.host_record_bytes,e.footprint_inputs],full?(e.fire_driver_places===32?[32,16,97,154,58,1653,128,1521]:e.tram_circulation_places===8?[32,16,65,122,58,1653,128,1489]:[32,16,57,114,58,1653,128,1481]):[32,16,17,66,50,1225,128,32+5+66+railParts]);
+    assert.deepEqual([e.road_peers,e.chase_peers,e.people,e.actors,e.car_bodies,e.pair_records,e.host_record_bytes,e.footprint_inputs],sparse?[1024,16,97,1122,1026,1653,128,2489]:full?(e.fire_driver_places===32?[32,16,97,154,58,1653,128,1521]:e.tram_circulation_places===8?[32,16,65,122,58,1653,128,1489]:[32,16,57,114,58,1653,128,1481]):[32,16,17,66,50,1225,128,32+5+66+railParts]);
     if(full&&e.tram_circulation_places!==undefined){assert.equal(e.ordinary_civilian_places,8);assert.equal(e.tram_circulation_places,8);assert.equal(e.civilian_people,e.fire_driver_places===32?48:16);if(e.fire_driver_places!==undefined)assert.equal(e.fire_driver_places,32);}
     if(full){assert.deepEqual(e.reserved_medical,[4,16]);assert.deepEqual(e.reserved_fire,[4,24]);assert.equal(e.scheduled_tram_parts,1326);}
-    assert.equal(e.pair_records,e.car_bodies*(e.car_bodies-1)/2);
+    if(sparse){assert.equal(e.solver_records,32768);const a=r.sparse_contact_admission;if(a){assert(a.solver<=32768&&a.host<=1653||!p.r2_ready,"sparse contact overflow was not held before solve");}}else assert.equal(e.pair_records,e.car_bodies*(e.car_bodies-1)/2);
     assert.equal(e.global_city_union,'required_open');assert.equal(r.proxy_slots,e.actors+railParts);assert(r.known_record_capacity_bytes<recordLimit);assert.equal(r.primitive_shape_capacity_bytes,(e.actors+railParts+2)*128);assert(p.scene.owned_bytes<recordLimit);
     if(s.police?.body_presence)assert.equal(r.original_present,s.police.body_presence.original,'Source retirement and real chassis disagree');}
   return s;

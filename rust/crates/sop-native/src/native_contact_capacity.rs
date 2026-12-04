@@ -1,6 +1,9 @@
-//! Local playable envelope, not the global shared1024 city-lease pool.
+//! Current City-car union plus explicitly local people/service/rail owners.
+//! Logical pedestrian slot growth never changes this car-count reservation.
 //! Owned city bodies are removed from peers; Original has no city lease.
-pub const ROAD_PEERS: usize = 32;
+/// Current shared City lease union, independent of later pedestrian slot space.
+pub const CITY_CAR_BODIES: usize = 1024;
+pub const ROAD_PEERS: usize = CITY_CAR_BODIES;
 pub const POLICE_CARS: usize = 16;
 // Eight ordinary/mission/ejection places, plus eight lifetime-tagged actual
 // tram driver/alighter and32Fire-driver places. Local storage, never global density.
@@ -15,7 +18,7 @@ pub const MEDICAL_CARS:usize=4;
 pub const FIRE_CARS:usize=4;
 pub const MEDICAL_PEOPLE:usize=16;
 pub const FIRE_PEOPLE:usize=24;
-pub const CARS: usize = ROAD_PEERS + POLICE_CARS+MEDICAL_CARS+FIRE_CARS;
+pub const CARS: usize = CITY_CAR_BODIES;
 pub const PEOPLE: usize = CROWD_PEOPLE + OFFICERS + INSPECTORS+MEDICAL_PEOPLE+FIRE_PEOPLE;
 pub const ACTORS: usize = CARS + PEOPLE + 1; // Walker
 /// Three authentic car bodies and the hotel's separate pitched underframe.
@@ -28,13 +31,14 @@ pub const PROXY_ACTORS: usize = ACTORS + FUNICULAR_PARTS+TRAM_PARTS;
 /// Only actual car/car receipts enter NativeMotion. People, Walker and rail
 /// keep their separate consumers; Original and owned are additional real cars.
 pub const HOST_CAR_BODIES: usize = CARS + 2;
-pub const HOST_CAR_PAIRS: usize = HOST_CAR_BODIES * (HOST_CAR_BODIES - 1) / 2;
-/// At most48 city cars + Original + owned can be dynamic. People/Walker/rail
+/// Sparse actual car-pair receipt budget; pre-solve admission proves coverage.
+pub const HOST_CAR_PAIRS: usize = 1653;
+/// The same current1024 city-car union + Original + owned can be dynamic. People/Walker/rail
 /// remain kinematic, so they cannot generate kinematic/kinematic solver hits.
 pub const SOLVED_DYNAMIC_BODIES: usize = CARS + 2;
 pub const SOLVED_KINEMATIC_BODIES: usize = PEOPLE + 1 + FUNICULAR_PARTS+TRAM_PARTS;
-pub const SOLVER_PAIRS: usize = SOLVED_DYNAMIC_BODIES * (SOLVED_DYNAMIC_BODIES - 1) / 2
-    + SOLVED_DYNAMIC_BODIES * SOLVED_KINEMATIC_BODIES;
+/// Sparse actual solved-pair budget, independent of the Source population.
+pub const SOLVER_PAIRS: usize = 32768;
 /// Each retained and transactional host table is fully charged. NativeMotion
 /// asserts this ceiling against its actual production Option<CarContact>.
 pub const HOST_CONTACT_RECORD_BYTES: usize = 128;
@@ -45,7 +49,7 @@ pub const FOOTPRINTS: usize = 32 + 5 + ACTORS + FUNICULAR_PARTS+TRAM_PARTS;
 pub const SERVICE_WRAPPER_BYTES: usize = 37_200;
 pub const SERVICE_PHASE_BYTES:usize=1312+SERVICE_WRAPPER_BYTES;
 pub fn status() -> serde_json::Value {
-    serde_json::json!({"scope":"local_road_police_inspector_full_scheduled_rail_reserved_services","road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
+    serde_json::json!({"scope":"city_car_union_sparse_contacts_full_scheduled_rail_reserved_services","sparse_contacts":true,"solver_records":SOLVER_PAIRS,"road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
 }
 
 // Actual production Source police phase records, also covered by its existing

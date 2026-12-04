@@ -472,15 +472,14 @@ impl App {
             .count();
         ensure!(cars+ridden_plan.len()<=crate::native_physics::actors::contact_capacity::CARS&&input.iter().count()+ridden_plan.len()<=crate::native_physics::actors::PROXY_CAPACITY,"R2 local combined actual actor envelope");
         let dynamic=usize::from(original.is_some())+usize::from(owned.is_some())+ridden_plan.len();
-        let possible_pairs=cars*dynamic+dynamic*dynamic.saturating_sub(1)/2;
+        let possible_pairs=usize::from(cars>0||dynamic>1);
 
         if possible_pairs > 0 {
             let Some((motion, bridge)) = &self.city_motion else {
                 anyhow::bail!("R2 car contact owner absent");
             };
-            motion
-                .preflight_external_contacts(possible_pairs)
-                .map_err(|e| anyhow::anyhow!("R2 car receipt capacity: {e:?}"))?;
+            // Actual sparse host capacity is checked after Scene bodies/proxy
+            // admission below, before any Source credit or wheel update.
             ensure!(bridge.fault().is_none(), "R2 car bridge fault");
             if let Some((_,car,_))=owned{
                 let ready=self.gpu.as_ref().is_some_and(|g|if let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind(){self.cycle_visuals.as_ref().is_some_and(|s|s.assets.owns(&mvp.avatar)&&g.renderer.city_two_wheel_wheels_ready(&s.assets.bodies,kind))}else if sop_core::traffic::CityVehicle::supported_ambulance_body(car){self.medical.assets.as_ref().is_some_and(|a|g.renderer.ambulances_ready(&a.body))}else{self.near_traffic_source.as_ref().is_some_and(|s|g.renderer.check_near_city_source(s).is_ok())});
@@ -549,11 +548,15 @@ impl App {
         }
         let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
         let walker=(!self.game.driving).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
-        if !self.physics.prepare_r2_original(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired)?
+        if !self.physics.prepare_r2_original(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired[..])?
         {
             if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){contacts.cancel_external(crowd)?;}
             self.r2_input=Some(input);
             return Ok(false);
+        }
+        if let Some((motion,_))=&self.city_motion{
+            let pairs=self.physics.r2_prepared_car_pairs().context("R2 sparse pair proof absent")?;
+            match motion.preflight_external_contacts(pairs){Ok(())=>{},Err(crate::native_motion::Error::Limit)=>hold!("actual_sparse_car_consumer_capacity"),Err(e)=>anyhow::bail!("R2 sparse car consumer: {e:?}")}
         }
         crate::native_r2_police::begin(&mut self.police,self.medical.owner.as_deref_mut(),self.fire.owner.as_deref_mut(),&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;
         if let Some(crowd) = self.city_crowd.as_mut() {

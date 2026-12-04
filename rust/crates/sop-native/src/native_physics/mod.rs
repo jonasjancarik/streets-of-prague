@@ -12,6 +12,7 @@ pub mod driver;
 mod owned;
 mod r2;
 mod proxy_relevance;
+mod sparse_contacts;
 pub mod trunks;
 mod steps;
 pub mod prop_impacts;
