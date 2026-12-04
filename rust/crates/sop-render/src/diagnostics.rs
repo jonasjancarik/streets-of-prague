@@ -7,6 +7,8 @@ use web_time::Instant;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct DrawStats {
+    /// Source post: bloom passes encoded, output through post (0/1), motion blur active (0/1).
+    pub post_passes:u64,pub post_output:u64,pub post_motion_blur:u64,
     pub chimney_draws:u64,pub chimney_puffs:u64,
     pub spray_draws:u64,pub spray_drops:u64,
     pub sun_shadow_passes:u64,pub sun_shadow_world_draws:u64,pub sun_shadow_close_draws:u64,pub sun_shadow_landmark_draws:u64,pub sun_shadow_actor_draws:u64,pub sun_shadow_vegetation_draws:u64,pub sun_shadow_triangles:u64,
