@@ -2,11 +2,11 @@
 
 ## Current critical path, 4 December
 
-1. Integration reuses R38 de96d424: full Hatch and P2 plus three public-model runtime routes pass. Finish only actual boat-bank/shrub setup, bounded Rudolf archive and manual/Fire observer corrections on that binary; no broad rebuild/replay.
-2. Vehicles returned complete14-profile Hatch authority/dents/cab/Sourcefd87127f. It owns actual accessible quay/ramp/local-bank controls, then remaining admitted road-class gaps as one coherent batch. Physics owns sealed mass; no duplicate movement.
-3. World returned complete vegetation and genuine public frontages. It fixes the shrub service-road setup/Rudolf recording, then owns complete traction-pole contact/400kg loose-body/span-collapse/audio/recovery through existing32 props. Wind/cables are already connected.
-4. Physics owns whole tier3 guns/helicopter/roadblocks and fatal mission/vehicle/transit handlers behind the existing heat gate. Optional pistol is Source developer-tool compatibility, not a normal-player escalation prerequisite.
-5. All remaining vehicles/activities/aircraft, density, presentation/audio, native performance, full secondary browser, platform and release coverage remain required. Native TPV/wgpu, Physical-only, shared saves/data and RapierR1/R2 stay mandatory.
+1. Integration: R38 Hatch/P2/shrub/manual and six public-model routes now work within their recorded limits. Finish the real boat-bank check on the unchanged binary. R39 batches whole ordinary vehicles, real rider bridge support, complete poles and compatible whole tier3 into one build; Fire verifies the repaired bridge hold.
+2. Vehicles: complete37 additional named variants/cabins/dents/Source wiring325e9e16 is integrated0136392a. In codex/rust-ordinary-road-family it owns the five remaining Source null-constructor choices next, then police theft/armour/boxed Courier as agreed with Physics. No duplicate movement or new per-class build cycle.
+3. World: shrub flatten/recovery is accepted with muted-output limitation; public routes are integrated. In codex/rust-traction-poles-20261204 it completes real traction-pole contact/400kg same-body handoff/attached-span collapse/audio/recovery through existing32 props. Wind/cables already work.
+4. Physics: codex/rust-police-tier-three owns complete guns/helicopter/roadblocks and real fatal transitions behind the existing heat gate. Same-body mass restoration and held chosen-shot CPU cases pass; whole runnable return comes before admission. Optional pistol remains Source developer-tool compatibility.
+5. Every remaining plan feature, global density, presentation/audio, native performance, secondary browser, platform and release coverage remains required. Native TPV/wgpu, Physical-only, shared data/saves and RapierR1/R2 stay mandatory.
 
 Owners return complete runnable slices and focused checks. Main batches builds
 and affected practical checks, preserves failed receipts and immutable binaries,
