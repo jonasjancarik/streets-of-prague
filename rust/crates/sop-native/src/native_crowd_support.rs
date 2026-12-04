@@ -1,4 +1,5 @@
-//! Accepted Worlds encountered by one real cold Source constructor/scatter.
+//! Completed constructor queries are an evictable warm set; initial-scatter
+//! Worlds remain strict until live support owners take over.
 //! This is not a speculative catchment: only an actual chosen query can append
 //! a payload. The same full tickets stay required until live fixed-step owners
 //! have taken over after publication.
@@ -38,6 +39,21 @@ impl SupportPins {
             published: false,
             _memory: memory,
         })
+    }
+    pub(super) fn retain_current<T>(&mut self, cache: &Cache<T>) {
+        self.tickets.retain(|t| cache.resident(t.tile).is_some_and(|r| r.ticket == *t && r.payload.is_some()));
+    }
+    pub(super) fn clear(&mut self) { self.tickets.clear(); }
+    pub(super) fn capture_warm<T>(&mut self, cache: &Cache<T>, coverage: &Coverage, bounds: [[f64;2];2]) -> Result<()> {
+        self.retain_current(cache);
+        for id in coverage.source_support(bounds)? {
+            if let Some(r) = cache.resident(id).filter(|r| r.payload.is_some()) {
+                if let Some(at) = self.tickets.iter().position(|t| t.tile == id) { self.tickets.remove(at); }
+                if self.tickets.len() == CAPACITY { self.tickets.remove(0); }
+                self.tickets.push(r.ticket);
+            }
+        }
+        Ok(())
     }
     pub(super) fn tickets(&self) -> &[Ticket] {
         &self.tickets
@@ -116,5 +132,23 @@ impl SupportPins {
     }
     pub(super) fn completed(&self, epoch: u32) -> bool {
         self.published && self.epoch == epoch
+    }
+}
+
+/// Reuse only already-current completed queries. Never load a warm-only page,
+/// displace required support, or spend the next cooker's measured reserve.
+pub(crate) fn append_warm<T>(cache: &Cache<T>, tickets: impl DoubleEndedIterator<Item=Ticket>, demand: &mut Vec<sop_world::streaming::Demand>, cpu_reserve: usize, gpu_reserve: usize) {
+    let kept = |tile| demand.iter().any(|d| d.tile == tile);
+    let dropped_cpu = cache.residents().filter(|r| !kept(r.ticket.tile)).map(|r| r.cpu_bytes).sum::<usize>();
+    let kept_gpu = cache.residents().filter(|r| kept(r.ticket.tile)).map(|r| r.gpu_bytes).sum::<usize>();
+    let mut cpu = cache.cpu_headroom().saturating_add(dropped_cpu).saturating_sub(cpu_reserve);
+    let mut gpu = cache.gpu_limit().saturating_sub(kept_gpu).saturating_sub(gpu_reserve);
+    for (age, ticket) in tickets.rev().enumerate() {
+        if demand.len() >= CAPACITY { break; }
+        if demand.iter().any(|d| d.tile == ticket.tile) { continue; }
+        let Some(r) = cache.resident(ticket.tile).filter(|r| r.ticket == ticket && r.payload.is_some()) else { continue; };
+        if r.cpu_bytes > cpu || r.gpu_bytes > gpu { continue; }
+        cpu -= r.cpu_bytes; gpu -= r.gpu_bytes;
+        demand.push(sop_world::streaming::Demand {tile: ticket.tile, required: false, priority: 1_000_000 + age as u64});
     }
 }

@@ -4,7 +4,7 @@ use crate::*;
 use sop_core::network::{GraphMemory, WalkGraphIdentity};
 use std::sync::{Weak, atomic::{AtomicBool, Ordering}};
 #[path = "native_crowd_support.rs"]
-mod support;
+pub(super) mod support;
 #[derive(Clone)]
 pub(super) struct FieldKey { serial: u64, epoch: u32, map: Weak<sop_world::MapIndex>, graph: WalkGraphIdentity }
 struct FieldPending { key: FieldKey, cancel: Arc<AtomicBool> }
@@ -36,19 +36,19 @@ pub(super) struct Cold {
 }
 impl Drop for State { fn drop(&mut self) { if let Some(p) = &self.pending { p.cancel.store(true, Ordering::Release); } } }
 impl State {
+    pub(super) fn constructing(&self) -> bool { self.cold.as_ref().is_some_and(|c| !c.crowd.source_constructors_complete()) }
     pub(super) fn sync_support(&mut self, stream: &Streaming, epoch: u32,
         candidate: Option<u32>, region: Option<[[f64; 2]; 2]>) -> Result<&[sop_world::streaming::Ticket]> {
+        let constructing = self.constructing();
         let Some(pins) = &mut self.support else { return Ok(&[]); };
         let expected = self.cold.as_ref().map(|c| c.epoch).or(candidate)
             .or_else(|| pins.published().then_some(epoch));
         anyhow::ensure!(expected.is_some_and(|e| pins.matches(e, stream.index())),
             "Source bootstrap support scene/map lifetime");
-        // A constructor query copies a logical person's support synchronously.
-        // Its unfinished chosen query is already required by SourceCrowd support;
-        // retaining completed queries accumulates whole Worlds across the roster
-        // and can deadlock admission before the actual initial scatter begins.
-        if self.cold.as_ref().is_some_and(|c| !c.crowd.source_constructors_complete()) {
-            anyhow::ensure!(pins.tickets().is_empty(), "cold constructor retained completed World pages");
+        // Completed queries are optional cache warmth, not body support.
+        // The unfinished chosen region is independently required by SourceCrowd.
+        if constructing {
+            pins.retain_current(&stream.cache);
             return Ok(pins.tickets());
         }
         if let Some(replacement) = stream.crowd_constructor_replacement() {
@@ -188,13 +188,19 @@ impl App {
         let world = GroundView::new(&mvp.world, Some(stream));
         let season = sop_core::season::Season::at(cold.progress.season_day).context("Source Crowd season")?;
         let wardrobe = sop_core::crowd::Wardrobe { cold: season.cold, warm: season.shares()[1] };
-        // No persistent page pin is needed across completed constructor queries:
-        // this immutable GroundView is used through the full choice/admission,
-        // and no World borrow escapes. Only the unfinished cursor's region must
-        // remain required; initial scatter separately captures published support.
+        let was_constructing = !cold.crowd.source_constructors_complete();
+        let pins = self.source_crowd.support.as_mut().context("Source constructor warm owner")?;
+        let mut support_error = None;
         let ready = cold.crowd.construct_source_roster(&stream.navigation.walk, &world, wardrobe,
-            &mut || cold.random.draw(), &mut |bounds| world.source_crowd_region_ready(bounds),
-            &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
+            &mut || cold.random.draw(), &mut |bounds| {
+                if support_error.is_some() || !world.source_crowd_region_ready(bounds) { return false; }
+                if let Err(e) = pins.capture_warm(&stream.cache, &stream.coverage, bounds) { support_error = Some(e); return false; }
+                true
+            }, &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
+        if let Some(e) = support_error { return Err(e); }
+        // Initial scatter starts a different, strict support lifetime. Never
+        // clear it on later calls through the already-complete constructor.
+        if ready && was_constructing { pins.clear(); }
         self.source_crowd.wait = (!ready).then_some("Source Crowd constructor support preparing");
         Ok(ready)
     }

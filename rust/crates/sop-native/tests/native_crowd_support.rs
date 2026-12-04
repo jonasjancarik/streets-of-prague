@@ -241,3 +241,37 @@ fn accepted_constructor_support_survives_candidate_until_fixed_handoff() {
     drop(pins);
     assert_eq!(budget.usage().bytes, baseline);
 }
+
+#[test]
+fn completed_constructor_warmth_is_recency_bounded_evictable_and_never_requeues_stale_pages() {
+    use sop_core::network::{GraphBudget, GraphLimits};
+    use sop_world::{MapIndex, streaming::{Budget,Cache,Coverage,Demand,TileId}};
+    use std::{path::PathBuf,sync::Arc};
+    let data=std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let map=Arc::new(MapIndex::decode(&std::fs::read(data.join("index.json")).unwrap()).unwrap());
+    let coverage=Coverage::new(&map);
+    let graph=GraphBudget::new(GraphLimits{bytes:128*1024*1024,..Default::default()});
+    let mut warm=support::SupportPins::new(1,&map,&graph).unwrap();
+    let mut cache=Cache::<u8>::new(Budget{tiles:3,jobs:3,cpu_bytes:1000,gpu_bytes:1000}).unwrap();
+    cache.reconcile((0..3).map(|i|Demand{tile:TileId(i,0),priority:0,required:true})).unwrap();
+    let tickets=cache.requests();
+    for t in &tickets { assert!(cache.finish(*t,Ok((1,100))));assert!(cache.coarse_ready(*t,100)); }
+    warm.capture_warm(&cache,&coverage,[[-373.66,-505.39],[-336.62,-363.22]]).unwrap();
+    warm.capture_warm(&cache,&coverage,[[-400.,-480.],[-390.,-470.]]).unwrap();
+    assert_eq!(warm.tickets().iter().map(|t|t.tile).collect::<Vec<_>>(),[TileId(1,0),TileId(0,0)]);
+    let strict=Demand{tile:TileId(2,0),priority:0,required:true};
+    let mut demand=vec![strict];
+    support::append_warm(&cache,warm.tickets().iter().copied(),&mut demand,800,500);
+    assert_eq!(demand.len(),2);assert!(demand[0].required);assert!(!demand[1].required);assert_eq!(demand[1].tile,TileId(0,0));
+    // Real other work is already charged, in addition to the future-cook reserve.
+    let permit=cache.reserve_temporary_cpu(200).unwrap();
+    let mut busy=vec![strict];support::append_warm(&cache,warm.tickets().iter().copied(),&mut busy,800,500);assert_eq!(busy.len(),1);drop(permit);
+    let retired=cache.reconcile(demand).unwrap();assert_eq!(retired,[tickets[1]]);
+    let mut missing=vec![strict];support::append_warm(&cache,[tickets[1]].into_iter(),&mut missing,0,0);assert_eq!(missing.len(),1,"warm-only retirement must not requeue old work");
+    warm.retain_current(&cache);assert_eq!(warm.tickets(),[tickets[0]]);
+    cache.reconcile([strict,Demand{tile:TileId(0,0),priority:1,required:false},Demand{tile:TileId(1,0),priority:2,required:false}]).unwrap();
+    let next=cache.requests();assert_eq!(next.len(),1);assert_ne!(next[0],tickets[1]);assert!(cache.finish(next[0],Ok((1,100))));assert!(cache.coarse_ready(next[0],100));
+    warm.capture_warm(&cache,&coverage,[[-350.,-480.],[-340.,-470.]]).unwrap();assert_eq!(warm.tickets().last(),Some(&next[0]));
+    let mut gpu=vec![strict];support::append_warm(&cache,warm.tickets().iter().copied(),&mut gpu,0,900);assert_eq!(gpu.len(),1,"actual GPU reserve is independent of CPU spare room");
+    assert!(cache.resident(TileId(2,0)).unwrap().required());warm.clear();assert!(warm.tickets().is_empty());
+}
