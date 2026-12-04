@@ -55,6 +55,7 @@ pub struct FootState {
     dive_rest: f64,
     detour: f64,
     reload: Option<f64>,
+    post:Option<Point>,
     way: FootRoute,
 }
 impl FootState {
@@ -78,9 +79,12 @@ impl FootState {
             dive_rest: 0.,
             detour: 0.,
             reload: None,
+            post:None,
             way: FootRoute::default(),
         })
     }
+    pub fn post(&self)->Option<Point>{self.post}
+    pub fn set_post(&mut self,post:Option<Point>)->Result<(),NetworkError>{if post.is_some_and(|p|!p.into_iter().all(f64::is_finite)){return Err(NetworkError::Invalid("Source officer post"));}self.post=post;Ok(())}
     pub fn snapshot(&self, actor: &Officer) -> OtherOfficer {
         OtherOfficer {
             ordinal: self.ordinal,
@@ -346,7 +350,7 @@ pub fn walk_officer_armed(
         actor.velocity[1] *= k;
     } else {
         let to_me = (frame.me.point[0] - actor.point[0]).hypot(frame.me.point[1] - actor.point[1]);
-        let lost = !frame.live;
+        let lost = !frame.live && state.post.is_none();
         if !lost {
             state.looked = 0.
         } else if (frame.goal[0] - actor.point[0]).hypot(frame.goal[1] - actor.point[1]) < 4. {
@@ -354,7 +358,7 @@ pub fn walk_officer_armed(
         }
         state.back = frame.heat <= 0.
             || (lost && state.looked > 6.)
-            || (frame.own_ride && frame.me.in_car && frame.me.speed > 6. && to_me > 12.);
+            || (state.post.is_none() && frame.own_ride && frame.me.in_car && frame.me.speed > 6. && to_me > 12.);
         let mut to = frame.goal;
         let mut door = f64::INFINITY;
         state.at = None;
@@ -458,6 +462,9 @@ pub fn walk_officer_armed(
                 outcome.gone = true;
                 return Ok(outcome);
             }
+        } else if let Some(post)=state.post.filter(|_|to_me>30.||(frame.me.in_car&&frame.me.speed>2.)){
+            walk_to(state,actor,budget,post,0.,6.4,(frame.me.point[1]-actor.point[1]).atan2(frame.me.point[0]-actor.point[0]),dt,scene,random)?;
+            state.grip=0.;
         } else {
             let after = frame.live
                 && !frame.me.in_car

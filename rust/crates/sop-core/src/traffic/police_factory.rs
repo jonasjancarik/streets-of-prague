@@ -89,7 +89,43 @@ impl Traffic {
         Ok(())
     }
 }
+/// Complete bounded constructor credits are acquired before any livery/armour draw.
+pub struct RoadblockConstructors {
+    owner: DriveGraphIdentity,
+    credits: [Option<OwnedAllocation>; 4],
+    next: usize,
+}
+impl RoadblockConstructors {
+    pub fn reserve(g: &DriveGraph, count: usize) -> Result<Self, NetworkError> {
+        if count == 0 || count > 4 { return Err(NetworkError::Invalid("Source roadblock constructor count")); }
+        let mut credits = std::array::from_fn(|_| None);
+        for credit in &mut credits[..count] { *credit = Some(g.budget().reserve_owned(0,8192)?); }
+        Ok(Self {owner:g.identity(),credits,next:0})
+    }
+    pub fn construct(&mut self, g:&DriveGraph, placed:crate::police::roadblock::Placed, random:&mut dyn FnMut()->f64) -> Result<PoliceConstructor,NetworkError> {
+        if !g.owns_identity(&self.owner) || !placed.point.into_iter().chain([placed.heading]).all(f64::is_finite) { return Err(NetworkError::Invalid("Source roadblock constructor owner/position")); }
+        let allocation=self.credits.get_mut(self.next).and_then(Option::take).ok_or(NetworkError::Invalid("Source roadblock constructor exhausted"))?;
+        self.next+=1;
+        let livery=if sample(random)?<0.65{crate::police::Livery::Silver}else{crate::police::Livery::City};
+        let profile=crate::vehicle::profile_with_style(FourWheelClass::Police,livery.style(),None).ok_or(NetworkError::Invalid("Source police profile"))?;
+        let car=Car::from_profile(profile,placed.point[0],placed.point[1],placed.heading).ok_or(NetworkError::Invalid("Source police constructor"))?;
+        Ok(PoliceConstructor {car,paint:livery.paint(),owner:g.identity(),_allocation:allocation})
+    }
+}
 impl PoliceConstructor {
+    pub fn at_roadblock(g:&DriveGraph,placed:crate::police::roadblock::Placed,random:&mut dyn FnMut()->f64)->Result<Self,NetworkError>{
+        if !placed.point.into_iter().chain([placed.heading]).all(f64::is_finite){return Err(NetworkError::Invalid("Source roadblock constructor position"));}
+        let allocation=g.budget().reserve_owned(0,8192)?;
+        let livery=if sample(random)?<0.65{crate::police::Livery::Silver}else{crate::police::Livery::City};
+        let profile=crate::vehicle::profile_with_style(FourWheelClass::Police,livery.style(),None).ok_or(NetworkError::Invalid("Source police profile"))?;
+        let car=Car::from_profile(profile,placed.point[0],placed.point[1],placed.heading).ok_or(NetworkError::Invalid("Source police constructor"))?;
+        Ok(Self{car,paint:livery.paint(),owner:g.identity(),_allocation:allocation})
+    }
+    pub fn adopt_reserved(self,g:&DriveGraph,ids:&CityIds,support:Support,capacity:&mut crate::city_identity::ActorCapacity)->Result<CityVehicle,NetworkError>{
+        if !g.owns_identity(&self.owner)||!ids.owns_capacity(capacity)||support.height.is_none_or(|h|!h.is_finite()){return Err(NetworkError::Invalid("Source roadblock adoption owner/support"));}
+        let identity=ids.allocate_reserved(capacity)?;
+        Ok(CityVehicle{identity,car:self.car,support,paint:Cow::Borrowed(self.paint),cabin:CabinProvenance::Unknown,_allocation:self._allocation})
+    }
     pub fn on_source_edge(
         g: &DriveGraph,
         edge: &Arc<DriveEdge>,

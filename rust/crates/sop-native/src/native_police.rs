@@ -53,6 +53,7 @@ pub const MAX_OFFICERS: usize = contact_capacity::OFFICERS;
 pub const MAX_SUPPORTED_STARS: u8 = 2;
 #[path="native_police_air.rs"]
 pub(crate) mod air;
+#[path="native_police_response.rs"]mod response;
 struct AirPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step}
 #[derive(Clone,Copy)]
 pub enum Effect{Busted{person:CityActorId,tackled:bool},Shot{person:CityActorId,shot:police::Shot}}
@@ -67,6 +68,7 @@ pub trait Environment {
     type World: Ground;
     fn world(&self) -> &Self::World;
     fn air_height(&self,_point:Point)->Result<Option<f64>,NetworkError>{Ok(None)}
+    fn track_near(&self,_point:Point,_radius:f64)->Result<Option<bool>,NetworkError>{Ok(None)}
     fn offscreen(&self, point: Point) -> bool;
     fn foot_scope(&self, from: Point, to: Point) -> Result<(), NetworkError>;
     fn red_against(&self, point: Point, heading: f64, far: f64) -> Result<bool, NetworkError>;
@@ -96,6 +98,9 @@ pub struct Chase {
     pub follower: Follower,
     path: Option<Way>,
     look: Option<police::Look>,
+    pub block:Option<police::roadblock::Key>,
+    cut:Option<Point>,
+    side:Option<f64>,
     pub crew: bool,
     pub calm: bool,
     pub wrecked: bool,
@@ -172,6 +177,11 @@ pub struct State {
     pub(crate) air:Option<Box<air::State>>,
     air_credit:Option<AirPrefix>,
     air_random:u32,
+    response_credit:Option<response::Prefix>,
+    block:Option<police::roadblock::Block>,
+    block_t:f64,block_serial:u32,cut_t:f64,
+    response_demand:Option<Point>,
+    response_wait:Option<&'static str>,
     notice: Option<Notice>,
     notice_sequence: u64,
     owner: DriveGraphIdentity,
@@ -311,6 +321,7 @@ impl State {
         }
         Ok(Self {
             tracers:Default::default(),
+            response_credit:None,block:None,block_t:4.,block_serial:0,cut_t:0.,response_demand:None,response_wait:None,
             air:None,air_credit:None,
             air_random:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x9e3779b9,|d|d.subsec_nanos().wrapping_add(0x9e3779b9)).max(1),
             notice: None,
@@ -568,6 +579,7 @@ impl State {
             follower: Follower::default(),
             path: None,
             look: None,
+            block:None,cut:None,side:None,
             crew: true,
             calm: false,
             wrecked: false,
@@ -885,11 +897,12 @@ impl State {
             || !frame.dt.is_finite()
             || !(0. ..=0.05).contains(&frame.dt)
             || !frame.dim.is_finite()
-            || self.last_stamp.is_some_and(|s| frame.stamp <= s)&&!self.air_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)
+            || self.last_stamp.is_some_and(|s| frame.stamp <= s)&&!self.air_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.response_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)
         {
             return Err(NetworkError::Invalid("police actual frame owner/stamp"));
         }
         frame.target.validate()?;
+        if self.response_credit.is_some(){return self.finish_response(&mut frame,traffic,motion,pictures,random,on_busted);}
         if let Some(prefix)=&self.air_credit{
             if prefix.epoch!=frame.epoch||prefix.stamp!=frame.stamp||prefix.dt!=frame.dt||prefix.target.point!=frame.target.point||prefix.target.velocity!=frame.target.velocity{return Err(NetworkError::Invalid("police air retained prefix owner"));}
             let policy=prefix.policy;return self.finish_air_and_officers(&mut frame,traffic,motion,pictures,policy,random,on_busted);
@@ -989,7 +1002,7 @@ impl State {
         }
         let response = police::response(self.wanted.stars())?;
         let want = response.chasers;
-        let mut chasing = self.cars.iter().filter(|c| !c.calm && !c.wrecked).count();
+        let mut chasing = self.cars.iter().filter(|c| !c.calm && !c.wrecked && c.block.is_none()).count();
         if chasing < want {
             // Source patrol insertion order, without sorting or allocating.
             let selected = traffic
@@ -1020,6 +1033,7 @@ impl State {
                     follower: Default::default(),
                     path: None,
                     look: None,
+            block:None,cut:None,side:None,
                     crew: true,
                     calm: false,
                     wrecked: false,
@@ -1051,13 +1065,16 @@ impl State {
         } else {
             self.send_t = None
         }
-        if chasing > want {
-            for c in &mut self.cars {
-                if !c.wrecked && !c.calm {
-                    c.calm = true
-                }
-            }
+        for _ in want..chasing{
+            let mut selected=None;let mut far=f64::NEG_INFINITY;
+            for (i,c) in self.cars.iter().enumerate(){if !c.wrecked&&!c.calm&&c.block.is_none(){let distance=distance([c.vehicle.car.x,c.vehicle.car.y],policy.goal.point);if distance>far{far=distance;selected=Some(i);}}}
+            if let Some(index)=selected{self.cars[index].calm=true;}
         }
+        self.response_credit=Some(response::Prefix::new(frame.epoch,frame.stamp,frame.dt,frame.target,policy));
+        self.finish_response(frame,traffic,motion,pictures,random,on_busted)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn finish_cars_and_air<E:Environment,H:HostBodies>(&mut self,frame:&mut Frame<'_,E,H>,traffic:&mut NativeTraffic,motion:&mut native_motion::NativeMotion,pictures:&impl Pictures,policy:police::Step,random:&mut impl FnMut()->f64,on_busted:&mut impl FnMut(&mut Self,&mut H,&mut NativeCrowd,&mut NativeTraffic,&mut native_motion::NativeMotion,Effect,&mut dyn FnMut()->f64)->Result<(),NetworkError>)->Result<(),NetworkError>{
         for index in 0..self.cars.len() {
             let mut goal = policy.goal;
             if self.search.active() && !self.cars[index].wrecked && !self.cars[index].calm {
@@ -1104,6 +1121,8 @@ impl State {
             }
             let other_pit = self.cars.iter().enumerate()
                 .any(|(i, c)| i != index && c.pit.active());
+            let mut other_cars=[[0.;2];MAX_CARS];let mut other_count=0;
+            for (i,c) in self.cars.iter().enumerate(){if i!=index&&!c.wrecked{other_cars[other_count]=[c.vehicle.car.x,c.vehicle.car.y];other_count+=1;}}
             let c = &mut self.cars[index];
             c.wrecked |= c.vehicle.car.damage > 90. || c.vehicle.car.rollover().is_some() || c.vehicle.car.overturned();
             if !native_car::ready(&c.vehicle.car, frame.environment.world(), frame.dt) {
@@ -1113,6 +1132,8 @@ impl State {
             c.held = false;
             let controls = if c.wrecked {
                 None
+            } else if c.block.is_some() {
+                Some(Controls{handbrake:true,..Default::default()})
             } else if c.calm {
                 Some(Controls {
                     throttle: if c.vehicle.car.forward() > 0.3 {
@@ -1132,6 +1153,7 @@ impl State {
                     self.wanted.heat(),
                     self.wanted.stars(),
                     other_pit,
+                    &other_cars[..other_count],
                     traffic,
                     random,
                 ) {
@@ -1231,10 +1253,11 @@ impl State {
         self.step_officers(frame,traffic,motion,policy,random,effects)
     }
     pub(crate) fn air(&self)->Option<&air::State>{self.air.as_deref()}
+    pub(crate) fn response_demand(&self)->Option<Point>{self.response_demand}
     pub(crate) fn air_mut(&mut self)->Option<&mut air::State>{self.air.as_deref_mut()}
-    pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()}
-    pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
-    pub(crate) fn air_frame_target(&self)->Option<Target>{self.air_credit.as_ref().map(|p|p.target)}
+    pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()||self.response_credit.is_some()}
+    pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.response_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
+    pub(crate) fn air_frame_target(&self)->Option<Target>{self.response_credit.as_ref().map(|p|p.target).or_else(||self.air_credit.as_ref().map(|p|p.target))}
     fn spawn_chaser<E: Environment, H: HostBodies>(
         &mut self,
         frame: &Frame<'_, E, H>,
@@ -1449,6 +1472,8 @@ impl State {
             // timers, random choices or axis movement can change this actor.
             let goal = if o.state.back {
                 [own.car.x, own.car.y]
+            } else if let Some(post)=o.state.post().filter(|_|distance(o.actor.point,policy.goal.point)>30.||frame.target.speed>2.) {
+                post
             } else {
                 policy.goal.point
             };
@@ -1755,6 +1780,7 @@ fn chase_controls<E: Environment, H: HostBodies>(
     heat: f64,
     stars: u8,
     other_pit: bool,
+    other_cars:&[Point],
     traffic: &NativeTraffic,
     random: &mut impl FnMut() -> f64,
 ) -> Result<Controls, NetworkError> {
@@ -1802,13 +1828,15 @@ fn chase_controls<E: Environment, H: HostBodies>(
         && clear(frame.environment.world(), point, goal.point)?
     {
         let t = 0.8f64.min(dist / 25.);
-        police::Aim {
-            point: [
-                goal.point[0] + goal.velocity[0] * t,
-                goal.point[1] + goal.velocity[1] * t,
-            ],
-            speed: 12f64.max(goal.speed + 6.),
-        }
+        let mut aim=police::Aim{point:[goal.point[0]+goal.velocity[0]*t,goal.point[1]+goal.velocity[1]*t],speed:12f64.max(goal.speed+6.)};
+        let d=distance(aim.point,point).max(1.);let u=[(aim.point[0]-point[0])/d,(aim.point[1]-point[1])/d];
+        let block=other_cars.iter().find(|p|{let v=[p[0]-point[0],p[1]-point[1]];let along=v[0]*u[0]+v[1]*u[1];along>2.&&along<dist-2.&&(v[0]*u[1]-v[1]*u[0]).abs()<2.6});
+        if let Some(block)=block {
+            let heading=if goal.speed>2.{goal.velocity[1].atan2(goal.velocity[0])}else{u[1].atan2(u[0])};let n=[-heading.sin(),heading.cos()];
+            let side=if let Some(side)=chase.side{side}else{let offset=(point[0]-block[0])*n[0]+(point[1]-block[1])*n[1];let side=if offset!=0.{offset.signum()}else if sample(random)?<0.5{-1.}else{1.};chase.side=Some(side);side};
+            aim.point[0]+=n[0]*side*3.;aim.point[1]+=n[1]*side*3.;aim.speed+=3.;
+        }else{chase.side=None;}
+        aim
     } else {
         chase.follower.replan -= frame.dt;
         if chase
@@ -1822,12 +1850,15 @@ fn chase_controls<E: Environment, H: HostBodies>(
         if chase.crew
             && (chase.follower.replan < 0.
                 || (drives
+                    && chase.cut.is_none()
                     && chase
                         .path
                         .as_ref()
                         .is_some_and(|p| chase.follower.station > p.line().length() - 6.)))
         {
-            let to = if goal.in_car {
+            let to = if chase.cut.is_some() {
+                chase.cut
+            } else if goal.in_car {
                 None
             } else {
                 routes.roadside(frame.navigation, frame.coverage, goal.point, goal.level)?
@@ -1855,9 +1886,10 @@ fn chase_controls<E: Environment, H: HostBodies>(
                 &mut chase.follower,
                 path.line(),
                 path.foot(),
-                if hunting { 13. } else { 24. },
+                if chase.cut.is_some() {27.} else if hunting { 13. } else { 24. },
                 14.,
             )?;
+            if let Some(cut)=chase.cut {aim.speed=aim.speed.min(((distance(point,cut)-8.)*0.8).clamp(0.,27.));}
             if !drives {
                 aim.speed = aim.speed.min(
                     ((path.line().length() - chase.follower.station - 4.) * 0.9).clamp(0., 24.),

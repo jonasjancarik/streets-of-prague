@@ -37,3 +37,52 @@ pub fn layout(spot:Spot,right:f64,left:f64,gap:f64,most:usize,length:f64,width:f
 pub struct Tier{pub rest:f64,pub gap:f64,pub cars:usize}
 pub fn tier(stars:u8)->Result<Tier,NetworkError>{if !(3..=5).contains(&stars){return Err(NetworkError::Invalid("Source roadblock heat tier"));}let i=stars as usize;Ok(Tier{rest:[0.,0.,0.,30.,22.,15.][i],gap:[0.,0.,0.,3.,2.7,2.4][i],cars:[0,0,0,2,4,4][i]})}
 pub fn clears(point:Point,heading:f64,elapsed:f64,heat:f64,target:Point)->bool{let dx=target[0]-point[0];let dy=target[1]-point[1];let d=dx.hypot(dy);let past=dx*heading.cos()+dy*heading.sin();heat<=0.||past>20.&&d>25.||d>=450.||elapsed>90.&&d>150.}
+
+use crate::{city_identity::CityActorId,driving::Car,vehicle::{self,FourWheelClass}};
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub struct Key{pub epoch:u32,pub serial:u32}
+/// Private transient Source provenance, not a save field or a general mass setter.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Identity{key:Key,id:CityActorId,profile:u16}
+pub struct Stand{identity:Identity}
+pub struct Release{identity:Identity}
+pub struct Block{key:Key,pub spot:Spot,pub elapsed:f64,members:[Option<Identity>;4],closed:bool}
+impl Identity{
+ fn profile_matches(self,car:&Car)->bool{car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Police)&&vehicle::canonical_profile_stamp(car)==Some(self.profile)}
+ pub(crate) fn effective_mass(self,car:&Car)->f64{if self.profile_matches(car){car.four_wheel().unwrap().physical_spec.mass*1.6}else{f64::NAN}}
+ pub fn owner(self)->(Key,CityActorId){(self.key,self.id)}
+}
+impl Block{
+ pub fn new(key:Key,spot:Spot)->Result<Self,NetworkError>{
+  if key.epoch==0||key.serial==0||!spot.point.into_iter().chain([spot.heading]).all(f64::is_finite){return Err(NetworkError::Invalid("Source block identity/position"));}
+  Ok(Self{key,spot,elapsed:0.,members:[None;4],closed:false})
+ }
+ pub fn key(&self)->Key{self.key}
+ pub fn ids(&self)->impl Iterator<Item=CityActorId>+'_ {self.members.iter().flatten().map(|m|m.id)}
+ pub fn stand(&mut self,car:&Car,id:CityActorId)->Result<Stand,NetworkError>{
+  if self.closed||car.source_roadblock.is_some()||self.ids().any(|old|old==id)||car.burnt==Some(true)||!car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Police){return Err(NetworkError::Invalid("Source block canonical chassis"));}
+  let profile=vehicle::canonical_profile_stamp(car).ok_or(NetworkError::Invalid("Source block actual profile"))?;
+  let slot=self.members.iter_mut().find(|m|m.is_none()).ok_or(NetworkError::Limit("Source block layout car count"))?;
+  let identity=Identity{key:self.key,id,profile};*slot=Some(identity);Ok(Stand{identity})
+ }
+ pub fn advance(&mut self,dt:f64,heat:f64,target:Point)->Result<bool,NetworkError>{
+  if !dt.is_finite()||dt<=0.||dt>0.05||!heat.is_finite()||!target.into_iter().all(f64::is_finite){return Err(NetworkError::Invalid("Source block actual frame"));}
+  self.elapsed+=dt;self.closed|=clears(self.spot.point,self.spot.heading,self.elapsed,heat,target);Ok(self.closed)
+ }
+ pub fn release(&mut self,id:CityActorId)->Result<Release,NetworkError>{
+  if !self.closed{return Err(NetworkError::Invalid("Source block still active"));}
+  let slot=self.members.iter_mut().find(|m|m.is_some_and(|m|m.id==id)).ok_or(NetworkError::Invalid("Source block release full ID"))?;
+  Ok(Release{identity:slot.take().unwrap()})
+ }
+}
+impl Car{
+ pub fn park_from_roadblock(&mut self,proof:Stand)->Result<(),NetworkError>{
+  if self.source_roadblock.is_some()||!proof.identity.profile_matches(self){return Err(NetworkError::Invalid("Source block park profile/owner"));}
+  self.source_roadblock=Some(proof.identity);Ok(())
+ }
+ pub fn clear_from_roadblock(&mut self,proof:Release)->Result<(),NetworkError>{
+  if self.source_roadblock!=Some(proof.identity)||!proof.identity.profile_matches(self){return Err(NetworkError::Invalid("Source block clear profile/owner"));}
+  self.source_roadblock=None;Ok(())
+ }
+ pub fn source_roadblock_owner(&self)->Option<(Key,CityActorId)>{self.source_roadblock.map(Identity::owner)}
+}

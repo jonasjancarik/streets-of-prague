@@ -194,6 +194,7 @@ impl App {
             camera: self.camera.context("actual carjack camera")?,
             radius: 430.,
             nearby: self.police.nearby.as_ref(),
+        tracks:self.police.tracks.as_ref(),
         };
         let police = self
             .police

@@ -5,6 +5,8 @@ use sop_app::progress::Progress;
 use sop_core::{network::NetworkError, play::Ground};
 use sop_world::streaming::{NearbyTiles, TemporaryCpu};
 use std::cell::RefCell;
+#[path="native_police_tracks.rs"]mod tracks;
+pub use tracks::Completed as TrackCompleted;
 
 #[derive(Default)]
 struct Fade {
@@ -54,6 +56,10 @@ pub struct State {
     air_inputs:Vec<sop_render::police_air::Instance>,
     air_capacity:usize,
     pub air_spot:Option<sop_render::police_air::Spot>,
+    pub(crate) tracks:Option<tracks::Source>,
+    tracks_pending:Option<u64>,
+    tracks_serial:u64,
+    tracks_error:Option<String>,
     pub heat: f64,
     pub epoch: Option<u32>,
     pub nearby: Option<RefCell<NearbyTiles>>,
@@ -70,6 +76,7 @@ pub struct State {
     pub sight_target: Option<[f64;2]>,
 }
 impl State {
+    pub fn complete_tracks(&mut self,done:TrackCompleted,stream:Option<&Streaming>){if self.tracks_pending!=Some(done.serial){return;}self.tracks_pending=None;let Some(stream)=stream else{return;};match done.finish(stream){Ok(Some(source))=>{self.tracks=Some(source);self.tracks_error=None;},Ok(None)=>{},Err(error)=>self.tracks_error=Some(format!("{error:#}"))}}
     pub fn complete(
         &mut self,
         result: Result<(Arc<native_police_assets::Assets>, TemporaryCpu), String>,
@@ -285,7 +292,7 @@ impl State {
     }
     pub fn reset_scene(&mut self, heat: f64) {
         self.fade = Default::default();
-        self.sight_target=None;self.air_spot=None;
+        self.sight_target=None;self.air_spot=None;self.tracks_pending=None;
         self.wasted_seen = None;
         self.owner = None;
         self.inspector = None;
@@ -305,6 +312,7 @@ pub struct Environment<'a, 'b> {
     pub camera: Camera,
     pub radius: f64,
     pub nearby: Option<&'a RefCell<NearbyTiles>>,
+    pub(crate) tracks:Option<&'a tracks::Source>,
 }
 pub struct Transitions<'a> {
     pub retirement:Option<&'a native_traffic::SourceRetirement<'a>>,
@@ -430,6 +438,7 @@ impl<'a, 'b> native_police::Environment for Environment<'a, 'b> {
         if !height.is_finite(){return Err(NetworkError::Invalid("police air actual surface"));}
         Ok(Some(height))
     }
+    fn track_near(&self,point:[f64;2],radius:f64)->Result<Option<bool>,NetworkError>{let Some(tracks)=self.tracks.filter(|t|t.owns(self.stream.index()))else{return Ok(None);};tracks.near(point,radius).map(Some)}
     fn offscreen(&self, p: [f64; 2]) -> bool {
         (p[0] - self.camera.eye[0]).hypot(p[1] + self.camera.eye[2]) > self.radius
     }
@@ -554,6 +563,7 @@ impl App {
             camera,
             radius: self.overhead_zoom.offscreen_radius(camera.fov, aspect)?,
             nearby: Some(nearby),
+            tracks:self.police.tracks.as_ref(),
         };
         let retirement=std::cell::RefCell::new(|vehicle:sop_core::traffic::CityVehicle,driven:bool|{
             if let(Some(sources),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
@@ -687,7 +697,7 @@ impl App {
                 let height=sop_core::support::guess(&world,point[0],point[1]).1;
                 anyhow::ensure!(height.is_finite(),"actual searchlight surface");
                 let state=entry.aircraft.snapshot();let sky=self.sky_state.context("searchlight actual sky frame")?;
-                spot=Some(sop_render::police_air::Spot{origin:[state.point[0],state.point[1],state.z+0.75],target:[point[0],point[1],height+0.04],night:sky.lighting.dark,murk:sky.atmosphere.murk});
+                spot=Some(sop_render::police_air::Spot{origin:[state.point[0],state.point[1],state.z+0.75],target:[point[0],point[1],height],night:sky.lighting.dark,murk:sky.atmosphere.murk});
             }}
         }
         if gpu.renderer.police_air_ready(&owner.assets().air,1){gpu.renderer.update_police_effects(&owner.assets().air,&owner.tracers,spot)?;}
@@ -716,6 +726,18 @@ impl App {
             permit.shrink_to(retained)?;Ok(Some((permit,input)))
         })();
         match result{Ok(Some((permit,input)))=>{self.police.air_cpu=Some(permit);self.police.air_inputs=input;self.police.air_capacity=capacity;self.police.gpu_error=None;},Ok(None)=>{},Err(error)=>self.police.gpu_error=Some(format!("police air: {error:#}"))}
+    }
+    pub(super) fn prepare_police_tracks(&mut self){
+        if !self.options.police{return;}let Some(stream)=&self.streaming else{return;};
+        if self.police.tracks.as_ref().is_some_and(|s|!s.owns(stream.index())){self.police.tracks=None;self.police.tracks_pending=None;self.police.tracks_error=None;}
+        if let Some(owner)=&self.tram_service.owner&&owner.prepared.owns_map(stream.index()){
+            if self.police.tracks.as_ref().is_some_and(|s|s.source_hash()!=owner.prepared.source_sha256){self.police.tracks_error=Some("actual Source track document changed".into());return;}
+            if !matches!(self.police.tracks,Some(tracks::Source::Shared(_))){match tracks::Source::shared(owner.prepared.clone(),stream.index()){Ok(source)=>self.police.tracks=Some(source),Err(error)=>self.police.tracks_error=Some(format!("{error:#}"))}}
+            return;
+        }
+        if self.police.tracks.as_ref().is_some_and(|s|s.owns(stream.index()))||self.police.tracks_pending.is_some()||self.police.tracks_error.is_some(){return;}
+        if stream.index().retained_bytes().ok().is_none_or(|n|n>16*1024*1024){self.police.tracks_error=Some("Source track escaping map-pin envelope".into());return;}
+        let Some(permit)=stream.cache.reserve_temporary_cpu(tracks::STAGING)else{return;};let Some(serial)=self.police.tracks_serial.checked_add(1)else{self.police.tracks_error=Some("Source track worker sequence exhausted".into());return;};self.police.tracks_serial=serial;self.police.tracks_pending=Some(serial);tracks::launch(self,permit,serial);
     }
     pub(super) fn prepare_police(&mut self) {
         if !self.options.police {
@@ -964,7 +986,7 @@ impl App {
         });
     }
     pub(super) fn police_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"air":self.police.owner.as_ref().and_then(|p|p.air()).map(|a|a.status()),"air_cpu_credit":self.police.air_cpu.as_ref().map(|p|p.bytes()),"air_render":self.gpu.as_ref().and_then(|g|g.renderer.police_air_status()),"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&a.roles().iter().all(|role|g.renderer.police_people_ready_for(&role.source))&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"officer_roles":g.renderer.police_person_roles(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
+        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"air":self.police.owner.as_ref().and_then(|p|p.air()).map(|a|a.status()),"air_cpu_credit":self.police.air_cpu.as_ref().map(|p|p.bytes()),"air_render":self.gpu.as_ref().and_then(|g|g.renderer.police_air_status()),"tracks":self.police.tracks.as_ref().map(|t|t.status()),"tracks_loading":self.police.tracks_pending.is_some(),"tracks_error":self.police.tracks_error,"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&a.roles().iter().all(|role|g.renderer.police_people_ready_for(&role.source))&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"officer_roles":g.renderer.police_person_roles(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
     }
 }
 

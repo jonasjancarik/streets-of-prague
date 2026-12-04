@@ -240,7 +240,7 @@ impl Effects {
             }
             let colour = [linear(1.), linear(243. / 255.), linear(214. / 255.)];
             self.push(
-                at(s.target) * glam::DMat4::from_scale(glam::DVec3::new(9., 1., 9.)),
+                at([s.target[0],s.target[1],s.target[2]+0.04]) * glam::DMat4::from_scale(glam::DVec3::new(9., 1., 9.)),
                 [
                     linear(1.),
                     linear(241. / 255.),
