@@ -145,7 +145,8 @@ impl State {
         let (mvp, tile) = sop_app::mvp::finish_prepared_home_with_foreground(assets, tile,foreground).await?;
         let (foreground_cpu, portable_gpu) =
             sop_render::Renderer::portable_foreground_residency(&mvp.avatar, &mvp.car)?;
-        let actor_gpu=portable_gpu+crate::detailed::gpu_bytes(&mvp)?;
+        let actor_gpu=portable_gpu+crate::detailed::gpu_bytes(&mvp)?
+            +if materials{0}else{sop_render::source_material_assets::TUNNEL_GPU_BYTES as usize};
         // Actual actor buffers/textures plus their initial Queue copies, prepaid
         // separately from pages inside this same World-tile GPU admission.
         ensure!(actor_gpu * 2 < GPU, "Source actor GPU allowance");

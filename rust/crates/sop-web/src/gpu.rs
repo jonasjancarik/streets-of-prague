@@ -27,6 +27,16 @@ impl BrowserGpu {
             if materials{Profile::PortableSource}else{Profile::Portable},
         )
         .await?;
+        // The plain streamed host starts with an empty renderer mesh. Its
+        // double-sided and authentic tunnel pipelines precede page readiness;
+        // the HDR material path prepares its own complete source pipeline set.
+        if streamed && !materials {
+            renderer.prepare_streaming().await?;
+            let tunnels=mvp.tunnel_finishes.as_ref().context("Source tunnel inputs absent")?;
+            sop_render::source_material_assets::Prepared::validate_tunnels(tunnels)?;
+            renderer.prepare_tunnel_finishes(&tunnels[0],&tunnels[1]).await?;
+            renderer.wait_source_preparation().await?;
+        }
         // The Stage2 host retains one complete bounded scene, not a streaming
         // tile cache. Its page lease lasts exactly as long as this WebGame.
         let first = &mvp.world.index.tiles[0];

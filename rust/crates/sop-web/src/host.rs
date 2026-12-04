@@ -365,7 +365,7 @@ impl WebGame {
         }
         self.accumulator = 0.;
         if let Some(source)=self.source.as_mut(){source.reset_render();}
-        let actor_cold=if self.detailed.is_some(){Some(self.source.as_ref().ok_or_else(||js_error("detailed Source owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
+        let actor_cold=if self.detailed.is_some()||self.source.is_some()&&!self.materials{Some(self.source.as_ref().ok_or_else(||js_error("Source preparation owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
         let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,self.source.is_some(),self.materials,self.detailed.as_ref())
             .await
             .map_err(js_error)?;
@@ -527,7 +527,7 @@ impl WebGame {
         ensure!(game.step_ready(mvp.world.as_ref(),1./60.),"initial browser collision support absent");
         let mut detailed=crate::detailed::State::new(&mvp,&game)?;
         if let Some(state)=detailed.as_mut(){let camera=game.camera(mvp.world.as_ref(),0.);state.update(&mvp,&game,mvp.world.as_ref(),camera,0.,session.progress.clock.night())?;}
-        let actor_cold=if detailed.is_some(){Some(source.as_ref().context("detailed Source owner absent")?.actor_preparation_credit()?)}else{None};
+        let actor_cold=if detailed.is_some()||source.is_some()&&!materials{Some(source.as_ref().context("Source preparation owner absent")?.actor_preparation_credit()?)}else{None};
         let mut gpu = crate::gpu::BrowserGpu::prepare_world(canvas.clone(), &mvp, &backend,streamed,materials,detailed.as_ref()).await?;
         drop(actor_cold);
         if materials {
