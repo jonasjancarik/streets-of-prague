@@ -261,8 +261,8 @@ impl Renderer {
         }
         pass.set_bind_group(1, &source.empty, &[]);
         pass.set_bind_group(2, &source.empty, &[]);
-        if source.actors==super::SourceActors::NativeDetailed {
-            if let Some(h)=&self.hatch{h.draw_secondary_with(pass,false,d,source.shadow_hatch.as_ref().context("Source restored Hatch lamp caster pipeline absent")?);}
+        if source.actors==super::SourceActors::NativeDetailed && let Some(h)=&self.hatch {
+            h.draw_secondary_with(pass,false,d,source.shadow_hatch.as_ref().context("Source restored Hatch lamp caster pipeline absent")?);
         }
         if self.original_hatch_visible {
             if source.actors==super::SourceActors::PortableCanonical {
