@@ -28,6 +28,8 @@ pub(super) struct Hull {
     bytes: usize,
 }
 impl Hull {
+    pub(super) fn query_shape(&self)->&dyn rapier3d_f64::parry::shape::Shape{self.shape.as_ref()}
+
     pub fn bytes(&self) -> usize {
         self.bytes
     }
