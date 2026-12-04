@@ -1256,6 +1256,7 @@ impl Renderer {
         self.check_metro_markers_source(&camera)?;
         self.check_native_wires_source()?;
         self.flush_native_wire_poles()?;
+        self.flush_street_lamp_posts()?;
         packet.validate_profile(source.profile)?;
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;

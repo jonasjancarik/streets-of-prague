@@ -729,10 +729,10 @@ impl Scene {
                 }
                 let mut best = None;
                 for (id, body, _, _) in dynamic[..n].iter().flatten().copied() {
-                    if let Some(hit) = if matches!(prop.source,PropSource::Pole(..)){super::wire_poles::standing_contact(&self.backend,body,prop)?}else{self.backend.standing_contact(body,prop.body).map_err(|_|Error::BackendAt("standing prop witness"))?}
+                    if let Some(hit) = if matches!(prop.source,PropSource::Lamp(..)){super::lamp_posts::standing_contact(&self.backend,body,prop)?}else if matches!(prop.source,PropSource::Pole(..)){super::wire_poles::standing_contact(&self.backend,body,prop)?}else{self.backend.standing_contact(body,prop.body).map_err(|_|Error::BackendAt("standing prop witness"))?}
                     {
                         let b = &self.backend.world.bodies[body.body];
-                        let speed=if matches!(prop.source,PropSource::Pole(..)){b.linvel()}else{b.velocity_at_point(Vector::from_array(hit.point))}.dot(Vector::from_array(hit.normal)).max(0.);
+                        let speed=if matches!(prop.source,PropSource::Pole(..)|PropSource::Lamp(..)){b.linvel()}else{b.velocity_at_point(Vector::from_array(hit.point))}.dot(Vector::from_array(hit.normal)).max(0.);
                         if speed>prop.tough()
                             && best.as_ref().is_none_or(|(_, s, _, _)| speed > *s)
                         {
@@ -741,7 +741,7 @@ impl Scene {
                     }
                 }
                 if let Some((by, speed, point, normal)) = best {
-                    if matches!(prop.source,PropSource::Pole(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::wire_poles::detach(&mut self.backend,prop,body,speed,normal)?;}else{self.backend.detach(prop.body);prop.detached=true;}
+                    if matches!(prop.source,PropSource::Lamp(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::lamp_posts::detach(&mut self.backend,prop,body,speed,normal)?;}else if matches!(prop.source,PropSource::Pole(..)){let body=dynamic[..n].iter().flatten().find(|p|p.0==by).ok_or(Error::ForeignSource)?.1;super::wire_poles::detach(&mut self.backend,prop,body,speed,normal)?;}else{self.backend.detach(prop.body);prop.detached=true;}
                     prop.pending_fixing = Some(speed);
                     prop.pending_fixing_by = by;
                     if let Some(row)=prop.row {self.knocks.push(Knock{row,speed,point,normal});}
@@ -800,7 +800,7 @@ impl Scene {
                 let mut prop_wall=None;
                 let mut board_wall:Option<motion::Impact>=None;
                 for(i,prop)in self.props.iter_mut().enumerate(){
-                    if matches!(prop.source,PropSource::Pole(..)){if let Some(hit)=super::wire_poles::contact(&mut self.backend,&mut self.pole_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?&&board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}}else if matches!(prop.source,PropSource::Board(_)){
+                    if matches!(prop.source,PropSource::Lamp(..)){if let Some(hit)=super::lamp_posts::contact(&mut self.backend,&mut self.lamp_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?&&board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}}else if matches!(prop.source,PropSource::Pole(..)){if let Some(hit)=super::wire_poles::contact(&mut self.backend,&mut self.pole_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?&&board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}}else if matches!(prop.source,PropSource::Board(_)){
                         if let Some(hit)=super::boards::contact(&mut self.backend,&mut self.board_events,prop,Some(id),&mut p.vehicle.car,body,am,props[i],self.steps)?
                             && board_wall.is_none_or(|old|hit.speed>old.speed){board_wall=Some(hit);}
                     }else if let Some(k)=r.npc_prop_effects.contact(&mut self.backend,prop,id,&mut p.vehicle.car,body,am,props[i],self.steps,&mut prop_wall)?{self.knocks.push(k);}
@@ -823,6 +823,7 @@ impl Scene {
             r.npc_prop_effects.finish();
             for(i,prop)in self.props.iter_mut().enumerate(){if let Some(hit)=super::benches::landing(&self.backend,prop,props[i]).map_err(|e|e.at("bench landing"))?{r.prop_effects.bench_landing(prop,hit,self.steps)?;}}
             for(i,prop)in self.props.iter_mut().enumerate(){super::wire_poles::landing(&self.backend,&mut self.pole_events,prop,props[i],self.steps)?;}
+            for(i,prop)in self.props.iter_mut().enumerate(){super::lamp_posts::landing(&self.backend,&mut self.lamp_events,prop,props[i],self.steps)?;}
             r.prop_effects.finish();
             Ok((a, other))
         })();
@@ -852,6 +853,7 @@ impl Scene {
     ) -> Result<native_car::Step, Error> {
         let mut wall: Option<motion::Impact> = None;
         for (i, prop) in self.props.iter_mut().enumerate() {
+            if matches!(prop.source,PropSource::Lamp(..)){if let Some(hit)=super::lamp_posts::contact(&mut self.backend,&mut self.lamp_events,prop,source,car,chassis,am,props[i],self.steps)?&&wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}continue;}
             if matches!(prop.source,PropSource::Pole(..)){if let Some(hit)=super::wire_poles::contact(&mut self.backend,&mut self.pole_events,prop,source,car,chassis,am,props[i],self.steps)?&&wall.is_none_or(|old|hit.speed>old.speed){wall=Some(hit);}continue;}
             if matches!(prop.source,PropSource::Board(_)){
                 if let Some(hit)=super::boards::contact(&mut self.backend,&mut self.board_events,prop,source,car,chassis,am,props[i],self.steps)?

@@ -471,6 +471,13 @@ impl Events {
         }
         self.prop_sequence=Some(batch.sequence());Ok(())
     }
+    #[cfg(feature="rapier-physics")]
+    pub fn lamp_post_knock(&mut self,key:audio::crash::LampKey,speed:f64,point:[f64;3],listener:audio::PassingListener,sound:Option<&mut audio::Sound>)->Result<(),&'static str>{
+        if u64::from(key.epoch)!=self.epoch()||key.recipe==[0;32]||!speed.is_finite()||speed<0.||!point.into_iter().all(f64::is_finite){return Err("actual Source lamp audio owner");}
+        if !audio::crash::source_emits(speed,true){return Ok(());}
+        let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right};
+        if let Some(sound)=sound{let _=sound.lamp_crash(audio::crash::LampInput{key,speed,x:point[0],y:-point[2]},ears);}Ok(())
+    }
     #[allow(clippy::too_many_arguments,reason="Actual sealed Source board invocation, listener and same audio owner")]
     #[cfg(feature="rapier-physics")]
     pub fn wire_pole_knock(&mut self,key:audio::crash::PoleKey,speed:f64,point:[f64;3],listener:audio::PassingListener,sound:Option<&mut audio::Sound>)->Result<(),&'static str>{
