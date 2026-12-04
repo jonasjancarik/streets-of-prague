@@ -1,5 +1,5 @@
 use super::*;
-type Placed = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>, Vec<u32>,Vec<crate::building_close::GroupSpec>);
+type Placed = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>, Vec<u32>,Vec<crate::building_close::GroupSpec>,Vec<StoneChunk>,super::roof_clutter::Stats);
 type Split = (Vec<Vertex>, Vec<[f32; 4]>, Vec<u32>);
 use std::{
     collections::{HashMap, HashSet},
@@ -77,6 +77,7 @@ fn owner(
     }
     p
 }
+use super::roof_clutter::RoofWall;
 struct Wall {
     tris: Vec<usize>,
     nx: f64,
@@ -84,6 +85,7 @@ struct Wall {
     a: [f64; 2],
     b: [f64; 2],
     length: f64,
+    from:f64,
     top: f64,
     top_y: f64,
     rows: Vec<i32>,
@@ -357,6 +359,7 @@ fn coords(
             a: [pa[0], pa[2]],
             b: [pb[0], pb[2]],
             length,
+            from,
             top,
             top_y,
             rows: Vec::new(),
@@ -699,8 +702,20 @@ pub(super) fn place(
         let mut parents=wall.tris.iter().map(|t|*t as u32).collect::<Vec<_>>();parents.sort_unstable();
         Some(crate::building_close::GroupSpec{id:parents[0],parents,normal:[wall.nx as f32,0.,wall.nz as f32]})
     }).collect();
+    // Source hides custom-model IPR before reordering original/extras. Close
+    // facade replacements do not hide roof-clutter input or its wall bays.
+    let mut hidden=world.landmarks.parents();
+    if let Some(p)=&world.passages.prepared{hidden.extend(p.edits.iter().map(|e|e.parent));}
+    hidden.sort_unstable();hidden.dedup();
+    let roof_walls=walls.iter().filter(|w|w.tris.iter().all(|t|hidden.binary_search(&(*t as u32)).is_err())).map(|w|{
+        let t=[(w.b[0]-w.a[0])/w.length,(w.b[1]-w.a[1])/w.length];
+        RoofWall{nx:w.nx,nz:w.nz,a:w.a,t,from:w.from,length:w.length,top:w.top_y,bays:if w.rows.is_empty(){bays(f64::from(attrs[w.tris[0]*3][3]),w.length)}else{w.rows.len()}}
+    }).collect::<Vec<_>>();
+    let roof_room=stats.preparation_limit.checked_sub(stats.preparation_bound).context("roof clutter same shell remaining credit")?;
+    let (roof,roof_stats)=super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w),&vertices,codes,&roof_walls,&hidden,roof_room)?;
+    stats.preparation_bound=stats.preparation_bound.checked_add(roof_stats.preparation_bytes).context("roof clutter full shell peak")?;
     let (v, a, p) = split(vertices, attrs, walls, stats)?;
-    Ok((v, a, p, mapped,specs))
+    Ok((v, a, p, mapped,specs,roof,roof_stats))
 }
 fn split(v: Vec<Vertex>, a: Vec<[f32; 4]>, walls: Vec<Wall>, stats: &mut Stats) -> Result<Split> {
     let mut pieces = HashMap::<usize, Vec<(Vec<[f64; 3]>, i32)>>::new();
