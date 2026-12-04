@@ -1,6 +1,16 @@
 # Rust parallel implementation
 
-## Current critical path, 4 December
+## Current critical path, 4 December evening
+
+1. Integration/Main: R55 combines real named-Hatch save/restore, browser Source materials/detailed actors, native character choice and the actual small-tile reload repair. Build the compatible candidate once; run city/settings/save, wet-night AO/post, start/character and both browser backends. Reuse unchanged evidence. R54 cold startup reaches2400; its actual menu reload failure remains recorded until the bounded decode fix passes the whole route.
+2. Refuse/bus_recovery: finish the complete ordinary collection round, two real Dustmen/bins, send/boarding/contact/amber and Source cancellation. The measured existing service wrapper grows96B to37,312B, explicitly charged with its strong compile-time ceiling retained; no actor/collision cap changes.
+3. Vehicle jobs/sedan_recovery: named-Hatch4da4aeac is integrated. Next complete behavior is an ordinary occupied ambulance Patient run: real pickup/hospital routing, passenger, payout/deadlines/cancellation/HUD and Source progress/save persistence. Coordinate the tiny Main registration with Refuse.
+4. Shared/browser physics/lighting_recovery: materials/detailed actora080fac1 is integrated. Next ordinary Source browser walk/E/drive/exit crosses real tile colliders under the same extracted Rapier Scene/driver as Native, with one authority and persistent CPU physics through GPU recovery. Native compatibility aliases remain; host async scheduling stays local. Full living streets/other classes remain required.
+5. Two actual private Claude Opus-high owners: postprocessing finishes separate reflected visibility and lamp glows, then river/Source streaks; UI finishes authored character portraits and actual picker image bindings. Character body choice82380efa is integrated. Their separate feature trees preserve prior returns; Main owns Git and device runs. No lane full Cargo/link/GPU or shared output writes; small coherent metadata checks only while Main builds.
+
+All stages/features remain required. Root batches substantial compatible returns and affected practical checks, accelerated with the established fixed step. GPU/performance runs remain serialized. The short list above supersedes the older assignment snapshot below; tracker capability counts are not live process counts or completion percentages.
+
+## Earlier critical-path snapshot, 4 December
 
 1. Integration: R52 at3dabbe5f collects finite buses/Traffic controls, Wreck/Getaway, support/contact/placement repairs, roof/vapour and HDR post in one strict/default/release/Wasm build. Both strict gates pass. First observable finish is actual Source city walk/save/menu reload on the corrected candidate, then affected compatible weather/service/aircraft checks. R51 whole reload/umbrella failures stay recorded; unchanged evidence is reused.
 2. Refuse owner (bus_recovery, codex/rust-refuse-service): finish authentic retained Garbage constructor/lease, two-Dustman rounds/bins, working/binRound traffic flags, E carjack/take/return, amber lights and Main wiring. Shared sealed-placement seam is integrated. Preserve Source brain/RNG/events on birth frame with no extra solve or fabricated readback; only first physical displacement waits one tick.
