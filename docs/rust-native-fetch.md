@@ -1,4 +1,39 @@
-# Native existing-car Fetch
+# Native Fetch
+
+## Source fallback implementation, 4 December
+
+The native R2 host now connects Source's real fallback constructor to the same
+loose ownership, render, ordinary E and save paths as existing cars. This is
+implementation, not a new whole-device acceptance receipt. Wreck/Getaway and
+other remaining job definitions are still required and are not enabled by it.
+
+Shared Rust mission_car keeps all60 ring attempts, free/parked predicates and
+heading→paint→weighted-variant constructor draws, including explicit-paint
+consumption. It requires the complete52m ground envelope before any draw. Native
+prepares the corresponding current-map/current-generation Rapier chunks; queries
+borrow the actual canonical chassis, static geometry and live solid bodies,
+including down/retired props. Physical clearance may differ from the historical
+Source Posts approximation and must be qualified on real routes. It never runs a
+collision pipeline, adds a query body or advances another physics step.
+
+One existing Graph reservation (8192+64B), prepaid paint storage, one unissued city
+capacity credit, actual prepared ordinary pictures and the reserved loose/return
+room precede construction. A failed search drops the credit without issuing an
+actor identity. A successful body gets one city lease and an empty SourcePlaced
+cabin, then enters the genuine pre-contact loose owner after Bags/missions. The
+ordinary next R2 step adopts it through the existing vehicle path. Source first
+mark still returns false; actual later entry picks up the SAME mark. Cleanup does
+not delete the car. Money, counters, standing and Source-format patches use the
+existing scheduler/projection unchanged.
+
+Focused coherent Core→World→App→Render and Native declarations pass. The actual
+shared search test verifies readiness refusal without draws, the ordered third
+candidate and fixed-paint draws, and the complete60-constructor failed search.
+Actual R2 spawn/entry/delivery/save/recovery remains an integration check; the old
+read-only/non-R2 existing-Hatch receipt is bounded historical evidence, not proof
+of spawning. No full job, stage, performance or platform completion is claimed.
+
+## Earlier existing-car checkpoint
 
 Source `jobs.ts237–259` / `missions.ts333–380` owns the car-retrieval rules.
 The shared Missions scheduler remains the only timer, offer/dialog, Wallet and
@@ -22,7 +57,7 @@ Wallet and increments done.fetch/earned and pubs+4. It has no remove/end callbac
 
 Source's fallback is genuine `placeCar`: up to60 ordered ring probes, actual
 free/loose checks, heading→paint→weighted named-variant draws, twelve outline
-samples and standing-Posts clearance. Native currently lacks the complete
+samples and standing-Posts clearance. At this earlier checkpoint Native lacked the complete
 standing-Posts producer/retirement/down-state owner. This path must report
 explicit spawn-unready without a constructor/RNG retry, never pretend no posts
 exist or invent a Sedan. Existing-car reuse can subsequently proceed on its real

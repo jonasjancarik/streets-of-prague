@@ -16,6 +16,10 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
+    pub fn prepare_car_placement(&mut self,_epoch:u64,_bounds:[[f64;2];2])->Result<bool>{Ok(false)}
+    pub fn car_placement_region_ready(&self,_epoch:u64,_bounds:[[f64;2];2])->Result<bool>{Ok(false)}
+    pub fn car_placement_clear(&self,_epoch:u64,_car:&sop_core::driving::Car,_matrix:[[f64;4];4])->Result<bool>{Ok(false)}
+
     pub fn r2_weather_supported(&self)->bool{false}
     pub fn r2_trunks_active(&self)->bool{false}
     pub fn enable_r2(&mut self,requested:bool)->Result<()> {ensure!(!requested,"--rapier-r2 requires feature rapier-physics");Ok(())}

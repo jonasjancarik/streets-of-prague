@@ -91,6 +91,96 @@ impl<B: HostBodies> Cars for Actual<'_, B> {
         )
     }
 }
+/// Borrows the existing Rapier Scene; implementations cannot move/allocate a car.
+pub trait PlacementQueries {
+    fn region(&self, epoch: u64, bounds: [[f64; 2]; 2]) -> Result<bool, Error>;
+    fn clear(&self, epoch: u64, car: &Car, matrix: [[f64; 4]; 4]) -> Result<bool, Error>;
+}
+pub struct Placement<'a> {
+    pub queries: &'a dyn PlacementQueries,
+    pub epoch: u64,
+    pub budget: &'a sop_core::network::GraphBudget,
+    pub ids: &'a sop_core::city_identity::CityIds,
+    pub pictures: bool,
+}
+/// Exact Source placement into the same actual loose owner used by ordinary E,
+/// movement, R2 adoption, rendering and saves. No parallel body/ID registry.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Actual host owners are borrowed together for one synchronous Source constructor"
+)]
+pub fn place_car<G: Ground, B: HostBodies>(
+    at: [f64; 2],
+    class: sop_core::vehicle::FourWheelClass,
+    paint: Option<&str>,
+    world: &G,
+    bodies: &B,
+    motion: &mut NativeMotion,
+    resources: Placement<'_>,
+    random: &mut dyn FnMut() -> f64,
+) -> Result<Option<Found<Key>>, Error> {
+    let bounds = sop_core::mission_car::bounds(at)?;
+    if !resources.pictures
+        || !world.ready_region(bounds)
+        || !resources.queries.region(resources.epoch, bounds)?
+    {
+        return Ok(None);
+    }
+    motion
+        .source_loose_room()
+        .map_err(|_| Error::Unready("mission loose destination"))?;
+    let reserved =
+        sop_core::traffic::CityVehicle::reserve_source_loose(resources.budget, resources.ids)
+            .map_err(|_| Error::Unready("mission car prepaid identity/body"))?;
+    let candidate = sop_core::mission_car::place(
+        class,
+        at,
+        paint,
+        world,
+        random,
+        &mut |p, r| {
+            let hit = |c: &Car| {
+                (c.x - p[0]).abs() < r
+                    && (c.y - p[1]).abs() < r
+                    && (c.x - p[0]).hypot(c.y - p[1]) < r
+            };
+            for key in bodies.keys().into_iter().flatten() {
+                let body = bodies
+                    .body(key)
+                    .ok_or(Error::Unready("mission parked host"))?;
+                if hit(body.car) {
+                    return Ok(true);
+                }
+            }
+            Ok(motion.loose().iter().any(|b| hit(&b.vehicle().car)))
+        },
+        &mut |car| {
+            let mut support = sop_core::support::Support::default();
+            support.track(world, car.x, car.y);
+            let transform = sop_core::presentation::car_transform(car, &support, world)
+                .map_err(|_| Error::Unready("mission car actual support"))?;
+            resources.queries.clear(
+                resources.epoch,
+                car,
+                transform.render_matrix_f64().to_cols_array_2d(),
+            )
+        },
+    )?;
+    let Some((car, colour)) = candidate else {
+        return Ok(None);
+    };
+    let point = [car.x, car.y];
+    let mut support = sop_core::support::Support::default();
+    support.track(world, car.x, car.y);
+    let vehicle = reserved
+        .finish(car, support, colour)
+        .map_err(|_| Error::Invalid("mission prepared Source car"))?;
+    let key = Key::City(vehicle.id());
+    motion
+        .insert_source_loose(vehicle, resources.ids, world)
+        .map_err(|_| Error::Invalid("mission exact loose publication"))?;
+    Ok(Some(Found { key, at: point }))
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
     Loading,
@@ -166,8 +256,8 @@ impl NativeMissionFetch {
                 self.last_mark = self.mark;
                 self.at = Some(found.at);
             } else {
-                // No standing-Posts coverage owner is installed. Do not return
-                // false clearance, construct a guessed Sedan, or consume/retry RNG.
+                // The actual host may synchronously install the canonical car
+                // after this lookup, with prepaid support/pictures/ownership.
                 self.hold = Some(Hold::SpawnPostsUnavailable);
             }
             // Source first publishes the mark and returns false, even when the
@@ -206,6 +296,31 @@ impl NativeMissionFetch {
         } else {
             Ok(FetchOutcome::Pending)
         }
+    }
+    pub fn spawn_target(&self) -> Option<[f64; 2]> {
+        (self.mark.is_none() && self.hold == Some(Hold::SpawnPostsUnavailable))
+            .then_some(self.at)
+            .flatten()
+    }
+    pub fn preflight_spawn(&self) -> Result<Option<[f64; 2]>, Error> {
+        if self.spawn_target().is_some() && self.marks == u64::MAX {
+            return Err(Error::Limit("Fetch mark receipt"));
+        }
+        Ok(self.spawn_target())
+    }
+    pub fn accept_spawn(&mut self, found: Found<Key>) -> Result<(), Error> {
+        if self.spawn_target().is_none() {
+            return Err(Error::Invalid("mission spawn publication phase"));
+        }
+        self.marks = self
+            .marks
+            .checked_add(1)
+            .ok_or(Error::Limit("Fetch mark receipt"))?;
+        self.mark = Some(found.key);
+        self.last_mark = self.mark;
+        self.at = Some(found.at);
+        self.hold = None;
+        Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"native_known_existing_source_fetch","run":self.run,"mark":self.mark,"target":self.at,"hold":self.hold.map(|h|match h{Hold::Loading=>"loading",Hold::SpawnPostsUnavailable=>"spawn_posts_unavailable"}),"last_mark":self.last_mark,"marks":self.marks,"spawn_ready":false})
