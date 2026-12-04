@@ -121,6 +121,13 @@ impl NativeCrowd {
             }
         })();
         self.source_population = Some(state);
+        // A scatter may publish several real actors before the NEXT choice
+        // waits for Source support. Publish the changed roster's lookup/held/
+        // pose caches on that return too, not only on Action::Complete.
+        if result.is_ok() && !self.prepared {
+            self.prepare_frame(world)?;
+            self.refresh(world)?;
+        }
         result
     }
     fn advance_population_choice(
@@ -148,7 +155,59 @@ impl NativeCrowd {
             if let Some(floor)=floor{*person.support_mut()=floor;}else{person.support_mut().height=None;person.support_mut().level=None;}
             self.held[self.core.people().len()-1]=held;
         }
+        // Add or relocation changed the same logical owner before a possible
+        // later support hold. The next batch publication must rebuild indices
+        // and withdraw any stale/unsupported pose through the existing path.
+        self.prepared = false;
         state.choice = None; state.needed = None;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    struct Floor;
+    impl Ground for Floor {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+    }
+    #[test]
+    fn partial_source_scatter_publishes_full_id_caches_before_next_support_hold() {
+        let mut graph=WalkGraph::default();
+        let _batch=graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"foot","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,-2],[100,-2]]}
+        ])).unwrap()).unwrap();
+        let settings=Settings::default();
+        let ids=CityIds::new_with_crowd_pool(graph.budget(),1024,settings.capacity()).unwrap();
+        let mut crowd=NativeCrowd::new_source(&graph,ids,8,settings).unwrap();
+        let edges=graph.edges();
+        crowd.set_source_constructor_topology(crowd::PopulationTopology::prepare(&graph,edges).unwrap()).unwrap();
+        assert!(crowd.construct_source_roster(&graph,&Floor,Wardrobe::default(),&mut||0.7,&mut |_|true,&mut |_|true).unwrap());
+        assert_eq!(crowd.core.people().len(),settings.constructor_count());
+        while let Some(p)=crowd.core.people().first(){let id=p.id();assert!(crowd.retire(id));}
+        crowd.source_empty_scatter(&Floor).unwrap();
+        let sampler=crowd::population::Sampler::new(&graph,edges,|e|Ok(e.path().length())).unwrap();
+        crowd.make_source_pass(&graph,sampler,2,false,[0.,0.]).unwrap();
+        let offered=Cell::new(false);let draws=Cell::new(0usize);
+        let mut random=||{draws.set(draws.get()+1);0.7};
+        assert!(!crowd.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut random,&mut |_|true,&mut |_|!offered.get(),&mut |_|{offered.set(true);true}).unwrap());
+        assert_eq!(crowd.core.people().len(),1);
+        let id=crowd.core.people()[0].id();
+        assert_eq!(crowd.contact_people().next().unwrap().0,id);
+        let (p,held)=crowd.contact_person(id).expect("new full ID must resolve before next Source support exists");
+        assert!(!held&&p.support.height==Some(0.));
+        assert_eq!(crowd.poses()[0].id,id);
+        assert!(crowd.pre_traffic().iter().any(|p|p.id==id));
+        assert!(crowd.source_support_region().is_some());
+        let before=draws.get();
+        assert!(!crowd.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut random,&mut |_|true,&mut |_|false,&mut |_|true).unwrap());
+        assert_eq!(draws.get(),before,"held next choice must not consume new random draws");
+        assert!(crowd.contact_person(id).is_some());
+        assert!(crowd.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut random,&mut |_|true,&mut |_|true,&mut |_|true).unwrap());
+        assert_eq!(crowd.core.people().len(),2);
+        for (id,_,_) in crowd.contact_people(){assert!(crowd.contact_person(id).is_some());}
+        assert!(crowd.retire(id));assert!(crowd.contact_person(id).is_none());
     }
 }
