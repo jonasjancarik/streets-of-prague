@@ -5,6 +5,9 @@
 // it) with motion blur exactly where Source main.ts allows it. With the opt-in
 // `ao` level (Source Custom ambient shading, `?ao`), every picture must also
 // have drawn the GTAO pass and the shaded colour, with its half-size target.
+// With the opt-in `mirror` (Source Full mirror, `?reflections=mirror`), every
+// wet picture must have drawn the reflected MIRROR_LAYER pass into its own
+// half-size target and the ground must have read it (src/mirror.ts).
 import assert from 'node:assert/strict';
 import {selectWeather} from './rust-weather-check.mjs';
 
@@ -20,6 +23,39 @@ export function bloomBytes(width, height) {
 }
 // Three GTAONode at Source's resolutionScale 0.5: Math.round per side, R8Unorm.
 export const aoBytes = (width, height) => Math.max(1, Math.round(width * 0.5)) * Math.max(1, Math.round(height * 0.5));
+// src/mirror.ts drawPlane: Math.round(size * .5) per side; the native mirror is
+// drawn with the scene's own pipelines: resolved Rgba16Float + samples x (Rgba16Float + Depth32Float).
+export const mirrorExtent = (width, height) => [Math.max(1, Math.round(width * 0.5)), Math.max(1, Math.round(height * 0.5))];
+export function mirrorBytes(width, height, samples = 4) {
+  const [w, h] = mirrorExtent(width, height);
+  return w * h * (samples === 1 ? 12 : 8 + samples * 12);
+}
+// Source renderMirror: MIRROR = MIRROR_ON && weather.now.wet > 0.02.
+export function mirrorPicture(s, label) {
+  const m = s.shared_lighting?.mirror, d = s.capture_draw;
+  assert(m && d, `capture lacks mirror status/draw receipt at ${label}`);
+  assert(m.reflections === 'mirror' && m.mirror_on && m.ground_hook, `Full mirror chosen with the ground hook at ${label}`);
+  assert(m.renderer_ready && m.target_ready && m.renderer?.samples, `mirror owner/target at ${label}`);
+  const [w, h] = s.shared_lighting.hdr_extent;
+  assert.deepEqual(m.target_extent, mirrorExtent(w, h), 'half drawing-buffer mirror');
+  assert.equal(m.target_bytes, mirrorBytes(w, h, m.renderer.samples), 'retained mirror bytes');
+  const wet = s.progress?.weather?.conditions?.wet ?? 0;
+  const due = wet > 0.02;
+  assert.equal(d.mirror_passes ?? 0, due ? 1 : 0, `mirror pass gated by the wet ground at ${label}`);
+  if (due) {
+    assert(Number.isFinite(m.plane) && m.drawn, `mirror plane under the view at ${label}`);
+    assert((d.ground_mirror_binds ?? 0) > 0, `ground read the drawn mirror at ${label}`);
+    assert((d.mirror_triangles ?? 0) > 0, `mirrored layer drew nothing at ${label}`);
+    // Typed facade kits only through the reflected StoneTransforms (never the scene's).
+    assert((d.mirror_typed_facade_draws ?? 0) <= (d.mirror_facade_draws ?? 0), `typed facade draws within facade draws at ${label}`);
+  } else assert.equal(d.ground_mirror_binds ?? 0, 0, 'dry ground keeps the sky only');
+  // Retained with the owner: reflected StoneTransforms 320 B + signal View 80 B.
+  assert.equal(m.renderer.family_uniform_bytes, 400, `mirror family uniforms at ${label}`);
+  return {label, wet, plane: m.plane, passes: d.mirror_passes ?? 0, facade_draws: d.mirror_facade_draws ?? 0, culled: d.mirror_culled ?? 0,
+    typed_facade_draws: d.mirror_typed_facade_draws ?? 0, signal_heads: d.mirror_signal_heads ?? 0, lamp_glows: d.mirror_lamp_glows ?? 0,
+    cycle_instances: d.mirror_cycle_instances ?? 0, family_binds_made: m.renderer.family_binds_made ?? 0,
+    triangles: d.mirror_triangles ?? 0, ground_binds: d.ground_mirror_binds ?? 0, target_bytes: m.target_bytes};
+}
 // Source post.ts ?ao: on -> medium (2), 1|2|3 as given.
 export const aoLevelOf = (ao) => (ao == null ? 0 : ao === 'on' ? 2 : Number(ao));
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -69,14 +105,16 @@ export async function chooseRain({call, step, shot}) {
 }
 
 // Wraps the scenario's capture so every picture is checked through the post chain.
-export function postShots(shot, {ao = null} = {}) {
-  const receipts = [];
+export function postShots(shot, {ao = null, mirror = false} = {}) {
+  const receipts = [], mirrors = [];
   const wrapped = async (label, view) => {
     const s = await shot(label, view);
     receipts.push(postPicture(s, label, ao));
+    if (mirror) mirrors.push(mirrorPicture(s, label));
+    else assert.equal(s.capture_draw?.mirror_passes ?? 0, 0, 'mirror drawn without the Full mirror setting');
     return s;
   };
-  return {shot: wrapped, receipts};
+  return {shot: wrapped, receipts, mirrors};
 }
 
 export function selfTest() {
@@ -108,5 +146,25 @@ export function selfTest() {
   assert.throws(() => postPicture(ao, 'level mismatch', '3'));
   assert.throws(() => postPicture({...ao, capture_draw: {...ao.capture_draw, post_ambient: 0}}, 'missing shading', 'on'));
   assert.throws(() => postPicture(s, 'not drawn', '2'));
-  return {bloom_960x640: bloomBytes(960, 640), ao_960x640: aoBytes(960, 640)};
+  assert.deepEqual(mirrorExtent(960, 640), [480, 320]);
+  assert.deepEqual(mirrorExtent(1, 1), [1, 1]);
+  assert.equal(mirrorBytes(960, 640), 480 * 320 * 56);
+  assert.equal(mirrorBytes(1920, 1080), 29030400);
+  const mirrorState = {reflections: 'mirror', mirror_on: true, ground_hook: true, renderer_ready: true,
+    renderer: {samples: 4, family_uniform_bytes: 400, family_binds_made: 2}, target_ready: true,
+    target_extent: [480, 320], target_bytes: mirrorBytes(960, 640), plane: 212.3, drawn: true};
+  const wet = {...s, progress: {weather: {conditions: {wet: 0.6}}}, shared_lighting: {...s.shared_lighting, mirror: mirrorState},
+    capture_draw: {...draw, mirror_passes: 1, ground_mirror_binds: 4, mirror_triangles: 90000, mirror_facade_draws: 30,
+      mirror_typed_facade_draws: 24, mirror_signal_heads: 3, mirror_lamp_glows: 12, mirror_cycle_instances: 1}};
+  const seen = mirrorPicture(wet, 'self-mirror');
+  assert.equal(seen.typed_facade_draws, 24);
+  assert.throws(() => mirrorPicture({...wet, capture_draw: {...wet.capture_draw, mirror_typed_facade_draws: 31}}, 'typed beyond drawn'));
+  assert.throws(() => mirrorPicture({...wet, shared_lighting: {...wet.shared_lighting, mirror: {...mirrorState, renderer: {samples: 4}}}}, 'family uniforms'));
+  assert.throws(() => mirrorPicture({...wet, capture_draw: {...wet.capture_draw, mirror_passes: 0}}, 'missing mirror'));
+  assert.throws(() => mirrorPicture({...wet, capture_draw: {...wet.capture_draw, ground_mirror_binds: 0}}, 'unread mirror'));
+  assert.throws(() => mirrorPicture({...wet, shared_lighting: {...wet.shared_lighting, mirror: {...mirrorState, target_bytes: 1}}}, 'bytes'));
+  const dry = {...wet, progress: {weather: {conditions: {wet: 0.02}}}, capture_draw: {...draw, mirror_passes: 0, ground_mirror_binds: 0}};
+  mirrorPicture(dry, 'self-dry');
+  assert.throws(() => mirrorPicture({...dry, capture_draw: {...dry.capture_draw, mirror_passes: 1}}, 'dry mirror'));
+  return {bloom_960x640: bloomBytes(960, 640), ao_960x640: aoBytes(960, 640), mirror_960x640: mirrorBytes(960, 640)};
 }
