@@ -63,6 +63,27 @@ focused correctness observations, not a trajectory or performance corpus. The
 existing canonical Bus/Minibus finite contact/ejection case also passes unchanged.
 The combined ordinary Fire/Traffic device route remains a Root qualification.
 
+Source's obstruction retreat now reaches the same finite controller.
+`MotionIntent.speed` is signed longitudinal intent: only the existing four-wheel
+rear-clearance decision emits a negative request, bounded to 1.2 m/s and the
+remaining current leg. Source wait/honk/around eligibility, logical speed, timers
+and RNG are unchanged. The reverse preview samples behind on that same leg,
+including the existing scheduled bus reference offset. Route progress still
+comes from the actual body. The canonical controller engages its existing reverse
+gear, stops and returns to forward gear; no pose, velocity, extra solve or new
+body is supplied. Cycles reject negative Traffic intent visibly. The DTO layout,
+all record/shape capacities and the bus forward branch remain unchanged.
+
+One captured Elišky Peškové 51_60 lifecycle uses controlled Source player/rear-person
+obstacle inputs and genuine ground/IR. Source naturally waits and honks; the rear
+person vetoes retreat for 600 credits. Removing that obstruction produces 73
+reverse requests and actual backing of 0.810 m (peak -1.219 m/s), followed by a
+real stop and 12.507 m forward on the same full ID/body. Eleven Source draws cover
+the constructor and policy lifecycle. The obstacles are test inputs, not claims
+of mapped actor placement. Finite inertia/gear engagement intentionally replaces
+the former instantaneous route-position displacement. Ordinary device execution
+remains part of Root's combined Traffic/Fire qualification.
+
 The existing all-services Source2400/1200 budget case retains the historical
 83,362,059-byte unrelated context in full, then materializes the new owner. Its
 second real metadata worker plus learned query and held birth peaks at130,685,171
