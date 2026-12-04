@@ -9,7 +9,7 @@ impl State {
         self.pole_wait = wait;
     }
     pub fn wire_pole_capacity(&self) -> usize {
-        self.scene.as_ref().map_or(0, Scene::wire_pole_capacity)
+        self.scene.as_deref().map_or(0, Scene::wire_pole_capacity)
     }
     pub fn wire_pole_interested(&self, point: [f64; 3]) -> bool {
         self.scene
