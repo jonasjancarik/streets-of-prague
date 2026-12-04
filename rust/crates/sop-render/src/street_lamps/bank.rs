@@ -4,6 +4,9 @@ use anyhow::{Context, Result, ensure};
 use sop_world::models::street_lamps::Prepared;
 use std::{ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
+#[path="posts.rs"]
+mod posts;
+pub use posts::{Post,POST_CPU_BYTES,POST_GPU_BYTES,POST_PEAK_BYTES,POST_UPLOAD_BYTES};
 pub const MAX_MODELS: usize = 7 * 4000 + 4 * 20;
 pub const MAX_POOLS: usize = 6000;
 pub const MAX_GLOWS: usize = 8000;
@@ -56,6 +59,7 @@ pub(crate) struct Ready {
     source: Arc<Prepared>,
     parts: Vec<Part>,
     models: wgpu::Buffer,
+    posts:posts::Posts,
     pools: wgpu::Buffer,
     glows: wgpu::Buffer,
     cables: wgpu::Buffer,
@@ -262,6 +266,7 @@ impl Ready {
             }
         }
         if !transparent {
+            self.posts.draw(self,p,stats);
             stats.street_lamp_models += self.status.models as u64;
             stats.street_lamp_close += self.status.close as u64;
         }
@@ -281,7 +286,15 @@ impl Ready {
         }
     }
 }
+pub struct PostPublication<'a>{ready:&'a mut Ready,token:usize}
+impl PostPublication<'_>{pub fn publish(self){self.ready.posts.publish(self.token);}}
 impl Renderer {
+    pub fn prepare_street_lamp_posts(&mut self,source:&Prepared,rows:&[Post])->Result<PostPublication<'_>>{
+        let ready=self.street_lamps.as_ref().context("lamp post GPU bank preparing")?;ready.check(self)?;ensure!(ready.source.identity().same(&source.identity()),"lamp post current Source model owner");
+        let ready=self.street_lamps.as_mut().unwrap();let token=ready.posts.prepare(source,rows)?;Ok(PostPublication{ready,token})
+    }
+    pub(crate) fn flush_street_lamp_posts(&self)->Result<()>{if let Some(ready)=&self.street_lamps{ready.check(self)?;let(bytes,calls)=ready.posts.flush(&self.queue)?;if self.profiling{let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}}Ok(())}
+
     pub async fn prepare_street_lamps(
         &mut self,
         source: Arc<Prepared>,
@@ -300,7 +313,7 @@ impl Renderer {
         let bytes =
             (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32 + MAX_CABLE_VERTICES * 12) as u64;
         ensure!(
-            bytes + source.gpu_bytes() as u64 + 32 <= 8 * 1024 * 1024,
+            bytes + source.gpu_bytes() as u64 + 32 + POST_PEAK_BYTES <= 8 * 1024 * 1024,
             "lamp shared geometry/buffer envelope"
         );
         let l = self.device.limits();
@@ -353,6 +366,7 @@ impl Renderer {
                 },
             ],
         });
+        let posts=posts::Posts::new(&self.device,&layout,&glows);
         let empty = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -520,6 +534,7 @@ impl Renderer {
             source,
             parts,
             models,
+            posts,
             pools,
             glows,
             cables,
@@ -790,7 +805,7 @@ impl Renderer {
     }
     pub fn street_lamp_gpu_bytes(&self) -> u64 {
         self.street_lamps.as_ref().map_or(0, |s| {
-            s.source.gpu_bytes() as u64
+            POST_GPU_BYTES+s.source.gpu_bytes() as u64
                 + (MAX_MODELS * 64 + MAX_POOLS * 48 + MAX_GLOWS * 32 + MAX_CABLE_VERTICES * 12 + 32)
                     as u64
         })

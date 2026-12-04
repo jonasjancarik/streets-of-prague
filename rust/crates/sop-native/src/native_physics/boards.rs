@@ -95,7 +95,7 @@ pub(super) fn same(a: &Board, b: &Board) -> bool {
 fn of(prop: &Prop) -> Option<Arc<Board>> {
     match &prop.source {
         PropSource::Board(w) => w.upgrade(),
-        PropSource::Bin(_)|PropSource::Bench(_)|PropSource::Pole(..) => None,
+        PropSource::Bin(_)|PropSource::Bench(_)|PropSource::Pole(..)|PropSource::Lamp(..) => None,
     }
 }
 /// No body or Source owner mutates until the adjacent publish after stair admission.

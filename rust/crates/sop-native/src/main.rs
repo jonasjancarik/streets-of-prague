@@ -16,6 +16,10 @@ mod native_first_person_settings;
 mod native_bin_assets;
 mod native_benches;
 #[cfg(feature="rapier-physics")]
+mod native_lamp_post_source;
+#[cfg(feature="rapier-physics")]
+mod native_lamp_posts;
+#[cfg(feature="rapier-physics")]
 mod native_wire_poles;
 mod native_shelter_effects;
 #[cfg(feature="rapier-physics")]
@@ -3027,6 +3031,11 @@ impl App {
         let board_listener=traffic_listener(&self.game,self.camera,self.car_key());
         let events=&mut self.audio_events;let mut board_sound=self.sound.as_mut();
         self.physics.with_board_knocks(u64::from(self.scene_epoch),|sequence,source,speed,mass,point,_by|events.board_knock(sequence,source,speed,mass,point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
+        #[cfg(feature="rapier-physics")]
+        self.physics.with_lamp_post_knocks(u64::from(self.scene_epoch),|_,hit|{
+            // Initial/car Post is already the maximum same-step world notice.
+            if hit.kind==native_physics::lamp_posts::Kind::Landing{let lamp=hit.source().context("actual lamp audio descriptor lifetime")?;events.lamp_post_knock(audio::crash::LampKey{epoch:self.scene_epoch,recipe:lamp.key().recipe},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;}Ok(())
+        })?;
         #[cfg(feature="rapier-physics")]
         self.physics.with_wire_pole_knocks(u64::from(self.scene_epoch),|_,hit|{
             // Initial/car contacts already flow through the maximum Post

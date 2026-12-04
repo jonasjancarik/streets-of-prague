@@ -1,6 +1,6 @@
 //! Mapped Source survey owner. Cosmetic buffers are fixed at Source caps; no
-//! traffic RNG, lamp-post physics or new simulation clock. Generated fill shares
-//! this frame and the same Source near/pool/marker caps.
+//! traffic RNG or new simulation clock. The Source post adapter shares
+//! this frame; generated fill retains the Source near/pool/marker caps.
 use anyhow::{Context, Result, ensure};
 use sop_render::street_lamps::{Glow, Input, Model, Pool};
 use sop_world::{
@@ -12,6 +12,9 @@ use std::{
     mem::size_of,
     sync::{Arc, Weak},
 };
+#[cfg(feature="rapier-physics")]
+#[path="native_street_lamps/posts.rs"]
+mod posts;
 pub const MAX_NEAR: usize = 5600;
 const MAX_WORK: u64 = 20_000_000;
 pub struct Loaded {
@@ -177,6 +180,7 @@ pub struct Sample {
     pub known: bool,
     pub high: bool,
     pub distance: f64,
+    pub down:bool,
 }
 #[derive(Clone, Copy)]
 struct Placed {
@@ -187,6 +191,8 @@ struct Placed {
     high: bool,
 }
 pub trait Environment {
+    #[cfg(feature="rapier-physics")]
+    fn post_owner(&self,_p:[f64;2])->Result<(sop_world::streaming::Ticket,Arc<sop_world::bounded::World>,[u8;32])>{anyhow::bail!("lamp post actual terrain World owner pending")}
     /// A matching current World/metadata query is required for a Charles row.
     fn rail(&self, _p: [f64; 2]) -> Result<Option<[f64; 3]>> {
         anyhow::bail!("Charles actual rail owner pending")
@@ -239,6 +245,8 @@ pub struct State {
     pub input: Option<Input>,
     pub status: Status,
     pub error: Option<String>,
+    #[cfg(feature="rapier-physics")]
+    post_down:[Option<crate::native_lamp_post_source::Origin>;32],
 }
 fn reserve<T>(n: usize) -> Result<Vec<T>> {
     let mut v = Vec::new();
@@ -345,6 +353,7 @@ impl State {
             input: None,
             status: Status::default(),
             error: None,
+            #[cfg(feature="rapier-physics")] post_down:[None;32],
         })
     }
     pub fn new() -> Result<Self> {
@@ -381,6 +390,7 @@ impl State {
             input: None,
             status: Status::default(),
             error: None,
+            #[cfg(feature="rapier-physics")] post_down:[None;32],
         };
         s.status.cpu_bytes = 64
             * (size_of::<Weak<sop_world::bounded::World>>()
@@ -424,6 +434,7 @@ impl State {
                     known: p.known,
                     high: p.high,
                     distance,
+                    down:{#[cfg(feature="rapier-physics")]{self.post_is_down(p.row)}#[cfg(not(feature="rapier-physics"))]{false}},
                 };
                 if let Some(i) = out
                     .iter()
@@ -516,6 +527,7 @@ impl State {
             self.rail_heights.clear();
             self.position_serial = 0;
             self.positions_initialized = false;
+            #[cfg(feature="rapier-physics")] self.post_down.fill(None);
             self.generated.clear();
             self.cable_state.clear();
             self.cables.clear();
@@ -720,6 +732,7 @@ impl State {
                     z: below + rise,
                     ..placed
                 });
+                #[cfg(feature="rapier-physics")] if self.post_is_down(*row){continue;}
                 if let Some(m) = model(*row) {
                     let detailed = street
                         && (row.point[0] - view.point[0]).hypot(row.point[1] - view.point[1])
@@ -793,6 +806,7 @@ impl State {
         self.pools.clear();
         for p in &self.placed {
             let row = p.row;
+            #[cfg(feature="rapier-physics")] if self.post_is_down(row){continue;}
             let k = source.models.metadata().kinds[row.kind as usize];
             if (row.point[0] - view.point[0]).abs() > view.radius + k.r
                 || (row.point[1] - view.point[1]).abs() > view.radius + k.r
@@ -857,3 +871,8 @@ impl State {
         Ok(input)
     }
 }
+
+
+#[cfg(all(test,feature="rapier-physics"))]
+#[path="native_street_lamps/posts_tests.rs"]
+mod posts_tests;

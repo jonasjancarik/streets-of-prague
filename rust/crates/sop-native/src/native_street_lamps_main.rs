@@ -1,23 +1,21 @@
 //! Ordinary host integration: real World/Navigation inputs only, no Page pins,
-//! new simulation timer or lamp-post collision.
+//! new simulation timer. Source posts use the same qualified placement.
 use crate::{
     App,
     native_street_lamps::{self, Actor, Environment},
     navigation::Navigation,
-    streaming::Streaming,
 };
 use anyhow::{Context, Result};
 use sop_world::bounded::World;
 struct Env<'a> {
     world: &'a World,
-    stream: Option<&'a Streaming>,
+    stream: Option<&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>,
     navigation: Option<&'a Navigation>,
 }
 impl Env<'_> {
     fn world(&self, p: [f64; 2]) -> Option<&World> {
         if let Some(s) = self.stream {
-            s.cache
-                .residents()
+            s.residents()
                 .filter_map(|r| r.payload.as_ref())
                 .map(|p| p.world.as_ref())
                 .find(|w| w.lamp_terrain(p[0], p[1]).is_some())
@@ -27,6 +25,10 @@ impl Env<'_> {
     }
 }
 impl Environment for Env<'_> {
+    #[cfg(feature="rapier-physics")]
+    fn post_owner(&self,p:[f64;2])->Result<(sop_world::streaming::Ticket,std::sync::Arc<World>,[u8;32])>{
+        let cache=self.stream.context("lamp post real cache owner absent")?;let r=cache.residents().find(|r|r.payload.as_ref().is_some_and(|t|t.world.lamp_terrain(p[0],p[1]).is_some())).context("lamp post actual terrain publication pending")?;let tile=r.payload.as_ref().unwrap();Ok((r.ticket,tile.world.clone(),tile.source_digest))
+    }
     fn rail(&self, p: [f64; 2]) -> Result<Option<[f64; 3]>> {
         let stream = self
             .stream
@@ -34,7 +36,7 @@ impl Environment for Env<'_> {
         let mut foot = None;
         let mut best = 1.6 * 1.6;
         let mut owned = false;
-        for tile in stream.cache.residents().filter_map(|r| r.payload.as_ref()) {
+        for tile in stream.residents().filter_map(|r| r.payload.as_ref()) {
             let b = tile.world.bounds;
             if p[0] < b[0] - 1.6 || p[0] > b[2] + 1.6 || p[1] < b[1] - 1.6 || p[1] > b[3] + 1.6 {
                 continue;
@@ -109,6 +111,7 @@ impl Environment for Env<'_> {
 impl App {
     pub(super) fn update_street_lamps(&mut self, dt: f64) -> Result<()> {
         self.street_lamps.input = None;
+        #[cfg(feature="rapier-physics")] self.physics.hold_lamp_posts(self.options.stream&&self.options.source_atmosphere&&self.physics.lamp_posts_requested());
         if !self.options.stream || !self.options.source_atmosphere {
             return Ok(());
         }
@@ -190,9 +193,10 @@ impl App {
                     .residents()
                     .filter_map(|r| r.payload.as_ref().map(|p| &p.world))
             }))?;
+        #[cfg(feature="rapier-physics")] if let Some(s)=&self.streaming{self.street_lamps.set_post_down(s.lamp_posts.down(u64::from(self.scene_epoch),&self.physics)?);}
         let env = Env {
             world: &mvp.world,
-            stream: self.streaming.as_ref(),
+            stream: self.streaming.as_ref().map(|s|&s.cache),
             navigation: self.streaming.as_ref().map(|s| &s.navigation),
         };
         let input = self.street_lamps.prepare(
@@ -210,7 +214,16 @@ impl App {
                 .dark,
             self.progress.clock.t,
         )?;
-        gpu.renderer.update_street_lamps(
+        #[cfg(feature="rapier-physics")]
+        if let Some(stream)=&mut self.streaming {
+            let env=Env{world:&mvp.world,stream:Some(&stream.cache),navigation:Some(&stream.navigation)};
+            let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()).then_some([self.game.walker.x,self.game.walker.y]);
+            let result=stream.lamp_posts.update(u64::from(self.scene_epoch),&stream.cache,&self.street_lamps,source,&env,&mut self.physics,&mut gpu.renderer,walker);
+            self.physics.hold_lamp_posts(result.is_err());
+            stream.lamp_posts.error=result.as_ref().err().map(|e|format!("{e:#}"));
+            if result.is_err(){stream.lamp_posts.refresh(u64::from(self.scene_epoch),source,&self.physics,&mut gpu.renderer)?;}
+        }
+        let uploaded=gpu.renderer.update_street_lamps(
             &source.models,
             &self.street_lamps.models,
             self.street_lamps.counts,
@@ -219,7 +232,9 @@ impl App {
             &self.street_lamps.cables,
             input,
             self.street_lamps.status.gathers,
-        )?;
+        );
+        #[cfg(feature="rapier-physics")] if uploaded.is_err(){self.physics.hold_lamp_posts(true);}
+        uploaded?;
         Ok(())
     }
     pub(super) fn street_lamp_packet(
@@ -237,7 +252,11 @@ impl App {
         }
     }
     pub(super) fn street_lamp_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"frame_input_ready":self.street_lamps.input.is_some(),"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"survey_lit_peak_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.survey_lit_peak_bytes),"survey_lit_retained_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.survey.retained_bytes()+s.lit.as_ref().map_or(0,|l|l.retained_bytes())),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"charles_query_sha256":sop_world::street_lamps::rails::canonical_hash(),"charles_queries":self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).filter(|p|sop_world::street_lamps::rails::requested(&p.world)).map(|p|serde_json::json!({"tile":[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j],"source_digest":p.source_digest,"ready":p.lamp_rails.as_ref().is_ok_and(|r|r.as_ref().is_some_and(|q|q.owns(&p.world,p.source_digest))),"error":p.lamp_rails.as_ref().err(),"bytes":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.retained_bytes()),"rails":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.rails().len())})).collect::<Vec<_>>()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"vehicles":self.street_lamps.vehicles.status,"vehicle_samples":self.street_lamps.vehicles.samples(),"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":sop_render::street_lamps::MAP_BYTES,"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":0,"generated_fill":self.street_lamp_source.as_ref().is_some_and(|s|s.lit_error.is_none()),"generated":self.street_lamps.generated.status,"cables":self.street_lamps.cable_state.status,"cable_samples":self.street_lamps.cable_state.samples(),"generated_samples":self.street_lamps.generated_samples(),"generated_error":self.street_lamp_source.as_ref().and_then(|s|s.lit_error.as_ref()),"lit_source":self.street_lamp_source.as_ref().and_then(|s|s.lit.as_ref()).map(|l|serde_json::json!({"segments":l.segments(),"references":l.references(),"bytes":l.retained_bytes(),"preparation":l.preparation_bytes(),"sha256":l.source_hash()})),"dynamic_headlights":true,"dynamic_tram_lights":true,"tram_lights":self.street_lamps.trams.status,"tram_light_samples":self.street_lamps.trams.samples(),"post_physics":false})
+        #[cfg(feature="rapier-physics")] let post_physics=self.options.stream&&self.options.source_atmosphere&&self.physics.lamp_posts_requested();
+        #[cfg(not(feature="rapier-physics"))] let post_physics=false;
+        #[cfg(feature="rapier-physics")] let posts=self.streaming.as_ref().map(|s|s.lamp_posts.status());
+        #[cfg(not(feature="rapier-physics"))] let posts:Option<serde_json::Value>=None;
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"frame_input_ready":self.street_lamps.input.is_some(),"source_ready":self.street_lamp_source.is_some(),"source_error":self.street_lamp_error,"source_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.retained_bytes()),"survey_lit_peak_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.survey_lit_peak_bytes),"survey_lit_retained_bytes":self.street_lamp_source.as_ref().map_or(0,|s|s.survey.retained_bytes()+s.lit.as_ref().map_or(0,|l|l.retained_bytes())),"models_hash":sop_world::models::street_lamps::Prepared::encoded_sha256(),"survey_sha256":self.street_lamp_source.as_ref().map(|s|s.survey.source_hash()),"charles_query_sha256":sop_world::street_lamps::rails::canonical_hash(),"charles_queries":self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref()).filter(|p|sop_world::street_lamps::rails::requested(&p.world)).map(|p|serde_json::json!({"tile":[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j],"source_digest":p.source_digest,"ready":p.lamp_rails.as_ref().is_ok_and(|r|r.as_ref().is_some_and(|q|q.owns(&p.world,p.source_digest))),"error":p.lamp_rails.as_ref().err(),"bytes":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.retained_bytes()),"rails":p.lamp_rails.as_ref().ok().and_then(Option::as_ref).map_or(0,|q|q.rails().len())})).collect::<Vec<_>>()),"view":self.street_lamps.view,"placement":self.street_lamps.status,"nearest":self.street_lamps.samples(),"view_error":self.street_lamps.error,"vehicles":self.street_lamps.vehicles.status,"vehicle_samples":self.street_lamps.vehicles.samples(),"gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.street_lamps_ready()),"gpu_bytes":self.gpu.as_ref().map_or(0,|g|g.renderer.street_lamp_gpu_bytes()),"shared_map_bytes":sop_render::street_lamps::MAP_BYTES,"render":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_status()),"shadow_level":0,"generated_fill":self.street_lamp_source.as_ref().is_some_and(|s|s.lit_error.is_none()),"generated":self.street_lamps.generated.status,"cables":self.street_lamps.cable_state.status,"cable_samples":self.street_lamps.cable_state.samples(),"generated_samples":self.street_lamps.generated_samples(),"generated_error":self.street_lamp_source.as_ref().and_then(|s|s.lit_error.as_ref()),"lit_source":self.street_lamp_source.as_ref().and_then(|s|s.lit.as_ref()).map(|l|serde_json::json!({"segments":l.segments(),"references":l.references(),"bytes":l.retained_bytes(),"preparation":l.preparation_bytes(),"sha256":l.source_hash()})),"dynamic_headlights":true,"dynamic_tram_lights":true,"tram_lights":self.street_lamps.trams.status,"tram_light_samples":self.street_lamps.trams.samples(),"post_physics":post_physics,"posts":posts,"post_actor_gpu_bytes":sop_render::street_lamps::POST_GPU_BYTES,"post_actor_upload_peak_bytes":sop_render::street_lamps::POST_PEAK_BYTES,"post_actor_cpu_bytes":sop_render::street_lamps::POST_CPU_BYTES})
     }
 }
 
@@ -331,7 +350,7 @@ impl App {
             .context("headlight actual CoreCar source metadata absent")?;
         let env = Env {
             world: &mvp.world,
-            stream: self.streaming.as_ref(),
+            stream: self.streaming.as_ref().map(|s| &s.cache),
             navigation: None,
         };
         let lights = &mut self.street_lamps.vehicles;
@@ -611,7 +630,7 @@ impl App {
             let mvp = self.mvp.as_ref().context("tram actual World owner")?;
             let env = Env {
                 world: &mvp.world,
-                stream: self.streaming.as_ref(),
+                stream: self.streaming.as_ref().map(|s| &s.cache),
                 navigation: None,
             };
             for v in owner.service.actors().iter().filter(|v| v.pictured) {

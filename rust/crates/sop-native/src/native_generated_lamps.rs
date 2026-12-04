@@ -46,6 +46,7 @@ pub struct State {
     lamps: Vec<Lamp>,
     owners: Vec<Weak<World>>,
     serial: u64,
+    post_cells:Vec<(i64,u32)>,
     pub status: Status,
 }
 fn cell(p: [f64; 2]) -> i64 {
@@ -62,13 +63,15 @@ impl State {
             "generated lamp exact capacity"
         );
         owners.resize_with(64, Weak::new);
-        let bytes = size_of::<Self>()
+        let mut post_cells=Vec::new();post_cells.try_reserve_exact(CAP)?;
+        let bytes = post_cells.capacity()*size_of::<(i64,u32)>()+size_of::<Self>()
             + lamps.capacity() * size_of::<Lamp>()
             + owners.capacity() * size_of::<Weak<World>>();
         Ok(Self {
             lamps,
             owners,
             serial: 0,
+            post_cells,
             status: Status {
                 bytes,
                 ..Default::default()
@@ -77,6 +80,7 @@ impl State {
     }
     pub fn clear(&mut self) {
         self.lamps.clear();
+        self.post_cells.clear();
         self.owners.iter_mut().for_each(|o| *o = Weak::new());
         self.serial = 0;
         self.status = Status {
@@ -294,6 +298,7 @@ impl State {
             .count();
         self.status.owners = self.owners.iter().filter(|o| o.strong_count() > 0).count();
         self.status.work = work;
+        self.index_posts();
         Ok(())
     }
     fn fill(
@@ -428,6 +433,15 @@ impl State {
         }
         Ok(())
     }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn post_rows(&self,bounds:[f64;4],mut each:impl FnMut(Row)->Result<()>)->Result<()>{
+        let min=[(bounds[0]/100.).floor()as i64,(bounds[1]/100.).floor()as i64];let max=[(bounds[2]/100.).floor()as i64,(bounds[3]/100.).floor()as i64];
+        ensure!((max[0]-min[0]+1)*(max[1]-min[1]+1)<=9,"actual lamp post body source-cell query bound");
+        for x in min[0]..=max[0]{for y in min[1]..=max[1]{let key=(x+2048)*4096+y+2048;let a=self.post_cells.partition_point(|p|p.0<key);let b=self.post_cells.partition_point(|p|p.0<=key);for &(_,slot)in &self.post_cells[a..b]{let l=&self.lamps[slot as usize];if l.owners!=0&&[0,2,3].contains(&l.row.kind)&&l.row.point[0]>=bounds[0]&&l.row.point[0]<=bounds[2]&&l.row.point[1]>=bounds[1]&&l.row.point[1]<=bounds[3]{each(l.row)?;}}}}Ok(())
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn owns_post(&self,row:Row)->bool{self.lamp(row.id).is_some_and(|l|l.row.kind==row.kind&&l.row.point.map(f64::to_bits)==row.point.map(f64::to_bits)&&l.owners!=0&&self.owners.iter().enumerate().any(|(i,w)|l.owners&(1u64<<i)!=0&&w.strong_count()>0))}
+    fn index_posts(&mut self){self.post_cells.clear();for(i,l)in self.lamps.iter().enumerate(){if l.owners!=0&&[0,2,3].contains(&l.row.kind){self.post_cells.push((cell(l.row.point),i as u32));}}self.post_cells.sort_unstable_by_key(|p|*p);}
     /// Merge after original survey rows in each Source100m cell, then apply its
     ///5600 near truncation. No second6000-pool budget or hidden extra draws.
     pub fn merge_near(&mut self, near: &mut Vec<Row>, point: [f64; 2], radius: f64) {
