@@ -95,6 +95,7 @@ impl GpuPair {
             bytemuck::cast_slice(&[0f32; 4]),
             wgpu::BufferUsages::UNIFORM,
         )?;
+        let river = crate::source_river_mirror::sink_entries(&kit.river);
         let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("same actual water frame/cut"),
             layout: &kit.layout,
@@ -115,6 +116,8 @@ impl GpuPair {
                     binding: 3,
                     resource: uniform.as_entire_binding(),
                 },
+                river[0].clone(),
+                river[1].clone(),
             ],
         });
         let base = GpuPart {

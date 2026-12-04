@@ -47,6 +47,7 @@ pub mod source_material_assets;
 mod gpu_ready;
 pub mod source_post;
 pub mod source_mirror;
+pub mod source_river_mirror;
 pub mod source_streaks;
 mod shelter_chips;
 mod source_shaders;
@@ -181,6 +182,9 @@ pub struct Renderer {
     ground_mirror: Option<source_mirror::GroundMirror>,
     /// Source "Full mirror" owner (reflected camera); targets own textures.
     source_mirror: Option<source_mirror::ReadyMirror>,
+    /// Source river model mirror owner (river camera, attachments); the
+    /// mapped water owns the sink it resolves into.
+    source_river: Option<source_river_mirror::ReadyRiver>,
     /// Source "Lights reflect" streak bank (streaks.ts, the default).
     source_streaks: Option<source_streaks::Ready>,
     shelter_chips:Option<shelter_chips::Ready>,
@@ -465,6 +469,7 @@ impl Renderer {
             source_post: None,
             ground_mirror: None,
             source_mirror: None,
+            source_river: None,
             source_streaks: None,
             shelter_chips:None,
             native_stone: None,
@@ -1104,6 +1109,7 @@ impl Renderer {
             + self.retained_source_scene_buffer_bytes()
             + self.retained_source_post_buffer_bytes()
             + self.retained_source_mirror_buffer_bytes()
+            + self.retained_source_river_buffer_bytes()
             + self.retained_source_streak_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
@@ -1164,6 +1170,7 @@ impl Renderer {
             + self.retained_native_asphalt_texture_bytes()
             + self.retained_source_post_texture_bytes()
             + self.retained_source_mirror_texture_bytes()
+            + self.retained_source_river_texture_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_TEXTURE_BYTES)
             + if self.local_mist_ready(){sop_world::local_mist::NOISE_BYTES as u64}else{0}
             + self.retained_native_pavement_gpu_bytes()

@@ -19,6 +19,10 @@ pub struct DrawStats {
     /// Of those: facade draws through the reflected StoneTransforms (typed kits);
     /// signal heads, lamp glow quads (DoubleSide) and two-wheelers mirrored.
     pub mirror_typed_facade_draws:u64,pub mirror_signal_heads:u64,pub mirror_lamp_glows:u64,pub mirror_cycle_instances:u64,
+    /// Source river model mirror (renderRiverMirror): picture drawn this frame (0/1),
+    /// last picture reused by the cadence (0/1), its boat, ferry/pier and parapet
+    /// lamp draws and triangles.
+    pub river_mirror_passes:u64,pub river_mirror_reused:u64,pub river_mirror_boat_draws:u64,pub river_mirror_ferry_draws:u64,pub river_mirror_lamp_draws:u64,pub river_mirror_triangles:u64,
     pub chimney_draws:u64,pub chimney_puffs:u64,
     pub spray_draws:u64,pub spray_drops:u64,
     /// Source "Lights reflect" (streaks.ts): draws and streak quads drawn.

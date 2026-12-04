@@ -35,10 +35,14 @@ pub struct Status {
     pub police_spots:usize,
     pub ultra_available:bool,pub ultra_active:bool,pub ultra_depth_passes:u64,pub ultra_atlas_width:u32,
 }
+/// lamps.ts modelOf(ON_PARAPET, i): the one lamp model on RIVER_MODEL_LAYER.
+pub const PARAPET_MODEL: u8 = 6;
 struct Part {
     buffer: wgpu::Buffer,
     vertices: u32,
     close: bool,
+    /// The Source model this mesh draws (lamps.ts MODELS index).
+    model: u8,
     groups: Vec<sop_world::models::street_lamps::Group>,
 }
 pub(crate) struct Ready {
@@ -245,6 +249,37 @@ impl Ready {
         transparent: bool,
     ) {
         self.draw_layer(p, stats, transparent, true);
+    }
+    /// Source RIVER_MODEL_LAYER (lamps.ts): only models[ON_PARAPET], far and
+    /// its close lanterns (CloseLanterns copies the layer mask), opaque or
+    /// panes. Fallen posts are other models natively; glows, banners and
+    /// cables are not on that layer.
+    pub(crate) fn draw_river<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        transparent: bool,
+    ) {
+        p.set_bind_group(1, &self.bind, &[]);
+        for (part, range) in self.parts.iter().zip(&self.ranges) {
+            if part.model != PARAPET_MODEL || range.is_empty() {
+                continue;
+            }
+            p.set_vertex_buffer(0, part.buffer.slice(..));
+            if part.close {
+                for g in part.groups.iter().filter(|g| (g.material == 1) == transparent) {
+                    p.set_pipeline(if transparent { &self.panes } else { &self.close });
+                    p.draw(g.start..g.start + g.count, range.clone());
+                    stats.street_lamp_draws += 1;
+                    stats.triangles += u64::from(g.count) * u64::from(range.end - range.start) / 3;
+                }
+            } else if !transparent {
+                p.set_pipeline(&self.opaque);
+                p.draw(0..part.vertices, range.clone());
+                stats.street_lamp_draws += 1;
+                stats.triangles += u64::from(part.vertices) * u64::from(range.end - range.start) / 3;
+            }
+        }
     }
     fn draw_layer<'a>(
         &'a self,
@@ -541,6 +576,7 @@ impl Renderer {
                     }),
                 vertices: m.info.vertices as u32,
                 close: m.info.close,
+                model: m.info.model,
                 groups: m.info.groups.clone(),
             })
             .collect();

@@ -4,6 +4,7 @@ mod native_photo;
 mod native_photo_main;
 mod native_post_main;
 mod native_mirror_main;
+mod native_river_mirror_main;
 mod assets;
 mod audio;
 mod benchmark;
@@ -993,6 +994,8 @@ struct App {
     reflections: native_mirror_main::ReflectionState,
     /// Source camGround for the mirror plane (smoothed ground under the view).
     mirror_ground: native_mirror_main::MirrorGround,
+    /// Source renderRiverMirror's remembered picture and cadence.
+    river_mirror: native_river_mirror_main::RiverState,
     /// Source "Lights reflect" staging failure (status only; never stops a frame).
     streak_error: Option<String>,
     sky_state: Option<sop_render::atmosphere::SourceSkyFrame>,
@@ -4981,6 +4984,9 @@ impl App {
         // Source Full mirror (wet streets): its owner is prepared with the scene
         // when chosen; every target then carries its mirror (same order on recovery).
         let prepare_mirror=self.mirror_preparation(source_atmosphere);
+        // Source RIVER_MIRROR (river models, read by the open water): its owner
+        // is prepared with the scene unless the reflections are 'none'.
+        let prepare_river=self.river_preparation(source_atmosphere);
         let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
@@ -5323,6 +5329,14 @@ impl App {
                         match renderer.prepare_source_mirror(ready.sample_count()).await {
                             Ok(mirror) => renderer.install_source_mirror(mirror)?,
                             Err(error) => tracing::warn!(%error, "Source wet-street mirror unavailable; retaining the sky reflection"),
+                        }
+                    }
+                    // The river mirror owner (its camera and attachments; the water
+                    // owns the sink). Failure keeps the water's sky and banks.
+                    if prepare_river {
+                        match renderer.prepare_source_river_mirror(ready.sample_count()).await {
+                            Ok(river) => renderer.install_source_river_mirror(river)?,
+                            Err(error) => tracing::warn!(%error, "Source river mirror unavailable; retaining the water's sky and banks"),
                         }
                     }
                     let target = renderer
@@ -5814,6 +5828,8 @@ impl App {
             // The Source canvas capture is the post-processed picture.
             let packet=self.post_packet_for(packet,extent,Some(&target))?;
             let packet=self.mirror_packet_for(packet,extent,Some(&target))?;
+            // Its own river picture for exactly this camera and drawing buffer.
+            let packet=self.river_packet_for(packet,extent,true)?;
             let packet=packet.with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 &target,
@@ -6101,6 +6117,7 @@ impl App {
             "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":(!self.options.source_atmosphere).then_some([0.38,0.55,0.72])}))});
         // (Attached after: the object above is at json! macro recursion depth.)
         status["mirror"]=self.mirror_status();
+        status["river_mirror"]=self.river_status();
         status["streaks"]=self.streak_status();
         status
     }
@@ -9969,7 +9986,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.river_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -10799,6 +10816,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         post: post_state,
         reflections: reflection_state,
         mirror_ground: Default::default(),
+        river_mirror: Default::default(),
         streak_error: None,
         sky_state: None,
         sky_encoded: None,
