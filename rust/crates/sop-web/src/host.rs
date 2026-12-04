@@ -26,6 +26,7 @@ pub struct WebGame {
     destroyed_by_host: bool,
     previous_loss_callback: bool,
     mvp: Mvp,
+    source: Option<crate::source::State>,
     game: Game,
     avatar: PoseEvaluator,
     car: PoseEvaluator,
@@ -43,6 +44,8 @@ pub struct WebGame {
     overhead_zoom: sop_app::overhead_zoom::State,
     last_camera: Option<sop_core::Camera>,
     xr_graphics: Option<Box<xr::Graphics>>,
+    /// Shared Source Settings rows; loaded by `settings_start` after create.
+    settings: Option<crate::settings::Settings<WebStorage>>,
 }
 
 #[wasm_bindgen]
@@ -59,16 +62,42 @@ impl WebGame {
         season: f64,
     ) -> Result<WebGame, JsValue> {
         let session = crate::session::Session::new(day, seconds, season).map_err(js_error)?;
-        Self::prepare(canvas, data, assets, backend, session)
+        Self::prepare(canvas, data, assets, backend, session, false)
             .await
             .map_err(js_error)
     }
 
+    /// Opt-in real Source geometry streamed through the shared tile cache.
+    pub async fn create_source(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue> {
+        let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
+        Self::prepare(canvas,data,assets,backend,session,true).await.map_err(js_error)
+    }
+    pub fn source_job(&mut self)->Result<Option<crate::source::SourceJob>,JsValue> {
+        self.source.as_mut().map_or(Ok(None),|s|s.job()).map_err(js_error)
+    }
+    pub fn source_finish(&mut self,result:crate::source::SourceResult)->Result<(),JsValue> {
+        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result).map_err(js_error)
+    }
+
+    pub fn source_restore_request(&mut self,raw:&str)->Result<(),JsValue>{
+        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.restore_request(raw).map_err(js_error)
+    }
+    pub fn source_restore_ready(&self)->bool {self.source.as_ref().is_some_and(|s|s.restore_ready())}
+    pub fn source_slot_raw(&self,slot:&str)->Result<String,JsValue>{
+        slot_key(slot).map_err(js_error)?;
+        storage().map_err(js_error)?.get_item(&sop_app::persistence::key(slot))?.ok_or_else(||js_error("save slot not found"))
+    }
+    pub fn source_restore_cancel(&mut self){if let Some(source)=self.source.as_mut(){source.restore_cancel();}}
+    pub fn source_cancel(&mut self){if let Some(source)=self.source.as_mut(){source.cancel();}}
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
         self.configure(width, height).map_err(js_error)
     }
 
     pub fn pause(&mut self, paused: bool) {
+        // Resuming closes Settings; a focus/visibility hold keeps it open.
+        if !paused && let Some(s) = self.settings.as_mut() {
+            s.close();
+        }
         self.game.paused = paused;
         self.accumulator = 0.;
         self.audio.clear();
@@ -163,7 +192,7 @@ impl WebGame {
         if self.game.paused {
             return false;
         }
-        self.game.interact(self.mvp.world.as_ref())
+        self.game.interact(&crate::source::View::new(self.source.as_ref(),&self.mvp))
     }
 
     pub fn view(&mut self, view: &str) -> Result<(), JsValue> {
@@ -174,6 +203,74 @@ impl WebGame {
             _ => return Err(js_error("unknown camera view")),
         };
         Ok(())
+    }
+
+    /// Loads the Source preferences the browser uses (language, camera choice,
+    /// stored Display/Controls values) and applies a stored camera choice.
+    /// Query values are passed by the page; nothing is written at start.
+    pub fn settings_start(
+        &mut self,
+        lang_query: Option<String>,
+        host_language: &str,
+        vr: bool,
+        tps: bool,
+        fps: bool,
+    ) -> Result<String, JsValue> {
+        if self.settings.is_some() {
+            return Err(js_error("settings already started"));
+        }
+        let store = storage().ok();
+        let persistent = store.is_some();
+        let settings = crate::settings::Settings::load(
+            WebStorage(store),
+            persistent,
+            lang_query.as_deref(),
+            host_language,
+            sop_app::persistence::preferences::ViewFlags { vr, tps, fps },
+        );
+        if let Some(view) = settings.startup_view()
+            && self.xr_graphics.is_none()
+        {
+            self.game.view = view;
+        }
+        self.settings = Some(settings);
+        self.settings_state()
+    }
+    /// Source Escape: pause by opening Settings. The page owns the pause call.
+    pub fn settings_open(&mut self) -> Result<String, JsValue> {
+        if !self.game.paused {
+            return Err(js_error("settings open over a paused game"));
+        }
+        self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?.open();
+        self.settings_state()
+    }
+    /// Escape/B inside Settings: close; the page then resumes play.
+    pub fn settings_close(&mut self) -> bool {
+        self.settings.as_mut().is_some_and(|s| s.close())
+    }
+    pub fn settings_input(&mut self, key: &str) -> Result<String, JsValue> {
+        let key = crate::settings::key(key).ok_or_else(|| js_error("unknown settings key"))?;
+        let available = self.settings_view_available();
+        let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
+        if !self.game.paused || !settings.is_open() {
+            return Err(js_error("settings are not open"));
+        }
+        if let Some(view) = settings.input(key, self.game.view, available) {
+            // Same camera change as the page's V key.
+            self.game.view = view;
+        }
+        self.settings_state()
+    }
+    /// Shared localized rows plus the applied camera, for the accessible panel.
+    pub fn settings_state(&self) -> Result<String, JsValue> {
+        let available = self.settings_view_available();
+        let view = self.game.view;
+        let settings = self.settings.as_ref().ok_or_else(|| js_error("settings not started"))?;
+        let mut state = settings.status();
+        state["items"] = serde_json::json!(settings.items(view, available));
+        state["view"] = serde_json::json!(web_view(view));
+        state["view_available"] = serde_json::json!(available);
+        serde_json::to_string(&state).map_err(js_error)
     }
 
     pub fn orbit(&mut self, yaw: f64, pitch: f64) -> Result<(), JsValue> {
@@ -205,9 +302,7 @@ impl WebGame {
 
     pub fn graphics_lost(&self) -> bool {
         self.destroyed_by_host
-            || self
-                .gpu
-                .as_ref()
+            || self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_ref())
                 .is_none_or(|g| g.renderer.device_loss().is_lost())
     }
     pub fn destroy_device(&mut self) -> Result<(), JsValue> {
@@ -232,9 +327,11 @@ impl WebGame {
             drop(old);
         }
         self.accumulator = 0.;
-        let next = crate::gpu::BrowserGpu::prepare(self.canvas.clone(), &self.mvp, &self.backend)
+        if let Some(source)=self.source.as_mut(){source.reset_render();}
+        let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,self.source.is_some())
             .await
             .map_err(js_error)?;
+        if let Some(source)=self.source.as_mut(){source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
         self.gpu = Some(next);
         self.graphics_generation += 1;
         self.unavailable_frames = 0;
@@ -244,13 +341,13 @@ impl WebGame {
 
     pub fn export_source(&self, at: f64) -> Result<String, JsValue> {
         self.session
-            .capture(&self.mvp, &self.game, at)
+            .capture(&self.mvp, &crate::source::View::new(self.source.as_ref(),&self.mvp), &self.game, at)
             .and_then(|d| Ok(sop_app::persistence::encode(&d)?))
             .map_err(js_error)
     }
     pub fn import_source(&mut self, raw: &str) -> Result<(), JsValue> {
         self.session
-            .restore(&self.mvp, &mut self.game, raw)
+            .restore(&self.mvp, &crate::source::View::new(self.source.as_ref(),&self.mvp), &mut self.game, raw)
             .map_err(js_error)?;
         if let Some(x)=self.xr_graphics.as_mut(){
             // Source saves replace gameplay, not the live headset/eye owner.
@@ -281,7 +378,7 @@ impl WebGame {
         }
         let data = self
             .session
-            .capture(&self.mvp, &self.game, at)
+            .capture(&self.mvp, &crate::source::View::new(self.source.as_ref(),&self.mvp), &self.game, at)
             .map_err(js_error)?;
         let raw = sop_app::persistence::encode(&data).map_err(js_error)?;
         store.set_item(&key, &raw)?; // Quota/permission errors leave the old value intact.
@@ -315,6 +412,44 @@ fn storage() -> Result<web_sys::Storage> {
         .map_err(|e| anyhow::anyhow!("browser storage: {e:?}"))?
         .context("browser storage unavailable")
 }
+/// Source localStorage preference access. Every failure is caught by the
+/// shared preference reader/writer exactly as Source's try blocks are.
+pub(crate) struct WebStorage(Option<web_sys::Storage>);
+impl WebStorage {
+    fn get(&self) -> Result<&web_sys::Storage, String> {
+        self.0.as_ref().ok_or_else(|| "browser storage unavailable".into())
+    }
+}
+fn storage_error(e: JsValue) -> String {
+    format!("browser storage: {e:?}")
+}
+impl sop_app::persistence::Storage for WebStorage {
+    type Error = String;
+    fn length(&self) -> Result<usize, String> {
+        Ok(self.get()?.length().map_err(storage_error)? as usize)
+    }
+    fn key(&self, index: usize) -> Result<Option<String>, String> {
+        let index = u32::try_from(index).map_err(|e| e.to_string())?;
+        self.get()?.key(index).map_err(storage_error)
+    }
+    fn get_item(&self, key: &str) -> Result<Option<String>, String> {
+        self.get()?.get_item(key).map_err(storage_error)
+    }
+    fn set_item(&mut self, key: &str, value: &str) -> Result<(), String> {
+        self.get()?.set_item(key, value).map_err(storage_error)
+    }
+    fn remove_item(&mut self, key: &str) -> Result<(), String> {
+        self.get()?.remove_item(key).map_err(storage_error)
+    }
+}
+/// The page's camera names (host.mjs `views`).
+fn web_view(view: View) -> &'static str {
+    match view {
+        View::Third => "third",
+        View::Eye => "eye",
+        View::Overhead => "overhead",
+    }
+}
 
 impl WebGame {
     async fn prepare(
@@ -323,9 +458,15 @@ impl WebGame {
         assets: String,
         backend: String,
         session: crate::session::Session,
+        streamed: bool,
     ) -> Result<Self> {
-        let mvp = sop_app::mvp::load(&FetchAssets(data), &FetchAssets(assets)).await?;
-        let gpu = crate::gpu::BrowserGpu::prepare(canvas.clone(), &mvp, &backend).await?;
+        let (mut source,mvp)=if streamed {
+            let (s,m)=crate::source::State::load(data,&FetchAssets(assets)).await?;(Some(s),m)
+        }else{(None,sop_app::mvp::load(&FetchAssets(data), &FetchAssets(assets)).await?)};
+        let mut gpu = crate::gpu::BrowserGpu::prepare_world(canvas.clone(), &mvp, &backend,streamed).await?;
+        // Initial page is small and uses the same bounded upload batches. Yield
+        // to the browser between them; no Game is published without real floor.
+        if let Some(s)=source.as_mut(){s.restore_pages(&mut gpu.renderer).await?;}
         let avatar = mvp.avatar.evaluator();
         let car = mvp.car.evaluator();
         let mut game = Game::default();
@@ -341,6 +482,7 @@ impl WebGame {
             destroyed_by_host: false,
             previous_loss_callback: false,
             mvp,
+            source,
             game,
             avatar,
             car,
@@ -358,7 +500,13 @@ impl WebGame {
             overhead_zoom: Default::default(),
             last_camera: None,
             xr_graphics: None,
+            settings: None,
         })
+    }
+
+    /// An immersive session owns the eye camera; Settings cannot change it.
+    fn settings_view_available(&self) -> bool {
+        self.xr_graphics.is_none()
     }
 
     fn configure(&mut self, width: u32, height: u32) -> Result<()> {
@@ -390,13 +538,27 @@ impl WebGame {
             .context("graphics recovery in progress")?
             .renderer
             .poll_device_loss()?;
+        if let Some(source)=self.source.as_mut(){
+            let gpu=self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("Source renderer unavailable")?;
+            // Retarget the convenience Mvp owner before its birth page retires.
+            let p=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
+            if let Some(id)=source.coverage.at(p) && source.cache.playable(id) {
+                self.mvp.world=source.cache.resident(id).and_then(|r|r.payload.as_ref()).context("Source home payload")?.world.clone();
+            }
+            source.plan(&self.game,self.last_camera.map(|c|[c.eye[0],-c.eye[2]]),&mut gpu.renderer)?;
+            source.upload(&mut gpu.renderer)?;
+        }
+        if let Some(source)=self.source.as_mut() && (!sop_core::play::Ground::ready(&source.ground(),self.game.walker.x,self.game.walker.y) || !sop_core::play::Ground::ready(&source.ground(),self.game.car.x,self.game.car.y)) {
+            source.holds+=1;self.accumulator=0.;return Ok(());
+        }
+        let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
         if !self.game.paused {
             self.accumulator += dt;
             while self.accumulator + 1e-12 >= 1. / 60. {
-                ensure!(
-                    self.game.step_ready(self.mvp.world.as_ref(), 1. / 60.),
-                    "movement awaits collision support"
-                );
+                if !self.game.step_ready(&ground, 1. / 60.) {
+                    ensure!(self.source.is_some(),"movement awaits collision support");
+                    self.accumulator=0.;break;
+                }
                 use sop_app::gamepad::KeyCode;
                 let raw_controls = Controls {
                     throttle: throttle + f64::from(self.pad.key_down(KeyCode::ArrowUp))
@@ -413,7 +575,7 @@ impl WebGame {
                 controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
                 controls.throttle = controls.throttle.clamp(-1., 1.);
                 controls.steer = controls.steer.clamp(-1., 1.);
-                self.game.tick(self.mvp.world.as_ref(), controls, 1. / 60.);
+                self.game.tick(&ground, controls, 1. / 60.);
                 if self.game.driving && self.game.last_impact.is_finite() {
                     self.haptic_impact = self.haptic_impact.max(self.game.last_impact);
                 }
@@ -425,7 +587,7 @@ impl WebGame {
         let door_events = self
             .game
             .advance_presentation(if self.game.paused { 0. } else { dt });
-        let frame = sop_core::presentation::try_extract(&self.game, self.mvp.world.as_ref())
+        let frame = sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?;
         let immersive=self.xr_graphics.is_some();
         let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("graphics recovery in progress")?;
@@ -473,6 +635,7 @@ impl WebGame {
                 },
             );
         }
+        gpu.renderer.world_view(self.game.view!=View::Overhead,if self.game.driving{self.game.car_support.level}else{self.game.walker_support.level}.is_some_and(|l|l<0));
         gpu.renderer.avatar_visible(frame.actors[0].visible);
         gpu.renderer.original_hatch_visible(frame.actors[1].visible);
         gpu.renderer.canopy_pose(frame.canopy)?;
@@ -480,7 +643,7 @@ impl WebGame {
         // desktop bitmap instructions otherwise overlap phone controls.
         gpu.renderer.hud(&[], gpu.config.width, gpu.config.height);
         let camera = self.game.camera(
-            self.mvp.world.as_ref(),
+            &ground,
             if self.game.paused { 0. } else { dt },
         );
         let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
@@ -525,7 +688,8 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
+            "streaming":self.source.as_ref().map(|s|s.status()),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status()),"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
+
         )?)
     }
 }

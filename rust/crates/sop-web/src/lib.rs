@@ -8,6 +8,10 @@ mod host;
 #[cfg(target_arch = "wasm32")]
 mod session;
 #[cfg(target_arch = "wasm32")]
+mod source;
+#[cfg(target_arch = "wasm32")]
+mod settings;
+#[cfg(target_arch = "wasm32")]
 mod browser {
     use anyhow::{Result, anyhow, ensure};
     use sop_world::{AssetSource, MAX_ASSET_BYTES, validate_path};
@@ -16,17 +20,29 @@ mod browser {
     pub struct FetchAssets(pub String);
     impl AssetSource for FetchAssets {
         async fn read(&self, path: &str) -> Result<Vec<u8>> {
+            self.read_limited(path,None,MAX_ASSET_BYTES,false).await?.ok_or_else(||anyhow!("required asset absent: {path}"))
+        }
+        async fn read_optional(&self,path:&str)->Result<Option<Vec<u8>>>{self.read_limited(path,None,MAX_ASSET_BYTES,true).await}
+    }
+    impl FetchAssets {
+        pub(crate) async fn read_limited(&self,path:&str,signal:Option<&JsValue>,limit:usize,optional:bool)->Result<Option<Vec<u8>>> {
+            ensure!(limit>0&&limit<=MAX_ASSET_BYTES,"asset reader limit");
             validate_path(path)?;
             let url = format!("{}/{path}", self.0.trim_end_matches('/'));
             let window = web_sys::window().ok_or_else(|| anyhow!("no browser window"))?;
-            let response: web_sys::Response = JsFuture::from(window.fetch_with_str(&url))
+            let init=js_sys::Object::new();
+            if let Some(signal)=signal {js_sys::Reflect::set(&init,&JsValue::from_str("signal"),signal).map_err(|e|anyhow!("fetch signal: {e:?}"))?;}
+            let fetch:js_sys::Function=js_sys::Reflect::get(&window,&JsValue::from_str("fetch")).map_err(|e|anyhow!("fetch function: {e:?}"))?.unchecked_into();
+            let pending=fetch.call2(&window,&JsValue::from_str(&url),&init).map_err(|e|anyhow!("fetch request: {e:?}"))?;
+            let response: web_sys::Response = JsFuture::from(js_sys::Promise::from(pending))
                 .await
                 .map_err(|e| anyhow!("fetch {url}: {e:?}"))?
                 .dyn_into()
                 .map_err(|_| anyhow!("invalid fetch response"))?;
+            if optional&&response.status()==404{return Ok(None);}
             ensure!(response.ok(), "GET {url}: HTTP {}", response.status());
             let Some(body) = response.body() else {
-                return Ok(Vec::new());
+                return Ok(Some(Vec::new()));
             };
             let reader: web_sys::ReadableStreamDefaultReader = body
                 .get_reader()
@@ -41,7 +57,7 @@ mod browser {
                     .map_err(|e| anyhow!("read {url}: {e:?}"))?
                     .unchecked_into();
                 if part.get_done() == Some(true) {
-                    return Ok(out);
+                    return Ok(Some(out));
                 }
                 let chunk: js_sys::Uint8Array = part
                     .get_value()
@@ -50,12 +66,12 @@ mod browser {
                 let length = out
                     .len()
                     .checked_add(chunk.length() as usize)
-                    .filter(|&n| n <= MAX_ASSET_BYTES)
+                    .filter(|&n| n <= limit)
                     .ok_or_else(|| anyhow!("asset exceeds byte budget: {url}"))?;
                 if length > out.capacity() {
                     let capacity = length
                         .max(out.capacity().saturating_mul(2))
-                        .min(MAX_ASSET_BYTES);
+                        .min(limit);
                     out.try_reserve_exact(capacity - out.len())
                         .map_err(|e| anyhow!("asset allocation {url}: {e}"))?;
                 }

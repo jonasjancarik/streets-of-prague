@@ -110,6 +110,7 @@ pub struct SourceFramePacket {
     precipitation:Option<crate::precipitation::Input>,
     street_lamps:Option<crate::street_lamps::Input>,
     sun_shadows:Option<crate::sun_shadows::Input>,
+    post:Option<crate::source_post::PostFrame>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -181,7 +182,37 @@ impl SourceFramePacket {
             native_pavement:false,
             native_passages:false,
             native_setts:false,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,sun_shadows:None,
+            post:None,
         })
+    }
+    /// Source High/Ultra postprocessing for this exact camera/extent/grade.
+    /// Settings with post off leave the packet on the plain grade path. Call
+    /// AFTER with_screen_fade (fade is unchanged; it only reads the grade).
+    pub fn with_post(
+        mut self,
+        settings: crate::source_post::PostSettings,
+        scene: &crate::source_post::PostScene,
+        camera: Camera,
+        extent: SourceExtent,
+    ) -> Result<Self> {
+        if !settings.on() {
+            self.post = None;
+            return Ok(self);
+        }
+        // Same f32 aspect rounding as CameraUniform for this target.
+        let (projection, view) = camera.matrices(extent.width as f32 / extent.height as f32);
+        self.post = Some(crate::source_post::PostFrame::new(
+            settings,
+            scene,
+            projection,
+            view,
+            [extent.width, extent.height],
+            f64::from(self.grade.exposure()),
+        )?);
+        Ok(self)
+    }
+    pub fn post(&self) -> Option<&crate::source_post::PostFrame> {
+        self.post.as_ref()
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
         self.overlays = overlays;
@@ -496,10 +527,24 @@ pub struct ReadySourceTarget {
     resolve: Option<wgpu::TextureView>,
     output: wgpu::BindGroup,
     local_mist_depth:Option<wgpu::BindGroup>,
+    /// Bloom chain for this exact extent, present when post was installed
+    /// before this target was prepared (startup, resize and recovery order).
+    post: Option<crate::source_post::PostTargets>,
 }
 impl ReadySourceTarget {
     pub const fn sample_count(&self) -> u32 {
         self.samples
+    }
+    /// Post-owned bloom (and GTAO) textures, separate from the scene color/depth bytes.
+    pub fn post_texture_bytes(&self) -> u64 {
+        self.post.as_ref().map_or(0, |p| p.bytes())
+    }
+    pub fn post_ready(&self) -> bool {
+        self.post.is_some()
+    }
+    /// This target owns a GTAO texture (Source Custom ambient shading).
+    pub fn post_ambient_ready(&self) -> bool {
+        self.post.as_ref().is_some_and(crate::source_post::PostTargets::ambient_ready)
     }
     pub const fn extent(&self) -> SourceExtent {
         self.extent
@@ -1112,7 +1157,7 @@ impl Renderer {
         let depth = make(
             "source retained depth",
             wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | if self.local_mist_ready(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
+            wgpu::TextureUsages::RENDER_ATTACHMENT | if self.local_mist_ready()||self.source_post.is_some(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
             scene.samples,
         );
         let multisampled = (scene.samples > 1).then(|| {
@@ -1144,6 +1189,14 @@ impl Renderer {
                 },
             ],
         });
+        let post = match &self.source_post {
+            Some(p) => {
+                ensure!(p.sample_count() == scene.samples, "post/scene sample count mismatch");
+                p.check(&self.lighting_owner)?;
+                Some(p.prepare_targets(&self.device, [extent.width, extent.height], &color_view, &depth_view, &scene.grade)?)
+            }
+            None => None,
+        };
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
@@ -1165,7 +1218,7 @@ impl Renderer {
             color: render_view,
             resolve: (scene.samples > 1).then_some(color_view),
             depth: depth_view,
-            output,local_mist_depth,
+            output,local_mist_depth,post,
         })
     }
     pub fn draw_source_frame(
@@ -1455,6 +1508,18 @@ impl Renderer {
         if let Some(kit)=land_use{kit.check(self)?;}
         if let Some(input)=packet.precipitation {input.check(&camera,target.extent)?;self.precipitation.as_ref().context("precipitation requested without GPU bank")?.check(self)?;}
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().context("lamp GPU bank missing")?.check(self)?;}
+        let post = match packet.post.as_ref() {
+            Some(frame) => {
+                let p = self.source_post.as_ref().context("Source post requested without installed post pipelines")?;
+                p.check(&self.lighting_owner)?;
+                ensure!(p.sample_count() == source.samples, "post/scene sample count mismatch");
+                let t = target.post.as_ref().context("Source post requested but this target has no bloom resources")?;
+                p.check_targets(t, [target.extent.width, target.extent.height])?;
+                p.check_frame(t, frame)?;
+                Some((p, t, frame))
+            }
+            None => None,
+        };
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -1479,6 +1544,10 @@ impl Renderer {
         if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=crate::precipitation::FRAME_UPLOAD_BYTES;stats.upload_calls+=2;}
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
+        if let Some((p, _, frame)) = post {
+            stats.upload_bytes += p.upload(&self.queue, frame);
+            stats.upload_calls += 1;
+        }
         if let Some(atmospheric) = packet.atmospheric() {
             self.queue.write_buffer(
                 &self.shared_atmosphere.as_ref().unwrap().uniform,
@@ -2000,6 +2069,20 @@ impl Renderer {
                 pass.set_bind_group(0,&self.bind,&[]);weather.draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
             }
         }
+        // Source post reads the finished linear HDR scene (after weather/volumes)
+        // and its stored depth; the GTAO (Custom ambient shading) reads that
+        // final depth, then bloom reads the shaded colour, all before the
+        // display pass below.
+        if let Some((p, t, frame)) = post {
+            if frame.ambient.is_some() {
+                p.encode_ambient(&mut encoder, t, &mut stats)?;
+            }
+            if frame.settings.glow {
+                p.encode_bloom(&mut encoder, t, frame.ambient.is_some(), &mut stats)?;
+            }
+            stats.post_output = 1;
+            stats.post_motion_blur = u64::from(frame.blurring);
+        }
         let display_start = self.profiling.then(Instant::now);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2019,9 +2102,14 @@ impl Renderer {
                 multiview_mask: None,
             });
             let index = output.format.index();
-            pass.set_pipeline(&source.output[index]);
-            pass.set_bind_group(0, &target.output, &[]);
-            pass.draw(0..3, 0..1);
+            if let Some((p, t, frame)) = post {
+                // Blur -> [shade] -> glow -> one grade/OETF -> vignette; HUD stays display-space.
+                p.draw_output(&mut pass, t, index, frame.ambient.is_some())?;
+            } else {
+                pass.set_pipeline(&source.output[index]);
+                pass.set_bind_group(0, &target.output, &[]);
+                pass.draw(0..3, 0..1);
+            }
             if packet.overlays.minimap()
                 && let Some(map) = &self.minimap
             {
@@ -2075,6 +2163,8 @@ impl Renderer {
                     0
                 }
                 + volume_upload.0 + if packet.precipitation.is_some(){crate::precipitation::FRAME_UPLOAD_BYTES}else{0}
+                + if post.is_some(){crate::source_post::UNIFORM_BYTES}else{0}
+                + if post.is_some_and(|(_,_,f)|f.ambient.is_some()){crate::source_post::AMBIENT_FRAME_BYTES}else{0}
                 + if packet.atmospheric().is_some(){32}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
@@ -2086,6 +2176,8 @@ impl Renderer {
                 + u64::from(windows.is_some())
                 + u64::from(display.is_some())
                 + volume_upload.1 + 2*u64::from(packet.precipitation.is_some())
+                + u64::from(post.is_some())
+                + u64::from(post.is_some_and(|(_,_,f)|f.ambient.is_some()))
                 + u64::from(packet.atmospheric().is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())

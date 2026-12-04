@@ -26,7 +26,7 @@ impl Session {
         self.progress.clock.advance(dt);
         self.progress.wallet.update(dt);
     }
-    pub fn capture(&self, mvp: &Mvp, game: &Game, at: f64) -> Result<SaveData> {
+    pub fn capture(&self, mvp: &Mvp, ground: &impl Ground, game: &Game, at: f64) -> Result<SaveData> {
         ensure!(
             game.boarding.play.is_none(),
             "finish entering or leaving before saving"
@@ -36,7 +36,7 @@ impl Session {
         let mut support_query = game.clone();
         support_query.paused = false;
         ensure!(
-            support_query.step_ready(mvp.world.as_ref(), 1. / 60.),
+            support_query.step_ready(ground, 1. / 60.),
             "save awaits actual collision support"
         );
         let p = &self.progress;
@@ -127,7 +127,7 @@ impl Session {
         )?)
     }
     /// Validate every admitted consumer before mutating live state or storage.
-    pub fn restore(&mut self, mvp: &Mvp, game: &mut Game, raw: &str) -> Result<()> {
+    pub fn restore(&mut self, mvp: &Mvp, ground: &impl Ground, game: &mut Game, raw: &str) -> Result<()> {
         let data = match persistence::check(raw, &mvp.world.index.area) {
             persistence::Check::Ok(data) => data,
             persistence::Check::OtherArea => {
@@ -177,7 +177,7 @@ impl Session {
         progress.health.resume_value(plan.vitals.health);
         let mut next = Game::default();
         ensure!(
-            mvp.world.ready(plan.target[0], plan.target[1]),
+            ground.ready(plan.target[0], plan.target[1]),
             "saved position is outside this bounded browser map; original retained"
         );
         if let Some(car) = &plan.car {
@@ -198,20 +198,20 @@ impl Session {
             next.car =
                 sop_core::driving::Car::new(plan.target[0], plan.target[1], plan.car_heading);
             next.car.damage = car.damage;
-            next.refresh_support(mvp.world.as_ref());
+            next.refresh_support(ground);
             next.take_seat();
         } else {
             next.walker.x = plan.target[0];
             next.walker.y = plan.target[1];
             next.walker.h = game.walker.h; // Source on-foot resume ignores saved heading.
-            next.refresh_support(mvp.world.as_ref());
+            next.refresh_support(ground);
             ensure!(
-                !sop_core::play::foot_blocked(mvp.world.as_ref(), next.walker.x, next.walker.y),
+                !sop_core::play::foot_blocked(ground, next.walker.x, next.walker.y),
                 "saved foot position has no supported placement; original retained"
             );
         }
         ensure!(
-            next.step_ready(mvp.world.as_ref(), 1. / 60.),
+            next.step_ready(ground, 1. / 60.),
             "saved vehicle support is not ready; original retained"
         );
         next.paused = game.paused;

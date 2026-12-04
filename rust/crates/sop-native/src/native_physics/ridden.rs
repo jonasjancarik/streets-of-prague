@@ -230,6 +230,11 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         if controls.is_some_and(|c|![c.throttle,c.steer].into_iter().chain(c.cap).chain(c.aim.into_iter().flat_map(|a|[a.h,a.mag])).all(f64::is_finite)){return Err(Error::Invalid);}
         return Ok(controls);
     },Some(Intent::Traffic(i))=>i};
+    // Signed Traffic speed is reserved for Source's genuine four-wheel retreat.
+    // A cycle or foreign chassis must never interpret it as a new movement mode.
+    if i.speed < 0. && car.four_wheel().is_none() {
+        return Err(Error::Invalid);
+    }
     if car.two_wheel().is_some() && car.cycle_rider().is_none() {
         return Ok(None);
     }
@@ -240,8 +245,10 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         .into_iter()
         .chain([i.heading, i.speed])
         .all(f64::is_finite)
-        || i.speed < 0.
-        || i.speed > car.vmax() && !(bus && i.speed <= forward)
+        || i.speed < -1.2
+        // A genuine post-contact overspeed may request deceleration. The
+        // canonical controller still enforces vmax; this never sets velocity.
+        || i.speed > car.vmax() && i.speed > forward
     {
         return Err(Error::Invalid);
     }
@@ -268,6 +275,19 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         return Err(Error::Invalid);
     }
     let steer = (2. * wheelbase * error.sin() / distance.max(1.5)).atan() / limit;
+    if i.speed < 0. {
+        // The Source clearance test supplies a bounded reverse request. The
+        // existing controller engages its real reverse gear, brakes overshoot,
+        // and publishes the same body's actual readback after the sole solve.
+        let spec = car.four_wheel().ok_or(Error::ForeignSource)?.physical_spec;
+        let acceleration = (i.speed - forward) / DT;
+        let pedal = acceleration / if acceleration < 0. { spec.accel } else { spec.brake };
+        return Ok(Some(Controls {
+            throttle: pedal.clamp(-1., 1.),
+            steer: steer.clamp(-1., 1.),
+            ..Default::default()
+        }));
+    }
     if bus {
         // Source already rate-limits its requested speed from this actual
         // forward readback. Applying the player's soft cap a second time would
@@ -277,11 +297,24 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         let pedal=acceleration/if acceleration>=0.{spec.accel}else{spec.brake};
         return Ok(Some(Controls{throttle:pedal.clamp(-1.,1.),steer:steer.clamp(-1.,1.),handbrake:i.speed==0.,..Default::default()}));
     }
+    // Source's requested speed already contains its acceleration/brake limit
+    // for this actual readback. Translate that delta into the existing physical
+    // pedals once; the player's soft cap would attenuate it a second time.
+    let (accel, brake) = if let Some(c) = car.four_wheel() {
+        (c.physical_spec.accel, c.physical_spec.brake)
+    } else {
+        let sop_core::driving::VehicleKind::TwoWheel(kind) = car.kind() else {
+            return Err(Error::ForeignSource);
+        };
+        let spec = sop_core::two_wheel::profile(kind).spec();
+        (spec.accel, spec.brake)
+    };
+    let acceleration = (i.speed - forward) / DT;
+    let pedal = acceleration / if acceleration >= 0. { accel } else { brake };
     Ok(Some(Controls {
-        throttle: if i.speed > 0.05 { 1. } else { 0. },
+        throttle: pedal.clamp(-1., 1.),
         steer: steer.clamp(-1., 1.),
-        cap: Some(i.speed),
-        handbrake: i.speed <= 0.05,
+        handbrake: i.speed == 0.,
         ..Default::default()
     }))
 }
@@ -329,6 +362,8 @@ mod tests{
             let intent=|speed|Some(Intent::Traffic(sop_core::traffic::MotionIntent{target:[10.,0.],heading:0.,speed,braking:false}));
             let first=controls(&car,intent(1.2*DT)).unwrap().unwrap();
             assert!(first.throttle>0.&&!first.handbrake&&first.cap.is_none(),"positive Source acceleration must release the stop brake");
+            let reverse=controls(&car,intent(-1.2)).unwrap().unwrap();
+            assert!(reverse.throttle<0.&&!reverse.handbrake&&reverse.cap.is_none(),"genuine four-wheel retreat uses the existing reverse gear, including service bodies");
             car.vx=30.;let before=(car.x,car.vx,car.damage);
             let brake=controls(&car,intent(30.-9.*DT)).unwrap().unwrap();
             assert!(brake.throttle<0.&&brake.cap.is_none());assert_eq!((car.x,car.vx,car.damage),before,"post-contact overspeed is braked through pedals, never clamped");

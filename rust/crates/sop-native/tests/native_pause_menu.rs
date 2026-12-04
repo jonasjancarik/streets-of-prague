@@ -61,18 +61,22 @@ fn real_manual_slot_actions_and_all_unavailable_gates_have_no_hidden_side_effect
         };
         assert_eq!(menu.input(Key::Activate, s), Action::Consumed);
         assert_eq!(menu.status().notice, Notice::Unavailable(gate));
-        assert!(!menu.rows(s)[9].is_empty());
+        assert!(!menu.rows(s)[11].is_empty());
     }
     menu.input(Key::Down, ready());
     assert_eq!(menu.input(Key::Activate, ready()), Action::LoadManual);
     menu.input(Key::Down, ready());
     assert_eq!(menu.input(Key::Activate, ready()), Action::AudioSettings);
     menu.input(Key::Down, ready());
+    assert_eq!(menu.input(Key::Activate, ready()), Action::WeatherSettings);
+    menu.input(Key::Down, ready());
+    assert_eq!(menu.input(Key::Activate, ready()), Action::Settings);
+    menu.input(Key::Down, ready());
     assert_eq!(menu.input(Key::Activate, ready()), Action::Quit);
     menu.input(Key::Down, ready());
     assert_eq!(menu.status().selected, 0);
     menu.input(Key::Up, ready());
-    assert_eq!(menu.status().selected, 4);
+    assert_eq!(menu.status().selected, 6);
 }
 #[test]
 fn actual_loading_owns_pause_while_background_saving_allows_resume() {
@@ -88,14 +92,14 @@ fn actual_loading_owns_pause_while_background_saving_allows_resume() {
     assert_eq!(menu.close(Operation::Loading), None);
     assert_eq!(menu.toggle(false, Operation::Loading), Transition::Blocked);
     assert!(menu.is_open());
-    assert_eq!(menu.rows(loading)[9], "LOADING GAME");
+    assert_eq!(menu.rows(loading)[11], "LOADING GAME");
     menu.input(Key::Down, ready());
     let saving = Snapshot {
         operation: Operation::Saving,
         ..ready()
     };
     assert_eq!(menu.input(Key::Activate, saving), Action::Consumed);
-    assert_eq!(menu.rows(saving)[9], "SAVING GAME");
+    assert_eq!(menu.rows(saving)[11], "SAVING GAME");
     assert_eq!(
         menu.input(Key::Close, saving),
         Action::Resume {
@@ -125,8 +129,8 @@ fn cached_readable_rows_report_only_real_receipts_without_internal_paths() {
         menu.report(notice);
         assert_eq!(menu.status().notice, notice);
         let rows = menu.rows(ready());
-        assert_eq!(rows.len(), 12);
-        assert!(!rows[9].is_empty());
+        assert_eq!(rows.len(), 15);
+        assert!(!rows[11].is_empty());
         assert!(rows.iter().all(|row| {
             row.chars().count() <= 48
                 && row
@@ -147,7 +151,7 @@ fn language_footer_is_not_an_indexed_item_and_retains_pause_and_real_receipts() 
     menu.toggle(true, Operation::Idle);
     menu.input(Key::Down, ready());
     assert_eq!(menu.status().selected, 1);
-    assert!(menu.rows(ready())[11].ends_with("L ČEŠTINA"));
+    assert!(menu.rows(ready())[13].ends_with("L ČEŠTINA"));
     assert_eq!(menu.input(Key::Language, ready()), Action::Language);
     // Command delivery alone never invents a preference write or changes state.
     assert_eq!(menu.status().language, language::Lang::En);
@@ -161,7 +165,7 @@ fn language_footer_is_not_an_indexed_item_and_retains_pause_and_real_receipts() 
     ] {
         menu.report_language(receipt);
         let rows = menu.rows(ready());
-        assert!(rows[11].ends_with("L ENGLISH"));
+        assert!(rows[13].ends_with("L ENGLISH"));
         assert!(!rows[1].is_empty());
         assert!(rows.iter().all(|row| row.chars().count() <= 48));
         assert_eq!(menu.status().selected, 1);

@@ -20,6 +20,11 @@ impl RetainedPermit {
     }
 }
 impl<T> Cache<T> {
+    /// Synchronous handoff from an actual same-cache cold worker. The existing
+    /// retained publication checks own the loan until payload admission/drop.
+    pub fn finish_prepared(&mut self, ticket: Ticket, result: Result<(T, usize)>, permit: TemporaryCpu) -> bool {
+        self.finish_reserved(ticket, result, RetainedPermit { ticket, permit })
+    }
     pub fn reserve_retained_retry(&self, ticket: Ticket) -> Option<RetainedPermit> {
         let e = self.entries.get(&ticket.tile)?;
         if e.ticket != ticket || e.readiness != Readiness::Queued {

@@ -40,6 +40,7 @@ pub mod sky_admission;
 pub mod sky_composition;
 pub mod sky_textures;
 pub mod source_scene;
+pub mod source_post;
 mod shelter_chips;
 mod source_shaders;
 use actors::{Actor, Pose};
@@ -166,6 +167,7 @@ pub struct Renderer {
     street_lamps:Option<street_lamps::Ready>,
     source_generation: u64,
     source_scene: Option<source_scene::ReadySourceScene>,
+    source_post: Option<source_post::ReadyPost>,
     shelter_chips:Option<shelter_chips::Ready>,
     native_stone: Option<native_stone::ReadyNativeStone>,
     native_display: Option<native_display::ReadyNativeDisplay>,
@@ -445,6 +447,7 @@ impl Renderer {
             street_lamps:None,
             source_generation: 0,
             source_scene: None,
+            source_post: None,
             shelter_chips:None,
             native_stone: None,
             native_display: None,
@@ -1035,6 +1038,7 @@ impl Renderer {
             + self.retained_native_asphalt_uniform_bytes()
             + self.retained_standing_tree_buffer_bytes()
             + self.retained_source_scene_buffer_bytes()
+            + self.retained_source_post_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()
@@ -1090,6 +1094,7 @@ impl Renderer {
             + self.retained_lighting_texture_bytes()
             + self.retained_atmosphere_texture_bytes()
             + self.retained_native_asphalt_texture_bytes()
+            + self.retained_source_post_texture_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_TEXTURE_BYTES)
             + if self.local_mist_ready(){sop_world::local_mist::NOISE_BYTES as u64}else{0}
             + self.retained_native_pavement_gpu_bytes()

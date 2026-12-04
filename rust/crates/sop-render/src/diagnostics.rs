@@ -9,6 +9,9 @@ use web_time::Instant;
 pub struct DrawStats {
     pub roof_clutter_draws:u64,
     pub roof_clutter_triangles:u64,
+    /// Source post: passes encoded (bloom, GTAO), output through post (0/1), motion blur
+    /// active (0/1), ambient shading (GTAO + denoise) drawn (0/1).
+    pub post_passes:u64,pub post_output:u64,pub post_motion_blur:u64,pub post_ambient:u64,
     pub chimney_draws:u64,pub chimney_puffs:u64,
     pub spray_draws:u64,pub spray_drops:u64,
     pub sun_shadow_passes:u64,pub sun_shadow_world_draws:u64,pub sun_shadow_close_draws:u64,pub sun_shadow_landmark_draws:u64,pub sun_shadow_actor_draws:u64,pub sun_shadow_vegetation_draws:u64,pub sun_shadow_triangles:u64,

@@ -65,6 +65,8 @@ impl GradeUniform {
         ensure!(alpha.is_finite()&&(0. ..=1.).contains(&alpha),"screen fade alpha");self.control[2]=alpha;Ok(self)
     }
     pub fn screen_fade(&self)->f32{self.control[2]}
+    /// The actual Source toneMappingExposure (negative: curve off) for post thresholds.
+    pub fn exposure(&self)->f32{self.control[0]}
     pub fn bytes(&self) -> &[u8] {
         bytemuck::bytes_of(self)
     }

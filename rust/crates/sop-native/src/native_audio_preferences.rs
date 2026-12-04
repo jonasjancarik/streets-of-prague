@@ -292,6 +292,51 @@ where
             },
         })
     }
+    fn persistence(&self, outcome: PersistenceOutcome) -> Persistence {
+        match self.mode {
+            ProfileMode::Disabled => Persistence::Disabled,
+            _ => match outcome {
+                PersistenceOutcome::NotNeeded => Persistence::Unchanged,
+                PersistenceOutcome::Stored => Persistence::Stored,
+                PersistenceOutcome::Failed => Persistence::Failed,
+            },
+        }
+    }
+    /// Source minimapOn(); the host gates the existing minimap on it.
+    pub fn minimap(&self) -> bool {
+        self.prefs.minimap
+    }
+    /// Stored Source crashSlowMo, shown read-only; no native consumer yet.
+    pub fn crash_slow_mo(&self) -> bool {
+        self.prefs.crash_slow_mo
+    }
+    /// Source setMinimap: memory first, then its independent caught write.
+    pub fn set_minimap(&mut self, on: bool) -> Persistence {
+        let outcome = self.prefs.edit(PreferenceEdit::Minimap(on), &mut self.store);
+        self.persistence(outcome)
+    }
+    /// Stored Source motionBlur (post.ts blurOn), before any one-run request.
+    pub fn motion_blur(&self) -> bool {
+        self.prefs.motion_blur
+    }
+    /// Source setMotionBlur: memory first, then its independent caught write.
+    /// The host applies the value to its driving motion-blur owner itself.
+    pub fn set_motion_blur(&mut self, on: bool) -> Persistence {
+        let outcome = self.prefs.edit(PreferenceEdit::MotionBlur(on), &mut self.store);
+        self.persistence(outcome)
+    }
+    /// Source cameraChoice.set persistence (playerView). The host changes the
+    /// actual camera itself; VR is never written by a native control.
+    pub fn set_view(&mut self, view: preferences::SourceView) -> Persistence {
+        debug_assert!(view != preferences::SourceView::Vr);
+        let outcome = self.prefs.edit(PreferenceEdit::View(view), &mut self.store);
+        self.persistence(outcome)
+    }
+    /// Source initialView for a native start: only an explicitly stored camera
+    /// replaces the native TPV default; an imported VR intent keeps TPV.
+    pub fn startup_view(&self) -> Option<sop_core::play::View> {
+        self.prefs.startup_view()
+    }
     /// Canonical observed store, reused by source Radio construction/actions.
     /// No second profile/schema or unobserved write path is introduced.
     #[allow(dead_code, reason = "Live radio host wiring is integration-owned")]

@@ -122,6 +122,21 @@ pub struct Model {
     door_pivots: Option<[Vec3; 4]>,
 }
 impl Model {
+    /// Retained foreground allocations; action atlas inline storage is already
+    /// contained in Self, while its owned vectors/strings are charged once.
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.vertices.capacity()*std::mem::size_of::<ActorVertex>()
+            + self.indices.capacity()*4
+            + self.rest.capacity()*std::mem::size_of::<Transform>()
+            + (self.parents.capacity()+self.vertex_nodes.capacity())*std::mem::size_of::<Option<usize>>()
+            + (self.order.capacity()+self.joints.capacity())*std::mem::size_of::<usize>()
+            + self.inverse.capacity()*std::mem::size_of::<Mat4>()
+            + self.clips.capacity()*std::mem::size_of::<Clip>()
+            + self.clips.iter().map(|c|c.name.capacity()+c.channels.capacity()*std::mem::size_of::<Channel>()+c.channels.iter().map(|v|v.times.capacity()*4+match &v.values {Values::Translation(v)|Values::Scale(v)=>v.capacity()*std::mem::size_of::<Vec3>(),Values::Rotation(v)=>v.capacity()*std::mem::size_of::<Quat>()}).sum::<usize>()).sum::<usize>()
+            + self.atlas.as_ref().map_or(0,|a|a.retained_bytes()-std::mem::size_of::<ActionAtlas>())
+            + 2*std::mem::size_of::<usize>()
+    }
     pub fn identity(&self) -> ModelIdentity {
         ModelIdentity(self.animation_identity.clone())
     }

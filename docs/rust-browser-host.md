@@ -145,3 +145,10 @@ before the96MiB producer finishes (68,419,584B sent including browser buffering)
 refuses an interrupted response and then reads the same real tile again without
 page errors. Receipt: browser-asset-stream-20261204. This is asset transport
 acceptance; it does not qualify wider browser gameplay, mobile or performance.
+
+## Opt-in prepared Source world
+
+`?world=source` selects the connected Source-ground streaming foundation while
+keeping this B1 profile as default. See [ownership, resource admission and the
+ordinary boundary scenario](rust-browser-source-world.md). Full native content,
+Rapier and browser device qualification remain required.

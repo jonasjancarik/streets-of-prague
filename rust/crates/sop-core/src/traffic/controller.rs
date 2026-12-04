@@ -1265,8 +1265,23 @@ fn step(
         y -= p.ang.cos() * a.off;
         ang -= v.atan2(a.speed.max(1.5));
     }
-    if migrated || birth_step{let ahead=a.route.lookahead(2.+a.speed*0.4+if heavy{external_motion::BUS_ROUTE_OFFSET}else{0.}).p;
-    a.controller.motion_intent=Some(MotionIntent{target:[ahead.x+ahead.ang.sin()*a.off,ahead.y-ahead.ang.cos()*a.off],heading:ang,speed:a.speed,braking});}
+    if migrated || birth_step {
+        // Only the existing Source rear-clearance decision authorizes backing.
+        // Keep its route cursor at the actual readback, and preview behind on
+        // this same leg rather than steering towards a forward-only target.
+        let preview = if retreat > 0. {
+            -(a.route.station() - a.route.legs()[0].start()).clamp(0., 2.)
+        } else {
+            2. + a.speed * 0.4
+        } + if heavy { external_motion::BUS_ROUTE_OFFSET } else { 0. };
+        let ahead = a.route.lookahead(preview).p;
+        a.controller.motion_intent = Some(MotionIntent {
+            target: [ahead.x + ahead.ang.sin() * a.off, ahead.y - ahead.ang.cos() * a.off],
+            heading: ang,
+            speed: if retreat > 0. { -(retreat / dt).min(1.2) } else { a.speed },
+            braking,
+        });
+    }
     if !migrated && !birth_step{c.x=x;c.y=y;c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
     c.vx = (c.x - prev_x) / dt.max(1e-4);
     c.vy = (c.y - prev_y) / dt.max(1e-4);
