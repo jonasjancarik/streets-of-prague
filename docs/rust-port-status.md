@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R55 playable integration candidate, 4 December evening
+
+The candidate combines authenticated named Original-Hatch capture/baseline restore (4da4aeac), actual Source browser HDR/materials and detailed avatar/Hatch preparation (a080fac1), and the native Source character picker with real foreground/controller replacement (82380efa). Both hosts use shared character preparation. Browser detailed actors are explicit opt-in; the existing browser baseline remains available. These are integrated implementations awaiting the combined production build and affected device scenarios, not stage or release acceptance.
+
+R54 frozen410f9119/source5dfd2dbb passed all five production gates. Corrected actual Source route1796414422992-30996 completes all2400 cold constructors, moving civilians and walking, then FAILS menu reload at tile49_60: generic gzip decode reserved4096B for valid2032B chimney input, above its existing paid4064B allocation envelope. Fixeb71b480 bounds decode to the authenticated extent plus one overflow byte. The actual failed tile now uses2033B, preserves decoded bytes and prepared output, and rejects oversize/corrupt input. The original allocation guard and budgets remain unchanged. Complete menu/fresh reload acceptance remains open until the combined rerun.
+
+The R53 browser Source recovery failure was a real pending-collision progress check, fixed in R54; actual rerun remains pending. Earlier named-Hatch capture and all failed receipts remain preserved. Reuse unchanged accepted vehicle/service/weather evidence. Next batch checks city/settings/save, named-Hatch wet-night AO/post, native start/character and both browser backends with actual Source materials/detailed actors. No per-helper freeze or precision corpus is required.
+
+Independent owners continue complete Refuse collection, Ambulance Patient run, shared/browser Rapier authority, wet-street/river reflections and character portraits. Physical remains the sole mode; native TPV/wgpu, required RapierR1/R2 and every remaining Stage4–10/browser/platform capability remain in scope. Disk-full interrupted a private compile; only exact unused generated test executables were removed with hashes/source/process manifests. Source, worktrees, immutable game binaries and failed receipts were preserved.
+
 ## R53 combined build, browser package and actual next blockers, 4 December
 
 Frozend7a88343/sourcea8077a73 passes feature/default all-target strict73.71/48.44s, native release219.43s, sharedWasm13.66s and real Wasm release175.85s. The0.2.130 package is preserved at localr53-browser-pkg (Wasm SHA26046f75ff9a3a0dc8e072da56fa8ae1aace1de758b08dc19737a6818a923046); prior generated QA package files are backed up. Source-ground streamingddac, shared Settings/accessibilitye952, genuine Traffic retreatab25 and Source GTAO/denoise4652 are integrated; remaining full browser/native/UI/visual/platform scope is unchanged.

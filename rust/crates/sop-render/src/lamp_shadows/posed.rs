@@ -261,7 +261,9 @@ impl Renderer {
         }
         pass.set_bind_group(1, &source.empty, &[]);
         pass.set_bind_group(2, &source.empty, &[]);
-        if let Some(h)=&self.hatch{h.draw_secondary_with(pass,false,d,&source.shadow_hatch);}
+        if source.actors==super::SourceActors::NativeDetailed && let Some(h)=&self.hatch {
+            h.draw_secondary_with(pass,false,d,source.shadow_hatch.as_ref().context("Source restored Hatch lamp caster pipeline absent")?);
+        }
         if self.original_hatch_visible {
             if source.actors==super::SourceActors::PortableCanonical {
                 let a=&self.actors[1];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;
