@@ -233,6 +233,8 @@ impl App {
                 .as_ref()
                 .is_some_and(|g| g.renderer.precipitation_ready())
         );
+        status["particle_lamplight"] = true.into();
+        status["particle_lamplight_cpu_bytes"]=sop_render::precipitation::LAMP_CPU_BYTES.into();
         status["mist_mode"] = "sheets".into();
         status["mist_source_view_ready"] = self
             .street_lamps

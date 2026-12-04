@@ -79,6 +79,7 @@ pub(crate) struct Ready {
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
+    pub(crate) empty_layout:wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
 }
 impl Ready {
@@ -187,13 +188,14 @@ impl Ready {
         Ok(Self {
             uniform,
             bind,
-            empty,
+            empty,empty_layout,
             pipeline,
         })
     }
     pub fn upload(&self, queue: &wgpu::Queue, input: Input) {
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&input.values));
     }
+    pub fn bind_shared<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,atmosphere:&'a wgpu::BindGroup){pass.set_bind_group(2,&self.empty,&[]);pass.set_bind_group(3,atmosphere,&[]);}
     pub fn draw<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
