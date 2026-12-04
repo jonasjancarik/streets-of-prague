@@ -7,6 +7,20 @@ pub(super) enum Controller {
     Bike(Bike),
 }
 impl Controller {
+    pub fn sync_roadblock_transition(
+        &mut self,
+        effect: sop_core::police::roadblock::MassEffect,
+        b: &mut Backend,
+        c: &Car,
+        epoch: u64,
+        id: sop_core::city_identity::CityActorId,
+    ) -> Result<(), Error> {
+        match self {
+            Self::FourWheel(h) => h.sync_roadblock_transition(effect, b, c, epoch, id),
+            Self::Bike(_) => Err(Error::ForeignSource),
+        }
+    }
+    pub fn sync_source_mass(&mut self,b:&mut Backend,c:&Car,epoch:u64,id:sop_core::city_identity::CityActorId)->Result<(),Error>{match self{Self::FourWheel(h)=>h.sync_source_mass(b,c,epoch,id),Self::Bike(_)=>if c.source_roadblock_owner().is_none(){Ok(())}else{Err(Error::ForeignSource)}}}
     pub fn source_reference(&self,b:&Backend)->rapier3d_f64::math::Vector{match self{Self::FourWheel(h)=>h.source_reference(b),Self::Bike(v)=>b.world.bodies[v.body()].position().translation}}
     pub fn refresh_source_effect(&mut self,b:&Backend,epoch:u64,c:&mut Car)->Result<(),Error>{match self{Self::FourWheel(v)=>v.refresh_source_effect(b,epoch,c),Self::Bike(v)=>v.refresh_source_effect(b,epoch,c)}}
     pub fn insert_source_loose(b:&mut Backend,c:&Car,m:[[f64;4];4],sequence:u64)->Result<Self,Error>{

@@ -8,6 +8,7 @@ use super::{
 use rapier3d_f64::math::Vector;
 #[path="fire_effects.rs"]
 mod fire_effects;
+#[path="police_mass_effect.rs"]mod police_mass_effect;
 use sop_core::{
     driving::{Car, Controls, motion},
     play::native_car,
@@ -71,6 +72,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + super::npc_prop_impacts::drained_capacity_bytes()
         + 32 * std::mem::size_of::<super::prop_impacts::Motion>()
         + std::mem::size_of::<Option<u64>>() // fixed original prop audio sequence guard
+        + (super::ridden::CAPACITY+3)*(std::mem::size_of::<rapier3d_f64::prelude::MassProperties>()+2*std::mem::size_of::<usize>()) // actual custom collider mass boxes + one sequential sealed-transition overlap
         + rider_capacity::retained_capacity_bytes()
         + (actors::contact_capacity::OFFICERS+actors::contact_capacity::MEDICAL_PEOPLE+actors::contact_capacity::FIRE_PEOPLE) * size_of::<officer_bounds::Cache>()
         + actors::contact_capacity::SERVICE_PHASE_BYTES

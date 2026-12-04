@@ -556,14 +556,9 @@ impl App {
                 Err(error) => return Err(error),
             }
         }
-        self.progress.weather.update(
-            frame.steps.dt * frame.steps.count as f64,
-            self.progress.clock.t,
-            frame.steps.real_dt,
-            0.,
-            sop_core::season::Season::at(self.progress.season_day).context("tram actual season")?,
-            || f64::NAN,
-        )?;
+        self.weather.borrow_mut().update_conditions(&mut self.progress.weather,self.progress.clock.t,
+            frame.steps.dt*frame.steps.count as f64,frame.steps.real_dt,
+            sop_core::season::Season::at(self.progress.season_day).context("tram actual season")?)?;
         self.weather.borrow_mut().advance(frame.steps.real_dt)?;
         if let Some(owner) = &mut self.tram_service.owner {
             owner.finish_real_frame(frame.steps.real_dt)?;

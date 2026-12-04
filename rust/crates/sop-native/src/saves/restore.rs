@@ -19,9 +19,12 @@ pub struct Resume {
     pub target: [f64; 2],
     pub placing: bool,
     police_admitted:bool,
+    police_r2:bool,
     pub remembered_station: super::radio::Remembered,
     cycle: Option<Box<super::cycle::Restored>>,
     four_wheel: Option<Box<super::four_wheel::Restored>>,
+    constructor:Option<Box<super::constructor::Pending>>,
+    constructor_choice:Option<super::constructor::Choice>,
     dents: Option<Box<sop_core::damage::DentState>>,
     season_day: Option<f64>,
     pub weather_kind:sop_core::weather::Kind,
@@ -29,7 +32,8 @@ pub struct Resume {
     mission_seed: Result<super::mission::Seed, super::mission::Unavailable>,
 }
 impl Resume {
-    fn weather_admitted(&self)->bool{self.weather_fixed&&matches!(self.weather_kind,sop_core::weather::Kind::Clear|sop_core::weather::Kind::Cloudy|sop_core::weather::Kind::Rain|sop_core::weather::Kind::Snow)}
+    /// Changing clear can become precipitation and needs the actual full kit.
+    pub fn weather_requires_picture(&self)->bool{!self.weather_fixed||self.weather_kind!=sop_core::weather::Kind::Clear}
     /// Prepared on the worker. Failure leaves this source save restorable;
     /// this getter does no JSON work on the event thread.
     #[allow(dead_code, reason = "Live mission seed preparation is host wiring")]
@@ -65,7 +69,7 @@ impl Resume {
         Self::from_data_for_paint(data,index,None)
     }
     pub fn with_original_paint(mut self,paint:&str)->Result<Self>{
-        if self.four_wheel.is_none(){self.four_wheel=super::four_wheel::read_with_hatch_paint(&self.data,&self.plan,self.target,Some(paint))?.map(Box::new);if self.four_wheel.is_some(){self.dents=None;}}
+        if self.four_wheel.is_none()&&self.constructor.is_none(){self.four_wheel=super::four_wheel::read_with_hatch_paint(&self.data,&self.plan,self.target,Some(paint))?.map(Box::new);if self.four_wheel.is_some(){self.dents=None;}}
         Ok(self)
     }
     pub fn from_data_for_paint(data:Arc<SaveData>,index:&MapIndex,paint:Option<&str>)->Result<Self> {
@@ -93,8 +97,9 @@ impl Resume {
             "resume fallback has no available map tile"
         );
         let cycle = super::cycle::read(&data, &plan, target)?.map(Box::new);
-        let four_wheel = super::four_wheel::read_with_hatch_paint(&data, &plan, target,paint)?.map(Box::new);
-        let dents = if cycle.is_none() && four_wheel.is_none() {
+        let constructor=super::constructor::Pending::read(&data,&plan)?.map(Box::new);
+        let four_wheel = if constructor.is_none(){super::four_wheel::read_with_hatch_paint(&data, &plan, target,paint)?.map(Box::new)}else{None};
+        let dents = if cycle.is_none() && four_wheel.is_none()&&constructor.is_none() {
             plan.car
                 .as_ref()
                 .map(|_| super::damage::read(&data))
@@ -112,9 +117,11 @@ impl Resume {
             target,
             placing: false,
             police_admitted:false,
+            police_r2:false,
             remembered_station,
             cycle,
             four_wheel,
+            constructor,constructor_choice:None,
             dents,
             season_day,weather_kind,weather_fixed,
             mission_seed,
@@ -126,13 +133,20 @@ impl Resume {
     }
     #[allow(dead_code, reason = "Owned Sedan host integration lands separately")]
     pub fn is_owned_four_wheel(&self) -> bool {
-        self.four_wheel.is_some()
+        self.four_wheel.is_some()||self.constructor.is_some()
     }
+    pub fn needs_constructor(&self)->bool{self.constructor.is_some()}
+    pub fn resolve_constructor(&mut self,random:&mut sop_core::random::SessionRandom,budget:&sop_core::network::GraphBudget)->Result<()>{
+        if let Some(pending)=self.constructor.take(){let (car,choice)=pending.resolve(&self.data,self.target,self.plan.car_heading,random,budget)?;self.four_wheel=Some(Box::new(car));self.constructor_choice=Some(choice);}
+        Ok(())
+    }
+    pub(super) fn take_constructor_choice(&mut self)->Option<super::constructor::Choice>{self.constructor_choice.take()}
     #[allow(
         dead_code,
         reason = "Host preflights actual class-specific body/cabin resources"
     )]
     pub fn owned_four_wheel_class(&self) -> Option<sop_core::vehicle::FourWheelClass> {
+        if let Some(p)=&self.constructor{return Some(p.class);}
         self.four_wheel
             .as_ref()?
             .car
@@ -140,19 +154,17 @@ impl Resume {
             .map(|car| car.class)
     }
     pub fn with_police(mut self,enabled:bool)->Self{self.police_admitted=enabled;self}
+    pub fn with_r2_police(mut self,enabled:bool)->Self{self.police_r2=cfg!(feature="rapier-physics")&&enabled;self}
     pub fn police_heat(&self)->f64{self.plan.vitals.heat}
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
         ensure!(
-            self.weather_admitted(),
-            "saved weather is not implemented by native presentation; original retained"
-        );
-        ensure!(
-            self.plan.vitals.heat == 0. || self.police_admitted&&(0. ..sop_core::police::TWO_STAR_HEAT_LIMIT).contains(&self.plan.vitals.heat),
-            "saved heat requires the supported two-star police profile; original retained"
+            self.plan.vitals.heat == 0. || self.police_admitted&&(0. ..if self.police_r2{sop_core::police::THREE_STAR_HEAT_LIMIT}else{sop_core::police::TWO_STAR_HEAT_LIMIT}).contains(&self.plan.vitals.heat),
+            "saved heat requires the actual supported police backend; original retained"
         );
         if self.cycle.is_none()
             && self.four_wheel.is_none()
+            && self.constructor.is_none()
             && let Some(car) = &self.plan.car
         {
             let desc = car
@@ -179,9 +191,8 @@ impl Resume {
         foot: [f64; 2],
         ground: &impl sop_core::play::Ground,
     ) -> Result<Arc<SaveData>> {
-        ensure!(self.weather_admitted(),"saved weather kind/mode is not admitted; original retained");
         ensure!(
-            self.cycle.is_none() && self.four_wheel.is_none(),
+            self.cycle.is_none() && self.four_wheel.is_none()&&self.constructor.is_none(),
             "owned vehicle restore requires actual city ownership adoption; original retained"
         );
         let heading = game.walker.h;
@@ -198,8 +209,9 @@ impl Resume {
         game.paused = false;
         progress.clock.t = self.plan.clock_t;
         // Source load begins/settles at the loaded weekly clock, then restores fixed.
-        // Fixed supported weather never reads wall-clock expiry or lightning RNG.
-        progress.weather.begin(self.weather_kind,self.plan.clock_t,false,0.)?;
+        // Source resumes automatic mist as cloudy; only kind/fixed are persisted.
+        let kind=if self.weather_fixed{self.weather_kind}else{self.weather_kind.automatic()};
+        progress.weather.begin(kind,self.plan.clock_t,false,0.)?;
         progress.weather.fixed=self.weather_fixed;
         progress.wallet.balance = self.plan.vitals.money;
         progress.wallet.set_held(self.plan.held_ticket);

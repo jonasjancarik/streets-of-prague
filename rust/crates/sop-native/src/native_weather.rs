@@ -1,12 +1,14 @@
-//! Fixed Source weather controls and retained street precipitation exposure.
-//! No gameplay random draws, I/O, independently scheduled time or ground edits.
+//! Source fixed and automatic weather controls and retained street precipitation exposure.
+//! No gameplay random draws, independent simulation clock or ground edits.
 use anyhow::{Result, ensure};
 use sop_app::persistence::preferences::Lang;
 use sop_core::weather::{Conditions, Kind};
 pub const CELLS: usize = 36;
 pub const COVER_BYTES: usize = CELLS * CELLS * 4;
-pub fn supported(k: Kind) -> bool {
-    matches!(k, Kind::Clear | Kind::Cloudy | Kind::Rain | Kind::Snow)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Automatic,
+    Fixed(Kind),
 }
 pub const CHOICES: [Option<Kind>; 7] = [
     None,
@@ -26,6 +28,7 @@ pub enum Action {
     Activate,
 }
 pub struct State {
+    lightning_rng: u32,
     pub owners: [Option<std::sync::Weak<sop_world::bounded::World>>; 49],
     pub open: bool,
     pub selected: usize,
@@ -41,11 +44,15 @@ pub struct State {
     pub samples: u64,
     lines: [String; 11],
     hud: [String; 14],
-    cache: Option<(Lang, usize, Kind, bool)>,
+    cache: Option<(Lang, usize, Kind, bool, bool)>,
 }
 impl Default for State {
     fn default() -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos());
         Self {
+            lightning_rng: ((nanos as u32) ^ ((nanos >> 32) as u32) ^ 0x9e3779b9).max(1),
             owners: std::array::from_fn(|_| None),
             open: false,
             selected: 1,
@@ -66,6 +73,35 @@ impl Default for State {
     }
 }
 impl State {
+    /// Source lightning uses ambient Math.random, independently of gameplay and
+    /// Weather's own forecast stream. A zero-time picture does not consume it.
+    pub fn lightning(&mut self, real: f64) -> f64 {
+        if real == 0. {
+            return 0.5;
+        }
+        let mut x = self.lightning_rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.lightning_rng = x;
+        f64::from(x) / 4294967296.
+    }
+    pub fn update_conditions(
+        &mut self,
+        weather: &mut sop_core::weather::Weather,
+        clock: f64,
+        dt: f64,
+        real: f64,
+        season: sop_core::season::Season,
+    ) -> Result<()> {
+        // A paused picture retains state; an explicit Photo clock change still
+        // lets the shared Source logic account for its new weekly time.
+        if dt == 0. && real == 0. && weather.last_at() == clock {
+            return Ok(());
+        }
+        weather.update(dt, clock, real, 0., season, || self.lightning(real))?;
+        Ok(())
+    }
     pub fn advance(&mut self, dt: f64) -> Result<()> {
         ensure!(
             dt.is_finite() && (0. ..=0.05).contains(&dt),
@@ -81,12 +117,16 @@ impl State {
         self.revision = u64::MAX;
         self.pending = true;
     }
-    pub fn enter(&mut self, kind: Kind) {
+    pub fn enter(&mut self, kind: Kind, fixed: bool) {
         self.open = true;
-        self.selected = CHOICES.iter().position(|v| *v == Some(kind)).unwrap_or(1);
+        self.selected = if fixed {
+            CHOICES.iter().position(|v| *v == Some(kind)).unwrap_or(1)
+        } else {
+            0
+        };
         self.cache = None;
     }
-    pub fn input(&mut self, action: Action) -> Option<Kind> {
+    pub fn input(&mut self, action: Action) -> Option<Choice> {
         if !self.open {
             return None;
         }
@@ -94,12 +134,14 @@ impl State {
             Action::Close => self.open = false,
             Action::Up => self.selected = (self.selected + 6) % 7,
             Action::Down => self.selected = (self.selected + 1) % 7,
-            Action::Activate => return CHOICES[self.selected].filter(|k| supported(*k)),
+            Action::Activate => {
+                return Some(CHOICES[self.selected].map_or(Choice::Automatic, Choice::Fixed));
+            }
         }
         None
     }
-    pub fn rows(&mut self, lang: Lang, current: Kind) -> &[String] {
-        let key = (lang, self.selected, current, self.pending);
+    pub fn rows(&mut self, lang: Lang, current: Kind, fixed: bool) -> &[String] {
+        let key = (lang, self.selected, current, self.pending, fixed);
         if self.cache == Some(key) {
             return &self.lines;
         }
@@ -141,13 +183,7 @@ impl State {
             let line = &mut self.lines[i + 2];
             line.push_str(if i == self.selected { " - " } else { "   " });
             line.push_str(name);
-            if CHOICES[i].is_none_or(|k| !supported(k)) {
-                line.push_str(if cs {
-                    " - PŘIPRAVUJE SE"
-                } else {
-                    " - NOT READY"
-                });
-            } else if CHOICES[i] == Some(current) {
+            if (fixed && CHOICES[i] == Some(current)) || (!fixed && CHOICES[i].is_none()) {
                 line.push_str(" *");
             }
         }
@@ -225,11 +261,19 @@ impl State {
         Ok(())
     }
     pub fn status(&self, c: Conditions) -> serde_json::Value {
-        serde_json::json!({"open":self.open,"selection":self.selected,"time":self.time,"cover":self.cover,"cover_generation":self.published,"pending":self.pending,"pending_reason":self.pending.then_some("complete ground, deck and roof exposure is preparing"),"samples":self.samples,"conditions":c,"storm_mist_changing_ready":false,"gameplay_random_draws":0,"cpu_bytes_bound":std::mem::size_of::<Self>()+49*(std::mem::size_of::<sop_world::bounded::World>()+16)+self.lines.iter().chain(&self.hud).map(String::capacity).sum::<usize>()})
+        serde_json::json!({"open":self.open,"selection":self.selected,"time":self.time,"cover":self.cover,"cover_generation":self.published,"pending":self.pending,"pending_reason":self.pending.then_some("complete ground, deck and roof exposure is preparing"),"samples":self.samples,"conditions":c,"storm_mist_changing_ready":true,"gameplay_random_draws":0,"cpu_bytes_bound":std::mem::size_of::<Self>()+49*(std::mem::size_of::<sop_world::bounded::World>()+16)+self.lines.iter().chain(&self.hud).map(String::capacity).sum::<usize>()})
     }
     /// Keep every actual control fact, using an existing blank HUD row only.
-    pub fn hud<'a>(&'a mut self, source: &'a [String], lang: Lang) -> &'a [String] {
-        if !self.pending || source.len() > self.hud.len() {
+    pub fn hud<'a>(
+        &'a mut self,
+        source: &'a [String],
+        lang: Lang,
+        conditions: Conditions,
+    ) -> &'a [String] {
+        if !self.pending
+            || (conditions.rain <= 0.01 && conditions.snow <= 0.01)
+            || source.len() > self.hud.len()
+        {
             return source;
         }
         let at = source
@@ -245,9 +289,9 @@ impl State {
         }
         self.hud[at].clear();
         self.hud[at].push_str(if lang == Lang::Cs {
-            "SRÁŽKY: PŘIPRAVUJE SE OCHRANA"
+            "POČASÍ SE NAČÍTÁ"
         } else {
-            "PRECIPITATION: EXPOSURE PREPARING"
+            "WEATHER LOADING"
         });
         &self.hud[..source.len().max(at + 1)]
     }
@@ -274,25 +318,63 @@ mod tests {
         assert_eq!(s.published, 1);
     }
     #[test]
-    fn selectors_refuse_pending_kinds_and_keep_czech_prompts() {
+    fn paused_storm_picture_retains_lightning_and_forecast_state() {
         let mut s = State::default();
-        s.enter(Kind::Clear);
+        let seed = s.lightning_rng;
+        let season = sop_core::season::Season::at(180.).unwrap();
+        let mut weather =
+            sop_core::weather::Weather::new(Some(Kind::Storm), 43200., season, 17).unwrap();
+        let before = serde_json::to_value(weather.conditions()).unwrap();
+        let next = weather.next_at();
+        for _ in 0..60 {
+            s.update_conditions(&mut weather, 43200., 0., 0., season)
+                .unwrap();
+        }
+        assert_eq!(serde_json::to_value(weather.conditions()).unwrap(), before);
+        assert_eq!(weather.next_at(), next);
+        assert_eq!(s.lightning_rng, seed);
+        s.update_conditions(&mut weather, 43260., 60., 0., season)
+            .unwrap();
+        assert_eq!(weather.conditions().strikes, 0);
+        assert_eq!(
+            s.lightning_rng, seed,
+            "accelerated clock alone cannot advance real-time lightning"
+        );
+        for _ in 0..100 {
+            let value = s.lightning(1. / 60.);
+            assert!((0. ..1.).contains(&value));
+        }
+    }
+    #[test]
+    fn selectors_admit_all_source_modes_and_keep_czech_prompts() {
+        let mut s = State::default();
+        s.enter(Kind::Clear, true);
         s.selected = 4;
-        assert!(s.input(Action::Activate).is_none());
+        assert_eq!(s.input(Action::Activate), Some(Choice::Fixed(Kind::Storm)));
+        s.selected = 0;
+        assert_eq!(s.input(Action::Activate), Some(Choice::Automatic));
         s.selected = 3;
-        assert_eq!(s.input(Action::Activate), Some(Kind::Rain));
+        assert_eq!(s.input(Action::Activate), Some(Choice::Fixed(Kind::Rain)));
         assert!(
-            s.rows(Lang::Cs, Kind::Rain)
+            s.rows(Lang::Cs, Kind::Rain, true)
                 .iter()
                 .all(|r| r.chars().count() <= 48)
         );
-        assert!(s.rows(Lang::Cs, Kind::Rain)[0].contains("POČASÍ"));
+        assert!(s.rows(Lang::Cs, Kind::Rain, true)[0].contains("POČASÍ"));
         s.pending = true;
         let compact = ["CLOCK AND MONEY".into(), "CONTROLS".into(), "SAVE".into()];
-        let rows = s.hud(&compact, Lang::Cs);
+        assert_eq!(s.hud(&compact, Lang::Cs, Conditions::default()), &compact);
+        let rows = s.hud(
+            &compact,
+            Lang::Cs,
+            Conditions {
+                rain: 1.,
+                ..Default::default()
+            },
+        );
         assert_eq!(&rows[..3], &compact);
         assert_eq!(rows.len(), 4);
-        assert!(rows[3].contains("SRÁŽKY"));
+        assert!(rows[3].contains("POČASÍ"));
         s.advance(0.).unwrap();
         assert_eq!(s.time, 0.);
         s.advance(1. / 60.).unwrap();

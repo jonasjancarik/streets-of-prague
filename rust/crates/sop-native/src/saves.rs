@@ -19,6 +19,8 @@ pub mod cycle;
 mod damage;
 #[path = "saves/four_wheel.rs"]
 pub mod four_wheel;
+#[path = "saves/constructor.rs"]
+mod constructor;
 #[path = "saves/load.rs"]
 pub mod load;
 #[path = "saves/mission.rs"]
@@ -42,6 +44,7 @@ pub struct Session {
     root: Option<PathBuf>,
     base: Option<Arc<SaveData>>,
     base_car_key: Option<u64>,
+    constructor_choice:Option<constructor::Choice>,
     busy: bool,
     pub interval: f64,
     pub message: String,
@@ -143,6 +146,7 @@ pub struct WriteJob {
     index: Arc<MapIndex>,
     base: Option<Arc<SaveData>>,
     base_car_key: Option<u64>,
+    constructor_choice:Option<constructor::Choice>,
     snapshot: Snapshot,
     pub slot: String,
 }
@@ -163,6 +167,7 @@ impl Session {
             root,
             base: None,
             base_car_key: None,
+            constructor_choice:None,
             busy: false,
             interval: 0.,
             last_slot: None,
@@ -185,9 +190,14 @@ impl Session {
         serde_json::json!({"enabled":self.enabled(),"busy":self.busy,"message":self.message,"last_slot":self.last_slot,"completed":self.completed})
     }
     pub fn install_restored(&mut self, data: Arc<SaveData>, car_key: Option<u64>) -> Result<()> {
+        self.install_restored_choice(data,car_key,None)
+    }
+    pub fn install_restored_choice(&mut self,data:Arc<SaveData>,car_key:Option<u64>,choice:Option<constructor::Choice>)->Result<()>{
         ensure!(!self.busy, "save worker is busy");
+        ensure!(choice.as_ref().is_none_or(|c|car_key.is_some()&&c.owns(&data)),"constructor receipt belongs to another document or car lifetime");
         self.base = Some(data);
         self.base_car_key = car_key;
+        self.constructor_choice=choice;
         self.interval = 0.;
         self.message = "RESUMED   F5 SAVE".into();
         Ok(())
@@ -286,6 +296,7 @@ impl Session {
             index,
             base: self.base.clone(),
             base_car_key: self.base_car_key,
+            constructor_choice:self.constructor_choice.clone(),
             snapshot,
             slot,
         })
@@ -297,6 +308,7 @@ impl Session {
             Ok(data) => {
                 let retired = self.base.replace(data);
                 self.base_car_key = written.car_key;
+                self.constructor_choice=None;
                 self.last_slot = Some(written.slot);
                 self.completed += 1;
                 self.message = "SAVED   F5 SAVE AGAIN".into();
@@ -402,8 +414,9 @@ impl WriteJob {
                 .field_raw(&["car"])?
                 .is_some_and(|raw| raw.get().trim() == "null");
             let same_car = self.base_car_key == s.car.as_ref().map(|c| c.key);
+            let constructor_choice=same_car&&self.constructor_choice.as_ref().zip(self.base.as_ref()).zip(s.car.as_ref()).is_some_and(|((choice,data),car)|choice.matches(data,car));
             let taxi_baseline = descriptor
-                .filter(|d| d.type_key == "taxi" && same_car && !baseline_on_foot)
+                .filter(|d| d.type_key == "taxi" && same_car && !baseline_on_foot&&!constructor_choice)
                 .map(|d| four_wheel::taxi_capture_baseline(base, d))
                 .transpose()?;
             let base = taxi_baseline.as_ref().unwrap_or(base);
@@ -413,7 +426,9 @@ impl WriteJob {
             let base=ambulance_baseline.as_ref().unwrap_or(base);
             let fire_baseline=descriptor.filter(|d|d.type_key=="fire"&&same_car&&!baseline_on_foot).map(|d|four_wheel::fire_capture_baseline(base,d)).transpose()?;
             let base=fire_baseline.as_ref().unwrap_or(base);
-            let new_vehicle = car_input.filter(|_| baseline_on_foot || !same_car);
+            let chosen_raw=if constructor_choice{Some(constructor::replacement(base,car.as_deref().context("chosen actual car absent")?)?)}else{None};
+            let chosen_input=descriptor.zip(chosen_raw.as_deref()).map(|(descriptor,raw)|live::QualifiedCarInput{descriptor,raw});
+            let new_vehicle = car_input.filter(|_| baseline_on_foot || !same_car).or(chosen_input);
             let data = if let Some(car) = new_vehicle {
                 live::capture_new_vehicle(base, &self.index, input, car)?
             } else {

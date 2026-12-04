@@ -46,6 +46,7 @@ pub struct Status {
     pub vehicle_glows: usize,
     pub tram_pools: usize,
     pub tram_glows: usize,
+    pub police_spots:usize,
 }
 struct Part {
     buffer: wgpu::Buffer,
@@ -662,6 +663,7 @@ impl Renderer {
             }
         }
         s.status = Status {
+            police_spots:0,
             cable_vertices: cables.len(),
             models: models.len(),
             close: source
@@ -778,6 +780,17 @@ impl Renderer {
         s.status.pools+=pools.len();s.status.glows+=glows.len();s.status.high+=pools.iter().filter(|p|p.at[3]>=2.).count();
         s.status.tram_pools=pools.len();s.status.tram_glows=glows.len();s.status.uploads+=(pools.len()*48+glows.len()*32)as u64;
         s.tram_frame=s.status.frame;Ok(())
+    }
+    /// One actual watching helicopter's Source kind-4 pool, after the same
+    /// frame's car/tram gathers. No kinematic car, light clock or physics body.
+    pub fn append_police_searchlight(&mut self,source:&Prepared,spot:Option<crate::police_air::Spot>)->Result<()>{
+        let s=self.street_lamps.as_ref().context("police searchlight base")?;s.check(self)?;
+        ensure!(s.source.identity().same(&source.identity())&&s.status.frame>0&&s.tram_frame==s.status.frame&&s.status.police_spots==0,"police searchlight current frame/owner");
+        let Some(spot)=spot else{return Ok(());};
+        ensure!(spot.origin.into_iter().chain(spot.target).all(f64::is_finite)&&s.status.pools<MAX_POOLS,"actual police searchlight bounds/capacity");
+        fn linear(v:f64)->f32{if v<=0.04045{(v/12.92)as f32}else{((v+0.055)/1.055).powf(2.4)as f32}}
+        let pool=Pool{at:[spot.target[0]as f32,-spot.target[1]as f32,spot.target[2]as f32,4.],shape:[(spot.origin[0]-spot.target[0])as f32,-(spot.origin[1]-spot.target[1])as f32,9.,9.],colour:[2.4,linear(243./255.)*2.4,linear(214./255.)*2.4,0.]};
+        let s=self.street_lamps.as_mut().unwrap();self.queue.write_buffer(&s.pools,(s.status.pools*48)as u64,bytemuck::bytes_of(&pool));s.status.pools+=1;s.status.police_spots=1;s.status.uploads+=48;Ok(())
     }
     pub fn original_hatch_light_mount(
         &self,

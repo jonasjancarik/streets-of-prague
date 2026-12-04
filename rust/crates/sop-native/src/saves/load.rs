@@ -67,10 +67,11 @@ impl std::error::Error for Error {
 pub fn read(root: &Path, slot: &str, index: &MapIndex, paint: &str) -> Result<Resume, Error> {
     read_with_police(root,slot,index,paint,false)
 }
-pub fn read_with_police(root:&Path,slot:&str,index:&MapIndex,paint:&str,police:bool)->Result<Resume,Error>{
+pub fn read_with_police(root:&Path,slot:&str,index:&MapIndex,paint:&str,police:bool)->Result<Resume,Error>{read_with_police_backend(root,slot,index,paint,police,false)}
+pub fn read_with_police_backend(root:&Path,slot:&str,index:&MapIndex,paint:&str,police:bool,r2:bool)->Result<Resume,Error>{
     let resume = Resume::read_optional_for_paint(root, slot, index,Some(paint))
         .map_err(Error::read)?
-        .ok_or(Error::NoSave)?.with_police(police);
+        .ok_or(Error::NoSave)?.with_police(police).with_r2_police(r2);
     resume.qualify(paint).map_err(Error::Unsupported)?;
     Ok(resume)
 }
@@ -80,6 +81,7 @@ pub struct Prepared {
     pub data: Arc<SaveData>,
     pub had_car: bool,
     pub police_heat:f64,
+    pub constructor_choice:Option<super::constructor::Choice>,
     #[allow(
         dead_code,
         reason = "Typed station seed awaits integration-owner host wiring"
@@ -114,6 +116,7 @@ pub fn prepare(
         had_car,
         remembered_station,
         police_heat,
+        constructor_choice:None,
     })
 }
 /// Explicit opt-in output: the host must attach/adopt the cycle before using
@@ -155,6 +158,7 @@ pub fn prepare_cycle(
             had_car: true,
             remembered_station,
             police_heat,
+            constructor_choice:None,
         },
         cycle,
     })
@@ -170,7 +174,7 @@ pub struct OwnedFourWheelPrepared {
 }
 #[allow(dead_code, reason = "Owned Sedan host integration lands separately")]
 pub fn prepare_owned_four_wheel(
-    resume: Resume,
+    mut resume: Resume,
     mut game: Game,
     mut progress: Progress,
     foot: [f64; 2],
@@ -183,6 +187,7 @@ pub fn prepare_owned_four_wheel(
     }
     let remembered_station = resume.remembered_station;
     let police_heat=resume.police_heat();
+    let constructor_choice=resume.take_constructor_choice();
     let (data, vehicle) = resume
         .apply_owned_four_wheel(&mut game, &mut progress, foot, ground)
         .map_err(Error::Unsupported)?;
@@ -194,6 +199,7 @@ pub fn prepare_owned_four_wheel(
             had_car: true,
             remembered_station,
             police_heat,
+            constructor_choice,
         },
         vehicle,
     })

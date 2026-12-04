@@ -31,6 +31,7 @@ fn capture(g: &Game, base: Option<Arc<SaveData>>) -> SaveData {
         root: PathBuf::new(),
         index: index(),
         base_car_key: base.as_ref().map(|_| 91),
+        constructor_choice:None,
         base,
         snapshot: snapshot(g, FourWheelClass::Van).unwrap(),
         slot: "hand:1".into(),
@@ -121,6 +122,7 @@ fn actual_van_capture_is_null_variant_with_real_class_damage_and_logical_radio()
         index: index(),
         base: None,
         base_car_key: None,
+        constructor_choice:None,
         snapshot: snapshot(&g, FourWheelClass::Van)
             .unwrap()
             .with_preserved_radio(91, &base)

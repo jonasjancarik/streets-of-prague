@@ -35,6 +35,7 @@ fn capture(g: &Game, base: Option<Arc<SaveData>>) -> SaveData {
         root: PathBuf::new(),
         index: index(),
         base_car_key: base.as_ref().map(|_| 91),
+        constructor_choice:None,
         base,
         snapshot: snapshot(g, 91).unwrap(),
         slot: "hand:1".into(),
@@ -114,6 +115,7 @@ fn check_normalization(g: &Game, raw: SaveData) {
         index: index(),
         base: Some(Arc::new(raw)),
         base_car_key: Some(91),
+        constructor_choice:None,
         snapshot: snapshot(g, 91).unwrap().with_radio_station(91, 3).unwrap(),
         slot: "hand:1".into(),
     };
@@ -126,7 +128,7 @@ fn check_normalization(g: &Game, raw: SaveData) {
     );
 }
 #[test]
-fn taxi_unprepared_null_unknown_boxes_ram_and_foreign_baseline_refuse_without_repair() {
+fn taxi_unresolved_choice_unknown_boxes_ram_and_foreign_baseline_refuse_without_repair() {
     let g = game();
     let data = capture(&g, None);
     for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Taxi) {
@@ -136,15 +138,13 @@ fn taxi_unprepared_null_unknown_boxes_ram_and_foreign_baseline_refuse_without_re
             allowed
         );
     }
+    // Source schema rejects this before a typed Native restore can exist.
+    assert!(data.patched([SavePatch::from_raw(&["car", "blows"], r#""invalid blow array""#)]).is_err());
     for (field, raw) in [
         ("variant", "null"),
         ("variant", r#""not a real Source variant""#),
         ("box", r#""red""#),
         ("ram", "true"),
-        (
-            "blows",
-            r#""invalid blow array""#,
-        ),
     ] {
         let data = data
             .patched([SavePatch::from_raw(&["car", field], raw)])
@@ -170,6 +170,7 @@ fn taxi_unprepared_null_unknown_boxes_ram_and_foreign_baseline_refuse_without_re
         index: index(),
         base: Some(Arc::new(foreign.clone())),
         base_car_key: Some(91),
+        constructor_choice:None,
         snapshot: snapshot(&g, 91).unwrap(),
         slot: "hand:1".into(),
     };

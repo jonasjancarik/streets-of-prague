@@ -133,6 +133,7 @@ pub struct LoadContext<'a> {
 }
 #[derive(Clone, Debug)]
 pub struct Preferences {
+    pub difficulty: sop_core::police::GunDifficulty,
     pub lang: Lang,
     pub view: SourceView,
     /// Host may keep its native TPV default for SourceDefault; explicit stored
@@ -239,6 +240,7 @@ impl Preferences {
             .and_then(SettingsTab::parse)
             .unwrap_or(SettingsTab::Game);
         Self {
+            difficulty: sop_core::police::GunDifficulty::from_source(read(store,"difficulty").as_deref()),
             lang,
             view,
             view_origin,
@@ -278,6 +280,10 @@ impl Preferences {
                 self.first_person.apply(v);
                 ("firstPersonOptions", self.first_person.encoded())
             }
+            PreferenceEdit::Difficulty(v) => {
+                self.difficulty = v;
+                ("difficulty", v.as_str().into())
+            }
             PreferenceEdit::ToggleSound => {
                 self.audio.on = !self.audio.on;
                 ("sound", if self.audio.on { "" } else { "off" }.into())
@@ -301,6 +307,7 @@ impl Preferences {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum PreferenceEdit {
+    Difficulty(sop_core::police::GunDifficulty),
     Language(Lang),
     View(SourceView),
     FirstPerson(FirstPersonEdit),

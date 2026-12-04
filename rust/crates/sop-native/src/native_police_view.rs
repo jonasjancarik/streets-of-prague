@@ -29,6 +29,7 @@ pub struct Ready<'a> {
     pub bodies: usize,
 }
 impl native_police::Pictures for Ready<'_> {
+    fn air(&self,assets:&Assets,capacity:usize)->bool{self.renderer.is_some_and(|r|r.police_air_ready(&assets.air,capacity))}
     fn preflight(&self, assets: &Assets, additional_people: usize) -> Result<(), NetworkError> {
         if self.bodies >= native_police::MAX_CARS
             || additional_people > native_police::MAX_OFFICERS

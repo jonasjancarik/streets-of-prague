@@ -251,6 +251,16 @@ where
     pub fn audio(&self) -> &AudioPrefs {
         &self.prefs.audio
     }
+    pub fn difficulty(&self)->sop_core::police::GunDifficulty{self.prefs.difficulty}
+    /// Actual Source memory-first setDifficulty, with its independent caught
+    /// profile write. It neither creates nor automates an audio context.
+    pub fn cycle_difficulty(&mut self)->Persistence{
+        let next=self.prefs.difficulty.next();
+        let outcome=self.prefs.edit(PreferenceEdit::Difficulty(next),&mut self.store);
+        match self.mode{ProfileMode::Disabled=>Persistence::Disabled,_=>match outcome{
+            PersistenceOutcome::NotNeeded=>Persistence::Unchanged,PersistenceOutcome::Stored=>Persistence::Stored,PersistenceOutcome::Failed=>Persistence::Failed,
+        }}
+    }
     #[allow(
         dead_code,
         reason = "Camera preference consumers are integration-owned"

@@ -506,7 +506,7 @@ mod tests {
                 allowed
             );
         }
-        assert!(!supported_four_wheel(&Car::new(0., 0., 0.)));
+        assert!(supported_four_wheel(&Car::new(0., 0., 0.))); // Accepted explicit Native base Hatch.
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Taxi) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
                 && p.variant.is_some();

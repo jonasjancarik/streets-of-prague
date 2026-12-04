@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R39/R40 integrated play and actual blockers, 4 December
+
+Frozen R39 5b4df1f7/source a4ee554d passes all four build gates. Complete traction-pole contact, same-body400kg handoff, attached-span collapse and paused current-pose recovery pass1796364231458-27864 (64.48s). Complete formed Coupe cab/glazing/Physical drive/Source/menu/fresh/GPU passes1796364203617-24828 (27.97s). Frozen R40 06ce5bfa/source3c69ada3 also passes all gates; actual named electric SUV completes1796365245289-1464 (25.78s). Root reviewed SUV Eye/TPV and Coupe Eye/top; all-family appearance remains open. Pole TPV shows the retained fallen geometry, Eye is obscured by the real car body and normal overhead is small. Audio output and performance are unqualified.
+
+R40 fixes the real police-air scope-order startup panic and the final eight-class dent-adoption gate. The original panic, stale observer/default-name and test-only Source-number representation failures remain preserved. Four actual physics cases pass, including bridge support, pole/longBus lifecycle, same-body roadblock mass and full record forecast19,537,412/19,922,944B. Repaired named/Taxi/Van/heat/picture source filters pass; the additional real Taxi scene test reaches identical numeric blows and uses typed equality after its original0 versus0.0 JSON assertion failure.
+
+Fire now passes the bridge case and reaches an actual local road-capacity hold:32 retained unique finite road IDs,18 four-wheel plus14 cycles, with39 Traffic and40 Motion owners. Physics owns measured sparse actual-contact storage for the existing1024 car union within the unchanged Scene/record/shape budgets, then Source-sized civilians; the default native target1 is not full crowd parity. Tier3 runtime boots, but its ordinary moving-patrol setup still needs a correct real lane maneuver. Boats complete pedal travel/landing; swan placement depends on real readiness, so Vehicles replaces fixed bank catalogues with a bounded current-world/WalkGraph approach and exact completed-pedal save continuation.
+
+The five Source null-constructor classes are integrated f848fd77 with the existing ordered session cursor and an authenticated296B same-document/car-key receipt. Owner Source/CPU/strict evidence passes; device qualification waits for the next combined candidate. World completes actual150kg lamp-post contact/outage/current-pose recovery. Root connects the remaining six-kind/automatic weather controls and Source saves. All remaining plan features, shared Source compatibility, native performance, complete secondary browser and platform/release gates remain required.
+
 ## R38 completed play and R39 integration, 4 December
 
 Frozen de96d424/source fd87127f passes all four build gates. Complete Hatch ownership/cabin/Physical drive/Source/menu/fresh/GPU, paid P2 ferry crossing/landing/recovery, Municipal House, Vysehrad and Vit runtime routes remain accepted. Focused actual-source Hatch/contact/exit checks are reused. The public-model views retain night, framing and survey-mesh appearance limits.

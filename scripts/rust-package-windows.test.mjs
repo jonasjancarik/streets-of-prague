@@ -13,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
-  sourcePathAudit, verify, walk, launchStart, archive, validateSpec, standingTransitIdentity, boatServiceIdentity,
+  sourcePathAudit, verify, walk, launchStart, archive, validateSpec, standingTransitIdentity, boatServiceIdentity, busServiceIdentity,
 } from './rust-package-windows.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
@@ -725,4 +725,30 @@ test('actual complete boat bank authenticates shared map, river and cruise occup
  const id=boatServiceIdentity(bytes,...inputs);assert.equal(id.boats,13);assert.equal(id.cruises,4);assert.equal(id.sha256,createHash('sha256').update(bytes).digest('hex'));
  for(let n=0;n<inputs.length;n++){const wrong=[...inputs];wrong[n]=Buffer.from('{}');assert.throws(()=>boatServiceIdentity(bytes,...wrong),/actual .* identity/);}
  const broken=Buffer.from(bytes);broken[broken.length-1]^=1;assert.throws(()=>boatServiceIdentity(broken,...inputs),/canonical complete bank/);
+});
+
+
+test('bus package uses the complete bank, inspector and package-relative departures',()=>{
+ const valid=structuredClone(spec),l=valid.launchers[1];l.args.push('--police','--buses','--rapier-r1','--rapier-r2');l.groups.push('police','busService');l.prepared.push('busService');validateSpec(valid);
+ const cmd=launcherText(l,'praha',[{flag:'--bus-model-cache',target:'assets/native/bus-service-v1.bin'}]);
+ assert(cmd.includes('--bus-model-cache "assets\\native\\bus-service-v1.bin"'));
+ assert(cmd.includes('--departures "public\\data\\praha"'));
+ for(const name of ['busService','nearTraffic']){const bad=structuredClone(valid);bad.launchers[1].prepared=bad.launchers[1].prepared.filter(n=>n!==name);assert.throws(()=>validateSpec(bad),/requires|require/);}
+ const absent=structuredClone(valid);absent.launchers[1].args=absent.launchers[1].args.filter(f=>f!=='--police');assert.throws(()=>validateSpec(absent),/buses require/);
+ assert(!spec.launchers.some(l=>l.args.includes('--buses')),'existing preview profiles retain their recorded scope');
+});
+test('bus-enabled package refuses an omitted mandatory prepared bank before output',()=>{
+ const f=fixture(),custom=structuredClone(spec),l=custom.launchers[1];l.args.push('--police','--buses');l.groups.push('police','busService');l.prepared.push('busService');
+ const path=join(f.root,'bus-spec.json'),out=join(f.out,'missing-bus');writeFileSync(path,JSON.stringify(custom));
+ assert.throws(()=>build({...f.opts,spec:path,out}),/requires supplied near-traffic preparation/);assert(!existsSync(out));
+});
+const busBank=process.env.SOP_NATIVE_BUS_BANK??join(repo,'.claude/worktrees/rust-bus-passenger/.codex-attachments/cache/bus-service-v1.bin');
+test('actual whole bus packet authenticates driver, Praha catalogue and declared schedule closure',{skip:!existsSync(busBank)},()=>{
+ const bytes=readFileSync(busBank),data=process.env.SOP_NATIVE_DATA??join(repo,'public/data/praha_now'),index=JSON.parse(readFileSync(join(data,'index.json'))),raw=readFileSync(join(data,'buses.json')),drivers=readFileSync(join(repo,'public/car-drivers.glb')),readShard=name=>readFileSync(join(data,name));
+ const id=busServiceIdentity(bytes,index,raw,drivers,readShard);assert.equal(id.routes,602);assert.equal(id.models,2);assert.equal(id.caption_records,1523);assert.equal(id.sha256,createHash('sha256').update(bytes).digest('hex'));
+ assert.deepEqual(id.shards.map(s=>s.file),[...new Set(JSON.parse(raw).timetables??[])].map(i=>'bus-timetable-'+i+'.json'));
+ assert.throws(()=>busServiceIdentity(bytes,{...index,area:'ujezd'},raw,drivers,readShard),/actual Praha catalogue/);
+ assert.throws(()=>busServiceIdentity(bytes,index,Buffer.from('{}'),drivers,readShard),/actual Praha catalogue/);
+ assert.throws(()=>busServiceIdentity(bytes,index,raw,Buffer.from('other driver'),readShard),/actual commercial driver/);
+ const broken=Buffer.from(bytes);broken[broken.length-1]^=1;assert.throws(()=>busServiceIdentity(broken,index,raw,drivers,readShard),/canonical complete bank/);
 });
