@@ -2,22 +2,24 @@
 
 ## Current critical path, 4 December
 
-1. Integration: qualify one combined Fire/finite-proxy/world-recovery candidate;
-   finish genuine clinical owned driving/save/return. R33 all seven receipts stay
-   failed; its clinical treatment/revival/theft is bounded working behavior.
-   Reuse accepted unchanged routes. No per-helper release or full replay.
-2. Physics/responders: whole Fire and query-aware union ed03c7ed is integrated;
-   next ordinary manual F/X/driver/alighter route must pass the old303.63s census.
-   Diagnose scheduled-tram actual readiness hold from its captured owner/tickets.
-3. World: urgent live bundle9e18c60e is integrated. Next actual R2 Mala/Fantova/
-   Obecni/Vit cold approach/draw/recovery; owner continues complete Vysehrad cold
-   context, then remaining full19/8 families. No omitted land/tree content.
-4. Transit: complete P2 ferry end-to-end from7c in rust-ferry-passenger, including
-   actual timetable/gates/water/deck/tickets/Inspector/UI/saves/scenario/wiring;
-   then pedal/swan and ambient cruises. No boarding invented for cruises.
-5. Integration and later owners: remaining activities, all admitted vehicles,
-   global density, native performance/audio, required secondary full browser and
-   platform/release coverage. None are silently deferred or marked complete.
+1. World returned bounded primary/coarse atlas publication6669 and ordinary
+   Mala/Vysehrad approach views; Root batches live qualification with three
+   integrated surveys31ce. World now owns complete Okamura/Dancing and then
+   remaining full19/8 appearance/content. Keep all real geometry and caps.
+2. Transit returned the P2 actual camera/deck repairccdd, awaiting combined
+   live qualification; it now owns all13 Source pedal/swan/cruise boats with
+   actual boarding/landing, presentation, saves and application wiring.
+3. Physics returned the Fire frame receipt repair1da, awaiting combined live
+   qualification; it now owns complete tier3 guns/helicopter/roadblocks behind
+   the existing gate.
+   Both actual police roles pass focused CPU bounds; live upload is blocked by1.
+4. Integration batches these returns with the three survey models into one
+   candidate, then runs affected ordinary scenarios. Reuse accepted ambulance,
+   scheduled tram, Bus/funicular and unchanged evidence. Manual readiness needs
+   the genuine third-tree capacity guard; Root1411 admits16 within existing
+   shape/work/record checks. No unnecessary lifecycle replay.
+5. Remaining activities/vehicles, global density, native performance/audio,
+   full secondary browser, platform and release coverage remain required.
 
 Owners return complete runnable slices and focused checks. Main batches builds
 and affected practical checks, preserves failed receipts and immutable binaries,

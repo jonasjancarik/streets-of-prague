@@ -13,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
-  sourcePathAudit, verify, walk, launchStart, archive, validateSpec,
+  sourcePathAudit, verify, walk, launchStart, archive, validateSpec, standingTransitIdentity,
 } from './rust-package-windows.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
@@ -661,10 +661,51 @@ test('police launcher requires its real assets, cycle owners and prepared near b
   assert(!spec.launchers.some(l=>l.args.includes('--police')));
 });
 
+test('police package requires both actual role donors and uniforms',()=>{
+ const complete=structuredClone(spec);const l=complete.launchers[1];l.args.push('--police');l.groups.push('police');validateSpec(complete);
+ for(const file of ['rocketbox/male-adult-10.glb','rocketbox/police-male-adult-10.ktx2','rocketbox/female-adult-05.glb','rocketbox/police-female-adult-05.ktx2']){
+  const missing=structuredClone(complete);missing.groups.police.files=missing.groups.police.files.filter(f=>f!==file);
+  assert.throws(()=>validateSpec(missing),/complete two-role asset closure/,file);
+ }
+ assert(spec.groups.world.files.includes('passage-finishes.webp'));
+});
+
 test('tram service launcher requires actual police/complete prepared bank without altering old launchers',()=>{
  const base=structuredClone(spec);validateSpec(base);
  const active=structuredClone(base.launchers[1]);active.file='play-tram-passenger.cmd';active.args.push('--police','--trams');active.groups.push('police','tramService');active.prepared.push('tramService');base.launchers.push(active);validateSpec(base);
  const absent=structuredClone(base);absent.launchers.at(-1).prepared=absent.launchers.at(-1).prepared.filter(n=>n!=='tramService');assert.throws(()=>validateSpec(absent),/trams require/);
  const inspector=structuredClone(base);inspector.launchers.at(-1).args=inspector.launchers.at(-1).args.filter(n=>n!=='--police');assert.throws(()=>validateSpec(inspector),/trams require/);
  assert(!spec.launchers.some(l=>l.args.includes('--trams')),'new unqualified profile must not alter old launchers');
+});
+
+
+test('standing transit package profiles require complete banks and existing inspectors',()=>{
+ for(const [flag,name]of [['--funiculars','funicularService'],['--ferries','ferryService']]){
+  const valid=structuredClone(spec),l=valid.launchers[1];l.args.push('--police',flag,'--rapier-r1','--rapier-r2');l.groups.push('police');l.prepared.push(name);validateSpec(valid);
+  const noFoundation=structuredClone(valid);noFoundation.launchers[1].args=noFoundation.launchers[1].args.filter(f=>f!=='--rapier-r1');assert.throws(()=>validateSpec(noFoundation),/Rapier R2 requires R1/);
+  for(const missing of [flag==='--ferries'?'ferryService':'funicularService','nearTraffic']){
+   const bad=structuredClone(valid);bad.launchers[1].prepared=bad.launchers[1].prepared.filter(n=>n!==missing);
+   assert.throws(()=>validateSpec(bad),/requires|require/);
+  }
+  const noInspector=structuredClone(valid);noInspector.launchers[1].args=noInspector.launchers[1].args.filter(f=>f!=='--police');assert.throws(()=>validateSpec(noInspector),/requires police/);
+ }
+ assert(!spec.launchers.some(l=>l.args.includes('--ferries')||l.args.includes('--funiculars')),'default preview profiles remain explicitly bounded');
+});
+
+test('transit package cannot emit a mandatory bank flag without its supplied preparation',()=>{
+ const f=fixture(),custom=structuredClone(spec),l=custom.launchers[1];l.args.push('--police','--ferries');l.groups.push('police');l.prepared.push('ferryService');
+ const path=join(f.root,'transit-spec.json'),out=join(f.out,'missing-transit');writeFileSync(path,JSON.stringify(custom));
+ assert.throws(()=>build({...f.opts,spec:path,out}),/requires supplied near-traffic preparation/);
+ assert(!existsSync(out));
+});
+
+for(const [kind,bank,source]of [
+ ['funicular-service',process.env.SOP_NATIVE_FUNI_BANK??join(repo,'.claude/worktrees/rust-funicular-passenger/.codex-attachments/cache/funicular-v1.bin'),'index.json'],
+ ['ferry-service',process.env.SOP_NATIVE_FERRY_BANK??join(repo,'.codex-attachments/cache/ferry-service-v1.bin'),'river.json'],
+])test('actual complete '+kind+' bank and map identities',{skip:!existsSync(bank)},()=>{
+ const bytes=readFileSync(bank),input=readFileSync(join(process.env.SOP_NATIVE_DATA??join(repo,'public/data/praha_now'),source));
+ const id=standingTransitIdentity(kind,bytes,input);assert.equal(id.sha256,createHash('sha256').update(bytes).digest('hex'));assert(id.models>0&&id.lines>0);
+ const corrupt=Buffer.from(bytes);corrupt[corrupt.length-1]^=1;assert.throws(()=>standingTransitIdentity(kind,corrupt,input),/canonical complete bank/);
+ assert.throws(()=>standingTransitIdentity(kind,bytes,Buffer.from('{}')),/actual .* identity/);
+ assert.throws(()=>standingTransitIdentity(kind,Buffer.alloc(4*1024*1024+1),input),/canonical complete bank/);
 });

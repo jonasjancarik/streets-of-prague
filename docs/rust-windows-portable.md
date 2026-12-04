@@ -935,3 +935,33 @@ canonical decoder, shared 8 MiB atlas and complete non-weir river/pool/shore sco
 are described in [rust-native-water.md](rust-native-water.md). Weir-bearing tiles
 and model/lamp reflections remain explicitly unavailable. Adding this closure
 does not retroactively qualify any earlier frozen executable or preview ZIP.
+
+## Current police and passage asset closure, 4 December
+
+Police-enabled package specifications must include both actual Source role donors
+(male10/female05), both generated police uniform KTX2 files, shared motion/actions
+and cars. The packager rejects a one-role specification before assembling output.
+The streamed world also includes passage-finishes.webp. Generate uniform assets
+before packaging; the packager does not generate or download them. This closes
+these asset omissions, not whole-port Windows release acceptance. Bus catalogue/shard and prepared-bank packaging remains separate required work.
+
+Affected CPU packaging checks:25 pass,7 optional-input cases skipped,0 fail
+(3.71s). The earlier restricted run could not create three existing junction
+fixtures; its failed log is preserved separately. No game/device run was needed.
+
+### Funicular and ferry package profiles
+
+The packager accepts --funicular-model-cache and --ferry-model-cache. Each
+complete bank is checked against the exact canonical native reader digest and
+its actual map index or river.json before output; verify repeats those checks.
+Use a copy of the runtime asset specification with a transit launcher based on
+play-city-life.cmd: add --police, --funiculars and/or --ferries, the police group,
+and funicularService and/or ferryService preparations. Supply the actual near
+traffic bank too. R2 profiles add --rapier-r1 and --rapier-r2 and require a
+qualified executable compiled with Rapier. All paths in emitted launchers stay
+package-relative. Missing mandatory banks are refused before output, including
+existing police/tram profiles. Default preview launchers remain bounded.
+
+The banks contain their complete authentic geometry; they need no new public
+model group. The whole declared map is still packaged without filtering. This
+adds packaging support, not device, audio, density or portable-release acceptance.

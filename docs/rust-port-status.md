@@ -1,5 +1,52 @@
 # Rust engine port: remaining-stage ledger
 
+## R35 integrated batch and current blockers, 4 December
+
+Frozen d457fe46/source06e1b94f passes feature/default/release/sharedWasm; the
+failed earlier focused Cargo invocation attempted an unwanted debug Main link
+and ran out of disk. The actual police role pose/bounds case subsequently passes
+in its focused actual-source CPU carrier, without linking Main.
+
+Fantova1796345951709-5884 passes actual walking/draw/recovery. Its separate
+primary-upload error remains open. Seven other R35 route receipts remain failed;
+corrected cache observers isolate real failures: police and Obecni/Vit encounter
+the whole-atlas primary upload bound; Fire loses access to its legitimate late
+Source-frame receipt; P2 boards but its camera treats water as a wall and starts
+Eye attachment from shore height. Owners are repairing these runtime consumers.
+Vysehrad draws at eye/TPV; overhead must approach within the ordinary footprint.
+Manual tram readiness still needs its captured-state diagnosis. No failed receipt
+is relabelled. Native performance/audio/global density are not qualified here.
+
+Three complete coupled surveys (Rudolf, Museum, Ludmila), authenticated home and
+neighbor data, and lossless RGB8 atlas retention are integrated at31ce8c6d. Focused
+actual-data/geometry/invoice checks pass; coherent build/device acceptance follows
+in the next combined batch. Okamura/Dancing and full19/8 scope remain required.
+Accepted ambulance, scheduled-tram continuation, Bus/funicular and other unchanged
+evidence are reused. Mala runtime passes, but reviewed street views were occluded
+or too close, so its broader appearance gate remains open.
+
+Bounded primary/coarse landmark publication6669 is now integrated, retaining
+the complete old page/Scene until all mapped geometry, staged RGB and mip stripes
+finish under the original4MiB/frame gate. Focused actual-size cursor and connected
+strict metadata checks pass; genuine device acceptance follows in R36.
+
+The compatible R36 candidate now includes the Fire retained-frame repair1da,
+the actual ferry camera/first deck attachmentccdd, and16 local canonical wood
+slots1411. Manual R35 is specifically held by required_trunk_capacity at the
+third required tree; its GPU/cache paths have no error. Existing shape, work and
+whole-Scene guards remain. The next combined build/device batch qualifies these
+repairs. Fantova night TPV, approached Eye and overhead pictures are reviewed:
+the authentic facade reads at street height and its roof/footprint at overhead;
+no daylight, whole-city or global upload acceptance is inferred.
+
+Windows asset closure423f adds both police roles and passage finishes. Complete
+funicular/ferry prepared banks, exact map identities, required-input refusal and
+R1/R2 package profiles are now supported by d554. The affected CPU suite passes
+29 checks with7 optional-input cases skipped (3.61s). These are packaging checks,
+not a portable game/device release. Public-only Claude Opus high returned a
+pinned Rapier mass/inertia API assessment; Root verified the actual crate source
+and delivered it to the tier3 owner. Generic examples are not runtime code.
+
 ## Integrated R34 native results, 4 December
 
 Frozen e8e8e261/sourceeb257e8e passes feature/default/release/sharedWasm
