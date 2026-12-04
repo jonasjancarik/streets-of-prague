@@ -475,7 +475,7 @@ pub enum PauseMenuAction {
 }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ControlsHelpAction { Toggle, Close }
+pub enum ControlsHelpAction { Toggle, Close, Credits, OpenCredits, OpenSource, OpenAudio }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SavedGamesAction {

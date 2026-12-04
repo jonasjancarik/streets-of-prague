@@ -7,6 +7,7 @@ use web_time::Instant;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct DrawStats {
+    pub sun_shadow_passes:u64,pub sun_shadow_world_draws:u64,pub sun_shadow_close_draws:u64,pub sun_shadow_landmark_draws:u64,pub sun_shadow_actor_draws:u64,pub sun_shadow_vegetation_draws:u64,pub sun_shadow_triangles:u64,
     pub landmark_draws:u64,pub landmark_triangles:u64,pub landmark_culled:u64,
     pub stop_shelter_draws:u64,pub stop_shelter_fallback_draws:u64,pub shelter_crumb_draws:u64,pub shelter_crumbs:u64,
     pub fire_engine_instances:u64,
@@ -16,9 +17,10 @@ pub struct DrawStats {
     pub boat_draws:u64,pub boat_parts:u64,pub boat_glass_draws:u64,pub boat_wake_draws:u64,
     pub funicular_draws:u64,pub funicular_parts:u64,pub funicular_glass_draws:u64,
     pub street_lamp_cable_segments:u64,
-    pub street_lamp_draws:u64,pub street_lamp_models:u64,pub street_lamp_post_actors:u64,pub street_lamp_close:u64,pub street_lamp_glows:u64,pub street_lamp_map_passes:u64,
+    pub street_lamp_draws:u64, pub street_banner_draws:u64, pub street_banner_instances:u64,pub street_lamp_models:u64,pub street_lamp_post_actors:u64,pub street_lamp_close:u64,pub street_lamp_glows:u64,pub street_lamp_map_passes:u64,
     pub underground_ground_base_draws:u64,
     pub rain_draws:u64,pub rain_instances:u64,pub snow_draws:u64,pub snow_instances:u64,
+    pub mist_draws:u64,pub mist_sheets:u64,
     pub navigation_route_draws: u64,
     pub navigation_map_draws:u64,
     pub metro_ride_draws:u64,

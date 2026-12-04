@@ -86,6 +86,7 @@ impl Navigation {
         self.walk.edges().iter().filter(|edge| self.tiles.values().any(|receipt|
             receipt.worlds > 0 && receipt.batches.1.edges().iter().any(|e| Arc::ptr_eq(e, edge))))
     }
+    pub(crate) fn city_is_held(&self)->bool {self.city_hold.stamp.is_some()}
     pub(crate) fn city_hold_ready(&self)->bool {self.receipts.len()<=CITY_WORLD_RECEIPTS}
     pub(crate) fn hold_city(&mut self,stamp:(u64,u64))->anyhow::Result<()> {
         anyhow::ensure!(stamp.0!=0&&stamp.1!=0&&self.city_hold_ready(),"actual city navigation prefix envelope");

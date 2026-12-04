@@ -36,7 +36,7 @@ impl Drop for State { fn drop(&mut self) { if let Some(p) = &self.pending { p.ca
 impl App {
     pub(super) fn source_crowd_status(&self)->serde_json::Value {serde_json::json!({"field_ready":self.source_crowd.field.is_some(),"field_bytes":self.source_crowd.field.as_ref().map(|f|f.retained_bytes()),"loading":self.source_crowd.pending.is_some(),"wait":self.source_crowd.wait,"error":self.source_crowd.error,"cold":self.source_crowd.cold.as_ref().map(|c|serde_json::json!({"epoch":c.epoch,"before":c.before,"draws":c.random.draws(),"constructor_tickets":c.constructor_tickets,"population":c.crowd.source_population_status()}))})}
     pub(super) fn source_crowd_settings(&self) -> sop_core::crowd::population::Settings {
-        Default::default()
+        sop_core::crowd::population::Settings::new(self.options.crowd_factor,self.options.crowd_room.or(Some(self.options.crowd_factor))).expect("validated Source crowd settings")
     }
     pub(super) fn fresh_city_ids(&self, budget: &sop_core::network::GraphBudget) -> Result<sop_core::city_identity::CityIds> {
         Ok(sop_core::city_identity::CityIds::new_with_crowd_pool(budget, 1024,
@@ -65,8 +65,9 @@ impl App {
                 return;
             }
         };
+        let epoch=work.epoch();
         self.source_crowd.serial = match self.source_crowd.serial.checked_add(1) { Some(s) => s, None => { self.source_crowd.error = Some("Footfall serial exhausted".into()); return; } };
-        let key = FieldKey { serial: self.source_crowd.serial, epoch: self.scene_epoch,
+        let key = FieldKey { serial: self.source_crowd.serial, epoch,
             map: Arc::downgrade(stream.index()), graph: nav.walk.identity() };
         self.source_crowd.pending = Some(FieldPending { key: key.clone(), cancel: work.cancel_flag() });
         self.source_crowd.wait = Some("actual Footfall source preparing");
@@ -257,7 +258,7 @@ impl App {
                 let memory=stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<Fresh>()+2*std::mem::size_of::<usize>())?;
                 let mut game=Game::default();game.view=self.game.view;
                 let stock=self.startup_stock.as_mut().context("Source startup selection absent")?;
-                let player=stock.prepare(stream.index(),&stream.navigation,u64::from(self.scene_epoch),target,&mut game,&world)?;
+                let player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch),target),&mut game,&world,&mut cold.random)?;
                 let foot=stock.foot().context("Source foot absent")?;game.walker.x=foot[0];game.walker.y=foot[1];game.walker.h=stock.heading().context("Source heading absent")?;game.refresh_support(&world);
                 // The genuine default Hatch constructor belongs here before Bike;
                 // its existing stock factory is intentionally unchanged by Crowd.
@@ -280,7 +281,7 @@ impl App {
             Ok(true)=>{
                 let f=*cold.fresh.take().unwrap();
                 let mvp=self.mvp.as_ref().unwrap();
-                let poses=presentation::ForegroundPoses::new(mvp,presentation::HatchInput::from_game(&f.game,cold.progress.clock.night()))?;
+                let poses=presentation::ForegroundPoses::new(mvp,presentation::HatchInput::from_game(&f.game,cold.progress.clock.night()).with_source_paint(f.player.original_paint())?)?;
                 let _=poses.avatar_packet(mvp)?;
                 self.game=f.game;self.player_vehicle=f.player;self.city_ids=Some(cold.ids);self.city_traffic=Some(f.traffic);self.city_motion=Some(f.motion);
                 self.city_crowd=Some(cold.crowd);self.cycle_contacts=Some(f.contacts);self.person_contacts=Some(f.people);self.random=cold.random;self.progress=cold.progress;

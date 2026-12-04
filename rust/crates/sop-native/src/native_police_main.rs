@@ -684,6 +684,7 @@ impl App {
             owner,
             traffic,
             motion,
+            self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)).map(|id|(id,&self.game.car,&self.game.car_support,self.game.driving,self.game.view==View::Eye&&self.game.driving&&!self.game.boarding.active())),
             &world,
             &mut gpu.renderer,
             camera,
@@ -691,6 +692,7 @@ impl App {
             dt,
             life_size,
             night,
+            self.progress.clock.t,
         )?;
         if let Some(air)=owner.air_mut(){
             if !gpu.renderer.police_air_ready(&assets.air,air.entries().len()){return Ok(());}
@@ -791,7 +793,7 @@ impl App {
         if !self.police.cpu_compact
             && let Some(permit) = self.police.cpu.as_mut()
         {
-            let bytes = assets.retained_bytes()
+            let bytes = assets.retained_bytes()+sop_render::police_cars::cpu_preparation_bytes(&assets.bodies)
                 + assets
                     .roles()
                     .iter()
@@ -987,6 +989,7 @@ impl App {
             for r in fire.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::brigade::Phase::Go){let c=&r.vehicle.car;sources[len]=audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
         }
         if self.game.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+        if self.game.driving&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Police,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
         sound.sirens(audio::SirenFrame {
             sources: &sources[..len],
             listener: audio::SirenListener {
@@ -999,7 +1002,9 @@ impl App {
         });
     }
     pub(super) fn police_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"air":self.police.owner.as_ref().and_then(|p|p.air()).map(|a|a.status()),"air_cpu_credit":self.police.air_cpu.as_ref().map(|p|p.bytes()),"air_render":self.gpu.as_ref().and_then(|g|g.renderer.police_air_status()),"tracks":self.police.tracks.as_ref().map(|t|t.status()),"tracks_loading":self.police.tracks_pending.is_some(),"tracks_error":self.police.tracks_error,"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&a.roles().iter().all(|role|g.renderer.police_people_ready_for(&role.source))&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"officer_roles":g.renderer.police_person_roles(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
+        let mut status=serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"air":self.police.owner.as_ref().and_then(|p|p.air()).map(|a|a.status()),"air_cpu_credit":self.police.air_cpu.as_ref().map(|p|p.bytes()),"air_render":self.gpu.as_ref().and_then(|g|g.renderer.police_air_status()),"tracks":self.police.tracks.as_ref().map(|t|t.status()),"tracks_loading":self.police.tracks_pending.is_some(),"tracks_error":self.police.tracks_error,"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&a.roles().iter().all(|role|g.renderer.police_people_ready_for(&role.source))&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"officer_roles":g.renderer.police_person_roles(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))});
+        status["owned"]=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)).map(|id|serde_json::json!({"id":id,"beacon":self.game.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights),"source_taken":self.player_vehicle.source_police_taken()})).into();
+        status
     }
 }
 
@@ -1040,7 +1045,7 @@ pub fn target(
         in_car: game.driving,
         air: game.walker.flight.is_some() || level == sop_core::support::ROOFTOP,
         riding: false,
-        duty: game.driving && (sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&game.car)),
+        duty: game.driving && (sop_core::traffic::CityVehicle::supported_police_body(&game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&game.car)),
     };
     result.validate()?;
     Ok(result)

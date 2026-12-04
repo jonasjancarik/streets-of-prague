@@ -360,9 +360,9 @@ pub struct Inputs<'a> {
 }
 
 struct Pipelines {
-    wires: wgpu::RenderPipeline,
-    poles: wgpu::RenderPipeline,
-    actors: wgpu::RenderPipeline,
+    wires: crate::sun_shadows::Pipeline,
+    poles: crate::sun_shadows::Pipeline,
+    actors: crate::sun_shadows::Pipeline,
 }
 pub struct ReadyTramWires {
     device: wgpu::Device,
@@ -403,7 +403,7 @@ fn pipeline(
     });
     let [wire, pole] = layouts();
     let make = |label, vs, fs, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], cull| {
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        crate::sun_shadows::Pipeline::new(device,&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -648,6 +648,51 @@ impl ReadyTramWires {
             }
         });
         counts.pole_actors+=self.actors.draw(pass,&pipelines.actors,view_projection,&mut draws,&mut triangles);
+        counts.draws += draws;
+        counts.triangles += triangles;
+        counts.tiles += tiles;
+        counts.culled += culled;
+    }
+    pub fn draw_sun_shadow<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        source: bool,
+        view_projection: [[f32; 4]; 4],
+        counts: &mut DrawCounts,
+    ) {
+        let pipelines = if source {
+            match &self.source {
+                Some((_, _, p)) => p,
+                None => return,
+            }
+        } else {
+            &self.legacy
+        };
+        pass.set_bind_group(1, &self.material_bind, &[]);
+        if source {
+            pass.set_bind_group(2, &self.empty, &[]);
+        }
+        let mut pipeline: Option<bool> = None;
+        let (mut draws, mut triangles) = (0, 0);
+        // Every tile's wires then its poles; the pipeline switches only on change.
+        let (tiles, culled) = self.bank.visit_tickets(view_projection, |ticket,wires, poles| {
+            for (is_pole, stream) in [(false, wires), (true, poles)] {
+                let Some((buffer, vertices)) = stream else {
+                    continue;
+                };
+                if pipeline != Some(is_pole) {
+                    pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if is_pole {
+                        &pipelines.poles
+                    } else {
+                        &pipelines.wires
+                    }));
+                    pipeline = Some(is_pole);
+                }
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                self.actors.draw_static(pass,ticket,is_pole,vertices,&mut draws,&mut triangles);
+            }
+        });
+        counts.pole_actors+=self.actors.draw(pass,pipelines.actors.depth_ref(),view_projection,&mut draws,&mut triangles);
         counts.draws += draws;
         counts.triangles += triangles;
         counts.tiles += tiles;

@@ -24,6 +24,7 @@ pub enum Cabin<'a> {
     Hatch(&'a PreparedHatch),
     Sedan(&'a PreparedFormedSedan),
     Ordinary(&'a sop_world::models::near_traffic::Body),
+    Police(&'a sop_world::models::near_traffic::Body),
     Ambulance(&'a sop_world::models::ambulance_service::PreparedAmbulance),
     Fire(&'a sop_world::models::fire_service::PreparedFire),
     Bus(&'a sop_world::models::bus_service::PreparedBuses),
@@ -67,11 +68,12 @@ pub fn frame(game: &Game, cabin: Cabin<'_>, body: Transform) -> Result<Frame, Er
         return Err(Error::Inactive);
     }
     let chassis = game.car.four_wheel().ok_or(Error::UnsupportedBody)?;
-    if chassis.body_style != BodyStyle::Default
-        || !(chassis.class.ordinary() || matches!(chassis.class,FourWheelClass::Ambulance|FourWheelClass::Bus|FourWheelClass::Minibus|FourWheelClass::Fire))
+    if (chassis.body_style != BodyStyle::Default && !(chassis.class==FourWheelClass::Police && chassis.body_style==BodyStyle::PoliceCity))
+        || !(chassis.class.ordinary() || matches!(chassis.class,FourWheelClass::Ambulance|FourWheelClass::Bus|FourWheelClass::Minibus|FourWheelClass::Fire|FourWheelClass::Police))
         || (chassis.class.ordinary() && !sop_core::traffic::CityVehicle::supported_player_four_wheel(&game.car))
         || (chassis.class==FourWheelClass::Ambulance&&!sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car))
         || (matches!(chassis.class,FourWheelClass::Bus|FourWheelClass::Minibus)&&!sop_core::traffic::CityVehicle::supported_bus_body(&game.car))
+        || (chassis.class==FourWheelClass::Police&&!sop_core::traffic::CityVehicle::supported_police_body(&game.car))
         || (chassis.class==FourWheelClass::Fire&&!sop_core::traffic::CityVehicle::supported_fire_body(&game.car))
     {
         return Err(Error::UnsupportedBody);
@@ -87,6 +89,10 @@ pub fn frame(game: &Game, cabin: Cabin<'_>, body: Transform) -> Result<Frame, Er
         }
         Cabin::Ordinary(p) if chassis.class.ordinary()=>{
             if p.class!=chassis.class || matches!(chassis.class,FourWheelClass::Hatch|FourWheelClass::Sedan){return Err(Error::InvalidCabin);}
+            seat_eye(&p.cabin_layout)?
+        }
+        Cabin::Police(p) if chassis.class==FourWheelClass::Police=>{
+            if p.class!=FourWheelClass::Police{return Err(Error::InvalidCabin);}
             seat_eye(&p.cabin_layout)?
         }
         Cabin::Ambulance(p) if chassis.class==FourWheelClass::Ambulance=>{

@@ -20,6 +20,7 @@ use std::{
 };
 use winit::event_loop::EventLoopProxy;
 mod r1_upgrade;
+mod sun_shadows;
 mod landmarks;
 mod worker_pool;
 pub(crate) use r1_upgrade::Finished as UpgradeFinished;
@@ -41,7 +42,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=49*std::mem::size_of::<Option<Ticket>>() + sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=49*std::mem::size_of::<Option<Ticket>>() + sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -60,6 +61,7 @@ pub struct StreamView {
     pub support_target: Option<[f64;2]>,
 }
 pub struct Streaming {
+    shadow_interest:std::sync::Mutex<Option<sun_shadows::ShadowInterest>>,
     rider_support:Option<[[f64;2];2]>,
     constructor_tickets:[Option<Ticket>;49],
     pub(super) close:crate::native_close_facades::State,
@@ -417,7 +419,7 @@ impl Streaming {
             cpu_bytes: cpu_budget(r2),
             // Prepaid independent post actor buffers; tile GPU budget remains
             // a tile cache envelope, not an all-renderer memory guarantee.
-            gpu_bytes: 512 * 1024 * 1024 - sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize,
+            gpu_bytes: 512 * 1024 * 1024 - sop_render::sun_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize-sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize,
         })?;
         let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
         let map_scope=if physics {
@@ -450,6 +452,7 @@ impl Streaming {
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
         let shelter_effects=crate::native_shelter_effects::State::new(&cache,&index)?;
         Ok(Self {
+            shadow_interest:std::sync::Mutex::new(None),
             rider_support:None,
             constructor_tickets:[None;49],
             shelter_effects,
@@ -652,7 +655,7 @@ impl Streaming {
                 // GPU reset retains these accepted CPU/collision payloads while
                 // Coarse/Fine becomes Collision. Their actual current actors
                 // must keep the same support ticket until reupload completes.
-                |tile| self.rider_support.is_some() && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
+                |tile| (self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
             for ticket in self.constructor_tickets.iter().flatten(){
                 anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor held World ticket changed");
@@ -673,6 +676,7 @@ impl Streaming {
             }
             self.add_landmark_source_demands(&mut demand,physics.as_deref(),landmark_walker)?;
             self.add_passage_ground_demands(&mut demand)?;
+            self.add_shadow_demands(&mut demand);
             // These are normal retirement tickets, not discarded actors. All
             // actual support and Source owner pins above remain required.
             // A refused mandatory actor transaction needs residency room, not

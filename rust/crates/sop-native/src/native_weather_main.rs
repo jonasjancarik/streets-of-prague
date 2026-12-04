@@ -72,17 +72,22 @@ impl App {
             "weather selector is not open"
         );
         self.require_weather_picture()?;
-        if let Some(choice) = self.weather.borrow_mut().input(action) {
+        let choice = self.weather.borrow_mut().input(action);
+        if let Some(choice) = choice {
             match choice {
                 native_weather::Choice::Fixed(kind) => self.progress.weather.set(kind, false),
-                native_weather::Choice::Automatic => self.progress.weather.fixed = false,
+                native_weather::Choice::Automatic => {
+                    self.progress.weather.fixed = false;
+                    self.progress.weather.live = false;
+                }
+                native_weather::Choice::Live => self.progress.weather.request_live(),
             }
         }
+        self.poll_live_weather();
         self.sync_audio_state();
         Ok(())
     }
     pub(super) fn update_weather_conditions(&mut self, dt: f64) -> Result<()> {
-        ensure!(!self.progress.weather.live, "unsupported weather producer");
         self.weather.borrow_mut().update_conditions(
             &mut self.progress.weather,
             self.progress.clock.t,
@@ -149,10 +154,8 @@ impl App {
             state.pending = true;
             return Ok(packet);
         }
-        let ground = self
-            .metro_trip
-            .frame()?
-            .map_or(camera.target[1], |f| f.ground);
+        let metro_ground = self.metro_trip.frame()?.map(|frame| frame.ground);
+        let ground = metro_ground.unwrap_or(camera.target[1]);
         // Actual overhead/free camera height. Street replaces both box axes.
         let height = if street {
             100.
@@ -163,19 +166,58 @@ impl App {
             * (camera.fov.to_radians() / 2.).tan()
             * 1f64.hypot(extent.width() as f64 / extent.height() as f64)
             + 15.;
-        packet.with_precipitation(sop_render::precipitation::Input::from_source(
-            sop_render::precipitation::View {
-                camera,
-                extent: [extent.width(), extent.height()],
-                street,
-                ground,
-                radius,
-                time: state.time,
-                cover: state.cover,
-            },
-            conditions,
-            self.sky_state.as_ref().context("weather actual sky")?,
-        )?)
+        // Same smoothed Source camPos/height as lights and directional shadows,
+        // never the TPV camera target at the avatar chest. Lamp radius adds10m.
+        let mist_origin = self.street_lamps.view.and_then(|view| {
+            let stream = self.streaming.as_ref()?;
+            if !stream.ready(view.point[0], view.point[1]) {
+                return None;
+            }
+            let bank_ground = metro_ground.unwrap_or_else(|| {
+                self.game
+                    .active_ground(&world)
+                    .height(view.point[0], view.point[1])
+            });
+            bank_ground.is_finite().then_some((
+                [view.point[0], bank_ground, -view.point[1]],
+                view.radius - 10.,
+            ))
+        });
+        packet.with_precipitation(
+            sop_render::precipitation::Input::from_source(
+                sop_render::precipitation::View {
+                    camera,
+                    extent: [extent.width(), extent.height()],
+                    street,
+                    ground,
+                    radius,
+                    time: state.time,
+                    cover: state.cover,
+                },
+                conditions,
+                self.sky_state.as_ref().context("weather actual sky")?,
+            )?
+            .with_mist_origin(mist_origin)?,
+        )
+    }
+    pub(super) fn poll_live_weather(&mut self) {
+        let enabled = self.progress.weather.live
+            && !self.progress.weather.fixed
+            && !self.menu_loading
+            && self.pending_restore.is_none()
+            && self.cold_startup.is_none();
+        if let Some(stream) = &self.streaming {
+            self.live_weather.request(
+                self.scene_epoch,
+                enabled,
+                !self.suspended && !self.occluded,
+                stream.navigation.drive.budget(),
+                &self.runtime,
+                self.proxy.clone(),
+            );
+        } else {
+            self.live_weather.cancel();
+        }
     }
     pub(super) fn weather_status(&self) -> serde_json::Value {
         let mut status = self
@@ -183,12 +225,26 @@ impl App {
             .borrow()
             .status(self.progress.weather.conditions());
         status["kind"] = serde_json::json!(self.progress.weather.kind());
+        status["live"] = self.progress.weather.live.into();
+        status["live_http"] = self.live_weather.status();
         status["fixed"] = serde_json::json!(self.progress.weather.fixed);
         status["ready"] = serde_json::json!(
             self.gpu
                 .as_ref()
                 .is_some_and(|g| g.renderer.precipitation_ready())
         );
+        status["mist_mode"] = "sheets".into();
+        status["mist_source_view_ready"] = self
+            .street_lamps
+            .view
+            .is_some_and(|view| {
+                self.streaming
+                    .as_ref()
+                    .is_some_and(|stream| stream.ready(view.point[0], view.point[1]))
+            })
+            .into();
+        status["mist_banks_implemented"] = true.into();
+        status["local_mist_volumes_implemented"] = false.into();
         status["gpu_buffer_bytes"] = serde_json::json!(sop_render::precipitation::GPU_BUFFER_BYTES);
         status["gpu_texture_bytes"] =
             serde_json::json!(sop_render::precipitation::GPU_TEXTURE_BYTES);

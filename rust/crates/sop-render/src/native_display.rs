@@ -11,6 +11,7 @@ use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub const WGSL: &str = include_str!("../../../shaders/native_display.wgsl");
+pub fn sun_shader()->String{crate::sun_shadows::material_shader(WGSL)}
 pub const FRAME_UPLOAD_BYTES: u64 = 32;
 #[derive(Clone, Copy, Debug)]
 pub struct NativeDisplayFrame {
@@ -194,7 +195,7 @@ impl ReadyNativeDisplay {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("source opaque display Lambert emissive"),
-            source: wgpu::ShaderSource::Wgsl(WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(sun_shader().into()),
         });
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];

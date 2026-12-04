@@ -252,6 +252,14 @@ impl Weather {
         self.live_until = wall_ms + LIVE_LASTS * 1000.;
         Ok(true)
     }
+    /// A host asks to follow real weather before its first asynchronous report.
+    /// No report is fresh yet: retain the ordinary forecast until follow()
+    /// receives one. Do not settle surfaces, consume RNG or invent an expiry.
+    pub fn request_live(&mut self) {
+        self.fixed = false;
+        self.live = true;
+        self.live_until = 0.;
+    }
     pub fn cycle(&mut self) {
         self.set(KINDS[(self.kind as usize + 1) % 6], false);
     }

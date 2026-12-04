@@ -107,6 +107,7 @@ pub struct SourceFramePacket {
     mapped_water:Option<crate::mapped_water::Input>,
     precipitation:Option<crate::precipitation::Input>,
     street_lamps:Option<crate::street_lamps::Input>,
+    sun_shadows:Option<crate::sun_shadows::Input>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -137,6 +138,7 @@ impl SourceFramePacket {
         self.native_asphalt = Some(input);
         Ok(self)
     }
+    pub fn with_sun_shadows(mut self,input:crate::sun_shadows::Input)->Result<Self>{ensure!(self.atmosphere.is_some(),"shadows require same Source atmosphere");self.sun_shadows=Some(input);Ok(self)}
     pub fn with_street_lamps(mut self,input:crate::street_lamps::Input)->Result<Self>{ensure!(self.atmosphere.is_some(),"lamps require actual atmosphere");self.street_lamps=Some(input);Ok(self)}
     pub fn with_precipitation(mut self,input:crate::precipitation::Input)->Result<Self>{ensure!(self.atmosphere.is_some(),"precipitation requires same Source atmosphere");self.precipitation=Some(input);Ok(self)}
     pub fn with_mapped_water(mut self,input:crate::mapped_water::Input)->Result<Self>{ensure!(self.native_asphalt.is_some(),"water requires actual shared weather");self.mapped_water=Some(input);Ok(self)}
@@ -176,7 +178,7 @@ impl SourceFramePacket {
             native_asphalt: None,
             native_pavement:false,
             native_passages:false,
-            native_setts:false,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,
+            native_setts:false,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,sun_shadows:None,
         })
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
@@ -445,6 +447,7 @@ pub struct ReadySourceScene {
     pub(crate) chip_vertices:wgpu::Buffer,
     area_world:[wgpu::RenderPipeline;2],
     actor: wgpu::RenderPipeline,
+    shadow_canopy:wgpu::RenderPipeline,shadow_actor:wgpu::RenderPipeline,shadow_hatch:wgpu::RenderPipeline,shadow_avatar:[wgpu::RenderPipeline;2],shadow_traffic:Option<wgpu::RenderPipeline>,
     traffic: Option<wgpu::RenderPipeline>,
     canopy: [wgpu::RenderPipeline; 2],
     tunnel: [wgpu::RenderPipeline; 2],
@@ -728,7 +731,7 @@ impl Renderer {
                 } else {
                     source_shaders::shader(f)
                 }?;
-                if matches!(f,Family::Hatch){crate::hatch::external_wheel_shader(&source)}else{Ok(source)}
+                if matches!(f,Family::Hatch){crate::hatch::external_wheel_shader(&source)}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
         let chip_shader=crate::shelter_chips::shader(atmosphere.is_some())?;
@@ -793,6 +796,12 @@ impl Renderer {
                 },
             )
         };
+        let shadow=|module:usize,one:&wgpu::BindGroupLayout,two:&wgpu::BindGroupLayout,vs:&str,buffers:&[Option<wgpu::VertexBufferLayout<'static>>],cull,alpha|crate::sun_shadows::vertex_pipeline(&self.device,&modules[module],&[Some(&self.camera_layout),Some(one),Some(two),Some(shared_layout)],vs,buffers,cull,alpha);
+        let shadow_canopy=shadow(2,&canopy.layout,&empty_layout,"vs_main",&[Some(mesh_buffer())],None,None);
+        let shadow_actor=shadow(1,actor_layout,&empty_layout,"vs_main",&[Some(Actor::layout())],Some(wgpu::Face::Back),None);
+        let shadow_hatch=shadow(4,&hatch.layout,&empty_layout,"vs_main",&crate::hatch::vertex_layouts().map(Some),None,None);
+        let shadow_avatar=[false,true].map(|phone|shadow(5,&avatar.pose_layout,&avatar.material_layout,if phone{"vs_phone"}else{"vs_body"},&crate::avatar::vertex_layouts().map(Some),phone.then_some(wgpu::Face::Back),if phone{None}else{Some("fs_shadow")}));
+        let shadow_traffic=self.city_cars.as_ref().map(|_|shadow(0,&empty_layout,&empty_layout,"vs_traffic",&crate::city_cars::vertex_layouts().map(Some),Some(wgpu::Face::Back),None));
         let triangles = wgpu::PrimitiveTopology::TriangleList;
         let le = wgpu::CompareFunction::LessEqual;
         let world = [false, true].map(|double| {
@@ -1028,7 +1037,7 @@ impl Renderer {
             world,
             area_world,
             chip_pipeline,chip_vertices,
-            actor,
+            actor,shadow_canopy,shadow_actor,shadow_hatch,shadow_avatar,shadow_traffic,
             traffic,
             canopy: canopy_p,
             tunnel: tunnel_p,
@@ -1260,6 +1269,7 @@ impl Renderer {
         packet.validate_profile(source.profile)?;
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;
+            if let Some(shadow)=packet.sun_shadows {shadow.check(&camera)?;}
         }
         if let Some(frame) = &packet.native_stone {
             frame.check(&camera, &packet.lighting)?;
@@ -1451,7 +1461,7 @@ impl Renderer {
         if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=64;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
-        if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=192;stats.upload_calls+=1;}
+        if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=crate::precipitation::FRAME_UPLOAD_BYTES;stats.upload_calls+=2;}
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
         if let Some(atmospheric) = packet.atmospheric() {
@@ -1479,6 +1489,7 @@ impl Renderer {
                     "BaseLightingNoPost frame"
                 }),
             });
+        self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
         {
             let bg = packet.background;
@@ -1925,7 +1936,7 @@ impl Renderer {
             }
             if let Some(chips)=&self.shelter_chips&&chips.count>0{pass.set_pipeline(&source.chip_pipeline);pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);pass.set_vertex_buffer(0,source.chip_vertices.slice(..));pass.draw(0..chips.count,0..1);stats.shelter_crumb_draws+=1;stats.shelter_crumbs+=u64::from(chips.count)/18;stats.triangles+=u64::from(chips.count)/3;}
             if let Some(particles)=&self.fire_particles{pass.set_bind_group(0,&self.bind,&[]);particles.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
-            if let Some(input)=packet.precipitation {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&mut stats);}
+            if let Some(input)=packet.precipitation {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
         }
         let display_start = self.profiling.then(Instant::now);
         {
@@ -2001,7 +2012,7 @@ impl Renderer {
                 } else {
                     0
                 }
-                + if packet.precipitation.is_some(){192}else{0}
+                + if packet.precipitation.is_some(){crate::precipitation::FRAME_UPLOAD_BYTES}else{0}
                 + if packet.atmospheric().is_some(){32}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
@@ -2012,7 +2023,7 @@ impl Renderer {
             stats.upload_calls = uploads.1
                 + u64::from(windows.is_some())
                 + u64::from(display.is_some())
-                + u64::from(packet.precipitation.is_some())
+                + 2*u64::from(packet.precipitation.is_some())
                 + u64::from(packet.atmospheric().is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())
@@ -2022,6 +2033,79 @@ impl Renderer {
         stats.total_cpu_ms = elapsed(start);
         Ok(stats)
     }
+}
+
+
+impl Renderer {
+ fn encode_sun_shadows(&self,encoder:&mut wgpu::CommandEncoder,packet:&SourceFramePacket,stats:&mut DrawStats)->Result<()> {
+  let Some(shared)=&self.shared_atmosphere else{return Ok(());};let maps=&shared.sun_shadows;
+  let Some(input)=packet.sun_shadows else{maps.coverage.store(false,std::sync::atomic::Ordering::Relaxed);*maps.last.lock().unwrap()=None;stats.upload_calls+=1;stats.upload_bytes+=80;self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&crate::sun_shadows::Uniform{matrix:[[0.;4];4],control:[0.;4]}));return Ok(());};
+  maps.coverage.store(input.coverage_ready,std::sync::atomic::Ordering::Relaxed);
+  let mut last=maps.last.lock().unwrap();if last.is_some_and(|p|input.owner_epoch==p.owner_epoch&&input.uniform.matrix==p.uniform.matrix&&input.milliseconds>=p.milliseconds&&input.milliseconds-p.milliseconds<24.&&(0..3).map(|i|(f64::from(input.camera.eye[i])-f64::from(p.camera.eye[i])).powi(2)).sum::<f64>()<=25.){return Ok(());}*last=Some(input);drop(last);
+  self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&input.uniform));self.queue.write_buffer(&maps.camera,0,bytemuck::bytes_of(&input.caster));stats.upload_calls+=2;stats.upload_bytes+=160;
+  let source=self.source_scene.as_ref().context("sun shadow Source scene")?;let view=maps.texture.create_view(&Default::default());let mut d=DrawStats::default();
+  {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});
+  pass.set_bind_group(0,&maps.camera_bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&shared.shadow_bind,&[]);
+  for page in self.pages.values(){page.draw_sun_shadow(&mut pass,&maps.static_kit,input.uniform.matrix,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(trees)=&self.standing_trees{trees.draw_sun_shadow(&mut pass,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let (Some(cars),Some(pipeline))=(&self.city_cars,&source.shadow_traffic){cars.draw_sun_shadow(&mut pass,pipeline,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(cars)=&self.near_city_cars{for glass in [false,true]{cars.draw_sun_shadow(&mut pass,&mut d,true,glass);}}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(cars)=&self.police_cars{for glass in [false,true]{cars.draw_sun_shadow(&mut pass,&mut d,true,glass);}}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(s)=&self.formed_sedan{for glass in [false,true]{s.ready.draw_sun_shadow(&mut pass,glass);}}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if self.avatar_visible&&!self.detailed_avatar_visible{let a=&self.actors[0];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;d.triangles+=u64::from(a.count)/3;}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if self.detailed_avatar_visible{self.detailed_avatar.as_ref().unwrap().draw_with(&mut pass,&mut d,&source.shadow_avatar);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if self.original_hatch_visible{let h=self.hatch.as_ref().unwrap();for glass in [false,true]{h.draw_with(&mut pass,glass,&mut d,&source.shadow_hatch);}}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.city_avatars{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  for p in self.police_people.iter().chain(&self.fire_people).chain(&self.medical_people).flatten(){p.draw_sun_shadow(&mut pass,&mut d,true);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.fire_gear{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(c)=self.canopy.as_ref().filter(|c|c.visible){pass.set_pipeline(&source.shadow_canopy);pass.set_bind_group(1,&c.bind,&[]);pass.set_vertex_buffer(0,c.wing.slice(..));pass.draw(0..84,0..1);d.actor_draws+=1;d.triangles+=28;}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.bus_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.tram_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.funicular{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.ferry_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.river_boats{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.police_air{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.fire_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(p)=&self.ambulance_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let (Some(p),Some(n))=(&self.formed_coupe,&self.near_city_cars)&&n.formed_coupe_active(){for glass in [false,true]{let counts=p.ready.draw_sun_shadow(&mut pass,n,glass);d.actor_draws+=counts.draws;d.triangles+=counts.triangles;}}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.near_city_drivers{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.city_cycles{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.simple_people{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.ground_bags{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_bins{p.draw_sun_shadow(&mut pass,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_benches{p.draw_sun_shadow(&mut pass,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.native_wires{p.draw_sun_shadow(&mut pass,true,input.uniform.matrix,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.street_lamps{p.draw_banner_sun_shadow(&mut pass,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.stop_signs{p.draw_sun_shadow(&mut pass,&mut d,true,false);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.metro_markers{p.draw_sun_shadow(&mut pass,&mut d,true,false);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.mapped_fences{p.draw_sun_shadow(&mut pass,&self.pages,input.uniform.matrix,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(bank)=&self.frontage_boards{for part in &bank.parts{let c=&part.chunk;if !c.visible(input.uniform.matrix){continue;}pass.set_pipeline(maps.static_kit.stone(false));pass.set_vertex_buffer(0,c.vertices.slice(..));pass.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..c.count,0,0..1);d.world_draws+=1;d.triangles+=u64::from(c.count)/3;}}
+
+  }
+  {let mut counts=maps.counts.lock().unwrap();counts[0]=counts[0].saturating_add(1);counts[1]=d.sun_shadow_world_draws+d.sun_shadow_close_draws+d.sun_shadow_landmark_draws+d.world_draws;counts[2]=d.actor_draws;counts[3]=d.sun_shadow_vegetation_draws;}
+  stats.sun_shadow_passes=1;stats.sun_shadow_world_draws=d.sun_shadow_world_draws;stats.sun_shadow_close_draws=d.sun_shadow_close_draws;stats.sun_shadow_landmark_draws=d.sun_shadow_landmark_draws;stats.sun_shadow_actor_draws=d.actor_draws;stats.sun_shadow_vegetation_draws=d.sun_shadow_vegetation_draws;stats.sun_shadow_triangles=d.sun_shadow_triangles+d.triangles;
+  Ok(())
+ }
 }
 
 #[cfg(test)]

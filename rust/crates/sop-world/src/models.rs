@@ -605,3 +605,5 @@ fn global_matrices(locals: &[Transform], parents: &[Option<usize>], order: &[usi
 pub mod tram_service;
 pub mod bus_service;
 pub mod ambulance_service;
+
+pub mod lamp_banners;

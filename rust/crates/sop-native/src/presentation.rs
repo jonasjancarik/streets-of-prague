@@ -90,9 +90,13 @@ pub struct HatchInput {
     steering: f64,
     travel: [f64; 4],
     lamps: u32,
+    source_paint:Option<[f32;3]>,
     external:Option<sop_core::driving::ExternalMotion>,
 }
 impl HatchInput {
+    pub fn with_source_paint(mut self,paint:Option<&str>)->Result<Self>{self.source_paint=paint.map(|p|HatchAppearance::from_hex(p,self.lamps).map(|p|p.linear)).transpose()?;Ok(self)}
+    fn appearance(self,mvp:&Mvp)->Result<HatchAppearance>{Ok(match self.source_paint{Some(linear)=>HatchAppearance{linear,lamps:self.lamps},None=>HatchAppearance::from_hex(&mvp.car_paint,self.lamps)?})}
+
     pub fn from_game(game: &sop_core::play::Game, night: bool) -> Self {
         Self::from_body(&game.car, game.driving, night)
     }
@@ -103,7 +107,7 @@ impl HatchInput {
             heading: car.h,
             steering: car.steer,
             travel: car.travel,
-            external:car.external_motion,
+            external:car.external_motion,source_paint:None,
             lamps: if car.burnt==Some(true){128}else{0}+u32::from(car.damage_state().map_or(0,|d|d.broken())) + if on { 16 } else { 0 }
                 + if car.braking && driven {
                     64
@@ -128,7 +132,7 @@ pub fn initial_hatch_pose(
     let wheels = if let Some(external)=input.external{motion.external(input.position,input.steering,external.wheel_rotation[0])?}else{motion.update(input.position, input.heading, input.steering, input.travel)?};
     HatchPose::new(
         frame.actors[1].transform.render_matrix(),
-        HatchAppearance::from_hex(&mvp.car_paint, input.lamps)?,
+        input.appearance(mvp)?,
         frame.actors[1].animation.door_angles,
         wheels,
     )
@@ -477,6 +481,7 @@ impl ForegroundPoses {
                 )?};
                 let mut appearance = state.appearance;
                 appearance.lamps = input.lamps;
+                if let Some(linear)=input.source_paint{appearance.linear=linear;}
                 let pose = HatchPose::new(
                     actor.transform.render_matrix(),
                     appearance,

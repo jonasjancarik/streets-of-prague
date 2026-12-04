@@ -84,6 +84,10 @@ pub(crate) mod traffic_test_support {
 )]
 mod oneshot;
 mod radio;
+#[cfg(windows)]
+pub(crate) fn weather_dns() -> impl reqwest::dns::Resolve {
+    radio::windows_dns::Resolver::new()
+}
 #[cfg(test)]
 pub(crate) mod radio_test_support {
     use super::*;

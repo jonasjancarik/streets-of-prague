@@ -68,16 +68,17 @@ pub fn shader() -> Result<String> {
         .find("struct Camera")
         .context("fence shared light prefix")?;
     Ok(format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         &s[..at],
-        include_str!("../../../shaders/mapped_fences.wgsl")
+        include_str!("../../../shaders/mapped_fences.wgsl"),
+        crate::sun_shadows::FENCE_SHADOW
     ))
 }
 pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    pipelines: Vec<wgpu::RenderPipeline>,
+    pipelines: Vec<crate::sun_shadows::Pipeline>,
     binds: Vec<wgpu::BindGroup>,
     frame: wgpu::Buffer,
     _textures: Vec<wgpu::Texture>,
@@ -101,6 +102,9 @@ impl Ready {
     }
     pub(crate) fn upload(&self, q: &wgpu::Queue, input: Input) {
         q.write_buffer(&self.frame, 0, bytemuck::cast_slice(&input.values));
+    }
+    pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,pages:&'a std::collections::BTreeMap<Ticket,crate::pages::Page>,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
+       for part in pages.values().filter(|p|p.ready&&p.fence_source).flat_map(|p|&p.fences){if !matches!(part.kind,1|3|4)||!part.visible(matrix){continue;}pass.set_pipeline(self.pipelines[part.kind].depth_ref());pass.set_bind_group(1,&self.binds[part.kind],&[]);pass.set_vertex_buffer(0,part.vertices.slice(..));if let Some(index)=&part.indices{pass.set_index_buffer(index.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..part.count,part.base,0..1);}else{pass.draw(0..part.count,0..1);}stats.world_draws+=1;stats.triangles+=u64::from(part.count)/3;}
     }
     pub(crate) fn draw<'a>(
         &'a self,
@@ -410,8 +414,7 @@ impl crate::Renderer {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2].to_vec()
             };
             pipelines.push(
-                self.device
-                    .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                crate::sun_shadows::Pipeline::with_alpha(&self.device,&wgpu::RenderPipelineDescriptor {
                         label: Some("Source fence view/hedge leaf pipeline"),
                         layout: Some(&pipeline_layout),
                         vertex: wgpu::VertexState {
@@ -468,7 +471,7 @@ impl crate::Renderer {
                         },
                         multiview_mask: None,
                         cache: None,
-                    }),
+                    },Some("fs_fence_shadow")),
             );
         }
         let submission = self.queue.submit([]);

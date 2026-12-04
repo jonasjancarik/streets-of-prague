@@ -99,6 +99,9 @@ impl NativeCrowd {
                 let Some(pass) = state.pass.as_mut() else { return Ok(true); };
                 let kept = self.mission.as_ref().and_then(|r| r.active);
                 if state.action.is_none(){state.action=Some(pass.next(&self.core,random,offscreen,&|id|Some(id)==kept)?);}
+                if let Some(Action::Relocate(_,spot)|Action::Add(spot))=state.action.as_ref(){
+                    let p=spot.edge.path().at(spot.station);state.needed=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);
+                }
                 match state.action.as_ref().unwrap() {
                     Action::Retire(id) => { if !self.retire(*id) { return Err(NetworkError::Invalid("Source scatter retire full ID")); } }
                     Action::Relocate(id, spot) => state.choice = Some(Choice {

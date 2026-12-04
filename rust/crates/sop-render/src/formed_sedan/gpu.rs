@@ -66,6 +66,10 @@ pub(crate) fn upload_mips(
     height: u32,
     format: wgpu::TextureFormat,
 ) -> wgpu::Texture {
+    upload_mips_levels(r,encoder,rgba,width,height,format,10)
+}
+#[allow(clippy::too_many_arguments,reason="Actual bounded rectangular Source mip recipe")]
+pub(crate) fn upload_mips_levels(r:&Renderer,encoder:&mut wgpu::CommandEncoder,rgba:&[u8],width:u32,height:u32,format:wgpu::TextureFormat,levels:u32)->wgpu::Texture{
     let texture = r.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("source formed Sedan complete texture"),
         size: wgpu::Extent3d {
@@ -73,7 +77,7 @@ pub(crate) fn upload_mips(
             height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 10,
+        mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
@@ -116,9 +120,7 @@ pub(crate) fn upload_mips(
         label: Some("literal Three187 mip WGSL"),
         source: wgpu::ShaderSource::Wgsl(mips::WGSL.into()),
     });
-    let pipeline = r
-        .device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("source formed exact format mip chain"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -150,9 +152,9 @@ pub(crate) fn upload_mips(
         usage: wgpu::BufferUsages::UNIFORM,
         mapped_at_creation: false,
     });
-    for level in 0..9 {
-        let src = texture.create_view(&mips::source_view(level).unwrap());
-        let dst = texture.create_view(&mips::destination_view(level + 1).unwrap());
+    for level in 0..levels-1 {
+        let src = texture.create_view(&wgpu::TextureViewDescriptor{label:Some("source previous single mip array view"),dimension:Some(wgpu::TextureViewDimension::D2Array),base_mip_level:level,mip_level_count:Some(1),base_array_layer:0,array_layer_count:Some(1),..Default::default()});
+        let dst = texture.create_view(&wgpu::TextureViewDescriptor{label:Some("source next single mip destination"),dimension:Some(wgpu::TextureViewDimension::D2),base_mip_level:level+1,mip_level_count:Some(1),base_array_layer:0,array_layer_count:Some(1),..Default::default()});
         let bind = r.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cold previous mip source binding"),
             layout: &layout,
@@ -392,8 +394,7 @@ impl Renderer {
                 immediate_size: 0,
             });
         let pipelines = [false, true].map(|glass| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("formed coachwork/coachglass forward"),
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {

@@ -66,7 +66,10 @@ pub(crate) struct GpuImage {
     bind: wgpu::BindGroup,
 }
 impl GpuModel {
-    pub(crate) fn bytes(&self) -> u64 {
+    pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
+ if !self.visible(matrix){return;}let Some(source)=self.source.upgrade()else{return;};pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint32);for part in &source.model.primitives{pass.set_pipeline(kit.landmark(part.double_sided()));pass.draw_indexed(part.first_triangle*3..(part.first_triangle+part.triangles)*3,0,0..1);stats.sun_shadow_landmark_draws+=1;stats.sun_shadow_triangles+=u64::from(part.triangles);}
+ }
+ pub(crate) fn bytes(&self) -> u64 {
         self.buffer_bytes() + self.texture_bytes
     }
     pub(crate) fn buffer_bytes(&self) -> u64 {

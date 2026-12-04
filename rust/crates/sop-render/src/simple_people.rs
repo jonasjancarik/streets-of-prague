@@ -229,8 +229,8 @@ pub struct ReadySimplePeople {
     _layout: wgpu::BindGroupLayout,
     _empty_layout: wgpu::BindGroupLayout,
     empty: wgpu::BindGroup,
-    legacy: wgpu::RenderPipeline,
-    source: Option<wgpu::RenderPipeline>,
+    legacy: crate::sun_shadows::Pipeline,
+    source: Option<crate::sun_shadows::Pipeline>,
     frame: Frame,
 }
 impl ReadySimplePeople {
@@ -297,6 +297,32 @@ impl ReadySimplePeople {
         stats.simple_person_instances += self.frame.status.visible as u64;
         stats.triangles += u64::from(self.count) * self.frame.status.visible as u64 / 3;
     }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+    ) {
+        if self.frame.status.visible == 0 {
+            return;
+        }
+        p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if source {
+            self.source.as_ref().unwrap()
+        } else {
+            &self.legacy
+        }));
+        p.set_bind_group(1, &self.bind, &[]);
+        if source {
+            p.set_bind_group(2, &self.empty, &[]);
+        }
+        p.set_vertex_buffer(0, self.parts.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        p.draw_indexed(0..self.count, 0, 0..self.frame.status.visible as u32);
+        stats.actor_draws += 1;
+        stats.simple_person_draws += 1;
+        stats.simple_person_instances += self.frame.status.visible as u64;
+        stats.triangles += u64::from(self.count) * self.frame.status.visible as u64 / 3;
+    }
 }
 fn pipeline(
     r: &Renderer,
@@ -305,7 +331,7 @@ fn pipeline(
     empty: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
-) -> wgpu::RenderPipeline {
+) -> crate::sun_shadows::Pipeline {
     let mut groups = vec![Some(&r.camera_layout), Some(layout)];
     if let Some(s) = shared {
         groups.extend([Some(empty), Some(s)]);
@@ -322,8 +348,7 @@ fn pipeline(
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
     const ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0=>Uint32];
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("retained source simple people"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

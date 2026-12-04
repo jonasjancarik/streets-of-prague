@@ -220,8 +220,15 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
   const readUniforms=(s,draw=false)=>{for(const row of policeUniforms(s,draw)){const k=`${s.physics?.epoch}/${row.avatar_id}/${key(row.id)}`,old=uniforms.get(k);assert(uniforms.size<64||old,'bounded actual police uniform receipts');uniforms.set(k,{...row,drawn:row.drawn||!!old?.drawn});}};
   const shot=async(...args)=>{const value=await capture(...args);readUniforms(value,true);return value;};
   const step=async(input,count)=>{const value=await advance(input,count);if(trackPin)pin.read(value);finite.read(value);readUniforms(value);return value;};let s=await call({op:'status'});const money=s.progress.money,requireFinite=!!s.physics?.r2_requested;
-  const door=nearestFrontDoor(s);await walkSourceRoute(c,{goal:door,label:'police-original-door',endpointGap:1.5,arrived:v=>Math.hypot(v.game.walker.x-door[0],v.game.walker.y-door[1])<.45,guard:v=>assert(!v.game.driving)});
-  s=await call({op:'status'});assert(originalCarGap(s)<=1.8);s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);let body=originalHatch(s);const initialBody=body;
+  let body;
+  for(let attempt=0;attempt<3&&!body;attempt++){
+   const door=nearestFrontDoor(s);await walkSourceRoute(c,{goal:door,label:'police-original-door-'+attempt,endpointGap:1.5,arrived:v=>Math.hypot(v.game.walker.x-door[0],v.game.walker.y-door[1])<.45,guard:v=>assert(!v.game.driving)});
+   s=await call({op:'status'});assert(originalCarGap(s)<=1.8);s=await call({op:'interact'});
+   for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);
+   if(s.game.driving&&!s.game.boarding.play)body=originalHatch(s);else{assert(!s.game.boarding.play,'ordinary entry still active after bounded wait');mark('police-moving-door-entry-retry-'+attempt,s);}
+  }
+  assert(body,'ordinary entry could not catch the moving Original Hatch');const initialBody=body;
+  if(c.takePolice&&s.startup_stock?.hatch_constructor_draws){s=await shot('source-original-hatch-eye','eye');assert.equal(s.cockpit.refusal,null);assert.equal(s.cockpit.body,'OriginalHatch');assert(s.cockpit.hide_self&&s.cockpit.hide_own_glazing&&s.game.car.variant?.name);assert.equal(s.player_vehicle.paint,s.startup_stock.hatch_paint);const paint=s.startup_stock.hatch_paint;const linear=[1,3,5].map(i=>{const v=parseInt(paint.slice(i,i+2),16)/255;return v<.04045?v/12.92:((v+.055)/1.055)**2.4;});assert(linear.every((v,i)=>Math.abs(v-s.hatch_pose.paint[i])<1e-6),'Original picture does not use actual Source paint');s=await call({op:'view',view:'third'});}
   assert([1,2,3].includes(responseStars)&&(!stopAfterCrime||twoStars));let wait=0;const until=Date.now()+60000;while(!s.police?.initialized||!s.police.gpu_ready||!s.police.runtime.patrols.length){assert(Date.now()<until&&wait<3600,`genuine patrol admission unavailable: ${JSON.stringify(s.police)}`);assert(!s.police.error&&!s.police.gpu_error);s=await step({handbrake:true},6);wait+=6;await sleep(10);}
   const first=structuredClone(police(s).runtime.patrols[0]),id=first.id,rows=[],routes=[];assert(Number.isSafeInteger(id.slot)&&Number.isSafeInteger(id.generation));mark('police-natural-patrol-pinned',s);pin=patrolPin(first);pin.read(s);trackPin=true;
   let way,wayOwnership=null,segment=1,goal=null,queries=0,steps=0,stalled=0,hitCopNotice=null,best=[s.game.car.x,s.game.car.y],aligned=false,localApproach=false;const backoffs=[],alignments=[];
@@ -314,7 +321,7 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
   let stopped=0;while(!s.police.arrest.active&&speed(s)>.1&&stopped<600){s=await step({handbrake:true},1);stopped++;}assert(speed(s)<.1||s.police.arrest.active,'ordinary Hatch did not stop');
   let elapsed=0,recovered=false,officer=null,trap=null,reposition=null;const phases=[];const arrestUntil=Date.now()+150000;
   while(s.police.arrest.busted===0||s.police.arrest.active){assert(Date.now()<arrestUntil&&elapsed<10800,'real officer/arrest arrival did not complete');const p=police(s);
-    if(p.runtime.officers.length&&!officer){officer=structuredClone(p.runtime.officers[0]);assert.deepEqual(officer.look,{hex:[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],sleeves:true});await shot('police-officer-third','third');await shot('police-officer-top','overhead');s=await call({op:'status'});}
+    if(p.runtime.officers.length&&!officer){officer=structuredClone(p.runtime.officers[0]);assert.deepEqual(officer.look,{hex:[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],sleeves:true});await shot('police-officer-third','third');await shot('police-officer-top','overhead');s=await call({op:'status'});if(c.takePolice)return c.takePolice(c,s,officer);}
     if(p.arrest.active&&!recovered){assert(p.arrest.kept!==null,'occupied arrest did not retain the actual body');s=await recover(s);recovered=true;}
     if(phases.at(-1)?.phase!==s.police.arrest.phase){phases.push({phase:s.police.arrest.phase,clock:s.progress.clock,point:[s.game.walker.x,s.game.walker.y],kept:s.police.arrest.kept});mark(`police-arrest-${s.police.arrest.phase??'arrival'}`,s);}
     const count=s.police.arrest.active?1:6;

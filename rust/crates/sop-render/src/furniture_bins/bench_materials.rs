@@ -7,7 +7,7 @@ pub(crate) struct BenchMaterials {
     scene: Arc<()>,
     renderer: Arc<()>,
     generation: u64,
-    pipelines: [wgpu::RenderPipeline; 2],
+    pipelines: [crate::sun_shadows::Pipeline; 2],
     pose_bind: wgpu::BindGroup,
     material_bind: wgpu::BindGroup,
     poses: wgpu::Buffer,
@@ -69,6 +69,20 @@ impl BenchMaterials {
         count: u32,
     ) {
         pass.set_pipeline(&self.pipelines[usize::from(!street)]);
+        pass.set_bind_group(1, &self.pose_bind, &[]);
+        pass.set_bind_group(2, &self.material_bind, &[]);
+        pass.set_vertex_buffer(0, vertices.slice(..));
+        pass.draw(0..if street { 3180 } else { 324 }, start..start + count);
+    }
+    pub fn draw_sun_shadow<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        street: bool,
+        vertices: &'a wgpu::Buffer,
+        start: u32,
+        count: u32,
+    ) {
+        pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[usize::from(!street)]));
         pass.set_bind_group(1, &self.pose_bind, &[]);
         pass.set_bind_group(2, &self.material_bind, &[]);
         pass.set_vertex_buffer(0, vertices.slice(..));

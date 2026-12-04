@@ -92,14 +92,7 @@ impl App {
             .startup_stock
             .as_mut()
             .context("startup selection absent")?;
-        let mut player = stock.prepare(
-            stream.index(),
-            &stream.navigation,
-            u64::from(self.scene_epoch),
-            target,
-            &mut game,
-            &world,
-        )?;
+        anyhow::ensure!(stock.ready(stream.index(),&stream.navigation,u64::from(self.scene_epoch),target,&world)?,"Source startup readiness changed");
         let foot = stock.foot().context("Source startup foot absent")?;
         game.walker.x = foot[0];
         game.walker.y = foot[1];
@@ -110,6 +103,7 @@ impl App {
         let trams =
             self.construct_tram_candidate(self.scene_epoch, &self.progress.clock, &mut random)?;
         let stock = self.startup_stock.as_mut().unwrap();
+        let mut player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch),target),&mut game,&world,&mut random)?;
         let starter = prepare_starter(stock, &stream.navigation, &ids, &world, &mut random)?;
         let mut motion = None;
         attach_starter(&mut motion, starter, &world)?;

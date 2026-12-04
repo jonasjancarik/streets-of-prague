@@ -42,3 +42,33 @@ impl Queries {
         Ok(self.values.iter().any(|q|q.bounds.intersects(&bounds)||q.collider.zip(previous).is_some_and(|(a,p)|b.world.narrow_phase.contact_pair(a,p).is_some())))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actors::{Key,Primitive,Snapshot};
+    use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits}};
+    #[test]
+    fn full_logical_roster_keeps_real_prop_and_walker_queries_without_nearest_clipping(){
+        let budget=GraphBudget::new(GraphLimits::default());
+        let ids=CityIds::new_with_crowd_pool(&budget,1024,1216).unwrap();
+        let people=ids.crowd_pool().unwrap();
+        let leases:Vec<_>=(0..1200).map(|_|people.allocate().unwrap()).collect();
+        let mut backend=Backend::new();
+        let body=backend.insert_prop([0.5,1.,0.5],[0.,1.,0.],[0.,0.,0.,1.],8.);
+        let mut queries=Queries::default();
+        queries.begin(&backend,std::iter::empty(),std::iter::once(body),1,1).unwrap();
+        let person=|i:usize,x:f64|Snapshot{key:Key::Person(leases[i].id()),primitive:Primitive::Capsule{radius:0.3,half_segment:0.5,offset:0.8},matrix:glam::DMat4::from_translation(glam::DVec3::new(x,0.,0.)).to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.};
+        let selected=(0..1200).filter(|&i|queries.relevant(&backend,&person(i,i as f64-600.),None,1,1).unwrap()).count();
+        assert_eq!(selected,1);
+        assert!(queries.unknown_relevant(&backend,[0.,0.],0.3,None,1,1).unwrap());
+        assert!(!queries.unknown_relevant(&backend,[30.,0.],0.3,None,1,1).unwrap());
+        let mut walker=person(0,20.);walker.key=Key::Walker;
+        queries.snapshot(&backend,&walker,1,1).unwrap();
+        assert!(queries.relevant(&backend,&person(0,20.),None,1,1).unwrap(),"no-car Walker query is still required");
+        let dense=(0..50).filter(|&i|queries.relevant(&backend,&person(i,0.),None,1,1).unwrap()).count();
+        assert_eq!(dense,50);assert!(dense>actors::contact_capacity::CROWD_PEOPLE,"the host must hold the whole genuine dense set before solve, never select nearest48");
+        assert_eq!(queries.relevant(&backend,&person(0,0.),None,1,2),Err(Error::ForeignSource));
+        assert_eq!(ids.active(),0);assert_eq!(people.active(),1200);
+    }
+}

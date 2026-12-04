@@ -269,8 +269,8 @@ pub struct ReadyMetroMarkers {
     textures: mips::Textures,
     _sampler: wgpu::Sampler,
     _icon_sampler: wgpu::Sampler,
-    legacy: [wgpu::RenderPipeline; 4],
-    pipelines: Option<[wgpu::RenderPipeline; 4]>,
+    legacy: [crate::sun_shadows::Pipeline; 4],
+    pipelines: Option<[crate::sun_shadows::Pipeline; 4]>,
     frame: Frame,
     plan: PreparationPlan,
 }
@@ -346,6 +346,44 @@ impl ReadyMetroMarkers {
             stats.metro_marker_detailed_instances += self.frame.status.detailed as u64;
         }
     }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+        transparent: bool,
+    ) {
+        if self.frame.status.visible == 0 || transparent && self.frame.status.street {
+            return;
+        }
+        let pipelines = if source {
+            self.pipelines.as_ref().unwrap()
+        } else {
+            &self.legacy
+        };
+        self.bind(p);
+        let parts: &[usize] = if transparent {
+            &[3]
+        } else if self.frame.status.street {
+            &[0]
+        } else {
+            &[2]
+        };
+        for &role in parts {
+            let range = self.source.ranges()[role].clone();
+            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[role]));
+            p.draw_indexed(range.clone(), 0, 0..self.frame.status.visible as u32);
+            stats.actor_draws += 1;
+            stats.metro_marker_draws += 1;
+            stats.metro_marker_transparent_draws += u64::from(transparent);
+            stats.triangles +=
+                u64::from(range.end - range.start) * self.frame.status.visible as u64 / 3;
+        }
+        if !transparent {
+            stats.metro_marker_instances += self.frame.status.visible as u64;
+            stats.metro_marker_detailed_instances += self.frame.status.detailed as u64;
+        }
+    }
 }
 fn pipeline(
     r: &Renderer,
@@ -354,11 +392,10 @@ fn pipeline(
     role: usize,
     source: bool,
     samples: u32,
-) -> wgpu::RenderPipeline {
+) -> crate::sun_shadows::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 5] =
         wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2,4=>Uint32];
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("source MetroMarker family"),
             layout: Some(layout),
             vertex: wgpu::VertexState {

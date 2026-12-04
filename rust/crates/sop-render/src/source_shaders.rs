@@ -269,10 +269,14 @@ pub fn atmosphere_shader(f: Family) -> Result<String> {
     };
     ensure!(count == expected, "source fragment fog membership changed");
     let lamp=crate::street_lamps::WGSL;
+    let sun=crate::sun_shadows::WGSL;
     s=s.replace("return base_lambert(color,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),source_cloud(world),1.);","return base_lambert(color,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),source_cloud(world),1.)+color*source_lamp_light(world,n,false);");
     s=s.replace("+color*max(in.lit,0.)*1.6;","+color*max(in.lit,0.)*1.6+color*source_lamp_light(in.world,n,false);");
     s=s.replace("source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),diffuse,ss,ms);","source_indirect_diffuse(base_hemi(n,light.sky.xyz,light.ground.xyz),diffuse,ss,ms)+diffuse*source_lamp_light(world,n,false);");
-    Ok(format!("{ATMOSPHERE_BINDINGS}\n{lamp}\n{s}"))
+    s=s.replace("let cloud=source_cloud(in.world);","let cloud=source_cloud(in.world)*source_sun_visibility(in.world,n);");
+    s=s.replace("light.radiance.xyz*source_cloud(world)","light.radiance.xyz*source_cloud(world)*source_sun_visibility(world,n)");
+    s=s.replace("source_cloud(world),1.)", "source_cloud(world)*source_sun_visibility(world,n),1.)");
+    Ok(format!("{ATMOSPHERE_BINDINGS}\n{lamp}\n{sun}\n{s}"))
 }
 #[cfg(test)]
 mod tests {
