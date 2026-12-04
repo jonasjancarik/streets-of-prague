@@ -163,7 +163,9 @@ fn pipeline(
                 } else {
                     wgpu::PrimitiveTopology::TriangleList
                 },
-                cull_mode: Some(wgpu::Face::Back),
+                // The heads' flat upward glow is Source mirroredGlow, DoubleSide:
+                // seen from below (the street, and the wet-street mirror) as well.
+                cull_mode: if mode == 2 { None } else { Some(wgpu::Face::Back) },
                 ..Default::default()
             },
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -230,6 +232,27 @@ impl Ready {
         stats: &mut DrawStats,
         transparent: bool,
     ) {
+        self.draw_layer(p, stats, transparent, false);
+    }
+    /// Source MIRROR_LAYER only (lamps.ts): the lamp models with their close
+    /// lanterns and panes (closeLanterns copies the layers), knocked-down
+    /// posts (the same model meshes) and the heads' glows. Banners and the
+    /// hung cables are not mirrored.
+    pub(crate) fn draw_mirrored<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        transparent: bool,
+    ) {
+        self.draw_layer(p, stats, transparent, true);
+    }
+    fn draw_layer<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        transparent: bool,
+        mirror: bool,
+    ) {
         p.set_bind_group(1, &self.bind, &[]);
         for (part, range) in self.parts.iter().zip(&self.ranges) {
             if range.is_empty() {
@@ -260,11 +283,13 @@ impl Ready {
         }
         if !transparent {
             self.posts.draw(self,p,stats);
-            self.banners.draw(p,stats);
+            if !mirror {
+                self.banners.draw(p,stats);
+            }
             stats.street_lamp_models += self.status.models as u64;
             stats.street_lamp_close += self.status.close as u64;
         }
-        if transparent && self.status.cable_vertices > 0 {
+        if transparent && !mirror && self.status.cable_vertices > 0 {
             p.set_pipeline(&self.cable_pipeline);
             p.set_vertex_buffer(0, self.cables.slice(..));
             p.draw(0..self.status.cable_vertices as u32, 0..1);

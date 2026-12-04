@@ -111,6 +111,8 @@ pub struct SourceFramePacket {
     street_lamps:Option<crate::street_lamps::Input>,
     sun_shadows:Option<crate::sun_shadows::Input>,
     post:Option<crate::source_post::PostFrame>,
+    /// Source wet-street mirror (mirror.ts renderMirror) for this camera/extent.
+    mirror:Option<crate::source_mirror::MirrorFrame>,
 }
 /// Native presentation policy after the existing HDR grade/OETF. Photo UI is
 /// outside Source's canvas; a clean exported framebuffer includes neither HUD
@@ -183,6 +185,7 @@ impl SourceFramePacket {
             native_passages:false,
             native_setts:false,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,street_lamps:None,sun_shadows:None,
             post:None,
+            mirror:None,
         })
     }
     /// Source High/Ultra postprocessing for this exact camera/extent/grade.
@@ -213,6 +216,25 @@ impl SourceFramePacket {
     }
     pub fn post(&self) -> Option<&crate::source_post::PostFrame> {
         self.post.as_ref()
+    }
+    /// Source renderMirror for this exact camera and drawing buffer: the camera
+    /// reflected in the plane at `ground` (main.ts camGround). The caller has
+    /// applied the gate (Full mirror chosen, ground wet > 0.02, ground ready).
+    pub fn with_mirror(mut self, camera: Camera, extent: SourceExtent, ground: f64) -> Result<Self> {
+        ensure!(self.atmosphere.is_some(), "mirror requires the same Source atmosphere frame");
+        // Only the Source ground materials read it; without their frame nothing would.
+        if self.native_asphalt.is_none() {
+            return Ok(self);
+        }
+        self.mirror = Some(crate::source_mirror::MirrorFrame::new(
+            crate::source_mirror::ViewInput { eye: camera.eye, target: camera.target, up: camera.up, fov: camera.fov, near: camera.near },
+            [extent.width, extent.height],
+            ground,
+        )?);
+        Ok(self)
+    }
+    pub fn mirror(&self) -> Option<&crate::source_mirror::MirrorFrame> {
+        self.mirror.as_ref()
     }
     pub fn with_overlays(mut self, overlays: SourceOverlays) -> Self {
         self.overlays = overlays;
@@ -530,6 +552,9 @@ pub struct ReadySourceTarget {
     /// Bloom chain for this exact extent, present when post was installed
     /// before this target was prepared (startup, resize and recovery order).
     post: Option<crate::source_post::PostTargets>,
+    /// Wet-street mirror textures (half size) and the ground's binding to them,
+    /// present when the mirror owner was installed before this target.
+    mirror: Option<crate::source_mirror::MirrorTarget>,
 }
 impl ReadySourceTarget {
     pub const fn sample_count(&self) -> u32 {
@@ -548,6 +573,16 @@ impl ReadySourceTarget {
     }
     pub const fn extent(&self) -> SourceExtent {
         self.extent
+    }
+    /// This target owns Source wet-street mirror textures.
+    pub fn mirror_ready(&self) -> bool {
+        self.mirror.is_some()
+    }
+    pub fn mirror_texture_bytes(&self) -> u64 {
+        self.mirror.as_ref().map_or(0, crate::source_mirror::MirrorTarget::bytes)
+    }
+    pub fn mirror_extent(&self) -> Option<[u32; 2]> {
+        self.mirror.as_ref().map(crate::source_mirror::MirrorTarget::extent)
     }
     pub const fn texture_bytes(&self) -> u64 {
         self.bytes
@@ -1195,6 +1230,7 @@ impl Renderer {
             }
             None => None,
         };
+        let mirror = self.prepare_mirror_target([extent.width, extent.height], scene.samples)?;
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
@@ -1216,7 +1252,7 @@ impl Renderer {
             color: render_view,
             resolve: (scene.samples > 1).then_some(color_view),
             depth: depth_view,
-            output,local_mist_depth,post,
+            output,local_mist_depth,post,mirror,
         })
     }
     pub fn draw_source_frame(
@@ -1516,6 +1552,37 @@ impl Renderer {
             }
             None => None,
         };
+        // Source renderMirror: owner, this target's textures and the same extent,
+        // the ground's frame (with the lamps' actual `on`) built before any write.
+        let mirror = match packet.mirror.as_ref() {
+            Some(frame) => {
+                let m = self.source_mirror.as_ref().context("Source mirror requested without its installed owner")?;
+                m.check(&self.lighting_owner)?;
+                ensure!(m.sample_count() == source.samples, "mirror/scene sample count mismatch");
+                ensure!(source.atmosphere_token.is_some() && self.shared_atmosphere.is_some(), "mirror requires the coherent atmosphere scene");
+                let t = target.mirror.as_ref().context("Source mirror requested but this target has no mirror textures")?;
+                m.check_target(t, frame)?;
+                ensure!(self.ground_mirror.is_some(), "mirror requested without the ground hook");
+                let lamp_on = packet.street_lamps.map_or(0., |l| l.uniform.control[1]);
+                let ground = crate::source_mirror::GroundMirrorUniform::drawn(frame, lamp_on)?;
+                Some((m, t, frame, ground))
+            }
+            None => None,
+        };
+        // The reflected StoneTransforms/signal View (families that project
+        // through their own uniforms), built and bound before any write.
+        let mirror_families = match mirror {
+            Some((m, _, frame, _)) => Some(m.prepare_families(&self.device, frame, stone.map(|(kit, f, _)| (kit, f)), self.signal_heads.as_ref())?),
+            None => None,
+        };
+        // Every Source ground material binds the ground hook at group 2: this
+        // target's drawn mirror, or the "off" binding (Source MIRROR = 0).
+        let ground_bind = if asphalt.is_some() || land_use.is_some() {
+            let g = self.ground_mirror.as_ref().context("Source ground materials without their mirror hook")?;
+            Some(mirror.map_or(&g.off, |(_, t, _, _)| &t.ground))
+        } else {
+            None
+        };
         // All owner/token/profile/output/camera checks precede query reservation
         // and uniform writes. Keep the shared ring locked through submission/map.
         let mut timer_guard =
@@ -1543,6 +1610,18 @@ impl Renderer {
         if let Some((p, _, frame)) = post {
             stats.upload_bytes += p.upload(&self.queue, frame);
             stats.upload_calls += 1;
+        }
+        // The reflected camera has its own buffer: the scene camera written
+        // above is never rewritten between the mirror and the scene passes.
+        let mut mirror_family_upload = (0u64, 0u64);
+        if let Some((m, _, frame, ground)) = mirror {
+            stats.upload_bytes += m.upload(&self.queue, frame) + self.upload_ground_mirror(&ground);
+            stats.upload_calls += 2;
+            if let Some(u) = &mirror_families {
+                mirror_family_upload = m.upload_families(&self.queue, u);
+                stats.upload_bytes += mirror_family_upload.0;
+                stats.upload_calls += mirror_family_upload.1;
+            }
         }
         if let Some(atmospheric) = packet.atmospheric() {
             self.queue.write_buffer(
@@ -1576,6 +1655,9 @@ impl Renderer {
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
+        if let (Some((m, mt, frame, _)), Some(families)) = (mirror, mirror_families.as_ref()) {
+            self.encode_mirror(&mut encoder, source, m, mt, frame, families, packet, MirrorFacades { stone, display, windows, masonry, metals, finish, paint, shop_signs }, &mut stats);
+        }
         {
             let bg = packet.background;
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1642,6 +1724,7 @@ impl Renderer {
                     stats.triangles += u64::from(*count) / 3;
                 }
                 if let Some(kit) = land_use {
+                    if let Some(g)=ground_bind{pass.set_bind_group(2,g,&[]);stats.ground_mirror_binds+=u64::from(mirror.is_some());}
                     for (ticket,page) in self.pages.iter().filter(|(_,p)| p.ready && p.land_source) {
                         let pair=water.and_then(|w|packet.mapped_water.and_then(|input|w.active_pair(*ticket,page,input)));
                         for (chunk_id,chunk) in page.chunks.iter().enumerate().filter(|(_,c)| c.role == sop_world::render_roles::Role::GroundBase) {
@@ -1714,6 +1797,10 @@ impl Renderer {
                                     &[],
                                 );
                             }
+                            // Source ground materials read the wet mirror at group 2; every
+                            // other family here keeps its empty group 2.
+                            let ground_kit=(chunk.material==sop_world::MaterialFamily::Pavement&&pavement.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaSetts)&&setts.is_some())||(matches!(chunk.material,sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::ShelteredAsphalt)&&asphalt.is_some());
+                            match (ground_kit,ground_bind) {(true,Some(g))=>{pass.set_bind_group(2,g,&[]);stats.ground_mirror_binds+=u64::from(mirror.is_some());}_=>pass.set_bind_group(2,&source.empty,&[])}
                             material_state = state;
                         }
                         pass.set_vertex_buffer(0, chunk.vertices.slice(..));
@@ -1729,6 +1816,7 @@ impl Renderer {
                         stats.triangles += u64::from(chunk.count) / 3;
                     }
                 }
+                pass.set_bind_group(2, &source.empty, &[]);
                 let mut facade_state = None;
                 for (chunk,is_board) in self.pages.values().filter(|p|p.ready).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).map(|c|(c,false)).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|(&p.chunk,true)))) {
                         stats.world_chunks += 1;
@@ -2151,6 +2239,8 @@ impl Renderer {
                 + volume_upload.0 + if packet.precipitation.is_some(){crate::precipitation::FRAME_UPLOAD_BYTES}else{0}
                 + if post.is_some(){crate::source_post::UNIFORM_BYTES}else{0}
                 + if post.is_some_and(|(_,_,f)|f.ambient.is_some()){crate::source_post::AMBIENT_FRAME_BYTES}else{0}
+                + if mirror.is_some(){crate::source_mirror::CAMERA_BYTES+crate::source_mirror::GROUND_UNIFORM_BYTES}else{0}
+                + mirror_family_upload.0
                 + if packet.atmospheric().is_some(){32}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
@@ -2164,6 +2254,8 @@ impl Renderer {
                 + volume_upload.1 + 2*u64::from(packet.precipitation.is_some())
                 + u64::from(post.is_some())
                 + u64::from(post.is_some_and(|(_,_,f)|f.ambient.is_some()))
+                + 2*u64::from(mirror.is_some())
+                + mirror_family_upload.1
                 + u64::from(packet.atmospheric().is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())
@@ -2175,6 +2267,128 @@ impl Renderer {
     }
 }
 
+
+/// The facade material kits the scene pass resolved (and checked) this frame.
+#[derive(Clone, Copy)]
+pub(crate) struct MirrorFacades<'a> {
+    stone: Option<(&'a crate::native_stone::ReadyNativeStone, &'a crate::native_stone::NativeStoneFrame, &'a Arc<()>)>,
+    display: Option<(&'a crate::native_display::ReadyNativeDisplay, &'a crate::native_display::NativeDisplayFrame, &'a crate::native_stone::ReadyNativeStone)>,
+    windows: Option<(&'a crate::native_windows::ReadyNativeWindow, &'a crate::native_windows::NativeWindowFrame, &'a crate::native_stone::ReadyNativeStone)>,
+    masonry: Option<(&'a crate::native_masonry::ReadyNativeMasonry, &'a crate::native_stone::ReadyNativeStone)>,
+    metals: Option<(&'a crate::native_metals::ReadyNativeMetals, &'a crate::native_stone::ReadyNativeStone, &'a crate::native_windows::ReadyNativeWindow)>,
+    finish: Option<(&'a crate::native_finish::ReadyNativeFinish, &'a crate::native_stone::ReadyNativeStone, &'a crate::native_windows::ReadyNativeWindow)>,
+    paint: Option<(&'a crate::native_paint::ReadyNativePaint, &'a crate::native_stone::ReadyNativeStone, &'a crate::native_windows::ReadyNativeWindow)>,
+    shop_signs: Option<(&'a crate::native_shop_signs::ReadyNativeShopSigns, &'a crate::native_stone::ReadyNativeStone)>,
+}
+
+impl Renderer {
+ /// Source renderMirror (mirror.ts drawPlane), encoded before the scene pass:
+ /// only what Source marks `mirrored` (MIRROR_LAYER), from the reflected camera
+ /// (its own uniform and bind group), into this target's half-size mirror,
+ /// cleared transparent with no sky so the ground keeps its sky where nothing
+ /// stands. Ground, water, weather, people, furniture, wires and landmarks are
+ /// not on that layer. Its draws are counted apart from the scene's.
+ ///
+ /// Visibility is the mirror's own, never the scene camera's culled sets:
+ /// facades are culled by the reflected camera; distant traffic draws every
+ /// instance (its unculled caster ranges); near/police cars, services, trams,
+ /// two-wheelers, lamps and signals draw every staged instance (their staging
+ /// is distance/owner based, not frustum based, as Source's InstancedMeshes
+ /// are frustum-culled only as a whole); trees keep Source trees.ts' CPU
+ /// selection, which reads only the eye's x/z, the horizontal direction, its
+ /// |y| and the field of view, all unchanged by the reflection. Families that
+ /// project through their own uniforms (facade StoneTransforms, signal View)
+ /// read the reflected copies the mirror owner wrote, never the scene's.
+ #[allow(clippy::too_many_arguments, reason = "the scene pass's resolved owners, passed through unchanged")]
+ fn encode_mirror(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,mt:&crate::source_mirror::MirrorTarget,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats){
+  let Some(shared)=self.shared_atmosphere.as_ref().map(|a|&a.bind) else{return;};
+  let vp=frame.view_projection;let mut d=DrawStats::default();let(mut facades,mut culled,mut typed_draws)=(0u64,0u64,0u64);
+  let MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs}=kits;
+  let binds=m.binds();
+  let facade_bind=binds.facade().filter(|_|families.facade_ready());
+  let signal_bind=binds.signal().filter(|_|families.signal_ready());
+  {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{
+    label:Some("Source wet-street mirror: MIRROR_LAYER from the reflected camera"),
+    color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&mt.color,depth_slice:None,resolve_target:mt.resolve.as_ref(),ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),store:if mt.resolve.is_some(){wgpu::StoreOp::Discard}else{wgpu::StoreOp::Store}}})],
+    depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&mt.depth,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Discard}),stencil_ops:None}),
+    timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
+  pass.set_bind_group(0,m.camera_bind(),&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,shared,&[]);
+  // Buildings and walls (tiles.ts, streetFacades.ts, their shop boards): the
+  // reflected camera's own culling, so what the scene camera leaves out (above
+  // the top of the screen) still shows in the puddles.
+  let mut facade_state=None;
+  for chunk in self.pages.values().filter(|p|p.ready).flat_map(|p|p.stone.iter().chain(p.close.iter().flat_map(|c|&c.parts))).chain(self.frontage_boards.iter().flat_map(|b|b.parts.iter().map(|p|&p.chunk))){
+   if !chunk.visibility.visible(self.world_view.0,self.world_view.1){continue;}
+   if !chunk.visible(vp){culled+=1;continue;}
+   use sop_world::facade_route::FacadeFamily as F;
+   // A typed kit projects through its group-2 StoneTransforms: only with the
+   // reflected copy bound, else the plain world material (group 0) draws it.
+   let typed=facade_bind.is_some()&&match chunk.family{F::Stone=>stone.is_some(),F::Display=>display.is_some(),F::Atlas|F::Shell|F::Shelter|F::RoofClutter=>windows.is_some(),F::Masonry=>masonry.is_some(),F::Metal=>metals.is_some(),F::Finish=>finish.is_some(),F::Paint=>paint.is_some(),F::ShopSign=>shop_signs.is_some()};
+   let state=(chunk.family,typed);
+   if facade_state!=Some(state){
+    match chunk.family{
+     F::Stone if typed=>stone.unwrap().0.bind(&mut pass),
+     F::Display if typed=>{let(kit,_,stone)=display.unwrap();kit.bind(&mut pass,stone);}
+     F::Shell|F::Shelter if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
+     F::RoofClutter if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
+     F::Atlas if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind(&mut pass,stone);}
+     F::Masonry if typed=>{let(kit,stone)=masonry.unwrap();kit.bind(&mut pass,stone);}
+     F::Metal if typed=>{let(kit,stone,windows)=metals.unwrap();kit.bind(&mut pass,stone,windows);}
+     F::Finish if typed=>{let(kit,stone,windows)=finish.unwrap();kit.bind(&mut pass,stone,windows);}
+     F::ShopSign if typed=>{let(kit,stone)=shop_signs.unwrap();kit.bind(&mut pass,stone);}
+     F::Paint if typed=>{let(kit,stone,windows)=paint.unwrap();kit.bind(&mut pass,stone,windows);}
+     _=>{pass.set_pipeline(&source.world[0]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+    }
+    // Every typed bind above ends on the kit's own (scene) transforms.
+    if typed&&let Some(b)=facade_bind{pass.set_bind_group(2,b,&[]);}
+    facade_state=Some(state);
+   }
+   chunk.draw(&mut pass,typed);facades+=1;typed_draws+=u64::from(typed);d.triangles+=u64::from(chunk.count)/3;
+  }
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  // Lamps (lamps.ts models, close lanterns, knocked posts; no banners or
+  // cables) and signals (signals.ts poles/boxes/lamps, reflected View).
+  if packet.street_lamps.is_some()&&let Some(l)=&self.street_lamps{l.draw_mirrored(&mut pass,&mut d,false);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let (Some(heads),Some(b))=(&self.signal_heads,signal_bind){let mut c=crate::signal_heads::DrawCounts::default();heads.draw_from(&mut pass,&mut c,b);d.triangles+=c.triangles;stats.mirror_signal_heads=c.heads;pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  // Road vehicles (CarPool, every kind) and trams. Distant traffic: every
+  // instance (its unculled caster ranges), not only those the scene camera kept.
+  if let (Some(cars),Some(pipeline))=(&self.city_cars,source.traffic.as_ref()){cars.draw_sun_shadow(&mut pass,pipeline,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(cars)=&self.near_city_cars{cars.draw(&mut pass,&mut d,true,false);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(cars)=&self.police_cars{cars.draw(&mut pass,&mut d,true,false);pass.set_bind_group(2,&source.empty,&[]);}
+  if self.draw_formed_sedan(&mut pass,&mut d,false){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if self.draw_formed_coupe(&mut pass,&mut d,false){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.bus_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.heavy_road{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.ambulance_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.fire_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.tram_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  // Two-wheelers (CarPool's bikes/motorbikes and their parcels) and cycleCranks.
+  if let Some(cycles)=&self.city_cycles{cycles.draw(&mut pass,&mut d,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if self.draw_mirror_hatch(&mut pass,source,false,&mut d){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  // Trees (vegetation.ts).
+  if let Some(trees)=&self.standing_trees{trees.draw(&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  // Glazing, then the lamps' panes and upward glows (mirroredGlow), last as in the scene.
+  if let Some(cars)=&self.near_city_cars{cars.draw(&mut pass,&mut d,true,true);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(cars)=&self.police_cars{cars.draw(&mut pass,&mut d,true,true);pass.set_bind_group(2,&source.empty,&[]);}
+  if self.draw_formed_sedan(&mut pass,&mut d,true){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if self.draw_formed_coupe(&mut pass,&mut d,true){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if self.draw_mirror_hatch(&mut pass,source,true,&mut d){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if packet.street_lamps.is_some()&&let Some(l)=&self.street_lamps{l.draw_mirrored(&mut pass,&mut d,true);}
+  }
+  stats.mirror_passes=1;stats.mirror_facade_draws=facades;stats.mirror_culled=culled;stats.mirror_triangles=d.triangles;
+  stats.mirror_typed_facade_draws=typed_draws;stats.mirror_lamp_glows=d.street_lamp_glows;stats.mirror_cycle_instances=d.city_cycle_instances;
+ }
+ /// The Hatch body owners in the mirror, exactly as the scene pass draws them
+ /// (opaque whenever shown, glass unless the cockpit hides it). The one place
+ /// to adapt when the Hatch owners/pipelines change shape (Root's
+ /// SourceActors::{PortableCanonical, NativeDetailed} and optional pipelines:
+ /// draw every alive owner whose pipeline exists, never unwrap).
+ fn draw_mirror_hatch<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,source:&'a ReadySourceScene,glass:bool,d:&mut DrawStats)->bool{
+  let Some(hatch)=self.hatch.as_ref() else{return false;};
+  if !self.original_hatch_visible||(glass&&self.original_hatch_cockpit){return false;}
+  hatch.draw_with(pass,glass,d,&source.hatch[usize::from(glass)]);true
+ }
+}
 
 impl Renderer {
  fn encode_sun_shadows(&self,encoder:&mut wgpu::CommandEncoder,packet:&SourceFramePacket,stats:&mut DrawStats)->Result<()> {

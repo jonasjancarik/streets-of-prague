@@ -12,6 +12,13 @@ pub struct DrawStats {
     /// Source post: passes encoded (bloom, GTAO), output through post (0/1), motion blur
     /// active (0/1), ambient shading (GTAO + denoise) drawn (0/1).
     pub post_passes:u64,pub post_output:u64,pub post_motion_blur:u64,pub post_ambient:u64,
+    /// Source wet-street mirror: passes (0/1), facade/wall draws and all mirrored triangles, facade
+    /// chunks it culled by its own reflected camera, and Source ground material
+    /// binds that read a drawn mirror this frame.
+    pub mirror_passes:u64,pub mirror_facade_draws:u64,pub mirror_triangles:u64,pub mirror_culled:u64,pub ground_mirror_binds:u64,
+    /// Of those: facade draws through the reflected StoneTransforms (typed kits);
+    /// signal heads, lamp glow quads (DoubleSide) and two-wheelers mirrored.
+    pub mirror_typed_facade_draws:u64,pub mirror_signal_heads:u64,pub mirror_lamp_glows:u64,pub mirror_cycle_instances:u64,
     pub chimney_draws:u64,pub chimney_puffs:u64,
     pub spray_draws:u64,pub spray_drops:u64,
     pub sun_shadow_passes:u64,pub sun_shadow_world_draws:u64,pub sun_shadow_close_draws:u64,pub sun_shadow_landmark_draws:u64,pub sun_shadow_actor_draws:u64,pub sun_shadow_vegetation_draws:u64,pub sun_shadow_triangles:u64,

@@ -56,9 +56,12 @@ impl Input {
 pub fn shader() -> Result<String> {
     let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
     let at = s.find("@fragment").context("asphalt World vertex seam")?;
+    // The ground mirror hook (plain: the sky only) precedes the ground code;
+    // materials whose group 2 is the ground mirror swap it (source_mirror).
     Ok(format!(
-        "{}\n{}",
+        "{}\n{}{}",
         &s[..at],
+        crate::source_mirror::GROUND_PLAIN,
         include_str!("../../../shaders/native_asphalt.wgsl")
     ))
 }
@@ -119,6 +122,7 @@ impl crate::Renderer {
     ) -> Result<()> {
         let generation = self.next_source_generation()?;
         ensure!(self.native_asphalt.is_none(), "asphalt already prepared");
+        self.ensure_ground_mirror().await?;
         let shared = self
             .shared_atmosphere
             .as_ref()
@@ -280,12 +284,6 @@ impl crate::Renderer {
                 },
             ],
         });
-        let empty = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("asphalt unused group2"),
-                entries: &[],
-            });
         let pl = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -293,12 +291,12 @@ impl crate::Renderer {
                 bind_group_layouts: &[
                     Some(&self.camera_layout),
                     Some(&layout),
-                    Some(&empty),
+                    Some(self.ground_mirror_layout()?),
                     Some(&shared.layout),
                 ],
                 immediate_size: 0,
             });
-        let code = shader()?;
+        let code = crate::source_mirror::ground_shader(&shader()?)?;
         let module = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {

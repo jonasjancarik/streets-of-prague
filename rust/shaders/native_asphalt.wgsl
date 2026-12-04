@@ -30,9 +30,9 @@ fn road_surface(input:Output,n0:vec3<f32>,sheltered:bool)->vec4<f32>{
  if(w.y>.01){let edge=road_fbm2(p*.3+vec2(9.))*.6;let cover=smoothstep(edge,edge+.25,w.y*w.z*1.15);var snow=vec3(.78,.8,.84)*(road_noise(p*4.)*.06+.94);snow=mix(snow*vec3(.72,.7,.68),snow,w.z*w.z);c=mix(c,snow,cover);shine*=1.-cover;}
  var n=n0;if(asphalt_frame.control.y>.5){let xy=(scan.gb-vec2(.5))*.48*(1.-asphalt_frame.weather.x*.65);n=normalize(n+vec3(xy.x,0.,-xy.y)*abs(n.y));}
  var lit=source_lambert(c,n,input.world);
- // Existing real shared sky only: native planar scene/lamp mirrors are explicitly absent.
+ // Source mirrorOf: the sky, under the wet-street mirror where drawn (source_mirror).
  let slant=1.-max(normalize(asphalt_frame.eye.xyz-input.world).y,0.);let s2=slant*slant;
- lit+=light.sky_ref.rgb*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);
+ lit+=source_wet_mirror(input.world,shine)*shine+source_atmosphere.horizon.rgb*(s2*s2*s2)*min(shine*2.5,.6);
  return source_apply_fog(vec4(max(lit,vec3(0.)),1.),input.view_depth);
 }
 @fragment fn fs_asphalt(input:Output)->@location(0) vec4<f32>{return road_surface(input,normalize(input.normal),false);}

@@ -69,6 +69,7 @@ impl crate::Renderer {
     ) -> Result<()> {
         let generation = self.next_source_generation()?;
         ensure!(self.native_pavement.is_none(), "pavement already prepared");
+        self.ensure_ground_mirror().await?;
         let shared = self
             .shared_atmosphere
             .as_ref()
@@ -268,12 +269,6 @@ impl crate::Renderer {
                 },
             ],
         });
-        let empty = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("pavement unused group2"),
-                entries: &[],
-            });
         let pl = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -281,12 +276,12 @@ impl crate::Renderer {
                 bind_group_layouts: &[
                     Some(&self.camera_layout),
                     Some(&layout),
-                    Some(&empty),
+                    Some(self.ground_mirror_layout()?),
                     Some(&shared.layout),
                 ],
                 immediate_size: 0,
             });
-        let code = shader()?;
+        let code = crate::source_mirror::ground_shader(&shader()?)?;
         let module = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {

@@ -224,6 +224,31 @@ impl ReadySignalHeads {
     }
     /// Parent has bound the matching camera and shared group3 in the opaque HDR pass.
     pub fn draw<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawCounts) {
+        self.draw_from(p, stats, &self.pose_bind);
+    }
+    /// Source wet-street mirror (mirror.ts: signals.ts poles/boxes/lamps are
+    /// `mirrored`): the same staged poses, read through a mirror-owned View.
+    pub(crate) fn mirror_bind(&self, device: &wgpu::Device, view: &wgpu::Buffer) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Source mirror signal reflected view + staged poses"),
+            layout: &self._pose_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: view.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: self.poses.as_entire_binding() },
+            ],
+        })
+    }
+    /// The poses buffer the mirror's bind group must reference (bank identity).
+    pub(crate) fn mirror_key(&self) -> &wgpu::Buffer {
+        &self.poses
+    }
+    /// The eye the poses are relative to, and the staged View controls.
+    pub(crate) fn mirror_staged(&self) -> ([f32; 4], [u32; 4]) {
+        let controls: [u32; 4] = bytemuck::pod_read_unaligned(&bytemuck::bytes_of(&self.staging.uniform)[64..80]);
+        (self.staging.camera.eye, controls)
+    }
+    /// As `draw`, with group 1 = `pose_bind` (the scene's or the mirror's View).
+    pub(crate) fn draw_from<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawCounts, pose_bind: &wgpu::BindGroup) {
         let s = self.status();
         if s.heads == 0 {
             return;
@@ -235,7 +260,7 @@ impl ReadySignalHeads {
             [0, 1, 3, 2, 4]
         };
         let counts = [s.heads, s.cars, s.walks, s.cars * 3, s.walks * 2];
-        p.set_bind_group(1, &self.pose_bind, &[]);
+        p.set_bind_group(1, pose_bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
