@@ -28,6 +28,25 @@ impl crate::streaming::Streaming {
         }
         Some(top)
     }
+    /// Only actual dependencies of the36x36 samples and their Source3x3 roof
+    /// cohort. Stable tile order prevents unrelated cache insertion/rehashing
+    /// from invalidating the current local exposure texture.
+    fn precipitation_owners(&self,eye:[f64;3])->Result<[Option<std::sync::Weak<sop_world::bounded::World>>;49]>{
+        let mut owners=std::array::from_fn(|_|None);
+        let origin=[(eye[0]/8.).floor()*8.-36.,(eye[2]/8.).floor()*8.-36.];
+        let Some(lo)=self.coverage.at([origin[0]+1.,-origin[1]-71.])else{return Ok(owners);};
+        let Some(hi)=self.coverage.at([origin[0]+71.,-origin[1]-1.])else{return Ok(owners);};
+        let first=[lo.0.saturating_sub(1),lo.1.saturating_sub(1)];
+        let last=[hi.0.saturating_add(1).min(self.index().cols.saturating_sub(1)),hi.1.saturating_add(1).min(self.index().rows.saturating_sub(1))];
+        ensure!(u64::from(last[0]-first[0]+1)*u64::from(last[1]-first[1]+1)<=owners.len()as u64,"weather actual roof-owner proof envelope");
+        let mut next=0;
+        for i in first[0]..=last[0]{for j in first[1]..=last[1]{
+            let id=sop_world::streaming::TileId(i,j);let index=self.index();
+            let centre=[(f64::from(i)+0.5)*index.tile-index.origin[0],(f64::from(j)+0.5)*index.tile-index.origin[1]];
+            if self.coverage.at(centre)==Some(id){owners[next]=self.cache.resident(id).and_then(|r|r.payload.as_ref()).map(|p|std::sync::Arc::downgrade(&p.world));}
+            next+=1;
+        }}Ok(owners)
+    }
     pub(crate) fn precipitation_top(&self, x: f64, y: f64) -> Option<f64> {
         if !self.ready(x, y) {
             return None;
@@ -118,18 +137,7 @@ impl App {
         let street = self.render_life_size() && !self.metro_trip.active();
         let mut state = self.weather.borrow_mut();
         if street && (conditions.rain > 0.01 || conditions.snow > 0.01) {
-            let mut current = self
-                .streaming
-                .as_ref()
-                .into_iter()
-                .flat_map(|s| s.cache.residents())
-                .filter_map(|r| {
-                    r.payload
-                        .as_ref()
-                        .map(|p| std::sync::Arc::downgrade(&p.world))
-                });
-            let owners: [Option<std::sync::Weak<sop_world::bounded::World>>; 49] =
-                std::array::from_fn(|_| current.next());
+            let owners=if let Some(stream)=&self.streaming{stream.precipitation_owners(camera.eye)?}else{std::array::from_fn(|_|None)};
             let changed = state.owners.iter().zip(&owners).any(|(a, b)| match (a, b) {
                 (Some(a), Some(b)) => !std::sync::Weak::ptr_eq(a, b),
                 (None, None) => false,

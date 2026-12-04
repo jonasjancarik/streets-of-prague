@@ -215,11 +215,11 @@ mod tests {
         assert_eq!(current.len(), 49 * 24);
         assert!(env.queries <= 49 * 10);
         let water = current
-            .chunks_exact(24)
+            .as_chunks::<24>().0.iter()
             .filter(|b| b[0].water == 1.)
             .count();
         assert!(water > 0 && water < 49);
-        for b in current.chunks_exact(24) {
+        for b in current.as_chunks::<24>().0.iter() {
             let v = b[0];
             if v.water == 1. {
                 assert_eq!(v.slope, [0., 0., 1.025]);
