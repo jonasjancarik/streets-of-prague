@@ -913,7 +913,7 @@ impl NativeMotionBridge {
         cycles:Option<(&mut cycles::NativeCycleContacts,&mut cycles::Inputs<'_>)>,
         after_bags:impl FnOnce(&mut cycles::Inputs<'_>,&H,&NativeTraffic,&NativeMotion)->Result<(),Error>,
         contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
-    )->Result<(),Error>{self.collide_impl_with_pair(motion,traffic,host,world,cycles,after_bags,contact,None)}
+    )->Result<(),Error>{self.collide_impl_with_pair(motion,traffic,host,world,cycles,|input,host,traffic,motion|after_bags(input,host,traffic,motion),contact,None)}
     #[allow(clippy::too_many_arguments)]
     fn collide_impl<H: native_motion::HostBodies>(
         &mut self,
@@ -929,15 +929,17 @@ impl NativeMotionBridge {
             &NativeMotion,
         ) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.collide_impl_with_pair(motion,traffic,game,world,cycles,after_bags,|_,_,_,_,_|Ok(()),None)
+        self.collide_impl_with_pair(motion,traffic,game,world,cycles,|input,host,traffic,motion|after_bags(input,host,traffic,motion),|_,_,_,_,_|Ok(()),None)
     }
     /// Source Trams are resolved after both car passes while the SAME cycle
     /// Step still owns rider effects/Bags. Legacy wrappers pass no tram frame.
+    /// The actual pre-contact callback may mutate the existing body providers;
+    /// it runs once after Bags and before Cars, including across held retries.
     #[allow(clippy::too_many_arguments)]
     pub fn collide_owned_with_contacts_and_trams<H:native_motion::HostBodies>(
         &mut self,motion:&mut NativeMotion,traffic:&mut NativeTraffic,host:&mut H,world:&impl Ground,
         cycles:Option<(&mut cycles::NativeCycleContacts,&mut cycles::Inputs<'_>)>,
-        after_bags:impl FnOnce(&mut cycles::Inputs<'_>,&H,&NativeTraffic,&NativeMotion)->Result<(),Error>,
+        after_bags:impl FnOnce(&mut cycles::Inputs<'_>,&mut H,&mut NativeTraffic,&mut NativeMotion)->Result<(),Error>,
         contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
         trams:Option<native_motion::trams::Frame<'_>>,
     )->Result<(),Error>{self.collide_impl_with_pair(motion,traffic,host,world,cycles,after_bags,contact,trams)}
@@ -951,9 +953,9 @@ impl NativeMotionBridge {
         cycles: Option<(&mut cycles::NativeCycleContacts, &mut cycles::Inputs<'_>)>,
         after_bags: impl FnOnce(
             &mut cycles::Inputs<'_>,
-            &H,
-            &NativeTraffic,
-            &NativeMotion,
+            &mut H,
+            &mut NativeTraffic,
+            &mut NativeMotion,
         ) -> Result<(), Error>,
         mut contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
         mut trams:Option<native_motion::trams::Frame<'_>>,
