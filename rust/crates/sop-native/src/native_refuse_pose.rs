@@ -11,6 +11,13 @@ use sop_world::models::{
     avatar::{AvatarAction, AvatarDrawPacket, AvatarEvaluator},
 };
 pub(crate) const SCRATCH_BYTES: usize = 256 * 1024;
+#[derive(Clone, Copy)]
+pub(crate) struct Figure {
+    pub id: sop_core::city_identity::CityActorId,
+    pub policy: Dustman,
+    pub root: Root,
+}
+
 pub(crate) struct Scratch {
     owners: [ModelIdentity; 2],
     evaluators: [AvatarEvaluator; 2],
@@ -33,6 +40,7 @@ impl Scratch {
                 .map(AvatarEvaluator::retained_bytes)
                 .sum::<usize>()
                 + std::mem::size_of::<Self>()
+                + std::mem::size_of::<[Option<Figure>; sop_core::refuse::FIGURES]>()
                 - 2 * std::mem::size_of::<AvatarEvaluator>()
                 <= SCRATCH_BYTES,
             "Refuse shared evaluator invoice"

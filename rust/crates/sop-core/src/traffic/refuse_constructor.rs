@@ -17,9 +17,26 @@ impl StagedRefuse {
     }
     pub fn current(&self, traffic: &Traffic, graph: &DriveGraph) -> bool {
         graph.owns_identity(&self.owner)
+            && graph.owns_edge(self.agent.route.head())
+            && self
+                .agent
+                .route
+                .legs()
+                .iter()
+                .all(|leg| leg.edge().is_none_or(|edge| graph.owns_edge(edge)))
             && self.token.current(&traffic.ids)
             && self.agent.vehicle.has_city_owner(&traffic.ids)
             && traffic.ids.is_live(self.agent.vehicle.id())
+    }
+    /// The same actual Source birth is published after this frame's sole solve.
+    /// Run its normal controller once, but leave its physical displacement to
+    /// the next genuine R2 step. This creates no external-motion receipt.
+    pub fn defer_first_physical_step(&mut self) {
+        self.agent
+            .refuse
+            .as_mut()
+            .expect("authenticated Refuse constructor")
+            .birth_step = true;
     }
     pub const fn capacity_bytes() -> usize {
         std::mem::size_of::<Self>()

@@ -652,6 +652,7 @@ fn step(
     r: &mut dyn FnMut() -> f64,
     migrated: bool,
 ) -> Result<(), NetworkError> {
+    let birth_step = a.refuse.as_ref().is_some_and(|collection| collection.birth_step);
     let key = CarKey(a.vehicle.id().encoded());
     if migrated{a.speed=(a.vehicle.car.vx*a.vehicle.car.h.cos()+a.vehicle.car.vy*a.vehicle.car.h.sin()).max(0.);}
     let c = &a.vehicle.car;
@@ -1226,7 +1227,7 @@ fn step(
     let braking=target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
     if !migrated{a.vehicle.car.braking=braking;}
     a.speed += clamp(target - a.speed, -acc * dt, acc * dt);
-    let ds=if migrated {external_motion::actual_progress(a,work.limits.lane_pieces)?}else if retreat != 0. {-retreat}else{a.speed*dt};
+    let ds=if birth_step {0.}else if migrated {external_motion::actual_progress(a,work.limits.lane_pieces)?}else if retreat != 0. {-retreat}else{a.speed*dt};
     let mut choice=RouteChoice{random:r,pick:None};
     let p=if let Some(bus)=&mut a.bus{
         let scratch=work.bus_detour.as_mut().ok_or(NetworkError::Invalid("bus route work not prepared"))?;
@@ -1264,9 +1265,9 @@ fn step(
         y -= p.ang.cos() * a.off;
         ang -= v.atan2(a.speed.max(1.5));
     }
-    if migrated{let ahead=a.route.lookahead(2.+a.speed*0.4+if heavy{external_motion::BUS_ROUTE_OFFSET}else{0.}).p;
+    if migrated || birth_step{let ahead=a.route.lookahead(2.+a.speed*0.4+if heavy{external_motion::BUS_ROUTE_OFFSET}else{0.}).p;
     a.controller.motion_intent=Some(MotionIntent{target:[ahead.x+ahead.ang.sin()*a.off,ahead.y-ahead.ang.cos()*a.off],heading:ang,speed:a.speed,braking});}
-    if !migrated{c.x=x;c.y=y;c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
+    if !migrated && !birth_step{c.x=x;c.y=y;c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
     c.vx = (c.x - prev_x) / dt.max(1e-4);
     c.vy = (c.y - prev_y) / dt.max(1e-4);
     c.w = 0.;}
@@ -1292,6 +1293,9 @@ fn step(
     a.vehicle.support.grounded = a.kerb.is_some() || next
         .is_some_and(|e| named.map_or(!e.raw().bridge && !e.raw().tunnel, |n| n == 0))
         && (on.is_some() || a.vehicle.support.grounded);
+    // Clear only after the Source brain, route policy and next intent finish.
+    // A held/error attempt cannot silently consume this birth obligation.
+    if birth_step { a.refuse.as_mut().unwrap().birth_step = false; }
     Ok(())
 }
 #[cfg(test)]

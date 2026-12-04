@@ -17,6 +17,8 @@ pub struct DrawStats {
     pub fire_engine_instances:u64,
     pub fire_person_instances:u64,
     pub ambulance_instances:u64,pub medical_person_instances:u64,
+    pub refuse_person_instances:u64,
+    pub refuse_bin_draws:u64,pub refuse_bin_instances:u64,
     pub ferry_draws:u64,pub ferry_parts:u64,pub ferry_glass_draws:u64,pub ferry_wake_draws:u64,
     pub boat_draws:u64,pub boat_parts:u64,pub boat_glass_draws:u64,pub boat_wake_draws:u64,
     pub funicular_draws:u64,pub funicular_parts:u64,pub funicular_glass_draws:u64,

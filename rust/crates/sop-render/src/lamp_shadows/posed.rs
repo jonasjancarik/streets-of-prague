@@ -277,6 +277,7 @@ impl Renderer {
             .iter()
             .chain(&self.fire_people)
             .chain(&self.medical_people)
+            .chain(&self.refuse_people)
             .flatten()
         {
             pass.set_bind_group(1, &source.empty, &[]);

@@ -36,6 +36,7 @@ mod population;
 mod bus;
 #[path = "native_traffic_refuse.rs"]
 mod refuse;
+pub(crate) use refuse::{Construction as RefuseConstruction, Staged as RefuseStaged};
 #[path = "native_traffic_arrival.rs"]
 mod arrival;
 #[path = "native_signals.rs"]
@@ -631,6 +632,7 @@ impl R2Movers {
 }
 
 pub struct NativeTraffic {
+    refuse_birth: Option<refuse::Birth>,
     r2_movers:R2Movers,
     bus_navigation:Option<bus::Guard>,
     bus_refill_pending:bool,
@@ -726,6 +728,7 @@ impl NativeTraffic {
             },
         )?;
         Ok(Self {
+            refuse_birth: None,
             r2_movers,
             bus_navigation:None,
             bus_refill_pending:false,
@@ -1520,7 +1523,7 @@ impl NativeTraffic {
         self.held_mask.fill(None);
         for a in self.traffic.agents() {
             let id = a.vehicle().id();
-            if !traffic_footprint_ready(world, &a.vehicle().car)||self.bus_navigation.as_ref().is_some_and(|b|b.holds(id)) {
+            if self.current_refuse_birth(id)||!traffic_footprint_ready(world, &a.vehicle().car)||self.bus_navigation.as_ref().is_some_and(|b|b.holds(id)) {
                 *self
                     .held_mask
                     .get_mut(id.slot() as usize)
@@ -1529,7 +1532,10 @@ impl NativeTraffic {
             }
         }
         let mask = &self.held_mask;
-        let mut admitted = |a: &traffic::Agent| !held(mask, a.vehicle().id());
+        // A real late constructor runs its Source brain/RNG at this phase;
+        // only its physical/contact eligibility waits for next sole solve.
+        let birth = self.refuse_birth.as_ref().map(|birth| birth.id);
+        let mut admitted = |a: &traffic::Agent| !held(mask, a.vehicle().id()) || birth == Some(a.vehicle().id());
         self.traffic.hold_unready(&mut admitted);
         self.traffic.track_support_guarded(world, &mut admitted)?;
         self.snapshot.circles.clear();
@@ -1894,7 +1900,7 @@ impl NativeTraffic {
             } else {
                 paint(v.paint())?
             };
-            let transform = if held(&self.held_mask, v.id()) {
+            let transform = if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) {
                 cached
                     .filter(|(id, _, _)| *id == v.id())
                     .map(|(_, _, pose)| pose)
@@ -1974,7 +1980,7 @@ impl NativeTraffic {
                     .height
                     .filter(|h| h.is_finite())
                     .ok_or(NetworkError::Invalid("native traffic support height"))?;
-                if held(&self.held_mask, v.id()) {
+                if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) {
                     self.paint_cache
                         .get(v.id().slot() as usize)
                         .and_then(|cached| *cached)

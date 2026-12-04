@@ -134,11 +134,90 @@ fn actual_staged_garbage_keeps_constructor_rng_car_scope_and_cancel_credit() {
     let error = other.publish_refuse(&graph, staged).unwrap_err();
     assert!(traffic.agents().is_empty());
     assert!(ids.is_live(id));
-    let token = traffic.publish_refuse(&graph, error.staged).unwrap();
+    let mut staged = error.staged;
+    staged.defer_first_physical_step();
+    let token = traffic.publish_refuse(&graph, staged).unwrap();
     assert_eq!(token.id(), id);
     assert_eq!(traffic.agents().len(), 1);
     let actual = traffic.refuse_frame(&token).unwrap();
     assert_eq!([actual.car.car.x, actual.car.car.y, actual.car.car.h], pose);
+    // Actual late birth runs the same Source controller and notice draws once,
+    // while no already-solved body displacement or external receipt is invented.
+    let station = actual.route.station();
+    let before = {
+        let c = &actual.car.car;
+        [c.x, c.y, c.h, c.vx, c.vy, c.w]
+    };
+    traffic
+        .prepare_controller(&graph, ControllerLimits::default())
+        .unwrap();
+    let (_baseline_graph, _baseline_batch, _baseline_ids, mut baseline, baseline_token) =
+        self::actual();
+    baseline
+        .prepare_controller(&_baseline_graph, ControllerLimits::default())
+        .unwrap();
+    let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
+    let mut inputs = ControllerInputs {
+        near: &mut near,
+        external_cars: &[],
+        emergencies: &[],
+        signals: SignalProvider::Absent,
+    };
+    let mut draws = 0;
+    assert!(traffic.agents[0].refuse.as_ref().unwrap().birth_step);
+    traffic
+        .update_guarded(
+            &graph,
+            1. / 60.,
+            &mut inputs,
+            &mut || {
+                draws += 1;
+                0.5
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+    let mut baseline_draws = 0;
+    baseline
+        .update_guarded(
+            &_baseline_graph,
+            1. / 60.,
+            &mut inputs,
+            &mut || {
+                baseline_draws += 1;
+                0.5
+            },
+            &mut |_| true,
+        )
+        .unwrap();
+    assert!(draws > 0);
+    assert_eq!(draws, baseline_draws);
+    let a = &traffic.agents[0];
+    let b = &baseline.agents[0];
+    assert_eq!(a.notice, b.notice);
+    assert_eq!(
+        (a.speed, a.jam, a.stuck, a.ignore, a.off, a.off_v),
+        (b.speed, b.jam, b.stuck, b.ignore, b.off, b.off_v)
+    );
+    let c = &a.vehicle.car;
+    assert_eq!([c.x, c.y, c.h, c.vx, c.vy, c.w], before);
+    assert!(c.external_motion.is_none());
+    assert_eq!(a.route.station(), station);
+    assert!(!a.refuse.as_ref().unwrap().birth_step);
+    assert_eq!(a.motion_intent().speed, a.speed);
+    assert!(a.motion_intent().speed > 0.);
+    assert!(
+        baseline
+            .refuse_frame(&baseline_token)
+            .unwrap()
+            .route
+            .station()
+            > station
+    );
+    traffic
+        .update_guarded(&graph, 1. / 60., &mut inputs, &mut || 0.5, &mut |_| true)
+        .unwrap();
+    assert!(traffic.refuse_frame(&token).unwrap().route.station() > station);
     drop(traffic);
     assert!(!ids.is_live(id));
     let mut t = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();

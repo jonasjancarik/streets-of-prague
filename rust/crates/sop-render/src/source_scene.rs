@@ -604,6 +604,7 @@ impl Renderer {
     }
     pub fn deactivate_source_scene(&mut self) {
         self.furniture_bins = None;
+        self.refuse_bins = None;
         self.furniture_benches = None;
         self.shelter_chips=None;
         self.signal_heads = None;
@@ -1059,6 +1060,7 @@ impl Renderer {
     pub fn install_source_scene(&mut self, scene: ReadySourceScene) -> Result<()> {
         self.check_source_owner(&scene)?;
         self.furniture_bins = None;
+        self.refuse_bins = None;
         self.furniture_benches = None;
         self.shelter_chips=None;
         self.signal_heads = None;
@@ -1203,6 +1205,8 @@ impl Renderer {
         self.check_city_avatars_source()?;
         self.check_police_people_source()?;
         self.check_medical_people_source()?;
+        self.check_refuse_people_source()?;
+        self.check_refuse_bins_source()?;
         self.check_fire_people_source()?;
         if let Some(body)=&self.fire_service{body.check(self)?;}
         if let Some(gear)=&self.fire_gear{gear.check(self)?;}
@@ -1782,6 +1786,11 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if let Some(bins) = &self.refuse_bins {
+                bins.draw(&mut pass, &mut stats, false);
+                pass.set_bind_group(1, &source.empty, &[]);
+                pass.set_bind_group(2, &source.empty, &[]);
+            }
             if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().draw(&mut pass,&mut stats,false);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(heads) = &self.signal_heads {
                 let mut drawn = crate::signal_heads::DrawCounts::default();
@@ -1875,6 +1884,11 @@ impl Renderer {
             }
             for people in self.medical_people.iter().flatten() {
                 stats.medical_person_instances+=people.status().visible as u64;
+                people.draw(&mut pass,&mut stats,true);
+                pass.set_bind_group(2,&source.empty,&[]);
+            }
+            for people in self.refuse_people.iter().flatten() {
+                stats.refuse_person_instances+=people.status().visible as u64;
                 people.draw(&mut pass,&mut stats,true);
                 pass.set_bind_group(2,&source.empty,&[]);
             }
@@ -2115,7 +2129,7 @@ impl Renderer {
   if let Some(p)=&self.city_avatars{p.draw_sun_shadow(&mut pass,&mut d,true);}
   if let Some(p)=&self.umbrellas{pass.set_bind_group(2,&source.empty,&[]);p.draw(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  for p in self.police_people.iter().chain(&self.fire_people).chain(&self.medical_people).flatten(){p.draw_sun_shadow(&mut pass,&mut d,true);}
+  for p in self.police_people.iter().chain(&self.fire_people).chain(&self.medical_people).chain(&self.refuse_people).flatten(){p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.fire_gear{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
@@ -2143,6 +2157,7 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.simple_people{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.ground_bags{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_bins{p.draw_sun_shadow(&mut pass,&mut d);}
+  pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.refuse_bins{p.draw(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.furniture_benches{p.draw_sun_shadow(&mut pass,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.native_wires{p.draw_sun_shadow(&mut pass,true,input.uniform.matrix,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.street_lamps{p.draw_banner_sun_shadow(&mut pass,&mut d);}

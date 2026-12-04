@@ -3,6 +3,8 @@ use super::*;
 #[derive(Debug)]
 pub(super) struct Collection {
     pub active: bool,
+    // Only the authentic staged Refuse constructor may defer its first physical step.
+    pub birth_step: bool,
     pub stop: Option<(Arc<DriveEdge>, f64)>,
 }
 /// Issued only for an actual canonical Garbage Traffic agent in this namespace.
@@ -61,6 +63,7 @@ impl Traffic {
         }
         a.refuse = Some(Collection {
             active: true,
+            birth_step: false,
             stop: None,
         });
         a.cruise = 1.;
@@ -125,6 +128,7 @@ impl Traffic {
         let a = self.refuse_agent(t)?;
         let w = a.refuse.as_mut().unwrap();
         w.active = false;
+        w.birth_step = false;
         w.stop = None;
         a.vehicle.car.working = false;
         a.vehicle.car.bin_round = false;

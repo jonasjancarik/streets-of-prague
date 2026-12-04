@@ -17,14 +17,37 @@ use sop_core::{
     traffic::RefuseCart,
 };
 use std::sync::Arc;
+#[path = "native_refuse_contacts.rs"]
+mod contacts;
 #[path = "native_refuse_environment.rs"]
 mod environment;
+pub(crate) use contacts::People;
+#[cfg(feature = "rapier-physics")]
+#[path = "native_refuse_r2.rs"]
+mod r2;
 pub(crate) use environment::Environment;
 struct Round {
     token: RefuseCart,
     policy: refuse::Round,
     members: [Member; refuse::CREW],
     memo: Cart,
+    transform: Option<sop_core::presentation::Transform>,
+}
+struct Birth {
+    actual: crate::native_traffic::RefuseStaged,
+    policy: refuse::Round,
+    members: [Member; refuse::CREW],
+    memo: Cart,
+    transform: Option<sop_core::presentation::Transform>,
+}
+/// Readiness and physical refusal have different liveness contracts. Missing
+/// geometry holds this Source prefix; occupied solved geometry cancels only the
+/// unpublished send and lets peers/normal two-second scheduling continue.
+pub(crate) enum BirthOutcome {
+    WaitingGround([[f64; 2]; 2]),
+    WaitingScene([[f64; 2]; 2]),
+    Occupied,
+    Published,
 }
 #[derive(Clone, Copy)]
 struct Credit {
@@ -57,6 +80,12 @@ enum Prepared {
         support: Option<Support>,
     },
 }
+pub(crate) struct Person<'a> {
+    pub id: CityActorId,
+    pub policy: &'a refuse::Dustman,
+    pub support: &'a Support,
+    pub revision: u64,
+}
 pub(crate) struct Start {
     pub epoch: u32,
     pub stamp: u64,
@@ -78,8 +107,10 @@ pub(crate) struct State {
     credit: Option<Credit>,
     stage: Stage,
     prepared: Option<Prepared>,
+    birth: Option<Birth>,
     completed: Option<u64>,
     hold: Option<&'static str>,
+    pub r2_needed: Option<Point>,
     #[cfg(feature = "rapier-physics")]
     pub rigid: crate::native_crowd::rigid_contacts::Frame<1024>,
     #[cfg(feature = "rapier-physics")]
@@ -90,8 +121,8 @@ pub(crate) struct State {
 pub(crate) struct Frame<'a, E: Environment, H: HostBodies> {
     pub graph: &'a DriveGraph,
     pub traffic: &'a mut NativeTraffic,
-    pub motion: &'a NativeMotion,
-    pub host: &'a H,
+    pub motion: &'a mut NativeMotion,
+    pub host: &'a mut H,
     pub environment: &'a E,
     pub epoch: u32,
     pub stamp: u64,
@@ -136,8 +167,10 @@ impl State {
             credit: None,
             stage: Stage::Send,
             prepared: None,
+            birth: None,
             completed: None,
             hold: None,
+            r2_needed: None,
             #[cfg(feature = "rapier-physics")]
             rigid: Default::default(),
             #[cfg(feature = "rapier-physics")]
@@ -156,41 +189,145 @@ impl State {
         }
         self.ids.reserve_capacity(refuse::CREW)
     }
-    pub fn adopt(
+    pub fn stage_birth(
         &mut self,
-        traffic: &mut NativeTraffic,
-        id: CityActorId,
+        traffic: &NativeTraffic,
+        graph: &DriveGraph,
+        actual: crate::native_traffic::RefuseStaged,
         mut capacity: ActorCapacity,
         random: &mut impl FnMut() -> f64,
     ) -> Result<(), NetworkError> {
-        if !traffic.police_ids().same_pool(&self.ids)
-            || self.rounds.iter().any(|r| r.token.id() == id)
+        if self.credit.is_none()
+            || !matches!(self.stage, Stage::Send)
+            || self.birth.is_some()
+            || !graph.owns_identity(&self.owner)
+            || !traffic.police_ids().same_pool(&self.ids)
+            || !traffic.refuse_staged_current(graph, &actual)
+            || !self.ids.owns_capacity(&capacity)
+            || capacity.remaining() != refuse::CREW
             || self.rounds.len() == self.rounds.capacity()
         {
-            return Err(NetworkError::Invalid("Refuse actual Source round owner"));
+            return Err(NetworkError::Invalid(
+                "Refuse actual staged Source round owner",
+            ));
         }
-        let vehicle = traffic
-            .vehicle(id)
-            .ok_or(NetworkError::Invalid("Refuse actual Garbage birth"))?;
-        let cart = Cart::from_car(id, &vehicle.car)?;
-        let policy = refuse::Round::new(cart, self.next_crew, random)?;
         let next = self
             .next_crew
             .checked_add(2)
             .ok_or(NetworkError::Limit("Refuse logical Source crew IDs"))?;
+        let cart = Cart::from_car(actual.vehicle().id(), &actual.vehicle().car)?;
+        // Source gap followed by the two actual animation phase draws. No draw
+        // is repeated by a ground/picture/collision readiness interruption.
+        let policy = refuse::Round::new(cart, self.next_crew, random)?;
         let members = [
             Member::adopt(&self.ids, &mut capacity)?,
             Member::adopt(&self.ids, &mut capacity)?,
         ];
-        let token = traffic.configure_refuse(id)?;
-        self.rounds.push(Round {
-            token,
+        self.next_crew = next;
+        self.birth = Some(Birth {
+            actual,
             policy,
             members,
             memo: cart,
+            transform: None,
         });
-        self.next_crew = next;
         Ok(())
+    }
+    pub fn finish_birth(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        queries: &impl crate::native_mission_fetch::PlacementQueries,
+    ) -> Result<BirthOutcome, NetworkError> {
+        let credit = self
+            .credit
+            .ok_or(NetworkError::Invalid("Refuse staged Source credit absent"))?;
+        if !matches!(self.stage, Stage::Send) || !graph.owns_identity(&self.owner) {
+            return Err(NetworkError::Invalid(
+                "Refuse staged Source publication phase",
+            ));
+        }
+        let birth = self
+            .birth
+            .as_mut()
+            .ok_or(NetworkError::Invalid("Refuse original chosen birth absent"))?;
+        if !traffic.refuse_staged_current(graph, &birth.actual) {
+            return Err(NetworkError::Invalid("Refuse stale staged birth"));
+        }
+        let car = &birth.actual.vehicle().car;
+        let bounds = [[car.x - 8., car.y - 8.], [car.x + 8., car.y + 8.]];
+        if !crate::native_traffic::traffic_footprint_ready(world, car) {
+            self.hold = Some("actual_refuse_birth_ground");
+            return Ok(BirthOutcome::WaitingGround(bounds));
+        }
+        match queries.region(u64::from(credit.epoch), bounds) {
+            Ok(true) => (),
+            Ok(false) | Err(sop_core::taxi_mission::Error::Unready(_)) => {
+                self.hold = Some("actual_refuse_birth_scene");
+                return Ok(BirthOutcome::WaitingScene(bounds));
+            }
+            Err(_) => {
+                return Err(NetworkError::Invalid(
+                    "Refuse actual birth collision region",
+                ));
+            }
+        }
+        let (car, support) = birth.actual.support_mut();
+        support.track(world, car.x, car.y);
+        let transform = match sop_core::presentation::car_transform(car, support, world) {
+            Ok(transform) => transform,
+            Err(sop_core::presentation::ExtractError::Unready) => {
+                self.hold = Some("actual_refuse_birth_body_support");
+                return Ok(BirthOutcome::WaitingGround(bounds));
+            }
+            Err(_) => return Err(NetworkError::Invalid("Refuse actual birth body transform")),
+        };
+        let clear = queries
+            .clear(
+                u64::from(credit.epoch),
+                car,
+                transform.render_matrix_f64().to_cols_array_2d(),
+            )
+            .map_err(|_| NetworkError::Invalid("Refuse actual sealed birth geometry"))?;
+        if !clear {
+            // No published actor is removed. Drop precisely this unpublished
+            // Agent, two crew leases and their prepaid constructor/witness.
+            self.birth = None;
+            self.sent()?;
+            return Ok(BirthOutcome::Occupied);
+        }
+        birth.transform = Some(transform);
+        let Birth {
+            actual,
+            policy,
+            members,
+            memo,
+            transform,
+        } = self.birth.take().unwrap();
+        match traffic.publish_refuse(graph, actual) {
+            Ok(token) => {
+                self.rounds.push(Round {
+                    token,
+                    policy,
+                    members,
+                    memo,
+                    transform,
+                });
+                self.sent()?;
+                Ok(BirthOutcome::Published)
+            }
+            Err(error) => {
+                self.birth = Some(Birth {
+                    actual: error.staged,
+                    policy,
+                    members,
+                    memo,
+                    transform,
+                });
+                Err(error.error)
+            }
+        }
     }
     pub fn pending(&self) -> bool {
         self.credit.is_some()
@@ -248,7 +385,7 @@ impl State {
         Ok(send)
     }
     pub fn sent(&mut self) -> Result<(), NetworkError> {
-        if self.credit.is_none() || !matches!(self.stage, Stage::Send) {
+        if self.credit.is_none() || !matches!(self.stage, Stage::Send) || self.birth.is_some() {
             return Err(NetworkError::Invalid("Refuse Source send phase"));
         }
         self.stage = Stage::Rounds(0);
@@ -286,6 +423,7 @@ impl State {
             .ok_or(NetworkError::Invalid("Refuse Source credit absent"))?;
         if (c.epoch, c.stamp, c.dt, c.me) != (f.epoch, f.stamp, f.dt, f.me)
             || !f.graph.owns_identity(&self.owner)
+            || !f.traffic.police_ids().same_pool(&self.ids)
         {
             return Err(NetworkError::Invalid("Refuse resumed frame mismatch"));
         }
@@ -369,6 +507,9 @@ impl State {
                         self.bins.values_mut(),
                         &offscreen,
                     )?;
+                    if matches!(round.policy.phase, Phase::Gone | Phase::Taken) {
+                        Self::clear_car_flags(round.token.id(), f.traffic, f.motion, f.host);
+                    }
                     for (i, s) in support.into_iter().enumerate() {
                         if round.members[i].id().is_some() {
                             round.members[i].publish(s)?;
@@ -465,6 +606,13 @@ impl State {
                             .ok_or(NetworkError::Limit("Refuse logical bin identity"))?;
                     }
                     self.bins.publish(before, bin)?;
+                    #[cfg(feature = "rapier-physics")]
+                    if round.policy.crew[member].walking()
+                        && !policy.walking()
+                        && let Some(id) = round.members[member].id()
+                    {
+                        self.rigid.retired(id);
+                    }
                     round.policy.crew[member] = policy;
                     round.members[member].publish(support)?;
                     if policy.gone {
@@ -490,6 +638,267 @@ impl State {
                 }
             }
         }
+    }
+    /// The actual first sixteen Source figures in stable crew order. Selection
+    /// precedes role splitting and never substitutes another visible person.
+    pub fn figures(
+        &mut self,
+        traffic: &NativeTraffic,
+        motion: &NativeMotion,
+        host: &impl HostBodies,
+        world: &impl Ground,
+    ) -> Result<[Option<native_refuse_pose::Figure>; refuse::FIGURES], NetworkError> {
+        let mut out = [None; refuse::FIGURES];
+        let mut count = 0;
+        for round in &mut self.rounds {
+            for (policy, member) in round.policy.crew.iter().zip(&round.members) {
+                if policy.gone || matches!(policy.job, Job::In | Job::Out) {
+                    continue;
+                }
+                if count == out.len() {
+                    return Ok(out);
+                }
+                let root = if policy.job == Job::Ride && policy.down <= 0. {
+                    let id = round.token.id();
+                    let current = if let Some(vehicle) = traffic.vehicle(id) {
+                        let cart = Cart::from_car(id, &vehicle.car)?;
+                        let matrix = traffic
+                            .poses()
+                            .iter()
+                            .find(|p| p.id == id)
+                            .map(|p| p.transform)
+                            .or_else(|| {
+                                sop_core::presentation::car_transform(
+                                    &vehicle.car,
+                                    &vehicle.support,
+                                    world,
+                                )
+                                .ok()
+                            });
+                        matrix.map(|matrix| (cart, matrix))
+                    } else if let Some(body) = host.body(Key::City(id)) {
+                        let cart = Cart::from_car(id, body.car)?;
+                        body.transform
+                            .or_else(|| {
+                                sop_core::presentation::car_transform(body.car, body.support, world)
+                                    .ok()
+                            })
+                            .map(|matrix| (cart, matrix))
+                    } else if let Some(vehicle) = motion.vehicle(id) {
+                        let cart = Cart::from_car(id, &vehicle.car)?;
+                        sop_core::presentation::car_transform(&vehicle.car, &vehicle.support, world)
+                            .ok()
+                            .map(|matrix| (cart, matrix))
+                    } else {
+                        round.transform.map(|matrix| (round.memo, matrix))
+                    };
+                    let (cart, transform) = current.ok_or(NetworkError::Invalid(
+                        "Refuse actual car-root picture preparing",
+                    ))?;
+                    round.transform = Some(transform);
+                    native_refuse_pose::Root::Step { cart, transform }
+                } else {
+                    let height = member
+                        .support
+                        .height
+                        .filter(|h| h.is_finite())
+                        .ok_or(NetworkError::Invalid("Refuse actual figure foot support"))?;
+                    native_refuse_pose::Root::Foot { height }
+                };
+                out[count] = Some(native_refuse_pose::Figure {
+                    id: member
+                        .id()
+                        .ok_or(NetworkError::Invalid("Refuse live figure lease"))?,
+                    policy: *policy,
+                    root,
+                });
+                count += 1;
+            }
+        }
+        Ok(out)
+    }
+    /// Source walking excludes the step rider and both inside-house jobs.
+    /// Real logical crews are never truncated to the sixteen-picture envelope.
+    pub fn people(&self) -> impl Iterator<Item = Person<'_>> {
+        self.rounds
+            .iter()
+            .flat_map(|round| round.policy.crew.iter().zip(&round.members))
+            .filter_map(|(policy, member)| {
+                if policy.gone || !policy.walking() {
+                    return None;
+                }
+                Some(Person {
+                    id: member.id()?,
+                    policy,
+                    support: &member.support,
+                    revision: member.revision,
+                })
+            })
+    }
+    fn person_index(&self, id: CityActorId) -> Result<(usize, usize), NetworkError> {
+        for (i, round) in self.rounds.iter().enumerate() {
+            for (j, member) in round.members.iter().enumerate() {
+                if member.id() == Some(id)
+                    && !round.policy.crew[j].gone
+                    && round.policy.crew[j].walking()
+                {
+                    return Ok((i, j));
+                }
+            }
+        }
+        Err(NetworkError::Invalid("stale actual walking dustman"))
+    }
+    pub fn knock(&mut self, id: CityActorId, velocity: Point) -> Result<(), NetworkError> {
+        let (i, j) = self.person_index(id)?;
+        let round = &mut self.rounds[i];
+        let policy = &mut round.policy.crew[j];
+        let bin = policy
+            .bin
+            .and_then(|id| self.bins.values_mut().iter_mut().find(|b| b.id == id));
+        policy.knock(velocity, bin)?;
+        round.members[j].publish(None)
+    }
+    pub fn push(
+        &mut self,
+        id: CityActorId,
+        point: Point,
+        world: &impl Ground,
+    ) -> Result<(), NetworkError> {
+        let (i, j) = self.person_index(id)?;
+        if point.into_iter().any(|v| !v.is_finite()) || !world.ready(point[0], point[1]) {
+            return Err(NetworkError::Invalid(
+                "dustman corrected Source support preparing",
+            ));
+        }
+        let round = &mut self.rounds[i];
+        let mut support = round.members[j].support.clone();
+        support.track(world, point[0], point[1]);
+        if support.height.is_none_or(|height| !height.is_finite()) {
+            return Err(NetworkError::Invalid("dustman corrected actual support"));
+        }
+        round.policy.crew[j].point = point;
+        round.members[j].publish(Some(support))
+    }
+    fn clear_car_flags(
+        id: CityActorId,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        host: &mut impl HostBodies,
+    ) {
+        let clear = |car: &mut sop_core::driving::Car| {
+            car.working = false;
+            car.bin_round = false;
+        };
+        if let Some(vehicle) = traffic.vehicle_mut(id) {
+            clear(&mut vehicle.car);
+        } else if let Some(vehicle) = motion.vehicle_mut(id) {
+            clear(&mut vehicle.car);
+        } else if let Some(car) = host.car_mut(Key::City(id)) {
+            clear(car);
+        } else if let Some(car) = host.source_storage_car_mut(Key::City(id)) {
+            clear(car);
+        }
+    }
+    /// Source take runs before the existing GetIn owner/ordinary generic cab
+    /// driver callback. Step riders remain real crew; walking crew leave bins.
+    pub fn take(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        id: CityActorId,
+        environment: &impl Environment,
+    ) -> Result<
+        Option<(
+            sop_core::traffic::CityVehicle,
+            sop_core::traffic::RefuseDriver,
+        )>,
+        NetworkError,
+    > {
+        if !traffic.police_ids().same_pool(&self.ids) {
+            return Err(NetworkError::Invalid("Refuse foreign scene takeover"));
+        }
+        if self.pending() || self.birth.is_some() {
+            return Err(NetworkError::Invalid(
+                "Refuse take during held Source phase",
+            ));
+        }
+        let Some(index) = self
+            .rounds
+            .iter()
+            .position(|r| r.token.id() == id && r.policy.phase != Phase::Gone)
+        else {
+            return Ok(None);
+        };
+        let round = &mut self.rounds[index];
+        let vehicle = traffic
+            .vehicle(id)
+            .ok_or(NetworkError::Invalid("Refuse real takeover Agent absent"))?;
+        let cart = Cart::from_car(id, &vehicle.car)?;
+        let taken = traffic.take_refuse(&round.token)?;
+        round
+            .policy
+            .abandon(cart, true, self.bins.values_mut(), &Offscreen(environment));
+        round.memo = cart;
+        for (policy, member) in round.policy.crew.iter().zip(&mut round.members) {
+            if policy.gone {
+                member.retire(&mut |id| {
+                    #[cfg(feature = "rapier-physics")]
+                    self.rigid.retired(id);
+                    let _ = id;
+                });
+            } else {
+                member.publish(None)?;
+            }
+        }
+        Ok(Some(taken))
+    }
+    /// Semantic Source reset only; GPU recovery retains this CPU owner/cursor.
+    /// Source keeps the monotonically increasing logical crew number on reset.
+    pub fn reset(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        host: &mut impl HostBodies,
+    ) -> Result<(), NetworkError> {
+        self.birth = None;
+        self.prepared = None;
+        let same_scene = traffic.police_ids().same_pool(&self.ids);
+        for round in &mut self.rounds {
+            if same_scene {
+                traffic.reset_refuse(&round.token)?;
+                Self::clear_car_flags(round.token.id(), traffic, motion, host);
+            }
+            for member in &mut round.members {
+                member.retire(&mut |id| {
+                    #[cfg(feature = "rapier-physics")]
+                    self.rigid.retired(id);
+                    let _ = id;
+                });
+            }
+        }
+        self.rounds.clear();
+        self.bins.clear();
+        self.credit = None;
+        self.completed = None;
+        self.hold = None;
+        self.spawn_t = 0.;
+        self.stage = Stage::Send;
+        Ok(())
+    }
+    pub fn next_crew(&self) -> u64 {
+        self.next_crew
+    }
+    pub fn restore_crew_counter(&mut self, counter: u64) -> Result<(), NetworkError> {
+        if !self.rounds.is_empty()
+            || self.birth.is_some()
+            || self.credit.is_some()
+            || self.next_crew != 0
+        {
+            return Err(NetworkError::Invalid(
+                "Refuse existing Source logical counter",
+            ));
+        }
+        self.next_crew = counter;
+        Ok(())
     }
     pub fn bins(&self) -> &[refuse::Bin] {
         self.bins.values()
