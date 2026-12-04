@@ -60,7 +60,7 @@ impl Updater {
         let sampler = device.create_sampler(&building_plaster_mips::mip_sampler());
         let no_flip = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("zero initialized source noFlip uniform"),
-            size: 4,
+            size: crate::building_plaster_mips::NO_FLIP_BYTES,
             usage: wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: false,
         });

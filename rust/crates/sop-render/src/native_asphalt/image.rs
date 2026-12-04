@@ -180,8 +180,8 @@ impl Mips {
         });
         let sampler = device.create_sampler(&crate::building_plaster_mips::mip_sampler());
         let no_flip = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("source zero noFlip4"),
-            size: 4,
+            label: Some("source zero noFlip16"),
+            size: crate::building_plaster_mips::NO_FLIP_BYTES,
             usage: wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: false,
         });

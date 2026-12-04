@@ -243,7 +243,7 @@ pub fn plan(source: &PreparedMetroMarkers, limits: &wgpu::Limits) -> Result<Prep
         retained_textures: textures,
         uploaded_base_bytes: 6 * 2 * 256 * 656 * 4 + 3 * 64 * 64 * 4,
         mip_passes: 6 * 2 * 9 + 3 * 6,
-        temporary_uniform_bytes: 4,
+        temporary_uniform_bytes: crate::building_plaster_mips::NO_FLIP_BYTES,
     })
 }
 struct Scene {

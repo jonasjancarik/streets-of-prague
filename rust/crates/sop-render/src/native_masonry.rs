@@ -12,7 +12,7 @@ pub const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Logical GPU/upload overlap; driver/compiler allocations are device-owned.
 pub const PREPARATION_BYTES: u64 = 12 * 1024 * 1024;
 pub const PREPARATION_PAYLOAD_BYTES: u64 =
-    masonry_mask::GPU_BYTES + masonry_mask::BASE_BYTES as u64 + 4;
+    masonry_mask::GPU_BYTES + masonry_mask::BASE_BYTES as u64 + crate::building_plaster_mips::NO_FLIP_BYTES;
 pub fn shader() -> String {
     let source = crate::native_windows::sun_shader();
     let at = source
@@ -371,8 +371,8 @@ pub(crate) fn prepare_image(
     });
     let sampler = device.create_sampler(&crate::building_plaster_mips::mip_sampler());
     let no_flip = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("source zero noFlip4"),
-        size: 4,
+        label: Some("source zero noFlip16"),
+        size: crate::building_plaster_mips::NO_FLIP_BYTES,
         usage: wgpu::BufferUsages::UNIFORM,
         mapped_at_creation: false,
     });

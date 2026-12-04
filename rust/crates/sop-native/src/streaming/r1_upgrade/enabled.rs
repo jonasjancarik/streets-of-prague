@@ -318,7 +318,8 @@ impl Streaming {
                 return Ok(true);
             }
             let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,
-                pending.key.scene==physics.capture_required(pending.key.replacement.old().tile));
+                pending.key.scene==physics.capture_required(pending.key.replacement.old().tile)
+                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required())));
             if !current {
                 pending.cancel.store(true, Ordering::Release);
                 // Still-running workers retain their real shared slot/permit
@@ -598,6 +599,11 @@ impl Streaming {
         for r in self.cache.residents() {
             let Some(p)=r.payload.as_ref()else{continue;};
             let scene=physics.capture_required(r.ticket.tile);
+            // Completed constructor queries are only optional warmth. Preparing
+            // their distant detail must not spend the next chosen query's worker
+            // credit or evict its neighbors during a held scene replacement.
+            // Actual body support and required chosen/donor pages still qualify.
+            if !self.constructor_required && !scene && !r.required(){continue;}
             if scene!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));
             let pending=!p.world.passages.pending_ground_neighbors().is_empty();

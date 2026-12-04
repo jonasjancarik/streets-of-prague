@@ -296,7 +296,7 @@ pub fn plan(source: &PreparedStopSigns, limits: &wgpu::Limits) -> Result<Prepara
         retained_textures: textures,
         uploaded_base_bytes: source.textures().iter().map(|t| t.rgba.len() as u64).sum(),
         mip_passes: source.textures().iter().map(|t| t.mip_levels() - 1).sum(),
-        temporary_uniform_bytes: 4,
+        temporary_uniform_bytes: crate::building_plaster_mips::NO_FLIP_BYTES,
     })
 }
 struct Scene {

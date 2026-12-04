@@ -105,7 +105,7 @@ pub fn plan(s: &PreparedSignalHeads, l: &wgpu::Limits) -> Result<PreparationPlan
         retained_textures: mips::GPU_BYTES,
         base_upload_bytes: 196608,
         mip_passes: 15,
-        temporary_uniform_bytes: 4,
+        temporary_uniform_bytes: crate::building_plaster_mips::NO_FLIP_BYTES,
     })
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
