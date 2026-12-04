@@ -158,6 +158,8 @@ impl Prepared {
                         ),
                     ],
                 ),
+                (Family::Getaway, Lang::En)=>("bouncer","Venca from the Regulars",plan.briefing().iter().map(|line|line.replace("{from}",from).replace("{to}",to)).collect()),
+                (Family::Getaway, Lang::Cs)=>("bouncer","Venca od Štamgastů",vec!["Menší nedorozumění v hospodě. Policajti to jako vtip nebrali.".into(),format!("Naber mě tady: {from}. Hned nám budou v patách. Setřes je a pak mě dovez sem: {to}. Ne dřív.")]),
                 (Family::Wreck, Lang::En) => ("barmaid", "Jarka", plan.briefing().iter().map(|line| line.replace("{at}", from)).collect()),
                 (Family::Wreck, Lang::Cs) => ("barmaid", "Jarka", vec!["Dluží mi za útratu už od jara. Domluvy nepomohly.".into(), format!("Jeho auto stojí poblíž: {from}. Nabourej ho, ať začne hořet. A nikomu neubliž, rozumíš?")]),
                 (Family::Fetch,Lang::En)=>("mechanic","Jarka’s cousin Láďa",vec![plan.briefing()[0].into(),format!("It’s parked near {from}. Bring it to my yard at {to}. Every dent comes off your pay.")]),

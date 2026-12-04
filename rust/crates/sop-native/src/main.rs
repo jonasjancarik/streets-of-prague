@@ -3875,11 +3875,12 @@ impl App {
                 self.missions.as_mut(), self.mission_progress.as_mut(), self.city_crowd.as_mut(),
                 self.mission_places.as_ref(), figures,
             ) {
+                let mission_body_busy=bodies.player_scripted()||bodies.game().paused;
                 native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame { placement:Some(contact_placement),
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
-                    crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
+                    crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
-                    busy:self.tram_service.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || bodies.player_scripted() || bodies.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                    busy:self.tram_service.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || mission_body_busy || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
                         || self.recovery.pending.is_some() || self.progress.health.dead()
                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
                         || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
@@ -3918,11 +3919,12 @@ impl App {
                             if let (Some(runtime),Some(projection),Some(places),Some(figures)) = (
                                 self.missions.as_mut(), self.mission_progress.as_mut(),self.mission_places.as_ref(),figures,
                             ) {
+                                let mission_body_busy=host.player_scripted()||host.game().paused;
                                 native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame { placement:Some(contact_placement),
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
-                                    busy:self.tram_service.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || host.player_scripted() || host.game().paused || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                                    busy:self.tram_service.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || mission_body_busy || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
                                         || self.recovery.pending.is_some() || self.progress.health.dead()
                                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
                                         || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
@@ -6140,10 +6142,11 @@ impl App {
             gpu.map(|g|&g.renderer), self.cycle_contacts.as_ref(),
             (self.options.cycles || self.options.stream && !self.options.foundation) || self.options.traffic && self.near_traffic_source.is_some(),
         );
-        let bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
+        let mut base_bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
+        let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?;
         let frame = native_mission_host::Frame { placement:Some(&self.physics),
             epoch:u64::from(self.scene_epoch), ground:&ground, graph:&stream.navigation.walk,
-            crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
+            crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
             places, wardrobe:sop_core::crowd::Wardrobe { cold:season.cold, warm:season.shares()[1] },
             random:&mut ||self.random.draw(), busy, allowed:true,
         };
@@ -6641,14 +6644,17 @@ impl App {
         let tour_done=seed.tour_done().ok();
         let fetch_done=seed.fetch_done().ok();
         let wreck_done=seed.wreck_done().ok();
+        let getaway_done=seed.getaway_done().ok();
         if let Some(runtime)=&mut self.missions {
             runtime.replace_progress_with_work_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done,tour_done,fetch_done)?;
             runtime.replace_wreck_after_stop(wreck_done)?;
+            runtime.replace_getaway_after_stop(getaway_done)?;
             runtime.set_language(epoch,lang)?;
             self.mission_progress=Some(native_mission_progress::State::new_with_pub_work(seed,runtime.scope().clone()));
         } else {
             let mut runtime=native_mission_runtime::NativeMissionRuntime::new_with_work(epoch,seed.progress(),courier_done,tour_done,fetch_done,lang)?;
             runtime.replace_wreck_after_stop(wreck_done)?;
+            runtime.replace_getaway_after_stop(getaway_done)?;
             self.mission_progress=Some(native_mission_progress::State::new_with_pub_work(seed,runtime.scope().clone()));
             self.missions=Some(runtime);
         }
