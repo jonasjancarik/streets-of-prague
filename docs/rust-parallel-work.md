@@ -2,11 +2,11 @@
 
 ## Current critical path, 4 December
 
-1. Integration finishes actual boat controls, manual tram driving and ferry recovered-frame publication on frozen R37; police full arrest/cell/Source and three additional model runtime routes pass. Reuse unchanged evidence. Next candidate batches complete vegetation with compatible Hatch/tier3 returns.
-2. Vehicles owns complete NPC Hatch finite Rapier contact/released vacancy, ordinary E ownership, dents/cab/glazing, driving, return and Source restore. Physics owns sealed roadblock mass; avoid duplicate authority.
-3. World returned complete shrub/conifer contacts/reactions/audio/recovery (integrated e24facca, live pending). Wind is already wired. Next: actual Vit reachable approach and Vys/Obecni foreground classification; dynamic shadows remain required.
-4. Physics owns complete tier3 guns/helicopter/roadblocks behind its existing gate. Fire setup needs a bounded ordinary collision sequence; real Fire frame and police arrival retirement repairs are integrated.
-5. All remaining activities/vehicles, global density, native performance/audio, full secondary browser, platform and release coverage stay required. Native TPV/wgpu, Physical-only, shared saves/data and required RapierR1/R2 remain unchanged.
+1. Integration reuses R38 de96d424: full Hatch and P2 plus three public-model runtime routes pass. Finish only actual boat-bank/shrub setup, bounded Rudolf archive and manual/Fire observer corrections on that binary; no broad rebuild/replay.
+2. Vehicles returned complete14-profile Hatch authority/dents/cab/Sourcefd87127f. It owns actual accessible quay/ramp/local-bank controls, then remaining admitted road-class gaps as one coherent batch. Physics owns sealed mass; no duplicate movement.
+3. World returned complete vegetation and genuine public frontages. It fixes the shrub service-road setup/Rudolf recording, then owns complete traction-pole contact/400kg loose-body/span-collapse/audio/recovery through existing32 props. Wind/cables are already connected.
+4. Physics owns whole tier3 guns/helicopter/roadblocks and fatal mission/vehicle/transit handlers behind the existing heat gate. Optional pistol is Source developer-tool compatibility, not a normal-player escalation prerequisite.
+5. All remaining vehicles/activities/aircraft, density, presentation/audio, native performance, full secondary browser, platform and release coverage remain required. Native TPV/wgpu, Physical-only, shared saves/data and RapierR1/R2 stay mandatory.
 
 Owners return complete runnable slices and focused checks. Main batches builds
 and affected practical checks, preserves failed receipts and immutable binaries,
