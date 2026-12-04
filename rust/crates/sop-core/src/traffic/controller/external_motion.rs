@@ -9,6 +9,9 @@ pub(super) const BUS_ROUTE_OFFSET: f64 = 6. * 0.42;
 pub struct MotionIntent {
     pub target: [f64; 2],
     pub heading: f64,
+    /// Signed longitudinal request. Forward is the ordinary Source speed;
+    /// negative is only its rear-clearance-checked, same-leg four-wheel retreat
+    /// (at most 1.2 m/s). This is intent for pedals, never a velocity assignment.
     pub speed: f64,
     pub braking: bool,
 }
