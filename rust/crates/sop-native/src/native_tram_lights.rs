@@ -69,8 +69,12 @@ pub struct Sample {
     pub picture: LightPicture,
     pub pool_origins: [[f64; 2]; 5],
 }
+#[derive(Clone,Copy)]
+pub struct Shadow{pub id:TramId,pub part:u8,pub point:[f64;2],pub heading:f64,pub ground:f64}
 #[derive(Default)]
 pub struct State {
+    pub shadow_level:u8,
+    pub shadows:Vec<Shadow>,
     colours: [[f32; 3]; 3],
     ids: Vec<u64>,
     pub pools: Vec<Pool>,
@@ -96,6 +100,7 @@ impl State {
         let mut s = Self {
             colours: [head, tail, sop_world::models::headlights::cabin_colour()],
             ids: reserve(MAX_TRAMS)?,
+            shadows:reserve(MAX_TRAMS*3)?,
             pools: reserve(MAX_POOLS)?,
             glows: reserve(MAX_GLOWS)?,
             ..Self::default()
@@ -103,7 +108,7 @@ impl State {
         s.status.cpu_bytes = size_of::<Self>()
             + s.ids.capacity() * 8
             + s.pools.capacity() * 48
-            + s.glows.capacity() * 32;
+            + s.glows.capacity() * 32+s.shadows.capacity()*size_of::<Shadow>();
         ensure!(
             s.status.cpu_bytes <= 256 * 1024,
             "bounded complete tram light CPU kit"
@@ -128,7 +133,7 @@ impl State {
         self.ids.clear();
         self.pools.clear();
         self.glows.clear();
-        self.samples = [None; 8];
+        self.samples = [None; 8];self.shadows.clear();
         self.limits = [
             (6000 - used[0]).min(MAX_POOLS),
             (8000 - used[1]).min(MAX_GLOWS),
@@ -191,6 +196,7 @@ impl State {
                 pool_origins: origins,
             });
         }
+        for(i,p)in b.parts.iter().enumerate(){if (p.x-self.view[0]).abs()<self.view[2]+30.&&(p.y-self.view[1]).abs()<self.view[2]+30.{self.shadows.push(Shadow{id:b.id,part:i as u8,point:[p.x,p.y],heading:p.angle,ground:b.ground[i]});}}
         self.status.bodies += 1;
         if !self.on {
             return Ok(());
@@ -219,7 +225,7 @@ impl State {
         }
         let f = b.parts[2];
         let angle = b.picture.fitted.map_or(f.angle, |p| p.heading);
-        self.pool(
+        let front_added=self.pool(
             origins[3],
             b.ground[2],
             b.below[3],
@@ -229,6 +235,7 @@ impl State {
             head,
             1.8,
         );
+        if front_added&&self.shadow_level==3{self.pools.last_mut().unwrap().colour[3]=b.picture.fitted.map_or(0.9,|p|((p.lenses[0][1]+p.lenses[1][1])*0.5-b.ground[2])as f32);}
         self.pool(
             origins[4],
             b.ground[0],

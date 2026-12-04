@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R43 complete candidate and real startup blockers, 4 December
+
+Frozen3937c5c6/source0a207f8e integrates Source-sized civilian constructors/Footfall/namespace/support/figures, Police take/cab/beacons/Source saves, seeded default Hatch/Sedan and Original dents, directional sun/moon shadows/caster streaming, default mist sheets, authentic banners and Help credits/source actions. R43d passes feature/default strict all-target checks (40.86/48.82s), native release (211.53s) and shared Wasm (20.63s). Actual PE prepare_app is648,440B under the unchanged1MiB reserve. Earlier allocator-test/example API failures and disk-full attempt remain preserved; only historical owner-verified mutable Cargo debug executables were removed, with immutable binaries/source/worktrees/failed receipts retained.
+
+Affected actual-source CPU checks pass: parked Original dents/named Taxi, Source startup metadata/support/profile/draw order, seven null constructors, full1200-ID query semantics/no nearest clipping and joint proxy invoice, and actual precipitation shaders/counts. Police restore/RAM/selected-auto/future-field checks pass after its test stops requiring byte-identical omission of compatible explicitfalse; the runtime is unchanged and the original failed receipt remains failed.
+
+The combined ordinary device batch fails all three startups. Crowd/Police retain a genuine constructor-support hold at690 records, requesting52_60 beside pinned52_61. The no-Crowd Ujezd scene draws normally but its prepared saved-foot candidate never starts the auto writer/publication: a missing existing-frame poll leaves restoringtrue and Physics Scene absent. Physics owns both production fixes; these are not observer or shader-precision gates. No new R43 gameplay/visual/performance/audio acceptance is claimed. Preserve native-r43-practical-20261204, reuse accepted R42 and earlier lifecycles, and rerun only after concrete fixes.
+
 ## R42 working weather, Source choice and lamp interaction, 4 December
 
 Frozen889bb298/source99d6b10e passes feature/default all-target strict checking, native release and shared Wasm. Its real application-construction frame is655,016B under the unchanged1MiB Windows reserve; cold boot works. Source-null SUV completes the ordinary cab/ownership/Physical drive/Source/menu/fresh/GPU lifecycle1796371667035-26032 (24.51s). Lamp150kg contact, own-light outage, retained pose and paused recovery pass1796372469205-24560 (46.14s). Lamp Eye is obscured by the occupied default car and night/TPV framing limits pole appearance; pedestrian views are included in the next banner scenario. Audio/performance/global acceptance remains open.

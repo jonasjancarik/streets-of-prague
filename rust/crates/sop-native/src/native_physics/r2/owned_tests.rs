@@ -353,7 +353,9 @@ fn owned_two_wheel_home(kind:sop_core::two_wheel::Kind) {
     hs.track(&*tile.world, hatch.x, hatch.y);
     let mut vs = Support::default();
     vs.track(&*tile.world, 1.8, -184.);
-    let bike = Car::from_two_wheel(kind,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap();
+    let mut bike = Car::from_two_wheel(kind,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap();
+    let courier=if kind==sop_core::two_wheel::Kind::Bike{sop_core::driving::CourierColour::Pink}else{sop_core::driving::CourierColour::Blue};
+    bike.courier=Some(courier);
     let mut bike = CityVehicle::from_restored_cycle(&budget, &ids, bike, vs, "#12AbEF").unwrap();
     let id = bike.id();
     bike.car.vy = 4.;
@@ -444,6 +446,7 @@ fn owned_two_wheel_home(kind:sop_core::two_wheel::Kind) {
             .unwrap();
         assert_eq!(scene.steps(), before + 1);
         assert_eq!(scene.r2_owned_id(), Some(id));
+        assert_eq!(bike.car.courier,Some(courier),"Rapier readback must preserve the actual visual box");
         assert!(ids.is_live(id));
         assert_eq!(bike.car.external_motion.unwrap().wheel_count,2);
         assert!(bike.car.external_motion.unwrap().valid_wheels());

@@ -69,6 +69,8 @@ mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
 mod native_street_lamps;
+mod native_lamp_shadows;
+mod native_lamp_shadows_main;
 mod native_generated_lamps;
 mod native_lamp_cables;
 mod native_vehicle_lights;
@@ -382,6 +384,9 @@ struct Options {
     /// Opt-in source fog/dome plus base lighting (view 400); remaining effects are separate.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_atmosphere: bool,
+    /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
+    #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
+    lamp_shadows:u8,
     /// Temporary R1 qualification admission, not a handling mode.
     #[arg(long, requires_all=["stream","source_atmosphere"])]
     rapier_r1: bool,
@@ -812,6 +817,7 @@ struct App {
     bin_source_error: Option<String>,
     bin_view_error: Option<String>,
     street_lamps:native_street_lamps::State,
+    lamp_shadows:Option<native_lamp_shadows::State>,
     street_lamp_source:Option<Arc<native_street_lamps::Loaded>>,
     street_lamp_error:Option<String>,
     signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
@@ -1151,6 +1157,8 @@ impl App {
             }
             return Ok(true);
         }
+        #[cfg(feature="rapier-physics")]
+        if self.player_vehicle.city_id().is_some()&&self.game.car.two_wheel().is_some()&&self.r2_prefix.is_some(){return Ok(true)}
         if self.player_vehicle.city_id().is_some() {
             self.exit_controlled(native_player_vehicle::ExitCause::Exit)?;
             return Ok(true);
@@ -1161,6 +1169,8 @@ impl App {
             && !self.game.driving
             && !self.game.boarding.active()
         {
+            #[cfg(feature="rapier-physics")]
+            if self.r2_prefix.is_some(){return Ok(true)}
             // A traffic-only profile has no Bags producer. Keep ordinary car
             // interaction available there, while an enabled or actual carried
             // bag must still prove its real owner before selection/mutation.
@@ -1214,6 +1224,7 @@ impl App {
                 let mut cabin_ready = |vehicle: &sop_core::traffic::CityVehicle| -> bool {
                     if vehicle.car.two_wheel().is_some(){
                         return ready.basic()&&ready.detailed&&gpu.renderer.detailed_avatar_active()
+                            && (vehicle.car.courier.is_none()&&self.carried_bag.carried().is_none()||gpu.renderer.ground_bags_ready())
                             && self.cycle_visuals.as_ref().is_some_and(|v|v.assets.owns(&mvp.avatar));
                     }
                     if vehicle.empty_source_ambulance(){return self.options.ambulances&&self.medical.assets.as_ref().is_some_and(|a|gpu.renderer.ambulances_ready(&a.body)&&(0..2).all(|member|gpu.renderer.medical_people_ready(member,&a.medics[member].source,1024)));}
@@ -1292,6 +1303,7 @@ impl App {
                     | native_player_vehicle::CabinAction::Legacy(
                         native_player_vehicle::MountAction::Mounted(_),
                     ) => {
+                        if self.game.car.two_wheel().is_some(){self.player_vehicle.source_box_after_mount(&mut self.game,&mut self.carried_bag).map_err(|e|anyhow::anyhow!("Source mounted cycle box: {e:?}"))?;}
                         self.controlled_appearance =
                             Some(presentation::ControlledAppearance::from_owner(
                                 &self.game,
@@ -2175,6 +2187,7 @@ impl App {
         // Source load creates a new Bags owner; saves do not persist a carried
         // bag. Clear only after the qualified candidate and writes commit.
         self.carried_bag = Default::default();
+        if self.game.driving&&self.game.car.two_wheel().is_some()&&self.player_vehicle.city_id().is_some(){self.carried_bag.carry(self.game.car.courier.map(Into::into));}
         self.shared_bikes_ui.reset();
         self.shared_bikes_budget_attempt=None;
         if let Some(people) = &mut self.people_visuals {
@@ -5318,7 +5331,7 @@ impl App {
             self.lighting_state
                 .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
         )?;
-        self.update_vehicle_lights()?;
+        self.update_vehicle_lights()?;self.update_lamp_shadows()?;
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -9304,7 +9317,7 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
                 }
-                if let Err(error)=self.update_vehicle_lights(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                if let Err(error)=self.update_vehicle_lights().and_then(|_|self.update_lamp_shadows()){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 let source_packet = if self.options.source_lighting {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
@@ -9938,6 +9951,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let rapier_r1 = options.rapier_r1;
     let rapier_r2 = options.rapier_r2;
     let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;
+    let lamp_shadows=native_lamp_shadows::State::new(options.stream&&options.source_atmosphere)?;
     let mut app = App {
         police:Default::default(),
         medical:Default::default(),
@@ -10067,7 +10081,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         bin_source: None,
         bin_source_error: None,
         bin_view_error: None,
-        street_lamps,street_lamp_source:None,street_lamp_error:None,
+        lamp_shadows,street_lamps,street_lamp_source:None,street_lamp_error:None,
         signal_head_source: None,
         metro: None,
         metro_error: None,

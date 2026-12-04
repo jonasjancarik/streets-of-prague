@@ -559,7 +559,7 @@ fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance
         let vehicle = CityVehicle::from_restored_cycle(
             &budget,
             &ids,
-            Car::from_two_wheel(kind, 2., 3., 0.4).unwrap(),
+            {let mut car=Car::from_two_wheel(kind,2.,3.,0.4).unwrap();car.courier=Some(sop_core::driving::CourierColour::Pink);car},
             support,
             "#123456",
         )
@@ -587,6 +587,10 @@ fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance
         player
             .adopt_restored(&mut game, transfer, &motion, &world, Look::SOURCE_SELF)
             .unwrap();
+        let mut carried=sop_core::driving::cycle::bags::Carried::default();
+        let expected_colour=if kind==Kind::Moto{let c=sop_core::driving::CourierColour::Green;carried.carry(Some(c.into()));c}else{sop_core::driving::CourierColour::Pink};
+        player.source_box_after_mount(&mut game,&mut carried).unwrap();
+        assert_eq!(game.car.courier,Some(expected_colour));assert_eq!(carried.carried(),Some(expected_colour.into()));
         assert_eq!(game.car.rider, Some(Look::SOURCE_SELF));
         assert!(game.car.rider_seed.is_none());
         near(game.car.lean(), case["mounted"]["lean"].as_f64().unwrap());
@@ -661,6 +665,7 @@ fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance
             case["car"]["tipped"].as_i64().map(|v| v as i8)
         );
         assert!(c.rider.is_none() && c.courier.is_none() && c.two_wheel().unwrap().fell.is_none());
+        assert_eq!(carried.carried(),Some(expected_colour.into()),"Source player exit/fall keeps its bag carried; NPC ejection alone drops a bag");
         assert_eq!(game.car.x, 100.);
     }
 }
