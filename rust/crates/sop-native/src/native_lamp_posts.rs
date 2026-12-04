@@ -131,7 +131,7 @@ impl State {
         // Includes current+candidate descriptors and the whole charged cold
         // phase; existing fixed8MiB family ceiling is unchanged.
         let whole = lamps.status.cpu_bytes
-            + sop_render::street_lamps::POST_CPU_BYTES
+            + sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES
             + Self::metadata_bytes()
             + 2 * CAP * (Lamp::reservation_bytes() + size_of::<Kept>())
             + Self::cold_bytes(physics);

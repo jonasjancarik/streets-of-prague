@@ -97,8 +97,7 @@ impl Environment for Env<'_> {
         anyhow::bail!("actual Source owner pending")
     }
 }
-#[test]
-fn actual_ujezd_lamp1085_complete_static_outage_and_fixed_invoice() {
+fn actual_packet_outage(row_id: u32, point: [f64; 2], design: Option<u8>) {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -142,9 +141,14 @@ fn actual_ujezd_lamp1085_complete_static_outage_and_fixed_invoice() {
         .unwrap()
         .world;
     let env = Env { cache: &cache };
-    let row = *loaded.survey.rows().iter().find(|r| r.id == 1085).unwrap();
+    let row = *loaded
+        .survey
+        .rows()
+        .iter()
+        .find(|r| r.id == row_id)
+        .unwrap();
     let actor = Actor {
-        point: [2.7, -184.],
+        point,
         velocity: [0.; 2],
         height: 100.,
         lead: 0.3,
@@ -169,9 +173,11 @@ fn actual_ujezd_lamp1085_complete_static_outage_and_fixed_invoice() {
         .samples()
         .into_iter()
         .flatten()
-        .find(|s| s.id == 1085)
+        .find(|s| s.id == row_id)
         .unwrap();
     assert!(!sample.down && sample.known);
+    assert_eq!(sample.banner_design, design);
+    let banner_before = state.banners.len();
     let before = (state.models.len(), state.pools.len(), state.glows.len());
     assert!(before.0 > 0 && before.1 > 0 && before.2 > 0);
     let offers = state
@@ -218,12 +224,20 @@ fn actual_ujezd_lamp1085_complete_static_outage_and_fixed_invoice() {
         Arc::ptr_eq(lamp, &reused[0]),
         "unchanged source retains actual descriptor, no per-frame style rebuild"
     );
-    let placed = state.placed.iter().find(|p| p.row.id == 1085).unwrap();
+    let placed = state.placed.iter().find(|p| p.row.id == row_id).unwrap();
     assert_eq!(
         lamp.rest(),
         matrix(*placed).matrix,
         "same Source model/ground/facing before authority handoff"
     );
+    if let Some(design) = design {
+        let banner = state
+            .banners
+            .iter()
+            .find(|r| state.models[r.matrix as usize].matrix == lamp.rest())
+            .expect("actual banner uses same Source lamp matrix");
+        assert_eq!(banner.design, design);
+    }
     let mut down = [None; 32];
     down[0] = Some(lamp.key().origin);
     state.set_post_down(down);
@@ -241,14 +255,33 @@ fn actual_ujezd_lamp1085_complete_static_outage_and_fixed_invoice() {
             .samples()
             .into_iter()
             .flatten()
-            .find(|s| s.id == 1085)
+            .find(|s| s.id == row_id)
             .unwrap()
             .down
     );
     assert!(state.models.iter().all(|m| m.matrix != lamp.rest()));
+    assert_eq!(
+        state.banners.len(),
+        banner_before - usize::from(design.is_some())
+    );
+    assert!(
+        state
+            .banners
+            .iter()
+            .all(|r| state.models[r.matrix as usize].matrix != lamp.rest())
+    );
     assert!(state.status.cpu_bytes <= 8 * 1024 * 1024);
     eprintln!(
         "actual lamp full runtime={}B generated={}B, before={before:?} after={after:?}",
         state.status.cpu_bytes, state.generated.status.bytes
     );
+}
+
+#[test]
+fn actual_ujezd_lamp1085_complete_static_outage_and_fixed_invoice() {
+    actual_packet_outage(1085, [2.7, -184.], None);
+}
+#[test]
+fn actual_ujezd_lamp1150_banner_matrix_outage_and_family_invoice() {
+    actual_packet_outage(1150, [-11.120802837175253, -99.40535978582857], Some(2));
 }

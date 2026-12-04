@@ -4672,7 +4672,7 @@ impl App {
                             )
                             .await?;
                         renderer.install_atmosphere(ready)?;
-                        if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),4).await?;}
+                        if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),Arc::clone(&source.banners),4).await?;}
                         if prepare_stone {
                             let stone = async {
                                 let encoded = assets::Assets::new(&material_assets)?
