@@ -131,11 +131,29 @@ impl Input {
             roi:[0.;4],selected:[-1;4],
         };
         ensure!(
-            bytemuck::cast_slice::<Uniform, f32>(std::slice::from_ref(&uniform))
+            // The trailing selected slots are i32 ordinals; -1 is a valid
+            // unused slot, whose bits must never be interpreted as a float.
+            bytemuck::cast_slice::<u8, f32>(
+                &bytemuck::bytes_of(&uniform)[..std::mem::offset_of!(Uniform, selected)],
+            )
                 .iter()
                 .all(|v| v.is_finite()),
             "lamp frame f32"
         );
         Ok(Self { uniform,close_ms:0.,close_epoch:0,close_rows:[u32::MAX;3] })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn current_frame_keeps_integer_empty_slots_and_rejects_float_overflow() {
+        let input = Input::from_source([-4191.708683119387, 2248.0276864637276], 118.85, None, 100., 0., 43200., true).unwrap();
+        assert_eq!(input.uniform.selected, [-1; 4]);
+        let slots = [crate::lamp_shadows::close::Slot::default(); 3];
+        assert!(input.with_shadows(3, None).unwrap().with_close(slots, None, [-1; 3], 0., 2, [u32::MAX; 3]).is_ok());
+        assert!(input.with_close(slots, None, [6000, -1, -1], 0., 2, [1, u32::MAX, u32::MAX]).is_err());
+        assert!(Input::from_source([0.; 2], 100., None, f64::MAX, 1., 0., false).is_err());
     }
 }
