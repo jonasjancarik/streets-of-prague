@@ -108,6 +108,8 @@ impl WebGame {
     }
 
     pub fn source_restore_request(&mut self,raw:&str)->Result<(),JsValue>{
+        // Reject unsupported saved consumers before funding or requesting pages.
+        self.session.prepare_restore(&self.mvp,raw).map_err(js_error)?;
         self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.restore_request(raw).map_err(js_error)
     }
     pub fn source_restore_ready(&self)->bool {self.source.as_ref().is_some_and(|s|s.restore_ready())}

@@ -40,6 +40,8 @@ try{
  const {chromium}=createRequire(import.meta.url)('playwright');
  browser=await chromium.launch({channel:'chrome',headless:true});result.browser_version=browser.version();
  const page=await browser.newPage({viewport:{width:960,height:640}});
+ result.failed_requests=[];
+ page.on('response',r=>{if(r.status()>=400)result.failed_requests.push({status:r.status(),url:r.url()});});
  if(args.includes('--xr'))await installXRProbe(page);
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error')result.errors.push(m.text());});
  const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':''),{waitUntil:'domcontentloaded'});
