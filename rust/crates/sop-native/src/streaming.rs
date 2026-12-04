@@ -539,7 +539,10 @@ impl Streaming {
     }
     pub fn cpu_admission_status(&self)->serde_json::Value{
         let rows:Vec<_>=self.cache.residents().filter_map(|r|r.cpu_rejection.map(|rejection|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"rejection":rejection}))).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows})
+        // Failure status only: distinguish an actual required loading ticket
+        // from a queued tile waiting behind an old, already-retired worker.
+        let pending:Vec<_>=self.cache.residents().filter(|r|matches!(r.readiness,Readiness::Queued|Readiness::Loading)).map(|r|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"required":r.required(),"has_payload":r.payload.is_some()})).collect();
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"source_support":self.rider_support,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),

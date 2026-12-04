@@ -4245,6 +4245,21 @@ impl App {
     }
     fn maybe_prepare_restore(&mut self) {
         if self.cold_startup.is_some(){if let Err(error)=self.maybe_commit_cold_startup(){self.failure=Some(format!("Source startup: {error:#}"));}return;}
+        // Candidate construction may finish after Ready. Its retained Source
+        // population must finish before the single auto-write can start; only
+        // polling on Ready/that write's completion would wait for an event
+        // which has never been launched. Resume this same candidate each frame.
+        if let Some(candidate) = &self.menu_candidate {
+            let startup = candidate.startup;
+            if let Err(error) = self.maybe_commit_menu_load() {
+                if startup {
+                    self.failure = Some(format!("resume publication: {error:#}"));
+                } else {
+                    self.menu_load_failed(saves::load::Kind::Unsupported, error);
+                }
+            }
+            return;
+        }
         match self.startup_stock_ready(){
             Ok(false)=>return,Ok(true)=>{},Err(error)=>{
                 if let Some(resume)=&mut self.pending_restore && !resume.placing {resume.placing=true;let _=self.proxy.send_event(Event::RestorePlaced(Err(format!("startup stock: {error:#}"))));}return;
