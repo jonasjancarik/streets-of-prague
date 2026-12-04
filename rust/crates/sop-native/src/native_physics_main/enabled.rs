@@ -237,6 +237,15 @@ impl State {
             _=>AirError::Invalid,
         })
     }
+    pub fn cast_flight_person(&self,from:&crate::native_physics::actors::Snapshot,to:&crate::native_physics::actors::Snapshot,support:Option<f64>)->Result<Option<sop_core::helicopter::Sweep>,sop_core::helicopter::Error>{
+        use sop_core::helicopter::Error as AirError;
+        let Some(scene)=self.scene.as_deref()else{return Err(AirError::Waiting([from.matrix[3][0],-from.matrix[3][2]]));};
+        scene.cast_flight_person(self.epoch,from,to,support).map_err(|error|match error{
+            crate::native_physics::Error::Support(tile)=>{let map=self.map.as_ref().expect("Scene owns its map");AirError::Waiting([(f64::from(tile.0)+0.5)*map.tile-map.origin[0],(f64::from(tile.1)+0.5)*map.tile-map.origin[1]])},
+            _=>AirError::Invalid,
+        })
+    }
+    pub fn flight_person_readback(&self,expected:&crate::native_physics::actors::Snapshot)->bool{self.scene.as_deref().is_some_and(|s|s.flight_person_readback(self.epoch,s.steps(),expected))}
     pub fn player_air_readback(&self,key:sop_core::helicopter::Key,expected:sop_core::helicopter::Snapshot)->bool{
         self.scene.as_deref().is_some_and(|s|s.player_air_readback(self.epoch,s.steps(),key,expected))
     }

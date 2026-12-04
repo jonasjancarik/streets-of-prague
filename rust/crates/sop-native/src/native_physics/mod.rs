@@ -15,6 +15,7 @@ mod proxy_relevance;
 mod sparse_contacts;
 mod person_queries;
 mod player_air;
+#[cfg_attr(test,allow(unused_imports,reason="Standalone Scene carriers need not name the live aircraft effect token"))]
 pub use r2::PlayerAirCarContact;
 pub mod trunks;
 mod steps;

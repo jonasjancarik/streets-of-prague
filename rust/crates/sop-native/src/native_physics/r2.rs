@@ -106,6 +106,7 @@ struct OwnedVehicle {
     last: Option<Readback>,
 }
 impl R2 {
+    pub(super) fn walker_body(&self)->Option<(actors::Snapshot,Body)>{self.proxies.budget_slots().find(|(s,_)|s.key==actors::Key::Walker).map(|(s,b)|(*s,b))}
     pub(super) fn player_air_body(&self,key:sop_core::helicopter::Key)->Option<Body>{
         self.proxies.player_air_body(key)
     }

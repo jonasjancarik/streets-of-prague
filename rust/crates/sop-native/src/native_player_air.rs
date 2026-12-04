@@ -387,8 +387,9 @@ impl State {
                     Err(error) => anyhow::bail!("actual aircraft query relevance: {error:?}"),
                 }
             };
-            match e.aircraft.request(
-                dt,
+            let blast_damage=frame.requested.iter().filter(|r|r.step.exploded).map(|r|{let h=r.step.snapshot();120.*(1.-(h.point[0]-before.point[0]).hypot(h.point[1]-before.point[1]).hypot(h.z-before.z)/sop_core::fire::BLAST).max(0.)}).sum();
+            match e.aircraft.request_after_blasts(
+                blast_damage, dt,
                 (Some(e.key) == self.occupied).then_some(controls).flatten(),
                 world,
                 |from, to| {
@@ -472,6 +473,7 @@ impl State {
         self.needed = None;
         Ok(())
     }
+    pub(crate) fn finished(&self, sequence:u64)->bool{self.finished==Some(sequence)&&self.frame.is_none()}
     pub(crate) fn impact(&mut self, key: Key, speed: f64) -> Result<()> {
         ensure!(
             self.frame.is_none(),

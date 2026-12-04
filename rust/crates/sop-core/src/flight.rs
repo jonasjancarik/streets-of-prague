@@ -9,7 +9,7 @@ use crate::{
     support::{self, Support},
 };
 use serde::{Deserialize, Serialize};
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Flight {
     pub height: f64,
     pub peak: f64,
@@ -41,15 +41,19 @@ impl Default for FlightPose {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct HelicopterLanding {
+    pub water:bool,pub search:[f64;2],pub point:[f64;3],pub flight:Flight,pub pose:FlightPose,pub velocity:[f64;2],
+}
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct PlayerOutcomes {
     pub landed: bool,
     pub splash: bool,
     pub hurt_points: f64,
-    /// Actual attempted splash point for Source's nearestWalkable200 dry-bank
-    /// query. The candidate already retains the real boarding fallback.
+    /// Exact pre-landing flight and attempted point. The host resolves its
+    /// authoritative sweep before a water landing chooses the Source dry bank.
     #[serde(default)]
-    pub helicopter_splash: Option<[f64; 2]>,
+    pub helicopter_landing: Option<HelicopterLanding>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct MotionOptions {
@@ -69,6 +73,17 @@ fn water_surface(world: &impl Ground, x: f64, y: f64) -> Result<f64, Waiting> {
     if h.is_finite() { Ok(h) } else { Err([x, y]) }
 }
 impl Walker {
+    /// Host supplies an actual static upward contact close to this canonical
+    /// landing. No policy step, timer, random draw or animation is replayed.
+    pub fn land_flight_from_static(&mut self,world:&impl Ground,support:&mut Support)->Result<PlayerOutcomes,[f64;2]>{
+        let f=self.flight.ok_or([self.x,self.y])?;
+        ready(world,self.x,self.y)?;
+        let under=support::landing(world,self.x,self.y,f.height);
+        if !under.height.is_finite()||f.height-under.height>0.3||world.water_at(self.x,self.y)!=Some(false){return Err([self.x,self.y]);}
+        self.end_flight();support.place(world,self.x,self.y,under.level);
+        self.speed=0.;self.side=0.;self.vx=0.;self.vy=0.;self.animation.play(Clip::Idle,true,0.1);
+        Ok(PlayerOutcomes{landed:true,hurt_points:landing_damage(f,under.height),..Default::default()})
+    }
     pub fn jump_from_helicopter(
         &mut self,
         world: &impl Ground,
@@ -201,7 +216,7 @@ impl Walker {
             // The retained helicopter candidate has not chosen its actual dry
             // bank yet. Do not query/place the old boarding fallback early:
             // Source searches first, and needs that fallback only on failure.
-            if outcomes.helicopter_splash.is_some(){return Ok(outcomes);}
+            if outcomes.helicopter_landing.is_some_and(|l|l.water){return Ok(outcomes);}
             ready(world, self.x, self.y)?;
             support.track(world, self.x, self.y);
             let ground = support.view(world).height(self.x, self.y);
@@ -352,6 +367,7 @@ impl Walker {
         f.peak = f.peak.max(f.height);
         let mut outcomes = PlayerOutcomes::default();
         if f.height <= surface {
+            if f.helicopter{outcomes.helicopter_landing=Some(HelicopterLanding{water:wet,search:[nx,ny],point:[self.x,self.y,surface],flight:f,pose:self.flight_pose,velocity:[self.vx,self.vy]});}
             self.end_flight();
             outcomes.landed = true;
             let level = if wet {
@@ -359,33 +375,28 @@ impl Walker {
                 self.x = f.from_x;
                 self.y = f.from_y;
                 outcomes.splash = true;
-                if f.helicopter {
-                    outcomes.helicopter_splash = Some([nx, ny]);
-                }
+
                 f.deck
             } else {
                 under.level
             };
-            if outcomes.helicopter_splash.is_none(){support.place(world, self.x, self.y, level);}
+            if !outcomes.helicopter_landing.is_some_and(|l|l.water){support.place(world, self.x, self.y, level);}
             self.speed = 0.;
             self.side = 0.;
             self.vx = 0.;
             self.vy = 0.;
             self.animation.play(Clip::Idle, true, 0.1);
-            if !wet && !f.open {
-                let drop = f.peak - surface;
-                let speed_height = (-f.vz).max(0.).powi(2) / (2. * 9.81);
-                let severity =
-                    ((speed_height - 6.).min((drop - 6.) * 1.5) / (25. - 6.)).clamp(0., 0.95);
-                if drop >= 25. {
-                    outcomes.hurt_points = 100.;
-                } else if severity > 0. {
-                    outcomes.hurt_points = 100. * severity;
-                }
-            }
+            if !wet {outcomes.hurt_points=landing_damage(f,surface);}
         } else {
             self.flight = Some(f);
         }
         Ok(outcomes)
     }
+}
+fn landing_damage(f:Flight,surface:f64)->f64{
+    if f.open{return 0.;}
+    let drop=f.peak-surface;
+    let speed_height=(-f.vz).max(0.).powi(2)/(2.*9.81);
+    let severity=((speed_height-6.).min((drop-6.)*1.5)/(25.-6.)).clamp(0.,0.95);
+    if drop>=25.{100.}else{100.*severity}
 }

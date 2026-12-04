@@ -10,6 +10,13 @@ use sop_world::streaming::{Cache, TemporaryCpu};
 use std::sync::Weak;
 #[path = "native_player_air_assets.rs"]
 mod air_assets;
+#[path = "native_player_air_events.rs"]
+pub(super) mod events;
+#[cfg(feature = "rapier-physics")]
+#[path = "native_player_air_flight.rs"]
+mod flight;
+#[cfg(feature = "rapier-physics")]
+pub(crate) use flight::Request as FlightRequest;
 
 enum Source {
     Police {
@@ -63,7 +70,13 @@ pub(crate) struct State {
     interaction_needed: Option<[f64; 2]>,
     contact_keys: Vec<native_motion::Key>,
     contacts_finished: Option<(u64, u64)>,
+    pub(super) effects: Option<events::Credit>,
+    effects_finished: Option<(u32, u64)>,
+    fx_cpu: Option<TemporaryCpu>,
+    fx_attempt: Option<sop_render::RendererOwner>,
     rows: [String; 4],
+    #[cfg(feature = "rapier-physics")]
+    flight: Option<Box<flight::Frame>>,
 }
 impl State {
     pub fn current(&self) -> Option<(Key, Snapshot)> {
@@ -143,8 +156,42 @@ impl State {
             .to_cols_array_2d()
         })
     }
+    pub fn effects_ready(
+        &self,
+        renderer: &Renderer,
+        fire: Option<&native_fire_assets::Assets>,
+    ) -> bool {
+        if let Some(fire) = fire {
+            renderer.fire_particles_ready(&fire.body)
+        } else {
+            self.bank()
+                .is_some_and(|bank| renderer.air_particles_ready(bank))
+        }
+    }
     pub fn pending(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.pending())
+            || self.flight_pending()
+            || self.effects.is_some()
+    }
+    pub fn flight_pending(&self) -> bool {
+        #[cfg(feature = "rapier-physics")]
+        {
+            self.flight.is_some()
+        }
+        #[cfg(not(feature = "rapier-physics"))]
+        {
+            false
+        }
+    }
+    pub fn flight_target(&self) -> Option<[f64; 2]> {
+        #[cfg(feature = "rapier-physics")]
+        {
+            self.flight.as_ref().and_then(|f| f.target())
+        }
+        #[cfg(not(feature = "rapier-physics"))]
+        {
+            None
+        }
     }
     pub fn demand(&self) -> Option<[f64; 2]> {
         self.interaction_needed.or_else(|| {
@@ -317,6 +364,72 @@ pub(super) fn contacts(
     state.contacts_finished = Some(stamp);
     Ok(())
 }
+/// The same Source landed E exit is used by ordinary boarding and arrest.
+/// Pure readiness failure retains the actual aircraft and hidden Walker.
+pub(crate) fn landed_exit(
+    world: &impl sop_core::play::Ground,
+    state: Snapshot,
+    mut walker: sop_core::player::Walker,
+) -> std::result::Result<
+    (sop_core::player::Walker, sop_core::support::Support),
+    sop_core::helicopter::Error,
+> {
+    use sop_core::helicopter as air;
+    if !air::landed(world, state)? {
+        return Err(air::Error::Invalid);
+    }
+    let surface = air::surface(world, state.point, state.z)?;
+    let mut support = sop_core::support::Support::default();
+    support.level = Some(surface.level);
+    support.height = Some(state.z);
+    [walker.x, walker.y] = state.point;
+    let left = [-state.heading.sin(), state.heading.cos()];
+    let mut exit = None;
+    for side in [1., -1.] {
+        let p = [
+            state.point[0] + left[0] * side * 3.,
+            state.point[1] + left[1] * side * 3.,
+        ];
+        if !world.ready(p[0], p[1]) {
+            return Err(air::Error::Waiting(p));
+        }
+        if !sop_core::play::foot_blocked(&support.view(world), p[0], p[1]) {
+            exit = Some(p);
+            break;
+        }
+    }
+    let point = if let Some(p) = exit {
+        p
+    } else if surface.level != 0 {
+        state.point
+    } else {
+        let mut waiting = None;
+        let p = sop_world::placement::nearest_walkable(
+            |x, y| {
+                if !world.ready(x, y) {
+                    waiting = Some([x, y]);
+                    anyhow::bail!("chosen aircraft exit support");
+                }
+                Ok(world.base_cell(x, y))
+            },
+            state.point[0] + left[0] * 3.,
+            state.point[1] + left[1] * 3.,
+            60.,
+        );
+        match p {
+            Ok(p) => p,
+            Err(_) => return Err(waiting.map_or(air::Error::Invalid, air::Error::Waiting)),
+        }
+    };
+    if !world.ready(point[0], point[1]) {
+        return Err(air::Error::Waiting(point));
+    }
+    [walker.x, walker.y] = point;
+    walker.h = state.heading;
+    walker.end_flight();
+    support.track(world, point[0], point[1]);
+    Ok((walker, support))
+}
 impl App {
     pub(super) fn player_air_anchor(&self) -> Option<[[f64; 4]; 4]> {
         self.player_air.anchor()
@@ -360,21 +473,7 @@ impl App {
                     if !state.wrecked&&air::clearance(&world,state)? >=2.{walker.jump_from_helicopter(&world,&mut support,state)?;return Ok(Some((None,walker,support)));}
                     return Ok(None);
                 }
-                let surface=air::surface(&world,state.point,state.z)?;
-                support=Default::default();support.level=Some(surface.level);support.height=Some(state.z);
-                [walker.x,walker.y]=state.point;
-                let left=[-state.heading.sin(),state.heading.cos()];let mut exit=None;
-                for side in [1.,-1.]{let p=[state.point[0]+left[0]*side*3.,state.point[1]+left[1]*side*3.];
-                    if !world.ready(p[0],p[1]){return Err(air::Error::Waiting(p));}
-                    if !sop_core::play::foot_blocked(&support.view(&world),p[0],p[1]){exit=Some(p);break;}
-                }
-                let point=if let Some(p)=exit{p}else if surface.level!=0{state.point}else{
-                    let mut waiting=None;
-                    let p=sop_world::placement::nearest_walkable(|x,y|{if !world.ready(x,y){waiting=Some([x,y]);anyhow::bail!("chosen aircraft exit support");}Ok(world.base_cell(x,y))},state.point[0]+left[0]*3.,state.point[1]+left[1]*3.,60.);
-                    match p{Ok(p)=>p,Err(_)=>return Err(waiting.map_or(air::Error::Invalid,air::Error::Waiting))}
-                };
-                if !world.ready(point[0],point[1]){return Err(air::Error::Waiting(point));}
-                [walker.x,walker.y]=point;walker.h=state.heading;walker.end_flight();support.track(&world,point[0],point[1]);
+                (walker,support)=landed_exit(&world,state,walker)?;
                 return Ok(Some((None,walker,support)));
             }
             if walker.flight.is_some(){return Ok(None);}
@@ -394,6 +493,11 @@ impl App {
                 if self.gpu.as_ref().is_none_or(|g| {
                     !g.renderer
                         .police_air_ready(source.bank(), owner.entries().len().max(1))
+                        || if let Some(fire) = self.fire.assets.as_deref() {
+                            !g.renderer.fire_particles_ready(&fire.body)
+                        } else {
+                            !g.renderer.air_particles_ready(source.bank())
+                        }
                 }) {
                     return Ok(true);
                 }
@@ -417,6 +521,19 @@ impl App {
         }
     }
     pub(super) fn refresh_aircraft_view(&mut self) -> Result<()> {
+        if !self.options.fire_brigade
+            && let (Some(bank), Some(particles), Some(gpu), Some(sky)) = (
+                self.player_air.bank(),
+                &mut self.fire.particles,
+                &mut self.gpu,
+                &self.sky_state,
+            )
+            && gpu.renderer.air_particles_ready(bank)
+        {
+            gpu.renderer
+                .update_air_particles(bank, particles.packets(sky.atmosphere.tint)?)?;
+        }
+
         let detail = self.render_detail();
         let Some(camera) = self.camera else {
             return Ok(());
@@ -602,6 +719,52 @@ impl App {
                 return;
             }
         }
+        if !self.options.fire_brigade {
+            let Some(gpu) = &mut self.gpu else {
+                return;
+            };
+            if self
+                .player_air
+                .fx_cpu
+                .as_ref()
+                .is_some_and(|p| !stream.cache.owns_temporary_cpu(p))
+            {
+                self.player_air.fx_cpu = None;
+                self.player_air.fx_attempt = None;
+            }
+            if !gpu.renderer.air_particles_ready(source.bank()) {
+                if self
+                    .player_air
+                    .fx_attempt
+                    .as_ref()
+                    .is_some_and(|o| o.current(&gpu.renderer))
+                {
+                    return;
+                }
+                // The old retained upload remains charged through recovery. A
+                // fresh permit backs every allocation until synchronous install.
+                let Some(mut credit) = stream.cache.reserve_temporary_cpu(2 * 1024 * 1024) else {
+                    self.player_air.wait = Some("aircraft shared effect upload credit");
+                    return;
+                };
+                self.player_air.fx_attempt = Some(gpu.renderer.owner_stamp());
+                let result = self.runtime.block_on(async {
+                    let ready = gpu.renderer.prepare_air_particles(source.bank()).await?;
+                    gpu.renderer.install_air_particles(ready, source.bank())
+                });
+                if let Err(error) = result {
+                    self.player_air.error = Some(format!("aircraft shared effects: {error:#}"));
+                    return;
+                }
+                let actual = gpu.renderer.fire_particle_status().map_or(0, |p| p.cpu);
+                if let Err(error) = credit.shrink_to(actual + 4096) {
+                    self.player_air.error =
+                        Some(format!("aircraft retained effect credit: {error:#}"));
+                    return;
+                }
+                self.player_air.fx_cpu = Some(credit);
+            }
+        }
         if self
             .player_air
             .owner
@@ -632,6 +795,9 @@ impl App {
                     return;
                 }
             }
+        }
+        if self.player_air.pending() {
+            return;
         }
         let now = self.launched.elapsed().as_secs_f64();
         if self.game.paused

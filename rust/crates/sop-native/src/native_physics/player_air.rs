@@ -254,7 +254,109 @@ impl Scene {
         let hull = self.player_air_hull.as_ref().ok_or(Error::ForeignSource)?;
         let start = pose(from)?;
         let end = pose(to)?;
-        let radius = Vector::splat(hull.radius);
+        self.cast_air_static(epoch, hull.shape.as_ref(), hull.radius, start, end, None)
+    }
+    pub fn cast_flight_person(
+        &self,
+        epoch: u64,
+        from: &super::actors::Snapshot,
+        to: &super::actors::Snapshot,
+        support: Option<f64>,
+    ) -> Result<Option<Sweep>, Error> {
+        use super::actors::{Key as ActorKey, Primitive};
+        if from.key != ActorKey::Walker
+            || to.key != ActorKey::Walker
+            || from.primitive != to.primitive
+            || from.mass != 0.
+            || to.mass != 0.
+        {
+            return Err(Error::ForeignSource);
+        }
+        super::RigidPose::from_matrix(from.matrix)?;
+        super::RigidPose::from_matrix(to.matrix)?;
+        let Primitive::Capsule {
+            radius,
+            half_segment,
+            offset,
+        } = from.primitive
+        else {
+            return Err(Error::ForeignSource);
+        };
+        if !radius.is_finite()
+            || radius <= 0.
+            || radius > 1.
+            || !half_segment.is_finite()
+            || !(0. ..=3.).contains(&half_segment)
+            || !offset.is_finite()
+        {
+            return Err(Error::Invalid);
+        }
+        let shape = rapier3d_f64::parry::shape::Capsule::new_y(half_segment, radius);
+        let convert = |matrix: &[[f64; 4]; 4]| {
+            let (_, q, t) = glam::DMat4::from_cols_array_2d(matrix).to_scale_rotation_translation();
+            Pose::from_parts(
+                Vector::from_array((t + q * glam::DVec3::new(0., offset, 0.)).to_array()),
+                Rotation::from_array(q.to_array()),
+            )
+        };
+        self.cast_air_static(
+            epoch,
+            &shape,
+            radius + half_segment + offset.abs(),
+            convert(&from.matrix),
+            convert(&to.matrix),
+            support,
+        )
+    }
+    pub fn flight_person_readback(
+        &self,
+        epoch: u64,
+        sequence: u64,
+        expected: &super::actors::Snapshot,
+    ) -> bool {
+        if self.check_epoch(epoch).is_err() || expected.key != super::actors::Key::Walker {
+            return false;
+        }
+        let Some(r) = &self.r2 else {
+            return false;
+        };
+        if !r.pending_sequence(sequence) || sequence != self.steps {
+            return false;
+        }
+        let Some((source, body)) = r.walker_body() else {
+            return false;
+        };
+        if source.primitive != expected.primitive {
+            return false;
+        }
+        let rb = &self.backend.world.bodies[body.body];
+        let (_, rotation, translation) =
+            glam::DMat4::from_cols_array_2d(&expected.matrix).to_scale_rotation_translation();
+        (rb.translation() - Vector::from_array(translation.to_array())).length_squared() < 1e-14
+            && glam::DQuat::from_array(rb.rotation().to_array())
+                .dot(rotation)
+                .abs()
+                > 1. - 1e-10
+    }
+    fn cast_air_static(
+        &self,
+        epoch: u64,
+        shape: &dyn rapier3d_f64::parry::shape::Shape,
+        radius: f64,
+        start: Pose,
+        end: Pose,
+        support: Option<f64>,
+    ) -> Result<Option<Sweep>, Error> {
+        self.check_epoch(epoch)?;
+        if !self.r2_budget
+            || self.r2.as_ref().is_some_and(|r| r.pending)
+            || !radius.is_finite()
+            || radius <= 0.
+            || support.is_some_and(|h| !h.is_finite())
+        {
+            return Err(Error::ForeignSource);
+        }
+        let radius = Vector::splat(radius);
         // This swept sphere encloses every intermediate attitude of the actual
         // hull. It is only a conservative candidate test, never a collider.
         let region = Aabb::new(
@@ -327,7 +429,7 @@ impl Scene {
             }
             let hit = cast_shapes_nonlinear(
                 &motion,
-                hull.shape.as_ref(),
+                shape,
                 &NonlinearRigidMotion::constant_position(at),
                 collider.shape(),
                 0.,
@@ -340,6 +442,15 @@ impl Scene {
             .map_err(|_| Error::Backend)?;
             if let Some(hit) = hit {
                 let normal = at.rotation * hit.normal2;
+                // A canonical Source landing deliberately places the actor's
+                // origin on its authenticated floor. The conservative capsule
+                // can extend slightly below it; that actual upward support
+                // contact is permitted, while walls/other heights still cast.
+                if support.is_some_and(|h| {
+                    normal.y > 0.7 && (at.transform_point(hit.witness2).y - h).abs() < 0.05
+                }) {
+                    continue;
+                }
                 let candidate = Sweep {
                     fraction: hit.time_of_impact,
                     normal: [normal.x, -normal.z, normal.y],

@@ -21,6 +21,10 @@ impl NativeMotion {
             epoch,
         })
     }
+    pub(crate) fn active_source_frame(&self,frame:&SourceFrame,epoch:u32)->Result<u64,Error>{
+        if self.source_frame_stamp()!=Some(frame.generation)||frame.epoch!=epoch||!Arc::ptr_eq(&frame.owner,&self.return_slot){return Err(Error::Sequence);}
+        Ok(frame.generation)
+    }
     pub(crate) fn completed_source_frame(
         &self,
         frame: &SourceFrame,

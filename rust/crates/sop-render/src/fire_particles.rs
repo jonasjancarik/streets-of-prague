@@ -7,7 +7,7 @@ use crate::{
     source_shaders::{self, Family},
 };
 use anyhow::{Context, Result, ensure};
-use sop_world::models::{ModelIdentity, fire_service::PreparedFire};
+use sop_world::models::{ModelIdentity, fire_service::PreparedFire,police_air::PreparedPoliceAir};
 use std::{ops::Range, sync::Arc};
 pub const CAPACITY: usize = 700 + 400 + 700 + 900 + 1536;
 pub type Packet = [[f32; 4]; 4];
@@ -84,6 +84,12 @@ impl ReadyParticles {
 }
 impl Renderer {
     pub async fn prepare_fire_particles(&self, source: &PreparedFire) -> Result<ReadyParticles> {
+        self.prepare_particle_owner(source.identity()).await
+    }
+    /// Same procedural Source puff bank. Aircraft-only profiles authenticate
+    /// their genuine aircraft owner without loading unrelated engine/crew data.
+    pub async fn prepare_air_particles(&self,source:&PreparedPoliceAir)->Result<ReadyParticles>{self.prepare_particle_owner(source.identity()).await}
+    async fn prepare_particle_owner(&self,asset:ModelIdentity)->Result<ReadyParticles>{
         let scene = self
             .source_scene
             .as_ref()
@@ -233,7 +239,7 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         Ok(ReadyParticles {
-            asset: source.identity(),
+            asset,
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
             scene: scene.city_token().clone(),
@@ -262,11 +268,22 @@ impl Renderer {
             .as_ref()
             .is_some_and(|p| p.check(self).is_ok() && source.owns(&p.asset))
     }
+    pub fn install_air_particles(&mut self,ready:ReadyParticles,source:&PreparedPoliceAir)->Result<()>{
+        ready.check(self)?;ensure!(source.owns(&ready.asset),"air puff actual source owner");self.fire_particles=Some(ready);Ok(())
+    }
+    pub fn air_particles_ready(&self,source:&PreparedPoliceAir)->bool{self.fire_particles.as_ref().is_some_and(|p|p.check(self).is_ok()&&source.owns(&p.asset))}
+    pub fn update_air_particles(&mut self,source:&PreparedPoliceAir,input:&[Packet])->Result<()>{
+        ensure!(self.air_particles_ready(source),"air puff actual owner");self.update_particle_rows(input)
+    }
     pub fn update_fire_particles(&mut self, source: &PreparedFire, input: &[Packet]) -> Result<()> {
         ensure!(
             self.fire_particles_ready(source) && input.len() <= CAPACITY,
             "fire puff actual owner/capacity"
         );
+        self.update_particle_rows(input)
+    }
+    fn update_particle_rows(&mut self,input:&[Packet])->Result<()>{
+        ensure!(input.len()<=CAPACITY,"Source puff actual capacity");
         for p in input {
             ensure!(
                 p.iter().flatten().all(|v| v.is_finite())

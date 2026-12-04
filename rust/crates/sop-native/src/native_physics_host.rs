@@ -33,7 +33,7 @@ pub(super) fn walker_anchor(game:&Game,ground:&impl Ground)->Result<Option<[[f64
     let w=&game.walker;
     if !ground.ready(w.x,w.y){return Ok(None);}
     let mut support=game.walker_support.clone();support.track(ground,w.x,w.y);
-    let Some(z)=support.height else{return Ok(None);};
+    let Some(z)=w.flight.map(|f|f.height-w.z).or(support.height) else{return Ok(None);};
     anyhow::ensure!([w.x,w.y,w.h,w.z,z].into_iter().all(f64::is_finite),"R2 actual Walker anchor");
     Ok(Some(glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(w.h),glam::DVec3::new(w.x,z+w.z,-w.y)).to_cols_array_2d()))
 }

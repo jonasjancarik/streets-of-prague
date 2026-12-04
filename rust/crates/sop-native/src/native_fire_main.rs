@@ -180,7 +180,7 @@ pub(crate) struct Environment<'a, 'b> {
     pub world: &'a GroundView<'b>,
     pub stream: &'a Streaming,
     pub renderer: Option<&'a Renderer>,
-    pub assets: &'a native_fire_assets::Assets,
+    pub assets: Option<&'a native_fire_assets::Assets>,
     pub camera: Camera,
     pub radius: f64,
     pub signals: Option<&'a native_signal_placement::State>,
@@ -201,11 +201,12 @@ impl<'a, 'b> native_fire::Environment for Environment<'a, 'b> {
         assets: &native_fire_assets::Assets,
         people: usize,
     ) -> Result<bool, NetworkError> {
-        if !assets.body.owns(&self.assets.body.identity())
+        let Some(owner)=self.assets else{return Ok(false);};
+        if !assets.body.owns(&owner.body.identity())
             || !(0..2).all(|member| {
                 assets.fighters[member]
                     .source
-                    .owns(&self.assets.fighters[member].source.identity())
+                    .owns(&owner.fighters[member].source.identity())
             })
             || people > self.population
         {
@@ -419,7 +420,7 @@ impl App {
             world: &world,
             stream,
             renderer: Some(&gpu.renderer),
-            assets,
+            assets:Some(assets),
             camera,
             radius,
             signals: self.signal_head_placement.as_ref(),
@@ -445,6 +446,15 @@ impl App {
         Ok(ready)
     }
     pub(crate) fn prepare_fire(&mut self) -> Result<()> {
+        if self.options.fire_brigade||self.options.player_helicopters {
+            if self.fire.epoch!=Some(self.scene_epoch){self.fire.replace_scene(self.scene_epoch);}
+            if let (Some(stream),Some(ids))=(&self.streaming,&self.city_ids){
+                let population=ids.capacity();
+                if self.fire.fires.is_none(){self.fire.fires=Some(Box::new(native_fires::State::new(&stream.navigation.drive,population)?));}
+                if self.fire.sources.is_none(){self.fire.sources=Some(Box::new(native_fire_sources::Sources::new(&stream.navigation.drive,population)?));}
+                if self.fire.particles.is_none(){self.fire.particles=Some(Box::new(native_fire_particles::Particles::new(&stream.navigation.drive,self.scene_epoch)?));}
+            }
+        }
         if !self.options.fire_brigade {
             return Ok(());
         }
@@ -588,18 +598,6 @@ impl App {
                 stream.navigation.drive.budget(),
                 traffic.police_ids().capacity(),
             )?;
-            self.fire.fires = Some(Box::new(native_fires::State::new(
-                &stream.navigation.drive,
-                traffic.police_ids().capacity(),
-            )?));
-            self.fire.sources = Some(Box::new(native_fire_sources::Sources::new(
-                &stream.navigation.drive,
-                traffic.police_ids().capacity(),
-            )?));
-            self.fire.particles = Some(Box::new(native_fire_particles::Particles::new(
-                &stream.navigation.drive,
-                self.scene_epoch,
-            )?));
             self.fire.owner = Some(Box::new(owner));
             self.fire.view = Some(view);
         }

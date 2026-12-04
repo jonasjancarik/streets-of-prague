@@ -326,6 +326,26 @@ impl Chopper {
         self.state = step.after;
         Ok(step.exploded)
     }
+    /// Earlier aircraft in the same insertion-ordered Source loop may explode
+    /// before this aircraft updates. Keep that pure damage in the requested
+    /// state while authenticating commit against the unchanged live snapshot.
+    pub fn request_after_blasts(
+        &self,
+        points: f64,
+        dt: f64,
+        controls: Option<Controls>,
+        world: &impl Ground,
+        sweep: impl FnMut(BodyPose, BodyPose) -> Result<Option<Sweep>, Error>,
+    ) -> Result<Step, Error> {
+        if !points.is_finite() || points < 0. {
+            return Err(Error::Invalid);
+        }
+        let mut requested = Self { state: self.state };
+        requested.hit(points)?;
+        let mut step = requested.request(dt, controls, world, sweep)?;
+        step.before = self.state;
+        Ok(step)
+    }
     /// Rapier's actual static sweep resolves each requested axis. The callback
     /// is pure: readiness failure leaves all spin, damage and motion unchanged.
     /// Source deck/roof/grid policy remains an additional semantic restriction.
