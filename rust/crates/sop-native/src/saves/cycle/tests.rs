@@ -21,6 +21,7 @@ fn capture(game: &Game, base: Option<Arc<SaveData>>) -> SaveData {
         root: PathBuf::new(),
         index: index(),
         base_car_key: base.as_ref().map(|_| 71),
+        constructor_choice:None,
         base,
         snapshot: Session::snapshot_cycle(
             1.,

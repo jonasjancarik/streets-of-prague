@@ -272,14 +272,7 @@ impl App {
             .context("Metro graph owner absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let result = (|| -> Result<bool> {
-            self.progress.weather.update(
-                dt,
-                self.progress.clock.t,
-                dt,
-                0.,
-                sop_core::season::Season::at(self.progress.season_day).context("Metro season")?,
-                || f64::NAN,
-            )?;
+            // Main applies the one weather tail after Metro changes the clock.
             self.metro_trip.tick(&mut self.progress, &world, dt)?;
             if self.metro_trip.phase() != Some(Phase::Arriving) {
                 return Ok(false);

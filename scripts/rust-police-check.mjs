@@ -5,7 +5,7 @@ import {walkSourceRoute} from './rust-courier-walk.mjs';
 import {originalHatch} from './rust-courier-route.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
 import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
-import {incomingCursor,alignOrdinary} from './rust-metro-check.mjs';
+import {incomingCursor,incomingDirection,alignOrdinary} from './rust-metro-check.mjs';
 import {routeProgress} from './rust-tour-check.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const key=id=>`${id?.slot}:${id?.generation}`;
@@ -224,7 +224,7 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
   s=await call({op:'status'});assert(originalCarGap(s)<=1.8);s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);let body=originalHatch(s);const initialBody=body;
   assert([1,2,3].includes(responseStars)&&(!stopAfterCrime||twoStars));let wait=0;const until=Date.now()+60000;while(!s.police?.initialized||!s.police.gpu_ready||!s.police.runtime.patrols.length){assert(Date.now()<until&&wait<3600,`genuine patrol admission unavailable: ${JSON.stringify(s.police)}`);assert(!s.police.error&&!s.police.gpu_error);s=await step({handbrake:true},6);wait+=6;await sleep(10);}
   const first=structuredClone(police(s).runtime.patrols[0]),id=first.id,rows=[],routes=[];assert(Number.isSafeInteger(id.slot)&&Number.isSafeInteger(id.generation));mark('police-natural-patrol-pinned',s);pin=patrolPin(first);pin.read(s);trackPin=true;
-  let way,wayOwnership=null,segment=1,goal=null,queries=0,steps=0,stalled=0,hitCopNotice=null,best=[s.game.car.x,s.game.car.y],aligned=false,localApproach=false;const backoffs=[];
+  let way,wayOwnership=null,segment=1,goal=null,queries=0,steps=0,stalled=0,hitCopNotice=null,best=[s.game.car.x,s.game.car.y],aligned=false,localApproach=false;const backoffs=[],alignments=[];
   async function reverseJam(){
     const pairs=s.physics.r2.contacts.filter(v=>v.source===null&&v.key?.Car&&v.already_solved&&v.impulse.some(i=>i!==0)).map(v=>structuredClone(v.key.Car));
     if(!pairs.length||speed(s)>.25)return false;
@@ -270,7 +270,18 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
     if(!way||wayOwnership!==routeOwnership(s)||Math.hypot(at[0]-goal[0],at[1]-goal[1])>25||segment===way.points.length){
       assert(queries<256,'bounded moving-patrol directions exhausted');goal=at;const clock=s.progress.clock;s=await call({op:'drive_route',x:goal[0],y:goal[1]});assert.equal(s.progress.clock,clock);queries++;routes.push(recordRoute(s.drive_route));
       if(['missing','unready'].includes(s.drive_route?.state)){assert(!s.route_navigation?.error,'real metadata union refused');s=await step({handbrake:true},6);steps+=6;await sleep(10);way=null;continue;}
-      way=observationWay(s,goal);wayOwnership=routeOwnership(s);segment=incomingCursor(s,way).segment;localApproach=false;
+      way=observationWay(s,goal);wayOwnership=routeOwnership(s);const incoming=incomingCursor(s,way);segment=incoming.segment;localApproach=false;
+      // A moving law target can reverse the authentic route after the first
+      // handoff. Do the same ordinary lane maneuver before forward pursuit
+      // leaves its7m local corridor; never widen that corridor or move a body.
+      if(responseStars===3){const handoff=incomingDirection(s,way,incoming);
+        if(handoff.direction===-1){assert(alignments.length<3,'bounded tier-three road realignments exhausted');
+          for(let n=0;n<240&&speed(s)>.1;n++){s=await step({handbrake:true},1);steps++;}
+          assert(speed(s)<.1,'ordinary route-handoff stop incomplete');
+          const turned=await alignOrdinary(s,handoff.heading,incoming.point,{advance:step,mark,ordinal:`police-requery-${alignments.length}`});
+          s=turned.s;steps+=turned.result.steps;alignments.push(turned.result);way=null;aligned=true;continue;
+        }
+      }
       if(!aligned){const a=way.points[segment-1],b=way.points[segment],h=Math.atan2(b[1]-a[1],b[0]-a[0]);if(Math.abs(wrap(h-s.game.car.h))>Math.PI/2){({s}=await alignOrdinary(s,h,a,{advance:step,mark,ordinal:'police'}));way=null;aligned=true;continue;}aligned=true;}
     }
     const cursor=routeProgress(s,way,segment);segment=cursor.segment;assert(localApproach?Math.hypot(s.game.car.x-way.points.at(-1)[0],s.game.car.y-way.points.at(-1)[1])<27:cursor.cross_track<18,'ordinary police approach left actual road/local endpoint corridor');
@@ -294,7 +305,7 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
       steps+=backoffs.at(-1).ticks;stalled=0;best=[s.game.car.x,s.game.car.y];way=null;wayOwnership=null;localApproach=false;
     }
     assert(stalled<600,'ordinary police approach obstructed');if(rows.length===96)rows.shift();if(steps%30<count)rows.push({steps,point:[s.game.car.x,s.game.car.y],speed:speed(s),input:control.input,target:at,cursor,notice:s.police.runtime.last_notice});
-  }}finally{trackPin=false;mark('police-crime-approach-summary',{...s,police_approach:{id,first,body,queries,steps,routes,rows,backoffs,owner_handoffs:pin.handoffs,police_registration:pin.police_registration}});}
+  }}finally{trackPin=false;mark('police-crime-approach-summary',{...s,police_approach:{id,first,body,queries,steps,routes,rows,backoffs,alignments,owner_handoffs:pin.handoffs,police_registration:pin.police_registration}});}
   const notice=structuredClone(police(s).runtime.last_notice);assert(notice&&notice.sequence>0&&notice.stamp!==null&&notice.heat>=1,'no actual ordered crime/speeding producer receipt');mark('police-actual-crime',s);
   if(stopAfterCrime){assert(twoStars&&hitCopNotice,'higher response starts only at a real ordinary hitCop');return{s,body,initial_body:initialBody,notice,hit_cop:hitCopNotice,patrol:first,approach_steps:steps,expected_money:money};}
   let tierTwo=null;if(twoStars){assert.equal(police(s).runtime.stars,2);assert(hitCopNotice?.sequence>0,'two stars require a genuine ordered ordinary hitCop receipt');assert(police(s).runtime.heat>=4&&police(s).runtime.heat<9);const result=await observeTwoStarPit({...c,step},s);s=result.s;tierTwo=result.proof;if(c.checkpointWanted){s=await c.checkpointWanted(s);const door=nearestFrontDoor(s);await walkSourceRoute({...c,step},{goal:door,label:'two-star-restored-original-door',endpointGap:1.5,arrived:v=>Math.hypot(v.game.walker.x-door[0],v.game.walker.y-door[1])<.45,guard:v=>assert(!v.game.driving)});s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);assert(s.game.driving);const restoredBody=originalHatch(s);assert.equal(restoredBody,body+2**32,'wanted reload must retain the Original role in exactly the next scene');body=restoredBody;}}

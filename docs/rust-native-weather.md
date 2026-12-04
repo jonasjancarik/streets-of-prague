@@ -1,4 +1,12 @@
-# Native fixed rain and snow
+# Native weather controls
+
+## Six choices and automatic mode, 4 December
+
+The next integrated candidate connects Storm, Mist and Changing alongside the accepted fixed choices. All use the existing shared Core weather state, lighting/fog/flash, precipitation and audio consumers; no new shader bank or gameplay RNG is introduced. Lightning has a separate host ambient stream, seeded at session creation. Shared tram/bus/funicular/ferry frames preserve their aggregate simulation delta separately from real lightning time. Metro now uses one weather tail after its clock update. Stable paused pictures retain weather and ambient state; an explicit Photo clock change still reaches the shared weekly-clock rules. Source restore preserves kind/fixed and opaque siblings, and resumes automatic Mist as Cloudy as Source does. Dynamic Clear also requires the actual atmosphere/precipitation kit, since its next forecast may rain or snow.
+
+Three focused selector/roof/pause checks and Native all-target feature strict checking pass. Existing route observer --weather-more adds only Storm/Mist/Changing, then uses its normal Source/menu/fresh lifecycle. Actual Source twelve-mode execution and live moving/capture/save qualification wait for the next coherent candidate. Live HTTP, mist volumes, umbrellas, wipers, spray, local particle lights, all tiers and device/audio/performance remain open. The receipts below describe the earlier accepted baseline and are not relabelled.
+
+## Accepted fixed rain and snow baseline
 
 This slice connects actual Source fixed Clear, Cloudy, Rain and Snow through the
 ordinary pause menu. It does not admit Changing, Storm or Mist, live-weather

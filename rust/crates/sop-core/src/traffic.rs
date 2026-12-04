@@ -150,6 +150,13 @@ struct Body {
 }
 include!("traffic_catalog.rs");
 include!("traffic_cycle_catalog.rs");
+/// Source Car constructor selection. Restores use this same weighted catalogue
+/// and session stream, even when requested paint overrides its first draw.
+pub fn source_constructor_profile(class: FourWheelClass,r:&mut dyn FnMut()->f64)->Result<(crate::vehicle::Profile,&'static str),NetworkError>{
+    if !class.ordinary(){return Err(NetworkError::Invalid("unsupported ordinary constructor"));}
+    let body=BODIES.iter().find(|b|b.kind==class.body_key()).ok_or(NetworkError::Invalid("missing ordinary constructor"))?;
+    constructor_profile(body,r)
+}
 fn constructor_profile(
     body: &Body,
     r: &mut dyn FnMut() -> f64,

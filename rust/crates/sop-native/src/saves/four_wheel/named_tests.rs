@@ -20,6 +20,7 @@ fn capture(g: &Game, base: Option<Arc<SaveData>>) -> SaveData {
         root: PathBuf::new(),
         index: index(),
         base_car_key: base.as_ref().map(|_| 91),
+        constructor_choice:None,
         base,
         snapshot: Session::snapshot_owned_four_wheel(
             123.,
@@ -135,11 +136,11 @@ fn captures(class: FourWheelClass, _id: &str, expected: usize, first: &str) {
     }
 }
 #[test]
-fn suv_null_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
+fn suv_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
     refusals(FourWheelClass::Suv, "suv", NAME);
 }
 #[test]
-fn estate_null_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
+fn estate_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
     refusals(
         FourWheelClass::Estate,
         "estate",
@@ -147,11 +148,11 @@ fn estate_null_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_
     );
 }
 #[test]
-fn coupe_null_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
+fn coupe_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
     refusals(FourWheelClass::Coupe, "flat6", "Kronberg|Silhouette|3.0 S");
 }
 #[test]
-fn pickup_null_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
+fn pickup_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
     refusals(FourWheelClass::Pickup, "v8", "Prairie|Rancher|5.0 V8");
 }
 fn refusals(class: FourWheelClass, _id: &str, first: &str) {
@@ -165,7 +166,7 @@ fn refusals(class: FourWheelClass, _id: &str, first: &str) {
     )
     .unwrap();
     store.set_item("save:auto", &old_auto).unwrap();
-    let variants = vec![None, Some("Schade|Vexa|missing".to_owned())];
+    let variants = vec![Some("Schade|Vexa|missing".to_owned())];
     for name in variants {
         assert!(profile(class, name.as_deref()).is_err());
         let data = source

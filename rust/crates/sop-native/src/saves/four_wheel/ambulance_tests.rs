@@ -27,6 +27,7 @@ fn actual_ambulance_source_capture_restore_keeps_opaque_fields_and_private_vacan
                 root: PathBuf::new(),
                 index: index(),
                 base_car_key: base.as_ref().map(|_| 91),
+        constructor_choice:None,
                 base,
                 snapshot: Session::snapshot_owned_four_wheel(
                     123.,
