@@ -1,11 +1,15 @@
 //! Cached native controls for Source firstPersonOptions. Main owns exclusive
 //! input/pause and applies these values only to on-foot Eye camera/mouse input.
+//! Rows follow Source "First-person controls": field of view, look sensitivity
+//! and walking camera (device/gentle/steady, in the Source select order).
 use crate::native_audio_preferences::{Persistence, ProfileMode};
-use sop_app::persistence::preferences::{FirstPersonEdit, FirstPersonPrefs, Lang};
+use sop_app::persistence::preferences::{FirstPersonEdit, FirstPersonPrefs, Lang, Motion};
 use std::fmt::Write;
 
 pub const ROWS: usize = 10;
 pub const WIDTH: usize = 48;
+const ITEMS: u8 = 3;
+const MOTIONS: [Motion; 3] = [Motion::Device, Motion::Gentle, Motion::Steady];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Up,
@@ -30,6 +34,8 @@ pub struct Snapshot<'a> {
     pub prefs: &'a FirstPersonPrefs,
     pub profile: ProfileMode,
     pub last: Option<Persistence>,
+    /// Platform reduce-motion request; None where no such setting is readable.
+    pub reduced_motion: Option<bool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Save {
@@ -42,6 +48,8 @@ enum Save {
 struct DisplayKey {
     fov: u8,
     sensitivity: u8,
+    motion: Motion,
+    reduced_motion: Option<bool>,
     selected: u8,
     save: Save,
 }
@@ -118,9 +126,30 @@ impl Panel {
         if !self.open {
             return Action::Ignored;
         }
+        if self.selected == 2 && matches!(key, Key::Left | Key::Right | Key::Activate) {
+            let at = MOTIONS.iter().position(|m| *m == prefs.motion).unwrap_or(0);
+            let next = match key {
+                // Enter cycles; arrows stop at the select's first/last option.
+                Key::Activate => (at + 1) % MOTIONS.len(),
+                Key::Left => at.saturating_sub(1),
+                _ => (at + 1).min(MOTIONS.len() - 1),
+            };
+            return if next == at {
+                Action::Consumed
+            } else {
+                Action::Edit(FirstPersonEdit {
+                    motion: Some(MOTIONS[next]),
+                    ..Default::default()
+                })
+            };
+        }
         match key {
             Key::Up | Key::Down => {
-                self.selected ^= 1;
+                self.selected = if key == Key::Down {
+                    (self.selected + 1) % ITEMS
+                } else {
+                    (self.selected + ITEMS - 1) % ITEMS
+                };
                 Action::Consumed
             }
             Key::Activate => Action::Consumed,
@@ -165,6 +194,8 @@ impl Panel {
         let key = DisplayKey {
             fov,
             sensitivity,
+            motion: s.prefs.motion,
+            reduced_motion: s.reduced_motion,
             selected: self.selected,
             save,
         };
@@ -214,7 +245,34 @@ impl Panel {
             )
             .unwrap();
         }
-        self.lines[6].push_str(match (cs, save) {
+        // Source select labels (settings.ts) and their cs.ts translations.
+        write!(
+            self.lines[5],
+            "{} {:<20} {}",
+            if self.selection() == 2 { " -" } else { "  " },
+            if cs { "Kamera při chůzi" } else { "Walking camera" },
+            match (cs, s.prefs.motion) {
+                (false, Motion::Device) => "Use device setting",
+                (false, Motion::Gentle) => "Gentle movement",
+                (false, Motion::Steady) => "Keep steady",
+                (true, Motion::Device) => "Podle nastavení zařízení",
+                (true, Motion::Gentle) => "Mírné pohupování",
+                (true, Motion::Steady) => "Bez pohupování",
+            }
+        )
+        .unwrap();
+        // Native-only: what "device" currently resolves to on this platform.
+        if s.prefs.motion == Motion::Device {
+            self.lines[6].push_str(match (cs, s.reduced_motion) {
+                (false, Some(true)) => "DEVICE ASKS FOR LESS MOTION - KEPT STEADY",
+                (false, Some(false)) => "DEVICE ALLOWS MOTION - GENTLE MOVEMENT",
+                (false, None) => "NO DEVICE SETTING FOUND - GENTLE MOVEMENT",
+                (true, Some(true)) => "Zařízení žádá méně pohybu - bez pohupování",
+                (true, Some(false)) => "Zařízení pohyb povoluje - mírné pohupování",
+                (true, None) => "Nastavení zařízení nezjištěno - mírné pohupování",
+            });
+        }
+        self.lines[7].push_str(match (cs, save) {
             (false, Save::Automatic) => "SETTINGS SAVE AUTOMATICALLY",
             (false, Save::Stored) => "CHANGES SAVED",
             (false, Save::SessionOnly) => "CHANGES LAST THIS SESSION",
@@ -224,12 +282,12 @@ impl Panel {
             (true, Save::SessionOnly) => "Změny platí jen pro tuto hru",
             (true, Save::Failed) => "Nastavení se nepodařilo uložit",
         });
-        self.lines[7].push_str(if cs {
+        self.lines[8].push_str(if cs {
             "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA"
         } else {
             "UP DOWN SELECT - LEFT RIGHT CHANGE"
         });
-        self.lines[8].push_str(if cs {
+        self.lines[9].push_str(if cs {
             "F11 NEBO ESC ZAVŘÍT"
         } else {
             "F11 OR ESC CLOSE"

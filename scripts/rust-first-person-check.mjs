@@ -1,11 +1,17 @@
 // Installed F11 actions on the route harness's confirmed owned child.
 // CPU syntax checks do not qualify the actual camera, input or device path.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 const key = 'firstPersonOptions';
-const file = profile => join(profile, `kv-${Buffer.from(key).toString('hex')}.json`);
+const keyFile = (profile,name) => join(profile, `kv-${Buffer.from(name).toString('hex')}.json`);
+const file = profile => keyFile(profile,key);
+// Raw canonical Source preference value (FileStorage stores the exact string).
+function readSettings(profile,name) {
+  const path=keyFile(profile,name);
+  return existsSync(path)?readFileSync(path,'utf8'):null;
+}
 const freeze = s => ({elapsed:s.game.elapsed,clock:s.progress.clock,
   walker:[s.game.walker.x,s.game.walker.y,s.game.walker.h],car:s.game.car});
 function prefs(s) {
@@ -20,6 +26,19 @@ export function retainedFirstPerson(s, receipt, profile) {
   assert.equal(p.profile_mode,'Ready');
   const raw=JSON.parse(readFileSync(file(profile),'utf8'));
   assert.deepEqual(raw,receipt.persisted,'canonical camera preference changed during game save/load');
+  assert.equal(p.motion,receipt.persisted.motion,'walking camera did not survive scene/context recreation');
+  if(receipt.settings) {
+    const r=receipt.settings;
+    assert.equal(readSettings(profile,'playerView'),r.view,'camera choice changed during game save/load');
+    assert.equal(readSettings(profile,'minimap'),r.minimap,'minimap choice changed during game save/load');
+    assert.equal(readSettings(profile,'crashSlowMo'),r.crash_slow_mo,'gated crash value was rewritten');
+    assert.equal(readSettings(profile,'motionBlur'),r.motion_blur,'motion blur choice changed during game save/load');
+    assert.equal(s.settings.motion_blur_stored,r.motion_blur!=='off','loaded motion blur differs from its Source value');
+    if(r.motion_blur_live)assert.equal(s.settings.motion_blur_applied,s.settings.motion_blur_stored&&!(s.post?.state.blur_asked_off),'reload did not hand motion blur to its owner');
+    assert.equal(s.settings.minimap,r.minimap!=='off','loaded minimap differs from its Source value');
+    assert.equal(s.minimap.enabled,s.settings.minimap);
+    assert.equal(s.settings.handling,'physical');
+  }
   return p;
 }
 export async function checkFirstPerson({call,step,shot,mark,profile,deviceLoss=false}) {
@@ -49,7 +68,7 @@ export async function checkFirstPerson({call,step,shot,mark,profile,deviceLoss=f
     return prefs(state);
   }
   async function select(index) {
-    for(let i=0;i<2&&prefs(state).selection!==index;i++)await action('down');
+    for(let i=0;i<3&&prefs(state).selection!==index;i++)await action('down');
     assert.equal(prefs(state).selection,index);
   }
   async function repeat(actionName,count) {
@@ -68,6 +87,30 @@ export async function checkFirstPerson({call,step,shot,mark,profile,deviceLoss=f
   await repeat('right',41);assert.equal(prefs(state).sensitivity,200);
   await repeat('left',15);assert.equal(prefs(state).sensitivity,125);
   assert.equal(prefs(state).last,'Stored','actual camera edit was not persisted');
+  // Source "Walking camera" select: device, gentle, steady. The observer is the
+  // flag the paused on-foot Eye frame actually consumed, not the stored value.
+  await select(2);
+  const startMotion=prefs(state).motion;
+  async function eyeMotion() {
+    state=await step({},2);
+    assert.deepEqual(freeze(state),before,'paused walking-camera check advanced play');
+    return prefs(state).eye_motion;
+  }
+  await repeat('left',2);assert.equal(prefs(state).motion,'device');
+  const reduced=prefs(state).reduced_motion;
+  assert(reduced===null||typeof reduced==='boolean','platform reduce-motion status unavailable');
+  assert.equal(await eyeMotion(),reduced!==true,'device walking camera ignored the platform request');
+  await action('right');assert.equal(prefs(state).motion,'gentle');
+  assert.equal(await eyeMotion(),true,'gentle walking camera did not reach the Eye camera');
+  await action('right');assert.equal(prefs(state).motion,'steady');
+  assert.equal(await eyeMotion(),false,'steady walking camera still applied gait motion');
+  assert.equal(readSettings(profile,'firstPersonOptions')&&JSON.parse(readSettings(profile,'firstPersonOptions')).motion,'steady');
+  await action('right');assert.equal(prefs(state).motion,'steady','Walking camera passed its last option');
+  await shot('first-person-walking-steady');
+  await action('activate');assert.equal(prefs(state).motion,'device','Enter did not cycle Walking camera');
+  for(let i=0;i<3&&prefs(state).motion!==startMotion;i++)await action('activate');
+  assert.equal(prefs(state).motion,startMotion,'original walking camera not restored');
+  await select(1);
   const persisted=JSON.parse(readFileSync(file(profile),'utf8'));
   assert.equal(persisted.fov,60);assert.equal(persisted.sensitivity,125);
   assert(['device','gentle','steady'].includes(persisted.motion));
@@ -113,5 +156,119 @@ export async function checkFirstPerson({call,step,shot,mark,profile,deviceLoss=f
   state=await call({op:'pause',value:false});
   retainedFirstPerson(state,receipt,profile);
   mark('f11-eye-only-and-prior-pause',state);
+  const settings=await checkSettings({call,step,shot,mark,profile});
+  receipt.settings=settings.receipt;
+  retainedFirstPerson(settings.state,receipt,profile);
+  return {state:settings.state,receipt};
+}
+
+// Pause menu -> Settings (shared sop_app::settings rows), same ordinary keys.
+export async function checkSettings({call,step,shot,mark,profile}) {
+  let state=await call({op:'status'});
+  assert(!state.game.paused&&!state.pause_menu.state.open&&!state.game.driving,
+    'Settings check starts in ordinary on-foot play');
+  assert.equal(state.settings.handling,'physical','Physical must be the only handling');
+  const startView=state.settings.view,startMinimap=state.settings.minimap;
+  assert.equal(startView,'third','Settings check expects the F11 route to end in Third');
+  assert.equal(state.minimap.enabled,startMinimap);
+  const minimapWasVisible=state.minimap.state.visible;
+  const crash=readSettings(profile,'crashSlowMo');
+  state=await call({op:'pause_menu',action:'toggle'});
+  assert(state.pause_menu.state.open&&state.game.paused);
+  const held=freeze(state);
+  for(let i=0;i<7&&state.pause_menu.state.selected!==5;i++)state=await call({op:'pause_menu',action:'down'});
+  assert.equal(state.pause_menu.state.selected,5,'pause menu has no Settings entry');
+  state=await call({op:'pause_menu',action:'activate'});
+  assert(state.settings.open&&state.pause_menu.state.open&&state.game.paused,
+    'Settings did not open nested in the pause menu');
+  assert.equal(state.settings.selected,'CameraView');
+  async function act(action) {
+    state=await call({op:'settings',action});
+    assert(!state.error,state.error);
+    assert(state.settings.open&&state.pause_menu.state.open&&state.game.paused);
+    assert.deepEqual(freeze(state),held,'Settings advanced gameplay or clock');
+    return state.settings;
+  }
+  async function select(row) {
+    for(let i=0;i<6&&state.settings.selected!==row;i++)await act('down');
+    assert.equal(state.settings.selected,row);
+  }
+  // Camera view: Source chip order From above, First person, Third person.
+  await act('left');
+  assert.equal(state.settings.view,'first');assert.equal(state.game.view,'eye');
+  assert.equal(readSettings(profile,'playerView'),'first','Source playerView not written');
+  await act('left');
+  assert.equal(state.game.view,'overhead');assert.equal(readSettings(profile,'playerView'),'overhead');
+  assert.equal((await act('left')).view,'overhead','camera view passed its first option');
+  await shot('settings-camera-overhead');
+  await act('right');await act('right');
+  assert.equal(state.game.view,'third');assert.equal(readSettings(profile,'playerView'),'third');
+  assert.equal(state.settings.last,'Stored');
+  // First-person controls row opens the same F11 panel (controller-reachable).
+  await select('FirstPerson');
+  state=await call({op:'settings',action:'activate'});
+  assert(state.first_person_settings.open&&state.settings.open&&state.game.paused,
+    'Settings did not open the first-person controls');
+  state=await call({op:'first_person_settings',action:'close'});
+  assert(!state.first_person_settings.open&&state.settings.open&&state.game.paused,
+    'closing first-person controls left Settings or the pause');
+  assert.deepEqual(freeze(state),held);
+  // Motion blur when driving: Source 'motionBlur'. Live only where this run
+  // draws the post chain (motion_blur_applied non-null); otherwise a gate.
+  const blurStored=readSettings(profile,'motionBlur');
+  await select('MotionBlur');
+  if(state.settings.motion_blur_applied===null) {
+    for(const a of ['left','right','activate'])await act(a);
+    assert.equal(readSettings(profile,'motionBlur'),blurStored,'motion blur gate wrote a preference');
+  } else if(!state.post?.state.blur_asked_off) { // (--motion-blur off shows Off for the run)
+    await act('right');
+    assert.equal(state.settings.motion_blur_stored,false);
+    assert.equal(state.settings.motion_blur_applied,false,'Off did not reach the motion-blur owner');
+    assert.equal(readSettings(profile,'motionBlur'),'off','Source motionBlur not written');
+    if(state.post)assert.equal(state.post.state.motion_blur_preference,false);
+    await shot('settings-motion-blur-off');
+    await act('left');
+    assert.equal(state.settings.motion_blur_stored,true);
+    assert.equal(readSettings(profile,'motionBlur'),'on');
+    if(state.post)assert.equal(state.post.state.motion_blur_preference,true);
+  }
+  // Minimap: Source 'minimap' key, Off hides the actual minimap.
+  await select('Minimap');
+  await act(startMinimap?'right':'left');
+  assert.equal(state.settings.minimap,!startMinimap);
+  assert.equal(readSettings(profile,'minimap'),startMinimap?'off':'on');
+  if(startMinimap) {
+    state=await step({},2);
+    assert.equal(state.minimap.state.visible,false,'minimap Off did not hide the minimap');
+    assert.equal(state.minimap.frame,null,'hidden minimap still produced a frame');
+    await shot('settings-minimap-off');
+  }
+  // Explicit gates: unchanged values, no invented edits.
+  await select('CarHandling');
+  for(const a of ['left','right','activate'])await act(a);
+  assert.equal(state.settings.handling,'physical');
+  await select('CrashSlowMo');
+  for(const a of ['left','right','activate'])await act(a);
+  assert.equal(readSettings(profile,'crashSlowMo'),crash,'crash slow motion gate wrote a preference');
+  await shot('settings-gates');
+  // Escape/B returns to the menu, which still owns the pause.
+  state=await call({op:'settings',action:'back'});
+  assert(!state.settings.open&&state.pause_menu.state.open&&state.game.paused,'Back left the pause menu');
+  state=await call({op:'pause_menu',action:'activate'});
+  assert(state.settings.open,'Settings did not reopen from the same entry');
+  await select('Minimap');
+  await act(startMinimap?'left':'right');
+  assert.equal(state.settings.minimap,startMinimap);
+  assert.equal(readSettings(profile,'minimap'),startMinimap?'on':'off');
+  state=await call({op:'pause_menu',action:'toggle'}); // Escape inside Settings: back.
+  assert(!state.settings.open&&state.pause_menu.state.open);
+  state=await call({op:'pause_menu',action:'close'});
+  assert(!state.pause_menu.state.open&&!state.game.paused,'menu close did not restore play');
+  state=await step({},2);
+  if(minimapWasVisible)assert.equal(state.minimap.state.visible,true,'minimap On did not return');
+  const receipt={view:readSettings(profile,'playerView'),minimap:readSettings(profile,'minimap'),
+    motion_blur:readSettings(profile,'motionBlur'),motion_blur_live:state.settings.motion_blur_applied!==null,
+    crash_slow_mo:crash,eye_motion_checked:true,os_reduce_motion_toggled:false};
+  mark('settings-camera-minimap-gates',state);
   return {state,receipt};
 }

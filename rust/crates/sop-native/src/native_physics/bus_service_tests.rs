@@ -16,6 +16,12 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+#[path = "traffic_control_tests.rs"]
+mod traffic_control_tests;
+
+#[path = "traffic_retreat_tests.rs"]
+mod traffic_retreat_tests;
+
 struct Files(PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {

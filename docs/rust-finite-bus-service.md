@@ -40,8 +40,49 @@ Root's existing bus passenger/driving scenario now requires the actual finite
 service readback and excludes a duplicate proxy. F must preserve the same body
 handle before its existing cab, door, drive, exit and save checks. Device execution,
 ordinary scheduled contact/arrival qualification, all-map routes and performance
-remain open until Root runs the combined candidate. Generic finite Traffic's
-from-rest soft-cap/handbrake adapter is the explicit next follow-on.
+remain open until Root runs the combined candidate.
+
+Generic finite Traffic now translates the same Source delta-speed request through
+the canonical FourWheel or Bike/Moto acceleration/brake pedals. Source's ordinary
+3 m/s² request from rest is 0.05 m/s per fixed step; it must release the stop brake
+and must not pass through the player's speed cap a second time. Genuine zero
+requests keep the handbrake. The canonical physical controller retains its vmax,
+grip and braking, and declining post-contact overspeed can brake normally. The
+bus branch, steering, Source desired speeds, signal/stop rules, RNG and fixed dt
+are unchanged. Existing Traffic intent → Riders → controller → sole Scene step →
+actual readback wiring consumes this adapter, without another movement path.
+
+The focused Drtinova 51_60 check reuses the captured ground/IR Scene fixture and
+genuine Source Hatch/Bike/Moto constructors. Source signal inputs request stop,
+go, stop and restart; they do not claim a real streetlight clock qualification.
+Dry/wet tire multipliers are checked on the actual retained controllers. Each
+full ID keeps its same body across 960 steps, Source policy cannot change its
+pose, and all restart after a real stop. Hatch moves 10.842 m/10.504 m in the two
+four-second go intervals, Bike 17.177 m/16.678 m and Moto 20.744 m/20.860 m. These are
+focused correctness observations, not a trajectory or performance corpus. The
+existing canonical Bus/Minibus finite contact/ejection case also passes unchanged.
+The combined ordinary Fire/Traffic device route remains a Root qualification.
+
+Source's obstruction retreat now reaches the same finite controller.
+`MotionIntent.speed` is signed longitudinal intent: only the existing four-wheel
+rear-clearance decision emits a negative request, bounded to 1.2 m/s and the
+remaining current leg. Source wait/honk/around eligibility, logical speed, timers
+and RNG are unchanged. The reverse preview samples behind on that same leg,
+including the existing scheduled bus reference offset. Route progress still
+comes from the actual body. The canonical controller engages its existing reverse
+gear, stops and returns to forward gear; no pose, velocity, extra solve or new
+body is supplied. Cycles reject negative Traffic intent visibly. The DTO layout,
+all record/shape capacities and the bus forward branch remain unchanged.
+
+One captured Elišky Peškové 51_60 lifecycle uses controlled Source player/rear-person
+obstacle inputs and genuine ground/IR. Source naturally waits and honks; the rear
+person vetoes retreat for 600 credits. Removing that obstruction produces 73
+reverse requests and actual backing of 0.810 m (peak -1.219 m/s), followed by a
+real stop and 12.507 m forward on the same full ID/body. Eleven Source draws cover
+the constructor and policy lifecycle. The obstacles are test inputs, not claims
+of mapped actor placement. Finite inertia/gear engagement intentionally replaces
+the former instantaneous route-position displacement. Ordinary device execution
+remains part of Root's combined Traffic/Fire qualification.
 
 The existing all-services Source2400/1200 budget case retains the historical
 83,362,059-byte unrelated context in full, then materializes the new owner. Its

@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import proj4 from 'proj4';
-import {main} from './rust-rapier-praha-smoke.mjs';
+import {main as ownedMain} from './rust-rapier-praha-smoke.mjs';
 import {projection} from './rust-courier-smoke.mjs';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
@@ -30,7 +30,7 @@ function approach(tile,pad){
   return choices[0];
 }
 export const scenario={
-  profile:'r2',flags:['--rapier-r2','--traffic','--player-helicopters'],
+  profile:'r2',flags:['--rapier-r2','--traffic','--crowd','--cycles','--player-helicopters'],
   source_paths:['src/helicopter.ts','src/helipads.ts','public/helicopters.glb',
     'rust/crates/sop-core/src/helicopter.rs','rust/crates/sop-native/src/native_player_air_main.rs',
     'rust/crates/sop-native/src/native_physics/player_air.rs','scripts/rust-player-helicopter-smoke.mjs'],
@@ -83,4 +83,9 @@ export const scenario={
       initial,flying:flying.player_air.active,source_save_forbidden_aboard:true,paused_gpu_recovery:true,landed_exit:true};
   },
 };
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)await main(process.argv.slice(2),scenario);
+export async function main(argv){
+  const near=argv.find(a=>a.startsWith('--near-traffic-cache='));
+  assert(near,'--near-traffic-cache=FILE required for real player-air crowd/cycle consumers');
+  return ownedMain(argv.filter(a=>a!==near),{...scenario,flags:[...scenario.flags,'--near-traffic-cache',resolve(near.slice('--near-traffic-cache='.length))]});
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)await main(process.argv.slice(2));

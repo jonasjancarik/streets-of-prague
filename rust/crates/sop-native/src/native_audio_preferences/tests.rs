@@ -1,5 +1,58 @@
 use super::*;
 #[test]
+fn settings_rows_use_source_minimap_view_keys_and_keep_crash_value() {
+    use preferences::SourceView;
+    use sop_core::play::View;
+    let mut store = Store::default();
+    store.map.insert("crashSlowMo".into(), "on".into());
+    store.map.insert("source-unowned".into(), "unchanged".into());
+    let mut session = loaded(store);
+    assert!(session.minimap(), "absent Source minimap key is on");
+    assert!(session.crash_slow_mo());
+    assert_eq!(session.startup_view(), None, "Source default keeps native TPV");
+    assert_eq!(session.set_minimap(false), Persistence::Stored);
+    assert!(!session.minimap());
+    assert_eq!(session.store.inner.map["minimap"], "off");
+    assert_eq!(session.set_view(SourceView::Overhead), Persistence::Stored);
+    assert_eq!(session.store.inner.map["playerView"], "overhead");
+    assert_eq!(session.store.inner.map["crashSlowMo"], "on", "read-only gate");
+    assert_eq!(session.store.inner.map["source-unowned"], "unchanged");
+    session.store.inner.write_fail.insert("minimap".into());
+    assert_eq!(session.set_minimap(true), Persistence::Failed);
+    assert!(session.minimap(), "Source applies in memory before a failed write");
+    session.store.inner.write_fail.clear();
+    let reloaded = loaded(std::mem::take(&mut session.store.inner));
+    assert!(!reloaded.minimap(), "failed write left the stored off value");
+    assert_eq!(reloaded.startup_view(), Some(View::Overhead));
+    let mut vr = Store::default();
+    vr.map.insert("playerView".into(), "vr".into());
+    assert_eq!(loaded(vr).startup_view(), None, "imported VR keeps native TPV");
+    let mut first = Store::default();
+    first.map.insert("playerView".into(), "first".into());
+    first.map.insert("minimap".into(), "off".into());
+    let first = loaded(first);
+    assert_eq!(first.startup_view(), Some(View::Eye));
+    assert!(!first.minimap());
+}
+#[test]
+fn motion_blur_uses_source_key_memory_first_and_survives_reload() {
+    let mut store = Store::default();
+    store.map.insert("source-unowned".into(), "unchanged".into());
+    let mut session = loaded(store);
+    assert!(session.motion_blur(), "absent Source motionBlur is on");
+    assert!(session.store.inner.writes.is_empty(), "load wrote a preference");
+    assert_eq!(session.set_motion_blur(false), Persistence::Stored);
+    assert!(!session.motion_blur());
+    assert_eq!(session.store.inner.map["motionBlur"], "off");
+    session.store.inner.write_fail.insert("motionBlur".into());
+    assert_eq!(session.set_motion_blur(true), Persistence::Failed);
+    assert!(session.motion_blur(), "Source applies in memory before a failed write");
+    session.store.inner.write_fail.clear();
+    assert_eq!(session.store.inner.map["source-unowned"], "unchanged");
+    let reloaded = loaded(std::mem::take(&mut session.store.inner));
+    assert!(!reloaded.motion_blur(), "failed write left the stored off value");
+}
+#[test]
 fn first_person_same_owner_preserves_motion_vr_other_keys_and_failed_write_memory() {
     use preferences::{FirstPersonEdit, Motion};
     let mut store = Store::default();

@@ -36,6 +36,11 @@ impl NativeCrowd {
     pub(crate) fn source_population_enabled(&self) -> bool { self.source_population.is_some() }
     pub(crate) fn source_scatter_active(&self)->bool { self.source_population.as_ref().is_some_and(|s|s.pass.is_some()||s.action.is_some()) }
     pub(crate) fn source_population_settings(&self)->Option<Settings>{self.source_population.as_ref().map(|s|s.settings)}
+    /// Cold constructors own copied logical support, not retained World pages.
+    /// Real support is reacquired by the initial scatter and live fixed phases.
+    pub(crate) fn source_constructors_complete(&self) -> bool {
+        self.source_population.as_ref().is_none_or(|s| s.constructed == s.settings.constructor_count())
+    }
     pub(crate) fn source_population_ready(&self) -> bool {
         self.source_population.as_ref().is_none_or(|s| s.initialized && s.pass.is_none() && s.choice.is_none() && s.action.is_none())
     }
