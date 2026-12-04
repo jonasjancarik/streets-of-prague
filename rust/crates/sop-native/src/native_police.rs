@@ -66,7 +66,7 @@ pub trait Pictures {
 pub trait Environment {
     type World: Ground;
     fn world(&self) -> &Self::World;
-    fn rooftop(&self,_point:Point)->Result<Option<f64>,NetworkError>{Ok(None)}
+    fn air_height(&self,_point:Point)->Result<Option<f64>,NetworkError>{Ok(None)}
     fn offscreen(&self, point: Point) -> bool;
     fn foot_scope(&self, from: Point, to: Point) -> Result<(), NetworkError>;
     fn red_against(&self, point: Point, heading: f64, far: f64) -> Result<bool, NetworkError>;
@@ -153,6 +153,7 @@ pub enum Event {
         person: CityActorId,
         tackled: bool,
     },
+    Shot { person:CityActorId, shot:police::Shot },
     Retired {
         car: CityActorId,
     },
@@ -1213,19 +1214,26 @@ impl State {
     )->Result<(),NetworkError>{
         let wanted=police::air::watching_for_stars(self.wanted.stars())?;
         if wanted>0&&self.air.is_none(){
-            self.air=Some(Box::new(air::State::new(frame.epoch,frame.navigation.drive.budget())?));
+            match air::State::new(frame.epoch,frame.navigation.drive.budget()){
+                Ok(air)=>self.air=Some(Box::new(air)),
+                Err(NetworkError::Limit(_))=>{self.hold=Some(NetworkError::Limit("police air retained owner credit"));return Ok(());},
+                Err(error)=>return Err(error),
+            }
         }
         if let Some(air)=&mut self.air{
             let r=&mut self.air_random;
             let complete=air.advance(frame.epoch,frame.stamp,frame.dt,self.search.air_target(policy.goal),wanted,
                 &mut||{*r^=*r<<13;*r^=*r>>17;*r^=*r<<5;f64::from(*r)/4294967296.},
-                &mut|point|frame.environment.rooftop(point),&mut|capacity|pictures.air(&self.assets,capacity))?;
-            if !complete{self.hold=Some(NetworkError::Invalid("police air actual roof or picture pending"));return Ok(());}
+                &mut|point|frame.environment.air_height(point),&mut|capacity|pictures.air(&self.assets,capacity))?;
+            if !complete{self.hold=Some(NetworkError::Invalid("police air actual surface or picture pending"));return Ok(());}
         }
         self.air_credit=None;self.hold=None;
         self.step_officers(frame,traffic,motion,policy,random,effects)
     }
+    pub(crate) fn air(&self)->Option<&air::State>{self.air.as_deref()}
+    pub(crate) fn air_mut(&mut self)->Option<&mut air::State>{self.air.as_deref_mut()}
     pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()}
+    pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
     pub(crate) fn air_frame_target(&self)->Option<Target>{self.air_credit.as_ref().map(|p|p.target)}
     fn spawn_chaser<E: Environment, H: HostBodies>(
         &mut self,
@@ -1524,7 +1532,7 @@ impl State {
                     random,
                 )?;
             }
-            if let Some(shot)=outcome.shot{on_busted(self,frame.bodies,frame.crowd,traffic,motion,Effect::Shot{person:id,shot},random)?;}
+            if let Some(shot)=outcome.shot{self.emit(Event::Shot{person:id,shot})?;on_busted(self,frame.bodies,frame.crowd,traffic,motion,Effect::Shot{person:id,shot},random)?;}
             if outcome.returned {
                 let c = self
                     .cars

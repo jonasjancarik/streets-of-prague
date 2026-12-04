@@ -44,10 +44,14 @@ pub struct Group {
 }
 #[derive(Deserialize)]
 pub struct Wear {
-    #[serde(default)] pub foot: f32,
-    #[serde(default)] pub grime: f32,
-    #[serde(default)] pub streaks: f32,
-    #[serde(default)] pub dust: f32,
+    #[serde(default)]
+    pub foot: f32,
+    #[serde(default)]
+    pub grime: f32,
+    #[serde(default)]
+    pub streaks: f32,
+    #[serde(default)]
+    pub dust: f32,
     pub mottle: f32,
 }
 #[derive(Deserialize)]
@@ -172,6 +176,11 @@ impl PreparedPoliceAir {
                         && group.painted <= 3
                         && group.shininess.is_finite()
                         && group.shininess >= 0.
+                        && group.wear.as_ref().is_none_or(|w| [
+                            w.foot, w.grime, w.streaks, w.dust, w.mottle
+                        ]
+                        .into_iter()
+                        .all(|n| n.is_finite() && (0. ..=10.).contains(&n)))
                         && group
                             .specular
                             .into_iter()

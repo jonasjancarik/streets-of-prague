@@ -15,7 +15,7 @@ struct Fade {
 impl Fade {
     fn value(&self, now: f64) -> f32 {
         let t = ((now - self.at) / 0.8).clamp(0., 1.);
-        // CSS ease-in-out cubic-bezier(.42,0,.58,1), Source index.html.
+        // CSS ease-in-out cubic-bezier(0.42,0,0.58,1), Source index.html.
         let (mut lo, mut hi) = (0., 1.);
         for _ in 0..16 {
             let u = (lo + hi) * 0.5;
@@ -47,8 +47,13 @@ pub struct State {
     error: Option<String>,
     pub gpu_error: Option<String>,
     gpu_attempt: Option<sop_render::RendererOwner>,
+    air_gpu_attempt:Option<(sop_render::RendererOwner,usize)>,
     cpu: Option<TemporaryCpu>,
     cpu_compact: bool,
+    air_cpu:Option<TemporaryCpu>,
+    air_inputs:Vec<sop_render::police_air::Instance>,
+    air_capacity:usize,
+    pub air_spot:Option<sop_render::police_air::Spot>,
     pub heat: f64,
     pub epoch: Option<u32>,
     pub nearby: Option<RefCell<NearbyTiles>>,
@@ -280,7 +285,7 @@ impl State {
     }
     pub fn reset_scene(&mut self, heat: f64) {
         self.fade = Default::default();
-        self.sight_target=None;
+        self.sight_target=None;self.air_spot=None;
         self.wasted_seen = None;
         self.owner = None;
         self.inspector = None;
@@ -413,6 +418,17 @@ impl<'a, 'b> native_police::Environment for Environment<'a, 'b> {
     type World = GroundView<'b>;
     fn world(&self) -> &Self::World {
         self.world
+    }
+    fn air_height(&self, point:[f64;2])->Result<Option<f64>,NetworkError>{
+        if !point.into_iter().all(f64::is_finite)||self.stream.coverage.at(point).is_none(){
+            return Err(NetworkError::Invalid("police air surface outside actual map"));
+        }
+        if !self.world.ready(point[0],point[1]){return Ok(None);}
+        // Source Helicopters calls ground(x,y) without an actor. That is
+        // Tiles.heightAt -> surfaceAt -> guess, not the player Chopper roof query.
+        let (_,height)=sop_core::support::guess(self.world,point[0],point[1]);
+        if !height.is_finite(){return Err(NetworkError::Invalid("police air actual surface"));}
+        Ok(Some(height))
     }
     fn offscreen(&self, p: [f64; 2]) -> bool {
         (p[0] - self.camera.eye[0]).hypot(p[1] + self.camera.eye[2]) > self.radius
@@ -591,6 +607,7 @@ impl App {
         Ok(())
     }
     pub(super) fn refresh_police_view(&mut self, dt: f64) -> Result<()> {
+        self.police.air_spot=None;
         self.police.fade.target(
             self.police.arrest.as_ref().is_some_and(|s| s.fade),
             self.launched.elapsed().as_secs_f64(),
@@ -623,6 +640,7 @@ impl App {
         }
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let night = self.progress.clock.night();
+        let assets=owner.assets().clone();
         let door_dt = if self.game.paused { 0. } else { dt };
         for c in owner.cars_mut() {
             let n = c.vehicle.car.swing_doors_with_crew(door_dt, c.crew);
@@ -645,7 +663,59 @@ impl App {
             dt,
             life_size,
             night,
-        )
+        )?;
+        if let Some(air)=owner.air_mut(){
+            if !gpu.renderer.police_air_ready(&assets.air,air.entries().len()){return Ok(());}
+            anyhow::ensure!(air.entries().len()<=self.police.air_capacity,"charged air picture capacity");
+            self.police.air_inputs.clear();
+            for entry in air.entries_mut(){
+                let state=entry.aircraft.snapshot();
+                // Current Native presentation profile uses Source High (as the
+                // existing metro few-model consumer): 60m *1.25, 1.15 KEEP.
+                let reach=60.*1.25*if entry.detailed{1.15}else{1.};
+                let distance=(camera.eye[0]-state.point[0]).powi(2)+(camera.eye[1]-state.z).powi(2)+(camera.eye[2]+state.point[1]).powi(2);
+                entry.detailed=life_size&&distance<reach*reach;
+                self.police.air_inputs.push(sop_render::police_air::Instance{key:(u64::from(entry.key.epoch)<<32)|u64::from(entry.key.serial),state,street:entry.detailed});
+            }
+            gpu.renderer.update_police_air(&assets.air,&self.police.air_inputs)?;
+        }
+        let mut spot=None;
+        if let Some(air)=owner.air()&&let Some(target)=air.target(){
+            for entry in air.entries(){if let Some(point)=entry.aircraft.searchlight(target,self.weather.borrow().time)?{
+                anyhow::ensure!(spot.is_none(),"Source HELIS watching count");
+                if !world.ready(point[0],point[1]){continue;}
+                let height=sop_core::support::guess(&world,point[0],point[1]).1;
+                anyhow::ensure!(height.is_finite(),"actual searchlight surface");
+                let state=entry.aircraft.snapshot();let sky=self.sky_state.context("searchlight actual sky frame")?;
+                spot=Some(sop_render::police_air::Spot{origin:[state.point[0],state.point[1],state.z+0.75],target:[point[0],point[1],height+0.04],night:sky.lighting.dark,murk:sky.atmosphere.murk});
+            }}
+        }
+        if gpu.renderer.police_air_ready(&owner.assets().air,1){gpu.renderer.update_police_effects(&owner.assets().air,&owner.tracers,spot)?;}
+        self.police.air_spot=spot;
+        Ok(())
+    }
+    pub(super) fn prepare_police_air(&mut self){
+        if self.police.owner.is_none()&&let Some(gpu)=&mut self.gpu{gpu.renderer.clear_police_air();}
+        let (Some(stream),Some(assets),Some(gpu))=(&self.streaming,&self.police.assets,&mut self.gpu)else{return;};
+        let capacity=self.police.owner.as_ref().and_then(|p|p.air()).map_or(1,|a|a.draw_capacity().max(a.entries().len()));
+        if gpu.renderer.police_air_ready(&assets.air,capacity)||self.police.air_gpu_attempt.as_ref().is_some_and(|(owner,n)|*n==capacity&&owner.current(&gpu.renderer)){return;}
+        let result=(||->Result<Option<(TemporaryCpu,Vec<sop_render::police_air::Instance>)>>{
+            let coordinator=sop_render::police_air::coordinator_bytes(&assets.air,capacity)?;
+            let inputs=capacity.checked_mul(std::mem::size_of::<sop_render::police_air::Instance>()).context("air input invoice")?;
+            let retained=coordinator.checked_add(inputs).context("air retained invoice")?;
+            // Old CPU/GPU owners stay live until synchronous replacement.
+            // Charge the complete upload overlap before allocation.
+            let staging=retained.checked_add(sop_render::police_air::gpu_bytes(&assets.air,capacity)? as usize).context("air staging invoice")?;
+            let Some(mut permit)=stream.cache.reserve_temporary_cpu(staging)else{return Ok(None);};
+            let mut input=Vec::new();input.try_reserve_exact(capacity)?;
+            anyhow::ensure!(input.capacity()==capacity,"actual air input capacity");
+            self.police.air_gpu_attempt=Some((gpu.renderer.owner_stamp(),capacity));
+            let ready=self.runtime.block_on(gpu.renderer.prepare_police_air(&assets.air,capacity))?;
+            anyhow::ensure!(ready.status().cpu_bytes<=coordinator,"actual air coordinator invoice");
+            gpu.renderer.install_police_air(ready,&assets.air)?;
+            permit.shrink_to(retained)?;Ok(Some((permit,input)))
+        })();
+        match result{Ok(Some((permit,input)))=>{self.police.air_cpu=Some(permit);self.police.air_inputs=input;self.police.air_capacity=capacity;self.police.gpu_error=None;},Ok(None)=>{},Err(error)=>self.police.gpu_error=Some(format!("police air: {error:#}"))}
     }
     pub(super) fn prepare_police(&mut self) {
         if !self.options.police {
@@ -816,6 +886,26 @@ impl App {
             }
         }
     }
+    pub(super) fn police_rotors(&mut self){
+        let Some(sound)=&mut self.sound else{return;};
+        let listener=traffic_listener(&self.game,self.camera,self.audio_events.car_key());
+        let Some(mvp)=&self.mvp else{return;};let world=GroundView::new(&mvp.world,self.streaming.as_ref());
+        let z=if self.game.driving{self.game.car_support.view(&world).height(self.game.car.x,self.game.car.y)}else{self.game.walker.flight.as_ref().map_or_else(||self.game.walker_support.view(&world).height(self.game.walker.x,self.game.walker.y),|f|f.height)};
+        let mut selected:[Option<(f64,audio::RotorInput)>;2]=[None,None];
+        if let Some(air)=self.police.owner.as_ref().and_then(|p|p.air()){
+            // Source selects the nearest two audible rotors from the COMPLETE
+            // actual list. This does not cap or retire departing aircraft.
+            for entry in air.entries(){let p=entry.aircraft.snapshot();
+                let distance=(p.point[0]-listener.x).hypot(p.point[1]-listener.y).hypot(p.z-z);
+                let input=audio::RotorInput{key:(u64::from(entry.key.epoch)<<32)|u64::from(entry.key.serial),x:p.point[0],y:p.point[1],z:p.z,vx:p.velocity[0],vy:p.velocity[1],spin:1.,mine:false};
+                if selected[0].is_none_or(|(d,_)|distance<d){selected[1]=selected[0];selected[0]=Some((distance,input));}
+                else if selected[1].is_none_or(|(d,_)|distance<d){selected[1]=Some((distance,input));}
+            }
+        }
+        let count=selected.iter().flatten().count();
+        let input=selected.map(|s|s.map_or(audio::RotorInput{key:0,x:0.,y:0.,z:0.,vx:0.,vy:0.,spin:0.,mine:false},|(_,r)|r));
+        sound.rotors(audio::RotorFrame{listener:audio::RotorListener{x:listener.x,y:listener.y,z,occupied_car_velocity:self.game.driving.then_some([self.game.car.vx,self.game.car.vy]),right:listener.right},sources:&input[..count]});
+    }
     pub(super) fn police_sirens(&mut self) {
         if !self.options.police {
             return;
@@ -874,7 +964,7 @@ impl App {
         });
     }
     pub(super) fn police_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&a.roles().iter().all(|role|g.renderer.police_people_ready_for(&role.source))&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"officer_roles":g.renderer.police_person_roles(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
+        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"air":self.police.owner.as_ref().and_then(|p|p.air()).map(|a|a.status()),"air_cpu_credit":self.police.air_cpu.as_ref().map(|p|p.bytes()),"air_render":self.gpu.as_ref().and_then(|g|g.renderer.police_air_status()),"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&a.roles().iter().all(|role|g.renderer.police_people_ready_for(&role.source))&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"officer_roles":g.renderer.police_person_roles(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
     }
 }
 

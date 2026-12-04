@@ -7,7 +7,7 @@
 )]
 pub mod language;
 use language::{Lang, text};
-const ROWS: usize = 13;
+const ROWS: usize = 14;
 const WIDTH: usize = 48;
 const ITEMS: u8 = 6;
 #[cfg(test)] // Frozen first-menu API checks; runtime uses source timestamped slots.
@@ -47,6 +47,7 @@ pub struct Snapshot {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    Difficulty,
     Up,
     Down,
     Activate,
@@ -62,6 +63,7 @@ pub enum Transition {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Difficulty,
     Ignored,
     Consumed,
     Resume { restore_pause: bool },
@@ -74,6 +76,7 @@ pub enum Action {
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Status {
+    pub difficulty:sop_core::police::GunDifficulty,
     pub language: Lang,
     pub language_receipt: Option<language::Receipt>,
     pub open: bool,
@@ -89,6 +92,7 @@ struct DisplayKey {
     snapshot: Snapshot,
 }
 pub struct Menu {
+    difficulty:sop_core::police::GunDifficulty,
     lang: Lang,
     language_receipt: Option<language::Receipt>,
     open: bool,
@@ -102,6 +106,7 @@ pub struct Menu {
 impl Default for Menu {
     fn default() -> Self {
         Self {
+            difficulty:Default::default(),
             lang: Lang::En,
             language_receipt: None,
             open: false,
@@ -115,6 +120,9 @@ impl Default for Menu {
     }
 }
 impl Menu {
+    pub fn report_difficulty(&mut self,value:sop_core::police::GunDifficulty){
+        if self.difficulty!=value{self.difficulty=value;self.cache=None;}
+    }
     #[allow(
         dead_code,
         reason = "Host reports actual permission-checked write outcome"
@@ -137,6 +145,7 @@ impl Menu {
     }
     pub fn status(&self) -> Status {
         Status {
+            difficulty:self.difficulty,
             language: self.lang,
             language_receipt: self.language_receipt,
             open: self.open,
@@ -201,6 +210,7 @@ impl Menu {
                 Action::Consumed
             }
             Key::Sound => Action::AudioSettings,
+            Key::Difficulty => Action::Difficulty,
             Key::Language => Action::Language,
             Key::Close => self.resume(snapshot.operation),
             Key::Activate => match self.selected {
@@ -320,6 +330,14 @@ impl Menu {
             " | L ČEŠTINA"
         } else {
             " | L ENGLISH"
+        });
+        self.lines[13].push_str(match(self.lang,self.difficulty){
+            (Lang::En,sop_core::police::GunDifficulty::Easy)=>"D DIFFICULTY: EASY",
+            (Lang::En,sop_core::police::GunDifficulty::Normal)=>"D DIFFICULTY: NORMAL",
+            (Lang::En,sop_core::police::GunDifficulty::Hard)=>"D DIFFICULTY: HARD",
+            (Lang::Cs,sop_core::police::GunDifficulty::Easy)=>"D OBTÍŽNOST: LEHKÁ",
+            (Lang::Cs,sop_core::police::GunDifficulty::Normal)=>"D OBTÍŽNOST: NORMÁLNÍ",
+            (Lang::Cs,sop_core::police::GunDifficulty::Hard)=>"D OBTÍŽNOST: TĚŽKÁ",
         });
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines

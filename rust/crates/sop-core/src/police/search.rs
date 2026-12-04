@@ -81,16 +81,16 @@ impl Search {
     }
     /// Same Source search sweep supplied to Helicopters.update, without a
     /// second search timer, observer target or random stream.
-    pub fn air_target(&self, goal: Target) -> super::air::Target {
+    pub fn air_target(&self, goal: crate::police::Target) -> crate::police::air::Target {
         if self.active {
             let sweep = (15. + self.elapsed * 4.).min(70.);
-            super::air::Target {
+            crate::police::air::Target {
                 point: [self.point[0] + (self.elapsed * 0.3).cos() * sweep,
                     self.point[1] + (self.elapsed * 0.3).sin() * sweep],
                 velocity: goal.velocity,
             }
         } else {
-            super::air::Target { point: goal.point, velocity: goal.velocity }
+            crate::police::air::Target { point: goal.point, velocity: goal.velocity }
         }
     }
     fn visited(&mut self, node: &Arc<str>) -> Result<(), NetworkError> {

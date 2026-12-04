@@ -1,5 +1,6 @@
 //! Native source voices and explicit events through one shared source mixer.
 mod boom;
+mod gun;
 #[allow(
     dead_code,
     reason = "Compressor diagnostics are also used by the offline reference harness"
@@ -474,6 +475,7 @@ pub struct Sound {
     rotors: rotor::Control,
     crashes: crash::transport::Control,
     boom:boom::Control,
+    gun:gun::Control,
     mix: mixer::Control,
     _clips: Arc<Vec<Clip>>,
     random: u64,
@@ -628,6 +630,7 @@ impl Sound {
         let (sirens, siren_dsp) = siren::Control::new(|| uniform(&mut random))
             .map_err(|e| anyhow::anyhow!("source siren initialization: {e:?}"))?;
         let (boom,boom_dsp)=boom::Control::new(foreground.noise());
+        let (gun,gun_dsp)=gun::Control::new(foreground.noise())?;
         events.attach_mix(mix.shared.clone());
         // Heap once before installing optional retained DSP. Consuming Voice
         // builders would copy this ~56 KiB callback through several temporaries.
@@ -647,6 +650,7 @@ impl Sound {
         voice.rotors = Some(rotor_dsp);
         voice.toots = Some(toot_dsp);
         voice.boom=Some(boom_dsp);
+        voice.gun=Some(gun_dsp);
         let (radio_link, radio_retained, radio_owner) = if let Some(r) = radio {
             assert!(
                 Arc::ptr_eq(&r.mixer, &mix.shared),
@@ -673,6 +677,7 @@ impl Sound {
                 rotors,
                 crashes,
                 boom,
+                gun,
                 mix,
                 _clips: clips,
                 random,
@@ -732,6 +737,7 @@ impl Sound {
         self.rotors.set_state(gate);
         self.crashes.set_state(gate);
         self.boom.set_state(gate);
+        self.gun.set_state(gate);
         self.parameters
             .allowed
             .store(gate.active(), Ordering::Relaxed);
@@ -766,10 +772,14 @@ impl Sound {
         self.rotors.begin_epoch(epoch);
         self.crashes.begin_epoch(epoch);
         self.boom.begin_epoch(epoch);
+        self.gun.begin_epoch(epoch);
         self.mix.begin_epoch(epoch);
     }
     pub fn boom(&mut self,d:f64,dx:f64,dy:f64,right:Option<sop_app::sound::EarRight>)->bool{self.boom.submit(d,dx,dy,right,&mut||uniform(&mut self.random))}
     pub fn boom_dropped(&self)->u64{self.boom.dropped()}
+    pub fn shot(&mut self,d:f64,dx:f64,dy:f64,right:Option<sop_app::sound::EarRight>)->bool{self.gun.submit(d,dx,dy,right,&mut||uniform(&mut self.random))}
+    pub fn gun_dropped(&self)->u64{self.gun.dropped()}
+    pub fn gun_runtime_bytes(&self)->usize{gun::allocation_bytes()}
     pub fn foreground(&mut self, frame: ForegroundFrame) -> ForegroundSubmission {
         self.foreground.submit(frame)
     }
@@ -978,6 +988,7 @@ pub struct Voice {
     clips: Arc<Vec<Clip>>,
     shots: oneshot::Mixer,
     boom:Option<boom::Dsp>,
+    gun:Option<gun::Dsp>,
     foreground: foreground::Mixer,
     horn: horn::Dsp,
     toots: Option<toot::Dsp>,
@@ -1035,6 +1046,7 @@ impl Voice {
             clips,
             shots: oneshot::Mixer::new(shared),
             boom:None,
+            gun:None,
             foreground,
             horn,
             toots: None,
@@ -1128,6 +1140,8 @@ impl Iterator for Voice {
         buses[Bus::Bangs as usize] = shots[0];
         let boom=self.boom.as_mut().map_or([0.;2],boom::Dsp::frame);
         for ch in 0..2{buses[Bus::Bangs as usize][ch]+=boom[ch];}
+        let gun=self.gun.as_mut().map_or([0.;2],gun::Dsp::frame);
+        for ch in 0..2{buses[Bus::Bangs as usize][ch]+=gun[ch];}
         buses[Bus::City as usize] = shots[1];
         let ambience = self
             .ambience

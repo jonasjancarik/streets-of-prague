@@ -14,6 +14,12 @@ pub enum GunDifficulty {
     Hard,
 }
 impl GunDifficulty {
+    pub fn as_str(self) -> &'static str {
+        match self { Self::Easy => "easy", Self::Normal => "normal", Self::Hard => "hard" }
+    }
+    pub fn next(self) -> Self {
+        match self { Self::Easy => Self::Normal, Self::Normal => Self::Hard, Self::Hard => Self::Easy }
+    }
     pub fn from_source(value: Option<&str>) -> Self {
         match value {
             Some("easy") => Self::Easy,
@@ -202,4 +208,13 @@ mod tests {
             GunDifficulty::Normal
         );
     }
+    #[test]
+    fn source_visible_tracer_lifecycle_is_bounded_and_pause_does_not_advance_it(){
+        let mut traces=Tracers::default();for n in 0..TRACERS+1{traces.fire(Shot{from:[n as f64,0.,1.3],to:[n as f64+10.,0.,1.1],hit:true}).unwrap();}
+        assert_eq!(traces.len(),TRACERS);assert_eq!(traces.pictures().next().unwrap().muzzle,[1.,0.,1.3]);
+        traces.update(0.).unwrap();assert_eq!(traces.pictures().next().unwrap().flash,1.);
+        traces.update(1./60.).unwrap();let picture=traces.pictures().next().unwrap();assert!(picture.streak>0.&&picture.flash>0.);
+        for _ in 0..6{traces.update(1./60.).unwrap();}assert!(traces.is_empty());
+    }
+
 }
