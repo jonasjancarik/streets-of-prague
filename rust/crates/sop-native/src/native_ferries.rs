@@ -1,5 +1,6 @@
 //! Actual clock-driven ferry passenger owner. No road-car lease or second mover.
 use crate::*;
+use anyhow::ensure;
 use sop_core::{ferries, network::NetworkError};
 use sop_world::{
     MapIndex,
@@ -187,10 +188,20 @@ impl State {
             [current.x.min(next.x) - 8., current.y.min(next.y) - 8.],
             [current.x.max(next.x) + 8., current.y.max(next.y) + 8.],
         ]);
-        let ready = self
-            .prepared
-            .as_ref()
-            .is_some_and(|p| p.standing(id, &next, world).is_some());
+        if let Some(landing) = owner.landing(id) {
+            let exit = ferries::State::ashore(landing);
+            if let Some(bounds) = &mut self.needed {
+                for a in 0..2 {
+                    bounds[0][a] = bounds[0][a].min(exit[a] - 30.);
+                    bounds[1][a] = bounds[1][a].max(exit[a] + 30.);
+                }
+            }
+        }
+        let ready = self.needed.is_some_and(|b| world.ready_region(b))
+            && self
+                .prepared
+                .as_ref()
+                .is_some_and(|p| p.standing(id, &next, world).is_some());
         self.hold = (!ready).then_some("actual_ferry_water_and_deck_support");
         Ok(ready)
     }
@@ -265,7 +276,7 @@ impl State {
         }
         r.update_ferry_service(p, &self.instances)
     }
-    pub fn rows(&mut self, point: [f64; 2]) -> Option<&[String]> {
+    pub fn rows(&mut self, point: [f64; 2], day: f64, balance: f64) -> Option<&[String]> {
         use std::fmt::Write;
         let owner = self.owner.as_ref()?;
         let id = owner.me.or_else(|| owner.near(point, true))?;
@@ -293,14 +304,25 @@ impl State {
             let _ = write!(self.rows[1], "E TAKE FERRY TO {}", line.stops[pose.to].name);
         } else {
             self.rows[1].push_str("FERRY CLOSED");
-            if !line.all_year {
+            if !line.all_year && !(91. ..=304.).contains(&day) {
                 self.rows[2].push_str("SAILS APRIL TO OCTOBER");
+            } else {
+                let minutes = line.hours.map(|h| (h * 60.).floor() as usize);
+                let _ = write!(
+                    self.rows[2],
+                    "SAILS {:02}:{:02}-{:02}:{:02}",
+                    minutes[0] / 60,
+                    minutes[0] % 60,
+                    minutes[1] / 60,
+                    minutes[1] % 60
+                );
             }
         }
+        let _ = write!(self.rows[8], "MONEY {:.0} KC", balance);
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {
-        serde_json::json!({"profile":"actual_source_ferries","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.ready(r),"error":self.error,"gpu_error":self.gpu_error,"hold":self.hold,"active":self.active(),"rider":self.owner.as_ref().and_then(|o|o.me),"poses":self.owner.as_ref().map(|o|o.poses().map(|(id,p)|(id,p)).collect::<Vec<_>>()),"scale":self.owner.as_ref().map(|o|o.scale),"standing":self.standing,"needed":self.needed,"last_landing":self.last_landing,"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(Renderer::ferry_service_status),"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"motion_authority":"Source_ferry_clock_no_road_car_body"})
+        serde_json::json!({"profile":"actual_source_ferries","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.ready(r),"error":self.error,"gpu_error":self.gpu_error,"hold":self.hold,"active":self.active(),"rider":self.owner.as_ref().and_then(|o|o.me),"poses":self.owner.as_ref().map(|o|o.poses().collect::<Vec<_>>()),"scale":self.owner.as_ref().map(|o|o.scale),"standing":self.standing,"needed":self.needed,"last_landing":self.last_landing,"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"render":r.and_then(Renderer::ferry_service_status),"cpu_credit":self.cpu.as_ref().map(TemporaryCpu::bytes),"motion_authority":"Source_ferry_clock_no_road_car_body"})
     }
 }
 fn water(world: &impl sop_core::play::Ground, x: f64, y: f64) -> Option<f64> {
@@ -427,6 +449,7 @@ impl App {
         if self.ferries.gpu_error.is_none() && gpu.renderer.ferry_service_ready(prepared) {
             let retained = prepared.retained_bytes()
                 + std::mem::size_of::<State>()
+                + 32
                 + self.ferries.instances.capacity()
                     * std::mem::size_of::<sop_render::ferry_service::Instance>()
                 + self
@@ -471,16 +494,27 @@ impl App {
                         .iter()
                         .map(|f| f.stops.len())
                         .sum::<usize>();
+                let row_capacity = 128
+                    + prepared
+                        .data
+                        .ferries()
+                        .iter()
+                        .flat_map(|f| {
+                            std::iter::once(f.r#ref.len())
+                                .chain(f.stops.iter().map(|s| s.name.len()))
+                        })
+                        .max()
+                        .unwrap_or(0);
                 let required = prepared.retained_bytes()
                     + std::mem::size_of::<State>()
                     + capacity * std::mem::size_of::<sop_render::ferry_service::Instance>()
-                    + 12 * 256;
+                    + 12 * row_capacity;
                 anyhow::ensure!(
                     required <= cpu.bytes(),
                     "actual ferry retained CPU owner exceeds cold permit"
                 );
                 self.ferries.instances = Vec::with_capacity(capacity);
-                self.ferries.rows = std::array::from_fn(|_| String::with_capacity(256));
+                self.ferries.rows = std::array::from_fn(|_| String::with_capacity(row_capacity));
                 self.ferries.owner = Some(owner);
                 self.ferries.prepared = Some(prepared);
                 self.ferries.cpu = Some(cpu);
@@ -497,6 +531,12 @@ impl App {
     pub(super) fn ferry_status(&self) -> serde_json::Value {
         let mut status = self.ferries.status(self.gpu.as_ref().map(|g| &g.renderer));
         status["requested"] = self.options.ferries.into();
+        status["near"] = serde_json::json!(
+            self.ferries
+                .near([self.game.walker.x, self.game.walker.y], false)
+        );
+        status["time"] = self.tram_service.status(None)["time"].clone();
+        status["lines"] = serde_json::json!(self.ferries.owner.as_ref().map(|o| o.data.ferries()));
         status
     }
     pub(super) fn ferry_frame_steps(
@@ -610,7 +650,7 @@ impl App {
                 .unwrap()
                 .standing(id, owner.pose(id).unwrap(), &world)
         };
-        let Some(floor) = floor else {
+        let Some(_floor) = floor else {
             return Ok(true);
         };
         let Some(permit) = self.reserve_inspector_trip()? else {
@@ -622,7 +662,10 @@ impl App {
             .unwrap()
             .board(id)
             .map_err(|e| anyhow::anyhow!("actual ferry boarding: {e:?}"))?;
-        self.ferries.standing = Some(floor);
+        // Source E hides the shore Walker; the original ferry update/seat
+        // phase attaches it on the next actual world step. Do not expose a
+        // remote deck plane to the still-on-shore camera before that phase.
+        self.ferries.standing = None;
         self.ferries.permit = Some(permit);
         self.ferries.at = None;
         self.ferries
@@ -674,7 +717,7 @@ impl App {
         )?;
         ensure!(
             !sop_core::play::foot_blocked(&world, point[0], point[1])
-                && !world.water_at(point[0], point[1]),
+                && world.water_at(point[0], point[1]) == Some(false),
             "actual Source ferry landing must be walkable bank"
         );
         let run = self
@@ -717,6 +760,10 @@ impl App {
         if !self.ferries.active() {
             return Ok(false);
         }
+        ensure!(
+            self.city_continuation.is_none(),
+            "city Source phase is preparing"
+        );
         match key {
             KeyCode::KeyE => {
                 self.ferry_interact()?;
@@ -763,6 +810,8 @@ impl App {
     pub(super) fn ferry_command(&mut self, key: sop_app::mvp::TramKey) -> Result<()> {
         ensure!(
             self.options.ferries
+                && self.city_continuation.is_none()
+                && self.tram_service.takeover.is_none()
                 && !self.game.paused
                 && !self.menu_loading
                 && self.pending_restore.is_none()

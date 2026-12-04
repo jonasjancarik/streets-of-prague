@@ -272,7 +272,17 @@ impl Renderer {
                 .iter()
                 .map(|f| f.stops.len())
                 .sum::<usize>();
-        let row_capacity = capacity * 2;
+        let rows = |page: usize| s.metadata.models[page].groups.len().max(1);
+        let row_capacity = s
+            .metadata
+            .lines
+            .iter()
+            .map(|l| {
+                rows(l.far).max(rows(l.street))
+                    + rows(l.wake)
+                    + l.piers.iter().map(|&p| rows(p)).sum::<usize>()
+            })
+            .sum::<usize>();
         let bytes = (s.vertices.len() * size_of::<Vertex>()
             + s.indices.len() * 4
             + row_capacity * size_of::<Packed>()) as u64;
@@ -456,9 +466,9 @@ impl Renderer {
         for (n, i) in input.iter().enumerate() {
             let _ = i.page(s)?;
             ensure!(
-                !input[..n]
-                    .iter()
-                    .any(|old| old.ferry == i.ferry && old.part == i.part),
+                !input[..n].iter().any(|old| old.ferry == i.ferry
+                    && (old.part == i.part
+                        || matches!((old.part, i.part), (Part::Body { .. }, Part::Body { .. })))),
                 "duplicate actual ferry part"
             );
             let m = glam::DMat4::from_cols_array_2d(&i.model);

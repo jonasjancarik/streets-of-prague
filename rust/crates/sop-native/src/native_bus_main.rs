@@ -618,7 +618,7 @@ impl App {
         Ok(())
     }
     pub(super) fn bus_interact(&mut self) -> Result<bool> {
-        if (self.funicular.active()||self.ferries.active()){return Ok(false);}
+        if self.funicular.active()||self.ferries.active(){return Ok(false);}
         if !self.options.buses
             || self.game.paused
             || self.game.driving

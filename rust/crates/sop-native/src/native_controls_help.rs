@@ -140,7 +140,7 @@ impl Panel {
                 "J ZAKÁZKY    K DALŠÍ NABÍDKA    ENTER ODPOVĚDĚT",
             ));
         }
-        if matches!(context.mode,Mode::Funicular){self.lines[3].clear();self.lines[3].push_str(t("E GET OFF AT A STATION","E VYSTOUPIT VE STANICI"));self.lines[4].clear();self.lines[4].push_str(t("B TICKET / PAY   1-4 TICKET CHOICES WHEN ASKED","B JIZDENKA / ZAPLATIT   1-4 VOLBA JIZDENKY"));}
+        if matches!(context.mode,Mode::Funicular|Mode::Ferry){self.lines[3].clear();self.lines[3].push_str(t("E GET OFF AT A STATION / LANDING","E VYSTOUPIT VE STANICI"));self.lines[4].clear();self.lines[4].push_str(t("B TICKET / PAY   1-4 TICKET CHOICES WHEN ASKED","B JIZDENKA / ZAPLATIT   1-4 VOLBA JIZDENKY"));}
         self.lines[10].push_str(if context.streaming {
             t(
                 "Q HORN / BELL WHEN RIDING    M SOUND ON / OFF",

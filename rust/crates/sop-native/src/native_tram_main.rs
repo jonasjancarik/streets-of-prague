@@ -703,6 +703,7 @@ impl App {
         Ok(true)
     }
     pub(super) fn tram_interrupt(&mut self) {
+        if self.ferries.active(){self.ferries.reset_scene(self.scene_epoch);self.game.walker.perch=0.;}
         self.cancel_tram_takeover();
         if let (Some(owner),Some(crowd))=(&mut self.tram_service.owner,&mut self.city_crowd)&&let Err(e)=owner.passengers.close(&mut owner.service,crowd){self.tram_service.error=Some(format!("{e:#}"));}
         self.funicular.owner.leave();self.funicular.pid.leave();self.funicular.permit=None;

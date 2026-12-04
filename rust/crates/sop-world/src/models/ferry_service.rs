@@ -97,6 +97,7 @@ pub struct Prepared {
     pub indices: Vec<u32>,
     pub ranges: Vec<Ranges>,
     pub data: Arc<Data>,
+    clear_decks: [bool; 64],
 }
 fn hex(hash: [u8; 32]) -> String {
     hash.iter().map(|b| format!("{b:02x}")).collect()
@@ -321,6 +322,33 @@ impl Prepared {
                 "authored ferry standing clearance"
             );
         }
+        // Geometry is immutable. Certify the authored standing room once,
+        // retaining only a fixed scalar witness for the per-step floor query.
+        let mut clear_decks = [false; 64];
+        for (id, line) in metadata.lines.iter().enumerate() {
+            let range = &ranges[line.street];
+            let lo = [-0.3, line.deck + 0.02, -0.3];
+            let hi = [0.3, line.deck + super::funicular::STANDING_HEIGHT, 0.3];
+            let mut clear = true;
+            for tri in indices[range.indices.start as usize..range.indices.end as usize]
+                .as_chunks::<3>()
+                .0
+            {
+                let p = std::array::from_fn::<_, 3, _>(|n| {
+                    vertices[range.vertices.start as usize + tri[n] as usize]
+                        .position
+                        .map(f64::from)
+                });
+                if (0..3).all(|a| {
+                    p.iter().map(|p| p[a]).fold(f64::INFINITY, f64::min) < hi[a] - 1e-6
+                        && p.iter().map(|p| p[a]).fold(f64::NEG_INFINITY, f64::max) > lo[a] + 1e-6
+                }) {
+                    clear = false;
+                    break;
+                }
+            }
+            clear_decks[id] = clear;
+        }
         let data = data.seal(budget)?;
         Ok(Arc::new(Self {
             identity: ModelIdentity(Arc::new(())),
@@ -329,6 +357,7 @@ impl Prepared {
             indices,
             ranges,
             data,
+            clear_decks,
         }))
     }
     pub fn identity(&self) -> ModelIdentity {
@@ -387,26 +416,8 @@ impl Prepared {
         if !world.ready_region(region) {
             return None;
         }
-        let range = &self.ranges[line.street];
-        let lo = [-0.3, line.deck + 0.02, -0.3];
-        let hi = [0.3, line.deck + super::funicular::STANDING_HEIGHT, 0.3];
-        // A conservative actual-triangle volume rejection. No mesh/obstacle is
-        // removed; a refused room is never replaced with an arbitrary offset.
-        for tri in self.indices[range.indices.start as usize..range.indices.end as usize]
-            .as_chunks::<3>()
-            .0
-        {
-            let p = std::array::from_fn::<_, 3, _>(|n| {
-                self.vertices[range.vertices.start as usize + tri[n] as usize]
-                    .position
-                    .map(f64::from)
-            });
-            if (0..3).all(|a| {
-                p.iter().map(|p| p[a]).fold(f64::INFINITY, f64::min) < hi[a] - 1e-6
-                    && p.iter().map(|p| p[a]).fold(f64::NEG_INFINITY, f64::max) > lo[a] + 1e-6
-            }) {
-                return None;
-            }
+        if !self.clear_decks[id.0] {
+            return None;
         }
         let model = glam::DMat4::from_translation(glam::DVec3::new(pose.x, z, -pose.y))
             * glam::DMat4::from_rotation_y(pose.h);
