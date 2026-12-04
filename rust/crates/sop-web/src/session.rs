@@ -59,7 +59,7 @@ impl Session {
         };
         let descriptor = owner.filter(|o|o.player.city_id().is_some()).map_or(live::QualifiedCarDescriptor{type_key:"hatch",paint:&mvp.car_paint,model:None},|o|o.descriptor());
         let raw_car = to_raw_value(
-            &json!({"type":descriptor.type_key,"paint":descriptor.paint,"variant":null,"damage":game.car.damage}),
+            &json!({"type":descriptor.type_key,"paint":descriptor.paint,"variant":descriptor.model,"damage":game.car.damage}),
         )?;
         let car = live::QualifiedCarInput {
             descriptor,
@@ -69,6 +69,8 @@ impl Session {
             let baseline_foot = base
                 .field_raw(&["car"])?
                 .is_some_and(|r| r.get().trim() == "null");
+            let normalized=if game.driving&&!baseline_foot&&descriptor.type_key=="taxi"{Some(persistence::four_wheel::taxi_capture_baseline(base,descriptor)?)}else{None};
+            let base=normalized.as_ref().unwrap_or(base);
             let input = live::CaptureInput {
                 at,
                 pose,
@@ -135,7 +137,8 @@ impl Session {
     }
     /// Validate host capability without changing gameplay, inputs or streaming.
     pub fn prepare_restore(&self,mvp:&Mvp,raw:&str)->Result<(SaveData,live::RestorePlan)>{self.prepare_restore_with_owned(mvp,raw,false)}
-    pub fn prepare_restore_with_owned(&self,mvp:&Mvp,raw:&str,van:bool)->Result<(SaveData,live::RestorePlan)>{
+    pub fn prepare_restore_with_owned(&self,mvp:&Mvp,raw:&str,van:bool)->Result<(SaveData,live::RestorePlan)>{self.prepare_restore_with_request(mvp,raw,if van{crate::van::Request::Van}else{crate::van::Request::None}).map(|(d,p,_)|(d,p))}
+    pub fn prepare_restore_with_request(&self,mvp:&Mvp,raw:&str,request:crate::van::Request)->Result<(SaveData,live::RestorePlan,bool)>{
         let data = match persistence::check(raw, &mvp.world.index.area) {
             persistence::Check::Ok(data) => data,
             persistence::Check::OtherArea => {
@@ -161,32 +164,31 @@ impl Session {
                 == Some(true),
             "dynamic weather requires the wider browser profile; original retained"
         );
+        let mut owned=false;
         if let Some(car) = &plan.car {
-            let d = car
-                .descriptor
-                .as_ref()
-                .context("saved vehicle identity is not representable")?;
-            ensure!(
-                (d.type_key == "hatch" && d.paint == mvp.car_paint || van && d.type_key=="van") && d.model.is_none(),
-                "saved vehicle is not prepared by this browser profile; original retained"
-            );
-            for field in ["box"] {
-                ensure!(
-                    data.field_raw(&["car", field])?.is_none(),
-                    "saved vehicle {field} requires the wider browser profile; original retained"
-                );
+            // Use the canonical pure Native codec BEFORE descriptor admission:
+            // Source Taxi ignores requested paint, including opaque UTF16.
+            let candidate=if request!=crate::van::Request::None{persistence::four_wheel::read_with_hatch_paint(&data,&plan,plan.target,Some(&mvp.car_paint))?}else{None};
+            if let Some(candidate)=candidate {
+                ensure!(request.admits(&candidate.car),"saved class requires its actual additional browser model/lifecycle; original retained");
+                owned=true;
+            }else{
+                let d=car.descriptor.as_ref().context("saved vehicle identity is not representable")?;
+                ensure!(d.type_key=="hatch"&&d.paint==mvp.car_paint&&d.model.is_none(),"saved vehicle is not prepared by this browser profile; original retained");
             }
+            for field in ["box"] {ensure!(data.field_raw(&["car",field])?.is_none(),"saved vehicle {field} requires the wider browser profile; original retained");}
         }
         if plan.car.is_some(){persistence::damage::read(&data)?;}
-        Ok((data, plan))
+        Ok((data, plan,owned))
     }
     /// Validate every admitted consumer before mutating live state or storage.
     pub fn candidate_restore(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str)->Result<(Self,Game)>{
         let (session,game,owned)=self.candidate_restore_with_owned(mvp,ground,game,raw,false)?;
         ensure!(owned.is_none(),"unrequested owned browser body");Ok((session,game))
     }
-    pub fn candidate_restore_with_owned(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str,van:bool)->Result<(Self,Game,Option<persistence::four_wheel::Restored>)>{
-        let (data, plan) = self.prepare_restore_with_owned(mvp, raw,van)?;
+    pub fn candidate_restore_with_owned(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str,van:bool)->Result<(Self,Game,Option<persistence::four_wheel::Restored>)>{self.candidate_restore_with_request(mvp,ground,game,raw,if van{crate::van::Request::Van}else{crate::van::Request::None})}
+    pub fn candidate_restore_with_request(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str,request:crate::van::Request)->Result<(Self,Game,Option<persistence::four_wheel::Restored>)>{
+        let (data, plan,wants_owned) = self.prepare_restore_with_request(mvp, raw,request)?;
         let season = data
             .field_value(&["season"])?
             .and_then(|v| v.as_f64())
@@ -214,9 +216,9 @@ impl Session {
             ground.ready(plan.target[0], plan.target[1]),
             "saved position is outside this bounded browser map; original retained"
         );
-        let owned=if van{persistence::four_wheel::read_with_hatch_paint(&data,&plan,plan.target,Some(&mvp.car_paint))?}else{None};
+        let owned=if wants_owned{persistence::four_wheel::read_with_hatch_paint(&data,&plan,plan.target,Some(&mvp.car_paint))?}else{None};
         if let Some(body)=owned.as_ref(){
-            ensure!(body.car.four_wheel().is_some_and(|p|p.class==sop_core::vehicle::FourWheelClass::Van&&p.variant.is_none()),"actual BASE Van browser profile");
+            ensure!(request.admits(&body.car),"actual requested ordinary Source profile");
             next.refresh_support(ground);
         }else if let Some(car) = &plan.car {
 

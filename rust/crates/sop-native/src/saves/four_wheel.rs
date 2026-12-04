@@ -21,30 +21,7 @@ pub use sop_app::persistence::four_wheel::{Restored,profile,qualify};
 pub(super) use sop_app::persistence::four_wheel::{source_optionals,read_with_hatch_paint};
 #[cfg(test)] use sop_core::driving::Car;
 #[cfg(test)] use sop_core::vehicle::{self, BodyStyle};
-/// Called only for a matching actual captured car lifetime. Keep the generic
-/// adapter's descriptor checks intact: normalize ONLY the ignored source Taxi
-/// paint after exact baseline+qualified actual Taxi type/variant checks.
-pub(super) fn taxi_capture_baseline(
-    data: &SaveData,
-    descriptor: sop_app::persistence::live::QualifiedCarDescriptor<'_>,
-) -> Result<SaveData> {
-    ensure!(
-        descriptor.type_key == "taxi"
-            && descriptor.paint == CityVehicle::PLAYER_TAXI_PAINT
-            && descriptor.model.is_some() && profile(FourWheelClass::Taxi,descriptor.model).is_ok(),
-        "actual Taxi descriptor is not qualified"
-    );
-    ensure!(
-        data.field_value(&["car", "type"])? == Some(serde_json::json!("taxi"))
-            && data.field_value(&["car", "variant"])?
-                == Some(serde_json::json!(descriptor.model)),
-        "Taxi normalization cannot repair a foreign baseline descriptor"
-    );
-    Ok(data.patched([SavePatch::set(
-        &["car", "paint"],
-        serde_json::json!(CityVehicle::PLAYER_TAXI_PAINT),
-    )])?)
-}
+pub(super) use sop_app::persistence::four_wheel::taxi_capture_baseline;
 impl Session {
     /// Actual driving role controls capture: during timed entry the source saves
     /// the Walker/car:null; during exit it retains the car until driving ends.
