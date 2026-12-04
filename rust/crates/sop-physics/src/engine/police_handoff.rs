@@ -17,7 +17,7 @@ fn matrix(frame: &Handoff) -> [[f64; 4]; 4] {
     .to_cols_array_2d()
 }
 impl Hatch {
-    pub(in crate::native_physics) fn insert_responder(
+    pub(in super::super) fn insert_responder(
         backend: &mut Backend,
         car: &Car,
         m: [[f64; 4]; 4],
@@ -72,12 +72,12 @@ impl Hatch {
         }
         Ok(h)
     }
-    pub(in crate::native_physics) fn import_pending(&self) -> bool {
+    pub(in super::super) fn import_pending(&self) -> bool {
         self.importing
     }
     /// A retry reads the SAME unstepped body. It cannot discard or advance the
     /// old Source solver while readiness/phase credit remains held.
-    pub(in crate::native_physics) fn validate_import(
+    pub(in super::super) fn validate_import(
         &self,
         backend: &Backend,
         car: &Car,
@@ -120,7 +120,7 @@ impl Hatch {
         }
         Ok(())
     }
-    pub(in crate::native_physics) fn commit_import(
+    pub(in super::super) fn commit_import(
         &mut self,
         backend: &Backend,
         car: &mut Car,
@@ -133,7 +133,7 @@ impl Hatch {
         }
         Ok(())
     }
-    pub(in crate::native_physics) fn legacy_frame(
+    pub(in super::super) fn legacy_frame(
         &self,
         backend: &Backend,
         car: &Car,
@@ -185,7 +185,7 @@ impl Hatch {
         frame.validate(car).map_err(|_| Error::Invalid)?;
         Ok(frame)
     }
-    pub(in crate::native_physics) fn prepare_legacy_return(
+    pub(in super::super) fn prepare_legacy_return(
         &self,
         backend: &Backend,
         car: &Car,
