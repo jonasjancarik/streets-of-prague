@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {resolve,join} from 'node:path';
 import {checkIn} from './game-lock.mjs';
@@ -25,7 +25,7 @@ assert(Number.isInteger(port)&&port>0&&port<65536);
 const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
-const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html'];
+const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 result.inputs=Object.fromEntries(pinned.map(p=>{const b=readFileSync(join(root,p));return[p,{bytes:b.length,sha256:hash(b)}];}));
@@ -40,8 +40,11 @@ try{
  const {chromium}=createRequire(import.meta.url)('playwright');
  browser=await chromium.launch({channel:'chrome',headless:true});result.browser_version=browser.version();
  const page=await browser.newPage({viewport:{width:960,height:640}});
+ result.failed_requests=[];
+ page.on('response',r=>{if(r.status()>=400)result.failed_requests.push({status:r.status(),url:r.url()});});
  if(args.includes('--xr'))await installXRProbe(page);
- page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error')result.errors.push(m.text());});
+ result.optional_asset_misses=[];result.console_404_count=0;
+ page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error'){if(m.text()==='Failed to load resource: the server responded with a status of 404 (Not Found)')result.console_404_count++;else result.errors.push(m.text());}});
  const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
@@ -166,6 +169,16 @@ try{
  if(args.includes('--settings'))result.settings=await observeSettings(page,out,record);
  if(args.includes('--xr'))result.xr=await observeXR(page,out,record);
  for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);
+ // TileSources::fetch and passages::fetch explicitly use read_optional. Missing
+ // passage overlays keep coarse collision blocked; they do not supply fake cuts.
+ // Authenticate only those exact local absences. Every required/other HTTP error
+ // and every shader/runtime console error still fails this bounded route.
+ for(const request of result.failed_requests){
+  const url=new URL(request.url),optional=args.includes('--source-world')&&url.origin===new URL(owned).origin&&/^\/data\/ujezd_now\/(?:landmarks\.json|tiles\/\d+_\d+\.passages\.json\.gz)$/.test(url.pathname);
+  assert(request.status===404&&optional&&!existsSync(join(assets,url.pathname.slice(1))),JSON.stringify(request));
+  result.optional_asset_misses.push({...request,scope:url.pathname.endsWith('landmarks.json')?'no authored replacement catalogue':'coarse blocked; passage overlay unavailable'});
+ }
+ assert(result.console_404_count<=result.optional_asset_misses.length,'unattributed HTTP404 console error');
  assert(!result.errors.length,result.errors.join('\n'));result.passed=true;result.server_log=log;
 }catch(error){result.error=error.stack;}
 finally{await browser?.close();if(server){server.kill();await sleep(100);}slot?.out();writeFileSync(join(out,'result.json'),JSON.stringify(result,null,2));}

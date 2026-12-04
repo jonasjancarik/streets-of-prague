@@ -1,0 +1,308 @@
+//! CPU half of Source's wet-street "Full mirror" (src/mirror.ts renderMirror and
+//! drawPlane, read by the ground in src/webgpu.ts mirrorOf). Pure
+//! glam/bytemuck/anyhow: the setting and its gate, the camera reflected in the
+//! ground under the view with Lengyel's oblique near plane, the world to
+//! texture matrix, the half-size extent, resource accounting and the ground
+//! shader hook. No wgpu, so native, the browser adapter and CPU checks share it.
+use anyhow::{Result, ensure};
+use glam::{DMat4, DVec3, DVec4};
+
+/// mirror.ts MIRROR_K: how much of what's mirrored a puddle shows (as of the sky).
+pub const MIRROR_K: f32 = 0.06;
+/// mirror.ts MIRROR_BRIGHT: above [0] what's mirrored shows [1] more at night.
+pub const MIRROR_BRIGHT: [f32; 2] = [0.3, 0.5];
+/// renderMirror: drawn only while `wet > 0.02`.
+pub const WET: f64 = 0.02;
+/// drawPlane: `Math.min(.5, longest / max(w, h))` with `longest = Infinity`.
+pub const SCALE: f64 = 0.5;
+/// sop_core::Camera::matrices far plane (the same projection is copied).
+pub const FAR: f64 = 4000.;
+/// Ground hook uniform: matrix, control (on, K, bright.x, bright.y), night.
+pub const GROUND_UNIFORM_BYTES: u64 = 96;
+/// The mirror camera uniform (CameraUniform: view_projection + eye).
+pub const CAMERA_BYTES: u64 = 80;
+/// The facade kits' StoneTransforms (projection, view, sun, identity model and
+/// normal matrices) as the reflected camera's copy: written whole per drawn frame.
+pub const FACADE_TRANSFORM_BYTES: u64 = 320;
+/// The signal heads' View (camera-relative projection + controls), reflected.
+pub const SIGNAL_VIEW_BYTES: u64 = 80;
+/// The mirror target is a quarter of the scene target's area, so a quarter of
+/// the scene's own 128 MiB colour+depth budget.
+pub const MAX_TARGET_BYTES: u64 = 32 * 1024 * 1024;
+/// Linear HDR colour (Source HalfFloatType) and the depth the scene pipelines use.
+pub const COLOR_BYTES: u64 = 8;
+pub const DEPTH_BYTES: u64 = 4;
+
+/// Source graphics.ts `Reflections`: what the wet streets reflect. `Lights` is
+/// streaks.ts (the default), `Mirror` this full mirror; never on Lowest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub enum Reflections {
+    None,
+    #[default]
+    Lights,
+    Mirror,
+}
+impl Reflections {
+    /// Source `?reflections=` / localStorage values.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "none" => Some(Self::None),
+            "lights" => Some(Self::Lights),
+            "mirror" => Some(Self::Mirror),
+            _ => None,
+        }
+    }
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Lights => "lights",
+            Self::Mirror => "mirror",
+        }
+    }
+    /// graphics.ts apply(): `MIRROR_ON = look && reflections === 'mirror'`.
+    pub const fn mirror_on(self, look: bool) -> bool {
+        look && matches!(self, Self::Mirror)
+    }
+}
+/// renderMirror: `MIRROR = MIRROR_ON && wet > 0.02`.
+pub fn drawn(mirror_on: bool, wet: f64) -> bool {
+    mirror_on && wet > WET
+}
+
+/// JS Math.round (ties towards +infinity).
+fn js_round(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+/// drawPlane's target size for a drawing buffer of `extent`.
+pub fn mirror_extent(extent: [u32; 2]) -> [u32; 2] {
+    extent.map(|v| (js_round(f64::from(v) * SCALE) as u32).max(1))
+}
+/// Retained bytes of one mirror target: resolved colour, plus the
+/// multisampled colour and depth the scene's pipelines draw into.
+pub fn target_bytes(extent: [u32; 2], samples: u32) -> Result<u64> {
+    ensure!(matches!(samples, 1 | 4), "mirror target samples");
+    let [w, h] = mirror_extent(extent);
+    let texels = u64::from(w) * u64::from(h);
+    let per = if samples == 1 {
+        COLOR_BYTES + DEPTH_BYTES
+    } else {
+        COLOR_BYTES + u64::from(samples) * (COLOR_BYTES + DEPTH_BYTES)
+    };
+    let bytes = texels.checked_mul(per).ok_or_else(|| anyhow::anyhow!("mirror target size overflow"))?;
+    ensure!(bytes <= MAX_TARGET_BYTES, "mirror target exceeds its 32 MiB budget ({bytes} B)");
+    Ok(bytes)
+}
+
+/// The scene camera as the renderer draws it (sop_core::Camera fields).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewInput {
+    pub eye: [f64; 3],
+    pub target: [f64; 3],
+    pub up: [f64; 3],
+    pub fov: f64,
+    pub near: f64,
+}
+
+/// One frame's mirror: the reflected camera the mirrored objects are drawn
+/// with, and the ground's world to texture matrix.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MirrorFrame {
+    /// Oblique-clipped projection x reflected view (column-major, f32).
+    pub view_projection: [[f32; 4]; 4],
+    /// The reflected eye (w = 1).
+    pub eye: [f32; 4],
+    /// MIRROR_MATRIX: bias x projection x reflected view.
+    pub texture: [[f32; 4]; 4],
+    /// The plane's height (camGround).
+    pub plane: f64,
+    /// Mirror target size for this frame's drawing buffer.
+    pub extent: [u32; 2],
+    /// The oblique projection and the reflected view, apart (the facade kits'
+    /// StoneTransforms carry them separately).
+    pub projection: [[f32; 4]; 4],
+    pub view: [[f32; 4]; 4],
+    /// Oblique projection x reflected view x translation(scene eye), in f64
+    /// before rounding: the reflected camera in the frame of the scene eye, for
+    /// banks whose poses are staged relative to it (signal heads).
+    pub relative: [[f32; 4]; 4],
+    /// The scene camera's eye those relative poses were staged against.
+    pub origin: [f64; 3],
+}
+
+/// Three Plane.setFromNormalAndCoplanarPoint((0,1,0), (0,g,0)).applyMatrix4(m).
+fn plane_in(m: DMat4, ground: f64) -> DVec4 {
+    let normal = DVec3::Y;
+    let point = DVec3::new(0., ground, 0.);
+    let normal_matrix = glam::DMat3::from_mat4(m).inverse().transpose();
+    let n = (normal_matrix * normal).normalize();
+    let p = m.transform_point3(point);
+    DVec4::new(n.x, n.y, n.z, -p.dot(n))
+}
+/// JS Math.sign (0 stays 0).
+fn sign(v: f64) -> f64 {
+    if v > 0. {
+        1.
+    } else if v < 0. {
+        -1.
+    } else {
+        0.
+    }
+}
+/// Lengyel's oblique near plane as mirror.ts writes it for WebGPU (depth 0..1).
+pub fn oblique(projection: DMat4, clip: DVec4) -> Result<DMat4> {
+    let p = projection.to_cols_array();
+    let q = DVec4::new(
+        (sign(clip.x) + p[8]) / p[0],
+        (sign(clip.y) + p[9]) / p[5],
+        -1.,
+        (1. + p[10]) / p[14],
+    );
+    let d = clip.dot(q);
+    ensure!(d.is_finite() && d != 0., "mirror oblique plane degenerate");
+    let c = clip / d;
+    let mut out = p;
+    out[2] = c.x;
+    out[6] = c.y;
+    out[10] = c.z;
+    out[14] = c.w;
+    let m = DMat4::from_cols_array(&out);
+    ensure!(m.is_finite() && m.determinant().is_finite() && m.determinant() != 0., "mirror oblique projection");
+    Ok(m)
+}
+/// The texture bias (WebGPU textures start at the top: v flipped).
+pub fn bias() -> DMat4 {
+    DMat4::from_cols(
+        DVec4::new(0.5, 0., 0., 0.),
+        DVec4::new(0., -0.5, 0., 0.),
+        DVec4::new(0., 0., 0.5, 0.),
+        DVec4::new(0.5, 0.5, 0.5, 1.),
+    )
+}
+/// The reflected view (drawPlane): the eye and what it looks at mirrored in the
+/// plane, the camera's own up reflected, the scene's projection copied.
+pub fn reflected_view(view: ViewInput, ground: f64) -> Result<(DVec3, DMat4)> {
+    let eye = DVec3::from(view.eye);
+    let target = DVec3::from(view.target);
+    let up = DVec3::from(view.up);
+    ensure!(
+        eye.is_finite() && target.is_finite() && up.is_finite() && ground.is_finite(),
+        "mirror camera input"
+    );
+    // glam look_at_rh's own camera axes (the rotation of camera.matrixWorld).
+    let f = (target - eye).normalize();
+    let s = f.cross(up).normalize();
+    ensure!(f.is_finite() && s.is_finite(), "mirror camera axes");
+    let u = s.cross(f);
+    let flip = |v: DVec3| DVec3::new(v.x, -v.y, v.z);
+    let mirrored_eye = DVec3::new(eye.x, 2. * ground - eye.y, eye.z);
+    let look = eye + f;
+    let look = DVec3::new(look.x, 2. * ground - look.y, look.z);
+    let view = DMat4::look_at_rh(mirrored_eye, look, flip(u));
+    ensure!(view.is_finite(), "mirror view");
+    Ok((mirrored_eye, view))
+}
+impl MirrorFrame {
+    /// `extent`: this frame's drawing buffer (the scene target); `aspect` is
+    /// rounded through f32 exactly as CameraUniform rounds it.
+    pub fn new(view: ViewInput, extent: [u32; 2], ground: f64) -> Result<Self> {
+        ensure!(extent[0] > 0 && extent[1] > 0, "mirror extent");
+        ensure!(
+            view.fov.is_finite() && view.fov > 0. && view.fov < 180. && view.near.is_finite() && view.near > 0. && view.near < FAR,
+            "mirror projection"
+        );
+        let aspect = extent[0] as f32 / extent[1] as f32;
+        let projection = DMat4::perspective_rh(view.fov.to_radians(), f64::from(aspect), view.near, FAR);
+        let (eye, reflected) = reflected_view(view, ground)?;
+        let texture = bias() * projection * reflected;
+        let clip = plane_in(reflected, ground);
+        let projection = oblique(projection, clip)?;
+        let vp = projection * reflected;
+        let relative = vp * DMat4::from_translation(DVec3::from(view.eye));
+        ensure!(vp.is_finite() && texture.is_finite() && relative.is_finite(), "mirror matrices");
+        Ok(Self {
+            view_projection: vp.as_mat4().to_cols_array_2d(),
+            eye: [eye.x as f32, eye.y as f32, eye.z as f32, 1.],
+            texture: texture.as_mat4().to_cols_array_2d(),
+            plane: ground,
+            extent: mirror_extent(extent),
+            projection: projection.as_mat4().to_cols_array_2d(),
+            view: reflected.as_mat4().to_cols_array_2d(),
+            relative: relative.as_mat4().to_cols_array_2d(),
+            origin: view.eye,
+        })
+    }
+    /// The facade kits' 320 B StoneTransforms for the reflected camera: this
+    /// frame's scene transforms (`scene`, the kit's own validated bytes) with
+    /// its projection (0..64) and view (64..128) replaced; the sun and the
+    /// identity model/normal tail are the scene's.
+    pub fn facade_transforms(&self, scene: &[u8]) -> Result<[u8; FACADE_TRANSFORM_BYTES as usize]> {
+        ensure!(scene.len() == FACADE_TRANSFORM_BYTES as usize, "facade transform layout");
+        let mut out = [0u8; FACADE_TRANSFORM_BYTES as usize];
+        out.copy_from_slice(scene);
+        out[..64].copy_from_slice(bytemuck::bytes_of(&self.projection));
+        out[64..128].copy_from_slice(bytemuck::bytes_of(&self.view));
+        Ok(out)
+    }
+    /// The signal heads' 80 B View for the reflected camera: their poses are
+    /// relative to the scene eye they were staged with (which must be this
+    /// frame's), the controls (counts, street, wear) are the staged ones.
+    pub fn signal_view(&self, staged_eye: [f32; 4], controls: [u32; 4]) -> Result<[u8; SIGNAL_VIEW_BYTES as usize]> {
+        ensure!(
+            (0..3).all(|i| staged_eye[i] == self.origin[i] as f32),
+            "signal poses staged against another eye than the mirror's scene camera"
+        );
+        let mut out = [0u8; SIGNAL_VIEW_BYTES as usize];
+        out[..64].copy_from_slice(bytemuck::bytes_of(&self.relative));
+        out[64..].copy_from_slice(bytemuck::bytes_of(&controls));
+        Ok(out)
+    }
+}
+
+/// The ground hook's uniform (WGSL `GroundMirror`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct GroundMirrorUniform {
+    pub matrix: [[f32; 4]; 4],
+    /// x on (1 when drawn this frame), y MIRROR_K, zw MIRROR_BRIGHT.
+    pub control: [f32; 4],
+    /// x LAMP_ON (the lamps' actual `on` this frame).
+    pub night: [f32; 4],
+}
+impl GroundMirrorUniform {
+    /// What the ground reads when no mirror was drawn (Source MIRROR = 0).
+    pub const OFF: Self = Self { matrix: [[0.; 4]; 4], control: [0., MIRROR_K, MIRROR_BRIGHT[0], MIRROR_BRIGHT[1]], night: [0.; 4] };
+    pub fn drawn(frame: &MirrorFrame, lamp_on: f32) -> Result<Self> {
+        ensure!(lamp_on.is_finite() && (0. ..=1.).contains(&lamp_on), "mirror lamp state");
+        Ok(Self {
+            matrix: frame.texture,
+            control: [1., MIRROR_K, MIRROR_BRIGHT[0], MIRROR_BRIGHT[1]],
+            night: [lamp_on, 0., 0., 0.],
+        })
+    }
+}
+
+/// The ground hook every Source ground shader carries (webgpu.ts keeps
+/// mirrorOf in every ground graph too). Default: the sky only.
+pub const GROUND_PLAIN: &str = "fn source_wet_mirror(w:vec3<f32>,shine:f32)->vec3<f32>{return light.sky_ref.rgb;}\n";
+/// mirrorOf: the sky under what the mirror drew, wavering with the ripples.
+/// Needs road_noise and asphalt_frame (time .control.x, rain .weather.w).
+pub const GROUND_MIRROR: &str = r#"struct GroundMirror{matrix:mat4x4<f32>,control:vec4<f32>,night:vec4<f32>};
+@group(2) @binding(0) var<uniform> ground_mirror:GroundMirror;
+@group(2) @binding(1) var ground_mirror_map:texture_2d<f32>;
+@group(2) @binding(2) var ground_mirror_sampler:sampler;
+fn source_wet_mirror(w:vec3<f32>,shine:f32)->vec3<f32>{
+ if(ground_mirror.control.x<.5||shine<=.001){return light.sky_ref.rgb;}
+ let p=vec2(w.x,-w.z);let time=asphalt_frame.control.x;
+ let o=(vec2(road_noise(p*3.+vec2(time*.7)),road_noise(p*3.+vec2(17.)-vec2(time*.6)))-vec2(.5))*(asphalt_frame.weather.w*.3+.06);
+ let q=ground_mirror.matrix*vec4(w.x+o.x,w.y,w.z-o.y,1.);
+ let m=textureSampleLevel(ground_mirror_map,ground_mirror_sampler,q.xy/q.w,0.);
+ return (light.sky_ref.rgb*(1.-m.a)+m.rgb*.06)*(ground_mirror.control.y/.06)+max(m.rgb-vec3(ground_mirror.control.z),vec3(0.))*ground_mirror.control.w*ground_mirror.night.x;
+}
+"#;
+/// Swap the plain hook for the mirror reading in an assembled ground shader
+/// whose group 2 is the ground mirror layout.
+pub fn ground_shader(code: &str) -> Result<String> {
+    ensure!(code.matches(GROUND_PLAIN).count() == 1, "ground mirror hook moved");
+    ensure!(!code.contains("@group(2)"), "ground shader group 2 already used");
+    Ok(code.replacen(GROUND_PLAIN, GROUND_MIRROR, 1))
+}

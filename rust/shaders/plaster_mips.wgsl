@@ -1,6 +1,7 @@
 // Literal Three187 WebGPUTexturePassUtils array-layer0 mip path.
 // MIT: rust/licenses/three-LICENSE.txt. Source SHA256 d15c9b19468eac2c89457e1606af85fe5f9221afbb78cd8717f27ead9e59bf38
-// Only unused 2D/cube declarations/entrypoints removed; vertex/array code unchanged.
+// Unused 2D/cube entrypoints removed. The no-flip scalar is padded to16B for
+// WebGL2 uniform alignment; its first component and all sampling arithmetic stay Source.
 
 struct VarysStruct {
 	@builtin( position ) Position: vec4f,
@@ -9,7 +10,7 @@ struct VarysStruct {
 };
 
 @group( 0 ) @binding ( 2 )
-var<uniform> flipY: u32;
+var<uniform> flipY: vec4u;
 
 @vertex
 fn mainVS(
@@ -25,7 +26,7 @@ fn mainVS(
 	);
 
 	let p = pos[ vertexIndex ];
-	let mult = select( vec2f( 0.5, -0.5 ), vec2f( 0.5, 0.5 ), flipY != 0 );
+	let mult = select( vec2f( 0.5, -0.5 ), vec2f( 0.5, 0.5 ), flipY.x != 0 );
 	Varys.vTex = p * mult + vec2f( 0.5 );
 	Varys.Position = vec4f( p, 0, 1 );
 	Varys.vBaseArrayLayer = instanceIndex;

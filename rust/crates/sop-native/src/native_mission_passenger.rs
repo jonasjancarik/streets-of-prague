@@ -222,13 +222,13 @@ impl NativeMissionPassenger {
         dt: f64,
         c: &mut Context<'_, G>,
     ) -> Result<Outcome<Key>, Error> {
-        self.tick_at(
+        self.tick_at_with_radius(
             run,
             step,
-            match step {
+            (match step {
                 PassengerStep::Pickup => [plan.from().x, plan.from().y],
                 PassengerStep::Dropoff => [plan.to().x, plan.to().y],
-            },
+            },plan.dropoff_radius()),
             cargo,
             dt,
             c,
@@ -243,6 +243,10 @@ impl NativeMissionPassenger {
         dt: f64,
         c: &mut Context<'_, G>,
     ) -> Result<Outcome<Key>, Error> {
+        self.tick_at_with_radius(run,step,(at,14.),cargo,dt,c)
+    }
+    fn tick_at_with_radius<G:Ground>(&mut self,run:u64,step:PassengerStep,(at,dropoff_radius):([f64;2],f64),cargo:Option<Key>,dt:f64,c:&mut Context<'_,G>)->Result<Outcome<Key>,Error>{
+        if !matches!(dropoff_radius,14.|30.){return Err(Error::Invalid("actual mission dropoff radius"));}
         if self.fault.is_some() {
             return Err(Error::Faulted);
         }
@@ -268,7 +272,7 @@ impl NativeMissionPassenger {
         self.bind(run)?;
         self.last_work = NATIVE_OVERHEAD;
         self.hold = None;
-        let out = self.tick_inner(step, at, cargo, dt, c);
+        let out = self.tick_inner(step, at, cargo, dt, c,dropoff_radius);
         if let Err(e) = out {
             self.fault = Some(e)
         }
@@ -320,6 +324,7 @@ impl NativeMissionPassenger {
         cargo: Option<Key>,
         dt: f64,
         c: &mut Context<'_, G>,
+        dropoff_radius:f64,
     ) -> Result<Outcome<Key>, Error> {
         // A retained actual constructor is never rerolled or retargeted while
         // its required model/support readiness is resolved.
@@ -443,7 +448,7 @@ impl NativeMissionPassenger {
                 };
                 if Some(a.key) != cargo
                     || a.car.speed() > 1.2
-                    || distance(a.car.x - at[0], a.car.y - at[1]) > 14.
+                    || distance(a.car.x - at[0], a.car.y - at[1]) > dropoff_radius
                 {
                     return Ok(Outcome::Pending);
                 }

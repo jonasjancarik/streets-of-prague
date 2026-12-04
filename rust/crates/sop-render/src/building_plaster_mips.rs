@@ -6,6 +6,8 @@ use super::building_plaster_base::{
 use super::device_loss::DeviceLossState;
 use anyhow::{Result, ensure};
 use std::{num::NonZeroU64, sync::Arc};
+/// std140-compatible size for the Source no-flip scalar plus unused padding.
+pub const NO_FLIP_BYTES: u64 = 16;
 pub const WGSL: &str = include_str!("../../../shaders/plaster_mips.wgsl");
 pub const PREPARATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -26,7 +28,7 @@ pub struct PreparationPlan {
 pub const PLAN: PreparationPlan = PreparationPlan {
     retained_texture_bytes: MIP_BYTES,
     uploaded_base_bytes: BASE_BYTES as u64,
-    temporary_uniform_bytes: 4,
+    temporary_uniform_bytes: NO_FLIP_BYTES,
     passes: LEVELS - 1,
     temporary_views: 18,
     temporary_binds: 9,
@@ -42,8 +44,8 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<PreparationPlan> {
             && l.max_sampled_textures_per_shader_stage >= 1
             && l.max_samplers_per_shader_stage >= 1
             && l.max_uniform_buffers_per_shader_stage >= 1
-            && l.max_uniform_buffer_binding_size >= 4
-            && l.max_buffer_size >= 4
+            && u64::from(l.max_uniform_buffer_binding_size) >= NO_FLIP_BYTES
+            && l.max_buffer_size >= NO_FLIP_BYTES
             && l.max_non_sampler_bindings >= 2
             && l.max_buffers_and_acceleration_structures_per_shader_stage >= 1
             && l.max_inter_stage_shader_variables >= 2
@@ -139,7 +141,7 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: false,
-                min_binding_size: NonZeroU64::new(4),
+                min_binding_size: NonZeroU64::new(NO_FLIP_BYTES),
             },
             count: None,
         },
@@ -268,8 +270,8 @@ async fn prepare_ordered(
     });
     let sampler_mip = device.create_sampler(&mip_sampler());
     let no_flip = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("literal source zero noFlip4"),
-        size: 4,
+        label: Some("literal source zero noFlip16"),
+        size: NO_FLIP_BYTES,
         usage: wgpu::BufferUsages::UNIFORM,
         mapped_at_creation: false,
     });

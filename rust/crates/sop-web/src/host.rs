@@ -114,6 +114,8 @@ impl WebGame {
     }
 
     pub fn source_restore_request(&mut self,raw:&str)->Result<(),JsValue>{
+        // Reject unsupported saved consumers before funding or requesting pages.
+        self.session.prepare_restore(&self.mvp,raw).map_err(js_error)?;
         self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.restore_request(raw).map_err(js_error)
     }
     pub fn source_restore_ready(&self)->bool {self.source.as_ref().is_some_and(|s|s.restore_ready())}
@@ -391,7 +393,7 @@ impl WebGame {
     }
     pub fn import_source(&mut self, raw: &str) -> Result<(), JsValue> {
         let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
-        let (session,game)=self.session.prepare_restore(&self.mvp,&ground,&self.game,raw).map_err(js_error)?;
+        let (session,game)=self.session.candidate_restore(&self.mvp,&ground,&self.game,raw).map_err(js_error)?;
         let physics=if let Some(source)=self.source.as_ref() && let Some(current)=source.physics.as_ref(){
             Some(current.reset(&source.cache,source.index.clone(),&source.coverage,&game,&ground).map_err(js_error)?)
         }else{None};

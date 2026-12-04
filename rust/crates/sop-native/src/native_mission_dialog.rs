@@ -137,6 +137,8 @@ impl Prepared {
                         ),
                     ],
                 ),
+                (Family::Ambulance,Lang::En)=>("paramedic-f","Ambulance control",vec![plan.briefing()[0].into(),format!("Pick them up at {from} and get them to {to}. Gently, if you can.")]),
+                (Family::Ambulance,Lang::Cs)=>("paramedic-f","Dispečink záchranky",vec!["Nebudu se ptát, kde se u tebe ta sanitka vzala. Mám pacienta a žádnou posádku.".into(),format!("Pacient čeká tady: {from}. Odvez ho sem: {to}. Šetrně, jestli to půjde.")]),
                 (Family::Courier, Lang::En) => (
                     "courier",
                     "Fofr dispatch",

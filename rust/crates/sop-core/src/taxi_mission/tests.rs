@@ -21,6 +21,7 @@ struct TestHost {
     classic: bool,
     foot: Option<crate::foot_courier::Walk>,
     sights: Option<Arc<Places>>,
+    hospitals:Option<Arc<Places>>,
     fetch: bool,
     pubs: f64,
     wanted: Option<crate::police::Wanted>,
@@ -61,6 +62,7 @@ impl TestHost {
             classic: true,
             foot: None,
             sights: None,
+            hospitals:None,
             fetch: false,
             pubs: 0.,
             wanted: None,
@@ -73,6 +75,7 @@ impl Host<u64> for TestHost {
     fn places(&mut self) -> Result<Arc<Places>, Error> {
         Ok(self.places.clone())
     }
+    fn hospitals(&mut self)->Result<Arc<Places>,Error>{self.hospitals.clone().ok_or(Error::Unready("actual hospital catalogue"))}
     fn rng(&mut self) -> Result<f64, Error> {
         self.draws += 1;
         Ok(0.)
@@ -946,4 +949,42 @@ fn getaway_keeps_same_passenger_and_waits_for_actual_wanted_before_dropoff() {
     let paid=js_round(800.+200.*((pickup-0.1)/pickup+(dropoff-0.1)/dropoff)/2.);
     assert_eq!(w.balance,balance+paid);assert_eq!(m.getaway_done(),Some(1.));assert_eq!(m.wreck_done(),Some(0.));assert_eq!(h.earn.len(),1);assert_eq!(h.earn[0]["what"],"getaway");
     m.update(0.1,i,&mut h,&mut w).unwrap();assert_eq!(w.balance,balance+paid);
+}
+
+#[test]
+fn ambulance_patient_run_uses_ordered_hospital_source_terms_same_cargo_and_repeat(){
+    let mut h=TestHost::new();
+    h.hospitals=Some(Places::new(vec![
+        Place{name:"too close".into(),x:350.,y:0.},
+        Place{name:"first equally near hospital".into(),x:700.,y:0.},
+        Place{name:"second equally near hospital".into(),x:-300.,y:0.},
+    ]).unwrap());
+    let mut m=controller(4.);m.replace_ambulance_after_stop(Some(0.)).unwrap();
+    let mut i=input();i.vehicle=Some(Vehicle::Ambulance);let mut wallet=Wallet::default();
+    m.update(2.5,i,&mut h,&mut wallet).unwrap();assert_eq!(m.snapshot().state,State::Idle);
+    m.update(0.1,i,&mut h,&mut wallet).unwrap();
+    let plan=m.plan().unwrap();assert_eq!(plan.family(),Family::Ambulance);assert_eq!(plan.required_vehicle(),Some(Vehicle::Ambulance));assert_eq!(plan.dropoff_radius(),30.);
+    assert_eq!(plan.from().name,"A");assert_eq!(plan.to().name,"first equally near hospital");assert_eq!(h.draws,1,"hospital nearest/tie makes no extra RNG draw");
+    assert_eq!((plan.pay,plan.bonus,plan.pickup_limit,plan.dropoff_limit),(330.,170.,97.,133.));
+    m.key(Key::J,i,&mut h).unwrap();assert_eq!(m.snapshot().steps,3);assert!(m.snapshot().left.is_none());
+    m.update(6.,i,&mut h,&mut wallet).unwrap();assert!(m.snapshot().left.is_none(),"actual dialogue is not a timed treatment");
+    h.dialog_done=true;m.update(0.1,i,&mut h,&mut wallet).unwrap();
+    h.results.push_back(Outcome::Done{cargo:Some(2)});m.update(0.1,i,&mut h,&mut wallet).unwrap();assert_eq!(m.snapshot().cargo,Some(2));
+    h.results.push_back(Outcome::Done{cargo:None});m.update(0.1,i,&mut h,&mut wallet).unwrap();
+    let paid=js_round(330.+170.*((96.9/97.+132.9/133.)/2.));
+    assert_eq!(m.ambulance_done(),Some(1.));assert_eq!(m.progress().done,4.);assert_eq!(m.progress().earned,paid);
+    assert!(m.events().any(|e|*e==Event::AmbulanceDone{paid}));assert_eq!(h.earn[0]["what"],"ambulance");assert_eq!(h.earn[0]["earned"],0.);
+    assert_eq!(m.snapshot().state,State::Idle);assert!(h.log.ends_with(&["end:Pickup".into(),"end:Dropoff".into(),"wallet.earn".into()]));
+    m.update(4.,i,&mut h,&mut wallet).unwrap();assert_eq!(m.plan().unwrap().family(),Family::Ambulance);assert_eq!(m.ambulance_done(),Some(1.));
+    m.key(Key::J,i,&mut h).unwrap();assert_eq!(m.snapshot().steps,2,"only first completed family needs its Source briefing");
+    i.vehicle=None;i.car=None;m.update(20.,i,&mut h,&mut wallet).unwrap();assert_eq!(m.snapshot().state,State::On);
+    m.update(0.1,i,&mut h,&mut wallet).unwrap();assert_eq!(m.snapshot().state,State::Idle);assert_eq!(m.progress().failed,1.);assert_eq!(m.ambulance_done(),Some(1.));
+}
+#[test]
+fn ambulance_empty_hospital_catalogue_uses_existing_source_fallback_picker(){
+    let mut h=TestHost::new();h.hospitals=Some(Places::new(Vec::new()).unwrap());
+    let mut m=controller(0.);m.auto=false;m.replace_ambulance_after_stop(Some(3.)).unwrap();let mut i=input();i.vehicle=Some(Vehicle::Ambulance);
+    m.key(Key::J,i,&mut h).unwrap();let p=m.plan().unwrap();assert_eq!(p.from().name,"A");assert_eq!(p.to().name,"B");assert_eq!(h.draws,2);
+    m.key(Key::J,i,&mut h).unwrap();assert_eq!(m.snapshot().steps,2);
+    m.key(Key::J,i,&mut h).unwrap();m.key(Key::J,i,&mut h).unwrap();assert_eq!(m.snapshot().state,State::Idle);assert_eq!(m.progress().failed,0.);assert_eq!(m.ambulance_done(),Some(3.));
 }

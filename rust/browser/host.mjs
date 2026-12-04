@@ -39,9 +39,9 @@ document.querySelector('#sound').addEventListener('click',e=>{audio.toggle();aud
 async function importSource(raw){
  if(!sourceWorld){game.import_source(raw);return;}
  if(recovering||xrPreparing||contextLost||sourceRestoring||sizing)throw Error('A browser restore is already active');
+ game.source_restore_request(raw);
  const wasPaused=game.paused(),pausedIntent=paused;sourceRestoring=true;game.pause(true);keys.clear();touch.clear();haptics.stop();audioGate();
  try{
-  game.source_restore_request(raw);
   const until=performance.now()+90000;
   while(!game.source_restore_ready()){
    if(performance.now()>until)throw Error('Source save awaits indexed world support');

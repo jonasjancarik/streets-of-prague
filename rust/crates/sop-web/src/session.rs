@@ -134,8 +134,8 @@ impl Session {
             persistence::damage::patch(data,game.car.damage_state().context("actual Hatch damage state absent")?)
         }else{Ok(data)}
     }
-    /// Validate every admitted consumer before mutating live state or storage.
-    pub fn prepare_restore(&self, mvp:&Mvp, ground:&impl Ground, game:&Game, raw:&str)->Result<(Self,Game)>{
+    /// Validate host capability without changing gameplay, inputs or streaming.
+    pub fn prepare_restore(&self,mvp:&Mvp,raw:&str)->Result<(SaveData,live::RestorePlan)>{
         let data = match persistence::check(raw, &mvp.world.index.area) {
             persistence::Check::Ok(data) => data,
             persistence::Check::OtherArea => {
@@ -161,6 +161,28 @@ impl Session {
                 == Some(true),
             "dynamic weather requires the wider browser profile; original retained"
         );
+        if let Some(car) = &plan.car {
+            let d = car
+                .descriptor
+                .as_ref()
+                .context("saved vehicle identity is not representable")?;
+            ensure!(
+                d.type_key == "hatch" && d.paint == mvp.car_paint && d.model.is_none(),
+                "saved vehicle is not prepared by this browser profile; original retained"
+            );
+            for field in ["box"] {
+                ensure!(
+                    data.field_raw(&["car", field])?.is_none(),
+                    "saved vehicle {field} requires the wider browser profile; original retained"
+                );
+            }
+        }
+        if plan.car.is_some(){persistence::damage::read(&data)?;}
+        Ok((data, plan))
+    }
+    /// Validate every admitted consumer before mutating live state or storage.
+    pub fn candidate_restore(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str)->Result<(Self,Game)>{
+        let (data, plan) = self.prepare_restore(mvp, raw)?;
         let season = data
             .field_value(&["season"])?
             .and_then(|v| v.as_f64())
@@ -189,20 +211,7 @@ impl Session {
             "saved position is outside this bounded browser map; original retained"
         );
         if let Some(car) = &plan.car {
-            let d = car
-                .descriptor
-                .as_ref()
-                .context("saved vehicle identity is not representable")?;
-            ensure!(
-                d.type_key == "hatch" && d.paint == mvp.car_paint && d.model.is_none(),
-                "saved vehicle is not prepared by this browser profile; original retained"
-            );
-            for field in ["box"] {
-                ensure!(
-                    data.field_raw(&["car", field])?.is_none(),
-                    "saved vehicle {field} requires the wider browser profile; original retained"
-                );
-            }
+
             next.car =
                 sop_core::driving::Car::new(plan.target[0], plan.target[1], plan.car_heading);
             next.car.damage = car.damage;
