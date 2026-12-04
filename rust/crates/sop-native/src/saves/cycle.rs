@@ -13,7 +13,7 @@ use sop_app::{
     progress::Progress,
 };
 use sop_core::{
-    driving::{Car, CourierColour, VehicleKind},
+    driving::{Car, cycle::bags::BagColour, VehicleKind},
     play::Game,
     support::Support,
     two_wheel::Kind,
@@ -71,7 +71,7 @@ pub(super) fn read(
         None => None,
         Some(raw) if raw.get() == "null" => None,
         Some(raw) => Some(
-            serde_json::from_str::<CourierColour>(raw.get())
+            serde_json::from_str::<BagColour>(raw.get())
                 .context("saved cycle courier colour is not prepared; original retained")?,
         ),
     };
@@ -151,7 +151,7 @@ struct SourceCycle<'a> {
     type_key: &'a str,
     paint: &'a str,
     #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
-    courier: Option<CourierColour>,
+    courier: Option<BagColour>,
     variant: Option<&'a str>,
     damage: f64,
     broken: u8,
@@ -168,7 +168,7 @@ pub(super) fn raw(car: &NativeCar) -> serde_json::Result<Box<RawValue>> {
         blows: [],
     })
 }
-pub(super) fn patch(data: SaveData, courier: Option<CourierColour>) -> Result<SaveData> {
+pub(super) fn patch(data: SaveData, courier: Option<BagColour>) -> Result<SaveData> {
     // Same-car source knock/dent/landed return before changing cycle dents.
     // Preserve unowned compatible metadata; only an actual carried box changes.
     match courier {

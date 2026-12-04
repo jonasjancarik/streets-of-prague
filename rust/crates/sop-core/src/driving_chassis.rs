@@ -207,7 +207,7 @@ pub(super) struct BodyWire {
     #[serde(default)]
     rider: Option<crate::crowd::Look>,
     #[serde(default)]
-    courier: Option<super::CourierColour>,
+    courier: Option<super::cycle::bags::BagColour>,
     #[serde(default)]
     interaction_geometry: Option<crate::interaction::VehicleGeometry>,
     #[serde(default)]

@@ -25,19 +25,57 @@ mod browser {
                 .dyn_into()
                 .map_err(|_| anyhow!("invalid fetch response"))?;
             ensure!(response.ok(), "GET {url}: HTTP {}", response.status());
-            let buffer = JsFuture::from(
-                response
-                    .array_buffer()
-                    .map_err(|e| anyhow!("response buffer: {e:?}"))?,
-            )
-            .await
-            .map_err(|e| anyhow!("read {url}: {e:?}"))?;
-            let bytes = js_sys::Uint8Array::new(&buffer);
-            ensure!(
-                bytes.length() as usize <= MAX_ASSET_BYTES,
-                "asset exceeds byte budget: {url}"
-            );
-            Ok(bytes.to_vec())
+            let Some(body) = response.body() else {
+                return Ok(Vec::new());
+            };
+            let reader: web_sys::ReadableStreamDefaultReader = body
+                .get_reader()
+                .dyn_into()
+                .map_err(|e| anyhow!("response reader {url}: {e:?}"))?;
+            // Cancel/release even when the requesting Rust future is dropped.
+            let reader = AssetReader(reader);
+            let mut out = Vec::new();
+            loop {
+                let part: web_sys::ReadableStreamReadResult = JsFuture::from(reader.0.read())
+                    .await
+                    .map_err(|e| anyhow!("read {url}: {e:?}"))?
+                    .unchecked_into();
+                if part.get_done() == Some(true) {
+                    return Ok(out);
+                }
+                let chunk: js_sys::Uint8Array = part
+                    .get_value()
+                    .dyn_into()
+                    .map_err(|e| anyhow!("invalid asset chunk {url}: {e:?}"))?;
+                let length = out
+                    .len()
+                    .checked_add(chunk.length() as usize)
+                    .filter(|&n| n <= MAX_ASSET_BYTES)
+                    .ok_or_else(|| anyhow!("asset exceeds byte budget: {url}"))?;
+                if length > out.capacity() {
+                    let capacity = length
+                        .max(out.capacity().saturating_mul(2))
+                        .min(MAX_ASSET_BYTES);
+                    out.try_reserve_exact(capacity - out.len())
+                        .map_err(|e| anyhow!("asset allocation {url}: {e}"))?;
+                }
+                let previous = out.len();
+                out.resize(length, 0);
+                chunk.copy_to(&mut out[previous..]);
+            }
+        }
+    }
+    // The browser may have queued network data; never retain its reader after
+    // completion, oversize/error refusal or cancellation of the owning request.
+    struct AssetReader(web_sys::ReadableStreamDefaultReader);
+    impl Drop for AssetReader {
+        fn drop(&mut self) {
+            let reader = self.0.clone();
+            let cancelled = reader.cancel();
+            reader.release_lock();
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = JsFuture::from(cancelled).await;
+            });
         }
     }
     #[wasm_bindgen]

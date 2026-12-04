@@ -280,7 +280,7 @@ fn restored_true_cycles_validate_before_budget_or_identity_then_adopt_once() {
         assert_eq!(budget.usage().bytes, baseline);
         let mut car = Car::from_two_wheel(kind, 1., 2., 0.3).unwrap();
         car.damage = 2.25;
-        car.courier = Some(sop_core::driving::CourierColour::Green);
+        car.courier = Some(sop_core::driving::CourierColour::Green.into());
         CityVehicle::validate_restored_cycle(&car, &Support::default(), "#aBc123").unwrap();
         let vehicle =
             CityVehicle::from_restored_cycle(&budget, &ids, car, Support::default(), "#aBc123")
@@ -296,7 +296,7 @@ fn restored_true_cycles_validate_before_budget_or_identity_then_adopt_once() {
         assert_eq!(vehicle.car.damage, 2.25);
         assert_eq!(
             vehicle.car.courier,
-            Some(sop_core::driving::CourierColour::Green)
+            Some(sop_core::driving::CourierColour::Green.into())
         );
         let charged = budget.usage().bytes;
         assert_eq!(charged, baseline + 8192 + 64);
@@ -559,7 +559,7 @@ fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance
         let vehicle = CityVehicle::from_restored_cycle(
             &budget,
             &ids,
-            {let mut car=Car::from_two_wheel(kind,2.,3.,0.4).unwrap();car.courier=Some(sop_core::driving::CourierColour::Pink);car},
+            {let mut car=Car::from_two_wheel(kind,2.,3.,0.4).unwrap();car.courier=Some(sop_core::driving::CourierColour::Pink.into());car},
             support,
             "#123456",
         )
@@ -588,9 +588,9 @@ fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance
             .adopt_restored(&mut game, transfer, &motion, &world, Look::SOURCE_SELF)
             .unwrap();
         let mut carried=sop_core::driving::cycle::bags::Carried::default();
-        let expected_colour=if kind==Kind::Moto{let c=sop_core::driving::CourierColour::Green;carried.carry(Some(c.into()));c}else{sop_core::driving::CourierColour::Pink};
+        let expected_colour=if kind==Kind::Moto{let c=sop_core::driving::cycle::bags::BagColour::Parcel;carried.carry(Some(c));c}else{sop_core::driving::CourierColour::Pink.into()};
         player.source_box_after_mount(&mut game,&mut carried).unwrap();
-        assert_eq!(game.car.courier,Some(expected_colour));assert_eq!(carried.carried(),Some(expected_colour.into()));
+        assert_eq!(game.car.courier,Some(expected_colour));assert_eq!(carried.carried(),Some(expected_colour));
         assert_eq!(game.car.rider, Some(Look::SOURCE_SELF));
         assert!(game.car.rider_seed.is_none());
         near(game.car.lean(), case["mounted"]["lean"].as_f64().unwrap());
@@ -665,7 +665,7 @@ fn actual_source_immediate_seat_exit_and_self_throw_match_without_npc_appearance
             case["car"]["tipped"].as_i64().map(|v| v as i8)
         );
         assert!(c.rider.is_none() && c.courier.is_none() && c.two_wheel().unwrap().fell.is_none());
-        assert_eq!(carried.carried(),Some(expected_colour.into()),"Source player exit/fall keeps its bag carried; NPC ejection alone drops a bag");
+        assert_eq!(carried.carried(),Some(expected_colour),"Source player exit/fall keeps its bag carried; NPC ejection alone drops a bag");
         assert_eq!(game.car.x, 100.);
     }
 }
@@ -727,7 +727,7 @@ fn source_e_refuses_missing_exit_or_bag_priority_before_mutating_owners() {
     carried.carry(Some(sop_core::driving::cycle::bags::BagColour::Parcel));
     assert_eq!(
         player.bag_action(&game, &motion, &traffic, &Flat, &[bag], &carried),
-        Err(Error::CourierCarryUnavailable)
+        Ok(None)
     );
     let mut far = game.clone();
     far.walker.x = 7.;

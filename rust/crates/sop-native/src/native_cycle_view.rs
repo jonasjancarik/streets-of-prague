@@ -12,7 +12,7 @@ use sop_core::{
     city_identity::CityActorId,
     crowd::Look as SourceLook,
     driving::{
-        Car, CourierColour,
+        Car,
         cycle::{self, bags::Bag},
     },
     two_wheel::Kind,
@@ -193,7 +193,7 @@ pub struct CycleView {
     people: Vec<PersonPose>,
     selected: Vec<Selected>,
     ids: Vec<u64>,
-    group_order: [usize; 16],
+    group_order: [usize; 20],
     group_count: usize,
     pending: Vec<Pending>,
     claims_finished: bool,
@@ -210,15 +210,7 @@ pub struct CycleView {
     status: Status,
     random: sop_core::random::SessionRandom,
 }
-fn key_slot(key: Key) -> usize {
-    let c = match key.courier {
-        None => 0,
-        Some(CourierColour::Pink) => 1,
-        Some(CourierColour::Green) => 2,
-        Some(CourierColour::Blue) => 3,
-    };
-    usize::from(key.kind == Kind::Moto) * 8 + c * 2 + usize::from(key.detail == Detail::Fitted)
-}
+fn key_slot(key:Key)->usize{key.picture_slot()}
 // CarPool.render: front lamps use bit16, normal tail32, braking tail64.
 // A loose stopped picture has neither ignition nor braking lamps. CyclePose
 // currently has no burnt/broken producer; those remain explicit material gaps.
@@ -291,7 +283,7 @@ impl CycleView {
             people: Vec::with_capacity(cohort),
             selected: Vec::with_capacity(MAX_CYCLES),
             ids: Vec::with_capacity(MAX_CYCLES),
-            group_order: [0; 16],
+            group_order: [0; 20],
             group_count: 0,
             pending: Vec::with_capacity(MAX_MOUNTED),
             claims_finished: true,
