@@ -91,3 +91,16 @@ rail families, facade/landmark materials, weather/lighting/shadows/audio, wider
 saves and XR/mobile/platform/resource/performance qualification remain required.
 Flat-lit geometry is not evidence that these native consumers are complete.
 Existing B1 receipts are preserved and do not qualify this opt-in profile.
+
+## First actual device publication correction
+
+R53 WebGPU receipt1796411189243-30416 failed at cold startup with `Source GPU
+admission refused during recovery`. The guard compared aggregate
+`Counts.collision_ready`, which intentionally counts every retained payload
+including already published Coarse/Fine pages. A successful final upload left
+that count unchanged, so the guard falsely rejected a completed page. It now
+compares only exact Collision-stage residents awaiting GPU publication. All
+resource, owner, stream-completeness and `coarse_ready` checks remain in force.
+The existing actual three-tile CPU case covers this count transition; actual
+browser qualification belongs to the corrected artifact. The failed R53 receipt
+and its additional unclassified HTTP404 console error remain preserved.

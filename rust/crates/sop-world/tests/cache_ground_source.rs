@@ -96,7 +96,13 @@ fn actual_source_three_tile_ground_ticket_retirement_and_gameplay() {
         );
         // CPU-only acknowledgement models the host's COMPLETE page commit;
         // this fixture neither allocates a GPU nor claims appearance evidence.
+        let collision_before=cache.counts().collision_ready;
+        let pending_before=cache.residents().filter(|r|r.readiness==sop_world::streaming::Readiness::Collision).count();
         assert!(cache.coarse_ready(ticket, 0));
+        // Aggregate CPU collision readiness survives successful GPU commit.
+        // An upload/recovery progress guard must use the exact pending stage.
+        assert_eq!(cache.counts().collision_ready,collision_before);
+        assert_eq!(cache.residents().filter(|r|r.readiness==sop_world::streaming::Readiness::Collision).count()+1,pending_before);
         tickets.push(ticket);
     }
     let g = CacheGround {
