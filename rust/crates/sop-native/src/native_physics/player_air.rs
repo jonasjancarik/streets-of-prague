@@ -466,3 +466,7 @@ impl Scene {
         Ok(closest)
     }
 }
+
+#[cfg(test)]
+#[path="player_air_tests.rs"]
+mod tests;

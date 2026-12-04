@@ -16,14 +16,12 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
-    pub fn plan_player_air_source(&mut self,_epoch:u64,_bounds:[[f64;2];2])->Result<()>{anyhow::bail!("player aircraft requires rapier-physics")}
-    pub fn finish_player_air_sources(&mut self){}
-    pub fn player_air_geometry_revision(&self)->Option<u64>{None}
     pub fn retire_player_air(&mut self,_key:sop_core::helicopter::Key)->Result<bool>{Ok(true)}
     pub fn prepare_player_air_body(&mut self,_cache:&Cache<PreparedTile>,_source:&sop_world::models::police_air::PreparedPoliceAir,_body:&sop_world::models::police_air::BodySource)->Result<bool>{Ok(false)}
-    pub fn player_air_relevant(&self,_key:sop_core::helicopter::Key,_point:[f64;2])->Result<bool>{Ok(false)}
-    pub fn cast_player_air(&self,_key:sop_core::helicopter::Key,_from:sop_core::helicopter::BodyPose,_to:sop_core::helicopter::BodyPose)->Result<Option<sop_core::helicopter::Sweep>,sop_core::helicopter::Error>{Err(sop_core::helicopter::Error::Invalid)}
-    pub fn player_air_readback(&self,_key:sop_core::helicopter::Key,_expected:sop_core::helicopter::Snapshot)->bool{false}
+    pub fn prepare_car_placement(&mut self,_epoch:u64,_bounds:[[f64;2];2])->Result<bool>{Ok(false)}
+    pub fn car_placement_region_ready(&self,_epoch:u64,_bounds:[[f64;2];2])->Result<bool>{Ok(false)}
+    pub fn car_placement_clear(&self,_epoch:u64,_car:&sop_core::driving::Car,_matrix:[[f64;4];4])->Result<bool>{Ok(false)}
+
     pub fn r2_weather_supported(&self)->bool{false}
     pub fn r2_trunks_active(&self)->bool{false}
     pub fn enable_r2(&mut self,requested:bool)->Result<()> {ensure!(!requested,"--rapier-r2 requires feature rapier-physics");Ok(())}

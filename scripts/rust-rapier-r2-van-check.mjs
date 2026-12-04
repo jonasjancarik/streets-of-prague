@@ -15,7 +15,7 @@ export function validateOwnedCarR2(s,vehicle='van'){
  assert(v?.id,'actual owned Van controller absent');
  // sceneBudget/checkLocalR2 has checked the exact historical/full envelope,
  // including the separately funded funicular and scheduled-rail slots.
- if(r.local_envelope)assert.equal(r.proxy_slots,r.local_envelope.actors+4+(r.local_envelope.scheduled_tram_parts??0));
+ if(r.local_envelope)assert.equal(r.proxy_slots,r.local_envelope.actors+4+(r.local_envelope.scheduled_tram_parts??0)+(r.local_envelope.player_air_query_slots??0));
  else assert.equal(r.proxy_slots,41,'immutable historical roster');
  assert(!r.proxies.some(a=>a.key?.Car&&same(a.key.Car,v.id)),'Van also admitted as a kinematic peer');
  if(!r.readback||!v.readback){assert.equal(p.scene.steps,0);return null;}

@@ -53,7 +53,7 @@ pub const FOOTPRINTS: usize = 32 + 5 + PROXY_ACTORS;
 pub const SERVICE_WRAPPER_BYTES: usize = 37_216;
 pub const SERVICE_PHASE_BYTES:usize=1312+SERVICE_WRAPPER_BYTES;
 pub fn status() -> serde_json::Value {
-    serde_json::json!({"scope":"city_car_union_sparse_contacts_full_scheduled_rail_reserved_services","sparse_contacts":true,"solver_records":SOLVER_PAIRS,"road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
+    serde_json::json!({"scope":"city_car_union_sparse_contacts_full_scheduled_rail_reserved_services","sparse_contacts":true,"solver_records":SOLVER_PAIRS,"road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"player_air_query_slots":PLAYER_AIR_QUERIES,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
 }
 
 // Actual production Source police phase records, also covered by its existing

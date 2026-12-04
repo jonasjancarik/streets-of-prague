@@ -61,8 +61,13 @@ impl Scene {
                 .contains(source, actors::Key::PlayerAir(key))
             || matrix.iter().flatten().any(|v| !v.is_finite())
             || baseline(car).into_iter().any(|v| !v.is_finite())
-            || (matrix[3][0] - car.x).abs() > 1e-8
-            || (matrix[3][2] + car.y).abs() > 1e-8
+            || if car.external_motion.is_some(){
+                // The Source reference is offset from the authored model
+                // origin on a tilted chassis. Authenticate the real full model
+                // readback rather than equating those two different points.
+                let expected=sop_core::presentation::Transform{origin:car.origin,axes:car.axes}.render_matrix_f64().to_cols_array_2d();
+                matrix.iter().flatten().zip(expected.iter().flatten()).any(|(a,b)|(a-b).abs()>1e-8)
+            }else{(matrix[3][0]-car.x).abs()>1e-8||(matrix[3][2]+car.y).abs()>1e-8}
         {
             return Err(Error::ForeignSource);
         }

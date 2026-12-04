@@ -66,6 +66,7 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
     }
 }
 impl<H: HostBodies> HostBodies for Bodies<'_, H> {
+    fn player_air(&self)->Option<(sop_core::helicopter::Key,[f64;2])>{self.base.player_air()}
     fn retired_original_storage(&self)->Option<(&Car,&Support)>{self.base.retired_original_storage()}
     fn retired_original_storage_mut(&mut self)->Option<&mut Car>{self.base.retired_original_storage_mut()}
     fn source_storage(&self,key:Key)->Option<(&Car,&Support)>{

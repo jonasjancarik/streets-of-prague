@@ -149,6 +149,31 @@ impl NativeMotion {
             Err(error) => Err(RejectedVehicle { error, vehicle }),
         }
     }
+    pub(crate) fn source_loose_room(&self)->Result<(),Error>{
+        if let Some(e)=self.fatal{return Err(e);}
+        if self.standing_pending||self.car_cursor.is_some()||self.standing_cursor.is_some()||self.tram_cursor.is_some(){return Err(Error::Sequence);}
+        if self.loose.len()+self.reserved_returns()>=self.limits.loose{return Err(Error::Limit);}
+        Ok(())
+    }
+    /// Append the real freshly placed Source car without borrowing the return
+    /// reservation already owned by a different controlled body.
+    #[allow(clippy::result_large_err,reason="Refusal retains the same real body and lease")]
+    pub(crate) fn insert_source_loose(&mut self,vehicle:CityVehicle,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),RejectedVehicle>{
+        let id=vehicle.id();
+        let checked=(||{
+            self.source_loose_room()?;
+            if !vehicle.has_city_owner(ids)||self.indices.get(id.slot()as usize).is_none_or(Option::is_some){return Err(Error::Provider);}
+            if self.loose.len()+self.reserved_returns()>=self.limits.loose {return Err(Error::Limit);}
+            body_contact::validate(&vehicle.car).map_err(Error::Contact)?;
+            if !native_car::ready(&vehicle.car,world,0.05){return Err(Error::Unready);}
+            presentation::car_transform(&vehicle.car,&vehicle.support,world).map_err(|_|Error::Unready)
+        })();
+        let transform=match checked{Ok(t)=>t,Err(error)=>return Err(RejectedVehicle{error,vehicle})};
+        self.indices[id.slot()as usize]=Some(self.loose.len());
+        self.loose.push(LooseVehicle{vehicle,settled:false,held:false,transform:Some(transform),active:self.advanced,already_advanced:self.advanced});
+        if self.advanced {self.active.push(id);}
+        Ok(())
+    }
     /// Same existing loose body/lease, removed in source splice order. No new
     /// ID/model/Physics or vacant placeholder body is created.
     pub fn take_for_control(&mut self, id: CityActorId) -> Result<ControlTransfer, Error> {

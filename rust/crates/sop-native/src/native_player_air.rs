@@ -20,6 +20,7 @@ pub(crate) struct Entry {
     pub detailed: bool,
 }
 #[derive(Clone, Copy)]
+#[cfg(feature = "rapier-physics")]
 pub(crate) struct Credit {
     pub epoch: u32,
     pub sequence: u64,
@@ -33,11 +34,13 @@ struct Pad {
     waiting: Option<Key>,
     served: bool,
 }
+#[cfg(feature = "rapier-physics")]
 struct Requested {
     key: Key,
     step: air::Step,
     selected: bool,
 }
+#[cfg(feature = "rapier-physics")]
 struct Frame {
     epoch: u32,
     sequence: u64,
@@ -48,6 +51,8 @@ struct Frame {
     next: usize,
     _memory: GraphMemory,
 }
+#[cfg(not(feature = "rapier-physics"))]
+type Frame = ();
 pub(crate) struct State {
     epoch: u32,
     map: Weak<MapIndex>,
@@ -112,6 +117,7 @@ impl State {
     }
     /// Source carsNear is queried only within LIFE of the actual player. This
     /// does not stop far aircraft flight or remove any logical aircraft.
+    #[cfg(feature = "rapier-physics")]
     pub(crate) fn contact_centres(
         &self,
         me: [f64; 2],
@@ -295,6 +301,7 @@ impl State {
         }
         Ok(true)
     }
+    #[cfg(feature = "rapier-physics")]
     pub(crate) fn prepare(
         &mut self,
         credit: Credit,
@@ -420,6 +427,7 @@ impl State {
         self.needed = None;
         Ok(true)
     }
+    #[cfg(feature = "rapier-physics")]
     pub(crate) fn requests(&self) -> impl Iterator<Item = (Key, Snapshot, Snapshot)> + '_ {
         self.frame.iter().flat_map(|f| {
             f.requested
@@ -428,11 +436,13 @@ impl State {
                 .map(|r| (r.key, r.step.before(), r.step.snapshot()))
         })
     }
+    #[cfg(feature = "rapier-physics")]
     pub(crate) fn geometry_current(&self, revision: u64) -> bool {
         self.frame
             .as_ref()
             .is_some_and(|f| f.geometry == revision && f.next == self.entries.len())
     }
+    #[cfg(feature = "rapier-physics")]
     pub(crate) fn commit(
         &mut self,
         epoch: u32,
@@ -474,6 +484,7 @@ impl State {
         Ok(())
     }
     pub(crate) fn finished(&self, sequence:u64)->bool{self.finished==Some(sequence)&&self.frame.is_none()}
+    #[cfg(feature = "rapier-physics")]
     pub(crate) fn impact(&mut self, key: Key, speed: f64) -> Result<()> {
         ensure!(
             self.frame.is_none(),
@@ -518,6 +529,7 @@ impl State {
         Ok(())
     }
 }
+#[cfg(feature = "rapier-physics")]
 fn same_controls(a: Option<air::Controls>, b: Option<air::Controls>) -> bool {
     match (a, b) {
         (None, None) => true,

@@ -288,6 +288,21 @@ impl State {
     pub fn r2_prop_proxy_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool>{
         self.scene.as_deref().map_or(Ok(false),|scene|scene.r2_prop_proxy_relevant(epoch,car,height).map_err(|e|anyhow::anyhow!("R2 actual prop query envelope: {e:?}")))
     }
+    pub fn prepare_car_placement(&mut self,epoch:u64,bounds:[[f64;2];2])->Result<bool>{
+        let Some(scene)=self.scene.as_deref()else{return Ok(false);};
+        match scene.check_car_placement_region(epoch,bounds){
+            Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(tile))=>{self.add_demand(tile)?;Ok(false)},
+            Err(crate::native_physics::Error::ForeignSource)=>Ok(false),
+            Err(e)=>Err(anyhow::anyhow!("mission car region: {e:?}")),
+        }
+    }
+    pub fn car_placement_region_ready(&self,epoch:u64,bounds:[[f64;2];2])->Result<bool>{
+        let Some(scene)=self.scene.as_deref()else{return Ok(false);};
+        match scene.check_car_placement_region(epoch,bounds){Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(_)|crate::native_physics::Error::ForeignSource)=>Ok(false),Err(e)=>Err(anyhow::anyhow!("mission car region: {e:?}"))}
+    }
+    pub fn car_placement_clear(&self,epoch:u64,car:&Car,matrix:[[f64;4];4])->Result<bool>{
+        self.scene.as_deref().ok_or_else(||anyhow::anyhow!("mission car Scene unavailable"))?.car_placement_clear(epoch,car,matrix).map_err(|e|anyhow::anyhow!("mission car actual query: {e:?}"))
+    }
     pub fn r2_prop_centres(&self)->impl Iterator<Item=[f64;2]>+'_ {self.scene.as_deref().into_iter().flat_map(|s|s.r2_prop_centres())}
     pub fn r2_owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.scene.as_deref().and_then(Scene::r2_owned_id)}
     pub fn prepare_r2_pair(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,

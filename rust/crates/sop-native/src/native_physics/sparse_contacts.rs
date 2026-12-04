@@ -298,6 +298,17 @@ mod tests {
         network::{GraphBudget, GraphLimits},
     };
     #[test]
+    fn actual_air_car_query_product_shares_sparse_budget_and_refuses_before_solve(){
+        let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,1024).unwrap();let leases=(0..1024).map(|_|ids.allocate().unwrap()).collect::<Vec<_>>();
+        let mut input=actors::Inputs::default();for (i,lease) in leases.iter().enumerate(){input.push(actors::Snapshot{key:Key::Car(Some(lease.id())),primitive:actors::Primitive::Box{half:[1.;3],offset:[0.;3]},matrix:glam::DMat4::from_translation(glam::DVec3::new(i as f64*20.,0.,0.)).to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:1000.}).unwrap();}
+        let air=|n|actors::Snapshot{key:Key::PlayerAir(sop_core::helicopter::Key::new(1,n).unwrap()),primitive:actors::Primitive::Cylinder{radius:1.3,half_height:1.5,offset:1.5},matrix:glam::DMat4::from_translation(glam::DVec3::new(0.,100.,n as f64*30.)).to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.};
+        for n in 1..=32{input.push(air(n)).unwrap();}let mut b=Backend::new();let mut proxies=Proxies::default();proxies.prepare(&mut b,&input).unwrap();let mut proof=Budget::default();
+        assert!(proof.prepare(&b,&proxies,std::iter::empty(),1,1).unwrap());let count=proof.counts().unwrap();assert_eq!((count.solver,count.aircraft_queries,count.host),(32768,32768,0));proof.validate(&b,&proxies,std::iter::empty(),1,1).unwrap();
+        input.push(air(33)).unwrap();proxies.prepare(&mut b,&input).unwrap();let before=proxies.budget_slots().map(|(_,body)|b.pose(body)).collect::<Vec<_>>();let old_pairs=b.world.contact_pairs().count();
+        assert!(!proof.prepare(&b,&proxies,std::iter::empty(),1,1).unwrap());assert_eq!(proof.counts().unwrap().aircraft_queries,32769);assert!(proof.validate(&b,&proxies,std::iter::empty(),1,1).is_err());
+        assert_eq!(before,proxies.budget_slots().map(|(_,body)|b.pose(body)).collect::<Vec<_>>());assert_eq!(old_pairs,b.world.contact_pairs().count());assert_eq!(input.iter().filter(|s|matches!(s.key,Key::Car(_))).count(),1024);
+    }
+    #[test]
     fn captured_79_owner_sparse_admission_and_dense_refusal_keep_one_step() {
         let Some(path) = std::env::var_os("SOP_R2_ROAD_CAPTURE") else {
             eprintln!("actual R40 capture required for this bounded replay");

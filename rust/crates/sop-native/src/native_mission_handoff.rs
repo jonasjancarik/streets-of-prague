@@ -20,6 +20,8 @@ pub struct Context<'a, G> {
     pub ground: &'a G,
     pub crowd: &'a mut NativeCrowd,
     pub game: &'a Game,
+    /// Authenticated actual player point, including a separate aircraft owner.
+    pub me:[f64;2],
     pub busy: bool,
     pub wardrobe: Wardrobe,
     pub random: &'a mut dyn FnMut() -> f64,
@@ -293,11 +295,7 @@ impl NativeMissionHandoff {
         if self.exchanged[i] {
             return Ok(Outcome::Done { cargo: None });
         }
-        let me = if c.game.driving {
-            [c.game.car.x, c.game.car.y]
-        } else {
-            [c.game.walker.x, c.game.walker.y]
-        };
+        let me=c.me;
         if !me.into_iter().all(|n| n.is_finite() && n.abs() < 1e8) {
             return Err(Error::Invalid("actual handoff frame"));
         }
@@ -465,11 +463,7 @@ impl NativeMissionHandoff {
             };
             self.people[index(step)] = Some(id);
             self.pending = None;
-            let me = if c.game.driving {
-                [c.game.car.x, c.game.car.y]
-            } else {
-                [c.game.walker.x, c.game.walker.y]
-            };
+            let me=c.me;
             c.crowd
                 .hold_contact_mission(self.token()?, point, me, c.ground)
                 .map_err(net)?;

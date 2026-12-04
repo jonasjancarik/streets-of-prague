@@ -85,16 +85,12 @@ fn ready_region(world:&GroundView<'_>,bounds:[[f64;2];2])->bool{
 }
 
 pub(super) fn car_snapshot(key: Key, car: &Car, matrix: [[f64; 4]; 4], held: bool) -> Snapshot {
-    let d = car.dimensions();
     Snapshot {
         key: ActorKey::Car(match key {
             Key::Foreground => None,
             Key::City(id) => Some(id),
         }),
-        primitive: Primitive::Box {
-            half: [d.length / 2., d.height / 2., d.width / 2.],
-            offset: [0., d.height / 2., 0.],
-        },
+        primitive: Primitive::car_chassis(car),
         matrix,
         velocity: if held { [0.; 3] } else { [car.vx, 0., -car.vy] },
         angular_velocity: if held { [0.; 3] } else { [0., car.w, 0.] },
@@ -579,7 +575,8 @@ impl App {
         }
         if self.options.player_helicopters {
             if !self.player_air.hull_ready{hold!("actual_player_air_body_source");}
-            if self.gpu.as_ref().is_none_or(|g|!self.player_air.effects_ready(&g.renderer,self.fire.assets.as_deref())){hold!("actual_player_air_shared_effects");}
+            if self.fire.fires.is_none()||self.fire.sources.is_none()||self.fire.particles.is_none(){hold!("actual_player_air_shared_effect_owners");}
+            if self.gpu.as_ref().is_none_or(|g|!self.player_air.effects_ready(&g.renderer)){hold!("actual_player_air_shared_effects");}
             let Some(owner)=self.player_air.owner.as_deref_mut()else{hold!("actual_player_air_source_owner");};
             let prefix=self.r2_prefix.context("aircraft retained fixed credit absent")?;
             let ctl=prefix.controls;

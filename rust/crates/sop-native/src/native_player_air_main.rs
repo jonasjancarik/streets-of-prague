@@ -69,6 +69,7 @@ pub(crate) struct State {
     pub hull_ready: bool,
     interaction_needed: Option<[f64; 2]>,
     contact_keys: Vec<native_motion::Key>,
+    #[cfg(feature = "rapier-physics")]
     contacts_finished: Option<(u64, u64)>,
     pub(super) effects: Option<events::Credit>,
     effects_finished: Option<(u32, u64)>,
@@ -84,6 +85,7 @@ impl State {
         let key = owner.occupied()?;
         Some((key, owner.vehicle(key)?.aircraft.snapshot()))
     }
+    pub fn player_context(&self)->Option<(Key,[f64;2])>{self.current().map(|(key,s)|(key,s.point))}
     pub fn active(&self) -> bool {
         self.current().is_some()
     }
@@ -142,11 +144,14 @@ impl State {
         }
         self.rows[3].push_str(if !s.wrecked && height >= 2. {
             "E JUMP OUT   LAND AND EXIT TO SAVE"
+        } else if landed {
+            "GET OUT TO SAVE"
         } else {
             "LAND AND EXIT TO SAVE"
         });
         Some(&self.rows)
     }
+    #[cfg(feature = "rapier-physics")]
     pub fn anchor(&self) -> Option<[[f64; 4]; 4]> {
         self.current().map(|(_, s)| {
             glam::DMat4::from_rotation_translation(
@@ -156,18 +161,8 @@ impl State {
             .to_cols_array_2d()
         })
     }
-    pub fn effects_ready(
-        &self,
-        renderer: &Renderer,
-        fire: Option<&native_fire_assets::Assets>,
-    ) -> bool {
-        if let Some(fire) = fire {
-            renderer.fire_particles_ready(&fire.body)
-        } else {
-            self.bank()
-                .is_some_and(|bank| renderer.air_particles_ready(bank))
-        }
-    }
+    #[cfg(feature = "rapier-physics")]
+    pub fn effects_ready(&self,renderer:&Renderer)->bool{renderer.source_particles_ready()}
     pub fn pending(&self) -> bool {
         self.owner.as_ref().is_some_and(|o| o.pending())
             || self.flight_pending()
@@ -183,6 +178,7 @@ impl State {
             false
         }
     }
+    #[cfg(feature = "rapier-physics")]
     pub fn flight_target(&self) -> Option<[f64; 2]> {
         #[cfg(feature = "rapier-physics")]
         {
@@ -364,6 +360,7 @@ pub(super) fn contacts(
     state.contacts_finished = Some(stamp);
     Ok(())
 }
+pub(crate) fn listener(state:&State,game:&Game,camera:Option<Camera>,key:u64)->audio::PassingListener{let mut listener=traffic_listener(game,camera,key);if let Some((_,air))=state.current(){listener.x=air.point[0];listener.y=air.point[1];listener.occupied=None;}listener}
 /// The same Source landed E exit is used by ordinary boarding and arrest.
 /// Pure readiness failure retains the actual aircraft and hidden Walker.
 pub(crate) fn landed_exit(
@@ -431,6 +428,7 @@ pub(crate) fn landed_exit(
     Ok((walker, support))
 }
 impl App {
+    #[cfg(feature = "rapier-physics")]
     pub(super) fn player_air_anchor(&self) -> Option<[[f64; 4]; 4]> {
         self.player_air.anchor()
     }
@@ -493,11 +491,7 @@ impl App {
                 if self.gpu.as_ref().is_none_or(|g| {
                     !g.renderer
                         .police_air_ready(source.bank(), owner.entries().len().max(1))
-                        || if let Some(fire) = self.fire.assets.as_deref() {
-                            !g.renderer.fire_particles_ready(&fire.body)
-                        } else {
-                            !g.renderer.air_particles_ready(source.bank())
-                        }
+                        || !g.renderer.source_particles_ready()
                 }) {
                     return Ok(true);
                 }
@@ -522,16 +516,16 @@ impl App {
     }
     pub(super) fn refresh_aircraft_view(&mut self) -> Result<()> {
         if !self.options.fire_brigade
-            && let (Some(bank), Some(particles), Some(gpu), Some(sky)) = (
+            && let (Some(_bank), Some(particles), Some(gpu), Some(sky)) = (
                 self.player_air.bank(),
                 &mut self.fire.particles,
                 &mut self.gpu,
                 &self.sky_state,
             )
-            && gpu.renderer.air_particles_ready(bank)
+            && gpu.renderer.source_particles_ready()
         {
             gpu.renderer
-                .update_air_particles(bank, particles.packets(sky.atmosphere.tint)?)?;
+                .update_source_particles(particles.packets(sky.atmosphere.tint)?)?;
         }
 
         let detail = self.render_detail();
@@ -732,7 +726,7 @@ impl App {
                 self.player_air.fx_cpu = None;
                 self.player_air.fx_attempt = None;
             }
-            if !gpu.renderer.air_particles_ready(source.bank()) {
+            if !gpu.renderer.source_particles_ready() {
                 if self
                     .player_air
                     .fx_attempt
@@ -749,8 +743,8 @@ impl App {
                 };
                 self.player_air.fx_attempt = Some(gpu.renderer.owner_stamp());
                 let result = self.runtime.block_on(async {
-                    let ready = gpu.renderer.prepare_air_particles(source.bank()).await?;
-                    gpu.renderer.install_air_particles(ready, source.bank())
+                    let ready = gpu.renderer.prepare_source_particles().await?;
+                    gpu.renderer.install_source_particles(ready)
                 });
                 if let Err(error) = result {
                     self.player_air.error = Some(format!("aircraft shared effects: {error:#}"));
