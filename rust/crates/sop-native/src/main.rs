@@ -1756,6 +1756,7 @@ impl App {
         self.cold_startup = None;
         self.restore_placed = None;
         self.menu_candidate = None;
+        self.source_crowd.cancel_unpublished();
         self.menu_loading = false;
         self.pause_menu.report(match kind {
             saves::load::Kind::NoSave => Notice::NoSave,
@@ -2197,6 +2198,7 @@ impl App {
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
+        self.source_crowd.publish_support(epoch)?;
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;
@@ -3132,6 +3134,9 @@ impl App {
         if self.recovery.pending.is_some() {
             self.begin_hospital();
         }
+        // The first complete real fixed credit has installed the normal Scene
+        // support/query owners. Paused/IO-held/partial tails keep bootstrap pins.
+        if dt > 0. && !self.game.paused { self.source_crowd.complete_support(self.scene_epoch); }
         Ok(true)
     }
     fn update_city_traffic(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,false)}
@@ -9128,13 +9133,15 @@ impl ApplicationHandler<Event> for App {
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]]))
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
-                    if let Err(e)=stream.set_crowd_constructor_tickets(self.source_crowd.cold.as_ref().map_or(&[],|c|c.constructor_tickets.as_slice())){self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
                     let tram_region=self.tram_service.takeover.as_ref().and_then(|t|t.support_region()).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
                     let population_region=self.source_crowd.cold.as_ref().and_then(|c|c.crowd.source_support_region())
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.startup_contacts.as_ref()).and_then(|c|c.0.source_support_region()))
                         .or_else(||self.city_crowd.as_ref().and_then(|c|c.source_support_region()));
+                    let pins=self.source_crowd.sync_support(stream,self.scene_epoch,self.menu_candidate.as_ref().map(|c|c.epoch),population_region)
+                        .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets));
+                    if let Err(e)=pins{self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
                     stream.set_rider_support(population_region.or(tram_region).or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region()));
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,
