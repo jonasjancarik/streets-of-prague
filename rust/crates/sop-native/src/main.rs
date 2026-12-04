@@ -7881,7 +7881,10 @@ impl App {
         };
         let support = self.game.active_ground(&world);
         let camera_blocked=self.camera.map(|c|{
-            if self.game.view!=View::Overhead&&let Some(view)=self.ferries.camera_ground(&world,self.scene_epoch){return view.blocked(c.eye);}
+            // Known river water is a walking exclusion, not an infinite camera wall.
+            // Use the same actual volume as Follow/Eye, including from overhead;
+            // dry land retains the existing prepared precipitation-top proof.
+            if let Some(view)=self.ferries.camera_ground(&world,self.scene_epoch)&&(self.game.view!=View::Overhead||world.water_at(c.eye[0],-c.eye[2])==Some(true)){return view.blocked(c.eye);}
             let footprint=support.solid(c.eye[0],-c.eye[2]);
             if self.game.view!=View::Overhead||!footprint{return footprint}
             let top=if let Some(stream)=&self.streaming{stream.precipitation_top(c.eye[0],-c.eye[2])}else{
