@@ -16,7 +16,7 @@ Air's sole Prepare/Apply health callback reborrows the same Sources/Fires for sy
 
 ## Focused checks
 
-Owner checks are metadata only: coherent Core/World/App/Render/sharedPhysics, Native feature/default production and existing mission passenger/runtime/progress/UI declarations. No Cargo, rlib/game linking, GPU or performance claim. The shared extraction's existing Main-test visibility/len-zero warnings are tracked separately with its owner; no shared engine edits are part of Fire call. Ignored `.codex-attachments/fire-call-job` retains exact arguments/logs and failed preflights (about 63 MiB, below 150 MiB).
+Owner checks are metadata only: coherent Core/World/App/Render/sharedPhysics, Native feature/default production, Main test declarations and existing mission passenger/runtime/progress/UI declarations all pass. No Cargo, rlib/game linking, GPU or performance claim. The shared extraction owner's reviewed visibility/len-zero fixes are retained by the final Root merge; no shared engine edits are authored by Fire call. Ignored `.codex-attachments/fire-call-job` retains exact arguments/logs and failed preflights (about 63 MiB, below 150 MiB).
 
 Warm the existing carriers after the shared release graph is ready:
 
