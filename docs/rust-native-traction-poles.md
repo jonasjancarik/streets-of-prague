@@ -119,3 +119,21 @@ as passing runtime evidence. Original R38 shrub/Rudolf failures remain untouched
 
 Global density, all required families, representative daylight/full landmark
 appearance, dynamic shadows, device/audio/performance gates remain open.
+## Long-body preparation correction
+
+The initial local interest query used a5m distance from the model root. An
+admitted long Bus front can cross that range or a source tile edge before its
+root does. Interest now reads every enabled actual dynamic non-prop body's
+real collider AABB from its CURRENT body/local pose, with two fixed steps of
+linear/angular sweep and a2m preparation margin. Required wire-home/neighbor
+readiness uses the same silhouette. Actual post contact keeps the unchanged
+model-root +/-2.5m vertical gate, .18m Source circle and sole solver response.
+No shape, body, record, bank, cap or clock changes.
+
+The existing genuine Source lifecycle case now also inserts the actual
+Source-admitted Bus profile/controller: its root lies5.5m outside the real
+Home tile edge, while its long silhouette requires that neighboring Source
+and prepares the point there. Moving its model root above2.500001m still
+refuses contact interest. The combined actual one-body/birth-return case
+passes0.69s; direct production-module strict metadata passes. This is a
+preparation fix and bounded CPU proof, not another device/performance claim.

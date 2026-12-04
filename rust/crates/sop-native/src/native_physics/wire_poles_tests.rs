@@ -101,6 +101,44 @@ fn actual_ujezd_source_post_one_body_fallen_support_and_birth_retirement() {
     assert!(pole.matches_receipt(ticket, world, &receipt));
     assert_eq!(pole.vertices(), 0..240);
     assert_eq!(pole.span(), 876..912);
+    // The real admitted long Bus body crosses this authenticated tile edge
+    // before its model root is within the former5m preparation radius.
+    let edge = [world.bounds[0], pole.point()[1]];
+    let bus_car = sop_core::driving::Car::from_profile(
+        sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Bus, None).unwrap(),
+        edge[0] - 5.5,
+        edge[1],
+        0.,
+    )
+    .unwrap();
+    let bus_matrix =
+        glam::DMat4::from_translation(glam::DVec3::new(bus_car.x, pole.point()[2], -bus_car.y))
+            .to_cols_array_2d();
+    let bus = super::super::hatch::Hatch::insert_owned_four_wheel(
+        &mut scene.backend,
+        &bus_car,
+        bus_matrix,
+        0,
+    )
+    .unwrap();
+    assert!(scene.backend.world.bodies[bus.body()].translation().x < world.bounds[0] - 5.);
+    assert!(
+        scene.wire_pole_source_interest(world.bounds),
+        "actual long Bus silhouette must demand its neighboring pole Source"
+    );
+    assert!(
+        scene.wire_pole_interested([edge[0], pole.point()[2], -edge[1]]),
+        "actual long Bus front must prepare Source post before reaching it"
+    );
+    scene.backend.world.bodies[bus.body()].set_translation(
+        Vector::new(bus_car.x, pole.point()[2] + 2.500001, -bus_car.y),
+        true,
+    );
+    assert!(
+        !scene.wire_pole_interested([edge[0], pole.point()[2], -edge[1]]),
+        "actual model-root vertical gate is unchanged"
+    );
+    scene.backend.world.remove_body(bus.body());
     let descriptor_charge = cache.reserve_temporary_cpu(pole.retained_bytes()).unwrap();
     let scratch = cache
         .reserve_temporary_cpu(Scene::wire_pole_construction_bytes())

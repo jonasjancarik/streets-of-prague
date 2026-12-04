@@ -216,7 +216,10 @@ impl Scene {
                     .any(|p| of(p).is_some_and(|s| Arc::ptr_eq(&s, w)))
             })
     }
-    pub fn wire_pole_source_interest(&self, bounds: [f64; 4]) -> bool {
+    /// Preparation follows actual model silhouettes, including long Bus fronts,
+    /// with two fixed steps of linear/angular sweep and a2m readiness margin.
+    /// This does not create a collider or alter the Source contact radius.
+    fn post_body_interest(&self, bounds: [f64; 4], ground: Option<f64>) -> bool {
         self.backend
             .world
             .bodies
@@ -225,12 +228,36 @@ impl Scene {
                 b.is_enabled() && b.is_dynamic() && !self.props.iter().any(|p| p.body.body == *h)
             })
             .any(|(_, b)| {
-                let p = b.translation();
-                p.x >= bounds[0] - 5.
-                    && p.x <= bounds[2] + 5.
-                    && -p.z >= bounds[1] - 5.
-                    && -p.z <= bounds[3] + 5.
+                if ground.is_some_and(|g| (b.translation().y - g).abs() > 2.5) {
+                    return false;
+                }
+                b.colliders().iter().any(|handle| {
+                    let c = &self.backend.world.colliders[*handle];
+                    if !c.is_enabled() || c.is_sensor() {
+                        return false;
+                    }
+                    let Some(local) = c.position_wrt_parent() else {
+                        return false;
+                    };
+                    let a = c.shape().compute_aabb(&(*b.position() * *local));
+                    let v = b.linvel();
+                    let turn = b.angvel().length() * (a.maxs - a.mins).length() * DT;
+                    let pad = 2. + turn;
+                    let swept = [
+                        a.mins.x.min(a.mins.x + v.x * 2. * DT) - pad,
+                        (-a.maxs.z).min(-a.maxs.z - v.z * 2. * DT) - pad,
+                        a.maxs.x.max(a.maxs.x + v.x * 2. * DT) + pad,
+                        (-a.mins.z).max(-a.mins.z - v.z * 2. * DT) + pad,
+                    ];
+                    swept[2] >= bounds[0]
+                        && swept[0] <= bounds[2]
+                        && swept[3] >= bounds[1]
+                        && swept[1] <= bounds[3]
+                })
             })
+    }
+    pub fn wire_pole_source_interest(&self, bounds: [f64; 4]) -> bool {
+        self.post_body_interest(bounds, None)
     }
     pub fn wire_pole_capacity(&self) -> usize {
         self.limits.props
@@ -247,19 +274,7 @@ impl Scene {
             .any(|p| p.same_source(pole))
     }
     pub fn wire_pole_interested(&self, point: [f64; 3]) -> bool {
-        let point = DVec3::from_array(point);
-        self.backend
-            .world
-            .bodies
-            .iter()
-            .filter(|(h, b)| {
-                b.is_enabled() && b.is_dynamic() && !self.props.iter().any(|p| p.body.body == *h)
-            })
-            .any(|(_, b)| {
-                let at = DVec3::from_array(b.translation().to_array());
-                (at.y - point.y).abs() <= 2.5
-                    && (at - point).length() < 5. + b.linvel().length() * 2. * DT
-            })
+        self.post_body_interest([point[0], -point[2], point[0], -point[2]], Some(point[1]))
     }
     pub fn wire_pole_state(&self, epoch: u64, pole: &Pole) -> Result<Option<PoleState>, Error> {
         self.check_epoch(epoch)?;
