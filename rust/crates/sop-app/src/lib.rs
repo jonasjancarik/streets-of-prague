@@ -71,9 +71,9 @@ impl Scene {
     }
 }
 pub async fn load_scene(source: &impl AssetSource, i: u32, j: u32) -> Result<Scene> {
-    let index = MapIndex::decode(&source.read("index.json").await.context("index.json")?)?;
+    let index = MapIndex::fetch(source).await.context("index.json")?;
     ensure!(
-        index.tiles.iter().any(|t| t[0] == i && t[1] == j),
+        index.contains_tile(sop_world::streaming::TileId(i,j)),
         "tile {i}_{j} not in map index"
     );
     let key = format!("tiles/{i}_{j}");

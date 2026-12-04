@@ -35,6 +35,7 @@ pub async fn load_seed(
     }
 }
 impl AssetSource for Capped<'_> {
+    fn countryside(&self)->Option<Arc<sop_world::countryside::Extent>>{self.0.countryside()}
     async fn read(&self, path: &str) -> Result<Vec<u8>> {
         let began = Instant::now();
         let tile_json = path.starts_with("tiles/") && path.ends_with(".json");

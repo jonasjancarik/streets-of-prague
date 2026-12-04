@@ -296,21 +296,11 @@ impl TileMetadata {
             "parking tile identity mismatch"
         );
         ensure!(
-            index.tiles.iter().any(|t| t[0] == self.i && t[1] == self.j),
+            index.contains_tile(TileId(self.i,self.j)),
             "parking tile absent from map"
         );
-        let x = self.i as f64 * index.tile - index.origin[0];
-        let y = self.j as f64 * index.tile - index.origin[1];
         ensure!(
-            inputs
-                .r#box
-                .iter()
-                .zip([
-                    x,
-                    y,
-                    (x + index.tile).min(index.size[0] - index.origin[0]),
-                    (y + index.tile).min(index.size[1] - index.origin[1])
-                ])
+            inputs.r#box.iter().zip(index.tile_bounds(TileId(self.i,self.j)).ok_or_else(||anyhow::anyhow!("parking authenticated tile bounds"))?)
                 .all(|(a, b)| a.is_finite() && (*a - b).abs() < 0.02),
             "parking map revision/bounds mismatch"
         );

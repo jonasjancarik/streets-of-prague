@@ -490,6 +490,7 @@ mod source_support;
 /// Indexed tile membership avoids scanning the entire city every redraw.
 pub struct Coverage {
     available: BTreeSet<TileId>,
+    country:Option<Arc<crate::countryside::Extent>>,
     tile: f64,
     origin: [f64; 2],
     size: [f64; 2],
@@ -502,12 +503,14 @@ impl Coverage {
     }
     pub fn matches_index(&self,index:&MapIndex)->bool {
         self.tile==index.tile && self.origin==index.origin && self.size==index.size
-            && self.available.len()==index.tiles.len()
-            && index.tiles.iter().all(|t|t.len()>=2&&self.available.contains(&TileId(t[0],t[1])))
+            && (match(&self.country,&index.countryside){(None,None)=>true,(Some(a),Some(b))=>Arc::ptr_eq(a,b),_=>false})
+            && self.available.len()==index.tile_ids().count()
+            && index.tile_ids().all(|t|self.available.contains(&t))
     }
     pub fn new(index: &MapIndex) -> Self {
         Self {
-            available: index.tiles.iter().map(|t| TileId(t[0], t[1])).collect(),
+            available: index.tile_ids().collect(),
+            country:index.countryside.clone(),
             tile: index.tile,
             origin: index.origin,
             size: index.size,
@@ -517,7 +520,8 @@ impl Coverage {
         if point.iter().any(|p| !p.is_finite()) {
             return None;
         }
-        if (0..2).any(|a| point[a] < -self.origin[a] || point[a] >= self.size[a] - self.origin[a]) {
+        let size=self.country.as_ref().map_or(self.size,|c|c.size());
+        if (0..2).any(|a| point[a] < -self.origin[a] || point[a] >= size[a] - self.origin[a]) {
             return None;
         }
         let i = ((point[0] + self.origin[0]) / self.tile).floor();
@@ -526,6 +530,11 @@ impl Coverage {
             return None;
         }
         let id = TileId(i as u32, j as u32);
+        let bounds=self.country.as_ref().and_then(|c|c.tile(id)).map(|t|t.r#box).unwrap_or_else(||{
+            let x=i*self.tile-self.origin[0];let y=j*self.tile-self.origin[1];
+            [x,y,(x+self.tile).min(self.size[0]-self.origin[0]),(y+self.tile).min(self.size[1]-self.origin[1])]
+        });
+        if (0..2).any(|a|point[a]<bounds[a]||point[a]>=bounds[a+2]){return None;}
         self.available.contains(&id).then_some(id)
     }
     /// Separate player/occupied-vehicle ground from camera-driven render demand.

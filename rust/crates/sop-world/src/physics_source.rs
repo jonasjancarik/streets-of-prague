@@ -298,23 +298,20 @@ impl<'a> Collector<'a> {
         if bounds.iter().any(|v| !v.is_finite() || v.abs() > 1e7)
             || bounds[2] <= bounds[0]
             || bounds[3] <= bounds[1]
-            || !index.tiles.iter().any(|t| t[0] == tile.0 && t[1] == tile.1)
+            || !index.contains_tile(tile)
         {
             return Err(Error::Invalid("tile bounds"));
         }
-        let expected = [
-            tile.0 as f64 * index.tile - index.origin[0],
-            tile.1 as f64 * index.tile - index.origin[1],
-        ];
+        let expected=index.tile_bounds(tile).ok_or(Error::Invalid("authenticated tile bounds"))?;
         if !index.tile.is_finite()
             || index.tile <= 0.
             || index.origin.iter().any(|v| !v.is_finite())
             || !index.reference().is_finite()
             || (expected[0] - bounds[0]).abs() > 1e-4
             || (expected[1] - bounds[1]).abs() > 1e-4
-            || (bounds[2] - (expected[0] + index.tile).min(index.size[0] - index.origin[0])).abs()
+            || (bounds[2] - expected[2]).abs()
                 > 1e-4
-            || (bounds[3] - (expected[1] + index.tile).min(index.size[1] - index.origin[1])).abs()
+            || (bounds[3] - expected[3]).abs()
                 > 1e-4
         {
             return Err(Error::Invalid("map/tile bounds"));

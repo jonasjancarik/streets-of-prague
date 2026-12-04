@@ -192,7 +192,7 @@ impl Navigation {
     ) -> Result<()> {
         ensure!(self.city_hold.stamp.is_none(),"navigation topology retained by actual city prefix");
         ensure!(wanted.len() <= MAX_TILES, "metadata navigation tile limit");
-        ensure!(index.tiles.len() <= 1_000_000, "metadata index work limit");
+        ensure!(index.tile_ids().count() <= 1_000_000, "metadata index work limit");
         let tables = if self.metadata.tables.is_none() {
             Some(self.budget.reserve_memory(TABLE_BYTES)?)
         } else {
@@ -222,8 +222,8 @@ impl Navigation {
             ensure!(next.insert(tile), "duplicate metadata tile demand");
         }
         let mut missing = next.clone();
-        for t in &index.tiles {
-            missing.remove(&TileId(t[0], t[1]));
+        for t in index.tile_ids() {
+            missing.remove(&t);
         }
         ensure!(missing.is_empty(), "metadata tile absent from map index");
         ensure!(
