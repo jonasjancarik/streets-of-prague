@@ -31,7 +31,7 @@ fn actual_source_body(){
     let at=[nearest.parts[1].x,nearest.parts[1].y];let near=|x:f64,y:f64,_:f64|(x-at[0]).abs()<32.&&(y-at[1]).abs()<32.;
     let mut input=crate::native_physics::actors::Inputs::default();
     assert_eq!(owner.prepare_physics(clock.t,&Flat{ready:false},&near,&mut input,0).unwrap(),Some("actual_tram_bogie_support"));assert_eq!(input.len(),0);assert!(!owner.physics.needed.is_empty());
-    assert_eq!(owner.prepare_physics(clock.t,&Flat{ready:true},&near,&mut input,0).unwrap(),None);assert!(input.len()>0&&input.len().is_multiple_of(3));
+    assert_eq!(owner.prepare_physics(clock.t,&Flat{ready:true},&near,&mut input,0).unwrap(),None);assert!(!input.is_empty()&&input.len().is_multiple_of(3));
     // Cold full-capacity Scene construction and its sole selected-rail step
     // run on this SAME1MiB stack. No dynamic actor/floor is fabricated: the
     // existing no-Original kinematic path needs no invented support surface.

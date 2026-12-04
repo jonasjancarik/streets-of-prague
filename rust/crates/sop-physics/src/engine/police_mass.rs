@@ -1,6 +1,6 @@
 //! Sealed Source roadblock mass on the SAME canonical collider/body.
 use super::*;
-pub(in crate::native_physics) fn validate_source_mass(
+pub(in super::super) fn validate_source_mass(
     car: &Car,
     epoch: u64,
     id: sop_core::city_identity::CityActorId,
@@ -20,7 +20,7 @@ pub(in crate::native_physics) fn validate_source_mass(
 }
 
 impl Hatch {
-    pub(in crate::native_physics) fn sync_source_mass(
+    pub(in super::super) fn sync_source_mass(
         &mut self,
         backend: &mut Backend,
         car: &Car,
@@ -29,7 +29,7 @@ impl Hatch {
     ) -> Result<(), Error> {
         self.sync_mass(backend, car, epoch, id, false)
     }
-    pub(in crate::native_physics) fn sync_roadblock_transition(
+    pub(in super::super) fn sync_roadblock_transition(
         &mut self,
         effect: sop_core::police::roadblock::MassEffect,
         backend: &mut Backend,
