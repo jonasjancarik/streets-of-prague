@@ -49,16 +49,16 @@ impl Ground for Floor {
 #[test]
 fn all_thirteen_source_named_hatches_capture_and_restore_exact_profiles(){captures(FourWheelClass::Hatch,"hatch",13,"Schade|Vima|1.2");}
 #[test]
-fn all_seven_source_named_suvs_capture_undefined_ram_and_restore_exact_profiles() {
-    captures(FourWheelClass::Suv, "suv", 7, NAME);
+fn all_fifteen_source_named_suvs_capture_undefined_ram_and_restore_exact_profiles() {
+    captures(FourWheelClass::Suv, "suv", 15, "Schade|Ionia|Elektro 80 kWh");
 }
 #[test]
-fn all_three_source_named_estates_capture_undefined_ram_and_restore_exact_profiles() {
+fn all_fifteen_source_named_estates_capture_undefined_ram_and_restore_exact_profiles() {
     captures(
         FourWheelClass::Estate,
         "estate",
-        3,
-        "Schade|Avanta Kombi|1.4 T",
+        15,
+        "Schade|Avanta Kombi|1.9 D",
     );
 }
 #[test]
@@ -74,9 +74,9 @@ fn source_named_coupe_keeps_flat6_profile_and_undefined_ram_on_exact_capture_res
 fn source_named_pickup_keeps_v8_profile_and_actual_undefined_optionals_on_capture_restore() {
     captures(FourWheelClass::Pickup, "v8", 1, "Prairie|Rancher|5.0 V8");
 }
-fn captures(class: FourWheelClass, id: &str, expected: usize, first: &str) {
+fn captures(class: FourWheelClass, _id: &str, expected: usize, first: &str) {
     let profiles: Vec<_> = vehicle::profiles()
-        .filter(|p| p.class == class && p.variant.as_ref().is_some_and(|v| v.id == id || class==FourWheelClass::Hatch))
+        .filter(|p| p.class == class && p.variant.is_some())
         .collect();
     assert_eq!(profiles.len(), expected);
     assert_eq!(profiles[0].variant.as_ref().unwrap().name, first);
@@ -135,11 +135,11 @@ fn captures(class: FourWheelClass, id: &str, expected: usize, first: &str) {
     }
 }
 #[test]
-fn suv_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto() {
+fn suv_null_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
     refusals(FourWheelClass::Suv, "suv", NAME);
 }
 #[test]
-fn estate_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto() {
+fn estate_null_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
     refusals(
         FourWheelClass::Estate,
         "estate",
@@ -147,14 +147,14 @@ fn estate_null_other_engine_or_deformation_refuses_without_rewriting_source_or_a
     );
 }
 #[test]
-fn coupe_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto() {
+fn coupe_null_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
     refusals(FourWheelClass::Coupe, "flat6", "Kronberg|Silhouette|3.0 S");
 }
 #[test]
-fn pickup_null_other_engine_or_deformation_refuses_without_rewriting_source_or_auto() {
+fn pickup_null_unknown_fittings_refuse_and_real_dents_restore_without_rewriting_source_or_auto() {
     refusals(FourWheelClass::Pickup, "v8", "Prairie|Rancher|5.0 V8");
 }
-fn refusals(class: FourWheelClass, id: &str, first: &str) {
+fn refusals(class: FourWheelClass, _id: &str, first: &str) {
     let root = root();
     let mut store = FileStorage::open(&root).unwrap();
     let source = capture(&game(class, first), None);
@@ -165,12 +165,7 @@ fn refusals(class: FourWheelClass, id: &str, first: &str) {
     )
     .unwrap();
     store.set_item("save:auto", &old_auto).unwrap();
-    let mut variants = vec![None, Some("Schade|Vexa|missing".to_owned())];
-    variants.extend(
-        vehicle::profiles()
-            .filter(|p| p.class == class && p.variant.as_ref().is_some_and(|v| v.id != id))
-            .map(|p| Some(p.variant.unwrap().name)),
-    );
+    let variants = vec![None, Some("Schade|Vexa|missing".to_owned())];
     for name in variants {
         assert!(profile(class, name.as_deref()).is_err());
         let data = source
@@ -225,9 +220,8 @@ fn refusals(class: FourWheelClass, id: &str, first: &str) {
     store.set_item("save:hand:1", &raw).unwrap();
     let r = load::read(&root, "hand:1", &index(), "#a03f3f").unwrap();
     let target = r.target;
-    assert!(
-        load::prepare_owned_four_wheel(r, Game::default(), progress(), target, &Floor).is_err()
-    );
+    let restored=load::prepare_owned_four_wheel(r,Game::default(),progress(),target,&Floor).expect("actual ordinary dent picture prepared");
+    assert_eq!(restored.vehicle.car.damage_state(),g.car.damage_state());
     assert_eq!(
         store.get_item("save:hand:1").unwrap().as_deref(),
         Some(raw.as_str())

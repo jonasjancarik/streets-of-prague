@@ -21,6 +21,8 @@ pub enum FourWheelClass {
     Fire,
 }
 impl FourWheelClass {
+    /// Genuine ordinary Source road bodies; service and fitted bodies have separate owners.
+    pub const fn ordinary(self)->bool {matches!(self,Self::Hatch|Self::Sedan|Self::Suv|Self::Van|Self::Coupe|Self::Estate|Self::Taxi|Self::Pickup)}
     pub const fn body_key(self) -> &'static str {
         match self {
             Self::Hatch => "hatch",

@@ -4,12 +4,11 @@ import {readFileSync} from 'node:fs';
 import {actorKey} from './rust-smoke-cycles.mjs';
 const key=id=>actorKey({id}),same=(a,b)=>a&&b&&key(a)===key(b);
 const namedIds=Object.freeze({suv:'suv',estate:'estate',coupe:'flat6',pickup:'v8',taxi:'taxi'});
-const roadProfiles=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles.filter(p=>p.body_style==='default'&&(
- p.class==='hatch'||p.class==='sedan'||p.class==='van'&&p.variant===null||Object.hasOwn(namedIds,p.class)&&namedIds[p.class]===p.variant?.id&&(p.class!=='taxi'||p.variant.name==='Schade|Avanta|1.5 T')));
+const roadProfiles=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles.filter(p=>p.body_style==='default'&&(['hatch','sedan','van'].includes(p.class)||Object.hasOwn(namedIds,p.class)&&p.variant!==null));
 const profiles=roadProfiles.filter(p=>p.class==='sedan');
 assert.equal(roadProfiles.filter(p=>p.class==='van').length,1,'actual Source base Van catalogue changed');
 assert.equal(profiles.length,15,'actual Source Sedan catalogue changed');
-assert.deepEqual(Object.fromEntries(Object.keys(namedIds).map(c=>[c,roadProfiles.filter(p=>p.class===c).length])),{suv:7,estate:3,coupe:1,pickup:1,taxi:1},'already admitted named Source road profiles changed');
+assert.deepEqual(Object.fromEntries(Object.keys(namedIds).map(c=>[c,roadProfiles.filter(p=>p.class===c).length])),{suv:15,estate:15,coupe:1,pickup:1,taxi:18},'canonical admitted ordinary Source profiles changed');
 export const sourceSedanProfile=p=>(p.class===undefined||p.class==='sedan')&&Object.hasOwn(p,'variant')?profiles.find(q=>q.variant===null?p.variant===null:q.variant.id===p.variant?.id&&q.variant.name===p.variant?.name):undefined;
 export const sourceRoadProfile=p=>Object.hasOwn(p,'variant')?roadProfiles.find(q=>q.class===p.class&&(q.variant===null?p.variant===null:q.variant.id===p.variant?.id&&q.variant.name===p.variant?.name)):undefined;
 export function sedanState(s,node,profile,previous=null){assert.equal(profile.class,'sedan');return roadState(s,node,profile,previous);}
@@ -37,6 +36,7 @@ export function sedanCollector(){return roadCollector('sedan');}
 export function hatchCollector(){return roadCollector('hatch');}
 export function vanCollector(){return roadCollector('van');}
 export function namedRoadCollector(){return roadCollector(Object.keys(namedIds));}
+export function ordinaryCollector(){return roadCollector(['hatch','sedan','van',...Object.keys(namedIds)]);}
 function roadCollector(kind){
  const kinds=Array.isArray(kind)?kind:[kind];
  let epoch=null,admissions=0,frames=0,contacts=0,intrinsic=0;const retained=new Map(),samples=[];

@@ -4,8 +4,7 @@ use super::*;
 use crate::vehicle::{self, BodyStyle};
 
 impl CityVehicle {
-    /// Exact first owned Taxi profile; source TYPES.taxi forces this paint even
-    /// when a saved/requested colour differs. Other Taxi variants remain gated.
+    /// First Taxi fixture; Source TYPES.taxi forces this paint for every variant.
     pub const PLAYER_TAXI_NAME: &'static str = "Schade|Avanta|1.5 T";
     pub const PLAYER_TAXI_PAINT: &'static str = "#e9c62f";
     /// Source-restored player or completed ordinary contact-release cabin. Proof
@@ -16,30 +15,17 @@ impl CityVehicle {
             CabinProvenance::RestoredPlayer | CabinProvenance::SourceContactReleased
         ) && self.car.four_wheel().is_some()
     }
-    /// Exact profile admission shared by live ownership and cold restore. Sedan
-    /// admits every genuine default/named SourceCatalogue profile; Van None is its source base
-    /// (the source has no VARIANTS.van). SUV/Estate require exact named id=suv /
-    /// id=estate profiles; Coupe/Pickup require their actual named flat6/v8. Unknown names
-    /// never repair to a base profile.
+    /// Every canonical named ordinary Source profile; base Hatch/Sedan/Van keep
+    /// their accepted explicit native baseline. Other null variants await the
+    /// actual Source restore constructor RNG adapter, never guessed repair.
     pub fn supported_player_four_wheel(car: &Car) -> bool {
         let Some(c) = car.four_wheel() else {
             return false;
         };
         if car.burnt == Some(true)
             || c.body_style != BodyStyle::Default
-            || !match c.class {
-                FourWheelClass::Sedan | FourWheelClass::Hatch => true,
-                FourWheelClass::Van => c.variant.is_none(),
-                FourWheelClass::Suv => c.variant.as_ref().is_some_and(|v| v.id == "suv"),
-                FourWheelClass::Estate => c.variant.as_ref().is_some_and(|v| v.id == "estate"),
-                FourWheelClass::Coupe => c.variant.as_ref().is_some_and(|v| v.id == "flat6"),
-                FourWheelClass::Pickup => c.variant.as_ref().is_some_and(|v| v.id == "v8"),
-                FourWheelClass::Taxi => c
-                    .variant
-                    .as_ref()
-                    .is_some_and(|v| v.id == "taxi" && v.name == Self::PLAYER_TAXI_NAME),
-                _ => false,
-            }
+            || !c.class.ordinary()
+            || (c.variant.is_none()&&!matches!(c.class,FourWheelClass::Hatch|FourWheelClass::Sedan|FourWheelClass::Van))
         {
             return false;
         }
@@ -69,7 +55,7 @@ impl CityVehicle {
                 // Canonical service cabins retain validated Source saved dents.
                 // Their private released-crew owner remains the vacancy proof.
                 .is_none_or(|d| d.ram() || (!d.blows().is_empty()
-                    && !car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Hatch)
+                    && !car.four_wheel().is_some_and(|c|c.class.ordinary())
                     && !Self::supported_bus_body(car)
                     && !Self::supported_ambulance_body(car)
                     && !Self::supported_fire_body(car)))
@@ -249,7 +235,7 @@ mod tests {
         assert_eq!(budget.usage().bytes, before);
     }
     #[test]
-    fn corrupted_van_geometry_and_cold_dents_refuse_before_identity_or_budget() {
+    fn corrupted_van_geometry_refuses_and_genuine_dents_retain_identity_and_budget() {
         let budget = GraphBudget::new(Default::default());
         let ids = CityIds::new(&budget, 1).unwrap();
         let before = budget.usage().bytes;
@@ -288,34 +274,13 @@ mod tests {
             } else {
                 c.interaction_geometry.doors[0].front += 0.01;
             }
-            assert!(
-                CityVehicle::from_restored_four_wheel(
-                    &budget,
-                    &ids,
-                    c,
-                    Support::default(),
-                    "#123456"
-                )
-                .is_err()
-            );
+            let result=CityVehicle::from_restored_four_wheel(&budget,&ids,c,Support::default(),"#123456");
+            if dent {let v=result.expect("real Van dents have a faithful picture consumer");assert!(v.has_empty_cabin());assert_eq!(v.car.damage_state().unwrap().blows().len(),1);drop(v);}else{assert!(result.is_err());}
             assert_eq!(ids.available(), 1);
             assert_eq!(budget.usage().bytes, before);
         }
         for p in vehicle::profiles() {
-            let allowed = p.body_style == BodyStyle::Default
-                && match p.class {
-                    FourWheelClass::Sedan | FourWheelClass::Hatch => true,
-                    FourWheelClass::Van => p.variant.is_none(),
-                    FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
-                    FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
-                    FourWheelClass::Coupe => p.variant.as_ref().is_some_and(|v| v.id == "flat6"),
-                    FourWheelClass::Pickup => p.variant.as_ref().is_some_and(|v| v.id == "v8"),
-                    FourWheelClass::Taxi => p
-                        .variant
-                        .as_ref()
-                        .is_some_and(|v| v.id == "taxi" && v.name == CityVehicle::PLAYER_TAXI_NAME),
-                    _ => false,
-                };
+            let allowed=p.body_style==BodyStyle::Default&&p.class.ordinary()&&(p.variant.is_some()||matches!(p.class,FourWheelClass::Hatch|FourWheelClass::Sedan|FourWheelClass::Van));
             let c = Car::from_profile(p, 0., 0., 0.).unwrap();
             assert_eq!(CityVehicle::supported_player_four_wheel(&c), allowed);
         }

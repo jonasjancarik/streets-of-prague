@@ -18,6 +18,13 @@ use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = super::MAX_INSTANCES;
 pub const INSTANCE_BYTES: usize = size_of::<HatchPose>();
 pub const MAX_GPU_BYTES: u64 = 32 * 1024 * 1024;
+/// Same-Cache CPU delta for the existing eight bounded picture vectors, both
+/// actual blow upload overlaps and fixed transition/packet copies.
+pub const BODY_PICTURE_CPU_BYTES:usize=3*1024*1024;
+pub const BODY_PICTURE_PAYLOAD_BYTES:usize=MAX_INSTANCES*8*size_of::<dents::Dents>();
+pub const BODY_PICTURE_UPLOAD_BYTES:usize=MAX_INSTANCES*2*size_of::<dents::Dents>();
+const _:()=assert!(BODY_PICTURE_PAYLOAD_BYTES+BODY_PICTURE_UPLOAD_BYTES+64*1024<=BODY_PICTURE_CPU_BYTES);
+const _:()=assert!(size_of::<ReadyNearCityCars>()+size_of::<crate::formed_sedan::ReadyFormedSedan>()+4*(size_of::<player::DrivenInstance>()+size_of::<Tagged>())<=64*1024);
 // Every consumer of the shared near-car vertex shader uses this pose ABI,
 // including ordinary police bodies that retain the legacy wheel path.
 fn pose_layout_entries(capacity: usize) -> [wgpu::BindGroupLayoutEntry; 2] {
@@ -404,6 +411,7 @@ impl Frame {
                     self.dents.push(t.dents);
                     if collect_formed && CLASSES[class] == FourWheelClass::Sedan {
                         self.formed.push(crate::formed_sedan::Instance {
+                            dents:t.dents,
                             id: t.id,
                             pose: t.pose,
                             physical: t.pose.roll[3] < 0.,
@@ -620,11 +628,12 @@ impl ReadyNearCityCars {
     pub(crate) fn cockpit_id(&self) -> Option<CityActorId> {
         self.frame.cockpit
     }
-    pub(crate) fn cockpit_hatch(&self)->bool {self.frame.cockpit.is_some_and(|id|self.frame.tagged.iter().any(|t|t.id==id&&CLASSES[t.class]==FourWheelClass::Hatch))}
+    pub(crate) fn cockpit_row(&self,class:FourWheelClass)->Option<u32>{self.frame.cockpit.and_then(|id|self.frame.tagged.iter().position(|t|t.id==id&&CLASSES[t.class]==class)).map(|n|n as u32)}
+    pub(crate) fn cockpit_near_body(&self)->bool {self.frame.cockpit.is_some_and(|id|self.frame.tagged.iter().any(|t|t.id==id&&CLASSES[t.class]!=FourWheelClass::Sedan))}
     pub(crate) fn cockpit_proven(&self, id: CityActorId) -> bool {
         self.frame.cockpit == Some(id)
             && self.frame.player == Some(id)
-            && (self.frame.formed_active || self.cockpit_hatch())
+            && (self.frame.formed_active || self.cockpit_near_body())
             && self.frame.status.near > 0
     }
     pub(crate) fn token(&self) -> &Arc<()> {
@@ -727,10 +736,10 @@ impl ReadyNearCityCars {
             };
             p.set_vertex_buffer(0, b.vertices.slice(..));
             p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
-            // Hide only the actual occupied Hatch glazing in Eye; retain the
+            // Hide only the actual occupied ordinary body glazing in Eye; retain the
             // cabin and every other actor, without another binding or draw bank.
-            let own=glazing.then_some(self.frame.cockpit).flatten().and_then(|id|self.frame.tagged.iter().position(|t|t.id==id&&CLASSES[t.class]==FourWheelClass::Hatch)).map(|n|n as u32).filter(|n|instances.contains(n));
-            let spans=own.map_or([instances.clone(),0..0],|n|[instances.start..n,n+1..instances.end]);
+            let own=glazing.then_some(self.frame.cockpit).flatten().and_then(|id|self.frame.tagged.iter().position(|t|t.id==id&&CLASSES[t.class]!=FourWheelClass::Sedan)).map(|n|n as u32).filter(|n|instances.contains(n));
+            let spans=glazing_spans(instances.clone(),own);
             for span in spans {if span.is_empty(){continue;}
                 p.draw_indexed(range.clone(),0,span.clone());s.actor_draws+=1;s.near_city_car_draws+=1;
                 s.triangles+=u64::from(range.end-range.start)*u64::from(span.end-span.start)/3;
@@ -741,6 +750,7 @@ impl ReadyNearCityCars {
         }
     }
 }
+pub(crate) fn glazing_spans(instances:Range<u32>,own:Option<u32>)->[Range<u32>;2]{own.filter(|n|instances.contains(n)).map_or([instances.clone(),0..0],|n|[instances.start..n,n+1..instances.end])}
 fn pipelines(
     r: &Renderer,
     code: String,
@@ -1029,6 +1039,7 @@ impl Renderer {
         self.near_city_cars = Some(ready);
         Ok(())
     }
+    pub fn near_city_cars_owns(&self,source:&PreparedNearTraffic)->bool{self.near_city_cars.as_ref().is_some_and(|c|c.owns(source)&&c.check(self).is_ok())}
     pub fn near_city_cars_ready(&self) -> bool {
         self.near_city_cars
             .as_ref()
@@ -1159,8 +1170,8 @@ impl Renderer {
                 "simultaneous original/city cockpit selection"
             );
             ensure!(
-                self.formed_sedan.is_some() || player.is_some_and(|p|p.input.class==FourWheelClass::Hatch),
-                "city cockpit requires genuine formed Sedan family, not Phong fallback"
+                self.formed_sedan.is_some() || player.is_some_and(|p|p.input.class.ordinary()&&p.input.class!=FourWheelClass::Sedan),
+                "Sedan cockpit requires its actual formed family"
             );
             player
                 .context("city cockpit requires actual controlled packet")?
@@ -1296,6 +1307,15 @@ impl Renderer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn actual_controlled_glazing_keeps_all_peer_rows_and_refuses_outside_range(){
+        use super::glazing_spans;
+        assert_eq!(glazing_spans(3..8,Some(5)),[3..5,6..8]);
+        assert_eq!(glazing_spans(3..4,Some(3)),[3..3,4..4]);
+        assert_eq!(glazing_spans(3..8,Some(2)),[3..8,0..0]);
+        assert_eq!(glazing_spans(3..8,None),[3..8,0..0]);
+    }
+
     use super::*;
     use sop_core::{
         city_identity::CityIds,

@@ -5518,11 +5518,11 @@ impl App {
             if !matches!(city.role, presentation::ControlledRole::Seated) {
                 return Ok(None);
             }
-            let cabin = if city.class==sop_core::vehicle::FourWheelClass::Hatch {self.mvp.as_ref().and_then(|m|m.formed_hatch.as_ref()).filter(|_|gpu.renderer.hatch_active()).map_or(Cabin::Unavailable,Cabin::Hatch)} else {self
+            let cabin = if city.class==sop_core::vehicle::FourWheelClass::Hatch {self.mvp.as_ref().and_then(|m|m.formed_hatch.as_ref()).filter(|_|gpu.renderer.hatch_active()).map_or(Cabin::Unavailable,Cabin::Hatch)} else if city.class==sop_core::vehicle::FourWheelClass::Sedan {self
                 .formed_sedan_source
                 .as_ref()
                 .filter(|s| gpu.renderer.formed_sedan_owns(s))
-                .map_or(Cabin::Unavailable, |s| Cabin::Sedan(s))};
+                .map_or(Cabin::Unavailable, |s| Cabin::Sedan(s))} else {self.near_traffic_source.as_ref().filter(|s|gpu.renderer.near_city_cars_owns(s)).and_then(|s|s.get(city.class)).map_or(Cabin::Unavailable,Cabin::Ordinary)};
             (CockpitBody::City(city.id), city.transform, cabin)
         } else {
             let cabin = self
@@ -5658,6 +5658,9 @@ impl App {
                 "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_cpu_bytes())},
             "host_staging_bytes":self.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>(),
             "hatch_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
+            "ordinary_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
+            "ordinary_picture_payload_bytes":sop_render::near_city_cars::BODY_PICTURE_PAYLOAD_BYTES,
+            "ordinary_picture_upload_overlap_bytes":sop_render::near_city_cars::BODY_PICTURE_UPLOAD_BYTES,
             "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.near_city_cars_ready()),
             "gpu_error":self.gpu.as_ref().and_then(|g|g.near_traffic_error.as_deref()),
             "render":self.gpu.as_ref().and_then(|g|g.renderer.near_city_car_status()),
@@ -8286,12 +8289,12 @@ impl ApplicationHandler<Event> for App {
                         self.options.rapier_r2,
                     ) {
                         Ok(mut stream) => {
-                            // Six bounded 1,024-entry picture allocations carry one 256B
-                            // Source blow row each; bounded inline/transfer overlap
-                            // fits the remaining allowance. Charge before births,
+                            // Eight bounded1,024-row vectors grow256B each (2MiB);
+                            // near/formed upload overlap adds512KiB. The remaining
+                            // 512KiB covers fixed packet copies. Charge before births,
                             // host staging or GPU Frame allocations, same Cache.
-                            match stream.cache.reserve_temporary_cpu(2*1024*1024){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Hatch picture CPU credit unavailable".into());return;}}
-                            if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Hatch host picture allocation: {e}"));return;}
+                            match stream.cache.reserve_temporary_cpu(sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Ordinary body picture CPU credit unavailable".into());return;}}
+                            if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Ordinary body host picture allocation: {e}"));return;}
                             if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));

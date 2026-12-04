@@ -3,7 +3,6 @@
 use sop_core::{
     damage::{Blow, DentState},
     driving::Car,
-    vehicle::FourWheelClass,
 };
 
 #[repr(C)]
@@ -19,7 +18,7 @@ impl Dents {
         let mut out = Self::default();
         if car
             .four_wheel()
-            .is_some_and(|c| c.class == FourWheelClass::Hatch)
+            .is_some_and(|c| c.class.ordinary())
             && let Some(state) = car.damage_state()
         {
             for (row, b) in out.rows.iter_mut().zip(state.blows()) {
@@ -92,4 +91,4 @@ impl Dents {
         ])
     }
 }
-pub(super) const WGSL: &str = include_str!("dents.wgsl");
+pub(crate) const WGSL: &str = include_str!("dents.wgsl");
