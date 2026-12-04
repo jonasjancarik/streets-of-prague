@@ -278,7 +278,8 @@ pub struct NativePersonContacts {
 }
 impl NativePersonContacts {
     pub(crate) fn set_bus_passenger(&mut self,id:Option<CityActorId>){self.bus_passenger=id;}
-    pub(crate)fn set_funicular_passenger(&mut self,p:Option<crate::native_funicular_passenger::Passenger>,epoch:u32)->Result<(),NetworkError>{if p.as_ref().is_some_and(|p|!p.current(epoch)){return Err(NetworkError::Invalid("funicular passenger epoch"));}self.funicular_passenger=p;Ok(())}
+    pub(crate)fn set_standing_passenger(&mut self,p:Option<crate::native_funicular_passenger::Passenger>,epoch:u32)->Result<(),NetworkError>{if p.as_ref().is_some_and(|p|!p.current(epoch)){return Err(NetworkError::Invalid("standing-transit passenger epoch"));}self.funicular_passenger=p;Ok(())}
+    pub(crate)fn set_funicular_passenger(&mut self,p:Option<crate::native_funicular_passenger::Passenger>,epoch:u32)->Result<(),NetworkError>{self.set_standing_passenger(p,epoch)}
     pub(crate) fn set_funicular_frame(&mut self,frame:Option<funicular::Frame>,epoch:u32)->Result<(),NetworkError>{
         if frame.is_some_and(|f|f.epoch!=epoch||epoch==0){return Err(NetworkError::Invalid("funicular contact frame epoch"));}self.funicular_frame=frame;Ok(())
     }

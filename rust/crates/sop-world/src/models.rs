@@ -32,6 +32,7 @@ pub mod standing_trees;
 pub mod stop_signs;
 pub mod stop_bank;
 pub mod funicular;
+pub mod ferry_service;
 pub mod traffic;
 pub mod headlights;
 pub mod landmarks;
