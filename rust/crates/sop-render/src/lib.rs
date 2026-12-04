@@ -57,6 +57,7 @@ pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_service;
 pub mod bus_service;
+pub mod heavy_road;
 pub mod ambulance_service;
 pub mod fire_service;
 pub mod fire_gear;
@@ -203,6 +204,7 @@ pub struct Renderer {
     police_air:Option<police_air::Ready>,
     river_boats:Option<river_boats::Ready>,
     bus_service:Option<bus_service::ReadyBuses>,
+    heavy_road:Option<heavy_road::ReadyHeavyRoad>,
     fire_service:Option<fire_service::ReadyFireEngines>,
     fire_gear:Option<fire_gear::ReadyGear>,
     fire_particles:Option<fire_particles::ReadyParticles>,
@@ -418,6 +420,7 @@ impl Renderer {
             police_air:None,
             river_boats:None,
             bus_service:None,
+            heavy_road:None,
             ambulance_service:None,
             fire_service:None,
             fire_gear:None,
@@ -1038,7 +1041,7 @@ impl Renderer {
             + self.retained_ground_bag_buffer_bytes()
             + self.retained_stop_sign_buffer_bytes()
             + self.retained_metro_marker_buffer_bytes()
-            + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()
+            + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()+self.retained_heavy_road_buffer_bytes()
             + self.funicular_status().map_or(0,|f|f.bytes)+self.retained_ferry_buffer_bytes()+self.retained_boat_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
             + self.retained_furniture_bin_buffer_bytes()

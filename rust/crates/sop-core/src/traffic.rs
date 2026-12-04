@@ -10,6 +10,7 @@ use crate::{
 use std::{borrow::Cow, sync::Arc};
 mod controller;
 mod bus;
+mod lorry;
 pub use controller::MotionIntent;
 pub use controller::{
     CarKey, CarMode, ControllerInputs, ControllerLimits, Emergency, ExternalCar, Obstacle,
@@ -838,17 +839,12 @@ impl Traffic {
             random: r,
             pick: None,
         };
-        let route = Route::new(
-            g,
-            candidate.edge.clone(),
-            candidate.station,
-            &mut choice,
-            RouteOptions {
-                main: false,
-                lean: candidate.ordinary,
-            },
-            SearchLimits::default(),
-        )?;
+        let route = if matches!(candidate.kind, "truck" | "artic") {
+            lorry::new_route(g, candidate.edge.clone(), candidate.station, choice.random)?
+        } else {
+            Route::new(g, candidate.edge.clone(), candidate.station, &mut choice,
+                RouteOptions { main: false, lean: candidate.ordinary }, SearchLimits::default())?
+        };
         let cruise = 0.95 + sample(r)? * 0.25;
         let speed = candidate.edge.speed() * 0.6;
         let vehicle = CityVehicle {

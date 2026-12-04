@@ -235,7 +235,7 @@ impl App {
             // Cold source-restored cars can transfer directly. An already
             // legacy-simulated takeover keeps its existing authority until the
             // explicit hot handoff is implemented; never erase its state.
-            ((sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)||sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car))&&self.game.car.physical.is_none())||matches!(self.game.car.kind(),sop_core::driving::VehicleKind::TwoWheel(_))
+            ((sop_core::traffic::CityVehicle::supported_player_four_wheel(&self.game.car)||sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car))&&self.game.car.physical.is_none())||matches!(self.game.car.kind(),sop_core::driving::VehicleKind::TwoWheel(_))
         }));
         if owned_id.is_some()&&self.player_vehicle.city_id().is_some_and(|id|Some(id)!=owned_id){hold!("actual_second_owned_vehicle_unsupported");}
         let owned=if let Some(id)=owned_id{

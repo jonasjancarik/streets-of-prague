@@ -31,12 +31,18 @@ impl CityVehicle {
         }
         vehicle::matches_car(car)
     }
+    /// Authenticated procedural Source road body; ordinary admission stays narrow.
+    pub fn supported_heavy_road_body(car:&Car)->bool {
+        car.burnt!=Some(true) && car.four_wheel().is_some_and(|c|
+            c.class.heavy_road() && c.body_style==BodyStyle::Default && c.variant.is_none())
+            && vehicle::matches_car(car)
+    }
     pub fn validate_restored_four_wheel(
         car: &Car,
         support: &Support,
         paint: &str,
     ) -> Result<(), NetworkError> {
-        if !(Self::supported_player_four_wheel(car)||Self::supported_bus_body(car)||Self::supported_ambulance_body(car)||Self::supported_fire_body(car)||Self::supported_police_body(car))
+        if !(Self::supported_player_four_wheel(car)||Self::supported_bus_body(car)||Self::supported_ambulance_body(car)||Self::supported_fire_body(car)||Self::supported_police_body(car)||Self::supported_heavy_road_body(car))
             || crate::driving::body_contact::validate(car).is_err()
             || car.physical.is_some()
             || car.tree_escape.is_some()
@@ -58,7 +64,7 @@ impl CityVehicle {
                     && !car.four_wheel().is_some_and(|c|c.class.ordinary())
                     && !Self::supported_bus_body(car)
                     && !Self::supported_ambulance_body(car)
-                    && !Self::supported_fire_body(car)&&!Self::supported_police_body(car)))
+                    && !Self::supported_fire_body(car)&&!Self::supported_police_body(car)&&!Self::supported_heavy_road_body(car)))
             || [
                 car.vx,
                 car.vy,
@@ -85,6 +91,7 @@ impl CityVehicle {
                 .four_wheel()
                 .is_some_and(|c| c.class == FourWheelClass::Taxi)
                 && paint != Self::PLAYER_TAXI_PAINT)
+            || (car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Garbage)&&paint!="#e8701e")
             || (Self::supported_bus_body(car)&&paint!=Self::SOURCE_BUS_PAINT)
             || (Self::supported_ambulance_body(car)&&paint!=Self::SOURCE_AMBULANCE_PAINT)
             || (Self::supported_fire_body(car)&&paint!=Self::SOURCE_FIRE_PAINT)

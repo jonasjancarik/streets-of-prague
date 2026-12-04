@@ -1258,7 +1258,7 @@ impl Renderer {
         self.check_simple_people_source()?;
         self.check_ground_bags_source()?;
         self.check_trams_source()?;
-        self.check_buses_source()?;
+        self.check_buses_source()?;self.check_heavy_road_source()?;
         self.check_funicular_source()?;
         self.check_ferry_service_source()?;
         if let Some(air)=&self.police_air{air.check(self)?;}
@@ -1813,6 +1813,7 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(buses)=&self.bus_service{buses.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(p)=&self.heavy_road{p.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(body)=&self.ambulance_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(body)=&self.fire_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(trams) = &self.tram_service {
@@ -2078,6 +2079,7 @@ impl Renderer {
   if let Some(c)=self.canopy.as_ref().filter(|c|c.visible){pass.set_pipeline(&source.shadow_canopy);pass.set_bind_group(1,&c.bind,&[]);pass.set_vertex_buffer(0,c.wing.slice(..));pass.draw(0..84,0..1);d.actor_draws+=1;d.triangles+=28;}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.bus_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  if let Some(p)=&self.heavy_road{p.draw_sun_shadow(&mut pass,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.tram_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
