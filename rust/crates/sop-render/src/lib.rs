@@ -1366,6 +1366,7 @@ impl Renderer {
             {
                 avatar.draw(&mut pass, &mut stats);
             }
+            if let Some(hatch)=&self.hatch{hatch.draw_secondary(&mut pass,false,&mut stats);}
             if let Some(hatch) = &self.hatch && self.original_hatch_visible {
                 // Glazing follows every opaque actor. One double-sided pass,
                 // source depth testing retained, no transparent depth writes.
@@ -1377,6 +1378,7 @@ impl Renderer {
             if let Some(cars) = &self.police_cars {
                 cars.draw(&mut pass, &mut stats, false, true);
             }
+            if let Some(hatch)=&self.hatch{hatch.draw_secondary(&mut pass,true,&mut stats);}
             if let Some(hatch) = &self.hatch
                 && self.original_hatch_visible
                 && !self.original_hatch_cockpit

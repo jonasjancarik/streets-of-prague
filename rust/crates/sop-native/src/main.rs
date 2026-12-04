@@ -43,6 +43,7 @@ mod native_physics_io;
 mod native_gpu_retirement;
 mod native_contact_audio;
 mod native_controlled_view;
+mod native_source_hatch;
 mod native_crowd;
 mod native_crowd_main;
 mod native_crowd_view;
@@ -588,6 +589,7 @@ struct MenuCandidate {
     bodies: Option<presentation::BodyFrame>,
     original_transform: Option<sop_core::presentation::Transform>,
     controlled_view: native_controlled_view::State,
+    source_hatch: Option<Box<native_source_hatch::State>>,
     car_key: Option<u64>,
     cycles: Option<native_cycle_view::CycleView>,
     startup_contacts: Option<(native_crowd::NativeCrowd,native_motion_bridge::cycles::NativeCycleContacts,native_person_contacts::NativePersonContacts)>,
@@ -858,6 +860,7 @@ struct App {
     carried_bag: sop_core::driving::cycle::bags::Carried,
     controlled_appearance: Option<presentation::ControlledAppearance>,
     controlled_view: native_controlled_view::State,
+    source_hatch: Option<Box<native_source_hatch::State>>,
     foreground_bodies: Option<presentation::BodyFrame>,
     original_hatch_pose: Option<(u32, sop_core::presentation::Transform)>,
     city_ids: Option<sop_core::city_identity::CityIds>,
@@ -1142,6 +1145,7 @@ impl App {
                 })
     }
     fn restore_resources_pending(&self) -> bool {
+        if self.options.stream&&!self.options.foundation&&self.pending_restore.as_ref().is_some_and(|r|r.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Hatch)){return self.gpu.as_ref().is_none_or(|g|!g.renderer.source_hatch_ready()||!g.renderer.detailed_avatar_active());}
         if self.pending_restore.as_ref().is_some_and(|r|r.owned_four_wheel_class().is_some_and(|c|c.heavy_road())){return !self.heavy_roads_ready();}
         if self.pending_restore.as_ref().is_some_and(|r|r.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Police)){return self.police.assets.as_ref().is_none_or(|a|self.gpu.as_ref().is_none_or(|g|!g.renderer.police_cars_ready(&a.bodies)));}
         if self.pending_restore.as_ref().is_some_and(|r|r.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Fire)){return self.fire.assets.as_ref().is_none_or(|a|self.gpu.as_ref().is_none_or(|g|!g.renderer.fire_engines_ready(&a.body)));}
@@ -1290,11 +1294,15 @@ impl App {
                         .map_err(|e| anyhow::anyhow!("original hatch: {e:?}"))?;
                 }
                 let mut incoming_motion = None;
+                let source_hatch=self.source_hatch.as_ref();
                 let controlled_view = &self.controlled_view;
                 let near = self.near_traffic_source.as_ref();
                 let seats = mvp.driver_seats.as_ref();
                 let mut cabin_ready = |vehicle: &sop_core::traffic::CityVehicle| -> bool {
                     if sop_render::near_city_cars::dents::Dents::from_car(&vehicle.car).validate().is_err(){return false}
+                    if source_hatch.is_some_and(|v|v.owns(self.scene_epoch,vehicle.id())) {
+                        return mvp.formed_hatch.as_ref().is_some_and(|m|m.supports_car(&vehicle.car))&&gpu.renderer.source_hatch_ready()&&gpu.renderer.detailed_avatar_active();
+                    }
                     if vehicle.car.two_wheel().is_some(){
                         return ready.basic()&&ready.detailed&&gpu.renderer.detailed_avatar_active()
                             && (vehicle.car.courier.is_none()&&self.carried_bag.carried().is_none()||gpu.renderer.ground_bags_ready())
@@ -1893,6 +1901,7 @@ impl App {
             .checked_add(1)
             .context("scene lifetime exhausted")?;
         let mut bus_candidate=None;
+        let mut source_hatch=None;
         let (
             mut prepared,
             poses,
@@ -1944,6 +1953,14 @@ impl App {
             let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
             let c=native_medical_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&assets.body)?;
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
+        }else if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Hatch) {
+            anyhow::ensure!(self.options.stream&&!self.options.foundation,"Source Hatch saves require the streamed actual Hatch model");
+            anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready()&&g.renderer.detailed_avatar_active()),"saved Source Hatch binding preparing");
+            let graph=&self.streaming.as_ref().context("saved Hatch actual graph")?.navigation.drive;
+            let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
+            let c=native_source_hatch::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,epoch)?;
+            let key=c.view.id().encoded();source_hatch=Some(c.view);
+            (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(key),None,Some(c.traffic))
         }else if resume.is_owned_four_wheel() {
             anyhow::ensure!(
                 self.options.traffic,
@@ -2132,6 +2149,7 @@ impl App {
             bodies,
             original_transform,
             controlled_view,
+            source_hatch,
             car_key,
             cycles,
             startup_contacts,
@@ -2184,6 +2202,8 @@ impl App {
             if !self.four_wheel_resources_ready() {
                 return Ok(());
             }
+        } else if self.menu_candidate.as_ref().is_some_and(|c|c.source_hatch.is_some()) {
+            if !self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready()&&g.renderer.detailed_avatar_active()){return Ok(());}
         } else if self
             .menu_candidate
             .as_ref()
@@ -2224,6 +2244,7 @@ impl App {
             bodies,
             original_transform,
             controlled_view,
+            source_hatch,
             car_key,
             cycles,
             startup_contacts,
@@ -2285,6 +2306,8 @@ impl App {
         self.physics.reset();
         self.controlled_appearance = appearance;
         self.controlled_view = controlled_view;
+        self.source_hatch=source_hatch;
+        if let Some(g)=&mut self.gpu{g.renderer.clear_source_hatch();}
         self.foreground_bodies = bodies;
         self.original_hatch_pose = original_transform.map(|t| (epoch, t));
         self.native_follow = follow;
@@ -2359,6 +2382,8 @@ impl App {
         self.player_vehicle = Default::default();
         self.controlled_appearance = None;
         self.controlled_view.reset();
+        self.source_hatch=None;
+        if let Some(g)=&mut self.gpu{g.renderer.clear_source_hatch();}
         self.cockpit = None;
         self.cockpit_refusal = None;
         self.foreground_bodies = None;
@@ -4407,6 +4432,8 @@ impl App {
                     },
                 )?
             }
+        } else if let Some(paint)=mvp.formed_hatch.as_ref().and_then(|model|self.player_vehicle.source_original(&self.game,model)) {
+            saves::Session::snapshot_owned_four_wheel(at,&self.game,&self.progress,saves::four_wheel::Descriptor{key:self.car_key(),class:sop_core::vehicle::FourWheelClass::Hatch,paint})?
         } else {
             saves::Session::snapshot(
                 at,
@@ -4879,6 +4906,7 @@ impl App {
             },
             None => None,
         };
+        let hatch_budget=self.streaming.as_ref().map(|s|s.navigation.drive.budget().clone());
         let initial_hatch = self
             .mvp
             .as_ref()
@@ -4984,7 +5012,7 @@ impl App {
                         )?;
                     }
                     if let Some(source) = &mvp.formed_hatch {
-                        let ready = renderer.prepare_hatch(source).await?;
+                        let ready = match &hatch_budget{Some(b)=>renderer.prepare_hatch_pair(source,b).await?,None=>renderer.prepare_hatch(source).await?};
                         if let Some((input, frame)) = initial_hatch {
                             let (pose,external) = presentation::initial_hatch_picture(mvp, input, frame)?;
                             renderer.install_hatch(ready, &source.model, &pose)?;
@@ -5453,9 +5481,11 @@ impl App {
         // Clear the previous original-body mask before publishing any city
         // cohort. Re-enable it only after that cohort clears its own city mask.
         gpu.renderer.set_original_hatch_cockpit(false)?;
+        let source_id=gpu.renderer.source_hatch_id();
+        gpu.renderer.source_hatch_cockpit(match view.cockpit{Some(CockpitBody::City(id))if source_id==Some(id)=>Some(id),_=>None})?;
         if !gpu.renderer.city_cars_ready() {
             anyhow::ensure!(
-                !matches!(view.cockpit, Some(CockpitBody::City(_))),
+                !matches!(view.cockpit, Some(CockpitBody::City(id)) if source_id!=Some(id)),
                 "city cockpit requires the actual prepared family"
             );
             if matches!(view.cockpit, Some(CockpitBody::OriginalHatch)) {
@@ -5476,7 +5506,7 @@ impl App {
                 .into_iter()
                 .flat_map(|(t, b)| b.merged_poses(t))
             {
-                if matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance|sop_core::vehicle::FourWheelClass::Fire) || view.player.is_some_and(|player| player.id() == p.id) {
+                if source_id==Some(p.id) || matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance|sop_core::vehicle::FourWheelClass::Fire) || view.player.is_some_and(|player| player.id() == p.id) {
                     continue;
                 }
                 anyhow::ensure!(scratch.len() < 1024, "near traffic host instance budget");
@@ -5520,7 +5550,7 @@ impl App {
                     street: view.street,
                     reach: 30.,
                     cockpit: match view.cockpit {
-                        Some(CockpitBody::City(id)) => Some(id),
+                        Some(CockpitBody::City(id)) if source_id!=Some(id) => Some(id),
                         _ => None,
                     },
                 },
@@ -5534,7 +5564,7 @@ impl App {
             if gpu.renderer.near_city_drivers_ready() {
                 driver_roles.clear();
                 for p in traffic.into_iter().flat_map(|t| t.poses()) {
-                    if matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance) || view.player.is_some_and(|player| player.id() == p.id) {
+                    if source_id==Some(p.id) || matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance) || view.player.is_some_and(|player| player.id() == p.id) {
                         continue;
                     }
                     anyhow::ensure!(driver_roles.len() < 1024, "traffic driver host role budget");
@@ -5551,7 +5581,7 @@ impl App {
             return Ok(());
         }
         anyhow::ensure!(
-            !matches!(view.cockpit, Some(CockpitBody::City(_))),
+            !matches!(view.cockpit, Some(CockpitBody::City(id)) if source_id!=Some(id)),
             "city cockpit requires the actual near family"
         );
         gpu.renderer.update_city_cars(
@@ -5561,7 +5591,7 @@ impl App {
                 .zip(bridge)
                 .into_iter()
                 .flat_map(|(t, b)| b.merged_poses(t))
-                .filter(|p|!matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance))
+                .filter(|p|source_id!=Some(p.id)&&!matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance))
                 .map(|p| sop_render::city_cars::Instance {
                     class: p.class,
                     paint: p.paint,
@@ -5872,6 +5902,7 @@ impl App {
         record["actor_texture_gpu_bytes"] = r.retained_actor_texture_bytes().into();
         record["hatch_active"] = r.hatch_active().into();
         record["hatch_pose_ready"] = r.hatch_pose_ready().into();
+        record["source_hatch"] = serde_json::json!({"id":r.source_hatch_id(),"binding_ready":r.source_hatch_ready(),"extra_gpu_bytes":sop_render::hatch::HATCH_INSTANCE_GPU_BYTES,"extra_cpu_invoice":sop_render::hatch::hatch_instance_cpu_bytes(),"view_bytes":self.source_hatch.as_ref().map(|_|native_source_hatch::State::bytes())});
         record["detailed_avatar"] = self.detailed_avatar_status();
         record["game_hud"] = self.game_hud_status();
         record["trams"] = self.tram_status();
@@ -7261,7 +7292,11 @@ impl App {
             self.cycle_error = Some(format!("carried bag publication: {error:#}"));
             return;
         }
-        if self.controlled_view.id().is_some() || self.controlled_view.has_external_history() || bodies.city_four_wheel.is_some() {
+        if let Some(view)=&mut self.source_hatch {
+            let result=(||->Result<()>{view.picture((self.scene_epoch,self.progress.clock.night()),mvp.formed_hatch.as_ref().context("Source Hatch model")?,(&self.game,&self.player_vehicle),&self.city_motion.as_ref().context("Source Hatch Motion")?.0,&world,&mut self.gpu.as_mut().context("Source Hatch GPU")?.renderer)})();
+            if let Err(e)=result{self.cycle_error=Some(format!("Source Hatch picture: {e:#}"));return;}
+        }
+        if self.controlled_view.id().is_some() || self.controlled_view.has_external_history() || bodies.city_four_wheel.is_some_and(|b|!self.source_hatch.as_ref().is_some_and(|v|v.owns(self.scene_epoch,b.id))) {
             let returned_id = self.returned_controlled_id();
             let result = (|| -> Result<()> {
                 let source = self
@@ -7387,6 +7422,7 @@ impl App {
                     dt
                 },
             };
+            poses.source_hatch=self.source_hatch.as_ref().filter(|v|self.player_vehicle.city_id()==Some(v.id())).map(|v|(v.id(),v.registration()));
             let result = if let Some(packet) = self.controlled_view.packet() {
                 poses.update_detailed_with_city_body(
                     &mut gpu.renderer,
@@ -8583,7 +8619,7 @@ impl App {
             };
             native_follow::overhead_eye_blocked(c,top)
         });
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":(self.pending_restore.is_some() || self.cold_startup.is_some()),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))})
+        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":(self.pending_restore.is_some() || self.cold_startup.is_some()),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))})
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
@@ -10499,6 +10535,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         carried_bag: Default::default(),
         controlled_appearance: None,
         controlled_view: Default::default(),
+        source_hatch:None,
         foreground_bodies: None,
         original_hatch_pose: None,
         city_ids: None,

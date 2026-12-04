@@ -261,6 +261,7 @@ impl Renderer {
         }
         pass.set_bind_group(1, &source.empty, &[]);
         pass.set_bind_group(2, &source.empty, &[]);
+        if let Some(h)=&self.hatch{h.draw_secondary_with(pass,false,d,&source.shadow_hatch);}
         if self.original_hatch_visible {
             self.hatch
                 .as_ref()

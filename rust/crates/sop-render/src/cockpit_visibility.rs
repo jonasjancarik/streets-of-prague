@@ -42,7 +42,7 @@ impl Renderer {
     pub fn cockpit_visibility(&self) -> CockpitVisibility {
         let mut visibility=CockpitVisibility::new(
             self.original_hatch_cockpit,
-            self.near_city_cars.as_ref().and_then(|n| n.cockpit_id()),
+            self.hatch.as_ref().and_then(|h|h.secondary.as_ref()).filter(|i|i.ready&&i.cockpit).and_then(|i|i.id).or_else(||self.near_city_cars.as_ref().and_then(|n| n.cockpit_id())),
         );
         visibility.bus=self.bus_service.as_ref().and_then(|b|b.cockpit_id());
         visibility.heavy=self.heavy_road.as_ref().and_then(|b|b.cockpit_id());
@@ -53,6 +53,11 @@ impl Renderer {
         self.cockpit_visibility().self_hidden
     }
     pub(crate) fn check_cockpit_visibility(&self, source: bool) -> Result<()> {
+        ensure!(
+            !(self.hatch.as_ref().and_then(|h|h.secondary.as_ref()).is_some_and(|i|i.ready&&i.cockpit)
+                && self.near_city_cars.as_ref().and_then(|n|n.cockpit_id()).is_some()),
+            "simultaneous Source Hatch/near city cockpit owners"
+        );
         let s = self.cockpit_visibility();
         ensure!(
             usize::from(s.original_hatch)+usize::from(s.city.is_some())+usize::from(s.bus.is_some())+usize::from(s.heavy.is_some())<=1,
@@ -67,6 +72,7 @@ impl Renderer {
         if s.original_hatch {
             ensure!(self.hatch.is_some(), "original cockpit cabin removed");
         }
+        if let Some(id)=s.city&&self.source_hatch_id()==Some(id){return Ok(());}
         if let Some(id) = s.city {
             ensure!(
                 source,

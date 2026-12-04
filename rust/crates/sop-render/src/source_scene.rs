@@ -1983,6 +1983,7 @@ impl Renderer {
             pass.set_bind_group(2, &source.empty, &[]);
             let hatch = self.hatch.as_ref().unwrap();
             if self.original_hatch_visible { hatch.draw_with(&mut pass, false, &mut stats, &source.hatch[0]); }
+            hatch.draw_secondary_with(&mut pass,false,&mut stats,&source.hatch[0]);
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, true, true);
                 pass.set_bind_group(2, &source.empty, &[]);
@@ -1999,6 +2000,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
+            if hatch.secondary_glazing_visible(){hatch.draw_secondary_with(&mut pass,true,&mut stats,&source.hatch[1]);}
             if self.original_hatch_visible && !self.original_hatch_cockpit {
                 hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);
             }
@@ -2202,6 +2204,7 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if self.detailed_avatar_visible{self.detailed_avatar.as_ref().unwrap().draw_with(&mut pass,&mut d,&source.shadow_avatar);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
+  if let Some(h)=&self.hatch{for glass in [false,true]{h.draw_secondary_with(&mut pass,glass,&mut d,&source.shadow_hatch);}}
   if self.original_hatch_visible{let h=self.hatch.as_ref().unwrap();for glass in [false,true]{h.draw_with(&mut pass,glass,&mut d,&source.shadow_hatch);}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.city_avatars{p.draw_sun_shadow(&mut pass,&mut d,true);}

@@ -65,6 +65,7 @@ pub fn carried_bag_instance(
     }))
 }
 pub struct ForegroundPoses {
+    pub source_hatch:Option<(sop_core::city_identity::CityActorId,u32)>,
     pub transit_floor: Option<sop_world::models::funicular::Standing>,
     pub hidden_transit_avatar:bool,
     avatar: PoseEvaluator,
@@ -151,6 +152,7 @@ impl ForegroundPoses {
     }
     pub fn new(mvp: &Mvp, input: HatchInput) -> Result<Self> {
         let mut poses = Self {
+            source_hatch:None,
             transit_floor: None,
             hidden_transit_avatar:false,
             avatar: mvp.avatar.evaluator(),
@@ -302,12 +304,13 @@ impl ForegroundPoses {
         );
         let mounted = bodies.and_then(|b| b.cycle);
         let four_wheel = bodies.and_then(|b| b.city_four_wheel);
+        let source_hatch=self.source_hatch.filter(|(id,_)|four_wheel.is_some_and(|b|b.id==*id)&&renderer.source_hatch_id()==Some(*id)&&mvp.formed_hatch.as_ref().is_some_and(|m|m.supports_car(&game.car)));
         if game.driving&&bodies.is_some_and(|b|b.no_source_driver){
             // Authentic procedural ambulance pages have no Source driver seat.
             // Retain SELF ownership/clock without drawing a fabricated cabin.
             renderer.detailed_avatar_visible(false)?;controller.release(&prepared.source)?;return Ok(());
         }
-        if let Some(body) = four_wheel {
+        if let Some(body) = four_wheel.filter(|_|source_hatch.is_none()) {
             let picture = city
                 .as_ref()
                 .context("actual city body picture required for SELF")?;
@@ -340,7 +343,7 @@ impl ForegroundPoses {
         if game.driving&&game.view==View::Eye&&bus_seat.is_some(){
             renderer.detailed_avatar_visible(false)?;controller.release(&prepared.source)?;return Ok(());
         }
-        let seat = if game.driving && bus_seat.is_some(){bus_seat}else if game.driving && four_wheel.is_some() {
+        let seat = if game.driving && bus_seat.is_some(){bus_seat}else if game.driving && four_wheel.is_some() && source_hatch.is_none() {
             let picture = city.as_ref().context("actual city cabin picture absent")?;
             picture.packet.seat(
                 picture.source,
@@ -357,18 +360,18 @@ impl ForegroundPoses {
                 .driver_seats
                 .as_ref()
                 .context("source donor bounds absent")?;
-            let registration = self
+            let registration = source_hatch.map(|(_,r)|r).unwrap_or(self
                 .hatch
                 .as_ref()
                 .context("actual hatch motion absent")?
                 .motion
-                .registration();
+                .registration());
             Some(AvatarSeat {
                 seat: seats.seat(
                     &formed.fittings,
                     registration,
                     false,
-                    frame.actors[1].transform.render_matrix_f64(),
+                    four_wheel.filter(|_|source_hatch.is_some()).map_or(frame.actors[1].transform,|b|b.transform).render_matrix_f64(),
                     Some(sop_render::near_city_cars::dents::Dents::from_car(&game.car).seat(formed.fittings.cabin_layout[9]-0.14,formed.fittings.cabin_layout[3]+0.205,-formed.fittings.cabin_layout[10],formed.fittings.cabin_layout[5])?),
                 )?,
                 door: [0.; 2],
