@@ -12,6 +12,8 @@ mod officer;
 mod routes;
 pub use foot::{FootRoute, Footway, foot_samples, footway, walkable};
 pub use officer::{FootFrame, FootOutcome, FootScene, FootState, OtherOfficer, walk_officer};
+mod shots;
+pub use shots::{GunDifficulty, Shot, ShotFrame, shot, shot_pace};
 pub use routes::{Look, Lookout, Nearby, Network, Search, Way};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
