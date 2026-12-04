@@ -33,7 +33,7 @@ impl Key {
         );
         let cell = point.map(|v| (v / 64. + 0.5).floor());
         ensure!(
-            cell.into_iter().all(|v| v.abs() < f64::from(i32::MAX - 16)),
+            cell.into_iter().all(|v| v.abs() < f64::from(i32::MAX - 32)),
             "local mist finite cell range"
         );
         Ok(Self {
