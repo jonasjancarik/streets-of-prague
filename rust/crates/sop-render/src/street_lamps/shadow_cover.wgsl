@@ -7,7 +7,7 @@ fn through(O:vec3<f32>,D:vec3<f32>,lo:vec3<f32>,hi:vec3<f32>,r:f32)->vec2<f32>{
  let keep=select(1.,1.-smoothstep(-.06,.06,length(max(c-half+r,vec2(0.)))-r),r>0.);
  return vec2(max(t3-t0,0.)*length(D)*keep,t3);
 }
-fn blocked(s:vec2<f32>,len:f32)->f32{return .92*smoothstep(0.,max(select(frame.shadow.y,frame.shadow.w,layer.x==3u),.2+.06*(1.-s.y)*len),s.x);}
+fn blocked(s:vec2<f32>,len:f32)->f32{return .92*smoothstep(0.,max(select(frame.shadow.y,frame.shadow.w,layer.x>=3u),.2+.06*(1.-s.y)*len),s.x);}
 fn cover(id:i32,i:Out)->f32{
  if(id<0){return 0.;}let block=blocks[u32(id)];let a=block.at;let b=block.shape;let sd=vec2(-a.w,a.z);
  let bike=f32(b.x<=0.&&b.y<=0.);let car=f32(b.x<=0.)-bike;let person=f32(b.y<=0.)-bike;

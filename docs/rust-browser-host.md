@@ -128,3 +128,20 @@ report, not device evidence. Normal canvas surfaces do not establish XR
 compositor support. The exact pinned public wgpu/HAL APIs and real headset
 capabilities must be checked before choosing an XR binding or bounded adapter;
 the existing TypeScript game is not counted as Rust XR completion.
+
+## Bounded browser asset transport, 4 December
+
+FetchAssets now reads decoded response chunks and checks the existing64MiB
+asset limit before allocating/copying each chunk into Rust. Growth is bounded
+and amortized; this limit covers retained asset payload, not the browser's
+network buffers or total Wasm memory. Completion, error and dropped requests
+cancel/release their response reader; cancellation promise errors are consumed.
+No data format, gameplay or native adapter changes.
+
+Wasm strict checking passes24.52s; release/bindings pass95.21s. Actual Chrome158
+with GPU disabled reads real Újezd2_1 (7,688 terrain/5,196 IPR triangles), refuses
+a chunked oversized index at the payload limit and closes its network response
+before the96MiB producer finishes (68,419,584B sent including browser buffering),
+refuses an interrupted response and then reads the same real tile again without
+page errors. Receipt: browser-asset-stream-20261204. This is asset transport
+acceptance; it does not qualify wider browser gameplay, mobile or performance.

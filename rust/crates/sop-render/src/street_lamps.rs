@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use wgpu::util::DeviceExt;
 pub const SIZE: u32 = 2048;
 pub const MAP_BYTES: u64 = (2 * SIZE as u64 * SIZE as u64 + (SIZE as u64 / 4)*(SIZE as u64 / 4) + SIZE as u64*(SIZE as u64 / 2))*8;
-pub const UNIFORM_BYTES: u64 = 64;
+pub const UNIFORM_BYTES: u64 = 480;
 mod types;
 pub use types::*;
 pub(crate) struct Maps {
@@ -13,6 +13,7 @@ pub(crate) struct Maps {
     pub blocks:wgpu::Buffer,
     pub picks:wgpu::Buffer,
     pub sampler: wgpu::Sampler,
+    pub close:crate::lamp_shadows::posed::Maps,
 }
 impl Maps {
     pub fn new(r: &crate::Renderer) -> Result<Self> {
@@ -70,6 +71,7 @@ impl Maps {
         });
         let maps = Self {
             uniform,
+            close:crate::lamp_shadows::posed::Maps::new(r)?,
             textures,
             sampler,
             blocks:r.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source1024 lamplight block records"),size:(crate::lamp_shadows::BLOCKS*32)as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}),

@@ -19,6 +19,7 @@ pub struct State {
     preparation_cpu: Option<usize>,
     pub error: Option<String>,
     transactions: u64,
+    whole_cpu_bytes:usize,
     source_wait: bool,
     source_revision: Option<[u64; 2]>,
 }
@@ -73,7 +74,7 @@ impl State {
         Ok(out)
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"error":self.error,"transactions":self.transactions,"same_prop_pool":CAP,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actor_bytes":self.kept.iter().map(|k|k.charge.bytes()).sum::<usize>(),"preparation_cpu_bytes":self.preparation_cpu,"source_wait":self.source_wait,"actors":self.kept.iter().map(|k|k.source.key()).collect::<Vec<_>>()})
+        serde_json::json!({"error":self.error,"whole_cpu_bytes":self.whole_cpu_bytes,"whole_cpu_limit":8*1024*1024,"transactions":self.transactions,"same_prop_pool":CAP,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actor_bytes":self.kept.iter().map(|k|k.charge.bytes()).sum::<usize>(),"preparation_cpu_bytes":self.preparation_cpu,"source_wait":self.source_wait,"actors":self.kept.iter().map(|k|k.source.key()).collect::<Vec<_>>()})
     }
     pub fn refresh(
         &self,
@@ -135,6 +136,7 @@ impl State {
             + Self::metadata_bytes()
             + 2 * CAP * (Lamp::reservation_bytes() + size_of::<Kept>())
             + Self::cold_bytes(physics);
+        self.whole_cpu_bytes=whole;
         ensure!(
             whole <= 8 * 1024 * 1024,
             "complete lamp runtime/current/candidate/cold family limit"

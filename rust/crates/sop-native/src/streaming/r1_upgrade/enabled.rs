@@ -311,6 +311,12 @@ impl Streaming {
             return Ok(());
         };
         let outcome = (|| -> Result<bool> {
+            // The constructor consumes the previous opaque transfer before a
+            // second publication can replace it. Keep this candidate/permit.
+            if self.constructor_replacement.is_some() {
+                self.upgrades.wait = Some("constructor_support_transfer");
+                return Ok(true);
+            }
             let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,
                 pending.key.scene==physics.capture_required(pending.key.replacement.old().tile));
             if !current {
@@ -501,6 +507,16 @@ impl Streaming {
             page.publish();
             if let Some(scene)=scene{scene.publish();}
             cache.publish(candidate.tile);
+            let mut protected = false;
+            for ticket in &mut self.constructor_tickets {
+                if *ticket == Some(old) {
+                    *ticket = Some(next);
+                    protected = true;
+                }
+            }
+            if protected {
+                self.constructor_replacement = Some(pending.key.replacement.clone());
+            }
             drop(candidate._permit);
             self.navigation.queue(next);
             self.geometry_changed();

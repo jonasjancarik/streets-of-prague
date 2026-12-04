@@ -153,7 +153,7 @@ pub struct Car {
     #[serde(skip)]
     cycle_animation: Option<cycle::Ride>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub courier: Option<CourierColour>,
+    pub courier: Option<cycle::bags::BagColour>,
     /// Source Float32Array: four current angles, then four target angles.
     #[serde(default)]
     pub door: Option<[f32; 8]>,

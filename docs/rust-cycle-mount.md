@@ -44,8 +44,8 @@ publishing, then uses Source resume -> enterOrExit semantics to establish the
 carried owner. Box colour is ordinary Source `car.box`; there are no new save
 fields, RNG draws or animation/movement clocks. GPU recovery retains both real
 owners; semantic restore starts a fresh Bags owner after candidate publication.
-Orange mission Parcel remains a required immediate follow-on; it is refused
-before transfer rather than remapped into a traffic colour. Occupied NPC cycle
+At this RGB checkpoint Orange mission Parcel was a required follow-on and was
+refused before transfer. The completed typed companion is described below. Occupied NPC cycle
 eviction/rental and full population qualification remain distinct required gates.
 
 Focused evidence in the owning worktree: production strict metadata; the
@@ -68,3 +68,57 @@ same-ID E clear/remount, carried ownership, F5/menu/fresh Source reload and
 paused/recreated GPU ownership. No device appearance or performance acceptance
 is claimed by the CPU receipts alone. Menu autosave may update its legitimate
 capture timestamp; all other Source fields and both manual documents stay exact.
+
+
+## Orange Parcel companion, 4 December
+
+The existing `BagColour::Parcel` now reaches the same Car attachment, owned
+cycle and Source save path as RGB. Traffic still selects only its three real
+colours; conversion occurs at its actual Car boundary without another RNG draw.
+Fetch's real `carry:'#f2a51a'` can therefore mount, leave, remount and save the
+same orange box. The separate `carryParcel` walking overlay does not invent a
+mounted box. Unknown colours and all existing model/support/lease refusals stay
+explicit. Existing NPC ejection drops the typed colour through the same actual
+bag owner; no extra actor, collider, inventory ID or movement clock is added.
+
+The sixteen authenticated canonical pages retain slots0–15. Four appended
+Parcel pages occupy16–19. Their geometry and indices are the actual Pink pages;
+only their last48 box colour rows come from the already-authenticated Orange
+Foot picture. A bounded actual Source CPU comparison verifies identical box
+positions/normals in both details and classes. Wheel queries borrow the SAME
+Pink partition slices; no wheel bank or model asset is regenerated. The public
+legacy sixteen-page accessor stays unchanged, with a separate four-page accessor.
+Native grouping, status counts and renderer ranges explicitly include all20.
+
+The complete retained World bank is3,502,344 bytes. The local receipt records
+its encoded/decoded/final/colour-row cold peak under the unchanged64MiB guard.
+Additional vertex/index payload is689,888 CPU bytes and2,398,016 GPU bytes.
+The full ridden GPU bank is12,374,320 bytes; its largest upload allowance is
+287,360, totaling12,661,680 under the unchanged16MiB family guard. Preparation
+also includes any existing installed cycle bank in that guard, refusing before
+allocation while preserving it if a replacement would overflow. This is a
+family invoice, not a claim about all Renderer resources. The actual retained
+renderer frame is522,680 CPU bytes and complete ready CPU wrapper528,736 bytes;
+existing `size_of`/capacity reporting accounts for expanded ranges and buffers.
+Native's twenty-key grouping adds32 bytes to its pre-paid Graph owner.
+
+Car remains784 bytes/alignment8; its optional typed box remains1 byte. Key
+remains3 bytes. Compiler assertions retain these field/key limits, and the
+frozen baseline is measured separately. There is no R2 actor/contact/storage
+addition or joint-record delta; existing Scene/shape/skin/capacity gates remain.
+Source `car.box` strings and selected raw/opaque fields are unchanged. Qualified
+restore, Source capture, semantic reset and GPU owner retention use the same
+path as the RGB checkpoint; there is no new persistent schema.
+
+Focused evidence: coherent production strict metadata for all five crates;
+strict World/Render/Native test declarations; the actual existing cycle-bank
+attribute/index/identity test with all four appended pages; the existing real
+Source Traffic constructor/retained-gate/RNG test plus actual Parcel wire round
+trip; the existing scenario self-test including Parcel. Existing candidate and
+Source ownership tests are extended to Parcel for Root's next combined warm
+batch. No lane device/appearance/performance acceptance is claimed.
+
+Use the existing ordinary scenario with `--courier=parcel` alongside its owned
+R2 Bike or Moto profile. It checks the actual appended detail key, real carried
+colour, same-ID E clear/remount, short driving, Source F5/menu/fresh reload and
+GPU recreation. No new standalone observer or coordinate catalogue is needed.
