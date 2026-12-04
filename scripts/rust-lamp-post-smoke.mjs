@@ -19,6 +19,14 @@ import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms)),hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const read=(p,max=8*1024*1024)=>{assert(statSync(p).size<=max);return readFileSync(p);};
 const json=(p,v)=>{const s=JSON.stringify(v,null,2);assert(Buffer.byteLength(s)<=16*1024*1024);writeFileSync(p,s);};
+// pursuit is a forward travel-direction controller. For reverse, evaluate its
+// geometry in the actual opposite direction and send the corresponding normal
+// negative throttle/steer. This derived observation never changes runtime state.
+export function lampPursuit(s,from,to,reverse){
+ const observed=reverse?{...s,game:{...s.game,car:{...s.game.car,h:s.game.car.h+Math.PI}}}:s;
+ const result=pursuit(observed,0,from,[to],{cruise:14,turnSpeed:8,arrival:.05,earlyCornerBrake:true});
+ return result.input&&reverse?{...result,input:{throttle:-result.input.throttle,steer:-result.input.steer}}:result;
+}
 export function audit(){
  const data=join(root,'public/data/ujezd_now'),tile=JSON.parse(read(join(data,'tiles/2_1.json'))),raw=gunzipSync(read(join(data,'lamps.bin.gz')),{maxOutputLength:3*1024*1024}),n=raw.readUInt32LE(0);assert.equal(n,1302);assert.equal(raw.length,4+n*9);
  const id=1085,point=[raw.readFloatLE(4+id*8),raw.readFloatLE(8+id*8)];assert.equal(raw[4+n*8+id],0);
@@ -67,7 +75,7 @@ export async function main(args=process.argv.slice(2)){
   let knocked=false;for(let n=0;n<3600;n++){
    while(segment<points.length-1&&Math.hypot(s.game.car.x-points[segment][0],s.game.car.y-points[segment][1])<4){segment++;best=Infinity;stalled=0;}
    if(body(s)&&!body(s).detached)transitionHandle=body(s).body_handle;
-   const from=segment===1?start:points[segment-1],ctl=pursuit(s,0,from,[points[segment]],{cruise:14,turnSpeed:8,arrival:.05,reverse,earlyCornerBrake:true});s=await step(ctl.input??{throttle:reverse?-1:1},1);
+   const from=segment===1?start:points[segment-1],ctl=lampPursuit(s,from,points[segment],reverse);s=await step(ctl.input??{throttle:reverse?-1:1},1);
    const c=s.game.car,d=Math.hypot(c.x-points[segment][0],c.y-points[segment][1]);driving.closest=Math.min(driving.closest,Math.hypot(c.x-source.point[0],c.y-source.point[1]));driving.peak_speed=Math.max(driving.peak_speed,Math.hypot(c.vx,c.vy));if(n%60===0&&driving.samples.length<64)driving.samples.push({step:n,segment,input:ctl.input,position:[c.x,c.y],heading:c.h,velocity:[c.vx,c.vy],damage:c.damage,lamp:body(s)});
    if(hit(s)){knocked=true;break;}if(d<best-.03){best=d;stalled=0;}else stalled++;assert(stalled<300,'actual authored Zborovská lamp approach is obstructed');
   }
