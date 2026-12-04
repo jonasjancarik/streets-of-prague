@@ -3240,6 +3240,7 @@ dependencies = [
  "serde_json",
  "sop-app",
  "sop-core",
+ "sop-physics",
  "sop-render",
  "sop-world",
  "symphonia",
@@ -3249,6 +3250,20 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "sop-physics"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.30.9",
+ "rapier3d-f64",
+ "serde",
+ "serde_json",
+ "sop-core",
+ "sop-world",
+ "tracing",
 ]
 
 [[package]]
@@ -3281,6 +3296,7 @@ dependencies = [
  "serde_json",
  "sop-app",
  "sop-core",
+ "sop-physics",
  "sop-render",
  "sop-world",
  "wasm-bindgen",

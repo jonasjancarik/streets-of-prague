@@ -318,7 +318,7 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         ..Default::default()
     }))
 }
-pub(crate) fn admitted(car:&Car)->bool{
+pub fn admitted(car:&Car)->bool{
     live_burn_profile(car)||responder_profile(car) || (car.physical.is_none() && match car.kind(){
         sop_core::driving::VehicleKind::TwoWheel(_)=>true,
         sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car)||sop_core::traffic::CityVehicle::supported_bus_body(car),
@@ -329,12 +329,12 @@ fn admitted_for(car:&Car,epoch:u64,id:CityActorId)->bool{
 }
 pub(super) fn live_burn_profile(car:&Car)->bool{car.source_burn_owner().is_some()}
 
-pub(crate) fn responder_profile(car:&Car)->bool{police_profile(car)||medical_profile(car)||fire_profile(car)}
+pub fn responder_profile(car:&Car)->bool{police_profile(car)||medical_profile(car)||fire_profile(car)}
 pub(crate) fn medical_profile(car:&Car)->bool{sop_core::traffic::CityVehicle::supported_ambulance_body(car)||live_burn_profile(car)&&car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Ambulance)}
 pub(crate) fn fire_profile(car:&Car)->bool{sop_core::traffic::CityVehicle::supported_fire_body(car)||live_burn_profile(car)&&car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Fire)}
 
 /// Exact Source police profiles only; player/Bus admission is unchanged.
-pub(crate) fn police_profile(car:&Car)->bool {
+pub fn police_profile(car:&Car)->bool {
     (car.burnt!=Some(true)||live_burn_profile(car))&&car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Police&&c.variant.is_none()
         &&matches!(c.body_style,sop_core::vehicle::BodyStyle::Default|sop_core::vehicle::BodyStyle::PoliceCity))&&sop_core::vehicle::matches_car(car)
 }

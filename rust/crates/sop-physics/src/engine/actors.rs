@@ -12,7 +12,7 @@ use rapier3d_f64::{
 use sop_core::city_identity::CityActorId;
 #[allow(clippy::duplicate_mod,reason="Exact bounded actor-pair layout shared with standalone native carriers")]
 #[path="../native_contact_capacity.rs"]
-pub(crate) mod contact_capacity;
+pub mod contact_capacity;
 pub const CAPACITY:usize=contact_capacity::ACTORS;
 pub const PROXY_CAPACITY:usize=contact_capacity::PROXY_ACTORS;
 const CONTACT_CAPACITY:usize=contact_capacity::SOLVER_PAIRS;
@@ -20,7 +20,7 @@ const CONTACT_CAPACITY:usize=contact_capacity::SOLVER_PAIRS;
 pub struct RailKey { epoch:u32, car:u8, part:u8 }
 impl RailKey {
     /// Only the actual prepared Native funicular owner produces this key.
-    pub(crate) fn for_prepared_car(epoch:u32,car:usize,part:usize)->Option<Self>{
+    pub fn for_prepared_car(epoch:u32,car:usize,part:usize)->Option<Self>{
         (epoch>0&&car<3&&(part==0||car==2&&part==1)).then_some(Self{epoch,car:car as u8,part:part as u8})
     }
     pub fn epoch(self)->u32{self.epoch}
@@ -32,7 +32,7 @@ impl RailKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TramKey { epoch:u32, id:[u32;2], part:u8 }
 impl TramKey {
-    pub(crate) fn for_prepared_actor(epoch:u32,id:sop_core::trams::TramId,part:usize)->Option<Self>{
+    pub fn for_prepared_actor(epoch:u32,id:sop_core::trams::TramId,part:usize)->Option<Self>{
         (epoch>0&&id.0>0&&part<3).then_some(Self{epoch,id:[id.0 as u32,(id.0>>32)as u32],part:part as u8})
     }
     pub fn epoch(self)->u32{self.epoch}
@@ -75,7 +75,7 @@ pub enum Primitive {
 impl Primitive {
     /// The same canonical chassis for owned snapshots and proposed-body queries.
     /// Creating its shape never claims an actor key or a movement authority.
-    pub(crate) fn car_chassis(car:&sop_core::driving::Car)->Self{
+    pub fn car_chassis(car:&sop_core::driving::Car)->Self{
         let d=car.dimensions();Self::Box{half:[d.length/2.,d.height/2.,d.width/2.],offset:[0.,d.height/2.,0.]}
     }
 }
@@ -333,6 +333,7 @@ impl Inputs {
     pub fn iter(&self) -> impl Iterator<Item = &Snapshot> {
         self.values[..self.len].iter().flatten()
     }
+    pub fn is_empty(&self)->bool {self.len()==0}
     pub fn len(&self) -> usize {
         self.len
     }
@@ -505,6 +506,7 @@ impl Proxies {
         self.len = 0;
         Ok(())
     }
+    #[allow(dead_code,reason="Canonical lower-level contact probe retained for existing CPU qualification")]
     pub fn after(
         &mut self,
         b: &Backend,
@@ -603,6 +605,7 @@ impl Proxies {
     /// The actual two dynamic chassis share the same solve. Retain normal
     /// gameplay evidence without relaying a second physical impulse.
     #[allow(clippy::too_many_arguments,reason="Actual full-ID pair, bodies and both presolve snapshots remain explicit")]
+    #[allow(dead_code,reason="Canonical lower-level contact probe retained for existing CPU qualification")]
     pub fn dynamic_pair(&mut self,b:&Backend,other:CityActorId,a:Body,peer:Body,
         am:super::prop_impacts::Motion,bm:super::prop_impacts::Motion,mass:f64)->Result<(),Error>{
         self.dynamic_pair_from(b,None,other,a,peer,am,bm,mass)

@@ -592,3 +592,5 @@ pub mod tram_service;
 pub mod police_tracks;
 
 pub mod spray;
+
+pub mod lamp_post_source;

@@ -6,7 +6,7 @@ use super::{
     building_plaster_mips::ReadyPlaster, building_stone_frame::StoneTransforms,
     building_stone_material::StoneFrame, device_loss::DeviceLossState,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub const WGSL: &str = include_str!("../../../shaders/building_stone_gpu.wgsl");
@@ -376,12 +376,8 @@ impl ReadyNativeStone {
         let submission = queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(Duration::from_secs(30)),
-            })
-            .context("bounded native stone preparation")?;
+        crate::gpu_ready::wait(device, queue, submission, loss, owner,
+            Duration::from_secs(30), "bounded native stone preparation").await?;
         let validation = validation.await;
         let oom = oom.await;
         loss.poll_and_check(device, owner)?;

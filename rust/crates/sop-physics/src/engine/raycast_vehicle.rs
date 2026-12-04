@@ -85,6 +85,7 @@ pub enum VehicleError {
     /// The chassis collider is not live or is no longer attached to the chassis.
     StaleCollider,
     /// Something else is attached to the chassis, so removal was refused.
+    #[allow(dead_code,reason="Canonical foreign-handle removal proof remains a CPU test contract")]
     ForeignAttachment,
 }
 
@@ -570,6 +571,7 @@ impl RaycastVehicle {
     /// collider. If a handle is stale, or another collider is attached to the chassis,
     /// nothing is removed and the owner is handed back with the reason, without panicking.
     #[allow(clippy::result_large_err,reason="Refusal must return the actual non-Clone retained vehicle owner without another allocation")]
+    #[allow(dead_code,reason="Canonical explicit removal entry remains a CPU test contract")]
     pub fn remove(self, world: &mut PhysicsWorld) -> Result<(), (Self, VehicleError)> {
         if let Err(error) = self.check_live(world) {
             return Err((self, error));

@@ -219,7 +219,7 @@ impl Scene {
     /// Preparation follows actual model silhouettes, including long Bus fronts,
     /// with two fixed steps of linear/angular sweep and a2m readiness margin.
     /// This does not create a collider or alter the Source contact radius.
-    pub(crate) fn visit_post_bounds(&self,visit:&mut dyn FnMut([f64;4],f64)){
+    pub fn visit_post_bounds(&self,visit:&mut dyn FnMut([f64;4],f64)){
         for(h,b)in self.backend.world.bodies.iter().filter(|(_,b)|b.is_enabled()&&b.is_dynamic()){if self.props.iter().any(|p|p.body.body==h){continue;}for handle in b.colliders(){let c=&self.backend.world.colliders[*handle];if !c.is_enabled()||c.is_sensor(){continue;}let Some(local)=c.position_wrt_parent()else{continue;};let a=c.shape().compute_aabb(&(*b.position()**local));let v=b.linvel();let pad=2.+b.angvel().length()*(a.maxs-a.mins).length()*DT;visit([a.mins.x.min(a.mins.x+v.x*2.*DT)-pad,(-a.maxs.z).min(-a.maxs.z-v.z*2.*DT)-pad,a.maxs.x.max(a.maxs.x+v.x*2.*DT)+pad,(-a.mins.z).max(-a.mins.z-v.z*2.*DT)+pad],b.translation().y);}}
     }
     fn post_body_interest(&self, bounds: [f64; 4], ground: Option<f64>) -> bool {
