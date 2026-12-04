@@ -15,6 +15,8 @@ mod native_controls_help;
 mod native_first_person_settings;
 mod native_bin_assets;
 mod native_benches;
+#[cfg(feature="rapier-physics")]
+mod native_wire_poles;
 mod native_shelter_effects;
 #[cfg(feature="rapier-physics")]
 #[allow(dead_code, reason="Strict legacy contracts also remain covered by standalone CPU checks")]
@@ -3026,6 +3028,12 @@ impl App {
         let events=&mut self.audio_events;let mut board_sound=self.sound.as_mut();
         self.physics.with_board_knocks(u64::from(self.scene_epoch),|sequence,source,speed,mass,point,_by|events.board_knock(sequence,source,speed,mass,point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
         #[cfg(feature="rapier-physics")]
+        self.physics.with_wire_pole_knocks(u64::from(self.scene_epoch),|_,hit|{
+            // Initial/car contacts already flow through the maximum Post
+            // world notice; only this distinct loose landing is submitted here.
+            if hit.kind==native_physics::wire_poles::Kind::Landing{let pole=hit.source().context("actual post audio descriptor lifetime")?;let k=pole.key();events.wire_pole_knock(audio::crash::PoleKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],ordinal:k.ordinal,digest:k.source_digest},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;}Ok(())
+        })?;
+        #[cfg(feature="rapier-physics")]
         self.physics.with_tree_knocks(u64::from(self.scene_epoch),|hit|events.tree_knock(audio::crash::TreeKey{epoch:self.scene_epoch,tile:[hit.ticket.tile.0,hit.ticket.tile.1],ordinal:hit.ordinal,digest:hit.digest},hit.speed,hit.flat,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
         #[cfg(feature="rapier-physics")]
         if let Some(stream)=&mut self.streaming {
@@ -5597,6 +5605,8 @@ impl App {
         let Some(camera) = self.camera else {
             return Ok(());
         };
+        #[cfg(feature="rapier-physics")]
+        let pole_walker=(!self.game.driving&&!self.game.boarding.active()&&!self.play_options().external_walker_motion).then_some([self.game.walker.x,self.game.walker.y]);
         let Some(gpu) = self.gpu.as_mut() else {
             return Ok(());
         };
@@ -5628,6 +5638,8 @@ impl App {
             tiles,
             rigid,
         ))??;
+        #[cfg(feature="rapier-physics")]
+        if let Some(stream)=&mut self.streaming{stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker)?;}
         if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
             self.physics.enable_benches(true);
             let result=stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()));

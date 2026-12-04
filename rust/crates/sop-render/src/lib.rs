@@ -1112,6 +1112,7 @@ impl Renderer {
         let profile = self.profiling && frame.is_some();
         self.check_native_wires_source()
             .expect("native wire bank must belong to this renderer and scene");
+        self.flush_native_wire_poles().expect("current Source post draw upload");
         self.check_cockpit_visibility(false)
             .expect("cockpit visibility must match actual renderer path");
         let draw_start = profile.then(Instant::now);

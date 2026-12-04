@@ -120,6 +120,7 @@ pub struct DrawStats {
     pub metro_marker_instances: u64,
     pub metro_marker_detailed_instances: u64,
     pub tram_wire_draws: u64,
+    pub tram_wire_pole_actors:u64,
     pub tram_wire_tiles: u64,
     pub tram_wire_culled: u64,
     pub tram_wire_triangles: u64,
