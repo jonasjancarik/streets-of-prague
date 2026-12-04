@@ -1451,7 +1451,7 @@ impl Renderer {
         if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=64;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
-        if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=192;stats.upload_calls+=1;}
+        if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=crate::precipitation::FRAME_UPLOAD_BYTES;stats.upload_calls+=2;}
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
         if let Some(atmospheric) = packet.atmospheric() {
@@ -1925,7 +1925,7 @@ impl Renderer {
             }
             if let Some(chips)=&self.shelter_chips&&chips.count>0{pass.set_pipeline(&source.chip_pipeline);pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);pass.set_vertex_buffer(0,source.chip_vertices.slice(..));pass.draw(0..chips.count,0..1);stats.shelter_crumb_draws+=1;stats.shelter_crumbs+=u64::from(chips.count)/18;stats.triangles+=u64::from(chips.count)/3;}
             if let Some(particles)=&self.fire_particles{pass.set_bind_group(0,&self.bind,&[]);particles.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
-            if let Some(input)=packet.precipitation {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&mut stats);}
+            if let Some(input)=packet.precipitation {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
         }
         let display_start = self.profiling.then(Instant::now);
         {
@@ -2001,7 +2001,7 @@ impl Renderer {
                 } else {
                     0
                 }
-                + if packet.precipitation.is_some(){192}else{0}
+                + if packet.precipitation.is_some(){crate::precipitation::FRAME_UPLOAD_BYTES}else{0}
                 + if packet.atmospheric().is_some(){32}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
@@ -2012,7 +2012,7 @@ impl Renderer {
             stats.upload_calls = uploads.1
                 + u64::from(windows.is_some())
                 + u64::from(display.is_some())
-                + u64::from(packet.precipitation.is_some())
+                + 2*u64::from(packet.precipitation.is_some())
                 + u64::from(packet.atmospheric().is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())

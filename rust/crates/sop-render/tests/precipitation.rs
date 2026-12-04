@@ -1,16 +1,20 @@
 use anyhow::Result;
 #[test]
 fn source_particle_shader_and_complete_street_admission() -> Result<()> {
-    let code = sop_render::precipitation::WGSL;
-    let module = wgpu::naga::front::wgsl::parse_str(code)
-        .map_err(|e| anyhow::anyhow!(e.emit_to_string(code)))?;
-    wgpu::naga::valid::Validator::new(
-        wgpu::naga::valid::ValidationFlags::all(),
-        wgpu::naga::valid::Capabilities::all(),
-    )
-    .validate(&module)
-    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    assert_eq!(sop_render::precipitation::GPU_BUFFER_BYTES, 368192);
+    for code in [
+        sop_render::precipitation::WGSL,
+        sop_render::precipitation::MIST_WGSL,
+    ] {
+        let module = wgpu::naga::front::wgsl::parse_str(code)
+            .map_err(|e| anyhow::anyhow!(e.emit_to_string(code)))?;
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    }
+    assert_eq!(sop_render::precipitation::GPU_BUFFER_BYTES, 368240);
     assert_eq!(sop_render::precipitation::GPU_TEXTURE_BYTES, 5184);
     Ok(())
 }
@@ -33,7 +37,7 @@ fn actual_source_weather_and_shelter_control_particle_counts() -> Result<()> {
         fov: 55.,
         near: 0.1,
     };
-    for kind in [Kind::Rain, Kind::Snow] {
+    for kind in [Kind::Rain, Kind::Snow, Kind::Storm, Kind::Mist, Kind::Clear] {
         let w = Weather::new(Some(kind), 43200., Season::at(110.).unwrap(), 11)?.conditions();
         let sky = source_sky(
             SourceAtmosphereInput {
@@ -71,23 +75,38 @@ fn actual_source_weather_and_shelter_control_particle_counts() -> Result<()> {
             cover: [-36., -36., 72., ready],
         };
         assert_eq!(
+            Input::from_source(view(true, 0.), w, &sky)?.mist_sheets(),
+            match kind {
+                Kind::Clear => 0,
+                Kind::Storm => 4,
+                Kind::Mist => 7,
+                _ => 3,
+            }
+        );
+        assert_eq!(
+            Input::from_source(view(true, 1.), w, &sky)?
+                .with_mist_origin(None)?
+                .mist_sheets(),
+            0
+        );
+        assert_eq!(
             Input::from_source(view(true, 0.), w, &sky)?.counts(),
             [0, 0]
         );
         assert_eq!(
             Input::from_source(view(true, 1.), w, &sky)?.counts(),
-            if kind == Kind::Rain {
-                [3500, 0]
-            } else {
-                [0, 2500]
+            match kind {
+                Kind::Rain | Kind::Storm => [3500, 0],
+                Kind::Snow => [0, 2500],
+                _ => [0, 0],
             }
         );
         assert_eq!(
             Input::from_source(view(false, 0.), w, &sky)?.counts(),
-            if kind == Kind::Rain {
-                [13000, 0]
-            } else {
-                [0, 10000]
+            match kind {
+                Kind::Rain | Kind::Storm => [13000, 0],
+                Kind::Snow => [0, 10000],
+                _ => [0, 0],
             }
         );
     }

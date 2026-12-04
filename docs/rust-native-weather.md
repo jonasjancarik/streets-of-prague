@@ -165,3 +165,11 @@ that street picture, retains any explicitly preparing frame under a distinct
 name and waits for its actual mask, with four bounded attempts and prior-pause
 restoration. It never accepts a pending mask or overwrites the failed receipt.
 This is an observer-only correction on the same frozen binary, awaiting replay.
+
+## Default Source mist banks
+
+The Source WeatherFx sheets are now connected to the existing native precipitation packet, camera, accepted visual time, current sky haze and retained noise/lamp maps. One alpha draw places the seven world-anchored layers from0.2 to7.5m above the current view ground. Thin rain/snow/storm haze uses the Source3–7-sheet policy with preserved optical weight. Mist draws before rain/snow, tests the actual opaque depth and leaves it unchanged; pause and renderer recreation reuse existing weather ownership.
+
+The fixed retained addition is48 uniform bytes, with48 queue-upload bytes per prepared frame. No texture, actor, terrain approximation, random stream or clock is added. Existing diagnostics expose actual mist draws/sheets, and upload forecasts include both weather writes. Local ray-marched mist volumes, higher lamp-light/shadow tiers, quality-tier selection, complete appearance and performance qualification remain required. Native device views are pending the combined candidate; the historical Pixel5 sheet cost is not a native performance result.
+
+Focused development checks: actual mist WGSL passes the existing Naga carrier; connected App, Render and Native strict metadata pass while reusing unchanged Core/World metadata. The first Native check missed the reused transitive search directory; that failed log is preserved beside the repaired result. The existing precipitation test now covers the Source clear/rain/snow/storm/mist sheet counts and missing-origin refusal; execution and final all-target/release/device checks belong to the combined candidate.

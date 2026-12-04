@@ -95,6 +95,7 @@ pub mod mapped_fences;
 pub mod static_tram;
 pub mod mapped_water;
 pub mod precipitation;
+mod mist_sheets;
 mod renderer_owner;
 pub use renderer_owner::RendererOwner;
 pub mod native_paint;
