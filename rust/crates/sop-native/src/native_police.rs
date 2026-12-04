@@ -50,11 +50,12 @@ pub mod arrest;
 mod contact_capacity;
 pub const MAX_CARS: usize = contact_capacity::POLICE_CARS;
 pub const MAX_OFFICERS: usize = contact_capacity::OFFICERS;
-pub const MAX_SUPPORTED_STARS: u8 = 2;
+pub const MAX_SUPPORTED_STARS: u8 = 3;
 #[path="native_police_air.rs"]
 pub(crate) mod air;
 #[path="native_police_response.rs"]mod response;
-struct AirPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step}
+struct AirPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty}
+struct OfficerPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step,guns:police::GunDifficulty,index:usize,target_key:Option<native_motion::Key>,shot:Option<(CityActorId,police::Shot)>}
 #[derive(Clone,Copy)]
 pub enum Effect{Busted{person:CityActorId,tackled:bool},Shot{person:CityActorId,shot:police::Shot}}
 /// Real renderer/aggregate-capacity proof. No public bool can admit an officer.
@@ -76,6 +77,7 @@ pub trait Environment {
 pub struct Frame<'a, E: Environment, H: HostBodies> {
     pub epoch:u32,
     pub guns:police::GunDifficulty,
+    pub mass:&'a mut dyn FnMut(police::roadblock::MassEffect,&Car)->Result<(),NetworkError>,
     pub retirement:Option<&'a crate::native_traffic::SourceRetirement<'a>>,
     pub environment: &'a E,
     pub bodies: &'a mut H,
@@ -173,9 +175,11 @@ pub struct Notice {
     pub heat: f64,
 }
 pub struct State {
+    response_stars:u8,
     pub(crate) tracers:police::Tracers,
     pub(crate) air:Option<Box<air::State>>,
     air_credit:Option<AirPrefix>,
+    officer_credit:Option<OfficerPrefix>,
     air_random:u32,
     response_credit:Option<response::Prefix>,
     block:Option<police::roadblock::Block>,
@@ -275,6 +279,7 @@ fn body_at(
     Ok(hit)
 }
 impl State {
+    pub(crate) fn with_r2_response(mut self,enabled:bool)->Self{self.response_stars=if cfg!(feature="rapier-physics")&&enabled{MAX_SUPPORTED_STARS}else{2};self}
     pub fn new(
         nav: &Navigation,
         traffic: &NativeTraffic,
@@ -320,9 +325,10 @@ impl State {
             return Err(NetworkError::Limit("police retained owner bytes"));
         }
         Ok(Self {
+            response_stars:2,
             tracers:Default::default(),
             response_credit:None,block:None,block_t:4.,block_serial:0,cut_t:0.,response_demand:None,response_wait:None,
-            air:None,air_credit:None,
+            air:None,air_credit:None,officer_credit:None,
             air_random:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x9e3779b9,|d|d.subsec_nanos().wrapping_add(0x9e3779b9)).max(1),
             notice: None,
             notice_sequence: 0,
@@ -361,7 +367,11 @@ impl State {
     }
     pub fn status(&self, traffic: &NativeTraffic) -> serde_json::Value {
         #[allow(unused_mut,reason="Actual R2 diagnostics are appended only in the opt-in build")]
-        let mut status=serde_json::json!({"profile":"native_known_two_star_police","max_supported_stars":MAX_SUPPORTED_STARS,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["three_plus_star_response","police_car_theft","armed_police","PIT_above_two_stars","helicopters","roadblocks","car_shooting","cutoff_multi_car","R2_external_police"]});
+        let mut status=serde_json::json!({"profile":if self.response_stars==3{"native_known_three_star_police"}else{"native_known_two_star_police"},"max_supported_stars":self.response_stars,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit,"block":c.block,"cut":c.cut,"effective_mass":c.vehicle.car.mass()})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"post":o.state.post(),"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["four_plus_star_response","police_car_theft","car_shooting","developer_pistol_compatibility","R2_external_police"]});
+        if self.response_stars<3{status["missing"].as_array_mut().unwrap().extend(["three_plus_star_response","armed_police","helicopters","roadblocks","cutoff_multi_car"].map(serde_json::Value::from));}
+        status["response_setup"]=serde_json::json!({"pending":self.response_credit.is_some(),"wait":self.response_wait,"demand":self.response_demand,"block_in":self.block_t,"cutoff_in":self.cut_t,"block":self.block.as_ref().map(|b|serde_json::json!({"key":b.key(),"spot":b.spot,"elapsed":b.elapsed,"cars":b.ids().collect::<Vec<_>>()}))});
+        status["tracers"]=serde_json::json!({"active":self.tracers.len(),"pictures":self.tracers.pictures().collect::<Vec<_>>()});
+        status["officer_callback"]=self.officer_credit.as_ref().map(|p|serde_json::json!({"epoch":p.epoch,"stamp":p.stamp,"index":p.index,"target_car":p.target_key.map(|k|format!("{k:?}")),"shot":p.shot.map(|(person,shot)|serde_json::json!({"person":person,"shot":shot}))})).unwrap_or(serde_json::Value::Null);
         #[cfg(feature="rapier-physics")]
         {status["r2_motion"]=self.r2_movers.map(|(owner,sequence,ids)|serde_json::json!({"owner":owner,"sequence":sequence,"ids":ids,"next_controls":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"controls":c.r2_controls,"legacy_solver":c.vehicle.car.physical.is_some()})).collect::<Vec<_>>()})).unwrap_or(serde_json::Value::Null);status["r2_contacts"]=serde_json::json!({"witness":self.r2_people.status(),"pending_retirements":self.r2_retired,"skin_source_vertex_limit":16384,"skin_actor_limit":MAX_OFFICERS,"skin":self.officers.iter().filter_map(|o|o.r2_bounds.as_ref().map(|b|serde_json::json!({"id":o.id(),"scans":b.scans,"vertices":b.vertices}))).collect::<Vec<_>>()});if self.r2_people.prepared(){status["missing"].as_array_mut().unwrap().retain(|v|v!="R2_external_police");}}
         status
@@ -463,6 +473,14 @@ impl State {
     pub fn actor_obligations(&self) -> usize {
         self.crew.len() + self.officers.len()
     }
+    pub fn forgive(&mut self) -> Result<(), NetworkError> {
+        self.wanted.forgive();
+        self.search.update([0.; 2], None, 0., false)?;
+        for car in &mut self.cars {
+            car.calm = true;
+        }
+        Ok(())
+    }
     pub fn reset_for_arrival(&mut self) -> Result<(), NetworkError> {
         // Source teleportTo releases these actual owners outside update(),
         // before the next finite-body census. Preserve their full-ID retirement
@@ -490,6 +508,7 @@ impl State {
         self.cars.clear();
         self.pending = None;
         self.pending_chaser = None;
+        self.air=None;self.air_credit=None;self.officer_credit=None;self.response_credit=None;self.block=None;self.response_demand=None;self.response_wait=None;
         self.send_t = None;
         self.wanted.reset_scene();
         self.search.update([0.; 2], None, 0., false)?;
@@ -897,15 +916,16 @@ impl State {
             || !frame.dt.is_finite()
             || !(0. ..=0.05).contains(&frame.dt)
             || !frame.dim.is_finite()
-            || self.last_stamp.is_some_and(|s| frame.stamp <= s)&&!self.air_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.response_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)
+            || self.last_stamp.is_some_and(|s| frame.stamp <= s)&&!self.air_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.response_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)&&!self.officer_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)
         {
             return Err(NetworkError::Invalid("police actual frame owner/stamp"));
         }
         frame.target.validate()?;
+        if self.officer_credit.is_some(){return self.step_officers(&mut frame,traffic,motion,self.officer_credit.as_ref().unwrap().policy,random,on_busted);}
         if self.response_credit.is_some(){return self.finish_response(&mut frame,traffic,motion,pictures,random,on_busted);}
         if let Some(prefix)=&self.air_credit{
             if prefix.epoch!=frame.epoch||prefix.stamp!=frame.stamp||prefix.dt!=frame.dt||prefix.target.point!=frame.target.point||prefix.target.velocity!=frame.target.velocity{return Err(NetworkError::Invalid("police air retained prefix owner"));}
-            let policy=prefix.policy;return self.finish_air_and_officers(&mut frame,traffic,motion,pictures,policy,random,on_busted);
+            let policy=prefix.policy;frame.guns=prefix.guns;return self.finish_air_and_officers(&mut frame,traffic,motion,pictures,policy,random,on_busted);
         }
         if self.sight_support(traffic, frame.environment.world(), frame.coverage, frame.target.point, frame.crowd)?.is_some() {
             self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
@@ -995,9 +1015,9 @@ impl State {
             frame.dt,
             !self.wanted.seen() && self.wanted.heat() > 0.,
         )?;
-        if self.wanted.stars() > MAX_SUPPORTED_STARS {
+        if self.wanted.stars() > self.response_stars {
             return Err(NetworkError::Invalid(
-                "three-plus-star police consumers remain required",
+                "police response exceeds the actual backend admission",
             ));
         }
         let response = police::response(self.wanted.stars())?;
@@ -1070,7 +1090,7 @@ impl State {
             for (i,c) in self.cars.iter().enumerate(){if !c.wrecked&&!c.calm&&c.block.is_none(){let distance=distance([c.vehicle.car.x,c.vehicle.car.y],policy.goal.point);if distance>far{far=distance;selected=Some(i);}}}
             if let Some(index)=selected{self.cars[index].calm=true;}
         }
-        self.response_credit=Some(response::Prefix::new(frame.epoch,frame.stamp,frame.dt,frame.target,policy));
+        self.response_credit=Some(response::Prefix::new(frame.epoch,frame.stamp,frame.dt,frame.target,policy,frame.guns,frame.conditions));
         self.finish_response(frame,traffic,motion,pictures,random,on_busted)
     }
     #[allow(clippy::too_many_arguments)]
@@ -1223,7 +1243,7 @@ impl State {
             }
         }
         self.finish_cars(frame,traffic,random)?;
-        self.air_credit=Some(AirPrefix{epoch:frame.epoch,stamp:frame.stamp,dt:frame.dt,target:frame.target,policy});
+        self.air_credit=Some(AirPrefix{epoch:frame.epoch,stamp:frame.stamp,dt:frame.dt,target:frame.target,policy,guns:frame.guns});
         self.finish_air_and_officers(frame,traffic,motion,pictures,policy,random,on_busted)
     }
     #[allow(clippy::too_many_arguments)]
@@ -1254,10 +1274,11 @@ impl State {
     }
     pub(crate) fn air(&self)->Option<&air::State>{self.air.as_deref()}
     pub(crate) fn response_demand(&self)->Option<Point>{self.response_demand}
+    pub(crate) fn shot_readiness(&mut self,point:Option<Point>){self.response_demand=point;}
     pub(crate) fn air_mut(&mut self)->Option<&mut air::State>{self.air.as_deref_mut()}
-    pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()||self.response_credit.is_some()}
-    pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.response_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
-    pub(crate) fn air_frame_target(&self)->Option<Target>{self.response_credit.as_ref().map(|p|p.target).or_else(||self.air_credit.as_ref().map(|p|p.target))}
+    pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()||self.response_credit.is_some()||self.officer_credit.is_some()}
+    pub(crate) fn air_credit_matches(&self,epoch:u32,dt:f64)->bool{self.air_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.response_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)||self.officer_credit.as_ref().is_some_and(|p|p.epoch==epoch&&p.dt==dt)}
+    pub(crate) fn air_frame_target(&self)->Option<Target>{self.response_credit.as_ref().map(|p|p.target).or_else(||self.air_credit.as_ref().map(|p|p.target)).or_else(||self.officer_credit.as_ref().map(|p|p.target))}
     fn spawn_chaser<E: Environment, H: HostBodies>(
         &mut self,
         frame: &Frame<'_, E, H>,
@@ -1434,7 +1455,45 @@ impl State {
             &mut dyn FnMut() -> f64,
         ) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
-        let mut i = 0;
+        let mut credit = self.officer_credit.take().unwrap_or(OfficerPrefix {
+            epoch: frame.epoch,
+            stamp: frame.stamp,
+            dt: frame.dt,
+            target: frame.target,
+            policy,
+            guns: frame.guns,
+            index: 0,
+            target_key: frame.target.in_car.then(|| frame.bodies.controlled_key()),
+            shot: None,
+        });
+        if credit.epoch != frame.epoch || credit.stamp != frame.stamp || credit.dt != frame.dt {
+            self.officer_credit = Some(credit);
+            return Err(NetworkError::Invalid("Source officer retained frame"));
+        }
+        frame.target = credit.target;
+        frame.guns = credit.guns;
+        self.hold = None;
+        let mut i = credit.index;
+        if let Some((person, shot)) = credit.shot {
+            match on_busted(
+                self,
+                frame.bodies,
+                frame.crowd,
+                traffic,
+                motion,
+                Effect::Shot { person, shot },
+                random,
+            ) {
+                Err(NetworkError::Invalid("police shot recovery source pending")) => {
+                    self.hold = Some(NetworkError::Invalid("police shot recovery source pending"));
+                    self.officer_credit = Some(credit);
+                    return Ok(());
+                }
+                result => result?,
+            }
+            credit.shot = None;
+            i += 1;
+        }
         while i < self.officers.len() {
             let mut snapshots = [None; MAX_OFFICERS];
             for (to, o) in snapshots.iter_mut().zip(&self.officers) {
@@ -1472,7 +1531,9 @@ impl State {
             // timers, random choices or axis movement can change this actor.
             let goal = if o.state.back {
                 [own.car.x, own.car.y]
-            } else if let Some(post)=o.state.post().filter(|_|distance(o.actor.point,policy.goal.point)>30.||frame.target.speed>2.) {
+            } else if let Some(post) = o.state.post().filter(|_| {
+                distance(o.actor.point, policy.goal.point) > 30. || frame.target.speed > 2.
+            }) {
                 post
             } else {
                 policy.goal.point
@@ -1484,16 +1545,27 @@ impl State {
                 continue;
             }
             o.held = false;
-            let target_car = frame
-                .target
-                .in_car
-                .then(|| {
-                    frame
-                        .bodies
-                        .body(frame.bodies.controlled_key())
-                        .map(|b| b.car)
+            // The Source target keeps its actual Car reference through a
+            // synchronous wasted/exit callback. Control may now belong to a
+            // different role; resolve the retained SAME full key instead.
+            let target_car = credit.target_key.and_then(|key| {
+                frame.bodies.body(key).map(|body| body.car).or_else(|| {
+                    if let native_motion::Key::City(id) = key {
+                        traffic
+                            .vehicle(id)
+                            .or_else(|| motion.vehicle(id))
+                            .or_else(|| {
+                                self.cars
+                                    .iter()
+                                    .find(|c| c.vehicle.id() == id)
+                                    .map(|c| &c.vehicle)
+                            })
+                            .map(|vehicle| &vehicle.car)
+                    } else {
+                        None
+                    }
                 })
-                .flatten();
+            });
             if frame.target.in_car && target_car.is_none() {
                 return Err(NetworkError::Invalid("officer actual controlled body"));
             }
@@ -1553,11 +1625,36 @@ impl State {
                     frame.crowd,
                     traffic,
                     motion,
-                    Effect::Busted{person:id,tackled},
+                    Effect::Busted {
+                        person: id,
+                        tackled,
+                    },
                     random,
                 )?;
             }
-            if let Some(shot)=outcome.shot{self.emit(Event::Shot{person:id,shot})?;on_busted(self,frame.bodies,frame.crowd,traffic,motion,Effect::Shot{person:id,shot},random)?;}
+            if let Some(shot) = outcome.shot {
+                self.emit(Event::Shot { person: id, shot })?;
+                credit.index = i;
+                credit.shot = Some((id, shot));
+                match on_busted(
+                    self,
+                    frame.bodies,
+                    frame.crowd,
+                    traffic,
+                    motion,
+                    Effect::Shot { person: id, shot },
+                    random,
+                ) {
+                    Err(NetworkError::Invalid("police shot recovery source pending")) => {
+                        self.hold =
+                            Some(NetworkError::Invalid("police shot recovery source pending"));
+                        self.officer_credit = Some(credit);
+                        return Ok(());
+                    }
+                    result => result?,
+                }
+                credit.shot = None;
+            }
             if outcome.returned {
                 let c = self
                     .cars
@@ -1572,7 +1669,7 @@ impl State {
                     .controller
                     .release(&self.assets.role(role).source)
                     .map_err(|_| NetworkError::Invalid("police returning figure"))?;
-                #[cfg(feature="rapier-physics")]
+                #[cfg(feature = "rapier-physics")]
                 self.r2_people.retired(officer.id());
                 self.controllers[role].push(officer.controller);
                 self.crew.push(Crew {
@@ -1585,7 +1682,7 @@ impl State {
             if outcome.gone {
                 let mut officer = self.officers.remove(i);
                 let role = officer.role();
-                #[cfg(feature="rapier-physics")]
+                #[cfg(feature = "rapier-physics")]
                 self.r2_people.retired(officer.id());
                 officer
                     .controller
@@ -2163,4 +2260,207 @@ mod arrival_retirement_tests {
             reused.id()
         );
     }
+    #[test]
+    fn actual_shot_choice_waits_then_resumes_remaining_officers_once() {
+        struct Pavement;
+        impl Ground for Pavement {
+            fn height(&self, _: f64, _: f64) -> f64 {
+                0.
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                false
+            }
+        }
+        impl Environment for Pavement {
+            type World = Self;
+            fn world(&self) -> &Self {
+                self
+            }
+            fn offscreen(&self, _: Point) -> bool {
+                false
+            }
+            fn foot_scope(&self, _: Point, _: Point) -> Result<(), NetworkError> {
+                Ok(())
+            }
+            fn red_against(&self, _: Point, _: f64, _: f64) -> Result<bool, NetworkError> {
+                Ok(false)
+            }
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+        let assets = runtime
+            .block_on(Assets::prepare(
+                &crate::assets::Assets::new(public.to_str().unwrap()).unwrap(),
+            ))
+            .unwrap();
+        let nav = Navigation::default();
+        let ids = CityIds::new(nav.drive.budget(), 1024).unwrap();
+        let mut traffic = NativeTraffic::new(&nav.drive, ids.clone(), Default::default()).unwrap();
+        let mut motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let mut state = State::new(&nav, &traffic, &motion, assets, 9.).unwrap();
+        for y in [0., 3.] {
+            let constructor = sop_core::traffic::PoliceConstructor::at_roadblock(
+                &nav.drive,
+                police::roadblock::Placed {
+                    point: [0., y],
+                    heading: 0.,
+                },
+                &mut || 0.25,
+            )
+            .unwrap();
+            let mut support = Support::default();
+            support.track(&Pavement, 0., y);
+            let vehicle = constructor.adopt(&nav.drive, &ids, support).unwrap();
+            let id = vehicle.id();
+            state.reserve_crew(id).unwrap();
+            state.enlist(vehicle, &Pavement).unwrap();
+            state
+                .get_out_owned(state.cars.len() - 1, &traffic, &Pavement)
+                .unwrap();
+        }
+        assert_eq!(state.officers.len(), 2);
+        let first = state.officers[0].id();
+        let second = state.officers[1].id();
+        assert_ne!(first, second);
+        let data = std::env::var_os("SOP_NATIVE_DATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| public.join("data/praha_now"));
+        let index =
+            sop_world::MapIndex::decode(&std::fs::read(data.join("index.json")).unwrap()).unwrap();
+        let coverage = Coverage::new(&index);
+        let mut game = sop_core::play::Game::default();
+        let mut crowd = NativeCrowd::new(&nav.walk, ids, 1).unwrap();
+        let target = Target {
+            point: [12., 0.],
+            z: 0.,
+            level: 0,
+            velocity: [0.; 2],
+            speed: 0.,
+            in_car: false,
+            air: false,
+            riding: false,
+            duty: false,
+        };
+        let policy = police::Step {
+            stars_before: 3,
+            seen: true,
+            goal: target,
+            moved: 0.,
+            speeding_noticed: false,
+            star_lost: false,
+            delivered_reports: 0,
+        };
+        let draws = std::cell::Cell::new(0usize);
+        let mut random = || {
+            draws.set(draws.get() + 1);
+            0.25
+        };
+        let mut sealed = None;
+        let mut completed = Vec::new();
+        let mut stamp = 0;
+        while sealed.is_none() {
+            stamp += 1;
+            assert!(stamp < 180);
+            let mut frame = Frame {
+                epoch: 1,
+                guns: Default::default(),
+                mass: &mut |proof, car| {
+                    if proof.authenticates(car) {
+                        Ok(())
+                    } else {
+                        Err(NetworkError::Invalid("test Source mass identity"))
+                    }
+                },
+                retirement: None,
+                environment: &Pavement,
+                bodies: &mut game,
+                navigation: &nav,
+                coverage: &coverage,
+                crowd: &mut crowd,
+                target,
+                dt: 1. / 60.,
+                stamp,
+                dim: 0.,
+                conditions: Default::default(),
+                protected_ids: 0,
+            };
+            state
+                .step_officers(
+                    &mut frame,
+                    &mut traffic,
+                    &mut motion,
+                    policy,
+                    &mut random,
+                    &mut |_, _, _, _, _, effect, _| {
+                        let Effect::Shot { person, shot } = effect else {
+                            panic!("unexpected arrest");
+                        };
+                        assert_eq!(person, first);
+                        sealed = Some((shot, draws.get()));
+                        Err(NetworkError::Invalid("police shot recovery source pending"))
+                    },
+                )
+                .unwrap();
+        }
+        assert!(state.air_pending());
+        let first_policy = format!("{:?}", state.officers[0].state);
+        let mut frame = Frame {
+            epoch: 1,
+            guns: Default::default(),
+            mass: &mut |proof, car| {
+                if proof.authenticates(car) {
+                    Ok(())
+                } else {
+                    Err(NetworkError::Invalid("test Source mass identity"))
+                }
+            },
+            retirement: None,
+            environment: &Pavement,
+            bodies: &mut game,
+            navigation: &nav,
+            coverage: &coverage,
+            crowd: &mut crowd,
+            target,
+            dt: 1. / 60.,
+            stamp,
+            dim: 0.,
+            conditions: Default::default(),
+            protected_ids: 0,
+        };
+        state
+            .step_officers(
+                &mut frame,
+                &mut traffic,
+                &mut motion,
+                policy,
+                &mut random,
+                &mut |_, _, _, _, _, effect, _| {
+                    let Effect::Shot { person, shot } = effect else {
+                        panic!("unexpected arrest");
+                    };
+                    if person == first {
+                        assert_eq!(draws.get(), sealed.unwrap().1);
+                        assert_eq!(
+                            serde_json::to_value(shot).unwrap(),
+                            serde_json::to_value(sealed.unwrap().0).unwrap()
+                        );
+                    }
+                    completed.push(person);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(completed, [first, second]);
+        assert!(!state.air_pending());
+        assert_eq!(format!("{:?}", state.officers[0].state), first_policy);
+        assert_eq!(
+            state
+                .events
+                .iter()
+                .filter(|e| matches!(e, Event::Shot { .. }))
+                .count(),
+            2
+        );
+    }
+
 }

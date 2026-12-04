@@ -56,7 +56,7 @@ pub const TRACERS: usize = 24;
 struct Trace { shot: Shot, length: f64, age: f64 }
 #[derive(Default)]
 pub struct Tracers { traces: [Option<Trace>;TRACERS], len: usize }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct TracePicture {
     pub head:[f64;3],pub heading:f64,pub streak:f64,
     pub muzzle:[f64;3],pub flash:f64,

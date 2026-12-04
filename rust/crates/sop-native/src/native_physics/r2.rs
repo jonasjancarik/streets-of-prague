@@ -8,6 +8,7 @@ use super::{
 use rapier3d_f64::math::Vector;
 #[path="fire_effects.rs"]
 mod fire_effects;
+#[path="police_mass_effect.rs"]mod police_mass_effect;
 use sop_core::{
     driving::{Car, Controls, motion},
     play::native_car,

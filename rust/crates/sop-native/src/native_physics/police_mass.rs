@@ -27,6 +27,30 @@ impl Hatch {
         epoch: u64,
         id: sop_core::city_identity::CityActorId,
     ) -> Result<(), Error> {
+        self.sync_mass(backend, car, epoch, id, false)
+    }
+    pub(in crate::native_physics) fn sync_roadblock_transition(
+        &mut self,
+        effect: sop_core::police::roadblock::MassEffect,
+        backend: &mut Backend,
+        car: &Car,
+        epoch: u64,
+        id: sop_core::city_identity::CityActorId,
+    ) -> Result<(), Error> {
+        let (key, owner) = effect.owner();
+        if u64::from(key.epoch) != epoch || owner != id || !effect.authenticates(car) {
+            return Err(Error::ForeignSource);
+        }
+        self.sync_mass(backend, car, epoch, id, !effect.parked())
+    }
+    fn sync_mass(
+        &mut self,
+        backend: &mut Backend,
+        car: &Car,
+        epoch: u64,
+        id: sop_core::city_identity::CityActorId,
+        clearing: bool,
+    ) -> Result<(), Error> {
         let mass = car.mass();
         let canonical = self.spec.mass;
         if !self.matches(car) || !mass.is_finite() || mass <= 0. {
@@ -40,7 +64,7 @@ impl Hatch {
             {
                 return Err(Error::ForeignSource);
             }
-        } else if mass != canonical {
+        } else if mass != canonical || self.mass != canonical && !clearing {
             return Err(Error::ForeignSource);
         }
         if mass == self.mass {
@@ -127,8 +151,8 @@ mod tests {
         let collider = controller.vehicle.collider_handle();
         let base = backend.world.colliders[collider].mass_properties();
         let pose = *backend.world.bodies[handle].position();
-        let linear = *backend.world.bodies[handle].linvel();
-        let angular = *backend.world.bodies[handle].angvel();
+        let linear = backend.world.bodies[handle].linvel();
+        let angular = backend.world.bodies[handle].angvel();
         let mut block = Block::new(
             Key {
                 epoch: 7,
@@ -144,7 +168,7 @@ mod tests {
         )
         .unwrap();
         let stand = block.stand(&car, owner.id()).unwrap();
-        car.park_from_roadblock(stand).unwrap();
+        let stand = car.park_from_roadblock(stand).unwrap();
         let canonical = car.four_wheel().unwrap().physical_spec.mass;
         assert_eq!(car.mass(), canonical * 1.6);
         assert!(
@@ -159,12 +183,12 @@ mod tests {
         );
         assert_eq!(backend.world.colliders[collider].mass_properties(), base);
         controller
-            .sync_source_mass(&mut backend, &car, 7, owner.id())
+            .sync_roadblock_transition(stand, &mut backend, &car, 7, owner.id())
             .unwrap();
         assert!((backend.world.bodies[handle].mass() - canonical * 1.6).abs() < 1e-8);
         assert_eq!(backend.world.bodies[handle].position(), &pose);
-        assert_eq!(backend.world.bodies[handle].linvel(), &linear);
-        assert_eq!(backend.world.bodies[handle].angvel(), &angular);
+        assert_eq!(backend.world.bodies[handle].linvel(), linear);
+        assert_eq!(backend.world.bodies[handle].angvel(), angular);
         assert_eq!(
             backend.world.colliders[collider]
                 .mass_properties()
@@ -173,10 +197,11 @@ mod tests {
         );
         assert_eq!(backend.world.bodies.len(), 1);
         assert!(block.advance(1. / 60., 0., [0., 0.]).unwrap());
-        car.clear_from_roadblock(block.release(owner.id()).unwrap())
+        let clear = car
+            .clear_from_roadblock(block.release(owner.id()).unwrap())
             .unwrap();
         controller
-            .sync_source_mass(&mut backend, &car, 7, owner.id())
+            .sync_roadblock_transition(clear, &mut backend, &car, 7, owner.id())
             .unwrap();
         assert_eq!(backend.world.colliders[collider].mass_properties(), base);
         assert_eq!(backend.world.bodies[handle].position(), &pose);

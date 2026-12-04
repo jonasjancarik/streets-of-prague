@@ -422,22 +422,22 @@ impl native_police::arrest::Transitions for Transitions<'_> {
         Ok(())
     }
 }
+/// Police flight's render-only Source heightAt oracle. Tiles.terrainAt
+/// explicitly returns0 for a known absent/outside tile; indexed missing data
+/// still requires actual preparation. This never supplies a physical floor.
+fn source_air_surface(world:&GroundView<'_>,coverage:&sop_world::streaming::Coverage,point:[f64;2])->Result<Option<f64>,NetworkError>{
+    if !point.into_iter().all(f64::is_finite){return Err(NetworkError::Invalid("police air surface coordinates"));}
+    if coverage.at(point).is_none(){return Ok(Some(0.));}
+    if !world.ready(point[0],point[1]){return Ok(None);}
+    let (_,height)=sop_core::support::guess(world,point[0],point[1]);
+    if !height.is_finite(){return Err(NetworkError::Invalid("police air actual surface"));}Ok(Some(height))
+}
 impl<'a, 'b> native_police::Environment for Environment<'a, 'b> {
     type World = GroundView<'b>;
     fn world(&self) -> &Self::World {
         self.world
     }
-    fn air_height(&self, point:[f64;2])->Result<Option<f64>,NetworkError>{
-        if !point.into_iter().all(f64::is_finite)||self.stream.coverage.at(point).is_none(){
-            return Err(NetworkError::Invalid("police air surface outside actual map"));
-        }
-        if !self.world.ready(point[0],point[1]){return Ok(None);}
-        // Source Helicopters calls ground(x,y) without an actor. That is
-        // Tiles.heightAt -> surfaceAt -> guess, not the player Chopper roof query.
-        let (_,height)=sop_core::support::guess(self.world,point[0],point[1]);
-        if !height.is_finite(){return Err(NetworkError::Invalid("police air actual surface"));}
-        Ok(Some(height))
-    }
+    fn air_height(&self,point:[f64;2])->Result<Option<f64>,NetworkError>{source_air_surface(self.world,&self.stream.coverage,point)}
     fn track_near(&self,point:[f64;2],radius:f64)->Result<Option<bool>,NetworkError>{let Some(tracks)=self.tracks.filter(|t|t.owns(self.stream.index()))else{return Ok(None);};tracks.near(point,radius).map(Some)}
     fn offscreen(&self, p: [f64; 2]) -> bool {
         (p[0] - self.camera.eye[0]).hypot(p[1] + self.camera.eye[2]) > self.radius
@@ -473,6 +473,21 @@ impl<'a, 'b> native_police::Environment for Environment<'a, 'b> {
             ))?
             .against(p, h, far, self.clock)
             .map_err(|_| NetworkError::Invalid("actual police signal gathering unavailable"))
+    }
+}
+impl Environment<'_,'_>{
+    /// Same actual foot-scope query, exposing the first missing indexed tile
+    /// for a retained synchronous callback instead of mutating and then failing.
+    pub(crate) fn callback_scope(&self,a:[f64;2],b:[f64;2])->Result<Option<[f64;2]>,NetworkError>{
+        match native_police::Environment::foot_scope(self,a,b){
+            Ok(())=>Ok(None),
+            Err(NetworkError::Invalid("police foot collision coverage unavailable"))=>{
+                let nearby=self.nearby.ok_or(NetworkError::Invalid("police callback scope owner"))?.borrow();
+                let id=nearby.entries().iter().map(|(_,id)|*id).find(|id|!self.stream.cache.playable(*id)).ok_or(NetworkError::Invalid("police callback missing tile witness"))?;
+                let index=self.stream.index();Ok(Some([(f64::from(id.0)+0.5)*index.tile-index.origin[0],(f64::from(id.1)+0.5)*index.tile-index.origin[1]]))
+            }
+            Err(error)=>Err(error),
+        }
     }
 }
 impl App {
@@ -623,6 +638,7 @@ impl App {
             self.launched.elapsed().as_secs_f64(),
         );
         let life_size = self.render_life_size();
+        let air_detail=self.render_detail();
         let (
             Some(owner),
             Some(view),
@@ -631,6 +647,7 @@ impl App {
             Some(mvp),
             Some(gpu),
             Some(camera),
+            Some(stream),
         ) = (
             &mut self.police.owner,
             &mut self.police.view,
@@ -639,6 +656,7 @@ impl App {
             &self.mvp,
             &mut self.gpu,
             self.camera,
+            &self.streaming,
         )
         else {
             return Ok(());
@@ -648,7 +666,7 @@ impl App {
         {
             return Ok(());
         }
-        let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        let world = GroundView::new(&mvp.world, Some(stream));
         let night = self.progress.clock.night();
         let assets=owner.assets().clone();
         let door_dt = if self.game.paused { 0. } else { dt };
@@ -684,7 +702,7 @@ impl App {
                 // existing metro few-model consumer): 60m *1.25, 1.15 KEEP.
                 let reach=60.*1.25*if entry.detailed{1.15}else{1.};
                 let distance=(camera.eye[0]-state.point[0]).powi(2)+(camera.eye[1]-state.z).powi(2)+(camera.eye[2]+state.point[1]).powi(2);
-                entry.detailed=life_size&&distance<reach*reach;
+                entry.detailed=air_detail&&distance<reach*reach;
                 self.police.air_inputs.push(sop_render::police_air::Instance{key:(u64::from(entry.key.epoch)<<32)|u64::from(entry.key.serial),state,street:entry.detailed});
             }
             gpu.renderer.update_police_air(&assets.air,&self.police.air_inputs)?;
@@ -693,8 +711,7 @@ impl App {
         if let Some(air)=owner.air()&&let Some(target)=air.target(){
             for entry in air.entries(){if let Some(point)=entry.aircraft.searchlight(target,self.weather.borrow().time)?{
                 anyhow::ensure!(spot.is_none(),"Source HELIS watching count");
-                if !world.ready(point[0],point[1]){continue;}
-                let height=sop_core::support::guess(&world,point[0],point[1]).1;
+                let Some(height)=source_air_surface(&world,&stream.coverage,point)?else{continue;};
                 anyhow::ensure!(height.is_finite(),"actual searchlight surface");
                 let state=entry.aircraft.snapshot();let sky=self.sky_state.context("searchlight actual sky frame")?;
                 spot=Some(sop_render::police_air::Spot{origin:[state.point[0],state.point[1],state.z+0.75],target:[point[0],point[1],height],night:sky.lighting.dark,murk:sky.atmosphere.murk});
@@ -855,7 +872,7 @@ impl App {
                     motion,
                     assets.clone(),
                     self.police.heat,
-                )?;
+                )?.with_r2_response(self.options.rapier_r2);
                 let arrest = native_police::arrest::Scene::new(
                     stream.index().clone(),
                     prepared.footfall.clone(),

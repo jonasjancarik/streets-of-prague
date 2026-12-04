@@ -81,6 +81,15 @@ impl RecoveryEffects for Effects<'_> {
         Ok(TeleportOutcome::Pending)
     }
 }
+struct LiveEffects<'a,F>{random:&'a mut dyn FnMut()->f64,emit:&'a mut F,wasted:&'a mut u64,killed:&'a mut u64}
+impl<F> RecoveryEffects for LiveEffects<'_,F> where F:FnMut(Action,RecoveryState,&mut dyn FnMut()->f64)->Result<(),sop_core::network::NetworkError>{
+ type Error=sop_core::network::NetworkError;
+ fn random(&mut self)->f64{(self.random)()}
+ fn emit(&mut self,action:Action,state:RecoveryState)->Result<(),Self::Error>{
+  match action{Action::IncrementWasted=>*self.wasted=self.wasted.checked_add(1).ok_or(Self::Error::Limit("wasted counter"))?,Action::TelemetryKilled=>*self.killed=self.killed.checked_add(1).ok_or(Self::Error::Limit("killed counter"))?,_ => (self.emit)(action,state,self.random)?}Ok(())
+ }
+ fn teleport(&mut self,_:HospitalTarget,_:RecoveryState)->Result<TeleportOutcome,Self::Error>{Err(Self::Error::Invalid("injury callback cannot initiate recovery teleport"))}
+}
 impl Recovery {
     fn effects<'a>(&'a mut self, game: &'a mut Game, random: &'a mut SessionRandom) -> Effects<'a> {
         Effects {
@@ -220,6 +229,43 @@ impl Recovery {
         self.state = state;
         outcome.map_err(|e| anyhow::anyhow!("{e}"))?;
         Ok(())
+    }
+    /// Actual service callbacks run synchronously in Source order before the
+    /// death knock consumes its two session draws. Callers must certify their
+    /// chosen exit support before entering this mutating operation.
+    #[allow(clippy::too_many_arguments,reason="Actual Health, source stream and live activity capabilities stay explicit")]
+    pub(crate) fn hurt_live(
+        &mut self,
+        health: &mut sop_core::health::Health,
+        points: f64,
+        context: Context,
+        capabilities: Capabilities,
+        random: &mut dyn FnMut() -> f64,
+        emit: &mut impl FnMut(
+            Action,
+            RecoveryState,
+            &mut dyn FnMut() -> f64,
+        ) -> Result<(), sop_core::network::NetworkError>,
+    ) -> Result<(), sop_core::network::NetworkError> {
+        let mut state = self.state;
+        let result = state.hurt(
+            health,
+            points,
+            false,
+            context,
+            capabilities,
+            &mut LiveEffects {
+                random,
+                emit,
+                wasted: &mut self.wasted,
+                killed: &mut self.killed_events,
+            },
+        );
+        self.state = state;
+        result.map(|_| ()).map_err(|error| match error {
+            sop_app::recovery::RecoveryError::Effect(error) => error,
+            _ => sop_core::network::NetworkError::Invalid("actual live recovery dependency"),
+        })
     }
     pub fn status(&self, random: &SessionRandom) -> serde_json::Value {
         serde_json::json!({"frozen":self.state.frozen,"wasted_in":self.state.wasted_t,"wasted":self.wasted,"killed_events":self.killed_events,"random_draws":random.draws(),"hospital":self.pending.map(|h|serde_json::json!({"id":h.id,"name":h.name,"target":h.local}))})

@@ -521,3 +521,66 @@ impl NativePlayerVehicle {
         Ok(outcome)
     }
 }
+
+/// Read-only execution of the SAME ordinary exit query. It records only the
+/// first actual missing sample, never guesses another exit or consumes RNG.
+pub(crate) fn exit_readiness(game: &Game, world: &impl Ground) -> Result<Option<[f64; 2]>, Error> {
+    let query = ExitQuery {
+        world,
+        missing: std::cell::Cell::new(None),
+    };
+    match prepare_exit(game, &query) {
+        Ok(_) => Ok(None),
+        Err(Error::Unready) => query.missing.get().map(Some).ok_or(Error::Unready),
+        Err(error) => Err(error),
+    }
+}
+struct ExitQuery<'a,G>{world:&'a G,missing:std::cell::Cell<Option<[f64;2]>>}
+impl<G:Ground> Ground for ExitQuery<'_,G> {
+    fn ready_region(&self, bounds:[[f64;2];2])->bool {self.world.ready_region(bounds)}
+    fn height(&self, x: f64, y: f64) -> f64 {
+        self.world.height(x, y)
+    }
+    fn solid(&self, x: f64, y: f64) -> bool {
+        self.world.solid(x, y)
+    }
+    fn ready(&self, x: f64, y: f64) -> bool {
+        let ready=self.world.ready(x,y);if !ready&&self.missing.get().is_none(){self.missing.set(Some([x,y]));}ready
+    }
+    fn road_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.world.road_at(x, y)
+    }
+    fn terrain_height(&self, x: f64, y: f64) -> f64 {
+        self.world.terrain_height(x, y)
+    }
+    fn water_at(&self, x: f64, y: f64) -> Option<bool> {
+        self.world.water_at(x, y)
+    }
+    fn water_height(&self, x: f64, y: f64) -> f64 {
+        self.world.water_height(x, y)
+    }
+    fn rooftop_at(&self, x: f64, y: f64) -> f64 {
+        self.world.rooftop_at(x, y)
+    }
+    fn level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.world.level_height(x, y, level)
+    }
+    fn raw_level_height(&self, x: f64, y: f64, level: i32) -> f64 {
+        self.world.raw_level_height(x, y, level)
+    }
+    fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+        self.world.each_level(x, y, visit)
+    }
+    fn has_levels(&self, x: f64, y: f64) -> bool {
+        self.world.has_levels(x, y)
+    }
+    fn base_cell(&self, x: f64, y: f64) -> u8 {
+        self.world.base_cell(x, y)
+    }
+    fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
+        self.world.cell_at(x, y, level, z)
+    }
+    fn revision(&self, x: f64, y: f64) -> u64 {
+        self.world.revision(x, y)
+    }
+}

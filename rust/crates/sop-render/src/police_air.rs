@@ -158,8 +158,9 @@ impl Ready {
     }
 }
 impl Renderer {
-    /// Host must hold both actual GPU bytes (including geometry-upload overlap)
-    /// and coordinator_bytes under its same cache owner BEFORE this allocation.
+    /// Host holds actual CPU coordinator and upload overlap under its cache
+    /// before allocation. GPU resources retain the existing device/presentation
+    /// admission; their independent byte invoice is not a cache GPU debit.
     pub async fn prepare_police_air(
         &self,
         source: &PreparedPoliceAir,

@@ -16,6 +16,9 @@ pub(super) struct Prefix {
     pub dt: f64,
     pub target: Target,
     policy: police::Step,
+    guns: police::GunDifficulty,
+    conditions: RoadConditions,
+    candidate_checked: bool,
     stage: Stage,
     ahead: Option<Ahead>,
     index: usize,
@@ -34,13 +37,28 @@ struct CutCursor {
     tries: usize,
 }
 impl Prefix {
-    pub fn new(epoch: u32, stamp: u64, dt: f64, target: Target, policy: police::Step) -> Self {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Original Source response frame retains rule and road-condition snapshots"
+    )]
+    pub fn new(
+        epoch: u32,
+        stamp: u64,
+        dt: f64,
+        target: Target,
+        policy: police::Step,
+        guns: police::GunDifficulty,
+        conditions: RoadConditions,
+    ) -> Self {
         Self {
             epoch,
             stamp,
             dt,
             target,
             policy,
+            guns,
+            conditions,
+            candidate_checked: false,
             stage: Stage::Begin,
             ahead: None,
             index: 0,
@@ -206,13 +224,15 @@ impl State {
             return Err(NetworkError::Invalid("Source response frame changed"));
         }
         frame.target = prefix.target;
+        frame.guns = prefix.guns;
+        frame.conditions = prefix.conditions;
         self.response_demand = None;
         self.response_wait = None;
         loop {
             match prefix.stage {
                 Stage::Begin => {
                     self.block_t -= prefix.dt;
-                    self.tend_block(frame, traffic)?;
+                    self.tend_block(frame, traffic, motion)?;
                     prefix.stage = Stage::Blocks;
                     if self.block.is_some() || self.block_t >= 0. {
                         prefix.stage = Stage::CutsBegin;
@@ -230,7 +250,7 @@ impl State {
                 }
                 Stage::Blocks => {
                     if prefix.ahead.is_none() {
-                        prefix.ahead = Some(self.routes.ahead(
+                        match self.routes.ahead(
                             frame.navigation,
                             frame.coverage,
                             prefix.target.point,
@@ -238,7 +258,16 @@ impl State {
                             false,
                             110.,
                             330.,
-                        )?);
+                        ) {
+                            Ok(ahead) => prefix.ahead = Some(ahead),
+                            Err(e) if unavailable(e) => {
+                                self.hold = Some(e);
+                                self.response_wait = Some("roadblock_actual_route_metadata");
+                                self.response_credit = Some(prefix);
+                                return Ok(());
+                            }
+                            Err(e) => return Err(e),
+                        }
                     }
                     let Some(spot) = prefix
                         .ahead
@@ -252,8 +281,9 @@ impl State {
                         prefix.ahead = None;
                         continue;
                     };
-                    if !frame.environment.offscreen(spot.point)
-                        || distance(spot.point, prefix.target.point) < 77.
+                    if !prefix.candidate_checked
+                        && (!frame.environment.offscreen(spot.point)
+                            || distance(spot.point, prefix.target.point) < 77.)
                     {
                         prefix.index += 1;
                         continue;
@@ -263,6 +293,7 @@ impl State {
                         prefix.ahead = None;
                         continue;
                     }
+                    prefix.candidate_checked = true;
                     match placement(
                         spot,
                         roadblock::tier(self.wanted.stars())?,
@@ -281,6 +312,7 @@ impl State {
                         Placement::Blocked => {
                             prefix.index += 1;
                             prefix.tried += 1;
+                            prefix.candidate_checked = false;
                         }
                         Placement::Ready(layout) => {
                             self.setup_block(frame, traffic, pictures, spot, &layout, random)?;
@@ -321,7 +353,7 @@ impl State {
     }
     fn setup_block<E: Environment, H: HostBodies>(
         &mut self,
-        frame: &Frame<'_, E, H>,
+        frame: &mut Frame<'_, E, H>,
         traffic: &NativeTraffic,
         pictures: &impl Pictures,
         spot: Spot,
@@ -382,9 +414,10 @@ impl State {
                     .map_err(|_| NetworkError::Invalid("Source block authentic ram"))?;
             }
             let id = vehicle.id();
-            vehicle
+            let mass = vehicle
                 .car
                 .park_from_roadblock(block.stand(&vehicle.car, id)?)?;
+            (frame.mass)(mass, &vehicle.car)?;
             self.crew.push(Crew {
                 car: id,
                 lease: self.ids.allocate_reserved(&mut ids)?,
@@ -441,8 +474,9 @@ impl State {
     }
     fn tend_block<E: Environment, H: HostBodies>(
         &mut self,
-        frame: &Frame<'_, E, H>,
-        _traffic: &NativeTraffic,
+        frame: &mut Frame<'_, E, H>,
+        traffic: &NativeTraffic,
+        motion: &native_motion::NativeMotion,
     ) -> Result<(), NetworkError> {
         let Some(mut block) = self.block.take() else {
             return Ok(());
@@ -456,10 +490,18 @@ impl State {
         for (slot, id) in members.iter_mut().zip(block.ids()) {
             *slot = Some(id);
         }
-        let seen = self.cars.iter().filter(|c| c.block == Some(key)).any(|c| {
-            !frame
-                .environment
-                .offscreen([c.vehicle.car.x, c.vehicle.car.y])
+        let seen = members.iter().flatten().any(|&id| {
+            self.vehicle(id)
+                .or_else(|| traffic.vehicle(id))
+                .or_else(|| motion.vehicle(id))
+                .map(|v| [v.car.x, v.car.y])
+                .or_else(|| {
+                    frame
+                        .bodies
+                        .body(native_motion::Key::City(id))
+                        .map(|b| [b.car.x, b.car.y])
+                })
+                .is_some_and(|p| !frame.environment.offscreen(p))
         }) || self
             .officers
             .iter()
@@ -484,7 +526,8 @@ impl State {
         for c in &mut self.cars {
             if c.block == Some(key) {
                 let id = c.vehicle.id();
-                c.vehicle.car.clear_from_roadblock(block.release(id)?)?;
+                let mass = c.vehicle.car.clear_from_roadblock(block.release(id)?)?;
+                (frame.mass)(mass, &c.vehicle.car)?;
                 c.block = None;
                 c.calm = true;
             }
