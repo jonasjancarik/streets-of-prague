@@ -22,6 +22,7 @@ struct TestHost {
     foot: Option<crate::foot_courier::Walk>,
     sights: Option<Arc<Places>>,
     fetch: bool,
+    pubs: f64,
     fetch_results: VecDeque<FetchOutcome<u64>>,
 }
 impl TestHost {
@@ -60,6 +61,7 @@ impl TestHost {
             foot: None,
             sights: None,
             fetch: false,
+            pubs: 0.,
             fetch_results: VecDeque::new(),
         }
     }
@@ -74,7 +76,7 @@ impl Host<u64> for TestHost {
         Ok(0.)
     }
     fn pubs_standing(&mut self) -> Result<f64, Error> {
-        Ok(0.)
+        Ok(self.pubs)
     }
     fn classic_courier(&mut self) -> Result<(), Error> {
         if self.classic {
@@ -112,6 +114,7 @@ impl Host<u64> for TestHost {
             .pop_front()
             .unwrap_or(FetchOutcome::Pending))
     }
+    fn wreck_tick(&mut self, _run: u64, _plan: &Plan, _dt: f64) -> Result<Outcome<u64>, Error> { Ok(self.results.pop_front().unwrap_or(Outcome::Pending)) }
     fn fetch_end(&mut self, _run: u64) -> Result<(), Error> {
         self.log.push("fetch.end".into());
         Ok(())
@@ -875,4 +878,38 @@ fn fetch_source_turn_same_car_base_damage_then_wallet_counter_and_cleanup_order(
         m.events()
             .any(|e| matches!(e,Event::FetchDone{paid:p,pubs_rep:4.}if *p==paid))
     );
+}
+
+#[test]
+fn wreck_ordinary_pub_rotation_one_place_exactly_once_award_and_retained_car() {
+    let mut h = TestHost::new();
+    h.fetch = true; h.pubs = 4.; h.sights = Some(Places::new([("first",500.,0.),("tie",200.,300.),("next",800.,0.)].map(|(name,x,y)|Place{name:name.into(),x,y}).to_vec()).unwrap());
+    let mut m = controller(0.); m.auto=false;
+    m.enable_classic_courier_after_stop(0.).unwrap();
+    m.replace_tour_after_stop(Some(0.)).unwrap();
+    m.replace_fetch_after_stop(Some(2.)).unwrap();
+    m.replace_wreck_after_stop(Some(0.)).unwrap();
+    let mut i=input(); i.vehicle=None; i.car=None;
+    m.key(Key::J,i,&mut h).unwrap();
+    for _ in 0..3 {m.key(Key::K,i,&mut h).unwrap();}
+    let p=m.plan().unwrap();
+    assert_eq!(p.family(),Family::Wreck);
+    assert_eq!([p.from().x,p.from().y],[p.to().x,p.to().y]);
+    assert_eq!((p.pay,p.bonus,p.step_count()),(600.,250.,1));
+    let limit=p.pickup_limit;
+    m.key(Key::J,i,&mut h).unwrap();
+    let mut w=Wallet::default(); let balance=w.balance;
+    h.dialog_done=true;
+    m.update(0.1,i,&mut h,&mut w).unwrap();
+    assert_eq!(m.active_step(),Some(MissionStep::Wreck));
+    h.results.push_back(Outcome::Done{cargo:None});
+    m.update(0.1,i,&mut h,&mut w).unwrap();
+    let paid=js_round(600.+250.*((limit-0.1)/limit));
+    assert_eq!(w.balance,balance+paid);
+    assert_eq!(m.wreck_done(),Some(1.)); assert_eq!(m.fetch_done(),Some(2.));
+    assert_eq!(m.progress().earned,paid);
+    assert_eq!(h.earn.len(),1); assert_eq!(h.earn[0]["what"],"wreck");
+    assert_eq!(h.log.iter().filter(|s|*s=="fetch.end").count(),1);
+    m.update(0.1,i,&mut h,&mut w).unwrap(); assert_eq!(w.balance,balance+paid);
+    assert!(m.next.is_none());
 }

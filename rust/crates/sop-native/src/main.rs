@@ -6523,13 +6523,16 @@ impl App {
         let courier_done=seed.courier_done().ok();
         let tour_done=seed.tour_done().ok();
         let fetch_done=seed.fetch_done().ok();
+        let wreck_done=seed.wreck_done().ok();
         if let Some(runtime)=&mut self.missions {
             runtime.replace_progress_with_work_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done,tour_done,fetch_done)?;
+            runtime.replace_wreck_after_stop(wreck_done)?;
             runtime.set_language(epoch,lang)?;
-            self.mission_progress=Some(native_mission_progress::State::new_with_work(seed,runtime.scope().clone()));
+            self.mission_progress=Some(native_mission_progress::State::new_with_pub_work(seed,runtime.scope().clone()));
         } else {
-            let runtime=native_mission_runtime::NativeMissionRuntime::new_with_work(epoch,seed.progress(),courier_done,tour_done,fetch_done,lang)?;
-            self.mission_progress=Some(native_mission_progress::State::new_with_work(seed,runtime.scope().clone()));
+            let mut runtime=native_mission_runtime::NativeMissionRuntime::new_with_work(epoch,seed.progress(),courier_done,tour_done,fetch_done,lang)?;
+            runtime.replace_wreck_after_stop(wreck_done)?;
+            self.mission_progress=Some(native_mission_progress::State::new_with_pub_work(seed,runtime.scope().clone()));
             self.missions=Some(runtime);
         }
         self.mission_unavailable=None;

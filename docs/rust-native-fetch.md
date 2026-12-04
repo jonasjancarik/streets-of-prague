@@ -4,8 +4,7 @@
 
 The native R2 host now connects Source's real fallback constructor to the same
 loose ownership, render, ordinary E and save paths as existing cars. This is
-implementation, not a new whole-device acceptance receipt. Wreck/Getaway and
-other remaining job definitions are still required and are not enabled by it.
+implementation, not a new whole-device acceptance receipt. Wreck is connected below; Getaway and other remaining definitions remain required.
 
 Shared Rust mission_car keeps all60 ring attempts, free/parked predicates and
 heading→paint→weighted-variant constructor draws, including explicit-paint
@@ -32,6 +31,43 @@ candidate and fixed-paint draws, and the complete60-constructor failed search.
 Actual R2 spawn/entry/delivery/save/recovery remains an integration check; the old
 read-only/non-R2 existing-Hatch receipt is bounded historical evidence, not proof
 of spawning. No full job, stage, performance or platform completion is claimed.
+
+## Source Wreck job, 4 December
+
+The shared scheduler now offers Settle a debt in its genuine no-needs fourth
+rotation slot when actual pubs standing is at least4. It uses one Source place
+250–900m away, base600/bonus250 and the actual distance/time limit. Existing
+higher-priority Taxi/vehicle requirements are unchanged. J/K and first-completion
+EN/CS Jarka briefing, target HUD, failure/decline/interruption and stop cleanup
+consume the same normal runtime and counters as the other activities.
+
+The native host reuses the actual loose-car nearest filter and same mission-car
+placement owner, requesting a real Source SUV only when fallback is needed.
+First mark still returns false; later real burnt or damage>=90 completes. No
+passenger, second car mover, forced damage, invented actor or target deletion is
+introduced. The existing mark protection remains until normal cleanup.
+
+Wallet pays once under wreck, jobs.done.wreck increments, earnings update and
+pubs gains5. Import reads the individual optional counter; unsupported raw values
+disable only this family and stay opaque. Scope/receipt validation folds the
+same counter before Source-owned dirty-path save patches; repeat acknowledgments
+do not pay or add standing again. Unknown sibling bytes remain intact.
+
+Focused actual shared scheduler rotation/award/cleanup and affected eleven
+scheduler cases pass. The actual coherent Core/World/App/Render carrier passes
+five progress/save cases, including imported Wreck count and duplicate receipt.
+Production/default and all-unit Native metadata checks pass. These are CPU/source
+checks, not a live Wreck completion receipt. Fire appearance consumes the shared
+Fires/Sources/Particles owner from the aircraft integration; no fake brigade is
+required. Full runtime Wreck/Fetch, Getaway and remaining jobs stay open.
+
+Ordinary integration demo: load a Source save with genuinely earned pubs>=4;
+J/K/K/K to the actual Wreck offer, J and the real first-job dialog, approach its
+actual marked car by normal route/controls, damage that same body until it burns,
+then F5/menu/fresh reload. Check the same money/earned/wreck/pub values and that
+the target persists as a normal world car. Use the existing mission route/save
+scenario helpers and fixed1/60 controls, without adding a separate lifecycle
+framework or changing clock, damage, identities or movement in the test API.
 
 ## Earlier existing-car checkpoint
 

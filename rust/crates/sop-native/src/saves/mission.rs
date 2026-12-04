@@ -11,6 +11,7 @@ pub enum Unavailable {
     CourierCounter,
     TourCounter,
     FetchCounter,
+    WreckCounter,
     FailedCounter,
     EarnedCounter,
 }
@@ -21,6 +22,7 @@ impl fmt::Display for Unavailable {
             Self::TaxiCounter => "saved taxi count is not supported by native missions",
             Self::CourierCounter => "saved courier count is not supported by native missions",
             Self::TourCounter => "saved tour count is not supported by native missions",
+            Self::WreckCounter => "saved wreck count is not supported by native missions",
             Self::FetchCounter => "saved fetch count is not supported by native missions",
             Self::FailedCounter => "saved failed-job count is not supported by native missions",
             Self::EarnedCounter => "saved job earnings are not supported by native missions",
@@ -78,6 +80,7 @@ pub struct Seed {
     courier_done: Result<f64, Unavailable>,
     tour_done: Result<f64, Unavailable>,
     fetch_done: Result<f64, Unavailable>,
+    wreck_done: Result<f64, Unavailable>,
 }
 impl Seed {
     pub fn fresh() -> Self {
@@ -87,6 +90,7 @@ impl Seed {
             courier_done: Ok(0.),
             tour_done: Ok(0.),
             fetch_done: Ok(0.),
+            wreck_done: Ok(0.),
         }
     }
     /// Worker only. Read individual known fields without UTF-8/Value-decoding
@@ -117,6 +121,11 @@ impl Seed {
                 earned,
             },
             standing: Standing { values },
+            wreck_done: match data.field_raw(&["jobs", "done", "wreck"]) {
+                Ok(None) => Ok(0.),
+                Ok(Some(raw)) => counter(raw.get()).ok_or(Unavailable::WreckCounter),
+                Err(_) => Err(Unavailable::Raw),
+            },
             fetch_done: match data.field_raw(&["jobs", "done", "fetch"]) {
                 Ok(None) => Ok(0.),
                 Ok(Some(raw)) => counter(raw.get()).ok_or(Unavailable::FetchCounter),
@@ -145,6 +154,7 @@ impl Seed {
     pub fn courier_done(&self) -> Result<f64, Unavailable> {
         self.courier_done
     }
+    pub fn wreck_done(&self) -> Result<f64, Unavailable> { self.wreck_done }
     pub fn fetch_done(&self) -> Result<f64, Unavailable> {
         self.fetch_done
     }
@@ -169,6 +179,7 @@ pub(crate) struct Changed {
     pub courier_done: bool,
     pub tour_done: bool,
     pub fetch_done: bool,
+    pub wreck_done: bool,
     pub pubs: bool,
     pub failed: bool,
     pub earned: bool,
@@ -180,6 +191,7 @@ impl Changed {
             || self.courier_done
             || self.tour_done
             || self.fetch_done
+            || self.wreck_done
             || self.pubs
             || self.failed
             || self.earned
@@ -196,6 +208,7 @@ pub struct Capture {
     courier_done: Option<f64>,
     tour_done: Option<f64>,
     fetch_done: Option<f64>,
+    wreck_done: Option<f64>,
 }
 impl Capture {
     /// Internal native mission receipt owner only. Main obtains State.capture().
@@ -211,6 +224,7 @@ impl Capture {
             courier_done: None,
             tour_done: None,
             fetch_done: None,
+            wreck_done: None,
         })
     }
     pub(crate) fn observed_with_courier(
@@ -251,7 +265,9 @@ impl Capture {
             },
         )
     }
+    pub(crate) fn with_wreck(mut self, done: Option<f64>) -> Self { self.wreck_done = done; self }
     pub(crate) fn validate(&self) -> Result<(), Unavailable> {
+        if self.changed.wreck_done && self.wreck_done.is_none_or(|v| !v.is_finite() || v < 0.) { return Err(Unavailable::WreckCounter); }
         if self.changed.fetch_done && self.fetch_done.is_none_or(|v| !v.is_finite() || v < 0.) {
             return Err(Unavailable::FetchCounter);
         }
@@ -290,6 +306,9 @@ impl Capture {
                 &["jobs", "done", "fetch"],
                 serde_json::json!(self.fetch_done.expect("validated owned Fetch counter")),
             ));
+        }
+        if self.changed.wreck_done {
+            patches.push(SavePatch::set(&["jobs", "done", "wreck"], serde_json::json!(self.wreck_done.expect("validated owned Wreck counter"))));
         }
         if self.changed.pubs {
             patches.push(SavePatch::set(

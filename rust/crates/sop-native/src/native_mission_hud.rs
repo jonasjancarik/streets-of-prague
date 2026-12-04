@@ -31,7 +31,8 @@ impl Note {
             Event::Done { paid, .. }
             | Event::CourierDone { paid, .. }
             | Event::TourDone { paid, .. }
-            | Event::FetchDone { paid, .. } => Some(Self::Done { paid }),
+            | Event::FetchDone { paid, .. }
+            | Event::WreckDone { paid, .. } => Some(Self::Done { paid }),
             _ => None,
         }
     }
@@ -189,6 +190,7 @@ impl State {
             MissionState::Offer => {
                 let family = k.family.ok_or(Error::Invalid)?;
                 self.scratch[0].push_str(match family {
+                    Family::Wreck => text(k.lang, "Jarka - job offer", "Jarka - nabídka práce"),
                     Family::Fetch => text(
                         k.lang,
                         "Jarka’s cousin Láďa - job offer",
@@ -239,6 +241,8 @@ impl State {
                             k.from, k.to
                         )
                     }
+                } else if family==Family::Wreck {
+                    if cs { write!(self.text,"Někdo dluží Jarce a parkuje poblíž: {}. Chce vidět hořet auto. Ne majitele: auto.",k.from) } else { write!(self.text,"Someone who owes Jarka parks near {}. She wants the car on fire. Not the owner: the car.",k.from) }
                 } else if family==Family::Fetch {
                     if cs{write!(self.text,"U místa {} stojí auto, které Láďa chce mít u sebe na dvoře: {}. Pokud možno vcelku.",k.from,k.to)}else{write!(self.text,"There’s a car near {} that Láďa wants in his yard at {}. In one piece, if possible.",k.from,k.to)}
                 } else if family==Family::Tour {
@@ -279,6 +283,7 @@ impl State {
                     Family::Courier => text(k.lang, "Courier run", "Kurýrní zásilka"),
                     Family::Tour => text(k.lang, "Sightseeing tour", "Vyhlídková jízda"),
                     Family::Fetch => text(k.lang, "Bring a car", "Přivez auto"),
+                    Family::Wreck => text(k.lang, "Settle a debt", "Vyřiď dluh"),
                 };
                 self.scratch[0].push_str(title);
                 let step = k.step.ok_or(Error::Invalid)?;
@@ -313,8 +318,10 @@ impl State {
                         .expect("String write"),
                         _ => return Err(Error::Invalid),
                     }
-                } else if k.steps == 3 && step == 0 {
+                } else if (family == Family::Wreck && k.steps == 2 || k.steps == 3) && step == 0 {
                     self.text.push_str(title);
+                } else if family == Family::Wreck {
+                    if k.fetch_marked { self.text.push_str(text(k.lang,"Set the marked car on fire", "Zapálit označené auto")); } else { write!(self.text,"{}{}",text(k.lang,"Find the car near ", "Najdi auto poblíž: "),k.from).expect("String write"); }
                 } else if family == Family::Fetch {
                     if step == k.steps - 2 {
                         if k.fetch_marked {
@@ -368,7 +375,7 @@ impl State {
                                 text(k.lang, "Pick up your fare at ", "Naber zákazníka: "),
                             Family::Courier =>
                                 text(k.lang, "Pick up the parcel at ", "Vyzvedni balík: "),
-                            Family::Tour | Family::Fetch => return Err(Error::Invalid),
+                            Family::Tour | Family::Fetch | Family::Wreck => return Err(Error::Invalid),
                         },
                         k.from
                     )
@@ -382,7 +389,7 @@ impl State {
                                 text(k.lang, "Drive your fare to ", "Odvez zákazníka: "),
                             Family::Courier =>
                                 text(k.lang, "Bring the parcel to ", "Doruč balík: "),
-                            Family::Tour | Family::Fetch => return Err(Error::Invalid),
+                            Family::Tour | Family::Fetch | Family::Wreck => return Err(Error::Invalid),
                         },
                         k.to
                     )
@@ -454,7 +461,7 @@ impl Cache {
             return Err(Error::Invalid);
         }
         if i.fetch_marked
-            && (i.plan.is_none_or(|p| p.family() != Family::Fetch) || s.state != MissionState::On)
+            && (i.plan.is_none_or(|p| !matches!(p.family(), Family::Fetch | Family::Wreck)) || s.state != MissionState::On)
         {
             return Err(Error::Invalid);
         }
@@ -502,7 +509,7 @@ impl Cache {
             )
         };
         let is_tour = family == Some(Family::Tour);
-        let job_steps = if is_tour { 5 } else { 2 };
+        let job_steps = if is_tour { 5 } else if family == Some(Family::Wreck) { 1 } else { 2 };
         if s.state == MissionState::On
             && (s.steps != job_steps && s.steps != job_steps + 1
                 || s.step.is_none_or(|step| step >= s.steps))
