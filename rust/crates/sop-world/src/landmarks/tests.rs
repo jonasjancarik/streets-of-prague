@@ -27,6 +27,89 @@ fn ready<F: Future>(f: F) -> F::Output {
     }
 }
 #[test]
+fn actual_final_two_material_banks_publish_whole_source_geometry_and_context() {
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let files = Files(public.join("data/praha_now"));
+    let assets = Files(public);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        crate::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    for (name, id, parts, vertices, triangles) in [
+        ("okamura", TileId(42, 62), 4, 8742, 2914),
+        ("tancici", TileId(54, 59), 7, 42879, 14293),
+    ] {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, id)).unwrap();
+        ready(bytes.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+        ready(bytes.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], &[]))
+            .unwrap();
+        let tile = bytes
+            .with_standing_request(crate::standing_trees::Request::Requested)
+            .with_land_use_request(crate::land_use::Request::Requested)
+            .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+            .with_static_tram_request(crate::static_tram::Request::Requested)
+            .with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::Maximum)
+            .build_r1(
+                index.clone(),
+                Some(sources.clone()),
+                Some(catalogue.clone()),
+                || false,
+            )
+            .unwrap();
+        assert!(tile.cpu_budget_bytes <= 96 * 1024 * 1024);
+        assert!(tile.shell.unwrap().is_some() && tile.land_use.unwrap().is_some());
+        assert!(tile.static_tram.unwrap().is_some());
+        let fences = tile.mapped_fences.unwrap().unwrap();
+        if name == "okamura" {
+            assert_eq!(fences.stats.vertices, [4152, 32256, 0, 0, 0]);
+            assert_eq!(fences.stats.hedge_leaf_vertices, 151480);
+            assert_eq!(fences.stats.hedge_indices, 227220);
+        }
+        assert!(tile.world.standing.is_some() && tile.world.standing_error.is_none());
+        assert!(tile.world.landmarks.errors.is_empty());
+        let bank = &tile.world.landmarks.replacements;
+        assert_eq!(bank.len(), 1);
+        let model = &bank[0].model;
+        assert_eq!(model.name.as_ref(), name);
+        assert_eq!(
+            (model.vertices.len(), model.triangles.len()),
+            (vertices, triangles)
+        );
+        assert_eq!(
+            (model.textures.len(), model.primitives.len()),
+            (parts, parts)
+        );
+        assert!(model.atlases_ready());
+        assert!(model.vertices.iter().all(|v| v.normal == [0., 1., 0.]));
+        let mut first = 0;
+        for (i, primitive) in model.primitives.iter().enumerate() {
+            assert_eq!(primitive.first_triangle, first);
+            assert_eq!(
+                (primitive.texture, primitive.material_id()),
+                (i as u32, i as u32)
+            );
+            assert!(primitive.double_sided());
+            first += primitive.triangles;
+        }
+        assert_eq!(first as usize, triangles);
+        // These real assets are unindexed TRIANGLES. Identity indices must
+        // preserve every authored corner and its material's original order.
+        for (i, triangle) in model.triangles.iter().enumerate() {
+            assert_eq!(
+                *triangle,
+                [i as u32 * 3, i as u32 * 3 + 1, i as u32 * 3 + 2]
+            );
+        }
+        assert!(tile.physics.unwrap().is_some());
+    }
+}
+#[test]
 fn actual_theatre_world_replaces_exact_ipr_roof_and_porch_with_complete_authored_ir() {
     use sop_core::play::Ground;
     let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
@@ -603,15 +686,42 @@ fn actual_muzeum_retained_rgb_is_lossless_opaque_rgba() {
     let files = Files(data);
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = ready(crate::tile_sources::TileSources::fetch(&files)).unwrap();
-    let entry = sources.all_landmark_entries().unwrap().find(|e|e.name=="muzeum").unwrap();
+    let entry = sources
+        .all_landmark_entries()
+        .unwrap()
+        .find(|e| e.name == "muzeum")
+        .unwrap();
     let encoded = ready(files.read(entry.file.as_ref().unwrap())).unwrap();
-    let mut model = crate::models::landmarks::Prepared::survey_with_budget(&index,entry,&encoded,crate::models::landmarks::PREPARATION_BYTES).unwrap();
-    model.decode_atlas(encoded.len(),384*1024*1024).unwrap();
-    let rgb = model.texture.rgb8.as_ref().unwrap();
-    assert_eq!(rgb.len(),4096*4096*3);
-    assert_eq!(model.texture.rgba_bytes()-rgb.len(),16*1024*1024);
-    let old = image::load_from_memory_with_format(&model.texture.jpeg,image::ImageFormat::Jpeg).unwrap().into_rgba8();
-    assert!(rgb.as_chunks::<3>().0.iter().zip(old.as_raw().as_chunks::<4>().0.iter()).all(|(a,b)|a==&b[..3]&&b[3]==255));
-    assert_eq!(model.upload_bytes(),model.gpu_bytes()+model.texture.rgba_bytes()+4);
-    assert_eq!(crate::landmarks::PAGE_ALLOWANCE,1024+crate::models::landmarks::UPLOAD_SCRATCH_BYTES);
+    let mut model = crate::models::landmarks::Prepared::survey_with_budget(
+        &index,
+        entry,
+        &encoded,
+        crate::models::landmarks::PREPARATION_BYTES,
+    )
+    .unwrap();
+    model
+        .decode_atlas(encoded.len(), 384 * 1024 * 1024)
+        .unwrap();
+    let rgb = model.textures[0].rgb8.as_ref().unwrap();
+    assert_eq!(rgb.len(), 4096 * 4096 * 3);
+    assert_eq!(model.textures[0].rgba_bytes() - rgb.len(), 16 * 1024 * 1024);
+    let old =
+        image::load_from_memory_with_format(&model.textures[0].jpeg, image::ImageFormat::Jpeg)
+            .unwrap()
+            .into_rgba8();
+    assert!(
+        rgb.as_chunks::<3>()
+            .0
+            .iter()
+            .zip(old.as_raw().as_chunks::<4>().0.iter())
+            .all(|(a, b)| a == &b[..3] && b[3] == 255)
+    );
+    assert_eq!(
+        model.upload_bytes(),
+        model.gpu_bytes() + model.textures[0].rgba_bytes() + 4
+    );
+    assert_eq!(
+        crate::landmarks::PAGE_ALLOWANCE,
+        1024 + crate::models::landmarks::UPLOAD_SCRATCH_BYTES
+    );
 }
