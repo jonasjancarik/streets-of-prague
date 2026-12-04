@@ -166,6 +166,7 @@ impl<T> Cache<T> {
     }
     /// Immutable declared admission limit, independent of concurrent loans.
     pub fn cpu_limit(&self)->usize { self.budget.cpu_bytes }
+    pub fn gpu_limit(&self)->usize { self.budget.gpu_bytes }
     /// Charge additional retained fine CPU data under the SAME cache budget.
     /// Call only after its worker reservation has been released at publication.
     pub fn add_fine_cpu_bytes(&mut self, ticket: Ticket, bytes: usize) -> bool {

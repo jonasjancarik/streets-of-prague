@@ -152,10 +152,10 @@ impl App {
             let memory = stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<Cold>() + 2 * std::mem::size_of::<usize>())?;
             let count = stream.navigation.world_walk_edges().count();
             if count == 0 {return Ok(false);}
-            let mut support=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;
-            for resident in stream.cache.residents().filter(|r|r.payload.is_some()) {
-                support.add(resident.ticket)?;
-            }
+            // Only worlds actually accepted by this constructor may pin residency.
+            // Bulk pinning the prior scene can prevent the next chosen GPU page
+            // from ever fitting while the candidate is held.
+            let support=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;
             let ids = self.fresh_city_ids(stream.navigation.drive.budget())?;
             let mut random = self.random;
             let before = random.draws();
@@ -180,25 +180,36 @@ impl App {
         let world = GroundView::new(&mvp.world, Some(stream));
         let season = sop_core::season::Season::at(cold.progress.season_day).context("Source Crowd season")?;
         let wardrobe = sop_core::crowd::Wardrobe { cold: season.cold, warm: season.shares()[1] };
+        let mut pins=Some(self.source_crowd.support.as_mut().context("actual Source constructor support owner")?);
+        let mut support_error=None;
         let ready = cold.crowd.construct_source_roster(&stream.navigation.walk, &world, wardrobe,
-            &mut || cold.random.draw(), &mut |bounds| world.source_crowd_region_ready(bounds),
+            &mut || cold.random.draw(), &mut |bounds| accepted_region(stream,&world,&mut pins,&mut support_error,bounds),
             &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
+        if let Some(error)=support_error{return Err(error);}
         self.source_crowd.wait = (!ready).then_some("Source Crowd constructor support preparing");
         Ok(ready)
     }
 }
 
+// Retain the exact already-ready chosen region before its Source mutation.
+// A false readiness result consumes no pin; current payload/ticket validation,
+// bounded49 membership and checked replacement still belong to SupportPins.
+fn accepted_region(stream:&Streaming,world:&GroundView<'_>,pins:&mut Option<&mut support::SupportPins>,error:&mut Option<anyhow::Error>,bounds:[[f64;2];2])->bool{
+    if error.is_some()||!world.source_crowd_region_ready(bounds){return false;}
+    if let Some(pins)=pins.as_deref_mut()&&let Err(cause)=pins.capture(&stream.cache,&stream.coverage,Some(bounds)){*error=Some(cause);return false;}
+    true
+}
 fn credit_wait(error:&anyhow::Error)->bool {error.chain().any(|e|matches!(e.downcast_ref::<sop_core::network::NetworkError>(),Some(sop_core::network::NetworkError::Limit("retained graph budget"))))}
 #[allow(clippy::too_many_arguments)]
 pub(super) fn scatter(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp,field:&native_footfall::Prepared,at:[f64;2],camera:Camera,radius:f64,only_far:bool,wardrobe:sop_core::crowd::Wardrobe,random:&mut dyn FnMut()->f64)->Result<bool>{
-    match scatter_inner(crowd,stream,mvp,field,at,camera,radius,only_far,wardrobe,random){Err(e) if credit_wait(&e)=>Ok(false),other=>other}
+    match scatter_inner(crowd,stream,mvp,field,at,camera,radius,only_far,wardrobe,random,None){Err(e) if credit_wait(&e)=>Ok(false),other=>other}
 }
 /// Prepare actual Source tile-near weights in their authored occurrence order.
 /// Missing metadata and worker credit remain readiness, never an empty sampler.
 #[allow(clippy::too_many_arguments)]
 fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp,
     field:&native_footfall::Prepared,at:[f64;2],camera:Camera,radius:f64,only_far:bool,
-    wardrobe:sop_core::crowd::Wardrobe,random:&mut dyn FnMut()->f64)->Result<bool> {
+    wardrobe:sop_core::crowd::Wardrobe,random:&mut dyn FnMut()->f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
     let Some(settings)=crowd.source_population_settings()else{return Ok(true);};
     let world=GroundView::new(&mvp.world,Some(stream));
     if !crowd.source_scatter_active(){
@@ -220,16 +231,19 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
         let sampler=sop_core::crowd::population::Sampler::new(&stream.navigation.walk,&edges,|e|Ok(e.path().length()*field.pull(e)?))?;
         crowd.make_source_pass(&stream.navigation.walk,sampler,want,only_far,at)?;
     }
-    Ok(crowd.advance_source_scatter(&stream.navigation.walk,&world,wardrobe,random,
+    let mut support_error=None;
+    let ready=crowd.advance_source_scatter(&stream.navigation.walk,&world,wardrobe,random,
         &mut|p|(p[0]-camera.eye[0]).hypot(p[1]+camera.eye[2])>radius,
-        &mut|bounds|world.source_crowd_region_ready(bounds),&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?)
+        &mut|bounds|accepted_region(stream,&world,&mut pins,&mut support_error,bounds),&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?;
+    if let Some(error)=support_error{return Err(error);}
+    Ok(ready)
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::NativeTraffic,
+fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::NativeTraffic,
     motion:&native_motion::NativeMotion,trams:Option<&mut native_tram_main::Candidate>,game:&Game,progress:&sop_app::progress::Progress,
     random:&mut sop_core::random::SessionRandom,stream:&Streaming,mvp:&Mvp,
     field:&native_footfall::Prepared,signals:&Arc<sop_world::signals::Source>,renderer:&sop_render::Renderer,
-    cycle_ready:bool,traffic_requested:bool,stop_waiting:bool,buses:bool,camera:Camera,radius:f64)->Result<bool> {
+    cycle_ready:bool,traffic_requested:bool,stop_waiting:bool,buses:bool,camera:Camera,radius:f64,pins:Option<&mut support::SupportPins>)->Result<bool> {
     let graph=&stream.navigation.drive;let world=GroundView::new(&mvp.world,Some(stream));
     let at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
     let season=sop_core::season::Season::at(progress.season_day).context("Source initial Crowd season")?;
@@ -252,7 +266,7 @@ pub(super) fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native
         if !traffic.initial_complete(){return Ok(false);}
     }
     if crowd.source_population_ready(){return Ok(true);}
-    scatter(crowd,stream,mvp,field,at,camera,radius,false,wardrobe,&mut||random.draw())
+    match scatter_inner(crowd,stream,mvp,field,at,camera,radius,false,wardrobe,&mut||random.draw(),pins){Err(e) if credit_wait(&e)=>Ok(false),other=>other}
 }
 
 struct Fresh {
@@ -276,7 +290,7 @@ impl App {
         let motion=&c.motion.as_ref().context("Source candidate actual Motion absent")?.0;
         let random=&mut c.startup_random.as_mut().context("Source candidate RNG absent")?.1;
         bootstrap(crowd,traffic,motion,c.trams.as_mut(),&c.prepared.game,&c.prepared.progress,random,stream,mvp,field,signals,&gpu.renderer,
-            self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.options.stop_waiting,self.options.buses,camera,radius)
+            self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.options.stop_waiting,self.options.buses,camera,radius,self.source_crowd.support.as_mut())
     }
     pub(super) fn maybe_commit_source_cold_startup(&mut self,target:[f64;2])->Result<()> {
         let Some(mut cold)=self.source_crowd.cold.take()else{return Ok(());};
@@ -302,7 +316,7 @@ impl App {
             let f=cold.fresh.as_mut().unwrap();let size=window.inner_size();
             let radius=self.overhead_zoom.offscreen_radius(camera.fov,f64::from(size.width.max(1))/f64::from(size.height.max(1)))?;
             if !bootstrap(&mut cold.crowd,&mut f.traffic,&f.motion.0,cold.trams.as_mut(),&f.game,&cold.progress,&mut cold.random,stream,mvp,field,signals,&gpu.renderer,
-                self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.options.stop_waiting,self.options.buses,camera,radius)?{return Ok(false);}
+                self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.options.stop_waiting,self.options.buses,camera,radius,self.source_crowd.support.as_mut())?{return Ok(false);}
             let f=cold.fresh.as_mut().unwrap();
             f.motion.1.refresh_poses_owned_with_cycles(&f.motion.0,&mut f.traffic,&mut f.player.bodies(&mut f.game),&world,&mut f.contacts).map_err(|e|anyhow::anyhow!("Source initial poses: {e:?}"))?;
             Ok(true)

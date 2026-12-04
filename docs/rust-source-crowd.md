@@ -41,3 +41,21 @@ is retained separately. Production Core/World/App/Render/Native Rapier, Native
 default and affected unit declarations pass strict metadata checks. Root's
 unchanged `--weather-lamps --umbrellas` device route remains required. Both R49
 failures stay failed; these CPU checks are not device or density qualification.
+
+## Accepted candidate support, 4 December
+
+Frozen48fd997f/source5d9573c2 reaches the real full2400 constructor/scatter roster,
+moving civilian identities, normal exit and15.28m real walking; TPV/Eye/top views
+are reviewed. Whole receipt1796401548871-29376 remains FAILED at menu reload:
+the new population has six constructors,27 retained tickets,27 collision pages
+but26 render-ready pages. No CPU/worker error is recorded.
+
+The candidate had pre-pinned every old payload before any new chosen query. It
+now pins each exact already-ready constructor/scatter query before its Source
+mutation; pending chosen support keeps the existing sync path. Same49-ticket
+budget, full generations/map/epoch/replacement checks, ground/readiness and all
+content remain. This allows unqueried prior pages to retire normally. Native
+production strict check passes; the corrected complete reload remains a required
+next-candidate device check. Existing status also exposes collision-page upload
+progress and the actual GPU cache limit, without frame-history infrastructure or
+new reservations. Preserve all prior failed receipts.
