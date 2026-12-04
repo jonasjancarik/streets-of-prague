@@ -312,6 +312,18 @@ impl NativeSharedBikes {
         }
         Ok(state)
     }
+    /// Cold Source publication replaces the placeholder city namespace. The
+    /// untouched rental/station owner follows that SAME newly published pool;
+    /// active stock, rentals, receipts or a partial constructor can never move.
+    pub(crate) fn bind_unstarted_city(&mut self, ids: CityIds) -> Result<(), Error> {
+        if self.revision != 0 || self.last_life.is_some() || self.pending.is_some()
+            || self.fault.is_some() || !self.refs.is_empty() || !self.events.is_empty()
+            || self.book.active().next().is_some()
+            || self.stations.iter().any(|s|s.stocked || s.group || s.seen)
+        { return Err(Error::Identity); }
+        self.ids = ids;
+        Ok(())
+    }
     pub fn catalogue(&self) -> &Arc<Catalogue> {
         &self.catalogue
     }
@@ -942,4 +954,27 @@ fn overlap(
         }
     }
     Ok(motion.loose().iter().any(|v| hit(&v.vehicle().car)))
+}
+#[cfg(test)]
+mod cold_city_identity_tests {
+    use super::*;
+    #[test]
+    fn untouched_station_owner_follows_published_city_without_reusing_starter_identity() {
+        let data=std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let index=Arc::new(MapIndex::decode(&std::fs::read(data.join("index.json")).unwrap()).unwrap());
+        let nav=Navigation::default();let budget=nav.drive.budget();
+        let old=CityIds::new(budget,1024).unwrap();
+        let published=CityIds::new_with_crowd_pool(budget,1024,2416).unwrap();
+        let starter=published.allocate().unwrap();
+        let source=Catalogue::prepare(&index,&std::fs::read(data.join("bikes.json")).unwrap(),budget,&mut||false).unwrap();
+        let mut book=NativeSharedBikes::new(source,&index,budget,old.clone()).unwrap();
+        let bytes=budget.usage().bytes;
+        book.bind_unstarted_city(published.clone()).unwrap();
+        let stock=book.ids.allocate().unwrap();
+        assert!(published.owns(&stock));assert!(!old.owns(&stock));
+        assert_ne!(starter.id(),stock.id());assert_eq!(budget.usage().bytes,bytes);
+        book.begin().unwrap();
+        assert!(matches!(book.bind_unstarted_city(old),Err(Error::Identity)));
+        let next=book.ids.allocate().unwrap();assert!(published.owns(&next));
+    }
 }
