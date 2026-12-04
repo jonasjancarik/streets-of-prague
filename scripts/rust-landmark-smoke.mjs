@@ -12,6 +12,7 @@ import {checkIn} from './game-lock.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
+import {routeSummary} from './rust-courier-route.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms)),hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const read=(p,max=8*1024*1024)=>{assert(statSync(p).size<=max);return readFileSync(p);};
 const json=(p,v)=>{const s=JSON.stringify(v,null,2);assert(Buffer.byteLength(s)<=16*1024*1024);writeFileSync(p,s);};
@@ -89,7 +90,7 @@ export async function main(args=process.argv.slice(2)){
  const call=async c=>{assert(confirmed&&!exited&&Date.now()<deadline,'bounded owned child');return send(c,port);};const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
  const mark=(label,s=last)=>{assert(trace.length<24);trace.push({label,game:s.game,landmarks:s.landmarks,pages:s.landmark_pages,physics:s.physics,graphics:s.graphics});};
  async function ready(label,afterGeneration=-1){const end=Date.now()+90000;while(Date.now()<end){const s=await call({op:'status'});last=s;if(s.ready&&s.graphics.ready&&!s.graphics.initializing&&s.graphics.generation>afterGeneration&&s.ground_ready&&s.physics.ready&&s.physics.r2_ready&&model(s)&&page(s))return valid(s);await sleep(30);}throw Error('bounded actual '+source.name+' model/ground/page readiness: '+label);}
- let serial=0,walkBytes=0;const recordWalkRoute=r=>{const b=Buffer.from(JSON.stringify(r));assert(serial<24&&b.length<2*1024*1024&&walkBytes+b.length<=8*1024*1024);walkBytes+=b.length;const file='source-walk-'+serial+++'.json';writeFileSync(join(out,file),b);return{path:file,bytes:b.length,sha256:hash(b)};};
+ let serial=0,walkBytes=0;const recordWalkRoute=r=>{const full=Buffer.from(JSON.stringify(r));assert(serial<64&&full.length<2*1024*1024,'existing WalkingWay ready-path/per-reply bound');const summarized=serial>=24,payload=summarized?{format:'source_walk_summary_v1',full_reply_sha256:hash(full),summary:routeSummary(r)}:r,b=Buffer.from(JSON.stringify(payload));assert(walkBytes+b.length<=8*1024*1024,'unchanged aggregate walking evidence bound');walkBytes+=b.length;const file='source-walk-'+(summarized?'summary-':'')+serial+++'.json';writeFileSync(join(out,file),b);return{path:file,bytes:b.length,sha256:hash(b),...(summarized?{summarized:true,full_reply_sha256:hash(full)}:{})};};
  async function carObstruction({call,advance,status,check,way,index}){
   const initial=status(),c=initial.game.car,candidates=carEgressPlan(initial,way,index);if(!candidates.length)return false;assert(carBypasses.length<2,'bounded actual Original-car egress');const receipt={car:structuredClone(c),from:[initial.game.walker.x,initial.game.walker.y],cycles:nearbyCycleCapsules(initial),candidates:[],selected:null,surface_queries:0,steps:0};carBypasses.push(receipt);const end=Date.now()+30000;
   const carBlocked=p=>{const dx=p[0]-c.x,dy=p[1]-c.y;return Math.abs(dx*Math.cos(c.h)+dy*Math.sin(c.h))<c.interaction_geometry.length/2+.3&&Math.abs(-dx*Math.sin(c.h)+dy*Math.cos(c.h))<c.interaction_geometry.width/2+.3;};
