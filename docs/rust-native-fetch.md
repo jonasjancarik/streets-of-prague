@@ -69,6 +69,39 @@ the target persists as a normal world car. Use the existing mission route/save
 scenario helpers and fixed1/60 controls, without adding a separate lifecycle
 framework or changing clock, damage, identities or movement in the test API.
 
+## Source Getaway job, 4 December
+
+The fifth no-needs offer requires actual pubs>=8 and uses the existing normal
+passenger owner, not a bespoke Venca actor. Source pickup150–500m/drop600–2000m,
+pay800/bonus200, both distance/6+60 deadlines and pubs+8 are retained. The middle
+lose-police step is untimed, keeps the SAME cargo/car, and permits drop-off only
+when the real Wanted owner reports zero stars. Pickup raises that owner's heat
+to max(current,4.5), preserving reports/tracking/decay; no crime or RNG is invented.
+
+Main's existing composite body borrow authenticates the live Police owner.
+During the immutable passenger/car host frame, the sole two-star begin request
+is checked and retained in one stack scalar. After those borrows end it commits
+to the same owner synchronously, before returning to ordinary body contacts.
+Missing police readiness refuses before changing the offer turn. No heat copy,
+second Police owner, synthetic chase or additional physics step is introduced.
+Actual aboard-aircraft position/busy handling from the helicopter slice remains.
+
+The EN/CS Venca offer/briefing and pickup/chase/drop HUD, first-completion dialog,
+normal decline/fail/interruption/cleanup, Wallet award, optional imported
+jobs.done.getaway and dirty Source save paths use the shared scheduler/receipt
+flow. Unsupported counter bytes disable only that family; opaque siblings remain
+intact. Shared CPU checks prove genuine Wanted heat/step gating and exactly-once
+award, plus the same coherent progress/save carrier verifies both pub jobs.
+They do not qualify natural driving escape or the complete runtime job.
+
+Ordinary integration demo: enable the existing real Police/gameplay consumers,
+load a compatible genuinely earned pubs>=8 profile, J then K four times, accept
+and meet the actual picked-up passenger. Drive away on real routes until normal
+Police loss reaches zero, then stop at the offered drop-off, F5/menu/fresh reload.
+Reuse normal mission route/save helpers and accelerated fixed steps. Do not set
+heat, passenger ownership, damage, clocks or poses through the test API. Actual
+Wreck/Getaway/Fetch device completion remains open until those routes pass.
+
 ## Earlier existing-car checkpoint
 
 Source `jobs.ts237–259` / `missions.ts333–380` owns the car-retrieval rules.

@@ -802,7 +802,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 .ok_or(Error::Invalid("actual mission step"))?
             {
                 MissionStep::Passenger(step) => match r.plan.family {
-                    Family::Taxi | Family::Tour => {
+                    Family::Taxi | Family::Tour | Family::Getaway => {
                         host.passenger_tick(r.id, step, &r.plan, r.cargo, dt)?
                     }
                     Family::Courier => host.courier_outcome(r.id, step, &r.plan)?,
