@@ -339,6 +339,11 @@ struct Options {
     /// Stage 4 tile streaming; the bounded Stage 3 baseline stays the default.
     #[arg(long)]
     stream: bool,
+    /// Authenticated Source-generated country corridor on the original map domain.
+    #[arg(long, requires="stream", requires="countryside_archive")]
+    countryside_cache:Option<String>,
+    #[arg(long, requires="countryside_cache")]
+    countryside_archive:Option<String>,
     /// Optional offline source facade cache directory or URL; missing tiles keep coarse buildings.
     #[arg(long, requires = "stream")]
     facade_cache: Option<String>,
@@ -8067,6 +8072,7 @@ impl App {
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
             value["restoring"] = (self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())).into();
+            value["countryside"] = self.streaming.as_ref().map(Streaming::countryside_status).into();
             value["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
             value["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
             value["vehicle_damage"] = self.vehicle_damage_status();
@@ -9141,7 +9147,7 @@ impl ApplicationHandler<Event> for App {
                         self.profiler.trace.clone(),
                         self.physics.requested(),
                         self.options.rapier_r2,
-                    ) {
+                    ).and_then(|stream|stream.with_countryside(&self.options.data,self.options.countryside_cache.as_deref())) {
                         Ok(mut stream) => {
                             // Eight bounded1,024-row vectors grow256B each (2MiB);
                             // near/formed upload overlap adds512KiB. The remaining
@@ -10299,8 +10305,13 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             && options.heading.is_finite(),
         "--at must contain two finite coordinates: east,north; --heading must be finite"
     );
-    let assets = assets::Assets::new(&options.data)?;
+
     let runtime = tokio::runtime::Runtime::new()?;
+    let assets=match(&options.countryside_cache,&options.countryside_archive){
+        (Some(cache),Some(archive))=>runtime.block_on(assets::Assets::with_country(&options.data,cache,archive))?,
+        (None,None)=>assets::Assets::new(&options.data)?,
+        _=>anyhow::bail!("country requires both prepared cache and actual archive"),
+    };
     if options.inspect {
         let scene = runtime.block_on(sop_app::load_scene(&assets, i, j))?;
         println!(
@@ -10406,7 +10417,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             } else {
                 let begin = Instant::now();
                 let resume = if let Some((slot, root)) = resume_input {
-                    let index = sop_world::MapIndex::decode(&assets.read("index.json").await?)?;
+                    let index = sop_world::MapIndex::fetch(&assets).await?;
                     Some(
                         tokio::task::spawn_blocking(move || {
                             saves::restore::Resume::read(&root, &slot, &index).map(|r|r.with_police(police).with_r2_police(police_r2))

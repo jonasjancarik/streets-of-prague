@@ -895,8 +895,9 @@ impl State {
         // All actual consumers preflight before replacing the old CPU owner.
         // The global map/Coverage are shared and separately charged. The actual
         // Scene pin grid and body/chunk/host records fit the declared mode reservation.
-        let records = (index.cols as usize)
-            .checked_mul(index.rows as usize)
+        let grid=index.effective_grid();
+        let records = (grid[0] as usize)
+            .checked_mul(grid[1] as usize)
             .and_then(|n| n.checked_add(scene_inline_bytes()))
             .and_then(|n| n.checked_add(128 * 1024))
             .context("R1 owner-record bound overflow")?;

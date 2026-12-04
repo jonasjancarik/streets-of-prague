@@ -94,6 +94,7 @@ pub struct Streaming {
     route_interest_error: Option<crate::native_route_interest::Error>,
     index: Arc<MapIndex>,
     source: Arc<TrackedAssets>,
+    country_charge:Option<sop_world::streaming::TemporaryCpu>,
     shell_request:sop_world::building_shell::Request,
     standing_request:sop_world::standing_trees::Request,
     land_use_request:sop_world::land_use::Request,
@@ -140,6 +141,21 @@ impl Drop for Streaming {
     }
 }
 impl Streaming {
+    pub fn with_countryside(mut self,base:&str,cache:Option<&str>)->Result<Self>{
+        match(&self.index.countryside,cache){
+            (None,None)=>{},
+            (Some(extent),Some(location))=>{
+                let credit=self.cache.reserve_temporary_cpu(Assets::country_source_bytes()).ok_or_else(||anyhow::anyhow!("country source transport owner exceeds actual Cache"))?;
+                let source=Assets::from_prepared_country(base,location,extent.clone())?;
+                self.source=Arc::new(TrackedAssets{inner:source,trace:self.source.trace.clone(),kind:"country-stream"});self.country_charge=Some(credit);
+            }
+            _=>anyhow::bail!("country source/seed receipt configuration differs"),
+        }
+        Ok(self)
+    }
+    pub fn countryside_status(&self)->serde_json::Value{
+        self.index.countryside.as_ref().map_or_else(||serde_json::json!({"requested":false}),|c|serde_json::json!({"requested":true,"profile":c.recipe().profile,"source_digest":sop_world::countryside::hex(c.digest()),"tiles":c.recipe().records.iter().map(|t|t.tile).collect::<Vec<_>>(),"retained_bytes":c.retained_bytes().ok(),"transport_credit":self.country_charge.as_ref().map(|c|c.bytes()),"base_area":self.index.area,"base_size":self.index.size,"base_origin":self.index.origin,"country_size":c.size()}))
+    }
     fn poles_cpu_wait(&self)->bool{
         #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()||self.lamp_posts.preparation_cpu_bytes().is_some()||self.lamp_posts.waiting_source()}
         #[cfg(not(feature="rapier-physics"))] {false}
@@ -493,6 +509,7 @@ impl Streaming {
             route_error: None,
             route_interest_error: None,
             index,
+            country_charge:None,
             source: Arc::new(TrackedAssets {
                 inner: Assets::new(location)?,
                 trace: trace.clone(),

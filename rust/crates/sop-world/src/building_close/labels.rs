@@ -76,8 +76,8 @@ impl Inputs {
                 addresses.extend(next);
             }
         }
-        for tile in &index.tiles {
-            let (i, j) = (tile[0], tile[1]);
+        for tile in index.tile_ids() {
+            let (i, j) = (tile.0, tile.1);
             if (i64::from(i) - i64::from(id.0)).abs() > 1
                 || (i64::from(j) - i64::from(id.1)).abs() > 1
             {

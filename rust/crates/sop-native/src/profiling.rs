@@ -52,6 +52,7 @@ pub struct TrackedAssets {
     pub kind: &'static str,
 }
 impl sop_world::AssetSource for TrackedAssets {
+    fn countryside(&self)->Option<Arc<sop_world::countryside::Extent>>{self.inner.countryside()}
     async fn read_optional(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
         let started = Instant::now();
         let result = self.inner.read_optional(path).await;

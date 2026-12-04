@@ -372,10 +372,11 @@ fn needed_geometry_work(
             p.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
             p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
         ];
+        let size=index.countryside.as_ref().map_or(index.size,|c|c.size());
         if bounds[0] < -index.origin[0]
             || bounds[1] < -index.origin[1]
-            || bounds[2] > index.size[0] - index.origin[0]
-            || bounds[3] > index.size[1] - index.origin[1]
+            || bounds[2] > size[0] - index.origin[0]
+            || bounds[3] > size[1] - index.origin[1]
         {
             return Err(Error::MissingGround);
         }
@@ -411,9 +412,9 @@ fn needed_geometry_work(
     }
     for id in &ids {
         let mut found = false;
-        for v in &index.tiles {
+        for v in index.tile_ids() {
             meter.tick(1)?;
-            if v[0] == id.0 && v[1] == id.1 {
+            if v == *id {
                 found = true;
                 break;
             }
