@@ -17,6 +17,7 @@ pub(super) struct Banners {
     references: wgpu::Buffer,
     bind: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
+    shadow_pipeline:wgpu::RenderPipeline,
     _texture: wgpu::Texture,
     _sampler: wgpu::Sampler,
     indices: Vec<u32>,
@@ -166,13 +167,14 @@ impl Banners {
             0,
             samples,
         );
+        let shadow_pipeline=crate::sun_shadows::vertex_pipeline(&r.device,&module,&[Some(&r.camera_layout),Some(&layout),Some(&empty),Some(shared)],"vs_banner",&[Some(wgpu::VertexBufferLayout{array_stride:44,step_mode:wgpu::VertexStepMode::Vertex,attributes:&ATTR})],Some(wgpu::Face::Back),None);
         r.queue.submit([encoder.finish()]);
         Ok(Self {
             source,
             geometry,
             references,
             bind,
-            pipeline,
+            pipeline,shadow_pipeline,
             _texture: texture,
             _sampler: sampler,
             indices,
@@ -233,6 +235,26 @@ impl Banners {
             return;
         }
         p.set_pipeline(&self.pipeline);
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_vertex_buffer(0, self.geometry.slice(..));
+        for (design, range) in self.ranges.iter().enumerate() {
+            if range.is_empty() {
+                continue;
+            }
+            p.draw(
+                design as u32 * 408..(design as u32 + 1) * 408,
+                range.clone(),
+            );
+            stats.street_banner_draws += 1;
+            stats.street_banner_instances += u64::from(range.end - range.start);
+            stats.triangles += 136 * u64::from(range.end - range.start);
+        }
+    }
+    pub fn draw_sun_shadow<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
+        if self.indices.is_empty() {
+            return;
+        }
+        p.set_pipeline(&self.shadow_pipeline);
         p.set_bind_group(1, &self.bind, &[]);
         p.set_vertex_buffer(0, self.geometry.slice(..));
         for (design, range) in self.ranges.iter().enumerate() {

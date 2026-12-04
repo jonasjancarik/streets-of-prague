@@ -28,6 +28,7 @@ const _: () = assert!(size_of::<Packed>() == INSTANCE_BYTES);
 #[derive(Clone, Copy)]
 struct Tagged {
     class: usize,
+    visible:bool,
     packed: Packed,
 }
 #[derive(Clone, Copy, Default, Debug, serde::Serialize)]
@@ -37,10 +38,13 @@ pub struct Status {
     pub culled: usize,
     pub class_counts: [usize; 8],
 }
+/// Additional bounded offscreen-tag padding and eight depth-only ranges.
+pub(crate) const SHADOW_CPU_BYTES:usize=MAX_INSTANCES*(size_of::<Tagged>()-size_of::<usize>()-size_of::<Packed>())+size_of::<[Range<u32>;8]>();
 struct Frame {
     scratch: Vec<Tagged>,
     packed: Vec<Packed>,
     ranges: [Range<u32>; 8],
+    shadow_ranges:[Range<u32>;8],
     camera: Option<CameraUniform>,
     status: Status,
 }
@@ -104,6 +108,7 @@ impl Frame {
             scratch: Vec::with_capacity(MAX_INSTANCES),
             packed: Vec::with_capacity(MAX_INSTANCES),
             ranges: std::array::from_fn(|_| 0..0),
+            shadow_ranges:std::array::from_fn(|_|0..0),
             camera: None,
             status: Status::default(),
         }
@@ -134,33 +139,31 @@ impl Frame {
             let model = validate_instance(i)?;
             let clip = vp * model;
             ensure!(clip.is_finite(), "city car clip transform overflow");
-            if !visible(bounds[class], clip) {
-                status.culled += 1;
-                continue;
-            }
+            let visible=visible(bounds[class],clip);if !visible{status.culled+=1;}
             ensure!(
                 self.scratch.len() < MAX_INSTANCES,
                 "city car visible instance budget"
             );
             self.scratch.push(Tagged {
-                class,
+                class,visible,
                 packed: Packed {
                     model: i.model,
                     paint: i.paint,
                 },
             });
-            status.class_counts[class] += 1;
+            status.class_counts[class] += usize::from(visible);
         }
-        status.visible = self.scratch.len();
+        status.visible = status.class_counts.iter().sum();
         self.packed.clear();
         let ranges = std::array::from_fn(|class| {
             let start = self.packed.len() as u32;
             for i in &self.scratch {
-                if i.class == class {
+                if i.class == class && i.visible {
                     self.packed.push(i.packed);
                 }
             }
-            start..self.packed.len() as u32
+            let end=self.packed.len()as u32;for i in &self.scratch{if i.class==class&&!i.visible{self.packed.push(i.packed);}}self.shadow_ranges[class]=start..self.packed.len()as u32;
+            start..end
         });
         Ok((camera, status, ranges))
     }
@@ -244,6 +247,27 @@ impl CityCars {
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for (i, b) in self.bodies.iter().enumerate() {
             let range = self.frame.ranges[i].clone();
+            if range.is_empty() {
+                continue;
+            }
+            pass.set_vertex_buffer(0, b.vertices.slice(..));
+            pass.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
+            stats.city_car_draws += 1;
+            stats.city_car_instances += u64::from(range.end - range.start);
+            stats.triangles += u64::from(b.count / 3) * u64::from(range.end - range.start);
+            pass.draw_indexed(0..b.count, 0, range);
+        }
+    }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        pipeline: &'a wgpu::RenderPipeline,
+        stats: &mut DrawStats,
+    ) {
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        for (i, b) in self.bodies.iter().enumerate() {
+            let range = self.frame.shadow_ranges[i].clone();
             if range.is_empty() {
                 continue;
             }

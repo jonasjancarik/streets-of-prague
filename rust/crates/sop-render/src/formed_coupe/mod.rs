@@ -58,7 +58,7 @@ pub struct ReadyFormedCoupe {
     indices: wgpu::Buffer,
     weather: wgpu::Buffer,
     material_bind: wgpu::BindGroup,
-    pipelines: [wgpu::RenderPipeline; 2],
+    pipelines: [crate::sun_shadows::Pipeline; 2],
     registration: wgpu::Texture,
     shared_registration_bytes: u64,
     frame: Option<Frame>,
@@ -215,6 +215,26 @@ impl ReadyFormedCoupe {
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         let own=glass.then(||near.cockpit_row(sop_core::vehicle::FourWheelClass::Coupe)).flatten().filter(|n|instances.contains(n));
         let spans=crate::city_cars::near::glazing_spans(instances.clone(),own);
+        let mut counts=DrawCounts::default();for span in spans{if span.is_empty(){continue;}p.draw_indexed(range.clone(),0,span.clone());counts.draws+=1;counts.instances+=u64::from(span.end-span.start);counts.triangles+=u64::from(range.end-range.start)*u64::from(span.end-span.start)/3;}counts
+    }
+    pub fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        near: &'a ReadyNearCityCars,
+        glass: bool,
+    ) -> DrawCounts {
+        let (_, bind, ranges) = near.formed_pose_resources();
+        let instances = ranges[COUPE].clone();
+        if self.frame.is_none() || instances.is_empty() {
+            return DrawCounts::default();
+        }
+        let range = if glass { 140508..142824 } else { 0..140508 };
+        p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[usize::from(glass)]));
+        p.set_bind_group(1, bind, &[]);
+        p.set_bind_group(2, &self.material_bind, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let spans=crate::city_cars::near::glazing_spans(instances.clone(),None);
         let mut counts=DrawCounts::default();for span in spans{if span.is_empty(){continue;}p.draw_indexed(range.clone(),0,span.clone());counts.draws+=1;counts.instances+=u64::from(span.end-span.start);counts.triangles+=u64::from(range.end-range.start)*u64::from(span.end-span.start)/3;}counts
     }
 }
@@ -409,8 +429,7 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             });
         let pipelines = std::array::from_fn(|glass| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("source formed Coupe material"),
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {

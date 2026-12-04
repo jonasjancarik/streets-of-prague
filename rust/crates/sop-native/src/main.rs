@@ -72,6 +72,7 @@ mod native_lamp_cables;
 mod native_vehicle_lights;
 mod native_tram_lights;
 mod native_street_lamps_main;
+mod native_sun_shadows;
 mod native_static_tram;
 mod native_water_jobs;
 mod native_water_banks;
@@ -5271,6 +5272,7 @@ impl App {
             let packet=self.mapped_fence_packet(packet)?;
             let packet=self.static_tram_packet(packet)?;let packet=self.water_packet(packet)?;
             let packet=self.weather_packet(packet,extent)?;
+            let packet=self.sun_shadow_packet(packet,extent)?;
             let packet=packet.with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 &target,
@@ -5443,6 +5445,7 @@ impl App {
         record["foot_shade"] = self.foot_shade_status();
         record["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
         record["landmarks"]=self.streaming.as_ref().map(|s|s.landmark_status()).into();
+        record["sun_shadows"]=serde_json::json!({"gpu":r.sun_shadow_status(u64::from(self.scene_epoch)),"coverage":self.streaming.as_ref().map(|s|s.sun_shadow_status(self.scene_epoch))});
         record["landmark_pages"]=serde_json::to_value(r.landmark_pages_status()).expect("serializable landmark page status");
         record["close_facades"]=self.streaming.as_ref().map_or(serde_json::Value::Null,|s|s.close.status(&s.cache));
         if record["close_facades"].is_object(){record["close_facades"]["board_gpu_bytes"]=r.frontage_board_buffer_bytes().into();record["close_facades"]["board_materials_ready"]=r.close_materials_ready().into();}
@@ -7420,6 +7423,7 @@ impl App {
             value["foot_shade"] = self.foot_shade_status();
             value["shelters"]=self.streaming.as_ref().map(|s|s.shelter_status()).into();
             value["landmarks"]=self.streaming.as_ref().map(|s|s.landmark_status()).into();
+            value["sun_shadows"]=serde_json::json!({"gpu":self.gpu.as_ref().and_then(|g|g.renderer.sun_shadow_status(u64::from(self.scene_epoch))),"coverage":self.streaming.as_ref().map(|s|s.sun_shadow_status(self.scene_epoch))});
             value["landmark_pages"]=serde_json::to_value(self.gpu.as_ref().map(|g|g.renderer.landmark_pages_status())).expect("serializable landmark page status");
             value["close_facades"]=self.streaming.as_ref().map_or(serde_json::Value::Null,|s|s.close.status(&s.cache));
             if value["close_facades"].is_object(){value["close_facades"]["board_gpu_bytes"]=self.gpu.as_ref().map_or(0,|g|g.renderer.frontage_board_buffer_bytes()).into();value["close_facades"]["board_materials_ready"]=self.gpu.as_ref().is_some_and(|g|g.renderer.close_materials_ready()).into();}
@@ -9207,7 +9211,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));

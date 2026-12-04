@@ -216,8 +216,8 @@ pub struct ReadyNearCityDrivers {
     seats: AvatarDriverSeats,
     donors: Vec<Donor>,
     instances: wgpu::Buffer,
-    legacy: wgpu::RenderPipeline,
-    source: Option<wgpu::RenderPipeline>,
+    legacy: crate::sun_shadows::Pipeline,
+    source: Option<crate::sun_shadows::Pipeline>,
     empty: wgpu::BindGroup,
     _empty_layout: wgpu::BindGroupLayout,
     frame: DriverFrame,
@@ -291,6 +291,38 @@ impl ReadyNearCityDrivers {
         }
         s.near_city_driver_instances += self.frame.status.visible as u64;
     }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        s: &mut DrawStats,
+        source: bool,
+    ) {
+        if self.frame.status.visible == 0 {
+            return;
+        }
+        p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if source {
+            self.source.as_ref().unwrap()
+        } else {
+            &self.legacy
+        }));
+        if source {
+            p.set_bind_group(1, &self.empty, &[]);
+            p.set_bind_group(2, &self.empty, &[]);
+        }
+        p.set_vertex_buffer(1, self.instances.slice(..));
+        for (d, range) in self.donors.iter().zip(&self.frame.ranges) {
+            if range.is_empty() {
+                continue;
+            }
+            p.set_vertex_buffer(0, d.vertices.slice(..));
+            p.set_index_buffer(d.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(0..d.count, 0, range.clone());
+            s.actor_draws += 1;
+            s.near_city_driver_draws += 1;
+            s.triangles += u64::from(d.count) * u64::from(range.end - range.start) / 3;
+        }
+        s.near_city_driver_instances += self.frame.status.visible as u64;
+    }
 }
 fn pipeline(
     r: &Renderer,
@@ -298,7 +330,7 @@ fn pipeline(
     empty: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
-) -> wgpu::RenderPipeline {
+) -> crate::sun_shadows::Pipeline {
     let mut groups = vec![Some(&r.camera_layout)];
     if let Some(shared) = shared {
         groups.extend([Some(empty), Some(empty), Some(shared)]);
@@ -314,8 +346,7 @@ fn pipeline(
         label: Some("source SeatedDrivers Lambert0.78"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("retained actual car driver donors"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

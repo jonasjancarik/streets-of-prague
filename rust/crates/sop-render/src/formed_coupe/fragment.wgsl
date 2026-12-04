@@ -25,7 +25,7 @@ fn coupe_shade(i:Output,front:bool,glass:bool)->vec4<f32>{
  let snow=smoothstep(.75,.95,n.y)*smoothstep(.1,.6,weather.y)*.6;c=mix(c,vec3(.8,.82,.86),snow);
  c*=mix(1.,.85,weather.x*smoothstep(.35,.9,n.y));
  c=car_wear(c,i.local,i.world,i.original_color);
- let cloud=source_cloud(i.world);let spec=select(.065*i.coat,.22,glass);let shine=select(68.,45.,glass);
+ let cloud=source_cloud(i.world)*source_sun_visibility(i.world,n);let spec=select(.065*i.coat,.22,glass);let shine=select(68.,45.,glass);
  let lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(spec),shine,cloud)+c*max(i.lit,0.)*1.6;
  var alpha=1.;if(glass){alpha=.7;if(round(i.finish)==8.){let grazing=pow(1.-abs(dot(n,v)),3.);alpha=.085+grazing*.26;}}
  return coupe_fog(vec4(lit,alpha),i.view_depth);

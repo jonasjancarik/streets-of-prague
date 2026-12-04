@@ -191,9 +191,9 @@ pub struct ReadyTrams {
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
     _texture: wgpu::Texture,
-    opaque: wgpu::RenderPipeline,
-    glass: wgpu::RenderPipeline,
-    fleet: wgpu::RenderPipeline,
+    opaque: crate::sun_shadows::Pipeline,
+    glass: crate::sun_shadows::Pipeline,
+    fleet: crate::sun_shadows::Pipeline,
     geometry: [(u32, u32); DRAWS],
     frame: Frame,
 }
@@ -270,6 +270,59 @@ impl ReadyTrams {
             }
         }
     }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        _shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        if self.frame.rows.is_empty() {
+            return;
+        }
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        for transparent in [false, true] {
+            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if transparent {
+                &self.glass
+            } else {
+                &self.opaque
+            }));
+            for (d, range) in self.frame.ranges.iter().enumerate() {
+                if range.is_empty() {
+                    continue;
+                }
+                let is_glass = self
+                    .frame
+                    .input
+                    .iter()
+                    .find(|i| i.draw == d)
+                    .is_some_and(|i| i.surface == Surface::Glass);
+                if is_glass != transparent {
+                    continue;
+                }
+                if !transparent {
+                    p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(
+                        if self
+                            .frame
+                            .input
+                            .iter()
+                            .find(|i| i.draw == d)
+                            .is_some_and(|i| i.surface == Surface::Fleet)
+                        {
+                            &self.fleet
+                        } else {
+                            &self.opaque
+                        },
+                    ));
+                }
+                let (first, count) = self.geometry[d];
+                p.draw(first..first + count, range.clone());
+                stats.actor_draws += 1;
+                stats.triangles += u64::from(count) * u64::from(range.end - range.start) / 3;
+            }
+        }
+    }
 }
 pub fn shader() -> Result<String> {
     let s = source_shaders::atmosphere_shader(Family::World)?;
@@ -329,10 +382,9 @@ fn pipeline(
     samples: u32,
     glass: bool,
     fleet: bool,
-) -> wgpu::RenderPipeline {
+) -> crate::sun_shadows::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2];
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source retained tram family"),
             layout: Some(layout),
             vertex: wgpu::VertexState {

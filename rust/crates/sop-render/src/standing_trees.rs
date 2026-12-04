@@ -9,12 +9,15 @@ use std::{mem::size_of, sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub fn shader() -> Result<String> {
     let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
-    let at = s
+    let prefix_at = s
         .find("struct Camera")
         .context("standing shared light prefix")?;
+    let actual=include_str!("../../../shaders/standing_trees.wgsl");
+    let at=actual.find("@fragment fn fs_tree(").context("actual Source tree fragment")?;let end=actual[at..].find(" c*=1.-frame.weather.y").context("actual Source leaf alpha closure")?+at;
+    let alpha=actual[at..end].replace("@fragment fn fs_tree(i:Out,@builtin(front_facing) front:bool)->@location(0) vec4<f32>","@fragment fn fs_tree_shadow(i:Out,@builtin(front_facing) front:bool)").replace("if(frame.cut.w>0.&&i.world.y>frame.cut.y&&distance(i.world.xz,frame.cut.xz)<frame.cut.w){discard;}","");
     Ok(format!(
-        "{}\n{}",
-        &s[..at],
+        "{}\n{}\n{alpha}}}",
+        &s[..prefix_at],
         include_str!("../../../shaders/standing_trees.wgsl")
     ))
 }
@@ -24,6 +27,7 @@ pub(crate) struct Ready {
     samples: u32,
     source: Arc<PreparedTrees>,
     pipeline: wgpu::RenderPipeline,
+    shadow_pipeline:wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -55,10 +59,14 @@ impl Ready {
         pass: &mut wgpu::RenderPass<'a>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
+        self.draw_mode(pass,stats,false);
+    }
+    pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats){let before=stats.standing_tree_draws;self.draw_mode(pass,stats,true);stats.sun_shadow_vegetation_draws+=stats.standing_tree_draws-before;}
+    fn draw_mode<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut crate::diagnostics::DrawStats,shadow:bool){
         if self.frame.status.packed == 0 {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(if shadow{&self.shadow_pipeline}else{&self.pipeline});
         pass.set_bind_group(1, &self.bind, &[]);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -332,6 +340,7 @@ impl crate::Renderer {
                 multiview_mask: None,
                 cache: None,
             });
+        let shadow_pipeline=crate::sun_shadows::vertex_pipeline(&self.device,&module,&[Some(&self.camera_layout),Some(&layout),Some(&empty),Some(&shared.layout)],"vs_tree",&[Some(wgpu::VertexBufferLayout{array_stride:108,step_mode:wgpu::VertexStepMode::Vertex,attributes:&attrs})],None,Some("fs_tree_shadow"));
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -366,7 +375,7 @@ impl crate::Renderer {
             shared: shared.token.clone(),
             samples,
             source,
-            pipeline,
+            pipeline,shadow_pipeline,
             bind,
             vertices,
             indices,

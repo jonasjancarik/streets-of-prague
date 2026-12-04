@@ -233,8 +233,8 @@ pub struct ReadyGroundBags {
     /// Four ground meshes, then four foot meshes, all prepared once.
     meshes: [Mesh; 8],
     instances: wgpu::Buffer,
-    legacy: wgpu::RenderPipeline,
-    source_pipeline: Option<wgpu::RenderPipeline>,
+    legacy: crate::sun_shadows::Pipeline,
+    source_pipeline: Option<crate::sun_shadows::Pipeline>,
     _empty_layout: wgpu::BindGroupLayout,
     empty: wgpu::BindGroup,
     frame: Frame,
@@ -324,6 +324,52 @@ impl ReadyGroundBags {
             stats.triangles += u64::from(m.count) / 3;
         }
     }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+    ) {
+        if self.frame.status.visible == 0 && !self.frame.status.carried_visible {
+            return;
+        }
+        p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if source {
+            self.source_pipeline.as_ref().unwrap()
+        } else {
+            &self.legacy
+        }));
+        if source {
+            p.set_bind_group(1, &self.empty, &[]);
+            p.set_bind_group(2, &self.empty, &[]);
+        }
+        p.set_vertex_buffer(1, self.instances.slice(..));
+        for (m, range) in self.meshes.iter().zip(&self.frame.ranges) {
+            if range.is_empty() {
+                continue;
+            }
+            p.set_vertex_buffer(0, m.vertices.slice(..));
+            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(0..m.count, 0, range.clone());
+            stats.actor_draws += 1;
+            stats.ground_bag_draws += 1;
+            stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
+        }
+        stats.ground_bag_instances += self.frame.status.visible as u64;
+        if let Some(colour) = self.frame.status.carried_colour {
+            let m = &self.meshes[4 + colour_slot(colour)];
+            p.set_vertex_buffer(0, m.vertices.slice(..));
+            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(
+                0..m.count,
+                0,
+                MAX_INSTANCES as u32..MAX_INSTANCES as u32 + 1,
+            );
+            stats.actor_draws += 1;
+            stats.carried_bag_draws += 1;
+            stats.carried_bag_instances += 1;
+            stats.triangles += u64::from(m.count) / 3;
+        }
+    }
 }
 fn pipeline(
     r: &Renderer,
@@ -331,7 +377,7 @@ fn pipeline(
     empty: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
-) -> wgpu::RenderPipeline {
+) -> crate::sun_shadows::Pipeline {
     let mut groups = vec![Some(&r.camera_layout)];
     if let Some(s) = shared {
         groups.extend([Some(empty), Some(empty), Some(s)]);
@@ -347,8 +393,7 @@ fn pipeline(
         label: Some("source bag Lambert vertex colors"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("retained source ground bags"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

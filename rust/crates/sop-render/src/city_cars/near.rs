@@ -613,8 +613,8 @@ pub struct ReadyNearCityCars {
     material: wgpu::BindGroup,
     registration: wgpu::Texture,
     registration_bytes: u64,
-    legacy: [wgpu::RenderPipeline; 2],
-    source: Option<[wgpu::RenderPipeline; 2]>,
+    legacy: [crate::sun_shadows::Pipeline; 2],
+    source: Option<[crate::sun_shadows::Pipeline; 2]>,
     frame: Frame,
 }
 impl ReadyNearCityCars {
@@ -749,6 +749,50 @@ impl ReadyNearCityCars {
             s.near_city_car_instances += self.frame.status.near as u64;
         }
     }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        s: &mut DrawStats,
+        source: bool,
+        glazing: bool,
+    ) {
+        if self.frame.status.near == 0 {
+            return;
+        }
+        let pipeline = if source {
+            &self.source.as_ref().unwrap()[usize::from(glazing)]
+        } else {
+            &self.legacy[usize::from(glazing)]
+        };
+        p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(pipeline));
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.material, &[]);
+        for (class, (b, instances)) in self.bodies.iter().zip(&self.frame.ranges).enumerate() {
+            if self.frame.replaces_body(class, source) {
+                continue;
+            }
+            if instances.is_empty() {
+                continue;
+            }
+            let range = if glazing {
+                b.glazing.clone()
+            } else {
+                b.opaque.clone()
+            };
+            p.set_vertex_buffer(0, b.vertices.slice(..));
+            p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
+            // Hide only the actual occupied ordinary body glazing in Eye; retain the
+            // cabin and every other actor, without another binding or draw bank.
+                        let spans=glazing_spans(instances.clone(),None);
+            for span in spans {if span.is_empty(){continue;}
+                p.draw_indexed(range.clone(),0,span.clone());s.actor_draws+=1;s.near_city_car_draws+=1;
+                s.triangles+=u64::from(range.end-range.start)*u64::from(span.end-span.start)/3;
+            }
+        }
+        if !glazing {
+            s.near_city_car_instances += self.frame.status.near as u64;
+        }
+    }
 }
 pub(crate) fn glazing_spans(instances:Range<u32>,own:Option<u32>)->[Range<u32>;2]{own.filter(|n|instances.contains(n)).map_or([instances.clone(),0..0],|n|[instances.start..n,n+1..instances.end])}
 fn pipelines(
@@ -758,7 +802,7 @@ fn pipelines(
     material: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
-) -> [wgpu::RenderPipeline; 2] {
+) -> [crate::sun_shadows::Pipeline; 2] {
     let mut groups = vec![Some(&r.camera_layout), Some(pose), Some(material)];
     if let Some(s) = shared {
         groups.push(Some(s));
@@ -775,8 +819,7 @@ fn pipelines(
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
     [false, true].map(|glass| {
-        r.device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("retained actual near ordinary car"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {

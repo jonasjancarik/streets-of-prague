@@ -33,7 +33,7 @@ pub struct ReadyGear {
     poses: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
-    pipeline: wgpu::RenderPipeline,
+    pipeline: crate::sun_shadows::Pipeline,
     rows: Vec<[[f32; 4]; 4]>,
     ids: Vec<u64>,
     nozzles: Vec<u64>,
@@ -75,6 +75,30 @@ impl ReadyGear {
             return;
         }
         p.set_pipeline(&self.pipeline);
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(3, shared, &[]);
+        for i in 0..3 {
+            if self.ranges[i].is_empty() {
+                continue;
+            }
+            p.set_vertex_buffer(0, self.vertices[i].slice(..));
+            p.draw(0..self.counts[i], self.ranges[i].clone());
+            stats.actor_draws += 1;
+            stats.triangles += u64::from(self.counts[i] / 3)
+                * u64::from(self.ranges[i].end - self.ranges[i].start);
+        }
+    }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        if self.rows.is_empty() {
+            return;
+        }
+        p.set_pipeline(self.pipeline.depth_ref());
         p.set_bind_group(1, &self.bind, &[]);
         p.set_bind_group(2, &self.empty, &[]);
         p.set_bind_group(3, shared, &[]);
@@ -210,9 +234,7 @@ impl Renderer {
             });
         const ATTR: [wgpu::VertexAttribute; 3] =
             wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("Source fire gear"),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {

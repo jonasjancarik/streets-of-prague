@@ -63,10 +63,10 @@ pub struct ReadyAmbulances {
     _texture: wgpu::Texture,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
-    opaque: wgpu::RenderPipeline,
-    glass: wgpu::RenderPipeline,
-    led: wgpu::RenderPipeline,
-    halo: wgpu::RenderPipeline,
+    opaque: crate::sun_shadows::Pipeline,
+    glass: crate::sun_shadows::Pipeline,
+    led: crate::sun_shadows::Pipeline,
+    halo: crate::sun_shadows::Pipeline,
     geometry: [Vec<(Range<u32>, usize)>; 2],
     rows: Vec<Packed>,
     ids: Vec<u64>,
@@ -130,6 +130,56 @@ impl ReadyAmbulances {
         // pulses produce no fragments; there is no second body or pose clock.
         for (pipeline, vertices) in [(&self.led, 36), (&self.halo, 6)] {
             p.set_pipeline(pipeline);
+            for rows in &self.beacons {
+                if !rows.is_empty() {
+                    let instances = rows.start * 8..rows.end * 8;
+                    p.draw(0..vertices, instances.clone());
+                    stats.actor_draws += 1;
+                    stats.triangles +=
+                        u64::from(vertices / 3) * u64::from(instances.end - instances.start);
+                }
+            }
+        }
+    }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        _shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        if self.rows.is_empty() {
+            return;
+        }
+        stats.ambulance_instances += self.ids.len() as u64;
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        for material in 0..2 {
+            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if material == 0 {
+                &self.opaque
+            } else {
+                &self.glass
+            }));
+            for street in 0..2 {
+                let instances = &self.ranges[street * 2 + material];
+                if instances.is_empty() {
+                    continue;
+                }
+                p.set_vertex_buffer(0, self.vertices[street].slice(..));
+                for (range, m) in &self.geometry[street] {
+                    if *m == material {
+                        p.draw(range.clone(), instances.clone());
+                        stats.actor_draws += 1;
+                        stats.triangles += u64::from(range.end - range.start)
+                            * u64::from(instances.end - instances.start)
+                            / 3;
+                    }
+                }
+            }
+        }
+        // Reuse the same actual body row and Source eight-lamp recipe. Hidden
+        // pulses produce no fragments; there is no second body or pose clock.
+        for (pipeline, vertices) in [(&self.led, 36), (&self.halo, 6)] {
+            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(pipeline));
             for rows in &self.beacons {
                 if !rows.is_empty() {
                     let instances = rows.start * 8..rows.end * 8;
@@ -230,13 +280,12 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     samples: u32,
     kind: u8,
-) -> wgpu::RenderPipeline {
+) -> crate::sun_shadows::Pipeline {
     let glass = kind == 1;
     let effect = kind >= 2;
     let halo = kind == 3;
     const ATTR: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32,5=>Float32x2,6=>Float32];
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source complete ambulance body"),
             layout: Some(layout),
             vertex: wgpu::VertexState {

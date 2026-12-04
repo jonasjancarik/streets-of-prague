@@ -14,7 +14,7 @@ pub const PREPARATION_BYTES: u64 = 12 * 1024 * 1024;
 pub const PREPARATION_PAYLOAD_BYTES: u64 =
     shop_signs::GPU_BYTES + shop_signs::BASE_BYTES as u64 + 4;
 pub fn shader() -> String {
-    let source = crate::native_windows::WGSL;
+    let source = crate::native_windows::sun_shader();
     let at = source
         .find("@fragment fn fs_windows")
         .expect("source native windows fragment seam");

@@ -92,7 +92,7 @@ fn shader() -> Result<String> {
         [avatar.find("fn material_roughness").unwrap()..avatar.find("fn standard_light").unwrap()];
     Ok(format!(
         "{}\n{normal}\n{standard}\n{}",
-        &s[..at],
+        s[..at].replace("source_sun_visibility(world,n)","1."),
         include_str!("models.wgsl")
     ))
 }
@@ -236,6 +236,7 @@ impl Ready {
             }
         }
     }
+    pub(crate) fn draw_banner_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,stats:&mut DrawStats){self.banners.draw_sun_shadow(p,stats);}
     pub(crate) fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
