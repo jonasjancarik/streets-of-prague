@@ -1009,6 +1009,8 @@ impl Step<'_> {
 }
 
 #[cfg(test)]
+mod bus_service_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     include!("receipt_tests.rs");

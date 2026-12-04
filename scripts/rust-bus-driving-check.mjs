@@ -1,7 +1,7 @@
 // Root-owned real176 continuation. Ordinary F/E/X/input only; no actors or poses injected.
 import assert from 'node:assert/strict';
 import {serviceDents} from './rust-service-dents-check.mjs';
-import {passenger,bus} from './rust-bus-passenger-check.mjs';
+import {passenger,bus,scheduledBusR2} from './rust-bus-passenger-check.mjs';
 import {validateOwnedCarR2} from './rust-rapier-r2-van-check.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
 import {pursuit} from './rust-driving-controls.mjs';
@@ -23,10 +23,11 @@ export function busDriverEye(s,id=s.player_vehicle.id){
 }
 export async function observeBusDriving({call,step,mark,shot,recordRoute,onOwnedSave},{id,actor,money}){
  let s=await call({op:'status'});passenger(s,id);assert(actor.driving_goal?.length===2&&actor.driving_goal.every(Number.isFinite),'actual route lookahead missing');
+ const scheduledBody=scheduledBusR2(s,id)?.body_handle;
  const expected=money-46;assert.equal(s.progress.money,expected);
  s=await call({op:'bus',key:'takeover'});assert(!s.buses.active&&same(s.player_vehicle.id,id));assert.equal(s.player_vehicle.phase,'Entering');assert(s.game.boarding.play?.driver&&s.buses.driver_pending);mark('actual-bus176-F-same-owner',s);
  for(let ticks=0;!s.game.driving||s.game.boarding.play;ticks+=6){assert(ticks<420,'Source timed bus entry did not complete');s=await step({handbrake:true},6);assert.equal(s.progress.money,expected);}
- ownedBus(s,id);assert.equal(s.player_vehicle.phase,'Seated');assert(!s.buses.driver_pending);assert(s.buses.last_driver,'actual shared driver was not published');assert(!same(s.buses.last_driver,id));assert(s.crowd.state.poses.some(p=>same(p.id,s.buses.last_driver)),'driver missing from shared pedestrian provider');mark('actual-bus176-driver-released-seated',s);
+ ownedBus(s,id);if(scheduledBody)assert.deepEqual(s.physics.r2.owned_four_wheel.body_handle,scheduledBody,'passenger F replaced the actual finite service body');assert.equal(s.player_vehicle.phase,'Seated');assert(!s.buses.driver_pending);assert(s.buses.last_driver,'actual shared driver was not published');assert(!same(s.buses.last_driver,id));assert(s.crowd.state.poses.some(p=>same(p.id,s.buses.last_driver)),'driver missing from shared pedestrian provider');mark('actual-bus176-driver-released-seated',s);
  await shot('bus-driving-third','third');const eye=await shot('bus-driving-eye','eye');
  busDriverEye(eye,id);
  await shot('bus-driving-top','overhead');

@@ -7,7 +7,18 @@ export const SOURCE_STOP={route:152,halt:3,reference:'176',name:'Švandovo divad
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
 const encoded=id=>id.generation*4294967296+id.slot+3;
 export function bus(s){const b=s.buses;assert(b?.requested&&b.ready&&b.runtime,'actual complete bus service unavailable');assert.equal(b.profile,'native_known_actual_complete_bus_feed');assert(!b.error&&!b.gpu_error,JSON.stringify(b));assert.equal(b.runtime.epoch,s.pause_menu.scene_epoch);assert(b.runtime.captions.capacity===64&&b.runtime.captions.reserved.length<=64);assert(Array.isArray(b.runtime.actors)&&b.runtime.actors.length<=1024);assert(b.runtime.actors.every(a=>a.reference&&[a.x,a.y,a.h,a.speed,a.along,a.dwell].every(Number.isFinite)));assert.equal(new Set(b.runtime.actors.map(a=>encoded(a.id))).size,b.runtime.actors.length);return b;}
-export function passenger(s,id){const b=bus(s),r=b.runtime;assert(b.active&&same(r.vehicle,id));const a=r.actors.find(a=>same(a.id,id));assert(a?.hired,'the SAME actual Traffic agent must retain the passenger');assert(!s.game.driving&&!s.game.boarding.play);assert(Math.hypot(s.game.walker.x-a.x,s.game.walker.y-a.y)<1e-6,'seat must follow the actual Traffic-owned body');return a;}
+export function scheduledBusR2(s,id){
+  if(!s.physics?.r2_requested)return null;
+  const a=bus(s).runtime.actors.find(a=>same(a.id,id));assert(a,'actual scheduled full ID absent');
+  const r=s.physics.r2,row=r?.nearby_four_wheel?.find(v=>same(v.id,id));
+  assert(row&&row.class===a.kind,'scheduled bus must retain its same finite controller');
+  assert(!r.proxies.some(p=>same(p.key?.Car,id)),'scheduled bus retained a second kinematic authority');
+  assert(row.readback.owner===s.physics.epoch&&row.readback.sequence===s.physics.scene.steps&&row.readback.wheel_count===4);
+  assert(Math.abs(row.readback.mass-(a.kind==='bus'?12000:5500))<1e-6,'genuine scheduled body mass');
+  assert(a.external_motion?.owner===row.readback.owner&&a.external_motion.sequence===row.readback.sequence,'Traffic did not consume the same sole-step readback');
+  return row;
+}
+export function passenger(s,id){const b=bus(s),r=b.runtime;assert(b.active&&same(r.vehicle,id));const a=r.actors.find(a=>same(a.id,id));assert(a?.hired,'the SAME actual Traffic agent must retain the passenger');assert(!s.game.driving&&!s.game.boarding.play);assert(Math.hypot(s.game.walker.x-a.x,s.game.walker.y-a.y)<1e-6,'seat must follow the actual Traffic-owned body');scheduledBusR2(s,id);return a;}
 // Source BusRide.leave resets vx/vy but retains private Walker.speed. Main then
 // runs ordinary foot updates; a six-frame readback can follow the landing event.
 export function currentLanding(s,landing,frames=6){
