@@ -965,3 +965,22 @@ existing police/tram profiles. Default preview launchers remain bounded.
 The banks contain their complete authentic geometry; they need no new public
 model group. The whole declared map is still packaged without filtering. This
 adds packaging support, not device, audio, density or portable-release acceptance.
+
+### Complete boat package inputs
+
+The packager now accepts --boat-model-cache for the complete SOPBOAT1 packet.
+An explicit boat launcher based on play-city-life.cmd adds --police, --ferries,
+--boats, the police/boats groups and ferryService/boatService preparations.
+Supply the existing near-traffic and ferry banks alongside river-boats-v1.bin.
+The shared river dependency is mandatory; the packet alone does not enable boats.
+The boats group includes the actual cruiser-occupants.glb, not car-drivers.glb.
+
+Build and verify authenticate the complete canonical bank, actual index.json,
+river.json and cruise-crew GLB. Wrong data/crew, corrupt or missing banks are
+refused before output. Launch paths remain relative and all declared map files
+are retained. Existing default previews keep their recorded bounded scope.
+
+Affected CPU packaging checks:31 pass,7 optional-input cases skipped,0 fail in
+3.70s. The restricted junction-fixture failure is retained separately; the normal
+Windows-permission run passes. This is packaging support, not an assembled full
+Praha distribution or portable/device/audio/global release qualification.
