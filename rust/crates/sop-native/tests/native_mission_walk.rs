@@ -299,6 +299,50 @@ fn actual_andel_road_end_has_a_native_world_walking_path_not_a_driving_shortcut(
 }
 
 #[test]
+#[ignore="requires actual Prague Source assets; CPU only"]
+fn actual_current_swan_bank_uses_source_world_and_authentic_network()->anyhow::Result<()>{
+    use sop_world::{AssetSource,tile_job::TileBytes,tile_sources::TileSources};
+    struct BoatFiles(std::path::PathBuf);
+    impl AssetSource for BoatFiles{
+        async fn read(&self,p:&str)->anyhow::Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+        async fn read_optional(&self,p:&str)->anyhow::Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+    }
+    let files=BoatFiles(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&immediate(files.read("index.json"))?)?);
+    let coverage=Coverage::new(&index);let tile=TileId(53,61);
+    let bank=[-3990.0243323100317,2261.4014080019324];assert_eq!(coverage.at(bank),Some(tile));
+    let sources=Arc::new(immediate(TileSources::fetch(&files))?);
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&immediate(files.read("street-furniture.json"))?,&immediate(files.read("lamps.bin.gz"))?)?);
+    let prepared=immediate(TileBytes::fetch(&files,&index,tile))?
+        .with_source_ground().with_standing_request(sop_world::standing_trees::Request::Requested)
+        .with_land_use_request(sop_world::land_use::Request::Requested)
+        .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+        .with_static_tram_request(sop_world::static_tram::Request::Requested)
+        .build_with_sources_and_coverage_and_bins(index.clone(),Some(sources),&[],Some(catalogue),||false)?;
+    let world=prepared.world.clone();assert!(world.source_ground&&world.standing.is_some());
+    let benches=prepared.benches.as_ref().unwrap().as_ref().unwrap().clone();
+    let raw=immediate(files.read("tiles/53_61.json"))?;
+    let input=sop_world::navigation::Input::prepare_metadata(&index,tile,&raw,&||false)?;
+    let mut graph=sop_core::network::WalkGraph::with_budget(sop_core::network::GraphBudget::new(Default::default()));
+    let _lease=graph.add_batch(input.walk)?;let before=graph.budget().usage().bytes;
+    let reply=native_mission_walk::boat::query(&graph,&coverage,&*world,&|p|world.water_at(p[0],p[1]),bank,1);
+    assert!(reply.missing().is_none());
+    let native_mission_walk::boat::Approach::Ready{points,edge,entry,world_queries,query_wall_ms,..}=&reply else{panic!("actual bank query: {reply:?}")};
+    assert_eq!(points.last(),Some(&bank));assert_eq!(points.first(),Some(entry));
+    assert!(graph.edges().iter().any(|e|e.raw().id==*edge));assert!(*world_queries<=2_000_000);
+    for pair in points.windows(2){let n=((pair[0][0]-pair[1][0]).hypot(pair[0][1]-pair[1][1])/0.1).ceil()as usize;
+        for k in 0..=n{let t=k as f64/n.max(1)as f64;let p=[pair[0][0]+(pair[1][0]-pair[0][0])*t,pair[0][1]+(pair[1][1]-pair[0][1])*t];
+            for a in [[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]]{let q=[p[0]+a[0],p[1]+a[1]];let z=sop_core::support::surface(&*world,q[0],q[1],0);
+                assert_eq!(world.water_at(q[0],q[1]),Some(false));assert_eq!(benches.standing_cell(world.cell_at(q[0],q[1],0,z),q[0],q[1],0,|_|false),0);
+            }
+        }
+    }
+    eprintln!("actual swan approach {edge}, {world_queries} World queries, {query_wall_ms}ms");
+    assert_eq!(graph.budget().usage().bytes-before,4*1024*1024);drop(reply);assert_eq!(graph.budget().usage().bytes,before);
+    Ok(())
+}
+
+#[test]
 fn actual_western_portal_queries_keep_source_access_and_levels() -> anyhow::Result<()> {
     use sop_world::{AssetSource, tile_job::TileBytes, tile_sources::TileSources};
     let files = Files(

@@ -7626,6 +7626,17 @@ impl App {
             let error=self.metro_action(key,repeat).err().map(|e|e.to_string());
             let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;
         }
+        if let Command::BoatApproach{id,epoch}=command{
+            if epoch!=self.scene_epoch{return serde_json::json!({"error":"boat approach epoch changed"});}
+            let Some(id)=id else{self.boats.cancel_approach();return self.execute_command(Command::Status,event_loop);};
+            if self.game.driving||self.game.boarding.active()||self.game.walker.flight.is_some(){return serde_json::json!({"error":"boat approach requires ordinary on-foot controls"});}
+            let (Some(stream),Some(mvp))=(&self.streaming,&self.mvp)else{return serde_json::json!({"error":"boat approach requires streamed ground"});};
+            let world=GroundView::new(&mvp.world,Some(stream));
+            let reply=self.boats.query_approach(id,epoch,&stream.navigation.walk,&stream.coverage,&world,stream.navigation.revision());
+            let mut status=self.execute_command(Command::Status,event_loop);
+            match reply{Ok(reply)=>{status["boat_approach"]=serde_json::json!({"epoch":epoch,"id":id,"query":reply});},Err(e)=>{status["error"]=format!("boat approach: {e:#}").into();}}
+            return status;
+        }
         if let Command::WalkRoute { x, y, level } = command {
             if self.game.driving || self.game.boarding.active() || self.game.walker.flight.is_some() {
                 return serde_json::json!({"error":"walking directions require an on-foot walker"});
@@ -7983,6 +7994,7 @@ impl App {
             | Command::Mission { .. }
             | Command::DriveRoute { .. }
             | Command::WalkRoute { .. }
+            | Command::BoatApproach { .. }
             | Command::GpuDestroy => {}
         }
         if let Some(error) = error {
@@ -8998,7 +9010,7 @@ impl ApplicationHandler<Event> for App {
                     let tram_region=self.tram_service.takeover.as_ref().and_then(|t|t.support_region()).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
-                    stream.set_rider_support(tram_region.or(self.ferries.needed).or(self.boats.needed));
+                    stream.set_rider_support(tram_region.or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region()));
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,
                         StreamView {
