@@ -2,11 +2,11 @@ use anyhow::Result;
 #[test]
 fn source_particle_shader_and_complete_street_admission() -> Result<()> {
     for code in [
-        sop_render::precipitation::WGSL,
-        sop_render::precipitation::MIST_WGSL,
+        sop_render::precipitation::shader()?,
+        sop_render::precipitation::MIST_WGSL.to_owned(),
     ] {
-        let module = wgpu::naga::front::wgsl::parse_str(code)
-            .map_err(|e| anyhow::anyhow!(e.emit_to_string(code)))?;
+        let module = wgpu::naga::front::wgsl::parse_str(&code)
+            .map_err(|e| anyhow::anyhow!(e.emit_to_string(&code)))?;
         wgpu::naga::valid::Validator::new(
             wgpu::naga::valid::ValidationFlags::all(),
             wgpu::naga::valid::Capabilities::all(),
@@ -14,6 +14,9 @@ fn source_particle_shader_and_complete_street_admission() -> Result<()> {
         .validate(&module)
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     }
+    let entries=sop_render::shared_atmosphere::layout_entries();
+    for i in [8,9,10,11,15,16,17]{assert!(entries[i].visibility.contains(wgpu::ShaderStages::VERTEX_FRAGMENT));}
+    for i in [12,13,14]{assert!(!entries[i].visibility.contains(wgpu::ShaderStages::VERTEX));}
     assert_eq!(sop_render::precipitation::GPU_BUFFER_BYTES, 368240);
     assert_eq!(sop_render::precipitation::GPU_TEXTURE_BYTES, 5184);
     Ok(())
