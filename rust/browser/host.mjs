@@ -135,7 +135,7 @@ function pollPad(dt){
  const label=state.using?'Controller: left stick move · RT/LT pedals · X enter/exit · A jump/brake · Menu settings · D-pad/A choose · B back':'';
  if(label!==padLabel){padLabel=label;document.documentElement.classList.toggle('controller-input',!!label);const hint=document.querySelector('#controller');hint.textContent=label;hint.hidden=!label;}
 }
-function fail(error){message.classList.remove('toast');stopped=true;haptics.gate(false);audio.gate(false);cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();if(xr.session)void xr.session.end();if(game&&!xrPreparing){game.pause(true);document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
+function fail(error){message.classList.remove('toast');stopped=true;haptics.gate(false);audio.gate(false);cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();if(xr.session)void xr.session.end();if(game&&!xrPreparing){try{game.pause(true);}catch{/* A fatal Wasm trap can retain its borrow; report the original fault. */}document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
 async function recover(){
  if(sizing){pendingRecovery=true;return;}
  if(recovering||contextLost||xrPreparing)return;
@@ -150,7 +150,7 @@ async function recover(){
  if(!stopped)raf=requestAnimationFrame(frame);
 }
 document.querySelector('#graphics').addEventListener('click',()=>void recover());
-function frame(time){if(stopped||recovering||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){if(game.graphics_lost())void recover();else fail(error);}}
+function frame(time){if(stopped||recovering||contextLost||xrPreparing||sizing||xr.active||xr.busy)return;try{if(game.graphics_lost()){void recover();return;}const dt=previous===undefined?0:Math.min(Math.max(0,(time-previous)/1000),8/60);previous=time;pollPad(dt);advance(dt,...controls());raf=requestAnimationFrame(frame);}catch(error){let lost=false;try{lost=game.graphics_lost();}catch{/* Preserve the original frame fault when Rust cannot be borrowed. */}if(lost)void recover();else fail(error);}}
 addEventListener('keydown',e=>{if(!game||recovering||contextLost||xrPreparing||sizing||e.ctrlKey||e.metaKey)return;if(e.isTrusted)game.keyboard_used();if(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','Tab','F5'].includes(e.code))e.preventDefault();if(e.repeat)return;if(e.code==='KeyM'){audio.toggle();audioGate();void audio.activate(e);return;}if(settingsShown&&settingsKeys[e.code]&&!(e.target instanceof HTMLButtonElement)){e.preventDefault();try{settingsKey(settingsKeys[e.code]);}catch(error){fail(error);}return;}void audio.activate(e);keys.add(e.code);try{if(e.code==='F5'){save();return;}if(e.code==='KeyE'&&!paused)game.interact();if(e.code==='Space'&&!paused)game.jump();if(e.code==='KeyP')pause(!paused);if(e.code==='Escape'){e.preventDefault();escape();}if(e.code==='KeyV'&&!settingsShown){viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);}}catch(error){if(e.code==='F5')notify(String(error));else fail(error);}});
 addEventListener('keyup',e=>keys.delete(e.code));
 addEventListener('blur',()=>{if(game&&!xr.active&&!xr.busy){if(!sizing)game.gamepad_suspend();pause(true);}});
