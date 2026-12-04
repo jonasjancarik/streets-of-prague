@@ -9,3 +9,29 @@ All logical civilians feed Source CPU interactions and the shared FigureKit/VAT 
 Life scatter retains its same Population token, action and placement cursor after contact/Fires, without replaying timers, RNG or earlier effects. Exact constructor cache tickets stay resident through startup holds; current accepted actor floors remain retained through the Source continuation. Footfall is a shared map/graph-owned raster reused by Metro. CPU coordinators, draw packets, namespaces, overlap and the new read-only query cache have explicit preallocation charges; existing Graph/Scene/cache limits remain unchanged.
 
 Focused evidence: the existing Crowd fixture executes2,400 constructors→1,200 same-ID placements with support holds (31,200 constructor draws); typed Core/World/App/Render/Native production metadata passes. The ordinary device scenario is `scripts/rust-source-crowd-smoke.mjs`, using the existing Praha runner. Device appearance, normal-route/plaza query count and combined memory/publication still require the integration candidate. Broader donor/detail presentation, country built-up density and global simultaneous rigid-density completion remain separately required.
+
+## Known Source map holes
+
+R49's Újezd scatter asked for `[[-373.66,-505.39],[-336.62,-363.22]]`,
+crossing the known `0_0` index hole and actual indexed `1_0`. The old corner
+membership check fatally classified this as unavailable map geometry. The
+allocation-free `Coverage::source_support` now enumerates only indexed tiles
+inside the same signed16-cell envelope. Constructor/scatter readiness, exact
+accepted ticket pins and the typed SourceCrowd demand use this same selection.
+Ordinary Ground readiness and the separate rider/boat support policy stay strict.
+
+One authenticated Weak Coverage witness is included in NativeCrowd's existing
+sizeof-based Graph charge. Absent perimeter probes do not block genuine centre
+support; missing indexed probes still hold. A permanently absent-centre Source
+choice keeps its logical identity/constructor count without rerolling, but has
+no floor, physical obstacle, old pose or umbrella. Relocation also clears old
+support/draws. R2 omits these logical rows through its existing snapshot publisher,
+which removes their former collider; unknown indexed support still holds.
+No floor, clear cell, body, roster cut or new arena is fabricated.
+
+The exact Újezd rectangle/pin lifecycle and absent-perimeter/unknown-indexed
+distinction extend the existing support and NativeCrowd CPU fixtures. Their
+declarations, production Core/World/App/Render/Native Rapier and Native default
+strict metadata pass. Runtime execution belongs to the next shared CPU batch,
+then Root's unchanged `--weather-lamps --umbrellas` route. Both R49 failures
+remain failed evidence; this change alone is not device or density qualification.

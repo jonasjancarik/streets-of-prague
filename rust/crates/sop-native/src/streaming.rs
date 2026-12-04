@@ -44,7 +44,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -62,12 +62,15 @@ pub struct StreamView {
     /// Exact missing Source sight tile, required without a new physics capture.
     pub support_target: Option<[f64;2]>,
 }
+#[derive(Clone,Copy,PartialEq)]
+enum SupportRegion { Rider([[f64;2];2]), SourceCrowd([[f64;2];2]) }
+impl SupportRegion { fn bounds(self)->[[f64;2];2]{match self{Self::Rider(b)|Self::SourceCrowd(b)=>b}} }
 pub struct Streaming {
     pub(crate) spray:Option<crate::native_spray::State>,
     pub(crate) umbrellas:Option<crate::native_umbrellas::State>,
     local_mist:std::cell::RefCell<local_mist::State>,
     shadow_interest:std::sync::Mutex<Option<sun_shadows::ShadowInterest>>,
-    rider_support:Option<[[f64;2];2]>,
+    rider_support:Option<SupportRegion>,
     constructor_tickets:[Option<Ticket>;49],
     constructor_replacement: Option<sop_world::streaming::Replacement>,
     pub(super) close:crate::native_close_facades::State,
@@ -161,7 +164,9 @@ impl Streaming {
     ) -> Option<&sop_world::streaming::Replacement> {
         self.constructor_replacement.as_ref()
     }
-    pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {if self.rider_support!=bounds{self.rider_support=bounds;self.last_demand=None;}}
+    pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {self.set_support_region(bounds.map(SupportRegion::Rider));}
+    pub(crate) fn set_source_crowd_support(&mut self,bounds:[[f64;2];2]) {self.set_support_region(Some(SupportRegion::SourceCrowd(bounds)));}
+    fn set_support_region(&mut self,region:Option<SupportRegion>){if self.rider_support!=region{self.rider_support=region;self.last_demand=None;}}
     pub fn navigation_route_status(&self) -> serde_json::Value {
         serde_json::json!({
             "requested":self.route_request.is_some(),
@@ -560,7 +565,7 @@ impl Streaming {
         // Failure status only: distinguish an actual required loading ticket
         // from a queued tile waiting behind an old, already-retired worker.
         let pending:Vec<_>=self.cache.residents().filter(|r|matches!(r.readiness,Readiness::Queued|Readiness::Loading)).map(|r|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"required":r.required(),"has_payload":r.payload.is_some()})).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"source_support":self.rider_support,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),
@@ -687,13 +692,20 @@ impl Streaming {
                     if let Some(old)=demand.iter_mut().find(|d|d.tile==needed.tile){old.required=true;old.priority=old.priority.min(needed.priority);}else{demand.push(*needed);}
                 }
             }
-            if let Some(bounds)=self.rider_support {
+            if let Some(region)=self.rider_support {
+                if let SupportRegion::SourceCrowd(bounds)=region {
+                    for tile in self.coverage.source_support(bounds)? {
+                        if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});}
+                    }
+                }
+                if let SupportRegion::Rider(bounds)=region {
                 let lo=self.coverage.at(bounds[0]).ok_or_else(||anyhow::anyhow!("actual rider support outside map"))?;
                 let hi=self.coverage.at(bounds[1]).ok_or_else(||anyhow::anyhow!("actual rider support outside map"))?;
                 anyhow::ensure!(u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=16,"actual chosen rider support envelope");
                 for i in lo.0..=hi.0{for j in lo.1..=hi.1{
                     let tile=TileId(i,j);if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});}
                 }}
+            }
             }
             self.add_landmark_source_demands(&mut demand,physics.as_deref(),landmark_walker)?;
             self.add_passage_ground_demands(&mut demand)?;
@@ -1492,6 +1504,16 @@ impl Ground for GroundView<'_> {
             Self::Bounded(w) => w.revision(x, y),
             Self::Stream(w) => w.revision(x, y),
         }
+    }
+}
+impl Streaming {
+    pub(crate) fn source_crowd_region_ready(&self,bounds:[[f64;2];2])->bool {
+        self.coverage.source_support(bounds).is_ok_and(|mut tiles|tiles.all(|id|self.cache.playable(id)&&self.landmark_tile_ready(id)))
+    }
+}
+impl GroundView<'_> {
+    pub(crate) fn source_crowd_region_ready(&self,bounds:[[f64;2];2])->bool {
+        match self {Self::Bounded(w)=>w.ready_region(bounds),Self::Stream(w)=>w.source_crowd_region_ready(bounds)}
     }
 }
 impl Ground for Streaming {

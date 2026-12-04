@@ -436,6 +436,9 @@ impl App {
         if let Some(crowd) = &self.city_crowd {
             let mut civilian_proxies=0;
             for (id,p,held) in crowd.contact_people() {
+                // Permanent Source map holes have logical people, no body.
+                // Missing INSIDE indexed cells still takes the hold below.
+                if crowd.source_point_absent([p.x,p.y]) { continue; }
                 let Some(height)=p.support.height else {
                     let radius=match people.primitive(p.state==sop_core::crowd::State::Down,p.animation){
                         Primitive::Capsule{radius,..}=>radius,Primitive::Box{half,offset}=>half[0].hypot(half[2])+offset[0].hypot(offset[2]),
