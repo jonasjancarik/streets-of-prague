@@ -69,6 +69,8 @@ mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
 mod native_street_lamps;
+mod native_lamp_shadows;
+mod native_lamp_shadows_main;
 mod native_generated_lamps;
 mod native_lamp_cables;
 mod native_vehicle_lights;
@@ -382,6 +384,9 @@ struct Options {
     /// Opt-in source fog/dome plus base lighting (view 400); remaining effects are separate.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_atmosphere: bool,
+    /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
+    #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
+    lamp_shadows:u8,
     /// Temporary R1 qualification admission, not a handling mode.
     #[arg(long, requires_all=["stream","source_atmosphere"])]
     rapier_r1: bool,
@@ -812,6 +817,7 @@ struct App {
     bin_source_error: Option<String>,
     bin_view_error: Option<String>,
     street_lamps:native_street_lamps::State,
+    lamp_shadows:Option<native_lamp_shadows::State>,
     street_lamp_source:Option<Arc<native_street_lamps::Loaded>>,
     street_lamp_error:Option<String>,
     signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
@@ -5325,7 +5331,7 @@ impl App {
             self.lighting_state
                 .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
         )?;
-        self.update_vehicle_lights()?;
+        self.update_vehicle_lights()?;self.update_lamp_shadows()?;
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -9311,7 +9317,7 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
                 }
-                if let Err(error)=self.update_vehicle_lights(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                if let Err(error)=self.update_vehicle_lights().and_then(|_|self.update_lamp_shadows()){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 let source_packet = if self.options.source_lighting {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
@@ -9945,6 +9951,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let rapier_r1 = options.rapier_r1;
     let rapier_r2 = options.rapier_r2;
     let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;
+    let lamp_shadows=native_lamp_shadows::State::new(options.stream&&options.source_atmosphere)?;
     let mut app = App {
         police:Default::default(),
         medical:Default::default(),
@@ -10074,7 +10081,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         bin_source: None,
         bin_source_error: None,
         bin_view_error: None,
-        street_lamps,street_lamp_source:None,street_lamp_error:None,
+        lamp_shadows,street_lamps,street_lamp_source:None,street_lamp_error:None,
         signal_head_source: None,
         metro: None,
         metro_error: None,

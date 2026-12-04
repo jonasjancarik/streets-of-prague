@@ -10,7 +10,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
-pub const ATMOSPHERE_BUFFER_BYTES: u64 = 304 + crate::street_lamps::UNIFORM_BYTES+160;
+pub const ATMOSPHERE_BUFFER_BYTES: u64 = 304 + crate::street_lamps::UNIFORM_BYTES+160+crate::lamp_shadows::GPU_BUFFER_BYTES;
 pub const ATMOSPHERE_TEXTURE_BYTES: u64 = 17_839_936 + crate::street_lamps::MAP_BYTES+crate::sun_shadows::TEXTURE_BYTES+4;
 /// Actual host camera matrices/physical viewport. Current source draw admission
 /// requires a centered Core perspective camera, not the pure off-axis ray oracle.
@@ -225,7 +225,7 @@ pub struct AtmosphereBytes {
 }
 impl AtmosphereBytes {
     pub const SOURCE: Self = Self {
-        uniform: 304 + crate::street_lamps::UNIFORM_BYTES+160,
+        uniform: 304 + crate::street_lamps::UNIFORM_BYTES+160+crate::lamp_shadows::GPU_BUFFER_BYTES,
         bank: 17_774_400,
         noise: 65_536,lamps:crate::street_lamps::MAP_BYTES,sun_shadows:crate::sun_shadows::TEXTURE_BYTES+4,
     };
@@ -240,12 +240,12 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<AtmosphereBytes> {
     crate::shared_lighting::validate_limits(l)?;
     ensure!(
         l.max_texture_dimension_2d >= BANK_WIDTH
-            && l.max_bindings_per_bind_group >= 15
+            && l.max_bindings_per_bind_group >= 17
             && l.max_uniform_buffers_per_shader_stage >= 7
-            && l.max_sampled_textures_per_shader_stage >= 12
+            && l.max_sampled_textures_per_shader_stage >= 14
             && l.max_samplers_per_shader_stage >= 9
             && l.max_buffers_and_acceleration_structures_per_shader_stage >= 7
-            && l.max_non_sampler_bindings >= 12
+            && l.max_non_sampler_bindings >= 14
             && l.max_uniform_buffer_binding_size >= 304
             && l.max_buffer_size >= 304,
         "source atmosphere family aggregate limits unsupported (bank needs2760)"
@@ -267,11 +267,11 @@ pub fn validate_formats(
     }
     Ok(())
 }
-pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 15] {
+pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 17] {
     let old = crate::shared_lighting::layout_entries();
     std::array::from_fn(|i| {
-        if i>=12 {wgpu::BindGroupLayoutEntry{binding:i as u32,visibility:wgpu::ShaderStages::FRAGMENT,count:None,ty:match i{12=>wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(80)},13=>wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},_=>wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)}}}else if i >= 8 {
-            wgpu::BindGroupLayoutEntry { binding:i as u32,visibility:wgpu::ShaderStages::FRAGMENT,count:None,ty:match i {8=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(32)},11=>wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),_=>wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}} }
+        if i>=15 {wgpu::BindGroupLayoutEntry{binding:i as u32,visibility:wgpu::ShaderStages::FRAGMENT,count:None,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}}}else if i>=12 {wgpu::BindGroupLayoutEntry{binding:i as u32,visibility:wgpu::ShaderStages::FRAGMENT,count:None,ty:match i{12=>wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(80)},13=>wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},_=>wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison)}}}else if i >= 8 {
+            wgpu::BindGroupLayoutEntry { binding:i as u32,visibility:wgpu::ShaderStages::FRAGMENT,count:None,ty:match i {8=>wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(64)},11=>wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),_=>wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}} }
         } else if i < 5 {
             old[i]
         } else {
@@ -458,6 +458,8 @@ impl Renderer {
                 wgpu::BindGroupEntry {binding:9,resource:wgpu::BindingResource::TextureView(&lamp_views[0])},
                 wgpu::BindGroupEntry {binding:10,resource:wgpu::BindingResource::TextureView(&lamp_views[1])},
                 wgpu::BindGroupEntry {binding:11,resource:wgpu::BindingResource::Sampler(&lamps.sampler)},
+                wgpu::BindGroupEntry {binding:15,resource:wgpu::BindingResource::TextureView(&lamp_views[2])},
+                wgpu::BindGroupEntry {binding:16,resource:wgpu::BindingResource::TextureView(&lamp_views[3])},
                 wgpu::BindGroupEntry{binding:12,resource:sun_shadows.uniform.as_entire_binding()},
                 wgpu::BindGroupEntry{binding:13,resource:wgpu::BindingResource::TextureView(sun_view)},
                 wgpu::BindGroupEntry{binding:14,resource:wgpu::BindingResource::Sampler(&sun_shadows.sampler)},

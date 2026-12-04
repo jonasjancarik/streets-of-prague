@@ -1,0 +1,122 @@
+//! Source portable light-frame and genuine instance records; no device/driver.
+use super::SIZE;
+use anyhow::{Result, ensure};
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Model {
+    pub matrix: [[f32; 4]; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Pool {
+    pub at: [f32; 4],
+    pub shape: [f32; 4],
+    pub colour: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Glow {
+    pub at: [f32; 4],
+    pub colour: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Uniform {
+    pub box_xz: [f32; 4],
+    pub control: [f32; 4],
+    pub shadow: [f32; 4],
+    pub near: [f32; 4],
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Input {
+    pub(crate) uniform: Uniform,
+}
+impl Input {
+    pub fn with_shadows(mut self, level: u8, eye: Option<([f64; 3], [f64; 2])>) -> Result<Self> {
+        ensure!(level <= 3, "Source lamplight tier");
+        let texel = 2. / self.uniform.box_xz[2].min(self.uniform.box_xz[3]) / SIZE as f32;
+        self.uniform.shadow = [
+            f32::from(level),
+            1.5 * texel,
+            f32::from(level >= 2),
+            1.5 * 40. / (SIZE as f32 * 0.5),
+        ];
+        if level >= 2
+            && let Some((eye, ahead)) = eye
+        {
+            ensure!(
+                eye.into_iter().chain(ahead).all(f64::is_finite),
+                "Source lamplight actual eye/ahead"
+            );
+            let length = ahead[0].hypot(ahead[1]);
+            let direction = if length > 0.001 {
+                ahead.map(|v| v / length)
+            } else {
+                [0.; 2]
+            };
+            self.uniform.near = [
+                (eye[0] + direction[0] * 12.) as f32,
+                (eye[2] - direction[1] * 12.) as f32,
+                1. / 20.,
+                1.,
+            ];
+        }
+        Ok(self)
+    }
+    pub fn from_source(
+        point: [f64; 2],
+        radius: f64,
+        overhead_box: Option<[f64; 2]>,
+        reference: f64,
+        on: f64,
+        seconds: f64,
+        high: bool,
+    ) -> Result<Self> {
+        ensure!(
+            point
+                .into_iter()
+                .chain([radius, reference, on, seconds])
+                .all(f64::is_finite)
+                && radius > 0.
+                && radius <= 3000.
+                && (0. ..=1.).contains(&on),
+            "lamp actual frame"
+        );
+        let half = overhead_box.unwrap_or([radius; 2]).map(|n| n + 20.);
+        ensure!(
+            half.into_iter()
+                .all(|n| n.is_finite() && n > 20. && n <= 4000.),
+            "lamp actual map extent"
+        );
+        let texel = half.map(|n| 2. * n / f64::from(SIZE));
+        // JS Math.round ties towards +infinity, including negative positions.
+        let round = |n: f64| (n + 0.5).floor();
+        let uniform = Uniform {
+            box_xz: [
+                (round(point[0] / texel[0]) * texel[0]) as f32,
+                (round(-point[1] / texel[1]) * texel[1]) as f32,
+                (1. / half[0]) as f32,
+                (1. / half[1]) as f32,
+            ],
+            control: [
+                reference as f32,
+                on as f32,
+                if seconds.rem_euclid(86400.) >= 43200. {
+                    1.
+                } else {
+                    (1. - seconds.rem_euclid(86400.) / 3600. * 6.).clamp(0., 1.) as f32
+                },
+                f32::from(high),
+            ],
+            shadow: [0.; 4],
+            near: [0.; 4],
+        };
+        ensure!(
+            bytemuck::cast_slice::<Uniform, f32>(std::slice::from_ref(&uniform))
+                .iter()
+                .all(|v| v.is_finite()),
+            "lamp frame f32"
+        );
+        Ok(Self { uniform })
+    }
+}

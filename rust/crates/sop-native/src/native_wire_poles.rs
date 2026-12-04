@@ -23,6 +23,7 @@ pub struct State {
     source_wait: [Option<sop_world::streaming::Ticket>; 9],
 }
 impl State {
+    pub(crate) fn lamp_shadow_down(&self,epoch:u64,physics:&crate::native_physics_main::State,live:LiveSource<'_>,ordinal:u32)->Result<bool>{if self.epoch!=epoch{return Ok(false);}for kept in &self.kept{if kept.source.key().ordinal==ordinal&&kept.source.matches_receipt(live.ticket,live.world,live.receipt){return Ok(physics.wire_pole_state(epoch,&kept.source)?.is_some_and(|s|s.0));}}Ok(false)}
     pub fn source_wait(&self) -> &[Option<sop_world::streaming::Ticket>; 9] {
         &self.source_wait
     }
