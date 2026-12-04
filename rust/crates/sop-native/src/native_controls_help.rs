@@ -13,6 +13,7 @@ pub enum Mode {
     Tram,
     Funicular,
     Ferry,
+    Boat,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Context {
@@ -58,11 +59,13 @@ impl Panel {
             Mode::Moto => t("RIDING", "NA MOTORCE"),
             Mode::Tram => t("TRAM PASSENGER", "CESTUJICI TRAMVAJE"),
             Mode::Funicular=>t("FUNICULAR PASSENGER","CESTUJICI LANOVKY"),
+            Mode::Boat=>t("PEDAL / SWAN BOAT","ŠLAPADLO / LABUŤ"),
             Mode::Ferry=>t("FERRY PASSENGER","CESTUJICI PRIVOZU"),
         };
         self.lines[0].push_str(t("KEYBOARD CONTROLS - ", "OVLÁDÁNÍ KLÁVESNICÍ - "));
         self.lines[0].push_str(mode);
         self.lines[2].push_str(match context.mode {
+            Mode::Boat=>t("W / S PEDAL / REVERSE","W / S ŠLAPAT / COUVAT"),
             Mode::Tram => t("W / S SELECT A DESTINATION", "W / S VYBRAT CIL"),
             Mode::Funicular|Mode::Ferry=>t("SHIFT SPEED UP THE RIDE","SHIFT ZRYCHLIT JIZDU"),
             Mode::Foot => t(
@@ -140,6 +143,7 @@ impl Panel {
                 "J ZAKÁZKY    K DALŠÍ NABÍDKA    ENTER ODPOVĚDĚT",
             ));
         }
+        if matches!(context.mode,Mode::Boat){self.lines[3].clear();self.lines[3].push_str(t("A / D TURN","A / D ZATÁČET"));self.lines[4].clear();self.lines[4].push_str(t("E GET OUT BY A REACHABLE BANK","E VYSTOUPIT U PŘÍSTUPNÉHO BŘEHU"));}
         if matches!(context.mode,Mode::Funicular|Mode::Ferry){self.lines[3].clear();self.lines[3].push_str(t("E GET OFF AT A STATION / LANDING","E VYSTOUPIT VE STANICI"));self.lines[4].clear();self.lines[4].push_str(t("B TICKET / PAY   1-4 TICKET CHOICES WHEN ASKED","B JIZDENKA / ZAPLATIT   1-4 VOLBA JIZDENKY"));}
         self.lines[10].push_str(if context.streaming {
             t(
@@ -211,7 +215,7 @@ impl crate::App {
                     && !self.metro_trip.active(),
                 "controls help unavailable during another operation"
             );
-            let mode = if self.ferries.active(){Mode::Ferry}else if self.funicular.active(){Mode::Funicular} else if self.tram_service.active() {
+            let mode = if self.boats.active(){Mode::Boat}else if self.ferries.active(){Mode::Ferry}else if self.funicular.active(){Mode::Funicular} else if self.tram_service.active() {
                 Mode::Tram
             } else if !self.game.driving {
                 Mode::Foot
@@ -228,7 +232,7 @@ impl crate::App {
                 lang: self.pause_menu.status().language,
                 streaming: self.options.stream,
                 photo: self.photo_available(),
-                jobs: self.missions.is_some()&&!(self.funicular.active()||self.ferries.active()),
+                jobs: self.missions.is_some()&&!(self.funicular.active()||self.ferries.active()||self.boats.active()),
                 radio: self.game.driving
                     && self.game.car.two_wheel().is_none()
                     && self.radio.is_some(),

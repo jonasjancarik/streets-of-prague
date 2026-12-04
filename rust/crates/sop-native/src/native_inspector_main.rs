@@ -90,7 +90,7 @@ impl App {
         };
         let season =
             sop_core::season::Season::at(self.progress.season_day).context("inspector season")?;
-        inspector.update_with_transit(
+        inspector.update_with_context(
             u64::from(self.scene_epoch),
             dt,
             &bodies,
@@ -110,8 +110,7 @@ impl App {
             &mut || self.random.draw(),
             &mut self.progress.wallet,
             pay,
-            self.tram_service.active()||self.bus_service.active(),
-            self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()),
+            native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active(),suppress_foot:self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:bodies.game().driving||self.boats.active()},
             run_now,
         )?;
         inspector.forgive_debt_if_clear(owner.wanted.stars());
