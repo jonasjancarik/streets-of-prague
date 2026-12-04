@@ -62,6 +62,7 @@ pub struct NativePlayerVehicle {
     original_absent: bool,
     // Authentic fresh Source exclusion, distinct from a later taken() body.
     original_omitted: bool,
+    original_paint:Option<[u8;7]>,
     retirement_scope: std::sync::Arc<()>,
     city: Option<CityVehicleOwner>,
     phase: Option<ControlPhase>,
@@ -80,7 +81,7 @@ impl NativePlayerVehicle {
     pub fn from_source_startup(game:&mut Game,car:Car,owned_at:[f64;2],world:&impl sop_core::play::Ground)->Result<Self,Error>{Self::from_source_startup_with_owned_at(game,car,Some(owned_at),world)}
     pub fn from_source_startup_with_owned_at(game:&mut Game,car:Car,owned_at:Option<[f64;2]>,world:&impl sop_core::play::Ground)->Result<Self,Error>{
         if game.elapsed!=0.||game.driving||game.boarding.active()||game.car.external_motion.is_some()||game.car.physical.is_some()||owned_at.into_iter().flatten().any(|v|!v.is_finite())
-            ||!car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Hatch&&c.variant.is_none()) {return Err(Error::InvalidGame);}
+            ||!car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Hatch&&sop_core::traffic::CityVehicle::supported_player_four_wheel(&car)) {return Err(Error::InvalidGame);}
         sop_core::play::native_car::readiness(&car,world,0.).map_err(|e|match e{sop_core::play::native_car::Error::Unready=>Error::Unready,_=>Error::InvalidGame})?;
         let mut blocked=false;
         for p in car.world_samples(){if !world.ready(p[0],p[1]){return Err(Error::Unready);}blocked|=world.base_cell(p[0],p[1])!=0;}
@@ -89,6 +90,12 @@ impl NativePlayerVehicle {
         game.car=car;game.car_support=Support::default();
         player.prepare_original(game,world)?;Ok(player)
     }
+    pub(crate) fn set_source_original_paint(&mut self,paint:&str)->Result<(),Error>{
+        let bytes:[u8;7]=paint.as_bytes().try_into().map_err(|_|Error::InvalidGame)?;
+        if bytes[0]!=b'#'||!bytes[1..].iter().all(u8::is_ascii_hexdigit){return Err(Error::InvalidGame)}
+        self.original_paint=Some(bytes);Ok(())
+    }
+    pub(crate) fn original_paint(&self)->Option<&str>{self.original_paint.as_ref().map(|p|std::str::from_utf8(p).expect("validated Source Original paint"))}
     pub fn original_present(&self) -> bool {
         !self.original_absent
     }

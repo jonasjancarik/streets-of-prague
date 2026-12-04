@@ -21,7 +21,7 @@ impl Pending {
   let police=data.field_raw(&["car","type"])?.is_some_and(|v|serde_json::from_str::<String>(v.get()).is_ok_and(|v|v=="police"));
   if !police&&data.field_value(&["car","variant"])?.is_some_and(|v|!v.is_null()){return Ok(None);}
   let kind=data.field_value(&["car","type"])?;
-  let class=match kind.as_ref().and_then(|v|v.as_str()){Some("police")=>FourWheelClass::Police,Some("suv")=>FourWheelClass::Suv,Some("estate")=>FourWheelClass::Estate,Some("taxi")=>FourWheelClass::Taxi,Some("coupe")=>FourWheelClass::Coupe,Some("pickup")=>FourWheelClass::Pickup,_=>return Ok(None)};
+  let class=match kind.as_ref().and_then(|v|v.as_str()){Some("police")=>FourWheelClass::Police,Some("hatch")=>FourWheelClass::Hatch,Some("sedan")=>FourWheelClass::Sedan,Some("suv")=>FourWheelClass::Suv,Some("estate")=>FourWheelClass::Estate,Some("taxi")=>FourWheelClass::Taxi,Some("coupe")=>FourWheelClass::Coupe,Some("pickup")=>FourWheelClass::Pickup,_=>return Ok(None)};
   ensure!(data.field_raw(&["car","box"])?.is_none(),"saved constructor box is not prepared; original retained");
   let paint=if class==FourWheelClass::Police{match data.field_raw(&["car","paint"])?.and_then(|r|serde_json::from_str::<String>(r.get()).ok()){
     Some(v)if v.is_empty()=>v,

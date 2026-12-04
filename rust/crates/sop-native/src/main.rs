@@ -1428,7 +1428,7 @@ impl App {
             "restored_radio":self.radio_remembered.as_ref().map(|(key,station,_)|serde_json::json!({"key":key,"station":station})),
             "restored_station_for_active_body":self.radio_remembered.as_ref().filter(|(key,_,_)| *key == self.car_key()).map(|(_,station,_)| station),
             "id":self.player_vehicle.city_id(),"key":self.car_key(),
-            "paint":self.player_vehicle.city_paint(),"appearance_ready":self.controlled_appearance.is_some(),
+            "paint":self.player_vehicle.city_paint().or_else(||self.player_vehicle.original_paint()),"appearance_ready":self.controlled_appearance.is_some(),
             "parked":self.player_vehicle.parked().map(|p|serde_json::json!({"car":p.car,"support":p.support})),
             "loose_cabins":self.city_motion.as_ref().map(|(motion,_)|motion.loose().iter()
                 .filter(|loose|loose.vehicle().car.four_wheel().is_some())
@@ -1780,11 +1780,11 @@ impl App {
         game.walker.y = resume.target[1];
         let source_startup=self.options.stream && !self.options.foundation;
         if !source_startup && !resume.is_cycle() && !resume.is_owned_four_wheel(){game.car=sop_core::driving::Car::new(resume.target[0]-2.,resume.target[1]+5.,game.walker.h);}
-        let startup_player=if source_startup{
+        let mut startup_player=if source_startup{
             let stream=self.streaming.as_ref().context("geographic startup metadata absent")?;
             let stock=self.startup_stock.as_mut().context("geographic startup candidate absent")?;
             game.walker.h=stock.heading().context("startup heading absent")?;
-            stock.prepare(stream.index(),&stream.navigation,u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target,&mut game,&world)?
+            anyhow::ensure!(stock.ready(stream.index(),&stream.navigation,u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target,&world)?,"Source startup readiness changed");Default::default()
         }else{Default::default()};
         let now = self.civil_clock.now()?;
         let progress = sop_app::progress::Progress::new(now.time, f64::from(now.season_day))?;
@@ -1794,7 +1794,9 @@ impl App {
             let stream=self.streaming.as_ref().context("startup graph absent")?;
             let ids=match &self.city_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(stream.navigation.drive.budget(),1024)?};
             self.city_ids=Some(ids.clone());
-            native_startup_stock_main::prepare_starter(self.startup_stock.as_mut().context("startup selection absent")?,&stream.navigation,&ids,&world,random)?
+            let stock=self.startup_stock.as_mut().context("startup selection absent")?;
+            startup_player=stock.prepare_source(stream.index(),&stream.navigation,(u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target),&mut game,&world,random)?;
+            native_startup_stock_main::prepare_starter(stock,&stream.navigation,&ids,&world,random)?
         }else{None};
         if resume.needs_constructor(){
             let (_,random)=startup_random.as_mut().context("Source constructor choice requires actual streamed startup order")?;
@@ -4085,7 +4087,7 @@ impl App {
                 at,
                 &self.game,
                 &self.progress,
-                &mvp.car_paint,
+                self.player_vehicle.original_paint().unwrap_or(&mvp.car_paint),
                 self.car_key(),
             )?
         };

@@ -40,6 +40,8 @@ pub struct State {
     starter_id: Option<sop_core::city_identity::CityActorId>,
     starter_paint: Option<[u8; 7]>,
     constructor_draws: Option<[u64; 2]>,
+    hatch_draws:Option<[u64;2]>,
+    hatch_paint:Option<[u8;7]>,
     index: Weak<MapIndex>,
     graph: DriveGraphIdentity,
     epoch: u64,
@@ -84,7 +86,7 @@ impl State {
         let mut nearby = NearbyTiles::new(128)?;
         coverage.around(target, 380., &mut nearby)?;
         ensure!(
-            size_of::<Self>() + nearby.retained_bytes() <= OWNER_BYTES,
+            size_of::<Self>() + nearby.retained_bytes() + 2*size_of::<Option<[u8;7]>>() + 4*size_of::<Option<[f32;3]>>() <= OWNER_BYTES,
             "startup stock owner bytes"
         );
         let mut wanted = [TileId(0, 0); 128];
@@ -102,6 +104,7 @@ impl State {
             starter_id: None,
             starter_paint: None,
             constructor_draws: None,
+            hatch_draws:None,hatch_paint:None,
             index: Arc::downgrade(index),
             graph: nav.drive.identity(),
             epoch,
@@ -325,6 +328,8 @@ impl State {
         self.hold = None;
         Ok(true)
     }
+    #[cfg(test)]
+    #[allow(dead_code,reason="Historical explicit-base startup integration carriers preserve their accepted constructor")]
     pub fn prepare(
         &mut self,
         index: &Arc<MapIndex>,
@@ -352,6 +357,21 @@ impl State {
         );
         Ok(player)
     }
+    /// Actual Source Hatch constructor; the same private candidate stream must
+    /// then construct Bike. Readiness is sealed before either draw.
+    pub fn prepare_source(&mut self,index:&Arc<MapIndex>,nav:&Navigation,scope:(u64,[f64;2]),game:&mut Game,world:&impl Ground,random:&mut sop_core::random::SessionRandom)->Result<NativePlayerVehicle>{
+        let (epoch,target)=scope;
+        ensure!(self.ready(index,nav,epoch,target,world)?,"startup stock is not ready");
+        let pose=self.selected.as_ref().context("Source startup street absent")?.pose;
+        let before=random.draws();
+        let (profile,paint)=sop_core::traffic::source_constructor_profile(sop_core::vehicle::FourWheelClass::Hatch,&mut||random.draw())?;
+        let car=Car::from_profile(profile,pose[0],pose[1],pose[2]).context("Source startup Hatch profile")?;
+        let mut player=NativePlayerVehicle::from_source_startup_with_owned_at(game,car,(self.kind==Kind::Owned).then_some(target),world).map_err(|e|anyhow::anyhow!("Source startup Hatch owner: {e:?}"))?;
+        player.set_source_original_paint(paint).map_err(|e|anyhow::anyhow!("Source startup Hatch paint: {e:?}"))?;
+        ensure!(player.original_present()==self.omitted.is_none(),"Source startup omission differs");
+        self.hatch_draws=Some([before,random.draws()]);self.hatch_paint=Some(paint.as_bytes().try_into().context("Source startup paint bytes")?);
+        Ok(player)
+    }
     pub fn record_starter(
         &mut self,
         bike: Option<&sop_core::traffic::CityVehicle>,
@@ -370,7 +390,7 @@ impl State {
         self.committed = true;
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_stand_at_start","context":self.kind,"foot":self.foot,"foot_queries":self.foot_queries,"starter":{"pose":self.bike,"omitted":self.bike_omitted,"id":self.starter_id,"paint":self.starter_paint.as_ref().map(|p|std::str::from_utf8(p).expect("Source paint")),"constructor_draws":self.constructor_draws},"epoch":self.epoch,"target":self.target,"metadata_tiles":self.len,"hold":self.hold,"omitted":self.omitted,"committed":self.committed,"byte_reservation":OWNER_BYTES,"selected":self.selected.as_ref().map(|s|serde_json::json!({"edge":s.edge.raw().id,"station":s.station,"score":s.score,"pose":s.pose,"samples":s.samples,"revision":s.revision}))})
+        serde_json::json!({"profile":"source_stand_at_start","context":self.kind,"hatch_constructor_draws":self.hatch_draws,"hatch_paint":self.hatch_paint.as_ref().map(|p|std::str::from_utf8(p).expect("Source Hatch paint")),"foot":self.foot,"foot_queries":self.foot_queries,"starter":{"pose":self.bike,"omitted":self.bike_omitted,"id":self.starter_id,"paint":self.starter_paint.as_ref().map(|p|std::str::from_utf8(p).expect("Source paint")),"constructor_draws":self.constructor_draws},"epoch":self.epoch,"target":self.target,"metadata_tiles":self.len,"hold":self.hold,"omitted":self.omitted,"committed":self.committed,"byte_reservation":OWNER_BYTES,"selected":self.selected.as_ref().map(|s|serde_json::json!({"edge":s.edge.raw().id,"station":s.station,"score":s.score,"pose":s.pose,"samples":s.samples,"revision":s.revision}))})
     }
 }
 
