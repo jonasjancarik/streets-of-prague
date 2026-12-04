@@ -12,9 +12,13 @@ Focused evidence: the existing Crowd fixture executes2,400 constructors→1,200 
 
 ## Known Source map holes
 
-R49's Újezd scatter asked for `[[-373.66,-505.39],[-336.62,-363.22]]`,
-crossing the known `0_0` index hole and actual indexed `1_0`. The old corner
-membership check fatally classified this as unavailable map geometry. The
+R49's last observed Újezd support was
+`[[-373.66,-505.39],[-336.62,-363.22]]`: BOTH `0_0` and `1_0` are indexed and
+must load/pin. The earlier claim that this box crossed a `0_0` hole was wrong;
+Root, QA and private indexes are identical. The later fatal request's bounds
+were not captured, so this observed box is not attributed as the fatal query.
+The actual western map edge is `-608.45`; the corrected fixture separately
+crosses that true extent and retains indexed `0_0`. The
 allocation-free `Coverage::source_support` now enumerates only indexed tiles
 inside the same signed16-cell envelope. Constructor/scatter readiness, exact
 accepted ticket pins and the typed SourceCrowd demand use this same selection.
@@ -29,9 +33,11 @@ support/draws. R2 omits these logical rows through its existing snapshot publish
 which removes their former collider; unknown indexed support still holds.
 No floor, clear cell, body, roster cut or new arena is fabricated.
 
-The exact Újezd rectangle/pin lifecycle and absent-perimeter/unknown-indexed
-distinction extend the existing support and NativeCrowd CPU fixtures. Their
-declarations, production Core/World/App/Render/Native Rapier and Native default
-strict metadata pass. Runtime execution belongs to the next shared CPU batch,
-then Root's unchanged `--weather-lamps --umbrellas` route. Both R49 failures
-remain failed evidence; this change alone is not device or density qualification.
+The corrected observed-box/two-ticket and true-outer-boundary cases extend the
+existing support fixture; its2 CPU cases pass on the immutable R50 dependency
+graph. The corrected actual-index eight-metre perimeter case also passes in the
+existing NativeCrowd CPU fixture. The original falsely attributed fixture failure
+is retained separately. Production Core/World/App/Render/Native Rapier, Native
+default and affected unit declarations pass strict metadata checks. Root's
+unchanged `--weather-lamps --umbrellas` device route remains required. Both R49
+failures stay failed; these CPU checks are not device or density qualification.

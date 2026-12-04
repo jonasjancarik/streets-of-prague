@@ -1079,13 +1079,13 @@ mod road_tests {
             fn ready(&self,x:f64,y:f64)->bool{self.coverage.at([x,y]).is_some_and(|id|Some(id)!=self.missing)}
         }
         let ready=Availability{coverage:&coverage,missing:None};
-        let edge=[-356.,-430.];assert_eq!(coverage.at(edge),Some(TileId(1,0)));
+        let edge=[-606.,-430.];assert_eq!(coverage.at(edge),Some(TileId(0,0)));
         assert!(source_support_ready(&ready,edge,Some(&coverage)));
         assert!(!source_support_ready(&ready,edge,None),"non-Source behavior stays strict");
-        assert!(!source_support_ready(&ready,[-365.,-430.],Some(&coverage)),"absent centre has no support");
-        let missing=Availability{coverage:&coverage,missing:Some(TileId(1,1))};
-        assert!(!source_support_ready(&missing,[-350.,-310.],Some(&coverage)),"indexed missing perimeter must hold");
+        assert!(!source_support_ready(&ready,[-610.,-430.],Some(&coverage)),"absent centre has no support");
         let missing=Availability{coverage:&coverage,missing:Some(TileId(1,0))};
+        assert!(!source_support_ready(&missing,[-362.,-430.],Some(&coverage)),"indexed missing perimeter must hold");
+        let missing=Availability{coverage:&coverage,missing:Some(TileId(0,0))};
         assert!(!source_support_ready(&missing,edge,Some(&coverage)),"indexed missing centre must hold");
     }
     struct Field(Option<bool>);
