@@ -20,7 +20,7 @@ impl NativePlayerVehicle {
         if !(vehicle.has_empty_cabin() || vehicle.empty_source_bus() || vehicle.empty_source_ambulance() || vehicle.empty_source_fire()) {
             return Err(Error::Occupied);
         }
-        if !(CityVehicle::supported_player_four_wheel(&vehicle.car) || vehicle.source_police_taken() && CityVehicle::supported_police_body(&vehicle.car) || vehicle.empty_source_bus() || vehicle.empty_source_ambulance() || vehicle.empty_source_fire()) {
+        if !(CityVehicle::supported_player_four_wheel(&vehicle.car) || CityVehicle::supported_heavy_road_body(&vehicle.car) || vehicle.source_police_taken() && CityVehicle::supported_police_body(&vehicle.car) || vehicle.empty_source_bus() || vehicle.empty_source_ambulance() || vehicle.empty_source_fire()) {
             return Err(Error::InvalidGame);
         }
         if self.original_present() && self.retained_transform(Key::Foreground).is_none() {

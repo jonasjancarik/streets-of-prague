@@ -416,6 +416,22 @@ mod tests {
         .unwrap()
     }
     #[test]
+    fn source_heavy_dimensions_feed_default_headlights_glows_and_shadow_bounds(){
+        use sop_core::vehicle::{self,FourWheelClass};
+        for class in [FourWheelClass::Truck,FourWheelClass::Artic,FourWheelClass::Garbage]{
+            let c=Car::from_profile(vehicle::profile(class,None).unwrap(),10.,20.,0.).unwrap();let d=c.dimensions();
+            let mut s=State::new(true).unwrap();s.begin();s.push(body(&c,None,Mode::Driven,false)).unwrap();s.finish(1.,false,0,0).unwrap();
+            assert_eq!((s.status.pools,s.status.glows),(3,4));
+            assert!((f64::from(s.pools[0].at[0])-(10.+d.length/2.)).abs()<1e-5);
+            assert!((f64::from(s.glows[0].at[0])-(10.+d.length/2.-0.05)).abs()<1e-5);
+            assert!((f64::from(s.glows[0].at[1])-12.75).abs()<1e-5);
+            let mut count=0;s.shadow_bodies(|key,point,heading,halves,ground,height,two|{
+                assert_eq!(key,Key::Original);assert_eq!(point,[10.,20.]);assert_eq!(heading,0.);
+                assert_eq!(halves,[d.length/2.,d.width/2.]);assert_eq!(ground,12.);assert_eq!(height,d.height);assert!(!two);count+=1;
+            });assert_eq!(count,1);
+        }
+    }
+    #[test]
     fn actual_pool_ordinals_resolve_full_identity_and_reset_with_frame() {
         let (c,m)=source();let budget=sop_core::network::GraphBudget::new(Default::default());
         let ids=sop_core::city_identity::CityIds::new(&budget,1).unwrap();

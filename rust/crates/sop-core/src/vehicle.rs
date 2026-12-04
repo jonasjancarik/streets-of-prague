@@ -19,10 +19,14 @@ pub enum FourWheelClass {
     Minibus,
     Ambulance,
     Fire,
+    Truck,
+    Artic,
+    Garbage,
 }
 impl FourWheelClass {
     /// Genuine ordinary Source road bodies; service and fitted bodies have separate owners.
     pub const fn ordinary(self)->bool {matches!(self,Self::Hatch|Self::Sedan|Self::Suv|Self::Van|Self::Coupe|Self::Estate|Self::Taxi|Self::Pickup)}
+    pub const fn heavy_road(self)->bool {matches!(self,Self::Truck|Self::Artic|Self::Garbage)}
     pub const fn body_key(self) -> &'static str {
         match self {
             Self::Hatch => "hatch",
@@ -38,6 +42,9 @@ impl FourWheelClass {
             Self::Minibus => "minibus",
             Self::Ambulance => "ambulance",
             Self::Fire => "fire",
+            Self::Truck => "truck",
+            Self::Artic => "artic",
+            Self::Garbage => "garbage",
         }
     }
 }
@@ -154,7 +161,7 @@ impl Profile {
     /// Admit only exact exported source records for this bounded catalog. No
     /// arbitrary dimensions/masses or unsupported chassis reach preparation.
     pub fn valid(&self) -> bool {
-        let Some(record) = CATALOG.iter().chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter()).find(|r| {
+        let Some(record) = CATALOG.iter().chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter()).chain(HEAVY_CATALOG.iter()).find(|r| {
             r.class == self.class
                 && r.body_style == self.body_style
                 && r.variant.map(|v| v.1) == self.variant.as_ref().map(|v| v.name.as_str())
@@ -204,6 +211,7 @@ impl Record {
 include!("vehicle_profiles.rs");
 include!("vehicle_bus_profiles.rs");
 include!("vehicle_service_profiles.rs");
+include!("vehicle_heavy_profiles.rs");
 /// Source identity uses Car.setVariant's exact make|model|engine string. None
 /// selects the base TYPES record, not a random traffic/refit distribution.
 pub fn profile(class: FourWheelClass, variant: Option<&str>) -> Option<Profile> {
@@ -216,7 +224,7 @@ pub fn profile_with_style(
 ) -> Option<Profile> {
     CATALOG
         .iter()
-        .chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter())
+        .chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter()).chain(HEAVY_CATALOG.iter())
         .find(|r| {
             r.class == class && r.body_style == body_style && r.variant.map(|v| v.1) == variant
         })
@@ -237,7 +245,7 @@ pub fn matches_car(car: &crate::driving::Car) -> bool {
 pub fn canonical_profile_stamp(car:&crate::driving::Car)->Option<u16>{canonical_index(car)}
 pub(crate) fn canonical_index(car:&crate::driving::Car)->Option<u16>{
     let c = car.four_wheel()?;
-    CATALOG.iter().chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter()).position(|r| {
+    CATALOG.iter().chain(BUS_CATALOG.iter()).chain(SERVICE_CATALOG.iter()).chain(HEAVY_CATALOG.iter()).position(|r| {
         r.class == c.class
             && r.body_style == c.body_style
             && r.variant.map(|v| v.0) == c.variant.as_ref().map(|v| v.id.as_str())

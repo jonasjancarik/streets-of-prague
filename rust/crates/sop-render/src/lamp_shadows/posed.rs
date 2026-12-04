@@ -293,6 +293,11 @@ impl Renderer {
             pass.set_bind_group(2, &source.empty, &[]);
             p.draw_sun_shadow(pass, &shared.shadow_bind, d);
         }
+        if let Some(p) = &self.heavy_road {
+            pass.set_bind_group(1, &source.empty, &[]);
+            pass.set_bind_group(2, &source.empty, &[]);
+            p.draw_sun_shadow(pass, d);
+        }
         if let Some(p) = &self.fire_service {
             pass.set_bind_group(1, &source.empty, &[]);
             pass.set_bind_group(2, &source.empty, &[]);

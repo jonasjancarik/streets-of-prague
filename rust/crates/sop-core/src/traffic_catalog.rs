@@ -11,13 +11,13 @@ Body{kind:"pickup",traffic:0.5,class:Some(FourWheelClass::Pickup),paints:&["#e8e
 Body{kind:"police",traffic:0.,class:Some(FourWheelClass::Police),paints:&[],fixed_paint:Some("#c9ced2"),variants:&[]},
 Body{kind:"bike",traffic:1.6,class:None,paints:&[],fixed_paint:None,variants:&[]},
 Body{kind:"moto",traffic:1.2,class:None,paints:&[],fixed_paint:None,variants:&[]},
-Body{kind:"truck",traffic:0.,class:None,paints:&[],fixed_paint:None,variants:&[]},
-Body{kind:"artic",traffic:0.,class:None,paints:&[],fixed_paint:None,variants:&[]},
+Body{kind:"truck",traffic:0.,class:Some(FourWheelClass::Truck),paints:&["#1d4fa3","#b33a2c","#2f5140","#e8e6e1","#e0b32a","#5b6d7c","#2c2f33"],fixed_paint:None,variants:&[]},
+Body{kind:"artic",traffic:0.,class:Some(FourWheelClass::Artic),paints:&["#1d4fa3","#b33a2c","#2f5140","#e8e6e1","#e0b32a","#2c2f33","#7a1f1f"],fixed_paint:None,variants:&[]},
 Body{kind:"bus",traffic:0.,class:None,paints:&[],fixed_paint:Some("#c8102e"),variants:&[]},
 Body{kind:"minibus",traffic:0.,class:None,paints:&[],fixed_paint:Some("#c8102e"),variants:&[]},
 Body{kind:"fire",traffic:0.,class:None,paints:&[],fixed_paint:Some("#c4161c"),variants:&[]},
 Body{kind:"ambulance",traffic:0.,class:None,paints:&[],fixed_paint:Some("#e6dc24"),variants:&[]},
-Body{kind:"garbage",traffic:0.,class:None,paints:&[],fixed_paint:Some("#e8701e"),variants:&[]}
+Body{kind:"garbage",traffic:0.,class:Some(FourWheelClass::Garbage),paints:&[],fixed_paint:Some("#e8701e"),variants:&[]}
 ];
 const COURIER_BOXES:&[&str]=&["#d70f64","#2fbf71","#0a9fdc"];
 const WEEKDAY:[f64;24]=[0.04,0.02,0.02,0.01,0.02,0.03,0.21,0.41,0.6,0.63,0.64,0.65,0.65,0.65,0.73,0.88,1.,0.95,0.72,0.43,0.3,0.27,0.11,0.08];
