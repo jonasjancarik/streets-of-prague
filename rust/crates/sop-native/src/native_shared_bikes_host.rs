@@ -63,7 +63,8 @@ impl App {
         }
     }
     pub(super) fn fresh_shared_book(
-        &mut self,
+        &self,
+        candidate_ids:Option<&sop_core::city_identity::CityIds>,
     ) -> Result<Option<Box<native_shared_bikes::NativeSharedBikes>>> {
         if !self.options.cycles {
             return Ok(None);
@@ -77,14 +78,12 @@ impl App {
             .as_ref()
             .context("shared-bike graph owner absent")?;
         let budget = stream.navigation.drive.budget();
-        if self.city_ids.is_none() {
-            self.city_ids = Some(sop_core::city_identity::CityIds::new(budget, 1024)?)
-        }
+        let ids=candidate_ids.context("shared-bike candidate city identity owner absent")?;
         Ok(Some(Box::new(native_shared_bikes::NativeSharedBikes::new(
             source.clone(),
             &mvp.world.index,
             budget,
-            self.city_ids.as_ref().unwrap().clone(),
+            ids.clone(),
         )?)))
     }
     pub(super) fn shared_bikes_status(&self) -> serde_json::Value {
@@ -103,7 +102,7 @@ impl App {
                 .is_ok()
             })
             .unwrap_or(false);
-        serde_json::json!({"requested":self.options.cycles,"loading":self.shared_bikes_loading,"source_ready":self.shared_bikes_source.is_some(),"source_absent":self.shared_bikes_loaded&&self.shared_bikes_source.is_none()&&self.shared_bikes_error.is_none(),"source_error":self.shared_bikes_error,"render_ready":pictures,"ready":pictures&&self.shared_bikes.is_some(),"source_sha256":self.shared_bikes_source.as_ref().map(|s|s.digest().iter().map(|b|format!("{b:02x}")).collect::<String>()),"source_cpu_bytes":self.shared_bikes_source.as_ref().map(|s|s.retained_bytes()),"runtime":self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).map(|(book,(motion,_))|book.status_owned(motion,&self.player_vehicle,&self.game))})
+        serde_json::json!({"requested":self.options.cycles,"loading":self.shared_bikes_loading,"source_ready":self.shared_bikes_source.is_some(),"identity_current":self.shared_bikes.as_ref().zip(self.city_ids.as_ref()).is_some_and(|(book,ids)|book.owns_city(ids)),"source_absent":self.shared_bikes_loaded&&self.shared_bikes_source.is_none()&&self.shared_bikes_error.is_none(),"source_error":self.shared_bikes_error,"render_ready":pictures,"ready":pictures&&self.shared_bikes.is_some(),"source_sha256":self.shared_bikes_source.as_ref().map(|s|s.digest().iter().map(|b|format!("{b:02x}")).collect::<String>()),"source_cpu_bytes":self.shared_bikes_source.as_ref().map(|s|s.retained_bytes()),"runtime":self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).map(|(book,(motion,_))|book.status_owned(motion,&self.player_vehicle,&self.game))})
     }
 }
 pub(super) fn left(

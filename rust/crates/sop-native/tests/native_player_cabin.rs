@@ -125,8 +125,9 @@ fn owned_sedan() -> (NativePlayerVehicle, Game, NativeMotion, CityIds) {
 fn owned_cabin(car: Car) -> (NativePlayerVehicle, Game, NativeMotion, CityIds) {
     let budget = GraphBudget::new(GraphLimits::default());
     let ids = CityIds::new(&budget, 8).unwrap();
+    let paint=if car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Garbage){"#e8701e"}else{"#123456"};
     let vehicle =
-        CityVehicle::from_restored_four_wheel(&budget, &ids, car, Support::default(), "#123456")
+        CityVehicle::from_restored_four_wheel(&budget, &ids, car, Support::default(), paint)
             .unwrap();
     let mut game = Game::default();
     let mut player = NativePlayerVehicle::default();
@@ -728,9 +729,14 @@ fn actual_left_joins_loose_during_rise_before_later_same_lease_shunts() {
 }
 
 #[test]
-fn external_van_left_rise_loose_and_remount_keep_actual_lease_and_readback(){
+fn external_van_left_rise_loose_and_remount_keep_actual_lease_and_readback(){external_cabin_return(FourWheelClass::Van);}
+#[test]
+fn actual_heavy_cabins_keep_external_authority_exit_cancel_remount_and_lease(){
+    for class in [FourWheelClass::Truck,FourWheelClass::Artic,FourWheelClass::Garbage]{external_cabin_return(class);}
+}
+fn external_cabin_return(class:FourWheelClass){
     use native_player_vehicle::{CabinAction,CabinProgress};
-    let (mut player,mut game,mut motion,ids)=owned_cabin(Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),0.,0.,0.).unwrap());
+    let (mut player,mut game,mut motion,ids)=owned_cabin(Car::from_profile(vehicle::profile(class,None).unwrap(),0.,0.,0.).unwrap());
     let id=player.city_id().unwrap();
     let readback=sop_core::driving::ExternalMotion {wheel_count:4,owner:2,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[1.,2.,3.,4.],wheel_steering:[0.1,0.2,0.,0.],wheel_contact:[true;4],suspension_length:[0.11,0.12,0.13,0.14],up:1.,sleeping:false};
     game.car.external_motion=Some(readback);game.car.origin[2]=2.;
@@ -752,6 +758,9 @@ fn external_van_left_rise_loose_and_remount_keep_actual_lease_and_readback(){
     motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();motion.finish_frame_without_contacts().unwrap();
     assert_eq!(serde_json::to_value(&motion.vehicle(id).unwrap().car).unwrap(),before,"legacy loose coast changed the external body");
     let graph=sop_core::network::DriveGraph::default();let traffic=native_traffic::NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();
+    assert!(matches!(player.try_interact_loose_with_cabins(&mut game,&mut motion,&traffic,&Flat,&[],Look::SOURCE_SELF,&mut|_|true).unwrap(),CabinAction::Progress(CabinProgress::Entering(x))if x==id));
+    assert!(matches!(player.interact_owned_cabin(&mut game,&mut motion,&Flat).unwrap(),CabinAction::Progress(CabinProgress::Returned{id:x,cancelled:true})if x==id));
+    assert_eq!(motion.vehicle(id).unwrap().car.external_motion,Some(readback));assert!(ids.is_live(id));
     assert!(matches!(player.try_interact_loose_with_cabins(&mut game,&mut motion,&traffic,&Flat,&[],Look::SOURCE_SELF,&mut|_|true).unwrap(),CabinAction::Progress(CabinProgress::Entering(x))if x==id));
     for _ in 0..240{if external_tick(&mut player,&mut game,&mut motion)==CabinProgress::Seated(id){break;}}
     assert!(game.driving);assert_eq!(player.city_id(),Some(id));assert_eq!(game.car.external_motion,Some(readback));

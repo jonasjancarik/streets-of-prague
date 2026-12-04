@@ -65,6 +65,8 @@ impl CityIds {
         state.crowd = Arc::downgrade(&scope);
         Some(Self(scope))
     }
+    /// Same actual identity namespace and allocation pool, independent of ID bits.
+    pub fn same_pool(&self,other:&Self)->bool{Arc::ptr_eq(&self.0.state,&other.0.state)&&self.0.pool==other.0.pool}
     pub fn namespace_capacity(&self) -> usize { self.0.state.lock().expect("city identity lock").slots.len() }
     pub fn active(&self) -> usize { self.0.state.lock().expect("city identity lock").pools[self.0.pool].active }
     pub fn contains(&self, id: CityActorId) -> bool {
@@ -214,6 +216,13 @@ mod tests {
         let before = budget.usage().bytes;
         let ids = CityIds::new_with_crowd_pool(&budget, 1024, 2416).unwrap();
         let crowd = ids.crowd_pool().unwrap();
+        assert!(ids.same_pool(&ids.clone()));assert!(!ids.same_pool(&crowd));
+        {
+            let first=CityIds::new(&budget,1).unwrap();let next=CityIds::new(&budget,1).unwrap();
+            let a=first.allocate().unwrap();let b=next.allocate().unwrap();
+            assert_eq!(a.id(),b.id(),"same numeric bits do not prove the same city");
+            assert!(!first.same_pool(&next));assert!(!next.owns(&a));
+        }
         assert_eq!((ids.capacity(), crowd.capacity(), ids.namespace_capacity()), (1024, 2416, 3440));
         let cars: Vec<_> = (0..1024).map(|_| ids.allocate().unwrap()).collect();
         assert!(ids.allocate().is_err());

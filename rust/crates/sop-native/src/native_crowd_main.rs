@@ -169,6 +169,7 @@ impl App {
             let _list = stream.navigation.drive.budget().reserve_memory(count * std::mem::size_of::<Arc<sop_core::network::WalkEdge>>() + 64)?;
             let mut edges = Vec::new(); edges.try_reserve_exact(count)?;
             edges.extend(stream.navigation.world_walk_edges().cloned());
+            crowd.set_source_coverage(&stream.coverage,stream.index())?;
             crowd.set_source_constructor_topology(sop_core::crowd::PopulationTopology::prepare(&stream.navigation.walk, &edges)?)?;
             self.source_crowd.support = Some(support);
             self.source_crowd.cold = Some(Box::new(Cold { epoch, target, kind, map: Arc::downgrade(stream.index()),
@@ -180,7 +181,7 @@ impl App {
         let season = sop_core::season::Season::at(cold.progress.season_day).context("Source Crowd season")?;
         let wardrobe = sop_core::crowd::Wardrobe { cold: season.cold, warm: season.shares()[1] };
         let ready = cold.crowd.construct_source_roster(&stream.navigation.walk, &world, wardrobe,
-            &mut || cold.random.draw(), &mut |bounds| world.ready_region(bounds),
+            &mut || cold.random.draw(), &mut |bounds| world.source_crowd_region_ready(bounds),
             &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
         self.source_crowd.wait = (!ready).then_some("Source Crowd constructor support preparing");
         Ok(ready)
@@ -221,7 +222,7 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
     }
     Ok(crowd.advance_source_scatter(&stream.navigation.walk,&world,wardrobe,random,
         &mut|p|(p[0]-camera.eye[0]).hypot(p[1]+camera.eye[2])>radius,
-        &mut|bounds|world.ready_region(bounds),&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?)
+        &mut|bounds|world.source_crowd_region_ready(bounds),&mut|p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?)
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::NativeTraffic,

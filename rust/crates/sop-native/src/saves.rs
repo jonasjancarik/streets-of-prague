@@ -352,7 +352,7 @@ impl WriteJob {
         let data = if car.is_some_and(|c| {
             matches!(
                 c.type_key,
-                "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire"
+                "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire" | "truck" | "artic" | "garbage"
             ) || c.source_owned_hatch
         }) {
             four_wheel::source_optionals(data)?

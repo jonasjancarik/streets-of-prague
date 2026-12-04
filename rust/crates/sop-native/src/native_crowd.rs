@@ -232,12 +232,24 @@ pub struct NativeCrowd {
     base_capacity: usize,
     callback_capacity: usize,
     source_population: Option<population::State>,
+    source_coverage:Option<std::sync::Weak<sop_world::streaming::Coverage>>,
     source_birth_marker:std::sync::Arc<std::sync::atomic::AtomicU64>,
     source_birth_serial:u64,
     shared_people:[Option<(CityActorId,shared_admission::Role)>;MAX_CIVILIANS],
     shared_admission:shared_admission::Snapshot,
 }
 impl NativeCrowd {
+    pub(crate) fn set_source_coverage(&mut self,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,map:&std::sync::Arc<sop_world::MapIndex>)->Result<(),NetworkError>{
+        if self.source_population.is_none()||self.source_coverage.is_some()||!coverage.matches_index(map){return Err(NetworkError::Invalid("Source Crowd map coverage ownership"));}
+        self.source_coverage=Some(std::sync::Arc::downgrade(coverage));Ok(())
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn source_point_absent(&self,point:[f64;2])->bool {
+        point.into_iter().all(f64::is_finite) && self.source_coverage.as_ref().and_then(std::sync::Weak::upgrade).is_some_and(|c|c.at(point).is_none())
+    }
+    fn source_coverage(&self)->Result<Option<std::sync::Arc<sop_world::streaming::Coverage>>,NetworkError>{
+        self.source_coverage.as_ref().map(|w|w.upgrade().ok_or(NetworkError::Invalid("Source Crowd coverage retired"))).transpose()
+    }
     pub(crate) fn capacity(&self)->usize {self.capacity}
     #[cfg(feature="rapier-physics")]
     pub(crate) fn extra_picture_count(&self)->usize{
@@ -316,7 +328,7 @@ impl NativeCrowd {
             revision: None,
             limit,
             source_birth_marker:std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),source_birth_serial:0,
-            capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
+            capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),source_coverage:None,tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
             ambient_actors: Vec::with_capacity(limit),
             poses: Vec::with_capacity(capacity),
             next: Vec::with_capacity(capacity),
@@ -471,12 +483,14 @@ impl NativeCrowd {
             return Ok(());
         }
         let result = (|| {
+            let coverage=self.source_coverage()?;
             self.held.fill(false);
             for (i, a) in self.core.people_mut().iter_mut().enumerate() {
-                if let Some(s) = support(ground, a.person())? {
+                if let Some(s) = source_support(ground, a.person(), coverage.as_deref())? {
                     *a.support_mut() = s
                 } else {
-                    self.held[i] = true
+                    self.held[i] = true;
+                    if coverage.as_ref().is_some_and(|c|c.at([a.person().x,a.person().y]).is_none()) { a.support_mut().height=None;a.support_mut().level=None; }
                 }
             }
             self.rebuild_indices();
@@ -577,7 +591,7 @@ impl NativeCrowd {
         let Some(p) = self.core.pending() else {
             return Ok(None);
         };
-        let Some(support) = support(ground, p)? else {
+        let Some(support) = source_support(ground, p, self.source_coverage()?.as_deref())? else {
             return Ok(None);
         };
         let id = self.core.admit(&self.ids, ready)?;
@@ -941,21 +955,24 @@ impl NativeCrowd {
         result
     }
     fn refresh_inner(&mut self, ground: &impl Ground) -> Result<(), NetworkError> {
+        let coverage=self.source_coverage()?;
         self.next.clear();
         for (i, a) in self.core.people_mut().iter_mut().enumerate() {
             let sampled = if self.held[i] {
                 None
             } else {
-                support(ground, a.person())?
+                source_support(ground, a.person(), coverage.as_deref())?
             };
             if let Some(s) = sampled {
                 *a.support_mut() = s
             } else {
-                self.held[i] = true
+                self.held[i] = true;
+                if coverage.as_ref().is_some_and(|c|c.at([a.person().x,a.person().y]).is_none()) { a.support_mut().height=None;a.support_mut().level=None; }
             }
             let p = a.person();
             let pose = if self.held[i] {
                 let old = self.poses.iter().find(|p| p.id == a.id());
+                if coverage.is_some() && (p.support.height.is_none() || coverage.as_ref().unwrap().at([p.x,p.y]).is_none() || old.is_none_or(|o|o.x!=p.x||o.y!=p.y)) { continue; }
                 let mut pose = *old.ok_or(NetworkError::Invalid("held crowd pose unavailable"))?;
                 pose.held = true;
                 pose
@@ -1001,6 +1018,7 @@ impl NativeCrowd {
             let p = actor.person();
             if p.state == crowd::State::Walk && p.edge.side() != 0. { continue; }
             let held = self.held[i];
+            if self.source_coverage.is_some() && p.support.height.is_none() { continue; }
             self.people.push(PersonObstacle {
                 id: actor.id(), x: p.x, y: p.y, height: p.support.height,
                 vx: if held { 0. } else { p.vx },
@@ -1016,13 +1034,10 @@ impl NativeCrowd {
     }
 }
 fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkError> {
-    for dx in [-8., 0., 8.] {
-        for dy in [-8., 0., 8.] {
-            if !ground.ready(p.x + dx, p.y + dy) {
-                return Ok(None);
-            }
-        }
-    }
+    source_support(ground,p,None)
+}
+fn source_support(ground: &impl Ground, p: &Person, coverage:Option<&sop_world::streaming::Coverage>) -> Result<Option<Support>, NetworkError> {
+    if !source_support_ready(ground,[p.x,p.y],coverage) {return Ok(None);}
     let mut support = p.support.clone();
     let raw = p.edge.raw();
     support.edge = Some(EdgeHint {
@@ -1032,13 +1047,47 @@ fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkE
     });
     support.track(ground, p.x, p.y);
     if support.height.is_none_or(|h| !h.is_finite()) {
-        return Err(NetworkError::Invalid("native crowd support height"));
+        return if coverage.is_some(){Ok(None)}else{Err(NetworkError::Invalid("native crowd support height"))};
     }
     Ok(Some(support))
+}
+fn source_support_ready(ground:&impl Ground,point:[f64;2],coverage:Option<&sop_world::streaming::Coverage>)->bool {
+    if coverage.is_some_and(|c|c.at(point).is_none()) || !ground.ready(point[0],point[1]) { return false; }
+    for dx in [-8., 0., 8.] {
+        for dy in [-8., 0., 8.] {
+            let probe=[point[0]+dx,point[1]+dy];
+            if coverage.is_some_and(|c|c.at(probe).is_none()) { continue; }
+            if !ground.ready(probe[0],probe[1]) {
+                return false;
+            }
+        }
+    }
+    true
 }
 #[cfg(test)]
 mod road_tests {
     use super::*;
+    #[test]
+    fn actual_ujezd_source_perimeter_skips_holes_but_never_missing_indexed_floor() {
+        use sop_world::{MapIndex,streaming::{Coverage,TileId}};
+        let data=std::env::var_os("SOP_TEST_UJEZD_DATA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        let map=MapIndex::decode(&std::fs::read(data.join("index.json")).unwrap()).unwrap();let coverage=Coverage::new(&map);
+        struct Availability<'a>{coverage:&'a Coverage,missing:Option<TileId>}
+        impl Ground for Availability<'_>{
+            fn height(&self,_:f64,_:f64)->f64{panic!("readiness does not certify or sample a floor")}
+            fn solid(&self,_:f64,_:f64)->bool{panic!("readiness does not certify a clear cell")}
+            fn ready(&self,x:f64,y:f64)->bool{self.coverage.at([x,y]).is_some_and(|id|Some(id)!=self.missing)}
+        }
+        let ready=Availability{coverage:&coverage,missing:None};
+        let edge=[-606.,-430.];assert_eq!(coverage.at(edge),Some(TileId(0,0)));
+        assert!(source_support_ready(&ready,edge,Some(&coverage)));
+        assert!(!source_support_ready(&ready,edge,None),"non-Source behavior stays strict");
+        assert!(!source_support_ready(&ready,[-610.,-430.],Some(&coverage)),"absent centre has no support");
+        let missing=Availability{coverage:&coverage,missing:Some(TileId(1,0))};
+        assert!(!source_support_ready(&missing,[-362.,-430.],Some(&coverage)),"indexed missing perimeter must hold");
+        let missing=Availability{coverage:&coverage,missing:Some(TileId(0,0))};
+        assert!(!source_support_ready(&missing,edge,Some(&coverage)),"indexed missing centre must hold");
+    }
     struct Field(Option<bool>);
     impl Ground for Field {
         fn height(&self, _: f64, _: f64) -> f64 {

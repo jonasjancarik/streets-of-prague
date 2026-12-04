@@ -324,6 +324,7 @@ impl NativeSharedBikes {
         self.ids = ids;
         Ok(())
     }
+    pub(crate) fn owns_city(&self,ids:&CityIds)->bool{self.ids.same_pool(ids)}
     pub fn catalogue(&self) -> &Arc<Catalogue> {
         &self.catalogue
     }
@@ -969,7 +970,9 @@ mod cold_city_identity_tests {
         let source=Catalogue::prepare(&index,&std::fs::read(data.join("bikes.json")).unwrap(),budget,&mut||false).unwrap();
         let mut book=NativeSharedBikes::new(source,&index,budget,old.clone()).unwrap();
         let bytes=budget.usage().bytes;
+        assert!(book.owns_city(&old));assert!(!book.owns_city(&published));
         book.bind_unstarted_city(published.clone()).unwrap();
+        assert!(book.owns_city(&published));assert!(!book.owns_city(&old));
         let stock=book.ids.allocate().unwrap();
         assert!(published.owns(&stock));assert!(!old.owns(&stock));
         assert_ne!(starter.id(),stock.id());assert_eq!(budget.usage().bytes,bytes);
