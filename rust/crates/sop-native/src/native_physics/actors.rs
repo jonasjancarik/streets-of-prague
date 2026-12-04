@@ -53,9 +53,10 @@ pub enum Key {
     Walker,
     Funicular(RailKey),
     Tram(TramKey),
+    PlayerAir(sop_core::helicopter::Key),
 }
 impl Key {
-    fn city_id(self)->Option<CityActorId>{match self{Self::Car(id)=>id,Self::Person(id)|Self::ExternalPerson(id)=>Some(id),Self::Walker|Self::Funicular(_)|Self::Tram(_)=>None}}
+    fn city_id(self)->Option<CityActorId>{match self{Self::Car(id)=>id,Self::Person(id)|Self::ExternalPerson(id)=>Some(id),Self::Walker|Self::Funicular(_)|Self::Tram(_)|Self::PlayerAir(_)=>None}}
 }
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub enum Primitive {
@@ -68,6 +69,8 @@ pub enum Primitive {
         half_segment: f64,
         offset: f64,
     },
+    /// Exact Source Chopper car-query cylinder, never a support/solid surface.
+    Cylinder { radius:f64, half_height:f64, offset:f64 },
 }
 impl Primitive {
     /// The same canonical chassis for owned snapshots and proposed-body queries.
@@ -105,6 +108,13 @@ impl Snapshot {
                 let b = m.transform_point3(glam::DVec3::new(0., offset + half_segment, 0.));
                 (a.min(b) - glam::DVec3::splat(radius), a.max(b) + glam::DVec3::splat(radius), radius + half_segment + offset.abs())
             }
+            Primitive::Cylinder{radius,half_height,offset}=>{
+                let c=m.transform_point3(glam::DVec3::new(0.,offset,0.));
+                let axis=m.y_axis.truncate().abs();
+                let radial=(glam::DVec3::ONE-axis*axis).max(glam::DVec3::ZERO);
+                let e=axis*half_height+glam::DVec3::from_array(radial.to_array().map(f64::sqrt))*radius;
+                (c-e,c+e,radius+half_height+offset.abs())
+            }
         };
         let mut aabb = Aabb::new(Vector::from_array(lo.to_array()), Vector::from_array(hi.to_array()));
         aabb.loosen(prediction / 2. + super::DT * (glam::DVec3::from_array(self.velocity).length()
@@ -127,6 +137,9 @@ impl Snapshot {
         {
             return Err(Error::Invalid);
         }
+        if matches!(self.key,Key::PlayerAir(_))
+            && (self.mass!=0.||!matches!(self.primitive,Primitive::Cylinder{..})
+                ||self.matrix[1]!=[0.,1.,0.,0.]) {return Err(Error::ForeignSource);}
         let valid = match self.primitive {
             Primitive::Box { half, offset } => {
                 half.into_iter()
@@ -146,6 +159,8 @@ impl Snapshot {
                     && offset.is_finite()
                     && offset.abs() <= 4.
             }
+            Primitive::Cylinder{radius,half_height,offset}=>
+                matches!(self.key,Key::PlayerAir(_))&&radius==1.3&&half_height==1.5&&offset==1.5,
         };
         if valid { Ok(()) } else { Err(Error::Invalid) }
     }
@@ -219,6 +234,7 @@ pub struct Inputs {
     len: usize,
     cars: usize,
     people: usize,
+    air: usize,
 }
 impl Default for Inputs {
     fn default() -> Self {
@@ -227,12 +243,13 @@ impl Default for Inputs {
             len: 0,
             cars: 0,
             people: 0,
+            air: 0,
         }
     }
 }
 impl Inputs {
     pub const fn heap_capacity_bytes()->usize{PROXY_CAPACITY*std::mem::size_of::<Option<Snapshot>>()}
-    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;}
+    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;}
     pub fn remaining(&self)->usize{PROXY_CAPACITY-self.len}
     pub fn push_tram_group(&mut self,group:[Snapshot;3])->Result<(),Error>{
         if self.remaining()<3{return Err(Error::Limit);}
@@ -258,7 +275,8 @@ impl Inputs {
         }
         let cars = self.cars + usize::from(matches!(s.key, Key::Car(_)));
         let people = self.people + usize::from(matches!(s.key, Key::Person(_)|Key::ExternalPerson(_)));
-        if cars > contact_capacity::CARS || people > contact_capacity::PEOPLE {
+        let air = self.air + usize::from(matches!(s.key,Key::PlayerAir(_)));
+        if cars > contact_capacity::CARS || people > contact_capacity::PEOPLE || air>contact_capacity::PLAYER_AIR_QUERIES {
             return Err(Error::Limit);
         }
         if matches!(s.key,Key::Funicular(_))&&self.iter().filter(|v|matches!(v.key,Key::Funicular(_))).count()==contact_capacity::FUNICULAR_PARTS{return Err(Error::Limit);}
@@ -266,6 +284,7 @@ impl Inputs {
         self.len += 1;
         self.cars = cars;
         self.people = people;
+        self.air = air;
         Ok(())
     }
     pub fn iter(&self) -> impl Iterator<Item = &Snapshot> {
@@ -370,6 +389,9 @@ impl Proxies {
                     offset,
                 } => ColliderBuilder::capsule_y(half_segment, radius)
                     .translation(Vector::new(0., offset, 0.)),
+                Primitive::Cylinder{radius,half_height,offset}=>
+                    ColliderBuilder::cylinder(half_height,radius).translation(Vector::new(0.,offset,0.))
+                        .sensor(true).mass(0.).collision_groups(InteractionGroups::none()),
             }
             .friction(0.)
             .friction_combine_rule(CoefficientCombineRule::Min)
@@ -553,6 +575,21 @@ impl Proxies {
         }Ok(())
     }
     pub(super) fn budget_slots(&self)->impl Iterator<Item=(&Snapshot,Body)>{self.slots.iter().flatten().map(|s|(&s.source,s.body))}
+    pub(super) fn player_air_body(&self,key:sop_core::helicopter::Key)->Option<Body>{
+        self.slots.iter().flatten().find(|s|s.source.key==Key::PlayerAir(key)).map(|s|s.body)
+    }
+    pub(super) fn car_body(&self,id:Option<CityActorId>)->Option<(&Snapshot,Body)>{
+        self.slots.iter().flatten().find(|s|s.source.key==Key::Car(id)).map(|s|(&s.source,s.body))
+    }
+    pub(super) fn retire_player_air(&mut self,b:&mut Backend,key:sop_core::helicopter::Key)->Result<bool,Error>{
+        if self.pending{return Ok(false);}
+        for slot in self.slots.iter_mut(){
+            if slot.is_some_and(|s|s.source.key==Key::PlayerAir(key)){
+                b.remove(slot.take().unwrap().body);return Ok(true);
+            }
+        }
+        Ok(true)
+    }
     pub fn snapshots(&self) -> impl Iterator<Item = &Snapshot> {
         self.slots.iter().flatten().map(|s| &s.source)
     }

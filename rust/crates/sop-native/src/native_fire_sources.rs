@@ -18,6 +18,7 @@ const BYTES: usize = 2 * 1024 * 1024;
 pub(crate) type Retirement<'a> = crate::native_traffic::SourceRetirement<'a>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
+    PlayerAir,
     Brigade,
     Cannon,
     Fires,

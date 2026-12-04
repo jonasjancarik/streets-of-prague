@@ -16,7 +16,7 @@ fn sources(v: &Value) -> Vec<Input> {
         .unwrap()
         .iter()
         .map(|r| Input {
-            key: r["key"].as_u64().unwrap(),
+            key: r["key"].as_u64().unwrap().into(),
             x: number(&r["x"]),
             y: number(&r["y"]),
             z: number(&r["z"]),
@@ -93,7 +93,7 @@ fn actual_source_selection_parameters_clock_order_and_source_keys() {
                 o.at = (number(at) * RATE).round() as u64;
             }
             for (i, k) in model.keys.iter().enumerate() {
-                assert_eq!(*k, step["keys"][i].as_u64(), "{}", c["name"]);
+                assert_eq!(*k, step["keys"][i].as_u64().map(u128::from), "{}", c["name"]);
             }
             let mut actual = Vec::new();
             let names = [
@@ -664,7 +664,7 @@ fn complete_frame_resources_rollback_and_lifecycle_have_explicit_outcomes() {
     let mut key = 0u64;
     while colliding.len() < 182 {
         if (key.wrapping_mul(0x9e3779b97f4a7c15) >> 32) & 2047 == 0 {
-            colliding.push(Input { key, ..sources[0] });
+            colliding.push(Input { key:key.into(), ..sources[0] });
         }
         key += 1;
     }

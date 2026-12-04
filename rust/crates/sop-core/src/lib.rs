@@ -20,6 +20,7 @@ pub mod foot_courier;
 pub mod footfall;
 pub mod funicular;
 pub mod health;
+pub mod helicopter;
 pub mod interaction;
 pub mod lane_assist;
 pub mod money;
@@ -47,6 +48,7 @@ pub mod tree_escape;
 pub mod two_wheel;
 pub mod vehicle;
 pub mod weather;
+pub mod wreck_mission;
 pub fn render_position(east: f64, north: f64, height: f64) -> [f32; 3] {
     [east as f32, height as f32, -north as f32]
 }

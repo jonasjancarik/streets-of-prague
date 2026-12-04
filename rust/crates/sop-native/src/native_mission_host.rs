@@ -112,7 +112,7 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_, G, B> {
             };
             if let Some(found) = native_mission_fetch::place_car(
                 at,
-                FourWheelClass::Sedan,
+                if plan.family() == mission::Family::Wreck { FourWheelClass::Suv } else { FourWheelClass::Sedan },
                 None,
                 self.ground,
                 self.bodies,
@@ -359,12 +359,14 @@ fn run_impl<G: Ground, B: HostBodies>(
     }
     let fetch_cars = existing_fetch.then_some(());
     let game = frame.bodies.game();
+    let air=frame.bodies.player_air();
+    if air.is_some_and(|(key,p)|u64::from(key.epoch())!=frame.epoch||!p.into_iter().all(f64::is_finite)||game.driving||game.boarding.active()){return Err(Error::Mission(mission::Error::Invalid("foreign actual aircraft mission context")));}
     let foot = navigation.map(|n| runtime::Foot {
         navigation: n.navigation,
         coverage: n.coverage,
         game,
     });
-    let me = if game.driving {
+    let me = if let Some((_,point))=air{point}else if game.driving {
         [game.car.x, game.car.y]
     } else {
         [game.walker.x, game.walker.y]
@@ -390,7 +392,7 @@ fn run_impl<G: Ground, B: HostBodies>(
     } else {
         Err(mission::Error::Unready("actual mounted NPC owners"))
     };
-    let busy = frame.busy || runtime.dialog_active();
+    let busy = frame.busy || runtime.dialog_active() || air.is_some();
     let mut pictures = Pictures {
         renderer: frame.renderer,
         model: frame.model,

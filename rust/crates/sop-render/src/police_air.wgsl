@@ -1,4 +1,4 @@
-struct AirPose{model:mat4x4<f32>,normal:mat4x4<f32>,wear:vec4<f32>,material:vec4<f32>,specular:vec4<f32>};
+struct AirPose{model:mat4x4<f32>,normal:mat4x4<f32>,wear:vec4<f32>,material:vec4<f32>,specular:vec4<f32>,paint:vec4<f32>};
 @group(1)@binding(0)var<storage,read> air:array<AirPose>;
 struct AirOut{
  @builtin(position)clip:vec4<f32>,@location(0)n:vec3<f32>,@location(1)c:vec3<f32>,
@@ -8,7 +8,7 @@ struct AirOut{
 @vertex fn vs_air(@location(0)p:vec3<f32>,@location(1)n:vec3<f32>,@location(2)c:vec3<f32>,@location(3)alpha:f32,@location(4)part:f32,@location(5)paint:f32,@builtin(instance_index)i:u32)->AirOut{
  let pose=air[i];let world=pose.model*vec4(p,1.);var o:AirOut;
  o.clip=camera.view_projection*world;o.world=world.xyz;o.n=(pose.normal*vec4(n,0.)).xyz;
- o.local=p;o.local_n=n;o.c=c;o.depth=o.clip.w;o.alpha=alpha;o.row=i;return o;
+ o.local=p;o.local_n=n;o.c=select(c,pose.paint.xyz,pose.paint.w>.5);o.depth=o.clip.w;o.alpha=alpha*pose.material.w;o.row=i;return o;
 }
 fn air_wear(c0:vec3<f32>,p:vec3<f32>,n:vec3<f32>,fine:f32,k:vec4<f32>,mottle:f32)->vec3<f32>{
  let along=p.x*.83+p.z*1.07;let q=vec2(along,p.y);

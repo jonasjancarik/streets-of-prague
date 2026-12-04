@@ -398,3 +398,23 @@ fn invalid_or_reordered_folds_preserve_all_owned_state_before_any_save_capture()
     assert_eq!(state.status().sequence, 2);
     assert!(state.capture().is_none());
 }
+
+#[test]
+fn wreck_receipt_folds_once_and_preserves_opaque_source_siblings() {
+    let data=source_data().patched([SavePatch::from_raw(&["jobs","done","wreck"],"7")]).unwrap();
+    let seed=Seed::read(&data).unwrap();
+    let runtime=NativeMissionRuntime::new(1,seed.progress(),Lang::En).unwrap();
+    let mut state=State::new_with_pub_work(seed,runtime.scope().clone());
+    let after=Progress{earned:seed.progress().earned+800.,..seed.progress()};
+    let events=[Event::<Key>::WreckDone{paid:800.,pubs_rep:5.}];
+    assert_eq!(state.observe_work(1,after,None,None,None,Some(Some(8.)),events.iter()),Ok(Observed::Applied));
+    assert_eq!(state.observe_work(1,after,None,None,None,Some(Some(8.)),events.iter()),Ok(Observed::Duplicate));
+    assert_eq!(state.status().wreck_done,Some(8.));
+    let saved=state.capture().unwrap().patch(data.clone()).unwrap();
+    let reloaded=Seed::read(&saved).unwrap();
+    assert_eq!(reloaded.wreck_done(),Ok(8.));
+    assert_eq!(reloaded.progress().earned,after.earned);
+    for path in [&["jobs","done","other"][..],&["jobs","opaque"][..]] { assert_eq!(saved.field_raw(path).unwrap().map(|r|r.get().to_owned()),data.field_raw(path).unwrap().map(|r|r.get().to_owned())); }
+    let bad=data.patched([SavePatch::from_raw(&["jobs","done","wreck"],r#"{"future":"opaque"}"#)]).unwrap();
+    assert_eq!(Seed::read(&bad).unwrap().wreck_done(),Err(super::super::saves::mission::Unavailable::WreckCounter));
+}

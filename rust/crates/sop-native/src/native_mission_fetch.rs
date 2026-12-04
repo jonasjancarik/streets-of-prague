@@ -228,7 +228,7 @@ impl NativeMissionFetch {
         world: &impl Ground,
         cars: &dyn Cars,
     ) -> Result<FetchOutcome<Key>, Error> {
-        if run == 0 || self.run.is_some_and(|r| r != run) || plan.family() != Family::Fetch {
+        if run == 0 || self.run.is_some_and(|r| r != run) || !matches!(plan.family(), Family::Fetch | Family::Wreck) {
             return Err(Error::Invalid("foreign Fetch run/plan"));
         }
         self.run = Some(run);
@@ -275,6 +275,9 @@ impl NativeMissionFetch {
         } else {
             [spot.x, spot.y]
         });
+        if plan.family() == Family::Wreck {
+            return Ok(if sop_core::wreck_mission::finished(car)? { FetchOutcome::Done { cargo: None, pay: None } } else { FetchOutcome::Pending });
+        }
         if car.burnt == Some(true) {
             return Ok(FetchOutcome::Failed(Failure::CarWreck));
         }

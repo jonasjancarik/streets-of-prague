@@ -6,7 +6,9 @@ const KEYS: usize = 2048;
 const PROBES: usize = 16384;
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
-    pub key: u64,
+    /// Full Source epoch/serial plus an independent aircraft domain. No high
+    /// identity bit is discarded when Police and Player serials coincide.
+    pub key: u128,
     pub x: f64,
     pub y: f64,
     pub z: f64,
@@ -40,7 +42,7 @@ pub enum Error {
 }
 #[derive(Clone, Copy, Default)]
 pub(super) struct Model {
-    pub keys: [Option<u64>; VOICES],
+    pub keys: [Option<u128>; VOICES],
 }
 /// Three-component source Math.hypot selection, distinct from 2D Doppler.
 pub(super) fn distance3(x: f64, y: f64, z: f64) -> f64 {
