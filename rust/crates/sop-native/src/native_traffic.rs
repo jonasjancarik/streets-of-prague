@@ -14,7 +14,7 @@ use sop_core::{
     city_identity::{CityActorId, CityIds},
     crowd::Wardrobe,
     driving::{
-        Car, CourierColour, VehicleKind, body_contact,
+        Car, VehicleKind, body_contact,
         cycle::{Ride, RiderLook},
     },
     interaction::distance,
@@ -194,7 +194,7 @@ pub struct CyclePose {
     pub wheels:Option<sop_core::driving::CycleWheels>,
     pub id: CityActorId,
     pub kind: CycleKind,
-    pub courier: Option<CourierColour>,
+    pub courier: Option<sop_core::driving::cycle::bags::BagColour>,
     pub paint: [f32; 4],
     pub x: f64,
     pub y: f64,

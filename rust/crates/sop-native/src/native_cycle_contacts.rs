@@ -474,7 +474,7 @@ impl NativeCycleContacts {
         {serde_json::Value::Null}
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"actual_birth":self.actual_status(),"contact_support":self.contact_support_status(),"last_external_refusal":self.last_external_refusal.map(|e|format!("{e:?}")),"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground","courier_cycle_box_transfer"]})
+        serde_json::json!({"profile":"native_known_cycle_contacts","stamp":self.stamp,"events":self.events,"bags":self.poses,"source_work":self.work,"actual_birth":self.actual_status(),"contact_support":self.contact_support_status(),"last_external_refusal":self.last_external_refusal.map(|e|format!("{e:?}")),"fault":self.fault.map(|e|format!("{e:?}")),"cpu_bytes":self.retained_bytes(),"missing":["source_full_fences","source_full_ground"]})
     }
 }
 impl<G: Ground> CycleEffects for Step<'_, '_, G> {

@@ -129,6 +129,7 @@ pub(crate) const FENCE_SHADOW:&str="@fragment fn fs_fence_shadow(i:Out){let k=ma
 /// Native material adds only the actual shared directional visibility term.
 #[doc(hidden)]
 pub fn material_shader(source:&str)->String{
+ let normal=source.replace("\r\n","\n");let source=if let (Some(a),Some(b))=(normal.find("struct LampFrame"),normal.find("\n\n")){if b>a{format!("{}{}{}",&normal[..a],crate::street_lamps::WGSL,&normal[b..])}else{normal}}else{normal};let source=source.as_str();
  let at=source.find('\n').unwrap_or(0);
  format!("{}\n{}\n{}",&source[..at],WGSL,&source[at..]).replace("light.radiance.rgb*vec3(1.-light.cloud.z","light.radiance.rgb*source_sun_visibility(input.world,nw)*vec3(1.-light.cloud.z")
 }

@@ -1,4 +1,7 @@
 // The standalone lighting carrier includes the production post producer too.
+#[allow(dead_code)]
+#[path="../src/native_lamp_shadows.rs"]
+mod native_lamp_shadows;
 #[cfg(feature = "rapier-physics")]
 #[allow(dead_code)]
 #[path = "../src/native_lamp_post_source.rs"]

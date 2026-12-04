@@ -69,6 +69,8 @@ mod native_setts_main;
 mod native_land_use_main;
 mod native_mapped_fences;
 mod native_street_lamps;
+mod native_lamp_shadows;
+mod native_lamp_shadows_main;
 mod native_generated_lamps;
 mod native_lamp_cables;
 mod native_vehicle_lights;
@@ -382,6 +384,9 @@ struct Options {
     /// Opt-in source fog/dome plus base lighting (view 400); remaining effects are separate.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_atmosphere: bool,
+    /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
+    #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
+    lamp_shadows:u8,
     /// Temporary R1 qualification admission, not a handling mode.
     #[arg(long, requires_all=["stream","source_atmosphere"])]
     rapier_r1: bool,
@@ -812,6 +817,7 @@ struct App {
     bin_source_error: Option<String>,
     bin_view_error: Option<String>,
     street_lamps:native_street_lamps::State,
+    lamp_shadows:Option<native_lamp_shadows::State>,
     street_lamp_source:Option<Arc<native_street_lamps::Loaded>>,
     street_lamp_error:Option<String>,
     signal_head_source: Option<Arc<sop_world::models::signal_heads::PreparedSignalHeads>>,
@@ -1151,6 +1157,8 @@ impl App {
             }
             return Ok(true);
         }
+        #[cfg(feature="rapier-physics")]
+        if self.player_vehicle.city_id().is_some()&&self.game.car.two_wheel().is_some()&&self.r2_prefix.is_some(){return Ok(true)}
         if self.player_vehicle.city_id().is_some() {
             self.exit_controlled(native_player_vehicle::ExitCause::Exit)?;
             return Ok(true);
@@ -1161,6 +1169,8 @@ impl App {
             && !self.game.driving
             && !self.game.boarding.active()
         {
+            #[cfg(feature="rapier-physics")]
+            if self.r2_prefix.is_some(){return Ok(true)}
             // A traffic-only profile has no Bags producer. Keep ordinary car
             // interaction available there, while an enabled or actual carried
             // bag must still prove its real owner before selection/mutation.
@@ -1214,6 +1224,7 @@ impl App {
                 let mut cabin_ready = |vehicle: &sop_core::traffic::CityVehicle| -> bool {
                     if vehicle.car.two_wheel().is_some(){
                         return ready.basic()&&ready.detailed&&gpu.renderer.detailed_avatar_active()
+                            && (vehicle.car.courier.is_none()&&self.carried_bag.carried().is_none()||gpu.renderer.ground_bags_ready())
                             && self.cycle_visuals.as_ref().is_some_and(|v|v.assets.owns(&mvp.avatar));
                     }
                     if vehicle.empty_source_ambulance(){return self.options.ambulances&&self.medical.assets.as_ref().is_some_and(|a|gpu.renderer.ambulances_ready(&a.body)&&(0..2).all(|member|gpu.renderer.medical_people_ready(member,&a.medics[member].source,1024)));}
@@ -1292,6 +1303,7 @@ impl App {
                     | native_player_vehicle::CabinAction::Legacy(
                         native_player_vehicle::MountAction::Mounted(_),
                     ) => {
+                        if self.game.car.two_wheel().is_some(){self.player_vehicle.source_box_after_mount(&mut self.game,&mut self.carried_bag).map_err(|e|anyhow::anyhow!("Source mounted cycle box: {e:?}"))?;}
                         self.controlled_appearance =
                             Some(presentation::ControlledAppearance::from_owner(
                                 &self.game,
@@ -1756,6 +1768,7 @@ impl App {
         self.cold_startup = None;
         self.restore_placed = None;
         self.menu_candidate = None;
+        self.source_crowd.cancel_unpublished();
         self.menu_loading = false;
         self.pause_menu.report(match kind {
             saves::load::Kind::NoSave => Notice::NoSave,
@@ -2174,6 +2187,7 @@ impl App {
         // Source load creates a new Bags owner; saves do not persist a carried
         // bag. Clear only after the qualified candidate and writes commit.
         self.carried_bag = Default::default();
+        if self.game.driving&&self.game.car.two_wheel().is_some()&&self.player_vehicle.city_id().is_some(){self.carried_bag.carry(self.game.car.courier);}
         self.shared_bikes_ui.reset();
         self.shared_bikes_budget_attempt=None;
         if let Some(people) = &mut self.people_visuals {
@@ -2197,6 +2211,7 @@ impl App {
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
+        self.source_crowd.publish_support(epoch)?;
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;
@@ -3132,6 +3147,9 @@ impl App {
         if self.recovery.pending.is_some() {
             self.begin_hospital();
         }
+        // The first complete real fixed credit has installed the normal Scene
+        // support/query owners. Paused/IO-held/partial tails keep bootstrap pins.
+        if dt > 0. && !self.game.paused { self.source_crowd.complete_support(self.scene_epoch); }
         Ok(true)
     }
     fn update_city_traffic(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,false)}
@@ -4245,6 +4263,21 @@ impl App {
     }
     fn maybe_prepare_restore(&mut self) {
         if self.cold_startup.is_some(){if let Err(error)=self.maybe_commit_cold_startup(){self.failure=Some(format!("Source startup: {error:#}"));}return;}
+        // Candidate construction may finish after Ready. Its retained Source
+        // population must finish before the single auto-write can start; only
+        // polling on Ready/that write's completion would wait for an event
+        // which has never been launched. Resume this same candidate each frame.
+        if let Some(candidate) = &self.menu_candidate {
+            let startup = candidate.startup;
+            if let Err(error) = self.maybe_commit_menu_load() {
+                if startup {
+                    self.failure = Some(format!("resume publication: {error:#}"));
+                } else {
+                    self.menu_load_failed(saves::load::Kind::Unsupported, error);
+                }
+            }
+            return;
+        }
         match self.startup_stock_ready(){
             Ok(false)=>return,Ok(true)=>{},Err(error)=>{
                 if let Some(resume)=&mut self.pending_restore && !resume.placing {resume.placing=true;let _=self.proxy.send_event(Event::RestorePlaced(Err(format!("startup stock: {error:#}"))));}return;
@@ -5298,7 +5331,7 @@ impl App {
             self.lighting_state
                 .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
         )?;
-        self.update_vehicle_lights()?;
+        self.update_vehicle_lights()?;self.update_lamp_shadows()?;
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -9113,13 +9146,15 @@ impl ApplicationHandler<Event> for App {
                         .camera
                         .map(|c| [c.eye[0], -c.eye[2]]))
                         .unwrap_or([self.game.walker.x, self.game.walker.y]);
-                    if let Err(e)=stream.set_crowd_constructor_tickets(self.source_crowd.cold.as_ref().map_or(&[],|c|c.constructor_tickets.as_slice())){self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
                     let tram_region=self.tram_service.takeover.as_ref().and_then(|t|t.support_region()).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
                     let population_region=self.source_crowd.cold.as_ref().and_then(|c|c.crowd.source_support_region())
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.startup_contacts.as_ref()).and_then(|c|c.0.source_support_region()))
                         .or_else(||self.city_crowd.as_ref().and_then(|c|c.source_support_region()));
+                    let pins=self.source_crowd.sync_support(stream,self.scene_epoch,self.menu_candidate.as_ref().map(|c|c.epoch),population_region)
+                        .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets));
+                    if let Err(e)=pins{self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
                     stream.set_rider_support(population_region.or(tram_region).or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region()));
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,
@@ -9282,7 +9317,7 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
                 }
-                if let Err(error)=self.update_vehicle_lights(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                if let Err(error)=self.update_vehicle_lights().and_then(|_|self.update_lamp_shadows()){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 let source_packet = if self.options.source_lighting {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
@@ -9916,6 +9951,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     let rapier_r1 = options.rapier_r1;
     let rapier_r2 = options.rapier_r2;
     let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;
+    let lamp_shadows=native_lamp_shadows::State::new(options.stream&&options.source_atmosphere)?;
     let mut app = App {
         police:Default::default(),
         medical:Default::default(),
@@ -10045,7 +10081,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         bin_source: None,
         bin_source_error: None,
         bin_view_error: None,
-        street_lamps,street_lamp_source:None,street_lamp_error:None,
+        lamp_shadows,street_lamps,street_lamp_source:None,street_lamp_error:None,
         signal_head_source: None,
         metro: None,
         metro_error: None,

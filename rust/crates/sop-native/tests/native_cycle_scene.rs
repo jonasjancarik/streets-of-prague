@@ -31,7 +31,7 @@ use sop_app::{
 };
 use sop_core::{
     city_identity::CityIds,
-    driving::{Car, CourierColour, VehicleKind},
+    driving::{Car, CourierColour, cycle::bags::BagColour, VehicleKind},
     network::{GraphBudget, GraphLimits},
     play::{Game, Ground},
     two_wheel::Kind,
@@ -63,7 +63,7 @@ struct Resources {
 fn resources() -> &'static Resources {
     static SOURCE: OnceLock<Resources> = OnceLock::new();
     SOURCE.get_or_init(|| {
-        let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+        let public = std::env::var_os("SOP_NATIVE_PUBLIC_ROOT").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -108,7 +108,7 @@ fn progress() -> Progress {
     p.weather.set(sop_core::weather::Kind::Clear, true);
     p
 }
-fn data(kind: Kind, courier: bool) -> (PathBuf, Arc<persistence::SaveData>, String) {
+fn data(kind: Kind, courier: Option<BagColour>) -> (PathBuf, Arc<persistence::SaveData>, String) {
     let r = resources();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.codex-attachments")
@@ -124,7 +124,7 @@ fn data(kind: Kind, courier: bool) -> (PathBuf, Arc<persistence::SaveData>, Stri
     game.driving = true;
     game.car = Car::from_two_wheel(kind, -1., -160., 0.7).unwrap();
     game.car.damage = 19.25;
-    game.car.courier = courier.then_some(CourierColour::Pink);
+    game.car.courier = courier;
     let snapshot = saves::Session::snapshot_cycle(
         1.,
         &game,
@@ -178,7 +178,7 @@ fn startup_omission_restores_actual_cycle_without_retired_pose_or_original_queri
         fn solid(&self, _: f64, _: f64) -> bool { panic!("omitted Original collision queried") }
     }
     let r = resources();
-    let (root, raw, _) = data(Kind::Bike, false);
+    let (root, raw, _) = data(Kind::Bike, None);
     let budget = GraphBudget::new(GraphLimits::default());
     let ids = CityIds::new(&budget, 1024).unwrap();
     let before = ids.available();
@@ -213,8 +213,8 @@ fn startup_omission_restores_actual_cycle_without_retired_pose_or_original_queri
 #[test]
 fn both_source_cycles_prepare_one_reserved_owned_candidate_before_exact_auto_write() {
     let r = resources();
-    for kind in [Kind::Bike, Kind::Moto] {
-        let (root, raw, old_auto) = data(kind, false);
+    for (kind,courier) in [Kind::Bike,Kind::Moto].into_iter().flat_map(|k|[None,Some(CourierColour::Pink.into()),Some(CourierColour::Green.into()),Some(CourierColour::Blue.into()),Some(BagColour::Parcel)].map(move|c|(k,c))){
+        let (root, raw, old_auto) = data(kind, courier);
         let store = FileStorage::open(&root).unwrap();
         let budget = GraphBudget::new(GraphLimits::default());
         let ids = CityIds::new(&budget, 1024).unwrap();
@@ -248,6 +248,7 @@ fn both_source_cycles_prepare_one_reserved_owned_candidate_before_exact_auto_wri
             VehicleKind::TwoWheel(kind)
         );
         assert_eq!(candidate.prepared.game.car.damage, 19.25);
+        assert_eq!(candidate.prepared.game.car.courier,courier,"same actual boxed source body must reach SELF presentation");
         assert_eq!(
             candidate.prepared.game.car.rider,
             Some(sop_core::crowd::Look::SOURCE_SELF)
@@ -299,7 +300,7 @@ fn both_source_cycles_prepare_one_reserved_owned_candidate_before_exact_auto_wri
     }
 }
 #[test]
-fn absent_renderer_courier_ground_and_identity_capacity_refuse_without_auto_or_old_owner_changes() {
+fn absent_renderer_bag_ground_and_identity_capacity_refuse_without_auto_or_old_owner_changes() {
     let r = resources();
     struct Missing;
     impl Ground for Missing {
@@ -314,7 +315,7 @@ fn absent_renderer_courier_ground_and_identity_capacity_refuse_without_auto_or_o
         }
     }
     for case in 0..4 {
-        let (root, raw, old_auto) = data(Kind::Bike, case == 1);
+        let (root, raw, old_auto) = data(Kind::Bike, (case == 1).then_some(BagColour::Parcel));
         let store = FileStorage::open(&root).unwrap();
         let budget = GraphBudget::new(GraphLimits::default());
         let ids = CityIds::new(&budget, 1).unwrap();
@@ -350,7 +351,7 @@ fn absent_renderer_courier_ground_and_identity_capacity_refuse_without_auto_or_o
                     cycles: &r.cycles,
                     ground: r.mvp.world.as_ref(),
                     original_ground: r.mvp.world.as_ref(),
-                    ready: if case == 0 { Ready::default() } else { ready() },
+                    ready: if case == 0 { Ready::default() } else {let mut r=ready();if case==1{r.cycles.bags=false;}r},
                 },
                 &budget,
                 &ids,

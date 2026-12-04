@@ -11,6 +11,9 @@ pub enum BagColour {
     Courier(CourierColour),
     Parcel,
 }
+// Both car attachments occupy the existing one-byte field; no Scene/Car
+// record allowance may silently grow when adding the Source parcel.
+const _:()=assert!(std::mem::size_of::<Option<BagColour>>()==std::mem::size_of::<Option<CourierColour>>()&&std::mem::align_of::<Option<BagColour>>()==std::mem::align_of::<Option<CourierColour>>());
 impl From<CourierColour> for BagColour {
     fn from(value: CourierColour) -> Self {
         Self::Courier(value)

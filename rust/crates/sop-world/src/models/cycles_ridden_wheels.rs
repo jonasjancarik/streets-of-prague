@@ -29,7 +29,7 @@ impl RiddenWheels {
         Arc::ptr_eq(&self.source.0, &source.0)
     }
     pub fn indices(&self, key: Key, part: usize) -> Option<&[u32]> {
-        (part < 3).then(|| self.parts.slot_indices(key.slot(), part))
+        (part < 3).then(|| self.parts.slot_indices(if key.courier==Some(BagColour::Parcel){2+usize::from(key.kind==Kind::Moto)*8+usize::from(key.detail==Detail::Fitted)}else{key.slot()}, part))
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.parts.bytes()

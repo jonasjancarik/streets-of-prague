@@ -4,7 +4,7 @@ use super::super::{
 };
 use super::*;
 use sop_app::persistence::{self, FileStorage, SavePatch, Storage};
-use sop_core::{driving::Car, two_wheel::Kind};
+use sop_core::{driving::{Car,CourierColour}, two_wheel::Kind};
 use std::{path::PathBuf, sync::Arc};
 
 fn game(kind: Kind, courier: bool) -> Game {
@@ -13,7 +13,7 @@ fn game(kind: Kind, courier: bool) -> Game {
     game.car = Car::from_two_wheel(kind, 1., -179., 0.7).unwrap();
     game.car.damage = 19.25;
     game.car.vx = 4.;
-    game.car.courier = courier.then_some(CourierColour::Pink);
+    game.car.courier = courier.then_some(CourierColour::Pink.into());
     game
 }
 fn capture(game: &Game, base: Option<Arc<SaveData>>) -> SaveData {
@@ -114,8 +114,9 @@ fn typed_cycle_restore_retains_original_hatch_and_exact_raw_auto_until_owned_ado
     use super::super::{load, restore};
     let root = super::super::tests::root();
     let mut store = FileStorage::open(&root).unwrap();
-    for kind in [Kind::Bike, Kind::Moto] {
-        let data = capture(&game(kind, true), None)
+    for (kind,colour) in [Kind::Bike,Kind::Moto].into_iter().flat_map(|k|[BagColour::Courier(CourierColour::Pink),BagColour::Parcel].map(move|c|(k,c))){
+        let mut mounted=game(kind,true);mounted.car.courier=Some(colour);
+        let data = capture(&mounted, None)
             .patched([
                 SavePatch::from_raw(&["car", "opaque"], r#"{"future":"\ud800"}"#),
                 SavePatch::set(&["car", "radio"], serde_json::json!(4)),
@@ -145,7 +146,7 @@ fn typed_cycle_restore_retains_original_hatch_and_exact_raw_auto_until_owned_ado
         );
         assert!(!candidate.prepared.game.driving);
         assert_eq!(candidate.cycle.car.kind(), VehicleKind::TwoWheel(kind));
-        assert_eq!(candidate.cycle.car.courier, Some(CourierColour::Pink));
+        assert_eq!(candidate.cycle.car.courier, Some(colour));
         assert_eq!(candidate.cycle.car.damage, 19.25);
         assert_eq!(candidate.cycle.paint, "#12AbEF");
         assert_eq!(

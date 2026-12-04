@@ -3,6 +3,8 @@
 use crate::*;
 use sop_core::network::{GraphMemory, WalkGraphIdentity};
 use std::sync::{Weak, atomic::{AtomicBool, Ordering}};
+#[path = "native_crowd_support.rs"]
+mod support;
 #[derive(Clone)]
 pub(super) struct FieldKey { serial: u64, epoch: u32, map: Weak<sop_world::MapIndex>, graph: WalkGraphIdentity }
 struct FieldPending { key: FieldKey, cancel: Arc<AtomicBool> }
@@ -15,6 +17,7 @@ pub(super) struct State {
     pub error: Option<String>,
     pub wait: Option<&'static str>,
     pub cold: Option<Box<Cold>>,
+    support: Option<support::SupportPins>,
 }
 pub(super) struct Cold {
     epoch: u32,
@@ -29,12 +32,34 @@ pub(super) struct Cold {
     pub trams: Option<native_tram_main::Candidate>,
     pub crowd: native_crowd::NativeCrowd,
     fresh:Option<Box<Fresh>>,
-    pub constructor_tickets:Vec<sop_world::streaming::Ticket>,
     _memory: GraphMemory,
 }
 impl Drop for State { fn drop(&mut self) { if let Some(p) = &self.pending { p.cancel.store(true, Ordering::Release); } } }
+impl State {
+    pub(super) fn sync_support(&mut self, stream: &Streaming, epoch: u32,
+        candidate: Option<u32>, region: Option<[[f64; 2]; 2]>) -> Result<&[sop_world::streaming::Ticket]> {
+        let Some(pins) = &mut self.support else { return Ok(&[]); };
+        let expected = self.cold.as_ref().map(|c| c.epoch).or(candidate)
+            .or_else(|| pins.published().then_some(epoch));
+        anyhow::ensure!(expected.is_some_and(|e| pins.matches(e, stream.index())),
+            "Source bootstrap support scene/map lifetime");
+        pins.capture(&stream.cache, &stream.coverage, region)?;
+        Ok(pins.tickets())
+    }
+    pub(super) fn publish_support(&mut self, epoch: u32) -> Result<()> {
+        if let Some(pins) = &mut self.support { pins.publish(epoch)?; }
+        Ok(())
+    }
+    pub(super) fn complete_support(&mut self, epoch: u32) {
+        if self.support.as_ref().is_some_and(|s| s.completed(epoch)) { self.support = None; }
+    }
+    pub(super) fn cancel_unpublished(&mut self) {
+        self.cold = None;
+        if self.support.as_ref().is_some_and(|s| !s.published()) { self.support = None; }
+    }
+}
 impl App {
-    pub(super) fn source_crowd_status(&self)->serde_json::Value {serde_json::json!({"field_ready":self.source_crowd.field.is_some(),"field_bytes":self.source_crowd.field.as_ref().map(|f|f.retained_bytes()),"loading":self.source_crowd.pending.is_some(),"wait":self.source_crowd.wait,"error":self.source_crowd.error,"cold":self.source_crowd.cold.as_ref().map(|c|serde_json::json!({"epoch":c.epoch,"before":c.before,"draws":c.random.draws(),"constructor_tickets":c.constructor_tickets,"population":c.crowd.source_population_status()}))})}
+    pub(super) fn source_crowd_status(&self)->serde_json::Value {serde_json::json!({"field_ready":self.source_crowd.field.is_some(),"field_bytes":self.source_crowd.field.as_ref().map(|f|f.retained_bytes()),"loading":self.source_crowd.pending.is_some(),"wait":self.source_crowd.wait,"error":self.source_crowd.error,"bootstrap_support":self.source_crowd.support.as_ref().map(|s|s.tickets()),"cold":self.source_crowd.cold.as_ref().map(|c|serde_json::json!({"epoch":c.epoch,"before":c.before,"draws":c.random.draws(),"constructor_tickets":self.source_crowd.support.as_ref().map(|s|s.tickets()),"population":c.crowd.source_population_status()}))})}
     pub(super) fn source_crowd_settings(&self) -> sop_core::crowd::population::Settings {
         sop_core::crowd::population::Settings::new(self.options.crowd_factor,self.options.crowd_room.or(Some(self.options.crowd_factor))).expect("validated Source crowd settings")
     }
@@ -118,14 +143,15 @@ impl App {
         anyhow::ensure!(figures.owns(&mvp.avatar), "Source Crowd FigureKit model owner");
         if self.source_crowd.cold.as_ref().is_some_and(|c| !c.matches(stream, epoch, target, kind)) {
             self.source_crowd.cold = None;
+            self.source_crowd.support = None;
         }
         if self.source_crowd.cold.is_none() {
-            let memory = stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<Cold>() + 2 * std::mem::size_of::<usize>() + 49*std::mem::size_of::<sop_world::streaming::Ticket>())?;
+            let memory = stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<Cold>() + 2 * std::mem::size_of::<usize>())?;
             let count = stream.navigation.world_walk_edges().count();
             if count == 0 {return Ok(false);}
-            let mut constructor_tickets=Vec::with_capacity(49);
+            let mut support=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;
             for resident in stream.cache.residents().filter(|r|r.payload.is_some()) {
-                anyhow::ensure!(constructor_tickets.len()<49,"Source constructor World cohort");constructor_tickets.push(resident.ticket);
+                support.add(resident.ticket)?;
             }
             let ids = self.fresh_city_ids(stream.navigation.drive.budget())?;
             let mut random = self.random;
@@ -141,8 +167,9 @@ impl App {
             let mut edges = Vec::new(); edges.try_reserve_exact(count)?;
             edges.extend(stream.navigation.world_walk_edges().cloned());
             crowd.set_source_constructor_topology(sop_core::crowd::PopulationTopology::prepare(&stream.navigation.walk, &edges)?)?;
+            self.source_crowd.support = Some(support);
             self.source_crowd.cold = Some(Box::new(Cold { epoch, target, kind, map: Arc::downgrade(stream.index()),
-                graph: stream.navigation.walk.identity(), ids, random, before, progress, trams, crowd, fresh:None, constructor_tickets, _memory: memory }));
+                graph: stream.navigation.walk.identity(), ids, random, before, progress, trams, crowd, fresh:None, _memory: memory }));
         }
         let cold = self.source_crowd.cold.as_mut().unwrap();
         anyhow::ensure!(cold.before == self.random.draws(), "Source constructor stream changed while held");
@@ -152,7 +179,6 @@ impl App {
         let ready = cold.crowd.construct_source_roster(&stream.navigation.walk, &world, wardrobe,
             &mut || cold.random.draw(), &mut |bounds| world.ready_region(bounds),
             &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
-        if ready {cold.constructor_tickets.clear();}
         self.source_crowd.wait = (!ready).then_some("Source Crowd constructor support preparing");
         Ok(ready)
     }
@@ -285,7 +311,8 @@ impl App {
                 let _=poses.avatar_packet(mvp)?;
                 self.game=f.game;self.player_vehicle=f.player;self.city_ids=Some(cold.ids);self.city_traffic=Some(f.traffic);self.city_motion=Some(f.motion);
                 self.city_crowd=Some(cold.crowd);self.cycle_contacts=Some(f.contacts);self.person_contacts=Some(f.people);self.random=cold.random;self.progress=cold.progress;
-                self.tram_service.publish_candidate(cold.trams);self.poses=Some(poses);self.startup_stock.as_mut().unwrap().commit();self.cold_startup=None;self.source_crowd.wait=None;Ok(())
+                self.tram_service.publish_candidate(cold.trams);self.poses=Some(poses);self.startup_stock.as_mut().unwrap().commit();self.cold_startup=None;self.source_crowd.wait=None;
+                self.source_crowd.publish_support(self.scene_epoch)?;Ok(())
             },
             Err(e) if credit_wait(&e)=>{self.source_crowd.cold=Some(cold);self.source_crowd.wait=Some("actual Source initial scene Graph credit");Ok(())},
             other=>{self.source_crowd.cold=Some(cold);other.map(|_|())}

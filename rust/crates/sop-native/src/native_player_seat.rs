@@ -1,6 +1,6 @@
 //! Actual main.ts takeSeat/leaveCar/throwOff for the admitted unoccupied cycles.
 //! Query fidelity is NativeKnown, identical to the live native foot stencil;
-//! complete source fences/transit/theft/rental and carried-bag visuals are gates.
+//! Source fences/transit/theft/rental remain separately qualified gates.
 use super::*;
 use crate::native_traffic::NativeTraffic;
 use sop_core::{
@@ -256,25 +256,6 @@ impl NativePlayerVehicle {
                 nearest.map(Some).ok_or(Error::InvalidGame)
             }
             Ok(None) if carried.carried().is_some() => Ok(Some(BagAction::PutDown)),
-            Ok(Some(key)) if carried.carried().is_some() => {
-                let car = match key {
-                    Key::Foreground => &game.car,
-                    Key::City(id) => {
-                        &motion
-                            .vehicle(id)
-                            .or_else(|| traffic.vehicle(id))
-                            .ok_or(Error::InvalidGame)?
-                            .car
-                    }
-                };
-                // Source transfers the carried box to a cycle here. Orange and
-                // shared-bag cycle-box consumers are not installed yet; refuse
-                // the selected real vehicle before any ownership transfer.
-                if car.two_wheel().is_some() {
-                    return Err(Error::CourierCarryUnavailable);
-                }
-                Ok(None)
-            }
             Ok(_) => Ok(None),
             Err(error) => Err(error),
         }
@@ -353,9 +334,6 @@ impl NativePlayerVehicle {
         if vehicle.car.two_wheel().is_none() || vehicle.car.rider.is_some() {
             return Err(Error::Occupied);
         }
-        if vehicle.car.courier.is_some() {
-            return Err(Error::CourierCarryUnavailable);
-        }
         body_contact::validate(&vehicle.car).map_err(|_| Error::InvalidGame)?;
         if !sop_core::play::native_car::ready(&vehicle.car, world, 0.05) {
             return Err(Error::Unready);
@@ -384,6 +362,13 @@ impl NativePlayerVehicle {
         self.self_look = Some(look);
         game.take_seat();
         Ok(())
+    }
+    /// Source parked box -> carried bag; the actual carried colour then rides
+    /// the same cycle, including the actual Orange Fetch parcel.
+    pub(crate) fn source_box_after_mount(&self,game:&mut Game,carried:&mut bags::Carried)->Result<(),Error>{
+        if self.city_id().is_none()||self.phase()!=Some(ControlPhase::Seated)||!game.driving||game.car.two_wheel().is_none(){return Err(Error::InvalidGame)}
+        let colour=match carried.carried(){Some(c)=>Some(c),None=>game.car.courier};
+        carried.carry(colour);game.car.courier=colour;Ok(())
     }
     pub fn controller_fall(&self, game: &Game) -> Option<Fall> {
         self.city_id()
@@ -437,9 +422,6 @@ impl NativePlayerVehicle {
         }
         if cause == ExitCause::ContactThrow && !self.contact_throw_required(game) {
             return Err(Error::InvalidGame);
-        }
-        if game.car.courier.is_some() {
-            return Err(Error::CourierCarryUnavailable);
         }
         body_contact::validate(&game.car).map_err(|_| Error::InvalidGame)?;
         let placement = prepare_exit(game, world)?;
