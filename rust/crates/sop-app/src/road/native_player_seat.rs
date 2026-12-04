@@ -2,7 +2,6 @@
 //! Query fidelity is NativeKnown, identical to the live native foot stencil;
 //! Source fences/transit/theft/rental remain separately qualified gates.
 use super::*;
-use crate::native_traffic::NativeTraffic;
 use sop_core::{
     crowd::Look,
     driving::{body_contact, cycle::bags},
@@ -147,7 +146,7 @@ pub(super) fn prepare_exit_at(game:&Game,world:&impl Ground,at:Option<[f64;2]>)-
 pub(super) fn select_loose(
     game: &Game,
     motion: &NativeMotion,
-    traffic: &NativeTraffic,
+    traffic: &impl AsRef<[sop_core::traffic::Agent]>,
     world: &impl Ground,
     bags: &[bags::Bag],
     original_present: bool,
@@ -159,7 +158,7 @@ pub(super) fn select_loose(
     if foot.level == Some(ROOFTOP) {
         return Ok(None);
     }
-    if motion.loose().len() + traffic.agents().len() > 1024 || bags.len() > 128 {
+    if motion.loose().len() + traffic.as_ref().len() > 1024 || bags.len() > 128 {
         return Err(Error::InvalidGame);
     }
     let point = [game.walker.x, game.walker.y];
@@ -197,7 +196,7 @@ pub(super) fn select_loose(
         let v = v.vehicle();
         inspect(Key::City(v.id()), &v.car, &v.support)?;
     }
-    for a in traffic.agents() {
+    for a in traffic.as_ref() {
         let v = a.vehicle();
         inspect(Key::City(v.id()), &v.car, &v.support)?;
     }
@@ -224,7 +223,7 @@ impl NativePlayerVehicle {
         &self,
         game: &Game,
         motion: &NativeMotion,
-        traffic: &NativeTraffic,
+        traffic: &impl AsRef<[sop_core::traffic::Agent]>,
         world: &impl Ground,
         bags: &[bags::Bag],
         carried: &bags::Carried,
@@ -269,7 +268,7 @@ impl NativePlayerVehicle {
         &mut self,
         game: &mut Game,
         motion: &mut NativeMotion,
-        traffic: &NativeTraffic,
+        traffic: &impl AsRef<[sop_core::traffic::Agent]>,
         world: &impl Ground,
         bags: &[bags::Bag],
         look: Look,
@@ -365,7 +364,7 @@ impl NativePlayerVehicle {
     }
     /// Source parked box -> carried bag; the actual carried colour then rides
     /// the same cycle, including the actual Orange Fetch parcel.
-    pub(crate) fn source_box_after_mount(&self,game:&mut Game,carried:&mut bags::Carried)->Result<(),Error>{
+    pub fn source_box_after_mount(&self,game:&mut Game,carried:&mut bags::Carried)->Result<(),Error>{
         if self.city_id().is_none()||self.phase()!=Some(ControlPhase::Seated)||!game.driving||game.car.two_wheel().is_none(){return Err(Error::InvalidGame)}
         let colour=match carried.carried(){Some(c)=>Some(c),None=>game.car.courier};
         carried.carry(colour);game.car.courier=colour;Ok(())
@@ -506,7 +505,7 @@ impl NativePlayerVehicle {
 
 /// Read-only execution of the SAME ordinary exit query. It records only the
 /// first actual missing sample, never guesses another exit or consumes RNG.
-pub(crate) fn exit_readiness(game: &Game, world: &impl Ground) -> Result<Option<[f64; 2]>, Error> {
+pub fn exit_readiness(game: &Game, world: &impl Ground) -> Result<Option<[f64; 2]>, Error> {
     let query = ExitQuery {
         world,
         missing: std::cell::Cell::new(None),

@@ -25,11 +25,7 @@ pub struct Descriptor<'a> {
     pub key: u64,
     pub paint: &'a str,
 }
-pub fn supported_paint(paint: &str) -> bool {
-    paint.len() == 7
-        && paint.starts_with('#')
-        && paint.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
-}
+pub use sop_app::persistence::four_wheel::supported_paint;
 /// No runtime lease or replacement foreground body is allocated here. The
 /// host adopts this genuine body through its shared city ownership factory,
 /// after real frame/SELF/box/collision and return-slot readiness checks.

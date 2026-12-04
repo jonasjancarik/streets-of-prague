@@ -13,7 +13,7 @@ pub struct TramKey {
     id: TramId,
 }
 impl TramKey {
-    pub(crate) fn new(scope: Arc<()>, epoch: u32, id: TramId) -> Self {
+    pub fn new(scope: Arc<()>, epoch: u32, id: TramId) -> Self {
         Self { scope, epoch, id }
     }
     pub fn id(&self) -> TramId {
@@ -22,7 +22,7 @@ impl TramKey {
     pub fn epoch(&self) -> u32 {
         self.epoch
     }
-    pub(crate) fn owns(&self, scope: &Arc<()>, epoch: u32) -> bool {
+    pub fn owns(&self, scope: &Arc<()>, epoch: u32) -> bool {
         epoch == self.epoch && Arc::ptr_eq(scope, &self.scope)
     }
 }
@@ -69,7 +69,7 @@ impl<'a> Frame<'a> {
     pub fn rigid(&self) -> bool {
         self.rigid.is_some()
     }
-    pub(crate) fn new(
+    pub fn new(
         scope: &'a Arc<()>,
         epoch: u32,
         sequence: u64,
