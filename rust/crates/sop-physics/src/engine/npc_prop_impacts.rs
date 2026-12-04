@@ -446,6 +446,7 @@ pub(super) fn exercise_scene_fixture(
 
 /// Synthetic audio-receiver fixture, not a physical encounter receipt.
 #[cfg(test)]
+#[allow(dead_code,reason="Canonical cfg(test) fixture consumed by Native audio carriers; shared CPU crate does not host audio")]
 pub(crate) fn audio_fixture(epoch: u64, sequence: u64, id: CityActorId) -> Batch {
     let source = prop_impacts::audio_fixture(epoch, sequence, false);
     let mut r = *source.records().next().unwrap();
@@ -464,6 +465,7 @@ pub(crate) fn audio_fixture(epoch: u64, sequence: u64, id: CityActorId) -> Batch
 }
 
 #[cfg(test)]
+#[allow(dead_code,reason="Canonical cfg(test) fixture consumed by Native audio carriers; shared CPU crate does not host audio")]
 pub(crate) fn intrinsic_audio_fixture(epoch:u64,sequence:u64,id:CityActorId)->Batch{
     use sop_core::driving::motion::{Impact,ImpactKind};
     let mut effects=Effects::default();effects.begin(epoch,sequence);

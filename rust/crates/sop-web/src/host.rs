@@ -16,7 +16,7 @@ mod xr;
 enum Profile { Base, Source, Materials, Detailed, Rapier{materials:bool,detailed:bool} }
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {
-    JsValue::from_str(&error.to_string())
+    JsValue::from_str(&format!("{error:#}"))
 }
 
 /// Initial B1 host with bounded Source-format persistence. Wider native content
@@ -403,7 +403,7 @@ impl WebGame {
             state.update(&self.mvp,&game,&ground,camera,0.,session.progress.clock.night()).map_err(js_error)?;
         }
         self.session=session;self.game=game;self.detailed=detailed;
-        if let Some(source)=self.source.as_mut(){source.physics=physics;}
+        if let Some(source)=self.source.as_mut(){if physics.is_some(){source.cancel();}source.physics=physics;}
         if let Some(x)=self.xr_graphics.as_mut(){
             // Source saves replace gameplay, not the live headset/eye owner.
             self.game.view=View::Eye;x.seat_turn=0.;x.driving=self.game.driving;
@@ -630,12 +630,14 @@ impl WebGame {
             let ground=sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage};
             if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;return Ok(());}
         }
+        let steps_before=self.steps;
         if !self.game.paused {
             self.accumulator += dt;
             while self.accumulator + 1e-12 >= 1. / 60. {
                 let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
                 if !self.game.step_ready(&ground, 1. / 60.) {
                     ensure!(self.source.is_some(),"movement awaits collision support");
+                    if let Some(source)=self.source.as_mut(){source.holds+=1;if let Some(p)=source.physics.as_mut(){p.wait=Some("source_ground");}}
                     self.accumulator=0.;break;
                 }
                 use sop_app::gamepad::KeyCode;
@@ -654,13 +656,15 @@ impl WebGame {
                 controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
                 controls.throttle = controls.throttle.clamp(-1., 1.);
                 controls.steer = controls.steer.clamp(-1., 1.);
-                if let Some(source)=self.source.as_mut() && let Some(physics)=source.physics.as_mut(){
+                if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
+                    let source=self.source.as_mut().context("Source Rapier host owner")?;
+                    let physics=source.physics.as_mut().context("Source Rapier Scene owner")?;
                     let ground=sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage};
                     if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;break;}
                     let w=self.session.progress.weather.conditions();
                     let road=sop_core::vehicle::RoadConditions{wet:w.wet,snow:w.cover,street_snow:1.-w.cleared,driven:self.game.driving};
                     ensure!(physics.step(&mut self.game,&ground,controls,road)?,"Source Rapier preflight/step disagreement");
-                }else{self.game.tick(&ground, controls, 1. / 60.);}
+                }else{let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);self.game.tick(&ground, controls, 1. / 60.);}
                 if self.game.driving && self.game.last_impact.is_finite() {
                     self.haptic_impact = self.haptic_impact.max(self.game.last_impact);
                 }
@@ -670,9 +674,14 @@ impl WebGame {
             }
         }
         let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
+        let presentation_dt=if self.game.paused{0.}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
+            // A partial fixed batch may await genuine Source support. Door/rig
+            // phases consume only admitted simulation time, never that hold.
+            (self.steps-steps_before)as f64/60.
+        }else{dt};
         let door_events = self
             .game
-            .advance_presentation(if self.game.paused { 0. } else { dt });
+            .advance_presentation(presentation_dt);
         let frame = sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?;
         let immersive=self.xr_graphics.is_some();
@@ -731,11 +740,11 @@ impl WebGame {
         gpu.renderer.hud(&[], gpu.config.width, gpu.config.height);
         let camera = self.game.camera(
             &ground,
-            if self.game.paused { 0. } else { dt },
+            presentation_dt,
         );
         let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
         if let Some(state)=self.detailed.as_mut(){
-            state.update(&self.mvp,&self.game,&ground,camera,if self.game.paused{0.}else{dt},self.session.progress.clock.night())?;
+            state.update(&self.mvp,&self.game,&ground,camera,presentation_dt,self.session.progress.clock.night())?;
             state.publish(&self.mvp,&self.game,&mut gpu.renderer)?;
         }
         self.last_camera=Some(camera);

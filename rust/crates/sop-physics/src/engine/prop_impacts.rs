@@ -418,6 +418,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
 
 /// Synthetic receiver-only fixture. No World/source/physical contact claim.
 #[cfg(test)]
+#[allow(dead_code,reason="Canonical cfg(test) fixture consumed by Native audio carriers; shared CPU crate does not host audio")]
 pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
     let mut records = [None; CAPACITY];
     records[0] = Some(Receipt {
@@ -454,11 +455,13 @@ pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
     }
 }
 #[cfg(test)]
+#[allow(dead_code,reason="Canonical cfg(test) fixture consumed by Native audio carriers; shared CPU crate does not host audio")]
 pub(crate) fn owned_audio_fixture(epoch:u64,sequence:u64,id:sop_core::city_identity::CityActorId)->Batch{
     let mut batch=audio_fixture(epoch,sequence,false);batch.owned=Some(id);
     let r=batch.records[0].as_mut().unwrap();r.body=Some(id);r.notice.as_mut().unwrap().mass=2200.;batch
 }
 #[cfg(test)]
+#[allow(dead_code,reason="Canonical cfg(test) fixture consumed by Native audio carriers; shared CPU crate does not host audio")]
 pub(crate) fn bench_landing_audio_fixture(epoch:u64,sequence:u64)->Batch{
     let mut batch=audio_fixture(epoch,sequence,true);let r=batch.records[0].as_mut().unwrap();r.row=899;r.rule=Rule::BenchLanding;r.notice.as_mut().unwrap().mass=super::benches::MASS;batch
 }

@@ -299,7 +299,10 @@ impl State {
             physics.plan(&self.coverage,game)?;
             demand.extend(physics.demands());
             if self.cold_wait{demand.retain(|d|d.required);}
-            let retiring=self.cache.residents().filter(|r|!demand.iter().any(|d|d.tile==r.ticket.tile)).map(|r|r.ticket).collect::<Vec<_>>();
+            // Physics retains only actual body/swept/support Source, independent of
+            // optional camera pages that Cache may truncate. Withdraw Scene
+            // World Arcs before reconcile can release their resident charge.
+            let retiring=self.cache.residents().filter(|r|!physics.demands().any(|d|d.tile==r.ticket.tile)).map(|r|r.ticket).collect::<Vec<_>>();
             for ticket in retiring {physics.retire(ticket)?;}
         }
         let retired = self.cache.reconcile(demand)?;
@@ -318,6 +321,10 @@ impl State {
     }
     pub fn job(&mut self) -> Result<Option<SourceJob>> {
         if self.active.is_some() {return Ok(None);}
+        let window=web_sys::window().context("Source browser window")?;
+        let constructor=js_sys::Reflect::get(&window,&JsValue::from_str("AbortController")).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
+        let controller=js_sys::Reflect::construct(&constructor.unchecked_into::<js_sys::Function>(),&js_sys::Array::new()).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
+        let signal=js_sys::Reflect::get(&controller,&JsValue::from_str("signal")).map_err(|e|anyhow::anyhow!("Source abort signal: {e:?}"))?;
         let mut selected=None;
         self.cold_wait=false;
         if let Some(physics)=self.physics.as_ref(){
@@ -345,21 +352,20 @@ impl State {
             selected=Some((ticket,permit.context("Source admitted loan")?,Work::Build{physics:self.physics.is_some(),install}));
         }
         let (ticket,permit,work)=selected.context("Source selected job")?;
-        let window=web_sys::window().context("Source browser window")?;
-        let constructor=js_sys::Reflect::get(&window,&JsValue::from_str("AbortController")).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
-        let controller=js_sys::Reflect::construct(&constructor.unchecked_into::<js_sys::Function>(),&js_sys::Array::new()).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
-        let signal=js_sys::Reflect::get(&controller,&JsValue::from_str("signal")).map_err(|e|anyhow::anyhow!("Source abort signal: {e:?}"))?;
         let flag=Arc::new(AtomicBool::new(false));
         self.active=Some((ticket,Cancel{flag:flag.clone(),controller}));
         Ok(Some(SourceJob{ticket,index:self.index.clone(),sources:self.sources.clone(),scene:Arc::downgrade(&self.scene),flag,
             data:Data{base:crate::browser::FetchAssets(self.base.clone()),signal:Some(signal)},
-            materials:self.materials_requested,work,scope:self._retained.clone(),permit}))
+            materials:self.materials_requested,epoch:self.physics.as_ref().map(|p|p.epoch),work,scope:self._retained.clone(),permit}))
     }
     pub fn finish(&mut self,r:SourceResult)->Result<()> {
-        let SourceResult{ticket,scene,build,result,scope,permit}=r;
-        ensure!(scene.ptr_eq(&Arc::downgrade(&self.scene)),"foreign Source scene result");
-        ensure!(self.active.as_ref().is_some_and(|(t,_)|*t==ticket),"foreign Source worker ticket");
-        let cancelled=self.active.as_ref().is_some_and(|(_,c)|c.flag.load(Ordering::Acquire));
+        ensure!(r.scene.ptr_eq(&Arc::downgrade(&self.scene)),"foreign Source scene result");
+        ensure!(self.active.as_ref().is_some_and(|(t,_)|*t==r.ticket),"foreign Source worker ticket");
+        // Declare the guards first: reverse local-drop order also protects all
+        // early `?` paths below, not only the ordinary successful publication.
+        let epoch=r.epoch;let permit=r.permit;let scope=r.scope;let ticket=r.ticket;let build=r.build;let result=r.result;
+        let cancelled=self.active.as_ref().is_some_and(|(_,c)|c.flag.load(Ordering::Acquire))
+            ||epoch!=self.physics.as_ref().map(|p|p.epoch);
         self.active=None;
         // The result and any prepared token always die before its actual cold
         // loan. A cancelled/current build is acknowledged then requeued once.

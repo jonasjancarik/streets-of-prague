@@ -13,6 +13,8 @@ pub use crate::native_physics::driver::{CAPACITY,Intent,Planned};
 #[repr(transparent)]
 #[derive(Default)]
 pub struct Plan(crate::native_physics::driver::Plan);
+const _:()=assert!(std::mem::size_of::<Plan>()==std::mem::size_of::<crate::native_physics::driver::Plan>()
+    &&std::mem::align_of::<Plan>()==std::mem::align_of::<crate::native_physics::driver::Plan>());
 impl std::ops::Deref for Plan {type Target=crate::native_physics::driver::Plan;fn deref(&self)->&Self::Target{&self.0}}
 impl std::ops::DerefMut for Plan {fn deref_mut(&mut self)->&mut Self::Target{&mut self.0}}
 use crate::native_physics::driver::{ContactCandidate as Candidate,AdmissionSupport};

@@ -229,7 +229,7 @@ impl Lamp {
     pub fn key(&self) -> Key {
         self.key
     }
-    #[cfg(test)]
+    /// Exact authored Source point, also used by cross-crate CPU carriers.
     pub fn point(&self) -> [f64; 2] {
         self.point
     }
