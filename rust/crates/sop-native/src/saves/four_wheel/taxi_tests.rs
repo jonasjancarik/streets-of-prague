@@ -136,15 +136,13 @@ fn taxi_unprepared_null_unknown_boxes_ram_and_foreign_baseline_refuse_without_re
             allowed
         );
     }
+    // Source schema rejects this before a typed Native restore can exist.
+    assert!(data.patched([SavePatch::from_raw(&["car", "blows"], r#""invalid blow array""#)]).is_err());
     for (field, raw) in [
         ("variant", "null"),
         ("variant", r#""not a real Source variant""#),
         ("box", r#""red""#),
         ("ram", "true"),
-        (
-            "blows",
-            r#""invalid blow array""#,
-        ),
     ] {
         let data = data
             .patched([SavePatch::from_raw(&["car", field], raw)])
