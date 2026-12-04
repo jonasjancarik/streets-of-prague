@@ -470,7 +470,7 @@ impl State {
         self.upload = None;
         Ok(())
     }
-    pub fn restore_request(&mut self, raw: &str) -> Result<()> {
+    pub fn restore_request(&mut self, raw: &str, owned:bool) -> Result<()> {
         let data = match sop_app::persistence::check(raw, &self.index.area) {
             sop_app::persistence::Check::Ok(data) => data,
             _ => anyhow::bail!("invalid/foreign Source save; original retained"),
@@ -480,7 +480,7 @@ impl State {
             self.coverage.at(plan.target).is_some(),
             "saved position outside indexed Source map"
         );
-        self.restore_parked = if plan.car.is_none() || plan.car.as_ref().and_then(|c|c.descriptor.as_ref()).is_some_and(|d|d.type_key=="van") {
+        self.restore_parked = if plan.car.is_none() || owned {
             let car = Game::default().car;
             Some([car.x, car.y])
         } else {

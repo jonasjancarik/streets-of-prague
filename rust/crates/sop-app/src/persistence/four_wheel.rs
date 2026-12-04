@@ -202,3 +202,28 @@ pub fn supported_paint(paint: &str) -> bool {
         && paint.starts_with('#')
         && paint.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
 }
+
+/// Called only for a matching actual captured car lifetime. Keep the generic
+/// adapter's descriptor checks intact: normalize ONLY the ignored source Taxi
+/// paint after exact baseline+qualified actual Taxi type/variant checks.
+pub fn taxi_capture_baseline(
+    data: &SaveData,
+    descriptor: super::live::QualifiedCarDescriptor<'_>,
+) -> Result<SaveData> {
+    ensure!(
+        descriptor.type_key == "taxi"
+            && descriptor.paint == CityVehicle::PLAYER_TAXI_PAINT
+            && descriptor.model.is_some() && profile(FourWheelClass::Taxi,descriptor.model).is_ok(),
+        "actual Taxi descriptor is not qualified"
+    );
+    ensure!(
+        data.field_value(&["car", "type"])? == Some(serde_json::json!("taxi"))
+            && data.field_value(&["car", "variant"])?
+                == Some(serde_json::json!(descriptor.model)),
+        "Taxi normalization cannot repair a foreign baseline descriptor"
+    );
+    Ok(data.patched([SavePatch::set(
+        &["car", "paint"],
+        serde_json::json!(CityVehicle::PLAYER_TAXI_PAINT),
+    )])?)
+}
