@@ -1,9 +1,9 @@
 // Adds only actual installed help/menu actions to an existing owned scenario.
 import assert from'node:assert/strict';
 const frozen=s=>({game:s.game,progress:s.progress,weather_time:s.weather_fx?.time,scene_steps:s.physics?.scene?.steps,epoch:s.physics?.epoch});
-export async function checkControlsHelp({call,step,shot,mark},mode,{languages=false}={}){
+export async function checkControlsHelp({call,step,shot,mark},mode,{languages=false,openCredits=false}={}){
  let s=await call({op:'status'});const original={view:s.game.view,lang:s.pause_menu.state.language,paused:s.game.paused};
- const receipts=[];
+ const receipts=[];let browserOpened=false;
  async function language(lang){
   s=await call({op:'status'});if(s.pause_menu.state.language===lang)return;
   assert(!s.pause_menu.state.open,'help observer must own its menu');await call({op:'pause_menu',action:'toggle'});
@@ -24,8 +24,12 @@ export async function checkControlsHelp({call,step,shot,mark},mode,{languages=fa
   assert.deepEqual(frozen(p),held);
   s=await call({op:'controls_help',action:'credits'});assert(s.controls_help.credits&&s.game.paused);assert.deepEqual(frozen(s),held);
   const credits=await shot('credits-'+mode+'-'+lang,view);assert(credits.controls_help.rows.some(l=>l.includes('OpenStreetMap')));assert(credits.controls_help.rows.some(l=>l.includes('SOURCE')||l.includes('ZDROJ')));assert.deepEqual(frozen(credits),held);
+  if(openCredits&&!browserOpened){
+   s=await call({op:'controls_help',action:'open_credits'});assert(s.source_links.last_opened==='credits'&&!s.source_links.launch_failed,'actual OS browser request failed');
+   assert.equal(s.source_links.destination,'https://github.com/jonasjancarik/streets-of-prague#credits');assert.deepEqual(frozen(s),held);browserOpened=true;
+  }
   s=await call({op:'controls_help',action:'credits'});assert(!s.controls_help.credits&&s.controls_help.open);assert.deepEqual(frozen(s),held);
-  receipts.push({label,view,mode,language:lang,paused_game_retained:true,credits_connected:true,external_browser_opened:false,visual_review_required:true});
+  receipts.push({label,view,mode,language:lang,paused_game_retained:true,credits_connected:true,external_browser_requested:browserOpened,page_availability_qualified:false,visual_review_required:true});
   s=await call({op:'controls_help',action:'close'});assert(!s.controls_help.open);assert.equal(s.game.paused,original.paused);
   assert.deepEqual({...s.game,paused:true},held.game);mark(label,s);
  }
