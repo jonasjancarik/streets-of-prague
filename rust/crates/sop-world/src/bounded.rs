@@ -1100,6 +1100,28 @@ impl World {
     pub(crate) fn mapped_fence_height(&self, x:f64, y:f64)->f64 {
         self.capture_height(x,y)
     }
+    /// Source Boats.reachable's fence-only shoreline test. Walls/buildings are
+    /// tested separately by its exact bank cell/height probes. No raster carve.
+    pub(crate) fn boat_fences_blocked(&self,x:f64,y:f64,r:f64,up:f64)->bool {
+        if ![x,y,r,up].into_iter().all(f64::is_finite)||r<0.{return true;}
+        for tile in &self.tiles {
+            let b=tile.metadata.r#box;let reach=r+0.4;
+            if x+reach<b[0]||y+reach<b[1]||x-reach>b[2]||y-reach>b[3]{continue;}
+            for fence in &tile.metadata.fences {
+                let hedge=fence.kind=="hedge";
+                let h=crate::mapped_fences::source_height(&fence.kind,fence.h);
+                if up+0.6>=h&&!hedge{continue;}
+                let reach=r+if hedge{0.4}else{0.};
+                for pair in fence.pts.windows(2){let(a,b)=(pair[0],pair[1]);
+                    if x+reach<a[0].min(b[0])||x-reach>a[0].max(b[0])||y+reach<a[1].min(b[1])||y-reach>a[1].max(b[1]){continue;}
+                    let(dx,dy)=(b[0]-a[0],b[1]-a[1]);let den=dx*dx+dy*dy;
+                    let t=(((x-a[0])*dx+(y-a[1])*dy)/if den==0.{1.}else{den}).clamp(0.,1.);
+                    if (a[0]+dx*t-x).hypot(a[1]+dy*t-y)<reach{return true;}
+                }
+            }
+        }
+        false
+    }
     /// Source Lamps.height uses terrainAt BEFORE the kerb drop. Absence is
     /// explicit: the raw sampler's outside-zero is never a placement proof.
     pub fn lamp_terrain(&self, x: f64, y: f64) -> Option<f64> {

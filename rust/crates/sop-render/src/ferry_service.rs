@@ -138,6 +138,9 @@ impl Ready {
     }
 }
 pub fn shader(prepared: &Prepared) -> Result<String> {
+    shader_material(&prepared.metadata.source_material, include_str!("ferry_service.wgsl"))
+}
+pub(crate) fn shader_material(material: &sop_world::models::ferry_service::Material, fragment: &str) -> Result<String> {
     let s = source_shaders::atmosphere_shader(Family::World)?;
     let at = s
         .find("@vertex fn vs_main")
@@ -152,52 +155,52 @@ pub fn shader(prepared: &Prepared) -> Result<String> {
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
         &tram[start..end],
-        include_str!("ferry_service.wgsl")
+        fragment
             .replace(
                 "FERRY_WEAR_FOOT",
-                &format!("{:.9}", prepared.metadata.source_material.wear.foot)
+                &format!("{:.9}", material.wear.foot)
             )
             .replace(
                 "FERRY_WEAR_GRIME",
-                &format!("{:.9}", prepared.metadata.source_material.wear.grime)
+                &format!("{:.9}", material.wear.grime)
             )
             .replace(
                 "FERRY_WEAR_STREAKS",
-                &format!("{:.9}", prepared.metadata.source_material.wear.streaks)
+                &format!("{:.9}", material.wear.streaks)
             )
             .replace(
                 "FERRY_WEAR_DUST",
-                &format!("{:.9}", prepared.metadata.source_material.wear.dust)
+                &format!("{:.9}", material.wear.dust)
             )
             .replace(
                 "FERRY_WEAR_MOTTLE",
-                &format!("{:.9}", prepared.metadata.source_material.wear.mottle)
+                &format!("{:.9}", material.wear.mottle)
             )
             .replace(
                 "FERRY_GLASS_COLOUR",
                 &format!(
                     "vec3({:.9},{:.9},{:.9})",
-                    prepared.metadata.source_material.glass.colour_linear[0],
-                    prepared.metadata.source_material.glass.colour_linear[1],
-                    prepared.metadata.source_material.glass.colour_linear[2]
+                    material.glass.colour_linear[0],
+                    material.glass.colour_linear[1],
+                    material.glass.colour_linear[2]
                 )
             )
             .replace(
                 "FERRY_GLASS_SPECULAR",
                 &format!(
                     "vec3({:.9},{:.9},{:.9})",
-                    prepared.metadata.source_material.glass.specular_linear[0],
-                    prepared.metadata.source_material.glass.specular_linear[1],
-                    prepared.metadata.source_material.glass.specular_linear[2]
+                    material.glass.specular_linear[0],
+                    material.glass.specular_linear[1],
+                    material.glass.specular_linear[2]
                 )
             )
             .replace(
                 "FERRY_GLASS_ALPHA",
-                &format!("{:.9}", prepared.metadata.source_material.glass.opacity)
+                &format!("{:.9}", material.glass.opacity)
             )
             .replace(
                 "FERRY_GLASS_SHININESS",
-                &format!("{:.9}", prepared.metadata.source_material.glass.shininess)
+                &format!("{:.9}", material.glass.shininess)
             )
     ))
 }

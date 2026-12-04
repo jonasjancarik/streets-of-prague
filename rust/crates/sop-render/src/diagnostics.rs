@@ -13,6 +13,7 @@ pub struct DrawStats {
     pub fire_person_instances:u64,
     pub ambulance_instances:u64,pub medical_person_instances:u64,
     pub ferry_draws:u64,pub ferry_parts:u64,pub ferry_glass_draws:u64,pub ferry_wake_draws:u64,
+    pub boat_draws:u64,pub boat_parts:u64,pub boat_glass_draws:u64,pub boat_wake_draws:u64,
     pub funicular_draws:u64,pub funicular_parts:u64,pub funicular_glass_draws:u64,
     pub street_lamp_cable_segments:u64,
     pub street_lamp_draws:u64,pub street_lamp_models:u64,pub street_lamp_close:u64,pub street_lamp_glows:u64,pub street_lamp_map_passes:u64,

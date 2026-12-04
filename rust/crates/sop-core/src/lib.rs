@@ -2,6 +2,7 @@
 pub mod ambulance;
 pub mod bike_share;
 pub mod boarding;
+pub mod boats;
 pub mod brigade;
 pub mod buses;
 pub mod camera;
