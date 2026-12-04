@@ -34,8 +34,8 @@ fn police_source_restore_uses_one_draw_real_livery_ram_and_lossless_selected_aut
 struct Floor;
 impl Ground for Floor{fn height(&self,_:f64,_:f64)->f64{4.}fn solid(&self,_:f64,_:f64)->bool{false}}
 #[test]
-fn five_source_null_choices_share_cursor_keep_selected_auto_and_capture_only_actual_name(){
- for class in [FourWheelClass::Suv,FourWheelClass::Estate,FourWheelClass::Taxi,FourWheelClass::Coupe,FourWheelClass::Pickup]{
+fn seven_source_null_choices_share_cursor_keep_selected_auto_and_capture_only_actual_name(){
+ for class in [FourWheelClass::Hatch,FourWheelClass::Sedan,FourWheelClass::Suv,FourWheelClass::Estate,FourWheelClass::Taxi,FourWheelClass::Coupe,FourWheelClass::Pickup]{
   let mut old=game();old.car.knock_dent(old.car.x+0.8,old.car.y+0.5,12.,None).unwrap();
   let data=Arc::new(capture(&old).patched([
    SavePatch::set(&["car","type"],serde_json::json!(class.body_key())),

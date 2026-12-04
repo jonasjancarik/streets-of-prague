@@ -189,7 +189,7 @@ impl<'a> BodyContext<'a> {
             };
             return Ok(BodyFrame {
                 frame,
-                hatch: HatchInput::from_game(self.game, night),
+                hatch: HatchInput::from_game(self.game, night).with_source_paint(self.owner.original_paint())?,
                 cycle: None,
                 city_four_wheel: None,
                 bus_seat:None,no_source_driver:false,
@@ -229,10 +229,10 @@ impl<'a> BodyContext<'a> {
         let c = &self.game.car;
         if sop_core::traffic::CityVehicle::supported_ambulance_body(c)||sop_core::traffic::CityVehicle::supported_fire_body(c) {
             frame.actors[0].visible &= !self.game.driving;
-            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night),cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:true});
+            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:true});
         }
         if sop_core::traffic::CityVehicle::supported_bus_body(c)||sop_core::traffic::CityVehicle::supported_police_body(c) {
-            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night),cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:false});
+            return Ok(BodyFrame{frame,hatch:HatchInput::from_body(self.hatch,false,night).with_source_paint(self.owner.original_paint())?,cycle:None,city_four_wheel:None,bus_seat:None,no_source_driver:false});
         }
         if supported_four_wheel(c) {
             let role = match self.game.boarding.play {
@@ -244,7 +244,7 @@ impl<'a> BodyContext<'a> {
             let on = night && (self.game.driving || c.speed() >= 0.5);
             return Ok(BodyFrame {
                 frame,
-                hatch: HatchInput::from_body(self.hatch, false, night),
+                hatch: HatchInput::from_body(self.hatch, false, night).with_source_paint(self.owner.original_paint())?,
                 cycle: None,
                 bus_seat:None,no_source_driver:false,
                 city_four_wheel: Some(ControlledFourWheel {
@@ -295,7 +295,7 @@ impl<'a> BodyContext<'a> {
         };
         Ok(BodyFrame {
             frame,
-            hatch: HatchInput::from_body(self.hatch, false, night),
+            hatch: HatchInput::from_body(self.hatch, false, night).with_source_paint(self.owner.original_paint())?,
             cycle: Some(mounted),
             city_four_wheel: None,
             bus_seat:None,no_source_driver:false,

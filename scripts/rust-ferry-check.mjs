@@ -24,7 +24,7 @@ export function p2Clock(line){
  const period=2*(75+length/2.4+2.4/.25),start=line.hours[0]*3600;
  return start+Math.floor((43200-start)/period)*period+5;
 }
-export function checkStock(s){if(s.startup_stock){assert(s.startup_stock.committed&&s.startup_stock.foot);assert.equal(s.startup_stock.epoch,s.pause_menu.scene_epoch);assert.equal(s.police.body_presence.original,!s.startup_stock.omitted,'whole-scene stock follows actual Source constructor/omission');}else assert.equal(s.police.body_presence.original,true,'legacy whole-scene Source startup stock');}
+export function checkStock(s){if(s.startup_stock){assert(s.startup_stock.committed&&s.startup_stock.foot);assert.equal(s.startup_stock.epoch,s.pause_menu.scene_epoch);if(s.startup_stock.hatch_constructor_draws){const a=s.startup_stock.hatch_constructor_draws,b=s.startup_stock.starter.constructor_draws;assert(a.length===2&&a[1]-a[0]===2,'Source startup Hatch needs paint then weighted engine');assert(b?.length===2&&b[0]===a[1]&&b[1]-b[0]===1,'Source Bike must immediately follow actual Hatch constructor');assert(/^#[0-9a-f]{6}$/i.test(s.startup_stock.hatch_paint));}assert.equal(s.police.body_presence.original,!s.startup_stock.omitted,'whole-scene stock follows actual Source constructor/omission');}else assert.equal(s.police.body_presence.original,true,'legacy whole-scene Source startup stock');}
 export function sourceRestoreData(actual,saved){assert(actual&&Number.isFinite(actual.at)&&actual.at>=saved.at);const{at:actualAt,...a}=actual,{at:savedAt,...b}=saved;assert.deepEqual(a,b,'menu autosave changed Source data beyond its new capture timestamp');}
 export async function observeFerry({call,step,mark,shot,pauseResume,saveMidRide}){
  let s=await call({op:'status'});ferry(s);

@@ -506,14 +506,18 @@ fn actual_praha_startup_stock_requires_real_metadata_and_ready_source_footprint(
         assert_eq!(b,[p[0]+h.cos()*3.,p[1]+h.sin()*3.,h]);
         assert_eq!(world.base_cell(p[0],p[1]),0);assert!(world.height(p[0],p[1]).is_finite());
         eprintln!("actual Praha default startup kind={kind:?} source={}",foot.status());
-        let mut g=Game::default();let player=foot.prepare(&index,&nav,7,target,&mut g,&world).unwrap();assert!(player.original_present());
+        let mut g=Game::default();let mut rng=sop_core::random::SessionRandom::default();let mut expected=rng;
+        let (profile,paint)=sop_core::traffic::source_constructor_profile(sop_core::vehicle::FourWheelClass::Hatch,&mut||expected.draw()).unwrap();
+        assert!(foot.prepare_source(&index,&nav,(7,target),&mut g,&Missing,&mut rng).is_err());assert_eq!(rng.draws(),0,"missing support cannot consume constructor RNG");
+        let player=foot.prepare_source(&index,&nav,(7,target),&mut g,&world,&mut rng).unwrap();assert!(player.original_present());
+        assert_eq!(rng.draws(),2);assert_eq!(player.original_paint(),Some(paint));assert_eq!(g.car.four_wheel().unwrap().variant,profile.variant);assert_eq!(g.car.mass(),profile.spec.mass);
+        assert_eq!(foot.status()["hatch_constructor_draws"],serde_json::json!([0,2]));
         assert_eq!(g.elapsed,0.);g.walker.x=p[0];g.walker.y=p[1];g.walker.h=h;g.refresh_support(&world);
         let ids=CityIds::new(nav.drive.budget(),32).unwrap();
         let p=foot.starter_pose().unwrap();let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,p[0],p[1],p[2]).unwrap();
         let mut support=sop_core::support::Support::default();support.place(&world,p[0],p[1],0);
-        let mut rng=sop_core::random::SessionRandom::default();
         let bike=sop_core::traffic::StartupBike::prepare(nav.drive.budget(),&ids,car,support,foot.starter_kept()).unwrap().construct(&ids,&mut||rng.draw()).unwrap().unwrap();
-        let id=bike.id();assert_eq!(rng.draws(),1);assert!(bike.is_source_startup_bike());
+        let id=bike.id();assert_eq!(rng.draws(),3);assert!(bike.is_source_startup_bike());
         let mut motion=native_motion::NativeMotion::new(Default::default()).unwrap();motion.insert_startup_bike(bike,&world).unwrap();
         let mut traffic=native_traffic::NativeTraffic::new(&nav.drive,ids.clone(),Default::default()).unwrap();
         let mut crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids,0,8).unwrap();
@@ -526,7 +530,7 @@ fn actual_praha_startup_stock_requires_real_metadata_and_ready_source_footprint(
         let mut bridge=native_motion_bridge::NativeMotionBridge::new().unwrap();
         let mut player=player;bridge.refresh_poses_owned(&motion,&mut traffic,&mut player.bodies(&mut g),&world).unwrap();
         assert_eq!(bridge.loose_cycle_poses().len(),1);assert_eq!(bridge.loose_cycle_poses()[0].id,id);
-        assert_eq!(rng.draws(),1);assert_eq!(g.elapsed,0.);let _=receipt;
+        assert_eq!(rng.draws(),3);assert_eq!(g.elapsed,0.);let _=receipt;
 
     }
     let mut game=Game::default();let player=stock.prepare(&index,&nav,7,target,&mut game,&world).unwrap();
