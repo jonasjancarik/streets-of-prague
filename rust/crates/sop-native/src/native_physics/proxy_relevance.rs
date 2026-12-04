@@ -78,7 +78,7 @@ impl Scene {
         }}Ok(())
     }
     pub fn car_placement_clear(&self, epoch: u64, car: &Car, matrix: [[f64; 4]; 4]) -> Result<bool, Error> {
-        use rapier3d_f64::{math::{Pose, Rotation}, parry::{bounding_volume::BoundingVolume, shape::Cuboid}};
+        use rapier3d_f64::{math::{Pose, Rotation}, parry::{bounding_volume::BoundingVolume, shape::{Cuboid, Shape}}};
         self.check_epoch(epoch)?;
         if !self.r2_budget || self.r2.as_ref().is_none_or(|r| r.pending) { return Err(Error::ForeignSource); }
         super::RigidPose::from_matrix(matrix)?;
