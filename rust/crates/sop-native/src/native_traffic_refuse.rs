@@ -135,13 +135,16 @@ impl NativeTraffic {
         }
     }
     pub(super) fn current_refuse_birth(&self, id: CityActorId) -> bool {
-        self.refuse_birth
-            .as_ref()
-            .is_some_and(|birth| birth.id == id)
+        self.refuse_birth.as_ref().is_some_and(|birth|{
+            if birth.id!=id{return false;}
+            assert!(birth.credit.epoch!=0&&birth.credit.sequence!=0,"actual Refuse birth must retain its authenticated solved scope");
+            true
+        })
     }
     /// Called only before the NEXT sole R2 solve, after the old Source tail.
     /// Missing actual support keeps this full-ID witness and no body advances.
     /// Returning a point asks the existing mandatory residency path for 8m.
+    #[cfg(feature="rapier-physics")]
     pub(crate) fn release_refuse_birth(
         &mut self,
         world: &impl Ground,
@@ -193,27 +196,9 @@ impl NativeTraffic {
         Ok(None)
     }
 
-    pub(crate) fn prepare_refuse_candidate(
-        &self,
-        graph: &DriveGraph,
-        sampler: &SpawnSampler,
-        random: &mut dyn FnMut() -> f64,
-        avoid: &mut impl FnMut([f64; 2], &DriveEdge, f64) -> bool,
-    ) -> Result<Option<SpawnCandidate>, NetworkError> {
-        if self.fault.is_some() || self.pending_population.is_some() {
-            return Err(NetworkError::Invalid("Refuse Traffic Source phase"));
-        }
-        if !matches!(sampler.kind(),SpawnKind::Explicit(kind)if kind=="garbage") {
-            return Err(NetworkError::Invalid("Refuse actual Garbage sampler"));
-        }
-        self.traffic
-            .prepare_candidate(graph, sampler, random, avoid)
-    }
-    pub(crate) fn configure_refuse(
-        &mut self,
-        id: CityActorId,
-    ) -> Result<sop_core::traffic::RefuseCart, NetworkError> {
-        self.traffic.configure_refuse(id)
+    pub(crate) fn advance_refuse_candidate(&self,graph:&DriveGraph,sampler:&SpawnSampler,cursor:&mut traffic::SpawnCursor,random:&mut dyn FnMut()->f64,avoid:&mut impl FnMut([f64;2],&DriveEdge,f64)->Result<Option<bool>,NetworkError>)->Result<traffic::SpawnProgress,NetworkError>{
+        if self.fault.is_some()||self.pending_population.is_some()||!matches!(sampler.kind(),SpawnKind::Explicit(k) if k=="garbage"){return Err(NetworkError::Invalid("Refuse Traffic candidate cursor phase"));}
+        self.traffic.advance_candidate(graph,sampler,cursor,random,avoid)
     }
     pub(crate) fn commit_refuse_round(
         &mut self,

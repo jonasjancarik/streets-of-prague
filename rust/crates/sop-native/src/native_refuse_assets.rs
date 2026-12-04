@@ -43,9 +43,6 @@ impl Assets {
             bins,
         }))
     }
-    pub fn worker(&self, member: u8) -> &PreparedAvatar {
-        &self.workers[usize::from(member) % 2]
-    }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() - 2 * std::mem::size_of::<PreparedAvatar>()
             + self

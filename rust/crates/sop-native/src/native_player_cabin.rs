@@ -42,10 +42,15 @@ impl NativePlayerVehicle {
     /// Source F has left the actual passenger ride and released this exact lease.
     /// Its genuine driver remains until the existing GetIn hook evicts it.
     #[allow(clippy::result_large_err)]
-    pub fn enter_scheduled_bus(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{
+    pub fn enter_scheduled_bus(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{self.enter_source_driver(game,transfer,motion,world,look,false)}
+    #[allow(clippy::result_large_err)]
+    pub fn enter_refuse(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look)->Result<(),RejectedControl>{self.enter_source_driver(game,transfer,motion,world,look,true)}
+    #[allow(clippy::result_large_err)]
+    fn enter_source_driver(&mut self,game:&mut Game,transfer:ControlTransfer,motion:&NativeMotion,world:&impl Ground,look:Look,refuse:bool)->Result<(),RejectedControl>{
         let prepared=(|| {
             self.validate_adoption_state(game,look)?;
-            if !transfer.vehicle().pending_bus_driver(){return Err(Error::Occupied);}
+            let v=transfer.vehicle();
+            if if refuse{!v.pending_refuse_driver()||!v.car.four_wheel().is_some_and(|p|p.class==FourWheelClass::Garbage)}else{!v.pending_bus_driver()}{return Err(Error::Occupied);}
             if self.original_present() && self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
             let v=transfer.vehicle();
             native_car::readiness(&v.car,world,0.05).map_err(|_|Error::Unready)?;
@@ -140,6 +145,18 @@ impl NativePlayerVehicle {
         self.return_motion.source_index=Some(motion.loose().len());self.return_motion.transform=Some(pose);
         self.self_look=Some(look);game.car_support=support;
         assert!(game.interact(world),"preflighted actual police entry changed");Ok(())
+    }
+    pub fn refuse_driver_released(&mut self,driver:sop_core::traffic::RefuseDriver)->Result<(),Error>{
+        self.city.as_mut().ok_or(Error::NotControlled)?.release_refuse_driver(driver).map_err(|_|Error::InvalidGame)
+    }
+    pub fn preflight_refuse_entry(&self,game:&Game,vehicle:&CityVehicle,world:&impl Ground,look:Look)->Result<(),Error>{
+        self.validate_adoption_state(game,look)?;
+        if !vehicle.car.four_wheel().is_some_and(|p|p.class==FourWheelClass::Garbage){return Err(Error::InvalidGame);}
+        if self.original_present()&&self.retained_transform(Key::Foreground).is_none(){return Err(Error::Unready);}
+        native_car::readiness(&vehicle.car,world,0.05).map_err(|_|Error::Unready)?;
+        let support=super::seat::tracked(&vehicle.car,&vehicle.support,world)?;
+        if !matches!(game.interaction_plan_for_car(&vehicle.car,&support,world),Some(sop_core::interaction::Plan::Enter{approach:Some(_),..})){return Err(Error::Unreachable);}
+        Ok(())
     }
     pub fn bus_driver_released(&mut self,driver:sop_core::traffic::BusDriver)->Result<(),Error>{
         self.city.as_mut().ok_or(Error::NotControlled)?.release_bus_driver(driver).map_err(|_|Error::InvalidGame)

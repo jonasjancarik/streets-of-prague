@@ -84,7 +84,6 @@ pub(crate) struct Person<'a> {
     pub id: CityActorId,
     pub policy: &'a refuse::Dustman,
     pub support: &'a Support,
-    pub revision: u64,
 }
 pub(crate) struct Start {
     pub epoch: u32,
@@ -181,6 +180,7 @@ impl State {
     }
     /// Reserve actual crew obligations before the Source car constructor. This
     /// reserves no actor ID early and cannot borrow the Crowd allocation pool.
+    pub fn namespace(&self)->&CityIds{&self.ids}
     pub fn reserve_crew(&self) -> Result<ActorCapacity, NetworkError> {
         if self.rounds.len() == self.rounds.capacity() || self.ids.available() < 3 {
             return Err(NetworkError::Limit(
@@ -329,6 +329,7 @@ impl State {
             }
         }
     }
+    pub fn has_birth(&self)->bool{self.birth.is_some()}
     pub fn pending(&self) -> bool {
         self.credit.is_some()
     }
@@ -498,6 +499,8 @@ impl State {
                         unreachable!()
                     };
                     let round = &mut self.rounds[index];
+                    #[cfg(feature="rapier-physics")]
+                    let walking=round.policy.crew.map(|p|!p.gone&&p.walking());
                     let offscreen = Offscreen(f.environment);
                     f.traffic.commit_refuse_round(
                         advance,
@@ -511,6 +514,8 @@ impl State {
                         Self::clear_car_flags(round.token.id(), f.traffic, f.motion, f.host);
                     }
                     for (i, s) in support.into_iter().enumerate() {
+                        #[cfg(feature="rapier-physics")]
+                        if walking[i]&&(round.policy.crew[i].gone||!round.policy.crew[i].walking())&&let Some(id)=round.members[i].id(){self.rigid.retired(id);}
                         if round.members[i].id().is_some() {
                             round.members[i].publish(s)?;
                         }
@@ -731,7 +736,6 @@ impl State {
                     id: member.id()?,
                     policy,
                     support: &member.support,
-                    revision: member.revision,
                 })
             })
     }
@@ -884,6 +888,8 @@ impl State {
         self.stage = Stage::Send;
         Ok(())
     }
+    pub fn lit_ids(&self)->impl Iterator<Item=u64>+'_ {self.rounds.iter().filter(|r|r.policy.lit()).map(|r|r.token.id().encoded())}
+    pub fn references(&self,id:CityActorId)->bool{self.rounds.iter().any(|r|r.token.id()==id&&r.policy.phase!=Phase::Gone)}
     pub fn next_crew(&self) -> u64 {
         self.next_crew
     }
@@ -902,6 +908,11 @@ impl State {
     }
     pub fn bins(&self) -> &[refuse::Bin] {
         self.bins.values()
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"scope":"actual_source_refuse_shared_primary_union","pending":self.credit.map(|c|[u64::from(c.epoch),c.stamp]),"hold":self.hold,"birth":self.birth.as_ref().map(|b|b.actual.vehicle().id()),"next_crew":self.next_crew,"spawn_t":self.spawn_t,"bytes":self.retained_bytes(),"draw_capacities":[refuse::FIGURES,refuse::BIN_DRAWS],"r2_needed":self.r2_needed,
+            "rounds":self.rounds.iter().map(|r|serde_json::json!({"car":r.token.id(),"phase":format!("{:?}",r.policy.phase),"point":r.memo.point,"heading":r.memo.heading,"lit":r.policy.lit(),"crew":r.policy.crew.iter().zip(&r.members).map(|(p,m)|serde_json::json!({"id":m.id(),"logical":p.logical_id,"job":format!("{:?}",p.job),"point":p.point,"height":m.support.height,"down":p.down,"gone":p.gone,"bin":p.bin})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "bins":self.bins().iter().map(|b|serde_json::json!({"id":b.id,"point":b.point,"lift":b.lift,"tilt":b.tilt,"left":b.left})).collect::<Vec<_>>()})
     }
     pub fn retained_bytes(&self) -> usize {
         self.charged + self.bins.retained_bytes() + native_refuse_pose::SCRATCH_BYTES

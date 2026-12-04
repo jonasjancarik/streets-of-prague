@@ -99,10 +99,24 @@ fn actual_staged_garbage_keeps_constructor_rng_car_scope_and_cancel_credit() {
         SpawnKind::Explicit("garbage".into()),
     )
     .unwrap();
-    let candidate = traffic
-        .prepare_candidate(&graph, &sampler, &mut || 0.5, &mut |_, _, _| true)
-        .unwrap()
-        .unwrap();
+    let mut draws=0;
+    let mut cursor=SpawnCursor::new(&graph,&sampler);
+    let held=traffic.advance_candidate(&graph,&sampler,&mut cursor,&mut ||{draws+=1;0.5},&mut |_,_,_|Ok(None)).unwrap();
+    let SpawnProgress::Waiting(chosen)=held else{panic!("actual selected Source support hold")};
+    let consumed=draws;
+    for _ in 0..3 {
+        assert!(matches!(traffic.advance_candidate(&graph,&sampler,&mut cursor,&mut ||panic!("held candidate must not redraw"),&mut |point,_,_|{assert_eq!(point,chosen);Ok(None)}).unwrap(),SpawnProgress::Waiting(point) if point==chosen));
+    }
+    let SpawnProgress::Ready(candidate)=traffic.advance_candidate(&graph,&sampler,&mut cursor,&mut ||{draws+=1;0.5},&mut |point,_,_|{assert_eq!(point,chosen);Ok(Some(true))}).unwrap()else{panic!("same actual Source candidate")};
+    assert_eq!(draws,consumed);
+    let mut synchronous_draws=0;
+    let synchronous=traffic.prepare_candidate(&graph,&sampler,&mut ||{synchronous_draws+=1;0.5},&mut |_,_,_|true).unwrap().unwrap();
+    assert!(Arc::ptr_eq(candidate.edge(),synchronous.edge()));assert_eq!(candidate.station(),synchronous.station());assert_eq!(candidate.kind(),synchronous.kind());assert_eq!(draws,synchronous_draws);
+    assert!(traffic.advance_candidate(&graph,&sampler,&mut cursor,&mut ||panic!("consumed cursor"),&mut |_,_,_|Ok(Some(true))).is_err());
+    let foreign=SpawnSampler::new(&graph,vec![graph.edges()[0].clone()],SpawnKind::Explicit("garbage".into())).unwrap();
+    let mut cancelled=SpawnCursor::new(&graph,&sampler);assert!(traffic.advance_candidate(&graph,&foreign,&mut cancelled,&mut ||panic!("foreign sampler cannot draw"),&mut |_,_,_|Ok(Some(true))).is_err());
+    drop(cancelled);drop(synchronous);
+
     let RefuseConstruction::Blocked { candidate, gate } = traffic
         .stage_refuse(&graph, candidate, &mut |_| false, &mut || {
             panic!("Source constructor before readiness")

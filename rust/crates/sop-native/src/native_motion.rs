@@ -21,6 +21,8 @@ use sop_core::{
 #[allow(dead_code,reason="Same exact local envelope also serves Scene and police CPU carriers")]
 mod contact_capacity;
 pub const EXTERNAL_CONTACT_CAPACITY:usize=contact_capacity::HOST_CAR_PAIRS;
+pub(crate) const SERVICE_WRAPPER_BYTES:usize=contact_capacity::SERVICE_WRAPPER_BYTES;
+pub(crate) const REFUSE_WRAPPER_BYTES:usize=contact_capacity::REFUSE_WRAPPER_BYTES;
 const _:()=assert!(std::mem::size_of::<Option<CarContact>>()<=contact_capacity::HOST_CONTACT_RECORD_BYTES);
 const _:()=assert!(std::mem::size_of::<Option<(CityActorId,[f64;2])>>()<=32);
 use std::sync::{

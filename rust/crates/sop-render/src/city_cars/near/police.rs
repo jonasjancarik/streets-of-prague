@@ -324,6 +324,7 @@ impl ReadyPoliceCars {
     }
 }
 impl Renderer {
+    pub fn police_beacon_faces(&self)->usize{self.police_cars.as_ref().map_or(0,|p|p.frame.beacons.len())}
     pub async fn prepare_police_cars(&self, s: &PreparedPolice) -> Result<ReadyPoliceCars> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;

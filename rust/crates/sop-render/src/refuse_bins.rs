@@ -10,6 +10,7 @@ use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
 pub const CAPACITY: usize = sop_core::refuse::BIN_DRAWS;
 pub const GPU_BYTES: u64 = 32 * 1024;
+pub const PICTURE_GPU_BYTES: u64 = 96 * 1024 * 1024;
 pub const CPU_PREPARATION_BYTES: usize = 256 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
@@ -184,7 +185,23 @@ pub fn shader() -> String {
         include_str!("refuse_bins.wgsl")
     )
 }
+/// Actual new pair plus its bin buffers. Shared lighting/noise/fog resources
+/// stay in their existing owner, and are not charged a second time here.
+pub fn picture_gpu_bytes(roles:[&sop_world::models::avatar::PreparedAvatar;2],limits:&wgpu::Limits)->Result<crate::avatar::AvatarGpuBytes>{
+    ensure!(roles[0].source.choice.index()==10&&roles[1].source.choice.index()==12,"actual Source dustman role/order");
+    let mut total=crate::avatar::AvatarGpuBytes{buffers:buffer_bytes(),textures:0};
+    for role in roles {let bytes=crate::avatar::city::medical_people_gpu_bytes(role,limits,sop_core::refuse::FIGURES)?;total.buffers+=bytes.buffers;total.textures+=bytes.textures;}
+    ensure!(total.total()<=PICTURE_GPU_BYTES,"Refuse complete actual picture family");Ok(total)
+}
 impl Renderer {
+    /// Performed before any new family resource is allocated. A complete
+    /// sequential role payload is a conservative upload overlap ceiling.
+    pub fn preflight_refuse_pictures(&self,roles:[&sop_world::models::avatar::PreparedAvatar;2])->Result<crate::avatar::AvatarGpuBytes>{
+        let limits=self.device.limits();let bytes=picture_gpu_bytes(roles,&limits)?;
+        let retained=self.refuse_people_status().map_or(0,|p|p.buffers+p.textures)+self.retained_refuse_bin_buffer_bytes();
+        let upload=crate::avatar::city::medical_people_gpu_bytes(roles[0],&limits,sop_core::refuse::FIGURES)?.total().max(crate::avatar::city::medical_people_gpu_bytes(roles[1],&limits,sop_core::refuse::FIGURES)?.total());
+        ensure!(retained+bytes.total()+upload<=PICTURE_GPU_BYTES,"Refuse actual old/new/upload picture family");Ok(bytes)
+    }
     pub async fn prepare_refuse_bins(&self, source: &PreparedRefuseBins) -> Result<ReadyBins> {
         let scene = self.source_scene.as_ref().context("Refuse Source scene")?;
         self.check_source_owner(scene)?;

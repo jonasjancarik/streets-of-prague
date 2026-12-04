@@ -345,6 +345,8 @@ fn pipeline(
         })
 }
 impl Renderer {
+    pub fn medical_beacon_faces(&self)->usize{self.ambulance_service.as_ref().map_or(0,|p|p.beacons.iter().flat_map(|r|p.rows[r.start as usize..r.end as usize].iter()).map(|r|4*usize::from(r.control[2]>0.)+4*usize::from(r.control[3]>0.)).sum())}
+
     pub async fn prepare_ambulances(&self, source: &PreparedAmbulance) -> Result<ReadyAmbulances> {
         let scene = self
             .source_scene

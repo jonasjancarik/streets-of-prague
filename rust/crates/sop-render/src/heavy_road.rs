@@ -14,6 +14,10 @@ pub const MAX_INSTANCES: usize = 1024 * 3;
 pub const GPU_BYTES: u64 = 16 * 1024 * 1024;
 pub const PREPARATION_CPU_BYTES: usize = 64 * 1024 * 1024;
 const DRAWS: usize = 10;
+const AMBER_FACES:usize=64;
+#[repr(C)]
+#[derive(Clone,Copy,Default,PartialEq,bytemuck::Pod,bytemuck::Zeroable)]
+struct Amber{pose:u32,bar:u32,on:u32,pad:u32}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     pub id: u64,
@@ -52,6 +56,7 @@ pub struct Status {
     pub sequence: u64,
     pub buffer_bytes: u64,
     pub cockpit: Option<u64>,
+    pub amber_faces:usize,
 }
 struct Frame {
     rows: Vec<Packed>,
@@ -59,6 +64,7 @@ struct Frame {
     keys: Vec<(u64, u32)>,
     ranges: [Range<u32>; DRAWS],
     status: Status,
+    amber:[Amber;AMBER_FACES],
 }
 impl Frame {
     fn new() -> Self {
@@ -68,6 +74,7 @@ impl Frame {
             keys: Vec::with_capacity(MAX_INSTANCES),
             ranges: std::array::from_fn(|_| 0..0),
             status: Default::default(),
+            amber:[Amber::default();AMBER_FACES],
         }
     }
     fn update(
@@ -162,6 +169,8 @@ pub struct ReadyHeavyRoad {
     meshes: Vec<Mesh>,
     poses: wgpu::Buffer,
     _fittings: wgpu::Buffer,
+    amber:wgpu::Buffer,
+    amber_led:wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
     opaque: crate::sun_shadows::Pipeline,
@@ -240,6 +249,10 @@ impl ReadyHeavyRoad {
                     / 3;
             }
         }
+        if shared.is_some()&&self.frame.status.amber_faces!=0{
+            p.set_pipeline(&self.amber_led);p.draw(0..36,0..self.frame.status.amber_faces as u32);
+            stats.actor_draws+=1;stats.triangles+=12*self.frame.status.amber_faces as u64;
+        }
     }
 }
 pub fn frame_cpu_bytes() -> usize {
@@ -267,7 +280,7 @@ pub fn shader() -> Result<String> {
                 "dents_bank[instance].rows",
                 "heavy_poses[instance].blows.rows"
             ),
-        include_str!("heavy_road.wgsl")
+        format_args!("{}\n{}",include_str!("heavy_road.wgsl"),include_str!("refuse_beacons.wgsl"))
     ))
 }
 
@@ -326,6 +339,9 @@ fn pipeline(
         },
     )
 }
+fn amber_pipeline(r:&Renderer,module:&wgpu::ShaderModule,layout:&wgpu::PipelineLayout,samples:u32)->wgpu::RenderPipeline{
+    r.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("Source Garbage four amber LEDs; no corona"),layout:Some(layout),vertex:wgpu::VertexState{module,entry_point:Some("vs_refuse_led"),compilation_options:Default::default(),buffers:&[]},fragment:Some(wgpu::FragmentState{module,entry_point:Some("fs_refuse_led"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:SCENE_FORMAT,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:wgpu::PrimitiveState{cull_mode:Some(wgpu::Face::Back),..Default::default()},depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::LessEqual),stencil:Default::default(),bias:Default::default()}),multisample:wgpu::MultisampleState{count:samples,..Default::default()},multiview_mask:None,cache:None})
+}
 impl Renderer {
     pub async fn prepare_heavy_roads(&self, source: &PreparedHeavyRoad) -> Result<ReadyHeavyRoad> {
         let scene = self.source_scene.as_ref().context("heavy Source scene")?;
@@ -350,7 +366,7 @@ impl Renderer {
             + source.driver_vertices().len()
             + source.driver_indices().len();
         let buffer_bytes =
-            (geometry_bytes + MAX_INSTANCES * size_of::<Packed>() + size_of::<Fittings>()) as u64;
+            (geometry_bytes + MAX_INSTANCES * size_of::<Packed>() + size_of::<Fittings>()+AMBER_FACES*size_of::<Amber>()) as u64;
         let upload = source
             .metadata
             .bodies
@@ -445,6 +461,7 @@ impl Renderer {
                 contents: bytemuck::bytes_of(&fittings),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
+        let amber=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("same heavy Source amber face rows"),size:(AMBER_FACES*size_of::<Amber>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -472,6 +489,7 @@ impl Renderer {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((AMBER_FACES*size_of::<Amber>())as u64)},count:None},
                 ],
             });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -486,6 +504,7 @@ impl Renderer {
                     binding: 1,
                     resource: fitted.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry{binding:2,resource:amber.as_entire_binding()},
             ],
         });
         let empty_layout = self
@@ -533,6 +552,7 @@ impl Renderer {
             true,
             false,
         );
+        let amber_led=amber_pipeline(self,&module,&pipeline_layout,scene.sample_count());
         let validation = validation.pop();
         let oom = oom.pop();
         let submit = self.queue.submit([]);
@@ -556,6 +576,7 @@ impl Renderer {
             meshes,
             poses,
             _fittings: fitted,
+            amber,amber_led,
             bind,
             empty,
             opaque,
@@ -592,7 +613,27 @@ impl Renderer {
             self.queue
                 .write_buffer(&p.poses, 0, bytemuck::cast_slice(&p.frame.rows));
         }
+        p.frame.status.amber_faces=0;
         Ok(())
+    }
+    /// Source global beacon priority is Police -> Fire -> Medical -> Refuse.
+    /// A face row references the existing actual heavy pose; no second model.
+    pub fn update_refuse_beacons(&mut self,time:f64,ids:impl IntoIterator<Item=u64>)->Result<()>{
+        ensure!(time.is_finite()&&time>=0.,"actual Refuse shared beacon clock");
+        let used=self.police_beacon_faces()+self.fire_beacon_faces()+self.medical_beacon_faces();
+        let limit=AMBER_FACES.saturating_sub(used.min(AMBER_FACES));
+        let Some(p)=&mut self.heavy_road else{return Ok(());};
+        let phase=time%1.;let flash=|q:f64|u32::from((0. ..0.5).contains(&q)&&q%0.25<0.13);
+        let mut next=[Amber::default();AMBER_FACES];let mut count=0;
+        'actors:for id in ids {
+            let pose=(6..9).find_map(|d|p.frame.input.iter().filter(|i|i.kind==2&&i.surface==(d%3)as u32).position(|i|i.id==id).map(|offset|p.frame.ranges[d].start+offset as u32));
+            let Some(pose)=pose else{continue;};
+            for bar in 0..4{if count==limit{break 'actors;}let on=if bar%2==1{flash(phase)}else{flash(phase-0.5)};next[count]=Amber{pose,bar,on,pad:0};count+=1;}
+        }
+        if count!=p.frame.status.amber_faces||p.frame.amber[..count]!=next[..count]{
+            p.frame.amber=next;if count!=0{self.queue.write_buffer(&p.amber,0,bytemuck::cast_slice(&p.frame.amber[..count]));}
+        }
+        p.frame.status.amber_faces=count;Ok(())
     }
     pub fn clear_heavy_roads(&mut self) {
         if let Some(p) = &mut self.heavy_road {
@@ -600,6 +641,7 @@ impl Renderer {
             p.frame.rows.clear();
             p.frame.status.instances = 0;
             p.frame.status.cockpit = None;
+            p.frame.status.amber_faces=0;
             p.frame.ranges = std::array::from_fn(|_| 0..0);
         }
     }

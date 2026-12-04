@@ -7,7 +7,7 @@ pub(crate) struct People<'a, G: Ground> {
 }
 impl<G: Ground> ExternalPeople for People<'_, G> {
     fn namespace(&self) -> Option<&CityIds> {
-        Some(&self.owner.ids)
+        Some(self.owner.namespace())
     }
     #[cfg(feature = "rapier-physics")]
     fn rigid_contains(&self, id: CityActorId) -> bool {
