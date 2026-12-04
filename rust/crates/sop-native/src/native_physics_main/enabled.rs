@@ -176,6 +176,7 @@ impl State {
         ensure!(self.r2_requested&&epoch==self.epoch,"R2 police return source/epoch");
         self.scene.as_mut().context("R2 police return Scene absent")?.return_police_to_legacy(epoch,id,car,ground).map_err(|e|anyhow::anyhow!("R2 police genuine return: {e:?}"))
     }
+    pub fn r2_prepared_car_pairs(&self)->Option<usize>{self.scene.as_ref().and_then(Scene::r2_prepared_car_pairs)}
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.scene.iter().flat_map(|s|s.r2_ridden_ids())}
     pub fn r2_prop_proxy_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool>{
         self.scene.as_ref().map_or(Ok(false),|scene|scene.r2_prop_proxy_relevant(epoch,car,height).map_err(|e|anyhow::anyhow!("R2 actual prop query envelope: {e:?}")))
@@ -184,7 +185,7 @@ impl State {
     pub fn r2_owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.scene.as_ref().and_then(Scene::r2_owned_id)}
     pub fn prepare_r2_pair(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,
         owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>)->Result<bool>{
-        self.prepare_r2_pair_ridden(epoch,car,matrix,input,trees,owned,&std::array::from_fn(|_|None),&[])
+        self.prepare_r2_pair_ridden(epoch,car,matrix,input,trees,owned,&Vec::new(),&[])
     }
     #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
     pub fn prepare_r2_pair_ridden(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,
@@ -208,6 +209,7 @@ impl State {
         scene.prepare_r2_original(epoch,original,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
         if let Some((id,c,m))=owned{scene.prepare_r2_owned_original(epoch,id,c,m,original).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
         scene.prepare_r2_ridden(epoch,ridden,retired).map_err(|e|anyhow::anyhow!("R2 actual ridden admission: {e:?}"))?;
+        if !scene.prepare_r2_contact_budget(epoch).map_err(|e|anyhow::anyhow!("R2 sparse contact admission: {e:?}"))?{self.r2_consumer_wait(Some("actual_sparse_contact_capacity"));return Ok(false);}
         Ok(true)
     }
     pub fn retire_r2_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>)->Result<()>{
@@ -221,7 +223,7 @@ impl State {
     }
     #[allow(dead_code,reason="Keyed two-body CPU carrier compatibility")]
     pub fn run_r2_pair(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<sop_core::driving::Controls>)>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions)->Result<(sop_core::play::native_car::Step,Option<sop_core::play::native_car::Step>)>{
-        self.run_r2_pair_ridden(epoch,car,controls,owned,input,road,&mut std::array::from_fn(|_|None))
+        self.run_r2_pair_ridden(epoch,car,controls,owned,input,road,&mut Vec::new())
     }
     #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
     pub fn run_r2_pair_ridden(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<sop_core::driving::Controls>)>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut crate::native_physics::ridden::Inputs<'_>)->Result<(sop_core::play::native_car::Step,Option<sop_core::play::native_car::Step>)>{

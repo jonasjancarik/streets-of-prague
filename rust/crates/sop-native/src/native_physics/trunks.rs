@@ -1113,7 +1113,7 @@ impl Scene {
         car:&sop_core::driving::Car,matrix:[[f64;4];4],input:&actors::Inputs,
         owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,
     )->Result<Option<(TileId,usize)>,Error>{
-        self.prepare_r2_trunks_ridden(epoch,source,car,matrix,input,owned,&std::array::from_fn(|_|None))
+        self.prepare_r2_trunks_ridden(epoch,source,car,matrix,input,owned,&Vec::new())
     }
     #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
     pub fn prepare_r2_trunks_ridden(&mut self,epoch:u64,source:Option<&Arc<PreparedTrees>>,

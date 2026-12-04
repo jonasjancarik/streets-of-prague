@@ -50,10 +50,15 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     let colliders = limits.colliders + bodies;
     size_of::<R2>()
         + Proxies::heap_capacity_bytes()
+        + super::sparse_contacts::Budget::heap_capacity_bytes()
+        + super::ridden::CAPACITY*size_of::<Option<super::ridden::Rider>>()
+        + 2*super::driver::CAPACITY*(size_of::<Option<super::driver::Planned>>()+size_of::<Option<sop_core::city_identity::CityActorId>>())
+        + super::npc_prop_impacts::Effects::heap_capacity_bytes()
         + size_of::<Inputs>()
         + Inputs::heap_capacity_bytes()
-        + 2*size_of::<super::ridden::Inputs<'static>>() // prepared + mutable lease tables
+        + 2*(size_of::<super::ridden::Inputs<'static>>()+super::ridden::CAPACITY*size_of::<Option<super::ridden::Input<'static>>>()) // prepared + mutable lease tables
         + 2*size_of::<Option<super::driver::AdmissionSupport>>() // retained Main prefix + transactional full-ID admission request
+        + super::driver::CAPACITY*size_of::<Option<sop_core::city_identity::CityActorId>>() // exact old-roster snapshot during candidate selection
         + 2*size_of::<super::driver::Plan>() // exact retained/candidate local48 full-ID/AI plans
         + size_of::<[Option<[f64;2]>;super::driver::CAPACITY]>() // actual read-only peer centres
         + actors::contact_capacity::police_phase_bytes() // actual Source AI next-controls/readback table
@@ -83,6 +88,7 @@ pub(super) struct R2 {
     owned: Option<OwnedVehicle>,
     riders:super::ridden::Riders,
     proxies: Proxies,
+    contact_budget:super::sparse_contacts::Budget,
     pub(super) pending: bool,
     last: Option<Readback>,
     last_step: Option<u64>,
@@ -92,6 +98,7 @@ pub(super) struct R2 {
 struct OwnedVehicle {
     id: sop_core::city_identity::CityActorId,
     hatch: super::owned::Controller,
+    birth:Option<super::ridden::Birth>,
     last: Option<Readback>,
 }
 #[derive(Clone, Copy, serde::Serialize)]
@@ -158,7 +165,7 @@ impl Scene {
         let mut removed=r.proxies.retire_car(&mut self.backend,id);
         if let Some(id)=id{
             if r.owned.as_ref().is_some_and(|v|v.id==id){let v=r.owned.take().unwrap();self.backend.remove(Body{body:v.hatch.body(),collider:v.hatch.collider()});removed+=1;}
-            if let Some(v)=r.riders.take(id){self.backend.remove(Body{body:v.body(),collider:v.collider()});removed+=1;}
+            if let Some((v,_))=r.riders.take(id){self.backend.remove(Body{body:v.body(),collider:v.collider()});removed+=1;}
         }else{
             let h=r.hatch.take().ok_or(Error::ForeignSource)?;self.backend.remove(Body{body:h.body(),collider:h.collider()});r.last=None;removed+=1;
         }
@@ -207,10 +214,26 @@ impl Scene {
     pub fn prepare_r2_ridden(&mut self,epoch:u64,input:&super::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<(),Error>{
         self.check_epoch(epoch)?;let r=self.r2.as_mut().ok_or(Error::ForeignSource)?;
         if r.pending||input.iter().flatten().any(|p|r.proxies.snapshots().any(|s|s.key==actors::Key::Car(Some(p.vehicle.id()))))||input.iter().flatten().count()+r.proxies.snapshots().count()>actors::PROXY_CAPACITY||input.iter().flatten().count()+r.proxies.snapshots().filter(|s|matches!(s.key,actors::Key::Car(_))).count()>actors::contact_capacity::CARS{return Err(Error::ForeignSource);}
-        r.riders.prepare(&mut self.backend,input,epoch,self.steps,retired)
+        r.riders.prepare(&mut self.backend,input,epoch,self.steps,retired)?;
+        let _=self.prepare_r2_contact_budget(epoch)?;Ok(())
     }
 
 
+    pub fn prepare_r2_contact_budget(&mut self,epoch:u64)->Result<bool,Error>{
+        self.check_epoch(epoch)?;let r=self.r2.as_mut().ok_or(Error::ForeignSource)?;
+        let dynamic=r.hatch.iter().map(|h|(None,Body{body:h.body(),collider:h.collider()}))
+            .chain(r.owned.iter().map(|v|(Some(v.id),Body{body:v.hatch.body(),collider:v.hatch.collider()})))
+            .chain(r.riders.bodies().map(|(id,body)|(Some(id),body)));
+        r.contact_budget.prepare(&self.backend,&r.proxies,dynamic,epoch,self.steps+1)
+    }
+    pub fn r2_prepared_car_pairs(&self)->Option<usize>{self.r2.as_ref().and_then(|r|r.contact_budget.counts()).map(|c|c.host)}
+    fn validate_r2_contact_budget(&self,epoch:u64)->Result<(),Error>{
+        let r=self.r2.as_ref().ok_or(Error::ForeignSource)?;
+        let dynamic=r.hatch.iter().map(|h|(None,Body{body:h.body(),collider:h.collider()}))
+            .chain(r.owned.iter().map(|v|(Some(v.id),Body{body:v.hatch.body(),collider:v.hatch.collider()})))
+            .chain(r.riders.bodies().map(|(id,body)|(Some(id),body)));
+        r.contact_budget.validate(&self.backend,&r.proxies,dynamic,epoch,self.steps+1)
+    }
     pub(super) fn r2_body(&self) -> Option<Body> {
         self.r2.as_ref().and_then(|r| r.hatch.as_ref()).map(|h| Body {
             body: h.body(),
@@ -218,7 +241,7 @@ impl Scene {
         })
     }
     pub fn r2_status(&self) -> serde_json::Value {
-        self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"local_envelope":actors::contact_capacity::status(),"pending_contacts":r.pending,"readback":r.last,
+        self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"sparse_contact_admission":r.contact_budget.counts(),"local_envelope":actors::contact_capacity::status(),"pending_contacts":r.pending,"readback":r.last,
             "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"original_present":r.hatch.is_some(),"tires":r.hatch.as_ref().map(|h|h.tires_status()),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.as_ref().map(|h|h.body().into_raw_parts()),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::PROXY_CAPACITY,"rail_readbacks":r.proxies.rail_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"tram_readbacks":r.proxies.tram_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
             "nearby_four_wheel":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class().is_some()).map(|p|serde_json::json!({"id":p.id,"class":p.bike.four_wheel_class(),"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"nearby_sedans":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Sedan)).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"ridden_bikes":r.riders.slots.iter().flatten().filter(|p|p.bike.two_wheel_kind().is_some()).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"npc_prop_gameplay_notices":true,"npc_prop_impacts":r.npc_prop_effects.status(),"prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_wood_with_explicit_remaining_guards","tree_fall":false}))
     }
@@ -468,6 +491,7 @@ impl Scene {
                 owned: None,
                 riders:Default::default(),
                 proxies: Proxies::default(),
+                contact_budget:Default::default(),
                 pending: false,
                 last: None,
                 last_step: None,
@@ -499,6 +523,7 @@ impl Scene {
             }
             if let Some(h)=self.r2.as_mut().unwrap().hatch.as_mut(){h.prepare_queries(&mut self.backend)?;}
         }
+        let _=self.prepare_r2_contact_budget(epoch)?;
         Ok(())
     }
     pub fn r2_owned_id(&self) -> Option<sop_core::city_identity::CityActorId> {
@@ -525,13 +550,11 @@ impl Scene {
         if r.pending {
             return Err(Error::ForeignSource);
         }
-        if let Some(v)=r.riders.slots.iter().flatten().find(|v|v.id==id) && (!v.bike.matches(car)||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=v.bike.wheel_count()||!m.valid_wheels())){return Err(Error::ForeignSource);}
+        if let Some(v)=r.riders.slots.iter().flatten().find(|v|v.id==id) && (!v.bike.matches(car)||v.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=v.bike.wheel_count()||!m.valid_wheels()),|b|!b.matches(id,car,matrix,epoch,self.steps))){return Err(Error::ForeignSource);}
         if let Some(v) = &r.owned
             && (v.id != id
                 || !v.hatch.matches(car)
-                || car
-                    .external_motion
-                    .is_none_or(|m| m.owner != epoch || m.sequence != self.steps || m.wheel_count!=v.hatch.wheel_count()))
+                || v.birth.map_or_else(||car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=self.steps||m.wheel_count!=v.hatch.wheel_count()),|b|!b.matches(id,car,matrix,epoch,self.steps)))
             {
                 return Err(Error::ForeignSource);
             }
@@ -555,9 +578,9 @@ impl Scene {
             original.map(|(c,m)|footprint(c,m)).transpose()?,
             Some(footprint(car, matrix)?),
         )?;
-        if self.r2.as_ref().unwrap().owned.is_some(){return Ok(());}
+        if self.r2.as_ref().unwrap().owned.is_some(){let _=self.prepare_r2_contact_budget(epoch)?;return Ok(());}
         RigidPose::from_matrix(matrix)?;
-        let mut hatch = if let Some(mut bike)=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();bike}else{super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?};
+        let (mut hatch,birth) = if let Some((mut bike,birth))=self.r2.as_mut().unwrap().riders.take(id){bike.player_adopted();(bike,birth)}else{(super::owned::Controller::insert(&mut self.backend, car, matrix, self.steps)?,Some(super::ridden::Birth::new(id,car,matrix,epoch,self.steps)))};
         // Both actual chassis must be query-visible on their very first frame,
         // before any controller ray or sole pipeline step. Use body×local pose,
         // never the potentially stale cached collider transform.
@@ -584,8 +607,10 @@ impl Scene {
         self.r2.as_mut().unwrap().owned = Some(OwnedVehicle {
             id,
             hatch,
+            birth,
             last: None,
         });
+        let _=self.prepare_r2_contact_budget(epoch)?;
         Ok(())
     }
     pub fn run_r2(
@@ -614,7 +639,7 @@ impl Scene {
         input: &Inputs,
         road: sop_core::vehicle::RoadConditions,
     ) -> Result<(native_car::Step, Option<native_car::Step>), Error> {
-        self.run_r2_pair_ridden(epoch,car,controls,owned,input,road,&mut std::array::from_fn(|_|None))
+        self.run_r2_pair_ridden(epoch,car,controls,owned,input,road,&mut Vec::new())
     }
     #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
     pub fn run_r2_pair_ridden(
@@ -643,6 +668,7 @@ impl Scene {
         if self.fault || self.steps == u64::MAX {
             return Err(Error::BackendAt("prior world fault/step overflow"));
         }
+        self.validate_r2_contact_budget(epoch)?;
         let before_step = self.steps;
         let mut r = self.r2.take().ok_or(Error::ForeignSource)?;
         let result = (|| {
@@ -759,10 +785,12 @@ impl Scene {
                 for peer in dynamic.iter().take(n).skip(i+1).flatten(){r.proxies.dynamic_pair_from(&self.backend,source,peer.0.ok_or(Error::ForeignSource)?,body,peer.1,motion,peer.2,peer.3)?;}
                 let _=b;
             }
+            if r.proxies.contacts().any(|c|!r.contact_budget.contains(c.source,c.key)){return Err(Error::BackendAt("unreserved sparse contact pair"));}
             r.riders.publish(&self.backend,ridden,epoch)?;
             if let Some((_, c, _)) = owned.as_mut() {
                 let v = r.owned.as_mut().unwrap();
                 v.hatch.publish(&self.backend, epoch, c)?;
+                v.birth=None;
                 v.last = Some(readback(c)?);
             }
             if let Some((car,_))=original.as_mut(){r.hatch.as_mut().unwrap().publish(&self.backend,epoch,car).map_err(|e|e.at("Hatch readback"))?;r.last=Some(readback(car)?);}
@@ -1015,7 +1043,7 @@ impl Scene {
         else {
             return Ok(false);
         };
-        let old = self
+        let (old,_) = self
             .r2
             .as_mut()
             .unwrap()
@@ -1045,10 +1073,10 @@ mod tests {
         };
         let bodies = r1.props + 1 + actors::PROXY_CAPACITY + 2;
         assert_eq!(r1.colliders, 64);
-        assert_eq!(bodies, 1519);
-        assert_eq!(bodies + r2.colliders, 1647);
-        assert_eq!((bodies + r1.colliders).next_power_of_two(), 2048);
-        assert_eq!((bodies + r2.colliders).next_power_of_two(), 2048);
+        assert_eq!(bodies, 2487);
+        assert_eq!(bodies + r2.colliders, 2615);
+        assert_eq!((bodies + r1.colliders).next_power_of_two(), 4096);
+        assert_eq!((bodies + r2.colliders).next_power_of_two(), 4096);
         assert_eq!(records_capacity_bytes(r1), records_capacity_bytes(r2));
         // Actual R33 receipt1796337260366-21996: all five sources are required;
         // none of these genuine static owners may be dropped to make room.
@@ -1073,7 +1101,7 @@ mod tests {
             scene.r2.is_none(),
             "budget promotion neither creates nor advances a body"
         );
-        eprintln!("R33 static admission: required={required} logical={} bodies={bodies} body+static={} arena=2048 records={}", scene.limits.colliders, bodies + scene.limits.colliders, records_capacity_bytes(scene.limits));
+        eprintln!("R33 static admission: required={required} logical={} bodies={bodies} body+static={} arena=4096 records={}", scene.limits.colliders, bodies + scene.limits.colliders, records_capacity_bytes(scene.limits));
     }
     #[test]
     fn full_proxy_capacity_and_real_western_headroom_stay_inside_existing_scene() {
