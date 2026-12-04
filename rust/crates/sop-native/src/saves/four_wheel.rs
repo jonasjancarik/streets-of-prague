@@ -321,3 +321,7 @@ pub(super) fn fire_capture_baseline(data:&SaveData,descriptor:sop_app::persisten
     ensure!(data.field_raw(&["car","type"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v=="fire")),"fire normalization cannot repair a foreign baseline");
     Ok(data.patched([SavePatch::set(&["car","paint"],serde_json::json!(CityVehicle::SOURCE_FIRE_PAINT)),SavePatch::set(&["car","variant"],serde_json::json!(null))])?)
 }
+
+#[cfg(test)]
+#[path="four_wheel/heavy_tests.rs"]
+mod heavy_tests;

@@ -518,6 +518,26 @@ mod tests {
         }
     }
     #[test]
+    fn actual_three_source_heavy_profiles_keep_single_body_and_two_logical_axles(){
+        for class in [FourWheelClass::Truck,FourWheelClass::Artic,FourWheelClass::Garbage]{
+            let profile=sop_core::vehicle::profile(class,None).unwrap();
+            let c=Car::from_profile(profile.clone(),0.,0.,0.).unwrap();
+            assert!(sop_core::traffic::CityVehicle::supported_heavy_road_body(&c));
+            let(mut b,mut h,mut c)=fixture_car(c);let body=h.body();
+            assert!((b.world.bodies[body].mass()-profile.spec.mass).abs()<1e-8);
+            for _ in 0..180{step(&mut b,&mut h,&mut c,None);}
+            for _ in 0..180{step(&mut b,&mut h,&mut c,Some(Controls{throttle:0.65,..Default::default()}));}
+            assert!(c.speed()>0.5,"{class:?} actual drive speed={}",c.speed());
+            let heading=c.h;
+            for _ in 0..60{step(&mut b,&mut h,&mut c,Some(Controls{throttle:0.1,steer:0.2,..Default::default()}));}
+            assert!((c.h-heading).abs()>1e-5,"{class:?} actual steering");
+            for _ in 0..300{step(&mut b,&mut h,&mut c,Some(Controls{handbrake:true,..Default::default()}));}
+            assert!(c.speed()<0.05,"{class:?} actual brake speed={}",c.speed());
+            assert_eq!(h.body(),body);assert!(h.matches(&c));assert_eq!(c.four_wheel().unwrap().axles,profile.axles);
+            assert_eq!(c.external_motion.unwrap().wheel_count,4);
+        }
+    }
+    #[test]
     fn actual_rwd_van_handbrake_stops_same_body_after_real_drive(){
         let c=Car::from_profile(sop_core::vehicle::profile(FourWheelClass::Van,None).unwrap(),0.,0.,0.).unwrap();
         let(mut b,mut h,mut c)=fixture_car(c);let body=h.body();

@@ -419,6 +419,11 @@ impl App {
                     } else {
                         lights.pending()
                     }
+                } else if crate::native_heavy_road_view::source_body(c){
+                    if gpu.renderer.heavy_road_draw_dents(id.encoded()).is_some(){
+                        let pose=sop_core::presentation::car_transform(c,&self.game.car_support,&crate::GroundView::new(&mvp.world,self.streaming.as_ref())).map_err(|e|anyhow::anyhow!("actual owned heavy lights pose: {e:?}"))?;
+                        light_body(&env,lights,Key::City(id),c,&self.game.car_support,if self.game.driving{Mode::Driven}else{Mode::Loose},pose,None,false)?;
+                    }else{lights.pending();}
                 } else if sop_core::traffic::CityVehicle::supported_police_body(c){
                     if gpu.renderer.police_light_picture(id)?{
                         let pose=sop_core::presentation::car_transform(c,&self.game.car_support,&crate::GroundView::new(&mvp.world,self.streaming.as_ref())).map_err(|e|anyhow::anyhow!("actual owned Police lights pose: {e:?}"))?;
@@ -477,7 +482,9 @@ impl App {
                     lights.pending();
                     continue;
                 }
-                let picture = if p.class == sop_core::vehicle::FourWheelClass::Police {
+                let picture = if p.class.heavy_road() {
+                    gpu.renderer.heavy_road_draw_dents(p.id.encoded()).is_some().then_some((false,None))
+                } else if p.class == sop_core::vehicle::FourWheelClass::Police {
                     gpu.renderer
                         .police_light_picture(p.id)?
                         .then_some((false, None))

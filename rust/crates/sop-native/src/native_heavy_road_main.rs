@@ -188,29 +188,28 @@ impl App {
             )?);
             self.heavy_roads.error = None;
         }
-        if let Some(gpu) = &mut self.gpu {
-            if !gpu.renderer.heavy_roads_ready(&source)
-                && !self
-                    .heavy_roads
-                    .gpu_attempt
-                    .as_ref()
-                    .is_some_and(|o| o.current(&gpu.renderer))
-            {
-                let Some(_preparation) = stream
-                    .cache
-                    .reserve_temporary_cpu(sop_render::heavy_road::PREPARATION_CPU_BYTES)
-                else {
-                    return Ok(());
-                };
-                self.heavy_roads.gpu_attempt = Some(gpu.renderer.owner_stamp());
-                let result = self.runtime.block_on(async {
-                    let prepared = gpu.renderer.prepare_heavy_roads(&source).await?;
-                    gpu.renderer.install_heavy_roads(prepared, &source)
-                });
-                match result {
-                    Ok(()) => self.heavy_roads.gpu_error = None,
-                    Err(e) => self.heavy_roads.gpu_error = Some(format!("{e:#}")),
-                }
+        if let Some(gpu) = &mut self.gpu
+            && !gpu.renderer.heavy_roads_ready(&source)
+            && !self
+                .heavy_roads
+                .gpu_attempt
+                .as_ref()
+                .is_some_and(|o| o.current(&gpu.renderer))
+        {
+            let Some(_preparation) = stream
+                .cache
+                .reserve_temporary_cpu(sop_render::heavy_road::PREPARATION_CPU_BYTES)
+            else {
+                return Ok(());
+            };
+            self.heavy_roads.gpu_attempt = Some(gpu.renderer.owner_stamp());
+            let result = self.runtime.block_on(async {
+                let prepared = gpu.renderer.prepare_heavy_roads(&source).await?;
+                gpu.renderer.install_heavy_roads(prepared, &source)
+            });
+            match result {
+                Ok(()) => self.heavy_roads.gpu_error = None,
+                Err(e) => self.heavy_roads.gpu_error = Some(format!("{e:#}")),
             }
         }
         Ok(())
