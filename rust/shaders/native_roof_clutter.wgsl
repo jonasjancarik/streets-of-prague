@@ -26,7 +26,7 @@ fn roof_clutter_colour(base:vec3<f32>,world:vec3<f32>,n:vec3<f32>,f:vec4<f32>)->
  let wp=vec2(world.x,-world.z);var c=base;
  if n.y>.15 {
   if f.w>2.5&&f.w<4.5{c=rc_sheet(c,wp,n,step(3.5,f.w));}
-  else if n.y<=.97 {if f.w>1.5&&f.w<2.5{c=lm_slate(c,wp,n);}else if f.w>.5&&f.w<1.5||max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))>.08{c=lm_beaver(c,wp,n);}else{c=lm_slate(c,wp,n);}}
+  else if n.y<=.97 {if f.w>1.5&&f.w<2.5{c=lm_slate(c,wp,n);}else if (f.w>.5&&f.w<1.5)||max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b))>.08{c=lm_beaver(c,wp,n);}else{c=lm_slate(c,wp,n);}}
   else{c*=.86+.22*lm_fbm(wp*.5);c*=1.+(vnoise(wp*7.)-.5)*.22*rc_detail(wp,.15)+(vnoise(wp*23.+vec2(5.))-.5)*.2*rc_detail(wp,.05);c*=1.+(vnoise(wp*2.2+vec2(9.1))-.5)*.12*rc_detail(wp,.45);c=rc_age(c,wp,rc_seed(base));}
   c=rc_weather(c,base,wp,n,select(0.,1.,f.w>.5&&f.w<1.5));
   c*=mix(1.,.72,frame.parameters.x);
