@@ -7,7 +7,14 @@ use sop_core::{
     presentation::car_transform,
     traffic::CityVehicle,
 };
-pub use crate::native_physics::driver::{CAPACITY,Intent,Plan,Planned};
+pub use crate::native_physics::driver::{CAPACITY,Intent,Planned};
+/// Native owner assembly adds host methods without extending a foreign type.
+/// The transparent wrapper retains the exact shared roster and no extra state.
+#[repr(transparent)]
+#[derive(Default)]
+pub struct Plan(crate::native_physics::driver::Plan);
+impl std::ops::Deref for Plan {type Target=crate::native_physics::driver::Plan;fn deref(&self)->&Self::Target{&self.0}}
+impl std::ops::DerefMut for Plan {fn deref_mut(&mut self)->&mut Self::Target{&mut self.0}}
 use crate::native_physics::driver::{ContactCandidate as Candidate,AdmissionSupport};
 fn support_error(v:&CityVehicle,support:&mut Option<AdmissionSupport>)->&'static str{*support=AdmissionSupport::new(v).ok();"actual_ridden_vehicle_support"}
 fn sources<'a>(traffic:Option<&'a NativeTraffic>,motion:Option<&'a NativeMotion>,police:Option<&'a crate::native_police::State>,medical:Option<&'a crate::native_medical::State>,fire:Option<&'a crate::native_fire::State>)->impl Iterator<Item=Candidate<'a>>{
@@ -20,7 +27,7 @@ fn sources<'a>(traffic:Option<&'a NativeTraffic>,motion:Option<&'a NativeMotion>
 pub fn support_current(proof:AdmissionSupport,traffic:Option<&NativeTraffic>,motion:Option<&NativeMotion>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>)->bool{
     sources(traffic,motion,police,medical,fire).find(|c|c.vehicle.id()==proof.id).is_some_and(|c|crate::native_physics::ridden::admitted(&c.vehicle.car)&&proof.matches(c.vehicle))
 }
-fn select(out:&mut Plan,counts:&mut[usize;4],candidate:Candidate<'_>,kept:bool,contact:bool,world:&impl Ground,support:&mut Option<AdmissionSupport>)->Result<(),&'static str>{
+fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],candidate:Candidate<'_>,kept:bool,contact:bool,world:&impl Ground,support:&mut Option<AdmissionSupport>)->Result<(),&'static str>{
     let v=candidate.vehicle;let car=&v.car;let id=v.id();
     if out.contains(id){return Err("actual_duplicate_finite_owner");}
     let road=car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(car);

@@ -75,7 +75,7 @@ pub enum Primitive {
 impl Primitive {
     /// The same canonical chassis for owned snapshots and proposed-body queries.
     /// Creating its shape never claims an actor key or a movement authority.
-    pub(crate) fn car_chassis(car:&sop_core::driving::Car)->Self{
+    pub fn car_chassis(car:&sop_core::driving::Car)->Self{
         let d=car.dimensions();Self::Box{half:[d.length/2.,d.height/2.,d.width/2.],offset:[0.,d.height/2.,0.]}
     }
 }

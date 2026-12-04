@@ -15,6 +15,7 @@ pub struct State {
     controller: AvatarController,
     motion: HatchMotion,
     pose: Option<HatchPose>,
+    external:Option<sop_render::hatch::ExternalWheels>,
     idle: sop_core::random::SessionRandom,
 }
 pub fn cpu_bytes(mvp: &Mvp) -> usize {
@@ -56,7 +57,7 @@ impl State {
                     .fittings,
                 [game.car.x, game.car.y],
             )?,
-            pose: None,
+            pose: None,external:None,
             idle: Default::default(),
         }))
     }
@@ -84,9 +85,11 @@ impl State {
             } else {
                 0
             };
-        let wheels = self
-            .motion
-            .update([car.x, car.y], car.h, car.steer, car.travel)?;
+        let wheels=if let Some(e)=car.external_motion{
+            self.motion.external([car.x,car.y],car.steer,e.wheel_rotation[0])?
+        }else{self.motion.update([car.x,car.y],car.h,car.steer,car.travel)?};
+        self.external=car.external_motion.map(|e|sop_render::hatch::ExternalWheels::from_readback(
+            e.wheel_rotation.map(|r|r-self.motion.external_offset().unwrap_or(0.)),car.travel,e.wheel_steering)).transpose()?;
         self.pose = Some(HatchPose::new(
             frame.actors[1].transform.render_matrix(),
             HatchAppearance::from_hex(&mvp.car_paint, lamps)?,
@@ -183,7 +186,7 @@ impl State {
         renderer.hatch_pose_with_damage(
             &formed.model,
             self.pose.as_ref().context("actual Hatch pose")?,
-            None,
+            self.external,
             sop_render::near_city_cars::dents::Dents::from_car(&game.car),
         )?;
         let source = mvp.detailed_avatar.as_ref().context("detailed source")?;

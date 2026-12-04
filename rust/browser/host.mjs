@@ -5,7 +5,7 @@ import {BrowserXR} from './xr.mjs';
 import {BrowserHaptics} from './haptic-feedback.mjs';
 const canvas=document.querySelector('#game'),message=document.querySelector('#message');
 const query=new URLSearchParams(location.search),keys=new Set();
-const sourceWorld=query.get('world')==='source',sourceMaterials=sourceWorld&&query.get('materials')==='source',sourceDetailed=sourceMaterials&&query.get('actors')==='detailed';let worldBusy=false,sourceRestoring=false,sizing=false,pendingSize=null,sizingSnapshot=null;
+const sourceWorld=query.get('world')==='source',sourceMaterials=sourceWorld&&query.get('materials')==='source',sourceDetailed=sourceMaterials&&query.get('actors')==='detailed',sourceRapier=sourceWorld&&query.get('physics')==='rapier';let worldBusy=false,sourceRestoring=false,sizing=false,pendingSize=null,sizingSnapshot=null;
 let game,previous,raf,paused=false,drag=null,views=['third','eye','overhead'],viewIndex=0,stopped=false,recovering=false;
 let contextLost=false,contextLosses=0,contextRestores=0,pendingRecovery=false;
 let padLabel='';
@@ -181,8 +181,9 @@ canvas.addEventListener('pointermove',e=>{
  game.orbit(s.orbit_yaw-(e.clientX-drag.x)*scale,s.orbit_pitch+(e.clientY-drag.y)*scale);drag.x=e.clientX;drag.y=e.clientY;
 });
 try{
+ if(query.has('physics')&&(!sourceWorld||query.get('physics')!=='rapier'))throw Error('physics=rapier requires world=source');
  if(query.get('actors')==='detailed'&&!sourceMaterials)throw Error('Detailed actors require world=source&materials=source');
- resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,'/data/ujezd_now','/',query.get('backend')||'webgpu',...civil());
+ resize();const wasm=await init();if(sourceDetailed){const {prepareMeshopt}=await import('./meshopt.mjs');await prepareMeshopt(WebGame);}game=await (sourceRapier?((...args)=>WebGame.create_source_rapier(...args,sourceMaterials,sourceDetailed)):sourceDetailed?WebGame.create_source_detailed:sourceMaterials?WebGame.create_source_materials:sourceWorld?WebGame.create_source:WebGame.create)(canvas,'/data/ujezd_now','/',query.get('backend')||'webgpu',...civil());
  // Source preferences (language, stored camera choice) before the first frame.
  renderSettings(game.settings_start(query.get('lang'),navigator.language||'en',query.has('vr'),query.has('tps'),query.has('fps')));
 

@@ -205,6 +205,21 @@ mod tests {
         (c, t, block, dropped)
     }
     #[test]
+    fn scene_commit_observes_retained_charge_and_refusal_keeps_cold_loan_until_drop(){
+        let mut c=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:128,gpu_bytes:128}).unwrap();
+        c.reconcile([Demand{tile:TileId(2,1),required:true,priority:0}]).unwrap();
+        let t=c.requests()[0];let dropped=Arc::new(AtomicUsize::new(0));
+        let loan=c.reserve_temporary_cpu(96).unwrap();let used=loan.used.clone();let mut calls=0;
+        assert!(c.finish_prepared_then(t,Ok((payload(&dropped),64)),loan,|admitted|{calls+=1;assert!(admitted);assert_eq!(used.load(Ordering::Acquire),32);}));
+        assert_eq!(calls,1);assert_eq!(c.counts().cpu_bytes,64);
+        c.reconcile([]).unwrap();assert_eq!(dropped.load(Ordering::Acquire),1);
+        c.reconcile([Demand{tile:t.tile,required:true,priority:0}]).unwrap();let next=c.requests()[0];
+        let loan=c.reserve_temporary_cpu(96).unwrap();let used=loan.used.clone();
+        c.reconcile([]).unwrap();
+        assert!(!c.finish_prepared_then(next,Ok((Probe{used:Some(used.clone()),minimum:96,dropped:dropped.clone()},64)),loan,|admitted|{calls+=1;assert!(!admitted);assert_eq!(used.load(Ordering::Acquire),96);}));
+        assert_eq!(calls,2);assert_eq!(dropped.load(Ordering::Acquire),2);assert_eq!(c.counts().cpu_bytes,0);
+    }
+    #[test]
     fn pressure_release_reserves_measured_packet_and_transfers_without_double_charge() {
         let (mut c, t, block, dropped) = blocked();
         assert_eq!(c.requeue_cpu_capacity(), 1);

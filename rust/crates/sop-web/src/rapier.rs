@@ -62,15 +62,16 @@ impl State {
    // This bounded profile has no admitted loose prop participants. Consume the
    // actual empty same-step tail; future family owners must consume their rules.
    let batch=scene.take_r2_prop_impacts(epoch).map_err(error)?;
-   ensure!(batch.events().is_empty(),"Source prop effects require their actual family consumer");
+   ensure!(batch.records().next().is_none(),"Source prop effects require their actual family consumer");
    scene.acknowledge_r2(epoch).map_err(error)?;
   }
   Ok(ran)
  }
  pub fn retire(&mut self,ticket:Ticket)->Result<()>{self.scene.retire(self.epoch,ticket).map_err(error)}
- pub fn reset(&self,cache:&Cache<PreparedTile>,index:Arc<MapIndex>,game:&Game,ground:&impl Ground)->Result<Self>{
+ pub fn reset(&self,cache:&Cache<PreparedTile>,index:Arc<MapIndex>,coverage:&Coverage,game:&Game,ground:&impl Ground)->Result<Self>{
   let mut candidate=Self::new(cache,index,self.epoch.checked_add(1).context("Source physics epoch overflow")?)?;
-  for resident in cache.residents().filter(|r|r.payload.is_some()){
+  candidate.plan(coverage,game)?;
+  for resident in cache.residents().filter(|r|r.payload.is_some() && candidate.required.contains(&r.ticket.tile)){
    let tile=resident.payload.as_ref().unwrap();
    let source=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("Source restore physics IR: {e}"))?.as_ref().context("Source restore physics IR absent")?;
    let conversion=Cooked::conversion_bytes(source).map_err(|e|anyhow::anyhow!("Source cook conversion: {e:?}"))?;
@@ -85,10 +86,18 @@ impl State {
  }
  pub fn status(&self)->serde_json::Value {serde_json::json!({"requested":true,"epoch":self.epoch,"scene":self.scene.status(),"r2":self.scene.r2_status(),"wait":self.wait,"cpu_reservation":self._charge.bytes(),"scene_category_bytes":SCENE_BYTES,"remaining_full_browser_gameplay":true})}
 }
+pub fn cold_bytes(source:&sop_world::physics_source::Prepared,world_bytes:usize)->Result<usize>{
+ let conversion=Cooked::conversion_bytes(source).map_err(|e|anyhow::anyhow!("Source cook conversion: {e:?}"))?;
+ let bytes=world_bytes.checked_add(conversion).and_then(|b|b.checked_add(CookLimits::default().reservation_bytes)).context("Source cook cold accounting")?;
+ ensure!(bytes<=sop_world::tile_job::physics_budget::WORKER_BYTES,"Source collider construction overlap exceeds cold credit");Ok(bytes)
+}
 pub fn cook(tile:&PreparedTile,cancelled:impl Fn()->bool)->Result<Cooked>{
  let source=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("Source physics capture: {e}"))?.as_ref().context("requested Source physics IR absent")?;
  ensure!(Arc::ptr_eq(source.world(),&tile.world),"Source physics World owner mismatch");
+ cook_source(source,tile.cpu_budget_bytes,cancelled)
+}
+pub fn cook_source(source:&Arc<sop_world::physics_source::Prepared>,world_bytes:usize,cancelled:impl Fn()->bool)->Result<Cooked>{
+ cold_bytes(source,world_bytes)?;
  let conversion=Cooked::conversion_bytes(source).map_err(|e|anyhow::anyhow!("Source cook conversion: {e:?}"))?;
- ensure!(tile.cpu_budget_bytes+conversion+CookLimits::default().reservation_bytes<=sop_world::tile_job::physics_budget::WORKER_BYTES,"Source collider construction overlap exceeds cold credit");
  Cooked::prepare_with_conversion(source,CookLimits::default(),conversion,cancelled).map_err(|e|anyhow::anyhow!("Source real collider cook: {e:?}"))
 }

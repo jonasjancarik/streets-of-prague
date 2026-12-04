@@ -11,6 +11,7 @@ use sop_app::{
 };
 use sop_core::{clock::PragueTime, play::Game};
 
+#[derive(Clone)]
 pub(super) struct Session {
     pub progress: Progress,
     pub baseline: Option<SaveData>,
@@ -87,11 +88,12 @@ impl Session {
                     live::CarCapture::Exited
                 },
             };
-            return Ok(if game.driving && baseline_foot {
+            let data=if game.driving && baseline_foot {
                 live::capture_new_vehicle(base, &mvp.world.index, input, car)?
             } else {
                 live::capture_existing(base, &mvp.world.index, input)?
-            });
+            };
+            return Self::capture_damage(data,game);
         }
         // Same explicit fresh-session fields as the native MVP. Imported opaque
         // weather/jobs/reputation/street siblings are never replaced with these.
@@ -99,7 +101,7 @@ impl Session {
         let weather = to_raw_value(&json!({"kind":p.weather.kind(),"fixed":p.weather.fixed}))?;
         let jobs = RawValue::from_string(r#"{"done":{},"failed":0,"earned":0}"#.into())?;
         let rep = RawValue::from_string("{}".into())?;
-        Ok(live::capture_fresh(
+        let data=live::capture_fresh(
             &mvp.world.index,
             live::FreshCaptureInput {
                 at,
@@ -124,10 +126,16 @@ impl Session {
                     live::FreshTicket::Absent
                 },
             },
-        )?)
+        )?;
+        Self::capture_damage(data,game)
+    }
+    fn capture_damage(data:SaveData,game:&Game)->Result<SaveData>{
+        if game.driving {
+            persistence::damage::patch(data,game.car.damage_state().context("actual Hatch damage state absent")?)
+        }else{Ok(data)}
     }
     /// Validate every admitted consumer before mutating live state or storage.
-    pub fn restore(&mut self, mvp: &Mvp, ground: &impl Ground, game: &mut Game, raw: &str) -> Result<()> {
+    pub fn prepare_restore(&self, mvp:&Mvp, ground:&impl Ground, game:&Game, raw:&str)->Result<(Self,Game)>{
         let data = match persistence::check(raw, &mvp.world.index.area) {
             persistence::Check::Ok(data) => data,
             persistence::Check::OtherArea => {
@@ -189,7 +197,7 @@ impl Session {
                 d.type_key == "hatch" && d.paint == mvp.car_paint && d.model.is_none(),
                 "saved vehicle is not prepared by this browser profile; original retained"
             );
-            for field in ["box", "blows", "broken", "ram"] {
+            for field in ["box"] {
                 ensure!(
                     data.field_raw(&["car", field])?.is_none(),
                     "saved vehicle {field} requires the wider browser profile; original retained"
@@ -198,6 +206,7 @@ impl Session {
             next.car =
                 sop_core::driving::Car::new(plan.target[0], plan.target[1], plan.car_heading);
             next.car.damage = car.damage;
+            next.car.restore_dents(persistence::damage::read(&data)?).map_err(|e|anyhow::anyhow!("saved Hatch damage: {e:?}"))?;
             next.refresh_support(ground);
             next.take_seat();
         } else {
@@ -215,10 +224,7 @@ impl Session {
             "saved vehicle support is not ready; original retained"
         );
         next.paused = game.paused;
-        *game = next;
-        self.progress = progress;
-        self.baseline = Some(data);
-        Ok(())
+        Ok((Self{progress,baseline:Some(data)},next))
     }
 }
 use sop_core::play::Ground;

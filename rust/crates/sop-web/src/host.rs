@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 mod xr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Profile { Base, Source, Materials, Detailed }
+enum Profile { Base, Source, Materials, Detailed, Rapier{materials:bool,detailed:bool} }
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
@@ -88,6 +88,12 @@ impl WebGame {
     pub async fn create_source_detailed(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64)->Result<WebGame,JsValue>{
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
         Self::prepare(canvas,data,assets,backend,session,Profile::Detailed).await.map_err(js_error)
+    }
+    #[allow(clippy::too_many_arguments,reason="Explicit opt-in Source profile flags; existing B1 constructors stay compatible")]
+    pub async fn create_source_rapier(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,materials:bool,detailed:bool)->Result<WebGame,JsValue>{
+        ensure_browser_profile(materials,detailed).map_err(js_error)?;
+        let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
+        Self::prepare(canvas,data,assets,backend,session,Profile::Rapier{materials,detailed}).await.map_err(js_error)
     }
     pub async fn resize_materials(&mut self,width:u32,height:u32)->Result<(),JsValue>{
         let bytes=crate::gpu::BrowserGpu::target_bytes(width,height).map_err(js_error)?;
@@ -384,20 +390,23 @@ impl WebGame {
             .map_err(js_error)
     }
     pub fn import_source(&mut self, raw: &str) -> Result<(), JsValue> {
-        self.session
-            .restore(&self.mvp, &crate::source::View::new(self.source.as_ref(),&self.mvp), &mut self.game, raw)
-            .map_err(js_error)?;
+        let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
+        let (session,game)=self.session.prepare_restore(&self.mvp,&ground,&self.game,raw).map_err(js_error)?;
+        let physics=if let Some(source)=self.source.as_ref() && let Some(current)=source.physics.as_ref(){
+            Some(current.reset(&source.cache,source.index.clone(),&source.coverage,&game,&ground).map_err(js_error)?)
+        }else{None};
+        let mut detailed=crate::detailed::State::new(&self.mvp,&game).map_err(js_error)?;
+        if let Some(state)=detailed.as_mut(){
+            let mut query=game.clone();let camera=query.camera(&ground,0.);
+            state.update(&self.mvp,&game,&ground,camera,0.,session.progress.clock.night()).map_err(js_error)?;
+        }
+        self.session=session;self.game=game;self.detailed=detailed;
+        if let Some(source)=self.source.as_mut(){source.physics=physics;}
         if let Some(x)=self.xr_graphics.as_mut(){
             // Source saves replace gameplay, not the live headset/eye owner.
             self.game.view=View::Eye;x.seat_turn=0.;x.driving=self.game.driving;
             x.foot_heading=self.game.walker.h-x.head_heading;
             x.anchor_heading=if x.driving{self.game.car.h-x.head_heading}else{x.foot_heading};
-        }
-        self.detailed=crate::detailed::State::new(&self.mvp,&self.game).map_err(js_error)?;
-        if let Some(state)=self.detailed.as_mut(){
-            let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
-            let mut query=self.game.clone();let camera=query.camera(&ground,0.);
-            state.update(&self.mvp,&self.game,&ground,camera,0.,self.session.progress.clock.night()).map_err(js_error)?;
         }
         self.accumulator = 0.;
         self.pad.focus_lost();
@@ -505,11 +514,12 @@ impl WebGame {
         profile:Profile,
     ) -> Result<Self> {
         let streamed=profile!=Profile::Base;
-        let materials=matches!(profile,Profile::Materials|Profile::Detailed);
-        let foreground=if profile==Profile::Detailed{sop_app::mvp::ForegroundRequest::Detailed{character:0}}else{sop_app::mvp::ForegroundRequest::PortableCanonical};
+        let materials=matches!(profile,Profile::Materials|Profile::Detailed|Profile::Rapier{materials:true,..});
+        let physics=matches!(profile,Profile::Rapier{..});
+        let foreground=if matches!(profile,Profile::Detailed|Profile::Rapier{detailed:true,..}){sop_app::mvp::ForegroundRequest::Detailed{character:0}}else{sop_app::mvp::ForegroundRequest::PortableCanonical};
         let assets=FetchAssets(assets);
         let (mut source,mvp)=if streamed {
-            let (s,m)=crate::source::State::load(data,&assets,materials,foreground).await?;(Some(s),m)
+            let (s,m)=crate::source::State::load(data,&assets,materials,foreground,physics).await?;(Some(s),m)
         }else{(None,sop_app::mvp::load(&FetchAssets(data), &assets).await?)};
         let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
         ensure!(game.step_ready(mvp.world.as_ref(),1./60.),"initial browser collision support absent");
@@ -614,10 +624,14 @@ impl WebGame {
         if let Some(source)=self.source.as_mut() && (!sop_core::play::Ground::ready(&source.ground(),self.game.walker.x,self.game.walker.y) || !sop_core::play::Ground::ready(&source.ground(),self.game.car.x,self.game.car.y)) {
             source.holds+=1;self.accumulator=0.;return Ok(());
         }
-        let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
+        if !self.game.paused && let Some(source)=self.source.as_mut() && let Some(physics)=source.physics.as_mut(){
+            let ground=sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage};
+            if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+        }
         if !self.game.paused {
             self.accumulator += dt;
             while self.accumulator + 1e-12 >= 1. / 60. {
+                let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
                 if !self.game.step_ready(&ground, 1. / 60.) {
                     ensure!(self.source.is_some(),"movement awaits collision support");
                     self.accumulator=0.;break;
@@ -638,7 +652,13 @@ impl WebGame {
                 controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
                 controls.throttle = controls.throttle.clamp(-1., 1.);
                 controls.steer = controls.steer.clamp(-1., 1.);
-                self.game.tick(&ground, controls, 1. / 60.);
+                if let Some(source)=self.source.as_mut() && let Some(physics)=source.physics.as_mut(){
+                    let ground=sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage};
+                    if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;break;}
+                    let w=self.session.progress.weather.conditions();
+                    let road=sop_core::vehicle::RoadConditions{wet:w.wet,snow:w.cover,street_snow:1.-w.cleared,driven:self.game.driving};
+                    ensure!(physics.step(&mut self.game,&ground,controls,road)?,"Source Rapier preflight/step disagreement");
+                }else{self.game.tick(&ground, controls, 1. / 60.);}
                 if self.game.driving && self.game.last_impact.is_finite() {
                     self.haptic_impact = self.haptic_impact.max(self.game.last_impact);
                 }
@@ -647,6 +667,7 @@ impl WebGame {
                 self.steps += 1;
             }
         }
+        let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
         let door_events = self
             .game
             .advance_presentation(if self.game.paused { 0. } else { dt });
@@ -756,3 +777,5 @@ impl WebGame {
         )?)
     }
 }
+
+fn ensure_browser_profile(materials:bool,detailed:bool)->Result<()>{ensure!(!detailed||materials,"Detailed actors require Source materials");Ok(())}
