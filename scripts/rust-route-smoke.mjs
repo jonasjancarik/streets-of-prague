@@ -1,5 +1,6 @@
 import{auditMappedFences,checkMappedFences,waitFences,fenceCapture}from'./rust-mapped-fences-check.mjs';
 import{auditStaticTram,checkStaticTram,staticTramCapture,waitStaticTram}from'./rust-static-tram-check.mjs';
+import{nearestFrontDoor}from'./rust-courier-smoke.mjs';
 import{checkWeather,checkRemainingWeather,weatherStatus,weatherCapture,waitWeather}from'./rust-weather-check.mjs';
 import{auditLandUse,landUseStatus,landUseCapture,waitLandUse,groundLandEye}from'./rust-land-use-check.mjs';
 // Playable native integration, not a performance or audible-loudness qualification.
@@ -58,7 +59,7 @@ const fast = process.argv.includes('--fast')||rapierCheck;
 const gamepadCheck=process.argv.includes('--gamepad-check');
 assert(!gamepadCheck||fast,'controller practical check requires --fast silent fixed-step mode');
 let gamepadReceipt;
-const weatherMore=process.argv.includes('--weather-more');const weatherExpected=weatherMore?'storm':'snow';
+const weatherLive=process.argv.includes('--weather-live');const weatherMore=process.argv.includes('--weather-more');assert(!weatherLive||weatherMore,'live check reuses --weather-more');const weatherExpected=weatherMore?'storm':'snow';
 const weatherCheck=process.argv.includes('--weather-check')||weatherMore;let weatherReceipt=null;const weatherEvidence=()=>weatherCheck?{receipt:weatherReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-weather-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const photoCheck=process.argv.includes('--photo-check');let photoReceipt;
 assert(!photoCheck||fast,'Photo correctness requires --fast silent fixed-step mode');
@@ -734,9 +735,9 @@ try {
   assert(!s.game.driving && !s.game.paused);
   assert.equal(tileAt(...actor(s)), '2_1', 'this route requires actual default Zborovska spawn');
   assert(Math.hypot(s.game.walker.x - 2.7, s.game.walker.y + 184) < .01, 'default walker spawn changed');
-  const hatchStart=seedProfile?[s.game.walker.x-2,s.game.walker.y+5]:[1,-179];
-  assert(Math.hypot(s.game.car.x-hatchStart[0],s.game.car.y-hatchStart[1])<.01,
-    seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');
+  const sourceStock=seedProfile&&s.startup_stock?.committed&&s.startup_stock.profile==='source_stand_at_start';
+  if(sourceStock){const stock=s.startup_stock;assert.equal(stock.context,'saved_foot');assert(!stock.omitted&&stock.selected?.edge);const [x,y,h]=stock.selected.pose;assert(Math.hypot(s.game.car.x-x,s.game.car.y-y)<.003&&Math.abs(wrap(s.game.car.h-h))<1e-8,'Original Hatch does not match the actual Source street selection');record('actual-source-street-start',s);}
+  else{const hatchStart=seedProfile?[s.game.walker.x-2,s.game.walker.y+5]:[1,-179];assert(Math.hypot(s.game.car.x-hatchStart[0],s.game.car.y-hatchStart[1])<.01,seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');}
   if(photoCheck){photoReceipt=await observePhoto({call,capture,record,out,ready});s=await call({op:'status'});}
   if(gamepadCheck){gamepadReceipt=await observePadFoot({call,pad:padFixed.step,capture,record});s=await call({op:'status'});}
   if(asphaltCheck){asphaltReceipt=await checkAsphalt({call,step:steps,shot:capture,mark:record,source:asphaltSource});s=await call({op:'status'});}
@@ -790,7 +791,7 @@ try {
   await capture('cold-top', 'overhead');
   await call({op: 'view', view: 'third'});
   s = await steps({}, 30);
-  s = await steps({throttle: 1}, 45);
+  s = sourceStock?await walkBinsTo(nearestFrontDoor(s),'walked-to-actual-source-hatch-door'):await steps({throttle: 1}, 45);
   assert(s.game.distance_walked > 1, 'ordinary walking did not move');
   record('walked-to-hatch', s);
   await capture('walking-third');
@@ -893,7 +894,7 @@ try {
       binary,binary_sha256:binaryHash,radio:result.receipt,station,trace},null,2));
     console.log(`Passed native real radio controls and saved-station reload: ${out}`);
   } else {
-  s=await parkingTurn(s);
+  if(Math.abs(wrap(s.game.car.h+Math.PI/2))<.15){record('actual-source-hatch-already-faces-south',s);}else{s=await parkingTurn(s);}
   if(gamepadCheck){Object.assign(gamepadReceipt,await observePadDriving({call,pad:padFixed.step,record}));s=await call({op:'status'});}
   const routeStart = [s.game.car.x, s.game.car.y];
   let segment = 0, peakSpeed = 0, binsInspected=false, nextDriveReport=0;
@@ -956,7 +957,7 @@ try {
     s=checked.state;firstPersonReceipt=checked.receipt;
   }
 
-  if(weatherCheck){weatherReceipt=await (weatherMore?checkRemainingWeather:checkWeather)({call,step:steps,shot:capture,mark:record,recreate:deviceLoss?()=>ready('weather-recreated-pages'):null});s=await call({op:'status'});}
+  if(weatherCheck){weatherReceipt=await (weatherMore?checkRemainingWeather:checkWeather)({call,step:steps,shot:capture,mark:record,live:weatherLive,recreate:deviceLoss?()=>ready('weather-recreated-pages'):null});s=await call({op:'status'});}
   const engineBefore = s.audio_preferences.volumes[0];
   assert(engineBefore >= .05, 'fresh default engine setting cannot decrease by five percent');
   s = await call({op: 'audio_settings', action: 'toggle'}); // Same action as F10, not an independent settings path.
@@ -1017,8 +1018,10 @@ try {
   if(weatherCheck){weatherStatus(s,weatherExpected);if(!weatherMore)assert.equal(s.progress.weather.conditions.cover,1);assert.equal(s.audio_preferences.volumes[6],weatherReceipt.weather_gain_after);}
   assert(!s.game.driving && !s.game.paused);
   assert(Math.hypot(s.game.walker.x - foot[0], s.game.walker.y - foot[1]) < .001, 'resume changed saved geographic position');
-  // Source on-foot resume intentionally ignores saved heading.
-  assert.equal(s.game.walker.h, Math.PI / 2);
+  // Source standAtStart chooses the street heading before on-foot resume;
+  // teleportTo preserves it and ignores the saved heading (main.ts746/1898).
+  const resumedHeading=s.startup_stock?.committed?s.startup_stock.selected.pose[2]:Math.PI/2;
+  assert.equal(s.game.walker.h,resumedHeading);
   for (const field of ['clock', 'money', 'health', 'season']) assert.equal(s.progress[field], progress[field], `resume ${field}`);
   assert(Math.abs(s.audio_preferences.volumes[0] - engineAfter) < 1e-12, 'live Engine edit did not survive process reload');
   if(firstPersonCheck) {

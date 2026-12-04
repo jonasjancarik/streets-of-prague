@@ -20,13 +20,9 @@ import {bannerAt} from '../src/lampBanners.ts';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms)),hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const read=(p,max=8*1024*1024)=>{assert(statSync(p).size<=max);return readFileSync(p);};
 const json=(p,v)=>{const s=JSON.stringify(v,null,2);assert(Buffer.byteLength(s)<=16*1024*1024);writeFileSync(p,s);};
-// pursuit is a forward travel-direction controller. For reverse, evaluate its
-// geometry in the actual opposite direction and send the corresponding normal
-// negative throttle/steer. This derived observation never changes runtime state.
+// Same shared ordinary-input controller; reverse never changes observed state.
 export function lampPursuit(s,from,to,reverse){
- const observed=reverse?{...s,game:{...s.game,car:{...s.game.car,h:s.game.car.h+Math.PI}}}:s;
- const result=pursuit(observed,0,from,[to],{cruise:14,turnSpeed:8,arrival:.05,earlyCornerBrake:true});
- return result.input&&reverse?{...result,input:{throttle:-result.input.throttle,steer:-result.input.steer}}:result;
+ return pursuit(s,0,from,[to],{cruise:14,turnSpeed:8,arrival:.05,earlyCornerBrake:true,reverse});
 }
 export function audit(banners=false){
  const data=join(root,'public/data/ujezd_now'),tile=JSON.parse(read(join(data,'tiles/2_1.json'))),raw=gunzipSync(read(join(data,'lamps.bin.gz')),{maxOutputLength:3*1024*1024}),n=raw.readUInt32LE(0);assert.equal(n,1302);assert.equal(raw.length,4+n*9);

@@ -72,17 +72,22 @@ impl App {
             "weather selector is not open"
         );
         self.require_weather_picture()?;
-        if let Some(choice) = self.weather.borrow_mut().input(action) {
+        let choice = self.weather.borrow_mut().input(action);
+        if let Some(choice) = choice {
             match choice {
                 native_weather::Choice::Fixed(kind) => self.progress.weather.set(kind, false),
-                native_weather::Choice::Automatic => self.progress.weather.fixed = false,
+                native_weather::Choice::Automatic => {
+                    self.progress.weather.fixed = false;
+                    self.progress.weather.live = false;
+                }
+                native_weather::Choice::Live => self.progress.weather.request_live(),
             }
         }
+        self.poll_live_weather();
         self.sync_audio_state();
         Ok(())
     }
     pub(super) fn update_weather_conditions(&mut self, dt: f64) -> Result<()> {
-        ensure!(!self.progress.weather.live, "unsupported weather producer");
         self.weather.borrow_mut().update_conditions(
             &mut self.progress.weather,
             self.progress.clock.t,
@@ -177,12 +182,33 @@ impl App {
             self.sky_state.as_ref().context("weather actual sky")?,
         )?)
     }
+    pub(super) fn poll_live_weather(&mut self) {
+        let enabled = self.progress.weather.live
+            && !self.progress.weather.fixed
+            && !self.menu_loading
+            && self.pending_restore.is_none()
+            && self.cold_startup.is_none();
+        if let Some(stream) = &self.streaming {
+            self.live_weather.request(
+                self.scene_epoch,
+                enabled,
+                !self.suspended && !self.occluded,
+                stream.navigation.drive.budget(),
+                &self.runtime,
+                self.proxy.clone(),
+            );
+        } else {
+            self.live_weather.cancel();
+        }
+    }
     pub(super) fn weather_status(&self) -> serde_json::Value {
         let mut status = self
             .weather
             .borrow()
             .status(self.progress.weather.conditions());
         status["kind"] = serde_json::json!(self.progress.weather.kind());
+        status["live"] = self.progress.weather.live.into();
+        status["live_http"] = self.live_weather.status();
         status["fixed"] = serde_json::json!(self.progress.weather.fixed);
         status["ready"] = serde_json::json!(
             self.gpu

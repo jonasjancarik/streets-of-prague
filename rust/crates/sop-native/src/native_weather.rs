@@ -3,11 +3,17 @@
 use anyhow::{Result, ensure};
 use sop_app::persistence::preferences::Lang;
 use sop_core::weather::{Conditions, Kind};
+pub fn wall_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0., |t| t.as_secs_f64() * 1000.)
+}
 pub const CELLS: usize = 36;
 pub const COVER_BYTES: usize = CELLS * CELLS * 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Automatic,
+    Live,
     Fixed(Kind),
 }
 pub const CHOICES: [Option<Kind>; 7] = [
@@ -42,9 +48,9 @@ pub struct State {
     row: usize,
     pub pending: bool,
     pub samples: u64,
-    lines: [String; 11],
+    lines: [String; 12],
     hud: [String; 14],
-    cache: Option<(Lang, usize, Kind, bool, bool)>,
+    cache: Option<(Lang, usize, Kind, bool, bool, bool)>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -99,7 +105,14 @@ impl State {
         if dt == 0. && real == 0. && weather.last_at() == clock {
             return Ok(());
         }
-        weather.update(dt, clock, real, 0., season, || self.lightning(real))?;
+        weather.update(
+            dt,
+            clock,
+            real,
+            if weather.live { wall_ms() } else { 0. },
+            season,
+            || self.lightning(real),
+        )?;
         Ok(())
     }
     pub fn advance(&mut self, dt: f64) -> Result<()> {
@@ -117,9 +130,11 @@ impl State {
         self.revision = u64::MAX;
         self.pending = true;
     }
-    pub fn enter(&mut self, kind: Kind, fixed: bool) {
+    pub fn enter(&mut self, kind: Kind, fixed: bool, live: bool) {
         self.open = true;
-        self.selected = if fixed {
+        self.selected = if live {
+            7
+        } else if fixed {
             CHOICES.iter().position(|v| *v == Some(kind)).unwrap_or(1)
         } else {
             0
@@ -132,16 +147,20 @@ impl State {
         }
         match action {
             Action::Close => self.open = false,
-            Action::Up => self.selected = (self.selected + 6) % 7,
-            Action::Down => self.selected = (self.selected + 1) % 7,
+            Action::Up => self.selected = (self.selected + 7) % 8,
+            Action::Down => self.selected = (self.selected + 1) % 8,
             Action::Activate => {
-                return Some(CHOICES[self.selected].map_or(Choice::Automatic, Choice::Fixed));
+                return Some(if self.selected == 7 {
+                    Choice::Live
+                } else {
+                    CHOICES[self.selected].map_or(Choice::Automatic, Choice::Fixed)
+                });
             }
         }
         None
     }
-    pub fn rows(&mut self, lang: Lang, current: Kind, fixed: bool) -> &[String] {
-        let key = (lang, self.selected, current, self.pending, fixed);
+    pub fn rows(&mut self, lang: Lang, current: Kind, fixed: bool, live: bool) -> &[String] {
+        let key = (lang, self.selected, current, self.pending, fixed, live);
         if self.cache == Some(key) {
             return &self.lines;
         }
@@ -153,9 +172,9 @@ impl State {
         self.lines[0].push_str(if cs { "POČASÍ" } else { "WEATHER" });
         if self.pending {
             self.lines[1].push_str(if cs {
-                "PŘIPRAVUJE SE OCHRANA PŘED SRÁŽKAMI"
+                "POČASÍ SE NAČÍTÁ"
             } else {
-                "PRECIPITATION EXPOSURE IS PREPARING"
+                "WEATHER LOADING"
             });
         }
         let names = if cs {
@@ -167,6 +186,7 @@ impl State {
                 "Bouřka",
                 "Mlha",
                 "Sníh",
+                "Živě",
             ]
         } else {
             [
@@ -177,22 +197,29 @@ impl State {
                 "Thunderstorm",
                 "Mist",
                 "Snow",
+                "Live",
             ]
         };
         for (i, name) in names.into_iter().enumerate() {
             let line = &mut self.lines[i + 2];
             line.push_str(if i == self.selected { " - " } else { "   " });
             line.push_str(name);
-            if (fixed && CHOICES[i] == Some(current)) || (!fixed && CHOICES[i].is_none()) {
+            if (i == 7 && live)
+                || (i < 7
+                    && !live
+                    && ((fixed && CHOICES[i] == Some(current)) || (!fixed && CHOICES[i].is_none())))
+            {
                 line.push_str(" *");
             }
         }
-        self.lines[9].push_str(if cs {
+        self.lines[10].push_str(if cs {
             "ŠIPKY VÝBĚR - ENTER ZVOLIT"
         } else {
             "UP DOWN SELECT - ENTER CHOOSE"
         });
-        self.lines[10].push_str(if cs {
+        self.lines[11].push_str(if live {
+            "OPEN-METEO.COM · CC BY 4.0"
+        } else if cs {
             "ESC ZPĚT - VOLBA SE UKLÁDÁ S HROU"
         } else {
             "ESC BACK - SAVED WITH THE GAME"
@@ -348,19 +375,21 @@ mod tests {
     #[test]
     fn selectors_admit_all_source_modes_and_keep_czech_prompts() {
         let mut s = State::default();
-        s.enter(Kind::Clear, true);
+        s.enter(Kind::Clear, true, false);
         s.selected = 4;
         assert_eq!(s.input(Action::Activate), Some(Choice::Fixed(Kind::Storm)));
+        s.selected = 7;
+        assert_eq!(s.input(Action::Activate), Some(Choice::Live));
         s.selected = 0;
         assert_eq!(s.input(Action::Activate), Some(Choice::Automatic));
         s.selected = 3;
         assert_eq!(s.input(Action::Activate), Some(Choice::Fixed(Kind::Rain)));
         assert!(
-            s.rows(Lang::Cs, Kind::Rain, true)
+            s.rows(Lang::Cs, Kind::Rain, true, false)
                 .iter()
                 .all(|r| r.chars().count() <= 48)
         );
-        assert!(s.rows(Lang::Cs, Kind::Rain, true)[0].contains("POČASÍ"));
+        assert!(s.rows(Lang::Cs, Kind::Rain, true, false)[0].contains("POČASÍ"));
         s.pending = true;
         let compact = ["CLOCK AND MONEY".into(), "CONTROLS".into(), "SAVE".into()];
         assert_eq!(s.hud(&compact, Lang::Cs, Conditions::default()), &compact);

@@ -263,10 +263,10 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
     scene.set_r2_walker_support(Some(([van.car.x,van.car.y],[0.,0.]))).unwrap();
     let vm=pose(&van.car,&van.support,&tile.world);
     scene.prepare_r2_support_original(None,Some((&van.car,vm))).unwrap();
-    assert_eq!(scene.prepare_r2_trunks_original(1,Some(&trees),None,&input,Some((&van.car,vm)),&std::array::from_fn(|_|None)).unwrap(),None);
+    assert_eq!(scene.prepare_r2_trunks_original(1,Some(&trees),None,&input,Some((&van.car,vm)),&Vec::new()).unwrap(),None);
     scene.prepare_r2_original(1,None,&input).unwrap();
     scene.prepare_r2_owned_original(1,id,&van.car,vm,None).unwrap();
-    scene.run_r2_without_original(1,Some((id,&mut van.car,None)),&input,Default::default(),&mut std::array::from_fn(|_|None)).unwrap();
+    scene.run_r2_without_original(1,Some((id,&mut van.car,None)),&input,Default::default(),&mut Vec::new()).unwrap();
     scene.take_r2_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
     assert_eq!(scene.steps(),steps+1);
     assert_eq!(scene.r2_contacts_stamp().unwrap(),(1,steps+1));
@@ -277,7 +277,7 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
     // than resurrecting the retired Original from its logical storage.
     scene.retire_r2_car(1,Some(id)).unwrap();
     scene.prepare_r2_original(1,None,&input).unwrap();
-    scene.run_r2_without_original(1,None,&input,Default::default(),&mut std::array::from_fn(|_|None)).unwrap();
+    scene.run_r2_without_original(1,None,&input,Default::default(),&mut Vec::new()).unwrap();
     scene.take_r2_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
     assert_eq!(scene.steps(),steps+2);
     assert!(scene.r2_body().is_none()&&scene.r2_owned_id().is_none());
@@ -290,7 +290,7 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
         cold.prepare_r2_original(1,None,&input).unwrap();
         assert!(cold.r2_body().is_none());
         let bodies=cold.backend.world.bodies.len();
-        cold.run_r2_without_original(1,None,&input,Default::default(),&mut std::array::from_fn(|_|None)).unwrap();
+        cold.run_r2_without_original(1,None,&input,Default::default(),&mut Vec::new()).unwrap();
         cold.take_r2_prop_impacts(1).unwrap();cold.acknowledge_r2(1).unwrap();
         assert_eq!((cold.steps(),cold.backend.world.bodies.len()),(1,bodies));
         assert!(cold.r2_body().is_none());
@@ -541,14 +541,14 @@ fn ridden_vehicle_home(car:Car){
     for _ in 0..120 {
         let hm=pose(&hatch,&hs,&tile.world);let bm=pose(&bike.car,&bike.support,&tile.world);
         let intent=Some(crate::native_physics::driver::Intent::Traffic(sop_core::traffic::MotionIntent{target:[bike.car.x,bike.car.y+4.],heading:std::f64::consts::FRAC_PI_2,speed:4.,braking:false}));
-        let mut prepared=std::array::from_fn(|_|None);prepared[0]=Some(super::super::ridden::Prepared{vehicle:&bike,matrix:bm,intent});
+        let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&bike,matrix:bm,intent});
         scene.set_r2_ridden_footprints(&prepared).unwrap();assert_eq!(scene.prepare_r2_trunks_ridden(1,Some(&trees),&hatch,hm,&input,None,&prepared).unwrap(),None);scene.prepare_r2(1,&hatch,hm,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
         let h=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().next().unwrap().bike.body();
         if scene.steps()==0 && let Some(class)=class {let status=scene.r2_status();let id=serde_json::to_value(id).unwrap();assert_eq!(status["nearby_sedans"].as_array().unwrap().iter().any(|n|n["id"]==id),class==FourWheelClass::Sedan);let road=status["nearby_four_wheel"].as_array().unwrap().iter().find(|n|n["id"]==id).unwrap();assert_eq!(road["class"],class.body_key());assert_eq!(road["readback"]["wheel_count"],4);assert_eq!(road["readback"]["mass"],mass);}
         if let Some(old)=handle{assert_eq!(h,old);}handle=Some(h);
         assert!((scene.backend.world.bodies[h].mass()-mass).abs()<1e-10);
         assert!(!scene.r2.as_ref().unwrap().proxies.snapshots().any(|p|p.key==actors::Key::Car(Some(id))));
-        let mut bodies=std::array::from_fn(|_|None);bodies[0]=Some(super::super::ridden::Input{vehicle:&mut bike,matrix:bm,intent});
+        let mut bodies=super::super::ridden::empty_inputs();bodies[0]=Some(super::super::ridden::Input{vehicle:&mut bike,matrix:bm,intent});
         let before=scene.steps();scene.run_r2_pair_ridden(1,&mut hatch,None,None,&input,Default::default(),&mut bodies).unwrap();assert_eq!(scene.steps(),before+1);
         solved|=scene.r2_contacts().any(|c|c.already_solved&&c.key==actors::Key::Car(Some(id))&&c.closing_speed>1.);
         assert!(bike.car.speed()<20.,"finite90kg Bike exploded: {}",bike.car.speed());
@@ -568,7 +568,7 @@ fn ridden_vehicle_home(car:Car){
     // Missing collider IR publishes demand without adding/advancing a body.
     let mut support=Support::default();support.track(&*tile.world,1.8,-60.);
     let mut next=CityVehicle::from_restored_cycle(&budget,&ids,Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1.8,-60.,std::f64::consts::FRAC_PI_2).unwrap(),support,"#12AbEF").unwrap();next.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
-    let nm=pose(&next.car,&next.support,&tile.world);let mut pending=std::array::from_fn(|_|None);pending[0]=Some(super::super::ridden::Prepared{vehicle:&next,matrix:nm,intent:None});
+    let nm=pose(&next.car,&next.support,&tile.world);let mut pending=super::super::ridden::empty_prepared();pending[0]=Some(super::super::ridden::Prepared{vehicle:&next,matrix:nm,intent:None});
     let before=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len());scene.set_r2_ridden_footprints(&pending).unwrap();
     assert!(matches!(scene.prepare_r2_support(&hatch,hm,Some((&bike.car,bm))),Err(Error::Support(TileId(2,2)))));
     assert!(scene.support_demands().any(|d|d.tile==TileId(2,2)&&d.required));assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len()),before);assert!(ids.is_live(next.id()));
@@ -602,11 +602,11 @@ fn sedan_intrinsic_on_actual_world(drop:bool){
         let hm=pose(&hatch,&hs,&tile.world);let mut sm=pose(&sedan.car,&sedan.support,&tile.world);
         // Controlled CPU drop above the real prepared street, not an ordinary-control receipt.
         if drop&&scene.steps()==0{sm[3][1]+=2.;}
-        let mut prepared=std::array::from_fn(|_|None);prepared[0]=Some(super::super::ridden::Prepared{vehicle:&sedan,matrix:sm,intent:None});
+        let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&sedan,matrix:sm,intent:None});
         scene.set_r2_ridden_footprints(&prepared).unwrap();
         assert_eq!(scene.prepare_r2_trunks_ridden(1,Some(&trees),&hatch,hm,&input,None,&prepared).unwrap(),None);
         scene.prepare_r2(1,&hatch,hm,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();
-        let mut bodies=std::array::from_fn(|_|None);bodies[0]=Some(super::super::ridden::Input{vehicle:&mut sedan,matrix:sm,intent:None});
+        let mut bodies=super::super::ridden::empty_inputs();bodies[0]=Some(super::super::ridden::Input{vehicle:&mut sedan,matrix:sm,intent:None});
         scene.run_r2_pair_ridden(1,&mut hatch,None,None,&input,Default::default(),&mut bodies).unwrap();
         let status=scene.r2_status();let events=status["npc_prop_impacts"]["intrinsic"].as_array().unwrap();
         if !events.is_empty(){assert!(scene.acknowledge_r2(1).is_err());}
@@ -744,7 +744,7 @@ fn actual_police_source_handoff_keeps_3d_motion_one_body_contacts_and_safe_retur
         ..Default::default()
     })));
     {
-        let mut prepared = std::array::from_fn(|_| None);
+        let mut prepared = super::super::ridden::empty_prepared();
         prepared[0] = Some(super::super::ridden::Prepared {
             vehicle: &police,
             matrix: pm,
@@ -806,7 +806,7 @@ fn actual_police_source_handoff_keeps_3d_motion_one_body_contacts_and_safe_retur
         } else {
             pm
         };
-        let mut prepared = std::array::from_fn(|_| None);
+        let mut prepared = super::super::ridden::empty_prepared();
         prepared[0] = Some(super::super::ridden::Prepared {
             vehicle: &police,
             matrix: pm,
@@ -815,7 +815,7 @@ fn actual_police_source_handoff_keeps_3d_motion_one_body_contacts_and_safe_retur
         scene.set_r2_ridden_footprints(&prepared).unwrap();
         scene.prepare_r2(1, &hatch, hm, &input).unwrap();
         scene.prepare_r2_ridden(1, &prepared, &[]).unwrap();
-        let mut leased = std::array::from_fn(|_| None);
+        let mut leased = super::super::ridden::empty_inputs();
         leased[0] = Some(super::super::ridden::Input {
             vehicle: &mut police,
             matrix: pm,

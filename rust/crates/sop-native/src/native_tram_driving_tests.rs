@@ -53,7 +53,7 @@ fn actual_driver(){
     let assets=Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
     let mut scene=crate::native_physics::Scene::new(7,owner.prepared.index.clone(),assets,crate::native_physics::Limits{shape_bytes:crate::native_physics::R2_SHAPE_BYTES,..Default::default()}).unwrap();
     scene.configure_r2_budget().unwrap();scene.prepare_r2_original(7,None,&input).unwrap();
-    let mut riders=std::array::from_fn(|_|None);scene.run_r2_without_original(7,None,&input,Default::default(),&mut riders).unwrap();
+    let mut riders=Vec::new();scene.run_r2_without_original(7,None,&input,Default::default(),&mut riders).unwrap();
     assert_eq!(scene.steps(),1);assert!(scene.status().owned_bytes<=crate::native_physics::R2_OWNER_RECORD_BYTES);
     let actual=scene.r2_status();
     for row in input.iter(){

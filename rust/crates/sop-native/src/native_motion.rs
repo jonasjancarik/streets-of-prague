@@ -362,7 +362,7 @@ pub struct NativeMotion {
     tram_cursor:Option<trams::Cursor>,
     external_contacts:Vec<Option<CarContact>>,
     external_scratch:Vec<Option<CarContact>>,
-    external_falls:[Option<(CityActorId,[f64;2])>;contact_capacity::ACTORS],
+    external_falls:Vec<Option<(CityActorId,[f64;2])>>,
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="R2 contact admission is an opt-in feature; default collision path is unchanged"))]
     last_external:Option<(u64,u64)>,
     loose: Vec<LooseVehicle>,
@@ -416,7 +416,7 @@ impl NativeMotion {
             car_cursor:None,standing_cursor:None,tram_cursor:None,
             external_contacts:vec![None;32],
             external_scratch:vec![None;32],
-            external_falls:[None;contact_capacity::ACTORS],
+            external_falls:vec![None;32],
             last_external:None,
             loose,
             indices,
@@ -600,6 +600,7 @@ impl NativeMotion {
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Initial migrated-pair consumer is opt-in R2"))]
     pub fn prepare_external_capacity(&mut self)->Result<(),Error>{
         if self.has_external_contacts(){return Err(Error::Sequence);}
+        if self.external_falls.len()<contact_capacity::CARS{self.external_falls.try_reserve_exact(contact_capacity::CARS-self.external_falls.len()).map_err(|_|Error::Limit)?;self.external_falls.resize(contact_capacity::CARS,None);}
         if self.external_contacts.capacity()<EXTERNAL_CONTACT_CAPACITY{self.external_contacts.try_reserve_exact(EXTERNAL_CONTACT_CAPACITY-self.external_contacts.len()).map_err(|_|Error::Limit)?;}
         if self.external_contacts.capacity()>EXTERNAL_CONTACT_CAPACITY{return Err(Error::Limit);}
         if self.external_scratch.capacity()<EXTERNAL_CONTACT_CAPACITY{self.external_scratch.try_reserve_exact(EXTERNAL_CONTACT_CAPACITY-self.external_scratch.len()).map_err(|_|Error::Limit)?;}
@@ -671,7 +672,7 @@ impl NativeMotion {
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Same-Scene native Bike fall delivery"))]
     pub fn queue_external_falls(&mut self,owner:u64,sequence:u64,falls:impl Iterator<Item=(CityActorId,[f64;2])>)->Result<(),Error>{
         if self.last_external!=Some((owner,sequence))||self.external_falls.iter().any(Option::is_some){return Err(Error::Sequence);}
-        let mut next=[None;contact_capacity::ACTORS];for (n,(id,v))in falls.enumerate(){if n==next.len()||!v.into_iter().all(f64::is_finite)||next[..n].iter().flatten().any(|(i,_)|*i==id){return Err(Error::Limit);}next[n]=Some((id,v));}self.external_falls=next;Ok(())
+        let mut next=vec![None;self.external_falls.len()];for (n,(id,v))in falls.enumerate(){if n==next.len()||!v.into_iter().all(f64::is_finite)||next[..n].iter().flatten().any(|(i,_)|*i==id){return Err(Error::Limit);}next[n]=Some((id,v));}self.external_falls=next;Ok(())
     }
     pub fn events(&self) -> &[ContactEvent] {
         &self.events
@@ -686,7 +687,7 @@ impl NativeMotion {
         self.counters
     }
     pub fn scratch_bytes(&self) -> usize {
-        64 + std::mem::size_of::<Option<continuation::Cursor>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<trams::Cursor>>() + std::mem::size_of_val(&self.last_funicular) + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<CarContact>>()
+        64 + std::mem::size_of::<Option<continuation::Cursor>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<trams::Cursor>>() + std::mem::size_of_val(&self.last_funicular) + (self.external_contacts.capacity()+self.external_scratch.capacity())*std::mem::size_of::<Option<CarContact>>() + self.external_falls.capacity()*std::mem::size_of::<Option<(CityActorId,[f64;2])>>()
             + self.loose.capacity() * std::mem::size_of::<LooseVehicle>()
             + self.indices.capacity() * std::mem::size_of::<Option<usize>>()
             + (self.done.capacity() + self.seen.capacity())
