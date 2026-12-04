@@ -1,6 +1,10 @@
 //! Source AI intent for a separately owned physical mover. No body advancement.
 use super::*;
 
+// Source Traffic gives a scheduled bus this body-centre offset from its
+// rear-lane route reference. Readback projects the actual same-body reference.
+pub(super) const BUS_ROUTE_OFFSET: f64 = 6. * 0.42;
+
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct MotionIntent {
     pub target: [f64; 2],
@@ -13,7 +17,17 @@ impl Agent {
     /// ordinary AI update. This read-only initial intent consumes no RNG/time.
     pub fn motion_intent(&self) -> MotionIntent {
         self.controller.motion_intent.unwrap_or_else(|| {
-            let p = self.route.lookahead(2. + self.speed * 0.4).p;
+            let p = self
+                .route
+                .lookahead(
+                    2. + self.speed * 0.4
+                        + if self.bus.is_some() {
+                            BUS_ROUTE_OFFSET
+                        } else {
+                            0.
+                        },
+                )
+                .p;
             MotionIntent {
                 target: [p.x + p.ang.sin() * self.off, p.y - p.ang.cos() * self.off],
                 heading: p.ang,
@@ -29,6 +43,13 @@ impl Agent {
 pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, NetworkError> {
     let c = &a.vehicle.car;
     let head = &a.route.legs()[0];
+    let offset = if a.bus.is_some() {
+        BUS_ROUTE_OFFSET
+    } else {
+        0.
+    };
+    let x = c.x - c.h.cos() * offset;
+    let y = c.y - c.h.sin() * offset;
     let count = a
         .route
         .legs()
@@ -39,7 +60,7 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     if count > point_limit {
         return Err(NetworkError::Limit("external route work"));
     }
-    let p = crate::network::project(head.path(), c.x, c.y, head.start(), head.end());
+    let p = crate::network::project(head.path(), x, y, head.start(), head.end());
     if !p.d.is_finite() {
         return Err(NetworkError::Invalid("external route projection"));
     }
@@ -47,8 +68,8 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     if let Some(next) = a.route.legs().get(1) {
         let end = head.path().at(head.end());
         let reach = 2. + c.speed() / 60.;
-        if (c.x - end.x).hypot(c.y - end.y) <= reach {
-            let q = crate::network::project(next.path(), c.x, c.y, next.start(), next.end());
+        if (x - end.x).hypot(y - end.y) <= reach {
+            let q = crate::network::project(next.path(), x, y, next.start(), next.end());
             if q.d < p.d && q.s > next.start() {
                 station = head.end() + q.s.clamp(next.start(), next.end()) - next.start();
             }

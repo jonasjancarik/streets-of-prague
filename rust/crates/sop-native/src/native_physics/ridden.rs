@@ -1,5 +1,5 @@
 //! Retained Source Bike/Motos and player-admitted road profiles in the SAME world;
-//! Source AI supplies intent. Bus admission remains the separate owned-only path.
+//! Source AI supplies intent, including the authentic scheduled Bus/Minibus.
 //! No actor constructor, lease owner, second step, pose servo or velocity clamp.
 use super::{owned::Controller, *};
 use sop_core::{
@@ -233,13 +233,15 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
     if car.two_wheel().is_some() && car.cycle_rider().is_none() {
         return Ok(None);
     }
+    let bus = sop_core::traffic::CityVehicle::supported_bus_body(car);
+    let forward = car.vx * car.h.cos() + car.vy * car.h.sin();
     if !i
         .target
         .into_iter()
         .chain([i.heading, i.speed])
         .all(f64::is_finite)
         || i.speed < 0.
-        || i.speed > car.vmax()
+        || i.speed > car.vmax() && !(bus && i.speed <= forward)
     {
         return Err(Error::Invalid);
     }
@@ -266,6 +268,15 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         return Err(Error::Invalid);
     }
     let steer = (2. * wheelbase * error.sin() / distance.max(1.5)).atan() / limit;
+    if bus {
+        // Source already rate-limits its requested speed from this actual
+        // forward readback. Applying the player's soft cap a second time would
+        // reduce the genuine1.2m/s² bus acceleration to almost idle.
+        let spec=car.four_wheel().ok_or(Error::ForeignSource)?.physical_spec;
+        let acceleration=(i.speed-forward)/DT;
+        let pedal=acceleration/if acceleration>=0.{spec.accel}else{spec.brake};
+        return Ok(Some(Controls{throttle:pedal.clamp(-1.,1.),steer:steer.clamp(-1.,1.),handbrake:i.speed==0.,..Default::default()}));
+    }
     Ok(Some(Controls {
         throttle: if i.speed > 0.05 { 1. } else { 0. },
         steer: steer.clamp(-1., 1.),
@@ -277,7 +288,7 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
 pub(crate) fn admitted(car:&Car)->bool{
     live_burn_profile(car)||responder_profile(car) || (car.physical.is_none() && match car.kind(){
         sop_core::driving::VehicleKind::TwoWheel(_)=>true,
-        sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car),
+        sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car)||sop_core::traffic::CityVehicle::supported_bus_body(car),
     })
 }
 fn admitted_for(car:&Car,epoch:u64,id:CityActorId)->bool{
@@ -309,12 +320,28 @@ mod tests{
     }
     #[test]
     fn actual_hatch_finite_contact_retains_body_mass_and_ejected_peer(){for name in [None,Some("Schade|Vima|1.2"),Some("Dalmaji|Kuro|1.6 D")]{finite_road_moto_pair(sop_core::vehicle::FourWheelClass::Hatch,name);}}
+    #[test]
+    fn canonical_bus_minibus_share_finite_mass_contact_and_ejection_path(){
+        // Existing primitive contact setup, with both genuine service profiles.
+        // This is not a recorded Bus/Minibus trajectory or a second corpus.
+        for class in [sop_core::vehicle::FourWheelClass::Bus,sop_core::vehicle::FourWheelClass::Minibus]{
+            let mut car=Car::from_profile(sop_core::vehicle::profile(class,None).unwrap(),0.,0.,0.).unwrap();
+            let intent=|speed|Some(Intent::Traffic(sop_core::traffic::MotionIntent{target:[10.,0.],heading:0.,speed,braking:false}));
+            let first=controls(&car,intent(1.2*DT)).unwrap().unwrap();
+            assert!(first.throttle>0.&&!first.handbrake&&first.cap.is_none(),"positive Source acceleration must release the stop brake");
+            car.vx=30.;let before=(car.x,car.vx,car.damage);
+            let brake=controls(&car,intent(30.-9.*DT)).unwrap().unwrap();
+            assert!(brake.throttle<0.&&brake.cap.is_none());assert_eq!((car.x,car.vx,car.damage),before,"post-contact overspeed is braked through pedals, never clamped");
+            finite_road_moto_pair(class,None);
+        }
+    }
     fn finite_road_moto_pair(class:sop_core::vehicle::FourWheelClass,name:Option<&str>){
         use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle};
         use rapier3d_f64::{prelude::ColliderBuilder,math::Vector};
         let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,4).unwrap();
         let car=Car::from_profile(vehicle::profile(class,name).unwrap(),-4365.344428791128,2333.5966250844263,0.2625).unwrap();
-        let mut sedan=CityVehicle::from_restored_four_wheel(&graph,&ids,car,Support::default(),"#123456").unwrap();
+        let paint=if matches!(class,sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus){CityVehicle::SOURCE_BUS_PAINT}else{"#123456"};
+        let mut sedan=CityVehicle::from_restored_four_wheel(&graph,&ids,car,Support::default(),paint).unwrap();
         let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Moto,-4367.114052558466,2335.566699666949,-1.4664054016347992).unwrap();
         let mut moto=CityVehicle::from_restored_cycle(&graph,&ids,car,Support::default(),"#123456").unwrap();moto.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
         sedan.car.vx= -5.042222050720968;sedan.car.vy=27.005093989191813;moto.car.vx=0.16432528072982677;moto.car.vy= -1.5684115901058249;
