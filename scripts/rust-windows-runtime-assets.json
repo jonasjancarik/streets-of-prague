@@ -121,6 +121,8 @@
     }
   },
   "preparations": {
+    "funicularService": {"kind":"funicular-service","target":"assets/native/funicular-v1.bin","groups":[],"reader":"native_funicular.rs: complete SOPFUNI1 canonical bank and exact map index"},
+    "ferryService": {"kind":"ferry-service","target":"assets/native/ferry-service-v1.bin","groups":[],"reader":"native_ferries.rs: complete SOPFER01 canonical bank and exact river.json"},
     "tramService": {"kind":"tram-service","target":"assets/native/tram-services-v2.bin","groups":["tramService"],"reader":"native_tram_assets.rs SOPTRAM1 v1/v2 complete models and all actual lines.json route/headsign bindings"},
     "facades": {
       "kind": "facade-tiles",
