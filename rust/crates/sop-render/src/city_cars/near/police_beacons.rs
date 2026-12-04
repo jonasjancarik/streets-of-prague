@@ -2,8 +2,8 @@
 use super::*;
 #[repr(C)]
 #[derive(Clone,Copy,bytemuck::Pod,bytemuck::Zeroable)]
-pub(super) struct Beacon{pub pose:u32,pub left:f32,pub right:f32,pub pad:u32}
-pub(super) const LIT_CARS:usize=16; // Source LAMPS64 / four Police BARS.
+pub(super) struct Beacon{pub pose:u32,pub bar:u32,pub pad:[u32;2]}
+pub(super) const LAMPS:usize=64; // Source counts only actual lit LED faces.
 pub(super) fn code(profile:Option<SourceProfile>)->Result<String>{
  let mut code=shader(profile)?;code.push_str(include_str!("police_beacons.wgsl"));
  code.push_str(if profile==Some(SourceProfile::BaseLightingAtmosphereNoPost){"\nfn police_fog(v:vec4<f32>,d:f32)->vec4<f32>{return source_apply_fog(v,d);}"}else{"\nfn police_fog(v:vec4<f32>,d:f32)->vec4<f32>{return v;}"});Ok(code)

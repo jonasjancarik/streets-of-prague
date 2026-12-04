@@ -1420,6 +1420,7 @@ impl App {
         serde_json::json!({"kind":self.game.car.logical_key(),
             "controlled":self.game.driving&&self.player_vehicle.city_id().is_some(),
             "source_police_taken":self.player_vehicle.source_police_taken(),
+            "legacy_solver":self.game.car.physical.is_some(),
             "phase":self.player_vehicle.phase(),
             "presentation":self.controlled_view.status(),
             "restored_radio":self.radio_remembered.as_ref().map(|(key,station,_)|serde_json::json!({"key":key,"station":station})),

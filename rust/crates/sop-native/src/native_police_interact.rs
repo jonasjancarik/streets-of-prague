@@ -3,6 +3,8 @@ use crate::*;
 impl App {
  pub(crate) fn police_key(&mut self,key:KeyCode)->bool{
   if key!=KeyCode::KeyX||self.game.car.burnt==Some(true)||!self.game.driving||self.player_vehicle.city_id().is_none()||!sop_core::traffic::CityVehicle::supported_police_body(&self.game.car){return false}
+  #[cfg(feature="rapier-physics")]
+  if self.r2_prefix.is_some(){return true}
   if self.city_continuation.is_some()||self.game.paused||self.game.boarding.active(){return true}
   use sop_core::driving::Beacon;self.game.car.beacon=Some(match self.game.car.beacon.unwrap_or(Beacon::Lights){Beacon::Lights=>Beacon::Siren,Beacon::Siren=>Beacon::Off,Beacon::Off=>Beacon::Lights});true
  }
@@ -21,6 +23,8 @@ impl App {
   if let Some(owner)=&self.medical.owner{for r in owner.rigs(){inspect(Some(r.vehicle.id()),&r.vehicle.car,&r.vehicle.support)?;}}
   if let Some(owner)=&self.fire.owner{for r in owner.rigs(){inspect(Some(r.vehicle.id()),&r.vehicle.car,&r.vehicle.support)?;}}
   let Some(id)=selected else{return Ok(false)};
+  #[cfg(feature="rapier-physics")]
+  if self.r2_prefix.is_some(){return Ok(true)}
   if self.carried_bag.carried().is_none()&&self.cycle_contacts.as_ref().is_some_and(|c|c.bags().iter().any(|b|(b.x-at[0]).hypot(b.y-at[1])<2.&&(b.x-at[0]).hypot(b.y-at[1])<=best)){return Ok(false)}
   anyhow::ensure!(self.options.rapier_r2&&gpu.renderer.police_cars_ready(&police.assets().bodies),"actual Police finite body/cabin preparing");
   if self.player_vehicle.original_present()&&self.player_vehicle.retained_transform(native_motion::Key::Foreground).is_none(){self.player_vehicle.prepare_original(&mut self.game,&world).map_err(|e|anyhow::anyhow!("Police Original: {e:?}"))?;}

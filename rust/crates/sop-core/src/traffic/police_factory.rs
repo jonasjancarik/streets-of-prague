@@ -98,7 +98,7 @@ pub struct RoadblockConstructors {
 /// Source Car constructor always draws paintRoll, including an explicit colour.
 /// Only exact CITY_WHITE selects the City body; all other explicit strings use Silver.
 pub fn source_police_profile(colour:Option<&str>,random:&mut dyn FnMut()->f64)->Result<(crate::vehicle::Profile,crate::police::Livery),NetworkError>{
- let roll=sample(random)?;let city=colour.map_or(roll>=0.65,|v|v==crate::police::Livery::City.paint());
+ let roll=sample(random)?;let city=colour.filter(|v|!v.is_empty()).map_or(roll>=0.65,|v|v==crate::police::Livery::City.paint());
  let livery=if city{crate::police::Livery::City}else{crate::police::Livery::Silver};
  let profile=crate::vehicle::profile_with_style(FourWheelClass::Police,livery.style(),None).ok_or(NetworkError::Invalid("Source police profile"))?;
  Ok((profile,livery))
@@ -200,11 +200,11 @@ mod player_tests {
         let (car,support,owner)=actual.into_parts();let mut actual=owner.join(car,support);
         assert_eq!(actual.id(),id);assert_eq!(actual.car.mass(),mass);assert!(actual.police_body_key().unwrap().ram);
         assert!(!actual.finish_source_police_take().unwrap(),"cancel/remount cannot steal the same object twice");drop(actual);assert!(!ids.is_live(id));
-        for colour in [None,Some("#e9ebe7"),Some("#E9EBE7"),Some("#123456")] {
+        for colour in [None,Some(""),Some("#e9ebe7"),Some("#E9EBE7"),Some("#123456")] {
             let mut draws=0;
             let (profile,livery)=source_police_profile(colour,&mut||{draws+=1;0.9}).unwrap();
             assert_eq!(draws,1,"explicit colour still consumes the actual Source paintRoll");
-            assert_eq!(livery,if colour.is_none()||colour==Some("#e9ebe7"){crate::police::Livery::City}else{crate::police::Livery::Silver});
+            assert_eq!(livery,if colour.is_none()||colour==Some("")||colour==Some("#e9ebe7"){crate::police::Livery::City}else{crate::police::Livery::Silver});
             let budget=crate::network::GraphBudget::new(Default::default());
             let ids=CityIds::new(&budget,4).unwrap();
             let mut car=Car::from_profile(profile,0.,0.,0.).unwrap();

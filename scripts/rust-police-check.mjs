@@ -320,7 +320,7 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
   let stopped=0;while(!s.police.arrest.active&&speed(s)>.1&&stopped<600){s=await step({handbrake:true},1);stopped++;}assert(speed(s)<.1||s.police.arrest.active,'ordinary Hatch did not stop');
   let elapsed=0,recovered=false,officer=null,trap=null,reposition=null;const phases=[];const arrestUntil=Date.now()+150000;
   while(s.police.arrest.busted===0||s.police.arrest.active){assert(Date.now()<arrestUntil&&elapsed<10800,'real officer/arrest arrival did not complete');const p=police(s);
-    if(p.runtime.officers.length&&!officer){officer=structuredClone(p.runtime.officers[0]);assert.deepEqual(officer.look,{hex:[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],sleeves:true});await shot('police-officer-third','third');await shot('police-officer-top','overhead');s=await call({op:'status'});}
+    if(p.runtime.officers.length&&!officer){officer=structuredClone(p.runtime.officers[0]);assert.deepEqual(officer.look,{hex:[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],sleeves:true});await shot('police-officer-third','third');await shot('police-officer-top','overhead');s=await call({op:'status'});if(c.takePolice)return c.takePolice(c,s,officer);}
     if(p.arrest.active&&!recovered){assert(p.arrest.kept!==null,'occupied arrest did not retain the actual body');s=await recover(s);recovered=true;}
     if(phases.at(-1)?.phase!==s.police.arrest.phase){phases.push({phase:s.police.arrest.phase,clock:s.progress.clock,point:[s.game.walker.x,s.game.walker.y],kept:s.police.arrest.kept});mark(`police-arrest-${s.police.arrest.phase??'arrival'}`,s);}
     const count=s.police.arrest.active?1:6;

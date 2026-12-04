@@ -1549,14 +1549,15 @@ impl State {
                 .cars
                 .iter()
                 .find(|c| c.vehicle.id() == o.car)
-                .map(|c| &c.vehicle)
-                .or_else(|| traffic.vehicle(o.car))
-                .or_else(|| motion.vehicle(o.car))
+                .map(|c| &c.vehicle.car)
+                .or_else(|| traffic.vehicle(o.car).map(|v|&v.car))
+                .or_else(|| motion.vehicle(o.car).map(|v|&v.car))
+                .or_else(||frame.bodies.body(native_motion::Key::City(o.car)).map(|b|b.car))
                 .ok_or(NetworkError::Invalid("officer actual retained car"))?;
             // The complete Source foot-search rectangle is required before
             // timers, random choices or axis movement can change this actor.
             let goal = if o.state.back {
-                [own.car.x, own.car.y]
+                if own_ride{[own.x,own.y]}else{[2.*o.actor.point[0]-frame.target.point[0],2.*o.actor.point[1]-frame.target.point[1]]}
             } else if let Some(post) = o.state.post().filter(|_| {
                 distance(o.actor.point, policy.goal.point) > 30. || frame.target.speed > 2.
             }) {
@@ -1613,7 +1614,7 @@ impl State {
                     goal: policy.goal.point,
                     live: self.wanted.seen(),
                     target_car,
-                    own_car: &own.car,
+                    own_car: own,
                     own_key: o.car,
                     own_ride,
                     height,

@@ -23,14 +23,18 @@ impl Pending {
   let kind=data.field_value(&["car","type"])?;
   let class=match kind.as_ref().and_then(|v|v.as_str()){Some("police")=>FourWheelClass::Police,Some("suv")=>FourWheelClass::Suv,Some("estate")=>FourWheelClass::Estate,Some("taxi")=>FourWheelClass::Taxi,Some("coupe")=>FourWheelClass::Coupe,Some("pickup")=>FourWheelClass::Pickup,_=>return Ok(None)};
   ensure!(data.field_raw(&["car","box"])?.is_none(),"saved constructor box is not prepared; original retained");
-  let paint=if class==FourWheelClass::Police{if data.field_raw(&["car","paint"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v==sop_core::police::Livery::City.paint())){sop_core::police::Livery::City.paint().to_owned()}else{sop_core::police::Livery::Silver.paint().to_owned()}}else if class==FourWheelClass::Taxi{sop_core::traffic::CityVehicle::PLAYER_TAXI_PAINT.to_owned()}else{car.descriptor.as_ref().context("saved constructor descriptor is not UTF8")?.paint.clone()};
-  ensure!(super::cycle::supported_paint(&paint),"saved constructor paint is not prepared");
+  let paint=if class==FourWheelClass::Police{match data.field_raw(&["car","paint"])?.and_then(|r|serde_json::from_str::<String>(r.get()).ok()){
+    Some(v)if v.is_empty()=>v,
+    Some(v)if v==sop_core::police::Livery::City.paint()=>v,
+    _=>sop_core::police::Livery::Silver.paint().to_owned(),
+  }}else if class==FourWheelClass::Taxi{sop_core::traffic::CityVehicle::PLAYER_TAXI_PAINT.to_owned()}else{car.descriptor.as_ref().context("saved constructor descriptor is not UTF8")?.paint.clone()};
+  ensure!(super::cycle::supported_paint(&paint)||class==FourWheelClass::Police&&paint.is_empty(),"saved constructor paint is not prepared");
   let dents=super::damage::read(data)?;ensure!(class==FourWheelClass::Police||!dents.ram(),"saved constructor ram is not prepared");
   Ok(Some(Self{class,paint,damage:car.damage,dents}))
  }
- pub fn resolve(self,source:&Arc<SaveData>,target:[f64;2],heading:f64,random:&mut SessionRandom,budget:&GraphBudget)->Result<(super::four_wheel::Restored,Choice)>{
+ pub fn resolve(mut self,source:&Arc<SaveData>,target:[f64;2],heading:f64,random:&mut SessionRandom,budget:&GraphBudget)->Result<(super::four_wheel::Restored,Choice)>{
   let memory=budget.reserve_memory(CHOICE_BYTES)?;
-  let profile=if self.class==FourWheelClass::Police{sop_core::traffic::source_police_profile(Some(&self.paint),&mut||random.draw())?.0}else{sop_core::traffic::source_constructor_profile(self.class,&mut||random.draw())?.0};
+  let profile=if self.class==FourWheelClass::Police{{let (profile,livery)=sop_core::traffic::source_police_profile(Some(&self.paint),&mut||random.draw())?;self.paint=livery.paint().to_owned();profile}}else{sop_core::traffic::source_constructor_profile(self.class,&mut||random.draw())?.0};
   let name=if self.class==FourWheelClass::Police{""}else{profile.variant.as_ref().context("Source constructor did not choose a named variant")?.name.as_str()};
   ensure!(name.len()<=128,"Source constructor choice name bound");
   let receipt=Choice(Arc::new(Receipt{source:Arc::downgrade(source),class:self.class,name:name.to_owned(),paint:self.paint.clone(),_memory:memory}));
