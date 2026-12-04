@@ -1662,6 +1662,9 @@ impl Renderer {
             });
         {let(bytes,calls)=self.flush_chimney_smoke(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_spray(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
+        // Source streaks: only the list staged for exactly this camera, and
+        // only with the lamps' frame (their LAMP_ON) in this packet.
+        let streak_count=if source.atmosphere_token.is_some()&&self.shared_atmosphere.is_some(){let(n,bytes,calls)=self.flush_source_streaks(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;n}else{0};
         {let(bytes,calls)=self.flush_umbrellas();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
@@ -2142,6 +2145,9 @@ impl Renderer {
                 kit.draw(&mut pass, stone, windows, camera.view_projection, &self.pages, &mut stats);
             }
             stats.foot_shade_encode_ms = elapsed(foot_shade_start);
+            // Source streaks (renderOrder 3): additive over the finished opaque
+            // ground, before the lamps' panes and glows.
+            if streak_count>0&&let Some(streaks)=&self.source_streaks{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);streaks.draw(&mut pass,streak_count,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}
             if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().draw(&mut pass,&mut stats,true);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if packet.metro_ride && let Some(ride)=&self.metro_ride {
                 ride.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);

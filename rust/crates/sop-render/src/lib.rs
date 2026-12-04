@@ -45,6 +45,7 @@ pub mod source_material_assets;
 mod gpu_ready;
 pub mod source_post;
 pub mod source_mirror;
+pub mod source_streaks;
 mod shelter_chips;
 mod source_shaders;
 use actors::{Actor, Pose};
@@ -176,6 +177,8 @@ pub struct Renderer {
     ground_mirror: Option<source_mirror::GroundMirror>,
     /// Source "Full mirror" owner (reflected camera); targets own textures.
     source_mirror: Option<source_mirror::ReadyMirror>,
+    /// Source "Lights reflect" streak bank (streaks.ts, the default).
+    source_streaks: Option<source_streaks::Ready>,
     shelter_chips:Option<shelter_chips::Ready>,
     native_stone: Option<native_stone::ReadyNativeStone>,
     native_display: Option<native_display::ReadyNativeDisplay>,
@@ -458,6 +461,7 @@ impl Renderer {
             source_post: None,
             ground_mirror: None,
             source_mirror: None,
+            source_streaks: None,
             shelter_chips:None,
             native_stone: None,
             native_display: None,
@@ -1050,6 +1054,7 @@ impl Renderer {
             + self.retained_source_scene_buffer_bytes()
             + self.retained_source_post_buffer_bytes()
             + self.retained_source_mirror_buffer_bytes()
+            + self.retained_source_streak_buffer_bytes()
             + self.retained_native_stone_buffer_bytes()
             + self.retained_native_display_buffer_bytes()
             + self.retained_native_window_buffer_bytes()

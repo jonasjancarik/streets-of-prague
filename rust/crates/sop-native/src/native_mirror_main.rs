@@ -38,6 +38,10 @@ impl ReflectionState {
     pub fn mirror_on(&self) -> bool {
         self.reflections().mirror_on(true)
     }
+    /// graphics.ts: STREAKS_ON = look && reflections === 'lights' (the default).
+    pub fn lights_on(&self) -> bool {
+        self.reflections().lights_on(true)
+    }
 }
 
 /// main.ts camGround: the ground under the view, followed smoothly
@@ -192,7 +196,7 @@ impl App {
             "target_bytes": target.map(ReadySourceTarget::mirror_texture_bytes),
             "plane": plane,
             "drawn": sop_render::source_mirror::drawn(on, wet) && renderer && ground && target_ready && plane.is_some(),
-            "lights_reflect": "Source streaks.ts (the default 'lights') is a separate capability, not drawn natively yet",
+            "lights_reflect": "shared_lighting.streaks (Source streaks.ts, drawn only while 'lights' is chosen)",
         })
     }
 }

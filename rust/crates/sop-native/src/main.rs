@@ -143,6 +143,7 @@ mod native_pause_menu;
 mod native_weather;
 mod native_umbrellas;
 mod native_spray;
+mod native_streaks_main;
 mod native_weather_main;
 mod native_live_weather;
 mod native_person_contacts;
@@ -986,6 +987,8 @@ struct App {
     reflections: native_mirror_main::ReflectionState,
     /// Source camGround for the mirror plane (smoothed ground under the view).
     mirror_ground: native_mirror_main::MirrorGround,
+    /// Source "Lights reflect" staging failure (status only; never stops a frame).
+    streak_error: Option<String>,
     sky_state: Option<sop_render::atmosphere::SourceSkyFrame>,
     sky_encoded: Option<Arc<[u8]>>,
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
@@ -5310,6 +5313,12 @@ impl App {
                     // Spray authenticates the actual installed Source scene.
                     // This same preparation order is reused for GPU recovery.
                     if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?;renderer.prepare_chimney_smoke(4).await.context("required Source chimney vapour bank")?; }
+                    // Source Streaks are made at startup whatever the setting
+                    // (streaks.ts); a failure keeps the ground's own lamp mirror.
+                    if prepare_asphalt && let Some(samples)=renderer.source_scene().map(|s|s.sample_count())
+                        && let Err(error)=renderer.prepare_source_streaks(samples).await {
+                        tracing::warn!(%error, "Source wet-street streaks unavailable");
+                    }
                     let view_format = config.format.remove_srgb_suffix();
                     anyhow::ensure!(
                         matches!(
@@ -5730,6 +5739,8 @@ impl App {
         )?;
         self.refresh_umbrella_picture()?;
         self.update_vehicle_lights()?;self.refresh_spray_picture()?;self.update_lamp_shadows()?;
+        // Source streaks for exactly the camera this capture draws.
+        self.refresh_streaks();
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -6068,6 +6079,7 @@ impl App {
             "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":(!self.options.source_atmosphere).then_some([0.38,0.55,0.72])}))});
         // (Attached after: the object above is at json! macro recursion depth.)
         status["mirror"]=self.mirror_status();
+        status["streaks"]=self.streak_status();
         status
     }
     fn detailed_avatar_status(&self) -> serde_json::Value {
@@ -9897,6 +9909,8 @@ impl ApplicationHandler<Event> for App {
                 }
                 if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
                 if let Err(error)=self.update_vehicle_lights().and_then(|_|self.refresh_spray_picture()).and_then(|_|self.update_lamp_shadows()){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                // Source streaks.update after the lights as drawn, for this frame's camera.
+                self.refresh_streaks();
                 let source_packet = if self.options.source_lighting {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
@@ -10746,6 +10760,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         post: post_state,
         reflections: reflection_state,
         mirror_ground: Default::default(),
+        streak_error: None,
         sky_state: None,
         sky_encoded: None,
         sky_source: None,
