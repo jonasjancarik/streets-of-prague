@@ -6,6 +6,9 @@ use anyhow::{Context, Result, ensure};
 use bytemuck::Zeroable;
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
+#[path = "police_air_body.rs"]
+mod body;
+pub use body::{BodySource, PREPARATION_BYTES as BODY_PREPARATION_BYTES};
 
 const ENCODED: &[u8] = include_bytes!("../../../../assets/police-air-v1.bin.gz");
 const DECODED: usize = 3_817_640;
@@ -83,6 +86,7 @@ struct Input {
 }
 pub struct PreparedPoliceAir {
     identity: ModelIdentity,
+    glb_digest: [u8; 32],
     vertices: Vec<Vertex>,
     pages: [Page; 2],
 }
@@ -234,6 +238,7 @@ impl PreparedPoliceAir {
             .context("actual police air pages")?;
         let value = Self {
             identity: ModelIdentity(Arc::new(())),
+            glb_digest: sha256(glb),
             vertices,
             pages,
         };
@@ -248,6 +253,11 @@ impl PreparedPoliceAir {
     }
     pub fn owns(&self, owner: &ModelIdentity) -> bool {
         self.identity.same_asset(owner)
+    }
+    /// The caller prepays BODY_PREPARATION_BYTES, then retains the actual
+    /// descriptor capacity while the Native Scene borrows its original points.
+    pub fn body_source(&self, glb: &[u8]) -> Result<BodySource> {
+        BodySource::prepare(self.identity(), self.glb_digest, glb)
     }
     pub fn vertices(&self) -> &[Vertex] {
         &self.vertices

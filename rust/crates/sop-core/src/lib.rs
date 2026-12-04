@@ -20,6 +20,7 @@ pub mod foot_courier;
 pub mod footfall;
 pub mod funicular;
 pub mod health;
+pub mod helicopter;
 pub mod interaction;
 pub mod lane_assist;
 pub mod money;
