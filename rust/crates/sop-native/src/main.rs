@@ -1737,7 +1737,7 @@ impl App {
     }
     fn prepare_menu_candidate(
         &mut self,
-        resume: saves::restore::Resume,
+        mut resume: saves::restore::Resume,
         foot: [f64; 2],
     ) -> Result<()> {
         if resume.weather_kind!=sop_core::weather::Kind::Clear {self.require_weather_picture()?;}
@@ -1772,6 +1772,11 @@ impl App {
             self.city_ids=Some(ids.clone());
             native_startup_stock_main::prepare_starter(self.startup_stock.as_mut().context("startup selection absent")?,&stream.navigation,&ids,&world,random)?
         }else{None};
+        if resume.needs_constructor(){
+            let (_,random)=startup_random.as_mut().context("Source constructor choice requires actual streamed startup order")?;
+            let budget=self.streaming.as_ref().context("Source constructor graph absent")?.navigation.drive.budget();
+            resume.resolve_constructor(random,budget)?;
+        }
         let epoch = self
             .scene_epoch
             .checked_add(1)
@@ -2092,7 +2097,7 @@ impl App {
         let follow = native_follow::NativeFollow::new(u64::from(epoch))
             .map_err(|e| anyhow::anyhow!("loaded camera: {e:?}"))?;
         let radio_data = prepared.data.clone();
-        self.saves.install_restored(prepared.data, car_key)?;
+        self.saves.install_restored_choice(prepared.data, car_key,prepared.constructor_choice)?;
         let retired = (
             std::mem::replace(&mut self.game, prepared.game),
             std::mem::replace(&mut self.player_vehicle, player),

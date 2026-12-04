@@ -8,13 +8,29 @@ baseline. Canonical specs, body geometry, private vacancy, full City identity,
 existing finite/contact closure and the sole Rapier controller are retained.
 No car is spawned or made vacant to demonstrate admission.
 
-Five additional null/base records (SUV, Estate, Taxi, Coupe, Pickup) remain gated.
-Source `resume` constructs `new Car(type, seeded, ..., paint)` then calls
-`setVariant` only for a truthy saved variant. That actual constructor choice and
-RNG ownership need their shared restore adapter; those five records are not
-claimed Source-equivalent. Existing accepted explicit native base evidence is
-preserved. Police/default/city liveries, armour and boxed Courier ownership are
-separate required gaps.
+Source null-variant restores for SUV, Estate, Taxi, Coupe and Pickup now resolve
+through the existing shared weighted Car constructor. They select an actual named
+profile from those 80 profiles; the five native base catalogue records remain
+gated. `resume` consumes the constructor's paint draw and weighted variant draw
+on the copied session16807 cursor, after the existing startup constructors.
+The host commits that cursor once with the qualified scene and exact selected-load
+auto write. Failed/cancelled candidates do not advance the live stream. The
+previously accepted explicit Hatch/Sedan base behavior remains unchanged.
+Police/default/city liveries, armour and boxed Courier ownership remain separate
+required gaps.
+
+A same-Graph296B receipt reservation binds the chosen full descriptor to the original weak
+document identity; Session binds it to the actual full car key. Session and its
+write job share that one allocation. The imported document and selected auto keep
+variant:null until successful actual capture. That first capture uses the existing
+qualified vehicle-transition adapter, merges actual car fields while preserving
+opaque siblings, and then drops the receipt. Foreign documents/keys/descriptors
+receive no exception to generic capture validation. Cancel/reset releases the
+receipt; GPU recovery retains it with the CPU scene. No new save fields, model,
+actor slot, motion authority or persistent RNG state are introduced.
+The production layout is104B receipt +16B Arc counters +at most135B name/paint
+payload +40B additive inline option owners (295B total, within296B). The pending
+constructor DTO replaces the larger existing prepared restore-body DTO.
 
 The six additional ordinary cabins use their own authenticated near-bank
 `cabin_layout` and the same body transform/epoch, with the Source VR-seat anchor.
@@ -47,6 +63,12 @@ Praha seed/profile and lifecycle flags with:
 ```
 --vehicle=suv '--source-variant=Schade|Ionia|Elektro 80 kWh' --rapier-r2-check --cockpit-check --startup-stock-check
 ```
+
+For the five Source constructor requests, replace `--source-variant` with
+`--source-constructor`. The same observer checks that selected auto still contains
+null, records the actual canonical chosen variant, and requires that exact name
+on the subsequent occupied save/menu/fresh lifecycle. This is native streamed
+Source startup behavior; lane CPU evidence does not qualify the device scenario.
 
 Pass the variant as one quoted shell argument. The same run observes actual
 nearby ordinary finite bodies and preserves E entry/exit/cancel/remount, short

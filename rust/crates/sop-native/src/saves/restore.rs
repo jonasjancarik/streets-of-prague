@@ -23,6 +23,8 @@ pub struct Resume {
     pub remembered_station: super::radio::Remembered,
     cycle: Option<Box<super::cycle::Restored>>,
     four_wheel: Option<Box<super::four_wheel::Restored>>,
+    constructor:Option<Box<super::constructor::Pending>>,
+    constructor_choice:Option<super::constructor::Choice>,
     dents: Option<Box<sop_core::damage::DentState>>,
     season_day: Option<f64>,
     pub weather_kind:sop_core::weather::Kind,
@@ -66,7 +68,7 @@ impl Resume {
         Self::from_data_for_paint(data,index,None)
     }
     pub fn with_original_paint(mut self,paint:&str)->Result<Self>{
-        if self.four_wheel.is_none(){self.four_wheel=super::four_wheel::read_with_hatch_paint(&self.data,&self.plan,self.target,Some(paint))?.map(Box::new);if self.four_wheel.is_some(){self.dents=None;}}
+        if self.four_wheel.is_none()&&self.constructor.is_none(){self.four_wheel=super::four_wheel::read_with_hatch_paint(&self.data,&self.plan,self.target,Some(paint))?.map(Box::new);if self.four_wheel.is_some(){self.dents=None;}}
         Ok(self)
     }
     pub fn from_data_for_paint(data:Arc<SaveData>,index:&MapIndex,paint:Option<&str>)->Result<Self> {
@@ -94,8 +96,9 @@ impl Resume {
             "resume fallback has no available map tile"
         );
         let cycle = super::cycle::read(&data, &plan, target)?.map(Box::new);
-        let four_wheel = super::four_wheel::read_with_hatch_paint(&data, &plan, target,paint)?.map(Box::new);
-        let dents = if cycle.is_none() && four_wheel.is_none() {
+        let constructor=super::constructor::Pending::read(&data,&plan)?.map(Box::new);
+        let four_wheel = if constructor.is_none(){super::four_wheel::read_with_hatch_paint(&data, &plan, target,paint)?.map(Box::new)}else{None};
+        let dents = if cycle.is_none() && four_wheel.is_none()&&constructor.is_none() {
             plan.car
                 .as_ref()
                 .map(|_| super::damage::read(&data))
@@ -117,6 +120,7 @@ impl Resume {
             remembered_station,
             cycle,
             four_wheel,
+            constructor,constructor_choice:None,
             dents,
             season_day,weather_kind,weather_fixed,
             mission_seed,
@@ -128,13 +132,20 @@ impl Resume {
     }
     #[allow(dead_code, reason = "Owned Sedan host integration lands separately")]
     pub fn is_owned_four_wheel(&self) -> bool {
-        self.four_wheel.is_some()
+        self.four_wheel.is_some()||self.constructor.is_some()
     }
+    pub fn needs_constructor(&self)->bool{self.constructor.is_some()}
+    pub fn resolve_constructor(&mut self,random:&mut sop_core::random::SessionRandom,budget:&sop_core::network::GraphBudget)->Result<()>{
+        if let Some(pending)=self.constructor.take(){let (car,choice)=pending.resolve(&self.data,self.target,self.plan.car_heading,random,budget)?;self.four_wheel=Some(Box::new(car));self.constructor_choice=Some(choice);}
+        Ok(())
+    }
+    pub(super) fn take_constructor_choice(&mut self)->Option<super::constructor::Choice>{self.constructor_choice.take()}
     #[allow(
         dead_code,
         reason = "Host preflights actual class-specific body/cabin resources"
     )]
     pub fn owned_four_wheel_class(&self) -> Option<sop_core::vehicle::FourWheelClass> {
+        if let Some(p)=&self.constructor{return Some(p.class);}
         self.four_wheel
             .as_ref()?
             .car
@@ -156,6 +167,7 @@ impl Resume {
         );
         if self.cycle.is_none()
             && self.four_wheel.is_none()
+            && self.constructor.is_none()
             && let Some(car) = &self.plan.car
         {
             let desc = car
@@ -184,7 +196,7 @@ impl Resume {
     ) -> Result<Arc<SaveData>> {
         ensure!(self.weather_admitted(),"saved weather kind/mode is not admitted; original retained");
         ensure!(
-            self.cycle.is_none() && self.four_wheel.is_none(),
+            self.cycle.is_none() && self.four_wheel.is_none()&&self.constructor.is_none(),
             "owned vehicle restore requires actual city ownership adoption; original retained"
         );
         let heading = game.walker.h;
