@@ -1,0 +1,83 @@
+# Native Source river boats
+
+`--boats --boat-model-cache=FILE --ferries --ferry-model-cache=FILE` connects the
+actual Source boat owner to the native shared world step. The initial data owner
+is the already authenticated ferry RiverData Arc. There is no second river parse,
+CityVehicle lease, car handling mode or independent physics/movement clock.
+
+The prepared bank contains all four cruises and nine pedal/swan boats, the three
+Source moorings, every body/detail/wake page, and the actual baked cruiser crew.
+Cruises keep Source fairways, right-hand offsets, lock claims, turns, rise rate,
+loading/refill policy and nonboardable semantics. Small boats keep Source bank
+reach, height/fence checks, W/S pedalling, A/D turns and reachable-bank E exit.
+There is no invented fare, timetable or engine sound. Existing ambience remains.
+
+Boats update immediately after Ferries at the original city phase. Held Contacts,
+TramDoors, Brigade/Medical and late Fires retain their existing prefixes. The
+actual active boat suppresses walking and its contact proxy, hides the Source
+Walker mesh and supplies the same lightweight owner/epoch credential. Inspector
+`onFoot=false, inVehicle=true` is distinct from Police `riding=false`.
+
+The camera keeps Source's existing Walker terrain/support reference plus eye
+height; the boarding reach's 0.4m reference is not an invented standing floor.
+Actual boat transforms, water, terrain, roofs and bridge slabs share the ferry
+camera volume predicates. A real first attachment initializes the lens. Semantic
+leave/reset clears the association; GPU recovery preserves the CPU owner and
+shared clock. Source saves retain current geography and `car:null`; they add no
+boat fields and restore through the existing 150m walkable-bank rule.
+
+## Resource ownership
+
+The canonical boat artifact is 3,323,174 bytes. The native worker reserves 8MiB
+before fetching it. Its actual raw Vec capacity, decoded geometry, eight times
+the 8,254-byte descriptor and a 128KiB coordinator allowance must fit before
+decode. Even a full 4MiB raw capacity gives a 7,714,582-byte bound. The raw bytes
+are dropped before publication; one monotone permit shrinks to actual prepared,
+native and renderer retained capacities. The borrowed MapIndex/RiverData owners
+are not duplicated. Source course state reserves its actual Graph memory before
+allocating its vectors.
+
+Production layouts are Native State 488 bytes, renderer Ready 312 bytes and
+Instance 144 bytes. The actual bank needs 39 instance capacity and 25 material
+rows; the packed GPU row is compile-checked at 144 bytes. The exact production
+capacity recipe is reused for the CPU preallocation guard and retained report.
+
+All geometry occupies 3,314,856 GPU bytes. The complete resident buffers with
+rows are 3,318,456 bytes; resident plus upload is 6,633,312 within the approved
+8MiB boat family. Ferry remains 4MiB. Shared atmosphere/noise/texture owners stay
+in their existing counters. Aggregate buffer reporting includes boats; this is
+not a claim that the entire renderer is globally enforced below 512MiB.
+
+The authentic cruiser has seven collapsed cap triangles in each LOD. Exact zero
+normals are accepted only when every incident triangle has exactly zero area;
+zero normals on visible triangles still fail. No geometry is removed or replaced.
+
+## Checks and ordinary scenario
+
+Actual source-ground island and wide-bank CPU preflights exercise all three
+moored identities, real dry/fence/height-qualified banks, ordinary boarding and
+pedalling. The wide bank `[-4011.4125089311196, 1735.1710945044194]` admits all
+thirteen Source boats naturally, including four cruises. The initial island
+bank excludes cruises through genuine Source cut margins, rather than a native
+population cut. Actual pedal/swan Eye and third-person camera consumers pass
+against their real prepared models. The complete body/glass/crew/wake shader
+passes Naga validation. Core, World, App, Render and Native production strict
+metadata checks use coherent dependencies and no game/device invocation.
+
+Root owns device acceptance with:
+
+```text
+node scripts/rust-boat-smoke.mjs --binary=FROZEN --near-traffic-cache=FILE --ferry-model-cache=FILE --boat-model-cache=FILE --rapier-r2
+```
+
+The observer uses an isolated Source-format Foot clone at the actual wide bank,
+the normal Source placement policy, genuine walking directions plus bounded dry
+local controls, E, W/S, A/D, all three views, same-owner pause/GPU recovery,
+mid-ride F5 and menu/fresh Source restore. It creates no actor or boat poses.
+`--self-test` launches no game. Asset paths, hashes, Source seed provenance and
+bounded receipts are recorded by the existing observer pattern.
+
+Device appearance, full ordinary lifecycle, crew close views, long cruise courses,
+broader river/bridge/lock streaming and performance remain unqualified until
+their real integrated checks. The failed isolated-provider and unsuitable-bank
+preflights are retained as diagnostics, not relabeled passing results.

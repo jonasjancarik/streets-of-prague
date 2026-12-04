@@ -3290,7 +3290,7 @@ impl App {
         }
         if !city_resume&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
             let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
-            inspector.update_with_transit(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,self.tram_service.active()||self.bus_service.active()||self.boats.active(),self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()||self.boats.active()),false)?;self.police.inspector_updated=true;
+            inspector.update_with_context(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active(),suppress_foot:self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:base_bodies.game().driving||self.boats.active()},false)?;self.police.inspector_updated=true;
         }
         if !tail_resume&&!cannon_resume&&!medical_resume&&initialized&&self.options.fire_brigade{
             let(Some(fire),Some(assets),Some(fires),Some(sources),Some(crowd))=(&mut self.fire.owner,&self.fire.assets,&mut self.fire.fires,&mut self.fire.sources,&self.city_crowd)else{anyhow::bail!("Fire precredited actual owners absent");};
@@ -6280,8 +6280,8 @@ impl App {
         if let Err(error)=self.prepare_tram_service(){self.tram_service.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_bus_service(){self.bus_service.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_stop_bank(){self.stop_bank.error=Some(format!("{error:#}"));}
-        if let Err(error)=self.prepare_boats(){self.boats.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_ferries(){self.ferries.error=Some(format!("{error:#}"));}
+        if let Err(error)=self.prepare_boats(){self.boats.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_funicular(){self.funicular.error=Some(format!("{error:#}"));}
         self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}

@@ -10,6 +10,9 @@ use sop_world::models::{
     ActionSample, Model, ModelIdentity, avatar::AvatarLook, figure_parts::PreparedFigureParts,
 };
 use std::cell::RefCell;
+/// Source Police.riding and Inspector.inVehicle are different for small boats.
+#[derive(Clone,Copy)]
+pub struct PlayerContext {pub riding:bool,pub suppress_foot:bool,pub in_vehicle:bool}
 pub struct Visual {
     pub id: CityActorId,
     pub look: Look,
@@ -349,6 +352,32 @@ impl Inspector {
         suppress_foot:bool,
         run_now: bool,
     ) -> Result<(), NetworkError> {
+        let context=PlayerContext{riding,suppress_foot,in_vehicle:host.game().driving};
+        self.update_with_context(epoch,dt,host,police,traffic,crowd,nav,coverage,env,dim,wardrobe,model,figures,random,wallet,pay,context,run_now)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_context<E: Environment, H: HostBodies>(
+        &mut self,
+        epoch: u64,
+        dt: f64,
+        host: &H,
+        police: &mut State,
+        traffic: &NativeTraffic,
+        crowd: &NativeCrowd,
+        nav: &Navigation,
+        coverage: &Coverage,
+        env: &E,
+        dim: f64,
+        wardrobe: Wardrobe,
+        model: &Model,
+        figures: &PreparedFigureParts,
+        random: &mut dyn FnMut() -> f64,
+        wallet: &mut Wallet,
+        pay: bool,
+        context:PlayerContext,
+        run_now: bool,
+    ) -> Result<(), NetworkError> {
+        let riding=context.riding;let suppress_foot=context.suppress_foot;
         if self
             .credit
             .as_ref()
@@ -436,7 +465,7 @@ impl Inspector {
                     point,
                     heading,
                     !game.driving && !suppress_foot,
-                    game.driving,
+                    context.in_vehicle,
                     wallet,
                     &mut frame,
                 )

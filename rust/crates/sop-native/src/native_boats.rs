@@ -63,7 +63,12 @@ impl Default for State {
         }
     }
 }
-const _:()=assert!(std::mem::size_of::<State>()+39*std::mem::size_of::<sop_render::river_boats::Instance>()+4*128<=128*1024);
+const _: () = assert!(
+    std::mem::size_of::<State>()
+        + 39 * std::mem::size_of::<sop_render::river_boats::Instance>()
+        + 4 * 128
+        <= 128 * 1024
+);
 impl Drop for State {
     fn drop(&mut self) {
         if let Some(c) = &self.pending {
@@ -124,7 +129,7 @@ impl State {
         self.instances.clear();
     }
     pub fn ready(&self, r: Option<&Renderer>) -> bool {
-        self.prepared
+        self.error.is_none()&&self.gpu_error.is_none()&&self.prepared
             .as_ref()
             .is_some_and(|p| self.owner.is_some() && r.is_some_and(|r| r.river_boats_ready(p)))
     }
@@ -355,6 +360,9 @@ impl App {
                                 CACHE_LIMIT,
                             )
                             .await?;
+                        let metadata=u32::from_le_bytes(raw.get(12..16).context("boat cold header")?.try_into()?)as usize;
+                        let peak=metadata.checked_mul(8).and_then(|v|v.checked_add(raw.capacity())).and_then(|v|v.checked_add(raw.len())).and_then(|v|v.checked_add(128*1024));
+                        ensure!(peak.is_some_and(|v|v<=CPU_CREDIT),"actual boat raw-capacity/decoded/descriptor/coordinator cold overlap");
                         let prepared = Prepared::decode(&raw, &index, &river)?;
                         let owner = boats::State::new(
                             prepared.data.clone(),
@@ -453,7 +461,15 @@ impl App {
                         <= cpu.bytes(),
                     "actual boat retained cold credit"
                 );
-                ensure!(std::mem::size_of::<State>()+32+capacity*std::mem::size_of::<sop_render::river_boats::Instance>()+4*128+sop_render::river_boats::cpu_preparation_bytes(&p)<=128*1024,"actual boat native/renderer cold coordinator allowance");
+                ensure!(
+                    std::mem::size_of::<State>()
+                        + 32
+                        + capacity * std::mem::size_of::<sop_render::river_boats::Instance>()
+                        + 4 * 128
+                        + sop_render::river_boats::cpu_preparation_bytes(&p)
+                        <= 128 * 1024,
+                    "actual boat native/renderer cold coordinator allowance"
+                );
                 self.boats.instances = Vec::with_capacity(capacity);
                 self.boats.rows = std::array::from_fn(|_| String::with_capacity(128));
                 self.boats.owner = Some(owner);
@@ -576,7 +592,17 @@ impl App {
         if let (Some(mvp), Some(o)) = (&self.mvp, &self.boats.owner) {
             let world = GroundView::new(&mvp.world, self.streaming.as_ref());
             let w = &self.game.walker;
-            status["moorings"]=serde_json::json!(o.list.iter().enumerate().filter(|(_,b)|b.live&&b.moored).filter_map(|(id,b)|o.landing(boats::Id(id),&world.boat_waters()).map(|bank|serde_json::json!({"id":id,"kind":b.kind,"bank":bank}))).collect::<Vec<_>>());
+            status["moorings"] = serde_json::json!(
+                o.list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.live && b.moored)
+                    .filter_map(|(id, b)| o
+                        .landing(boats::Id(id), &world.boat_waters())
+                        .map(|bank| serde_json::json!({"id":id,"kind":b.kind,"bank":bank})))
+                    .collect::<Vec<_>>()
+            );
+            status["bank"]=serde_json::json!(o.me.and_then(|id|o.landing(id,&world.boat_waters())));
             status["near"] = serde_json::json!(o.near(
                 [w.x, w.y],
                 self.game.active_ground(&world).height(w.x, w.y) + w.z + w.perch,

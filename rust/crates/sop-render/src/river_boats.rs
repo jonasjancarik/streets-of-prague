@@ -59,7 +59,7 @@ struct Packed {
     normal: [[f32; 4]; 4],
     control: [f32; 4],
 }
-const _: [();144]=[();size_of::<Packed>()];
+const _: [(); 144] = [(); size_of::<Packed>()];
 struct Draw {
     indices: Range<u32>,
     base: i32,
@@ -203,7 +203,7 @@ fn pipeline(
             cache: None,
         })
 }
-fn capacities(s:&Prepared)->(usize,usize){
+fn capacities(s: &Prepared) -> (usize, usize) {
     let capacity = s.metadata.boats.len() * 3;
     let rows = |page: usize| s.metadata.models[page].groups.len().max(1);
     let row_capacity = s
@@ -211,19 +211,24 @@ fn capacities(s:&Prepared)->(usize,usize){
         .boats
         .iter()
         .map(|b| {
-        rows(b.far).max(rows(b.street))
-            + b.wake.map_or(0, rows)
-            + if b.kind == sop_core::boats::Kind::Cruise {
-            rows(s.metadata.occupants)
-            } else {
-            0
-            }
+            rows(b.far).max(rows(b.street))
+                + b.wake.map_or(0, rows)
+                + if b.kind == sop_core::boats::Kind::Cruise {
+                    rows(s.metadata.occupants)
+                } else {
+                    0
+                }
         })
         .sum::<usize>();
-    (capacity,row_capacity)
+    (capacity, row_capacity)
 }
 /// Exact production Vec payloads allocated by prepare/update, before allocation.
-pub fn cpu_preparation_bytes(s:&Prepared)->usize{let(capacity,rows)=capacities(s);size_of::<Ready>()+capacity*size_of::<Instance>()+rows*(size_of::<Packed>()+size_of::<Draw>())}
+pub fn cpu_preparation_bytes(s: &Prepared) -> usize {
+    let (capacity, rows) = capacities(s);
+    size_of::<Ready>()
+        + capacity * size_of::<Instance>()
+        + rows * (size_of::<Packed>() + size_of::<Draw>())
+}
 impl Renderer {
     pub async fn prepare_river_boats(&self, s: &Prepared) -> Result<Ready> {
         self.device_loss
@@ -237,7 +242,7 @@ impl Renderer {
             scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
             "river_boats coherent source atmosphere"
         );
-        let (capacity,row_capacity)=capacities(s);
+        let (capacity, row_capacity) = capacities(s);
         let bytes = (s.vertices.len() * size_of::<Vertex>()
             + s.indices.len() * 4
             + row_capacity * size_of::<Packed>()) as u64;
