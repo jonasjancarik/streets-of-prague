@@ -69,7 +69,7 @@ pub fn read(root: &Path, slot: &str, index: &MapIndex, paint: &str) -> Result<Re
 }
 pub fn read_with_police(root:&Path,slot:&str,index:&MapIndex,paint:&str,police:bool)->Result<Resume,Error>{read_with_police_backend(root,slot,index,paint,police,false)}
 pub fn read_with_police_backend(root:&Path,slot:&str,index:&MapIndex,paint:&str,police:bool,r2:bool)->Result<Resume,Error>{
-    let resume = Resume::read_optional(root, slot, index)
+    let resume = Resume::read_optional_for_paint(root, slot, index,Some(paint))
         .map_err(Error::read)?
         .ok_or(Error::NoSave)?.with_police(police).with_r2_police(r2);
     resume.qualify(paint).map_err(Error::Unsupported)?;

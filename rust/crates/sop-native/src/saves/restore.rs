@@ -41,6 +41,9 @@ impl Resume {
         Self::read_optional(root, slot, index)?.context("save slot is absent")
     }
     pub fn read_optional(root: &Path, slot: &str, index: &MapIndex) -> Result<Option<Self>> {
+        Self::read_optional_for_paint(root,slot,index,None)
+    }
+    pub fn read_optional_for_paint(root:&Path,slot:&str,index:&MapIndex,paint:Option<&str>)->Result<Option<Self>> {
         let storage = FileStorage::open(root)?;
         let Some(raw) = storage.get_item(&persistence::key(slot))? else {
             return Ok(None);
@@ -54,11 +57,19 @@ impl Resume {
                 anyhow::bail!("save is unreadable or unsupported; original retained")
             }
         };
-        Self::from_data(data, index).map(Some)
+        Self::from_data_for_paint(data, index, paint).map(Some)
     }
     /// Worker-only preparation of already decoded source data. Used by explicit
     /// file import without staging a canonical slot or touching auto/live state.
+    #[cfg(test)]
     pub fn from_data(data: Arc<SaveData>, index: &MapIndex) -> Result<Self> {
+        Self::from_data_for_paint(data,index,None)
+    }
+    pub fn with_original_paint(mut self,paint:&str)->Result<Self>{
+        if self.four_wheel.is_none(){self.four_wheel=super::four_wheel::read_with_hatch_paint(&self.data,&self.plan,self.target,Some(paint))?.map(Box::new);if self.four_wheel.is_some(){self.dents=None;}}
+        Ok(self)
+    }
+    pub fn from_data_for_paint(data:Arc<SaveData>,index:&MapIndex,paint:Option<&str>)->Result<Self> {
         ensure!(
             data.matches_area(&index.area),
             "save belongs to another map area; original retained"
@@ -83,7 +94,7 @@ impl Resume {
             "resume fallback has no available map tile"
         );
         let cycle = super::cycle::read(&data, &plan, target)?.map(Box::new);
-        let four_wheel = super::four_wheel::read(&data, &plan, target)?.map(Box::new);
+        let four_wheel = super::four_wheel::read_with_hatch_paint(&data, &plan, target,paint)?.map(Box::new);
         let dents = if cycle.is_none() && four_wheel.is_none() {
             plan.car
                 .as_ref()

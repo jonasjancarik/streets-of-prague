@@ -126,7 +126,7 @@ impl DriverFrame {
                 registration,
                 officer,
                 model,
-                None,
+                Some(body.dents.seat(l[9]-0.14,l[3]+0.205,-l[10],l[5])?),
             )?;
             self.tagged.push(TaggedDriver {
                 donor,
@@ -622,6 +622,7 @@ mod tests {
         let root = glam::Mat4::from_rotation_y(0.71)
             * glam::Mat4::from_translation(glam::vec3(12., 4., -9.));
         frame.tagged.push(super::super::Tagged {
+            dents:Default::default(),
             id,
             class,
             external:Default::default(),

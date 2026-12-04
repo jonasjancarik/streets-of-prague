@@ -59,6 +59,7 @@ impl ReadyNativeWires {
         let mut counts = tram_wires::DrawCounts::default();
         self.bank.draw(pass, source, projection, &mut counts);
         stats.tram_wire_draws += counts.draws;
+        stats.tram_wire_pole_actors += counts.pole_actors;
         stats.tram_wire_tiles += counts.tiles;
         stats.tram_wire_culled += counts.culled;
         stats.tram_wire_triangles += counts.triangles;
@@ -72,7 +73,16 @@ impl ReadyNativeWires {
         self.bank.retire(ticket);
     }
 }
+pub struct PolePublication<'a>{ready:&'a mut ReadyNativeWires,token:usize}
+impl PolePublication<'_>{pub fn publish(self){self.ready.bank.publish_poles(self.token);}}
 impl Renderer {
+    pub fn wire_tile_current(&self,ticket:Ticket)->bool{self.native_wires.as_ref().is_some_and(|w|w.check(self).is_ok()&&w.bank.bank().contains(ticket))}
+    pub fn prepare_wire_pole_frame(&mut self,views:&[tram_wires::PoleView<'_>])->Result<PolePublication<'_>>{
+        self.check_native_wires_source()?;
+        let ready=self.native_wires.as_mut().context("traction-pole GPU bank preparing")?;
+        let token=ready.bank.prepare_poles(views)?;Ok(PolePublication{ready,token})
+    }
+
     pub async fn prepare_native_wires(&self) -> Result<ReadyNativeWires> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -195,6 +205,9 @@ impl Renderer {
         self.native_wires
             .as_ref()
             .map_or(0, |wires| wires.bank.buffer_bytes())
+    }
+    pub(crate) fn flush_native_wire_poles(&self)->Result<()>{
+        if let Some(ready)=&self.native_wires{let(bytes,calls)=ready.bank.flush_poles(&self.queue)?;if self.profiling{let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}}Ok(())
     }
     pub(crate) fn check_native_wires_source(&self) -> Result<()> {
         if let Some(wires) = &self.native_wires {

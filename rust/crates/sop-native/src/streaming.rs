@@ -37,7 +37,11 @@ fn cpu_budget(r2:bool)->usize{
 #[derive(Clone,Copy,serde::Serialize)]
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}
 // Added fixed typed retry metadata and the bounded two worker envelopes.
-const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+#[cfg(feature="rapier-physics")]
+const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>();
+#[cfg(not(feature="rapier-physics"))]
+const POLE_NATIVE_BYTES:usize=0;
+const CPU_ADMISSION_BYTES:usize=sop_render::tram_wires::ACTOR_METADATA_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -59,6 +63,8 @@ pub struct Streaming {
     rider_support:Option<[[f64;2];2]>,
     pub(super) close:crate::native_close_facades::State,
     pub(super) benches:crate::native_benches::State,
+    #[cfg(feature="rapier-physics")]
+    pub(super) wire_poles:crate::native_wire_poles::State,
     pub(crate) shelter_effects:crate::native_shelter_effects::State,
     pub cache: Cache<PreparedTile>,
     pub coverage: Arc<Coverage>,
@@ -120,6 +126,10 @@ impl Drop for Streaming {
     }
 }
 impl Streaming {
+    fn poles_cpu_wait(&self)->bool{
+        #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()}
+        #[cfg(not(feature="rapier-physics"))] {false}
+    }
     pub fn enable_landmarks(&mut self,location:&str,trace:Arc<Trace>)->Result<()> {
         anyhow::ensure!(location.len()<=4096,"landmark asset location metadata bound");
         self.landmark_assets=Some(Arc::new(TrackedAssets{inner:Assets::new(location)?,trace,kind:"landmark"}));Ok(())
@@ -396,7 +406,9 @@ impl Streaming {
             tiles: 49,
             jobs: 2,
             cpu_bytes: cpu_budget(r2),
-            gpu_bytes: 512 * 1024 * 1024,
+            // Prepaid independent post actor buffers; tile GPU budget remains
+            // a tile cache envelope, not an all-renderer memory guarantee.
+            gpu_bytes: 512 * 1024 * 1024 - sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize,
         })?;
         let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
         let map_scope=if physics {
@@ -469,6 +481,7 @@ impl Streaming {
             wires,
             wire_revision: 1,
             shades:crate::native_foot_shade::State::new()?,close:Default::default(),benches:Default::default(),
+            #[cfg(feature="rapier-physics")] wire_poles:Default::default(),
             _tram_coordinators_charge:tram_coordinators_charge,
             water:crate::native_water_jobs::State::new()?,_water_charge:water_charge,
             tram_rails:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Rail)?,
@@ -650,13 +663,17 @@ impl Streaming {
             // A refused mandatory actor transaction needs residency room, not
             // the source cooker's entire worker reservation. The typed exact
             // byte request remains with its real owner until admission.
-            let mandatory_residency=self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.rider_support.is_some();
+            let mandatory_residency=self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
             if mandatory_residency {
                 demand.retain(|d| d.required);
             }
             // Optional wall anchors can cross a source tile edge. They may use
             // spare residency only; they never displace actor/camera demand.
             let mut wanted: std::collections::BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
+            #[cfg(feature="rapier-physics")]
+            for neighbor in self.wires.pole_neighbor_demands(&self.cache,self.wire_poles.source_wait())?{
+                if let Some(old)=demand.iter_mut().find(|d|d.tile==neighbor.tile){old.required=true;old.priority=old.priority.min(neighbor.priority);}else{demand.push(neighbor);}
+            }
             for neighbor in self.wires.neighbor_demands(&self.cache) {
                 if mandatory_residency {
                     break;
@@ -925,7 +942,9 @@ impl Streaming {
     }
     pub(super) fn wires_pending(&self)->usize {self.wires.pending_jobs()}
     pub fn wire_status(&self) -> serde_json::Value {
-        serde_json::json!({"cpu":self.wires.status(), "backpressure":self.wire_backpressure})
+        let status=serde_json::json!({"cpu":self.wires.status(), "backpressure":self.wire_backpressure,"actor_gpu_allowance":sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES,"actor_gpu_buffers":sop_render::tram_wires::ACTOR_GPU_BYTES,"actor_upload_limit":sop_render::tram_wires::ACTOR_UPLOAD_BYTES});
+        #[cfg(feature="rapier-physics")] let status={let mut status=status;status["poles"]=self.wire_poles.status();status};
+        status
     }
     fn start_wire_job(
         &mut self,
@@ -1006,6 +1025,11 @@ impl Streaming {
         error: String,
     ) -> bool {
         self.wires.worker_failed(&self.cache, key, error)
+    }
+    #[cfg(feature="rapier-physics")]
+    pub fn update_wire_poles(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,walker:Option<[f64;2]>)->Result<()>{
+        let result=self.wire_poles.update(epoch,&self.cache,&self.wires,physics,renderer,walker);
+        physics.hold_wire_poles(result.is_err());self.wire_poles.error=result.as_ref().err().map(|e|format!("{e:#}"));result
     }
     fn upload_wires(&mut self, renderer: &mut Renderer, bytes_left: &mut usize) -> Result<()> {
         if !renderer.native_wires_ready() {

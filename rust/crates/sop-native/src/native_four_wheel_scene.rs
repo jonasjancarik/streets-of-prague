@@ -117,7 +117,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
     ensure!(
         matches!(
             requested_class,
-            FourWheelClass::Sedan
+            FourWheelClass::Hatch | FourWheelClass::Sedan
                 | FourWheelClass::Van
                 | FourWheelClass::Suv
                 | FourWheelClass::Estate
@@ -176,9 +176,10 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
         vehicle
             .car
             .damage_state()
-            .is_some_and(|d| d.blows().is_empty() && !d.ram()),
+            .is_some_and(|d| !d.ram() && (class==FourWheelClass::Hatch || d.blows().is_empty())),
         "saved four-wheel dent fitting/deformation is not prepared; original retained"
     );
+    sop_render::near_city_cars::dents::Dents::from_car(&vehicle.car).validate()?;
     CityVehicle::validate_restored_four_wheel(&vehicle.car, &vehicle.support, &vehicle.paint)?;
     let far = input
         .mvp

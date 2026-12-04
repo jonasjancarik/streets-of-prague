@@ -76,6 +76,7 @@ impl Renderer {
                 near.cockpit_proven(id),
                 "city cockpit publication/body proof missing"
             );
+            if near.cockpit_near_body(){return Ok(());}
             let formed = self
                 .formed_sedan
                 .as_ref()

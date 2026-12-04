@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## R38 completed play and R39 integration, 4 December
+
+Frozen de96d424/source fd87127f passes all four build gates. Complete Hatch ownership/cabin/Physical drive/Source/menu/fresh/GPU, paid P2 ferry crossing/landing/recovery, Municipal House, Vysehrad and Vit runtime routes remain accepted. Focused actual-source Hatch/contact/exit checks are reused. The public-model views retain night, framing and survey-mesh appearance limits.
+
+The corrected real service-road approach now completes shrub contact, flattening and GPU recovery (1796360467027-22344,63.61s); audio output remains unqualified because the device was muted. Rudolf's actual farther public frontage completes ordinary walking/draw/recovery (71.15s). Manual tram gameplay completed in1796359375343-11616; its exact finished Source slot completes menu/fresh reload in1796360530823-24852 (9.18s) on the same immutable binary. These coherent receipts complete the lifecycle across runs; the original failed observer receipts remain failed.
+
+Boats retain one remaining actual quay-clearance check. Reviewed observer103dcf59 authenticates the real dry corridors with conservative clearance and retains normal surface/height guards; it runs on unchanged de96d424. Fire exposed a genuine mature level1 cyclist hold at the most Legii ramp, rather than a setup-only failure. Source9080c8b8 preserves declared rider levels and accepts only matching real bridge/ramp support. Focused refusal checks and actual52_61 World/IR proof pass; live Fire qualification awaits R39.
+
+Complete ordinary-road slice325e9e16 is integrated0136392a:37 more canonical named variants, all eight ordinary class pictures/dents and six actual cabin families use shared ownership/Source save wiring. Owner actual80-profile/full-ID/credits,51-cabin,77 Source named-input and seven shader checks pass. Five null constructor-choice cases remain required follow-on work, and named variants await the combined device candidate. The existing Cache picture allowance is now3MiB before allocation; formed Sedan GPU is8,365,160B, with no global cap increase or density claim.
+
+Next R39 batches ordinary vehicles, the bridge repair and compatible complete traction-pole/tier3 returns into one build and affected practical pass. Vehicles owns Source null-constructor follow-on; World owns actual400kg pole/span collapse/recovery; Physics owns whole tier3 including fatal transitions. All remaining activities/aircraft, density, presentation/audio/native performance, full secondary browser and platform/release gates stay required. Native TPV/wgpu, Physical-only, shared Source data/saves and required RapierR1/R2 remain unchanged.
+
 ## R37 integrated gameplay and next combined feature slice, 4 December
 
 Frozen cb6fe49f/source75a65e5c passes feature/default strict checks, native release and shared Wasm. Okamura1796355418670-23296, Dancing1796355447771-28588 and Museum1796355477025-26772 complete ordinary walking/draw/recovery. Root reviewed their TPV/Eye/top pictures: material groups and whole shapes draw, but night light, foreground tree/signal, close/cropped frontage and survey mesh distortions limit appearance acceptance. Museum Eye frontage reads; its top frame crops much of the model. This is runtime acceptance, not whole-family/daylight/performance qualification.

@@ -3,7 +3,7 @@
 // probe/local lamps/shadows/coat reflection or damage resource. HDR, no OETF.
 // Three187 GGX/clearcoat portions MIT: rust/licenses/three-LICENSE.txt.
 struct Camera {view_projection:mat4x4<f32>,eye:vec4<f32>};
-struct Pose {model:mat4x4<f32>,paint:vec4<f32>,doors:vec4<f32>,roll:vec4<f32>,level:vec4<f32>,shift:vec4<f32>,controls:vec4<f32>};
+struct Pose {model:mat4x4<f32>,paint:vec4<f32>,doors:vec4<f32>,roll:vec4<f32>,level:vec4<f32>,shift:vec4<f32>,controls:vec4<f32>,blows:DentRows};
 @group(0) @binding(0) var<uniform> camera:Camera;
 @group(1) @binding(0) var<storage,read> cars:array<Pose>;
 @group(1) @binding(1) var<uniform> weather:vec4<f32>;
@@ -45,6 +45,7 @@ struct Out{
 };
 @vertex fn vs_main(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(5) hinge:vec3<f32>,@location(6) painted:f32,@builtin(instance_index) index:u32)->Out{
  let car=cars[index];var o:Out;var p=position;var n=normal;
+ if hinge.z>=0. {n=dent_normal(p,n,index);p+=dent_move(p,index);}
  let own=f32(u32(floor(painted))%16u);let lamp=floor(own*.5+.01);
  o.color=color*mix(vec3(1.),car.paint.rgb,own-2.*lamp);o.lit=0.;
  if(lamp>.5){let flags=u32(car.paint.w);let tail=f32((flags/32u)%4u);o.lit=select(select(tail*.45,1.5,tail>1.5),f32((flags/16u)%2u),lamp<2.5);if((flags/u32(exp2(lamp-1.)))%2u>0u){o.lit=-1.;}}
@@ -54,7 +55,7 @@ struct Out{
  if(hinge.z<0.){
   o.finish=select(4.,2.,brightness>.068);
   let axle=vec3(hinge.x,-hinge.z-select(0.,2.,hinge.z< -1.),hinge.y);
-  p=axle+wheel(p-axle,hinge,car.roll);n=wheel(n,hinge,car.roll);
+  n=dent_normal(axle,n,index);p=axle+dent_wheel(axle,index)+wheel(p-axle,hinge,car.roll);n=wheel(n,hinge,car.roll);
   if(hinge.z> -1.){p.y=max(0.,p.y-(1.-smoothstep(0.,.045,p.y))*.010);}
   p.y+=sign(-hinge.x*hinge.y)*.0025*floor((car.roll.z+1.)*.5);
   if(car.roll.w<0.){let pivot=vec3(0.,.44,0.);p=pivot+level(p-pivot,car.level)+car.shift.xyz;n=level(n,car.level);}

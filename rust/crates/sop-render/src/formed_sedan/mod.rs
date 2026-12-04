@@ -1,5 +1,5 @@
 //! Uninstalled complete source coachwork/coachglass kit: explicit NativeSunHemi.
-//! Source environment/probe/local lights/shadows/dents are independent gaps.
+//! Source environment/probe/local lights/shadows remain independent gaps.
 use crate::{
     CameraUniform, Renderer,
     hatch::HatchPose,
@@ -14,7 +14,7 @@ mod gpu;
 pub(crate) use gpu::upload_mips;
 pub mod textures;
 pub const MAX_INSTANCES: usize = 1024;
-pub const POSE_BYTES: usize = 160;
+pub const POSE_BYTES: usize = 416;
 pub const MAX_GEOMETRY_BYTES: usize = 16 * 1024 * 1024;
 pub const OWNED_GPU_BYTES: u64 =
     5_842_008 + (MAX_INSTANCES * POSE_BYTES) as u64 + 16 + textures::GPU_BYTES;
@@ -104,22 +104,26 @@ impl Frame {
 /// motion; occupancy and speed must be supplied from the genuine body role.
 #[derive(Clone, Copy)]
 pub struct Instance {
+    pub dents:crate::city_cars::near::dents::Dents,
     pub id: CityActorId,
     pub pose: HatchPose,
     pub physical: bool,
     pub occupied: bool,
     pub forward_speed: f64,
 }
-/// Existing shared source pose is144B. This private family's additional16B
-/// carries explicit ignition/dial/Physical inputs without changing that ABI.
+/// Existing source pose144B + controls16B + actual Source blow rows256B.
+/// One bounded family buffer preserves its standalone material API.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct FormedPose {
     source: HatchPose,
     controls: [f32; 4],
+    blows:crate::city_cars::near::dents::Dents,
 }
+const _:()=assert!(size_of::<FormedPose>()==POSE_BYTES);
 impl Instance {
     pub fn packed(self) -> Result<FormedPose> {
+        self.dents.validate()?;
         ensure!(
             self.forward_speed.is_finite() && self.forward_speed.abs() < 1e7,
             "formed actual speed invalid"
@@ -138,6 +142,7 @@ impl Instance {
         };
         Ok(FormedPose {
             source: self.pose,
+            blows:self.dents,
             controls: [
                 f32::from(self.occupied),
                 dial as f32,
@@ -376,10 +381,10 @@ pub fn shader(profile: SourceProfile) -> String {
         "fn formed_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}"
     };
     format!(
-        "{}\n{}\n{}\n{atmosphere}",
+        "{}\n{}\n{}\n{}\n{atmosphere}",
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
-        include_str!("formed.wgsl")
+        include_str!("formed.wgsl"),crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","cars[instance].blows.rows")
     )
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
@@ -470,8 +475,8 @@ mod tests {
                 .unwrap();
             match &pose.inner {
                 wgpu::naga::TypeInner::Struct { members, span } => {
-                    assert_eq!(*span, 160);
-                    assert_eq!(members.last().unwrap().offset, 144);
+                    assert_eq!(*span, POSE_BYTES as u32);
+                    assert_eq!(members.last().unwrap().offset, 160);
                 }
                 _ => panic!("pose ABI"),
             }
@@ -505,7 +510,7 @@ mod tests {
         assert!(validate_limits(&wgpu::Limits::downlevel_webgl2_defaults()).is_err());
         assert_eq!(textures::mip_bytes(512, 256), 699052);
         assert_eq!(textures::mip_bytes(512, 512), 1398100);
-        assert_eq!(OWNED_GPU_BYTES, 8103016);
+        assert_eq!(OWNED_GPU_BYTES, 8365160);
         println!(
             "formed readyCPU_fixed={} staging={} ownedGPU={} sharedRegistrationExcluded",
             size_of::<ReadyFormedSedan>(),
@@ -534,6 +539,7 @@ mod tests {
             shift: [0.; 4],
         };
         let mut i = Instance {
+            dents:Default::default(),
             id: lease.id(),
             pose,
             physical: true,
@@ -585,6 +591,7 @@ mod tests {
             shift: [0.; 4],
         };
         let first = Instance {
+            dents:Default::default(),
             id: a.id(),
             pose,
             physical: true,

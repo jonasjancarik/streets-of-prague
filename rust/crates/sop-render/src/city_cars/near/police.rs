@@ -294,10 +294,10 @@ impl Renderer {
             .as_ref()
             .context("police car actual registration atlas not prepared")?;
         let (texture, sampler, registration_bytes) = hatch.registration_resources();
-        let legacy_code = shader(None)?;
+        let legacy_code = shader_without_dents(None)?;
         let source_code = scene
             .as_ref()
-            .map(|s| shader(Some(s.profile)))
+            .map(|s| shader_without_dents(Some(s.profile)))
             .transpose()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);

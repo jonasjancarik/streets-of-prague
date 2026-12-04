@@ -157,6 +157,10 @@ fn actual_shared_timed_exit_remount_and_cancel_preserve_one_body_and_return_slot
     timed_exit_remount_cancel(sedan());
 }
 #[test]
+fn actual_hatch_profiles_use_same_timed_exit_cancel_remount_and_physical_controller(){
+    for name in [None,Some("Schade|Vima|1.2"),Some("Dalmaji|Kuro|1.6 D")] {timed_exit_remount_cancel(Car::from_profile(vehicle::profile(FourWheelClass::Hatch,name).unwrap(),0.,0.,0.).unwrap());}
+}
+#[test]
 fn actual_base_van_uses_same_timed_exit_cancel_remount_and_physical_controller() {
     timed_exit_remount_cancel(
         Car::from_profile(

@@ -248,6 +248,7 @@ impl<'a> BodyContext<'a> {
                 cycle: None,
                 bus_seat:None,no_source_driver:false,
                 city_four_wheel: Some(ControlledFourWheel {
+                    dents:sop_render::near_city_cars::dents::Dents::from_car(c),
                     external:c.external_motion,
                     id,
                     class: c.four_wheel().unwrap().class,
@@ -400,34 +401,8 @@ pub struct BodyFrame {
     pub city_four_wheel: Option<ControlledFourWheel>,
     pub bus_seat:Option<sop_world::models::avatar::AvatarSeat>,
 }
-fn supported_four_wheel(c: &Car) -> bool {
-    c.four_wheel().is_some_and(|p| {
-        p.body_style == sop_core::vehicle::BodyStyle::Default
-            && match p.class {
-                sop_core::vehicle::FourWheelClass::Sedan => {
-                    sop_core::traffic::CityVehicle::supported_player_four_wheel(c)
-                }
-                // TYPES.van has no VARIANTS entry: its genuine source identity is None.
-                sop_core::vehicle::FourWheelClass::Van => p.variant.is_none(),
-                sop_core::vehicle::FourWheelClass::Suv => {
-                    p.variant.as_ref().is_some_and(|v| v.id == "suv")
-                }
-                sop_core::vehicle::FourWheelClass::Estate => {
-                    p.variant.as_ref().is_some_and(|v| v.id == "estate")
-                }
-                sop_core::vehicle::FourWheelClass::Coupe => {
-                    p.variant.as_ref().is_some_and(|v| v.id == "flat6")
-                }
-                sop_core::vehicle::FourWheelClass::Pickup => {
-                    p.variant.as_ref().is_some_and(|v| v.id == "v8")
-                }
-                sop_core::vehicle::FourWheelClass::Taxi => p.variant.as_ref().is_some_and(|v| {
-                    v.id == "taxi" && v.name == sop_core::traffic::CityVehicle::PLAYER_TAXI_NAME
-                }),
-                _ => false,
-            }
-    })
-}
+fn supported_four_wheel(c: &Car) -> bool {sop_core::traffic::CityVehicle::supported_player_four_wheel(c)}
+
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlledRole {
@@ -437,6 +412,7 @@ pub enum ControlledRole {
 }
 #[derive(Clone, Copy)]
 pub struct ControlledFourWheel {
+    pub dents:sop_render::near_city_cars::dents::Dents,
     pub external:Option<sop_core::driving::ExternalMotion>,
     pub id: CityActorId,
     pub class: sop_core::vehicle::FourWheelClass,
@@ -455,7 +431,7 @@ pub struct ControlledFourWheel {
 impl ControlledFourWheel {
     pub fn driven_input(self) -> sop_render::near_city_cars::player::DrivenInput {
         sop_render::near_city_cars::player::DrivenInput {
-            external:self.external,
+            dents:self.dents,            external:self.external,
             occupied: self.occupied,
             seated: matches!(self.role, ControlledRole::Seated),
             forward_speed: self.forward_speed,
@@ -500,7 +476,7 @@ mod tests {
         assert!(!supported_four_wheel(&car(FourWheelClass::Suv, None)));
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Suv) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| v.id == "suv");
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed
@@ -508,7 +484,7 @@ mod tests {
         }
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Estate) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| v.id == "estate");
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed
@@ -516,7 +492,7 @@ mod tests {
         }
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Coupe) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| v.id == "flat6");
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed
@@ -524,7 +500,7 @@ mod tests {
         }
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Pickup) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| v.id == "v8");
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed
@@ -533,9 +509,7 @@ mod tests {
         assert!(!supported_four_wheel(&Car::new(0., 0., 0.)));
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Taxi) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| {
-                    v.id == "taxi" && v.name == sop_core::traffic::CityVehicle::PLAYER_TAXI_NAME
-                });
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed

@@ -13,7 +13,7 @@ import { gzipSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
 import {
   build, classifyDll, dataClosure, facadeTileIdentity, formedSedanIdentity, formedCoupeIdentity, importProblems, launcherText, nearTrafficIdentity, peInfo, safeRelative,
-  sourcePathAudit, verify, walk, launchStart, archive, validateSpec, standingTransitIdentity,
+  sourcePathAudit, verify, walk, launchStart, archive, validateSpec, standingTransitIdentity, boatServiceIdentity,
 } from './rust-package-windows.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
@@ -708,4 +708,21 @@ for(const [kind,bank,source]of [
  const corrupt=Buffer.from(bytes);corrupt[corrupt.length-1]^=1;assert.throws(()=>standingTransitIdentity(kind,corrupt,input),/canonical complete bank/);
  assert.throws(()=>standingTransitIdentity(kind,bytes,Buffer.from('{}')),/actual .* identity/);
  assert.throws(()=>standingTransitIdentity(kind,Buffer.alloc(4*1024*1024+1),input),/canonical complete bank/);
+});
+
+
+test('boat package requires both complete banks and authentic cruise crew',()=>{
+ const valid=structuredClone(spec),l=valid.launchers[1];l.args.push('--police','--ferries','--boats');l.groups.push('police','boats');l.prepared.push('ferryService','boatService');validateSpec(valid);
+ for(const name of['ferryService','boatService','nearTraffic']){const bad=structuredClone(valid);bad.launchers[1].prepared=bad.launchers[1].prepared.filter(n=>n!==name);assert.throws(()=>validateSpec(bad),/requires|require/);}
+ const flag=structuredClone(valid);flag.launchers[1].args=flag.launchers[1].args.filter(f=>f!=='--ferries');assert.throws(()=>validateSpec(flag),/boats require ferries/);
+ const crew=structuredClone(valid);crew.groups.boats.files=[];assert.throws(()=>validateSpec(crew),/complete crew asset closure/);
+ assert(!spec.launchers.some(l=>l.args.includes('--boats')),'default preview acceptance remains unchanged');
+});
+const boatBank=process.env.SOP_NATIVE_BOAT_BANK??join(repo,'.codex-attachments/cache/river-boats-v1.bin');
+test('actual complete boat bank authenticates shared map, river and cruise occupants',{skip:!existsSync(boatBank)},()=>{
+ const bytes=readFileSync(boatBank),data=process.env.SOP_NATIVE_DATA??join(repo,'public/data/praha_now');
+ const inputs=[readFileSync(join(data,'index.json')),readFileSync(join(data,'river.json')),readFileSync(join(repo,'public/cruiser-occupants.glb'))];
+ const id=boatServiceIdentity(bytes,...inputs);assert.equal(id.boats,13);assert.equal(id.cruises,4);assert.equal(id.sha256,createHash('sha256').update(bytes).digest('hex'));
+ for(let n=0;n<inputs.length;n++){const wrong=[...inputs];wrong[n]=Buffer.from('{}');assert.throws(()=>boatServiceIdentity(bytes,...wrong),/actual .* identity/);}
+ const broken=Buffer.from(bytes);broken[broken.length-1]^=1;assert.throws(()=>boatServiceIdentity(broken,...inputs),/canonical complete bank/);
 });

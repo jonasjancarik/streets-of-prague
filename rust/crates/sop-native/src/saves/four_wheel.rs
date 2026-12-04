@@ -36,7 +36,7 @@ pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
             data.field_value(&["car", "type"])?
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .as_deref(),
-            Some("van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire")
+            Some("hatch" | "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire")
         ),
         "captured ordinary type mismatch"
     );
@@ -54,7 +54,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
     ensure!(
         matches!(
             class,
-            FourWheelClass::Sedan
+            FourWheelClass::Hatch | FourWheelClass::Sedan
                 | FourWheelClass::Van
                 | FourWheelClass::Suv
                 | FourWheelClass::Estate
@@ -67,23 +67,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
         "owned four-wheel class is not prepared"
     );
     let p = vehicle::profile(class, name).context("saved four-wheel variant is not prepared")?;
-    ensure!(
-        p.body_style == BodyStyle::Default
-            && match class {
-                FourWheelClass::Sedan => true,
-                FourWheelClass::Van | FourWheelClass::Bus | FourWheelClass::Minibus | FourWheelClass::Ambulance | FourWheelClass::Fire => p.variant.is_none(),
-                FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
-                FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
-                FourWheelClass::Coupe => p.variant.as_ref().is_some_and(|v| v.id == "flat6"),
-                FourWheelClass::Pickup => p.variant.as_ref().is_some_and(|v| v.id == "v8"),
-                FourWheelClass::Taxi => p
-                    .variant
-                    .as_ref()
-                    .is_some_and(|v| v.id == "taxi" && v.name == CityVehicle::PLAYER_TAXI_NAME),
-                _ => false,
-            },
-        "saved four-wheel engine/body is not prepared"
-    );
+    ensure!(p.body_style==BodyStyle::Default && ((class.ordinary()&&(p.variant.is_some()||matches!(class,FourWheelClass::Hatch|FourWheelClass::Sedan|FourWheelClass::Van))) || (!class.ordinary()&&p.variant.is_none())),"saved four-wheel engine/body is not prepared");
     Ok(p)
 }
 pub fn qualify(car: &Car, paint: &str) -> Result<()> {
@@ -129,6 +113,9 @@ pub(super) fn read(
     plan: &RestorePlan,
     target: [f64; 2],
 ) -> Result<Option<Restored>> {
+    read_with_hatch_paint(data,plan,target,None)
+}
+pub(super) fn read_with_hatch_paint(data:&SaveData,plan:&RestorePlan,target:[f64;2],original_paint:Option<&str>)->Result<Option<Restored>> {
     let Some(candidate) = &plan.car else {
         return Ok(None);
     };
@@ -189,7 +176,11 @@ pub(super) fn read(
     let Some(desc) = &candidate.descriptor else {
         return Ok(None);
     };
+    // The historical original Hatch has no City ID in Source saves. Preserve
+    // that exact default/paint path; named or other-painted bodies are owned.
+    if desc.type_key=="hatch" && desc.model.is_none() && original_paint.is_none_or(|p|p==desc.paint) {return Ok(None);}
     let class = match desc.type_key.as_str() {
+        "hatch" => FourWheelClass::Hatch,
         "sedan" => FourWheelClass::Sedan,
         "van" => FourWheelClass::Van,
         "suv" => FourWheelClass::Suv,
@@ -227,13 +218,13 @@ pub(super) fn taxi_capture_baseline(
     ensure!(
         descriptor.type_key == "taxi"
             && descriptor.paint == CityVehicle::PLAYER_TAXI_PAINT
-            && descriptor.model == Some(CityVehicle::PLAYER_TAXI_NAME),
+            && descriptor.model.is_some() && profile(FourWheelClass::Taxi,descriptor.model).is_ok(),
         "actual Taxi descriptor is not qualified"
     );
     ensure!(
         data.field_value(&["car", "type"])? == Some(serde_json::json!("taxi"))
             && data.field_value(&["car", "variant"])?
-                == Some(serde_json::json!(CityVehicle::PLAYER_TAXI_NAME)),
+                == Some(serde_json::json!(descriptor.model)),
         "Taxi normalization cannot repair a foreign baseline descriptor"
     );
     Ok(data.patched([SavePatch::set(
@@ -271,6 +262,7 @@ impl Session {
             mission: None,
             police_heat:None,
             car: Some(NativeCar {
+                source_owned_hatch:c.class==FourWheelClass::Hatch,
                 key: owner.key,
                 type_key: game.car.logical_key(),
                 paint: owner.paint.to_owned(),
@@ -284,6 +276,9 @@ impl Session {
         })
     }
 }
+#[cfg(test)]
+#[path="four_wheel/hatch_tests.rs"]
+mod hatch_tests;
 #[cfg(test)]
 #[path = "four_wheel/named_tests.rs"]
 mod named_tests;

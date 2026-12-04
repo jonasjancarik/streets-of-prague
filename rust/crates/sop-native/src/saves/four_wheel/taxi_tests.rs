@@ -126,14 +126,11 @@ fn check_normalization(g: &Game, raw: SaveData) {
     );
 }
 #[test]
-fn taxi_null_other_variants_boxes_dents_and_foreign_baseline_refuse_without_repair() {
+fn taxi_unprepared_null_unknown_boxes_ram_and_foreign_baseline_refuse_without_repair() {
     let g = game();
     let data = capture(&g, None);
     for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Taxi) {
-        let allowed = p.body_style == BodyStyle::Default
-            && p.variant
-                .as_ref()
-                .is_some_and(|v| v.id == "taxi" && v.name == CityVehicle::PLAYER_TAXI_NAME);
+        let allowed = p.body_style==BodyStyle::Default&&p.variant.is_some();
         assert_eq!(
             profile(p.class, p.variant.as_ref().map(|v| v.name.as_str())).is_ok(),
             allowed
@@ -141,13 +138,12 @@ fn taxi_null_other_variants_boxes_dents_and_foreign_baseline_refuse_without_repa
     }
     for (field, raw) in [
         ("variant", "null"),
-        ("variant", r#""Schade|Regia|1.4 Plug-in""#),
-        ("variant", r#""Voltar|Axion|Elektro""#),
+        ("variant", r#""not a real Source variant""#),
         ("box", r#""red""#),
         ("ram", "true"),
         (
             "blows",
-            r#"[{"x":0,"z":0,"dx":1,"dz":0,"depth":0.01,"r":0.3}]"#,
+            r#""invalid blow array""#,
         ),
     ] {
         let data = data
@@ -251,4 +247,10 @@ fn taxi_exact_selected_auto_is_not_normalized_until_an_actual_new_capture() {
             .unwrap(),
         encoded
     );
+}
+#[test]
+fn all_eighteen_named_taxis_restore_exact_engine_and_real_dents_without_repair(){
+ let mut count=0;for p in vehicle::profiles().filter(|p|p.class==FourWheelClass::Taxi&&p.variant.is_some()){
+  let mut g=game();g.car=Car::from_profile(p.clone(),1.,-179.,0.7).unwrap();g.car.damage=8.5;g.car.knock_dent(2.,-178.5,12.,None).unwrap();let dents=*g.car.damage_state().unwrap();let first=capture(&g,None);let base=first.patched([SavePatch::from_raw(&["car","paint"],r#""ignored Source Taxi paint""#),SavePatch::from_raw(&["car","opaque"],r#"{"future":"\ud800"}"#)]).unwrap();let data=capture(&g,Some(Arc::new(base.clone())));assert_eq!(data.field_raw(&["car","opaque"]).unwrap().unwrap().get(),base.field_raw(&["car","opaque"]).unwrap().unwrap().get());let before=persistence::encode(&data).unwrap();let r=restore::Resume::from_data(Arc::new(data.clone()),&index()).unwrap();let target=r.target;let c=load::prepare_owned_four_wheel(r,Game::default(),progress(),target,&Floor).unwrap();assert_eq!(c.vehicle.car.four_wheel().unwrap().variant,p.variant);assert_eq!(c.vehicle.car.four_wheel().unwrap().physical_spec,p.spec);assert_eq!(c.vehicle.car.damage_state(),Some(&dents));assert_eq!(c.vehicle.paint,CityVehicle::PLAYER_TAXI_PAINT);assert_eq!(persistence::encode(&data).unwrap(),before);count+=1;
+ }assert_eq!(count,18);
 }

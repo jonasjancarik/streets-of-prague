@@ -15,6 +15,8 @@ mod native_controls_help;
 mod native_first_person_settings;
 mod native_bin_assets;
 mod native_benches;
+#[cfg(feature="rapier-physics")]
+mod native_wire_poles;
 mod native_shelter_effects;
 #[cfg(feature="rapier-physics")]
 #[allow(dead_code, reason="Strict legacy contracts also remain covered by standalone CPU checks")]
@@ -665,6 +667,7 @@ struct App {
     city_continuation:Option<native_city_continuation::CityContinuation>,
     contact_prefix:Option<native_city_continuation::ContactPrefix>,
     contact_record:Option<sop_core::network::GraphMemory>,
+    hatch_picture_credit:Option<sop_world::streaming::TemporaryCpu>,
     options: Options,
     runtime: tokio::runtime::Runtime,
     proxy: EventLoopProxy<Event>,
@@ -1194,12 +1197,13 @@ impl App {
                         controlled_view.can_adopt(self.scene_epoch)?;
                         let source = near.context("near body source absent")?;
                         let seats = seats.context("SELF donor bounds absent")?;
+                        sop_render::near_city_cars::dents::Dents::from_car(&vehicle.car).validate()?;
                         anyhow::ensure!(
                             vehicle
                                 .car
                                 .damage_state()
-                                .is_none_or(|d| d.blows().is_empty()),
-                            "Sedan dent fitting is not prepared"
+                                .is_none_or(|d| vehicle.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Hatch) || d.blows().is_empty()),
+                            "Four-wheel dent fitting is not prepared"
                         );
                         let class = vehicle
                             .car
@@ -3029,6 +3033,12 @@ impl App {
         let board_listener=traffic_listener(&self.game,self.camera,self.car_key());
         let events=&mut self.audio_events;let mut board_sound=self.sound.as_mut();
         self.physics.with_board_knocks(u64::from(self.scene_epoch),|sequence,source,speed,mass,point,_by|events.board_knock(sequence,source,speed,mass,point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
+        #[cfg(feature="rapier-physics")]
+        self.physics.with_wire_pole_knocks(u64::from(self.scene_epoch),|_,hit|{
+            // Initial/car contacts already flow through the maximum Post
+            // world notice; only this distinct loose landing is submitted here.
+            if hit.kind==native_physics::wire_poles::Kind::Landing{let pole=hit.source().context("actual post audio descriptor lifetime")?;let k=pole.key();events.wire_pole_knock(audio::crash::PoleKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],ordinal:k.ordinal,digest:k.source_digest},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;}Ok(())
+        })?;
         #[cfg(feature="rapier-physics")]
         self.physics.with_tree_knocks(u64::from(self.scene_epoch),|hit|events.tree_knock(audio::crash::TreeKey{epoch:self.scene_epoch,tile:[hit.ticket.tile.0,hit.ticket.tile.1],ordinal:hit.ordinal,digest:hit.digest},hit.speed,hit.flat,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
         #[cfg(feature="rapier-physics")]
@@ -5090,6 +5100,7 @@ impl App {
                     occupied: !p.loose,
                     wheel_picture: p.wheel_picture.map(|p| {
                         sop_render::near_city_cars::WheelPicture {
+                            dents:p.dents,
                             external:p.external,
                             steering: p.steering,
                             travel: p.travel,
@@ -5606,11 +5617,11 @@ impl App {
             if !matches!(city.role, presentation::ControlledRole::Seated) {
                 return Ok(None);
             }
-            let cabin = self
+            let cabin = if city.class==sop_core::vehicle::FourWheelClass::Hatch {self.mvp.as_ref().and_then(|m|m.formed_hatch.as_ref()).filter(|_|gpu.renderer.hatch_active()).map_or(Cabin::Unavailable,Cabin::Hatch)} else if city.class==sop_core::vehicle::FourWheelClass::Sedan {self
                 .formed_sedan_source
                 .as_ref()
                 .filter(|s| gpu.renderer.formed_sedan_owns(s))
-                .map_or(Cabin::Unavailable, |s| Cabin::Sedan(s));
+                .map_or(Cabin::Unavailable, |s| Cabin::Sedan(s))} else {self.near_traffic_source.as_ref().filter(|s|gpu.renderer.near_city_cars_owns(s)).and_then(|s|s.get(city.class)).map_or(Cabin::Unavailable,Cabin::Ordinary)};
             (CockpitBody::City(city.id), city.transform, cabin)
         } else {
             let cabin = self
@@ -5685,6 +5696,8 @@ impl App {
         let Some(camera) = self.camera else {
             return Ok(());
         };
+        #[cfg(feature="rapier-physics")]
+        let pole_walker=(!self.game.driving&&!self.game.boarding.active()&&!self.play_options().external_walker_motion).then_some([self.game.walker.x,self.game.walker.y]);
         let Some(gpu) = self.gpu.as_mut() else {
             return Ok(());
         };
@@ -5716,6 +5729,8 @@ impl App {
             tiles,
             rigid,
         ))??;
+        #[cfg(feature="rapier-physics")]
+        if let Some(stream)=&mut self.streaming{stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker)?;}
         if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
             self.physics.enable_benches(true);
             let result=stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()));
@@ -5745,6 +5760,10 @@ impl App {
                 "gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_bytes()),
                 "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_cpu_bytes())},
             "host_staging_bytes":self.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>(),
+            "hatch_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
+            "ordinary_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
+            "ordinary_picture_payload_bytes":sop_render::near_city_cars::BODY_PICTURE_PAYLOAD_BYTES,
+            "ordinary_picture_upload_overlap_bytes":sop_render::near_city_cars::BODY_PICTURE_UPLOAD_BYTES,
             "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.near_city_cars_ready()),
             "gpu_error":self.gpu.as_ref().and_then(|g|g.near_traffic_error.as_deref()),
             "render":self.gpu.as_ref().and_then(|g|g.renderer.near_city_car_status()),
@@ -8374,7 +8393,14 @@ impl ApplicationHandler<Event> for App {
                         self.physics.requested(),
                         self.options.rapier_r2,
                     ) {
-                        Ok(mut stream) => {if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
+                        Ok(mut stream) => {
+                            // Eight bounded1,024-row vectors grow256B each (2MiB);
+                            // near/formed upload overlap adds512KiB. The remaining
+                            // 512KiB covers fixed packet copies. Charge before births,
+                            // host staging or GPU Frame allocations, same Cache.
+                            match stream.cache.reserve_temporary_cpu(sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Ordinary body picture CPU credit unavailable".into());return;}}
+                            if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Ordinary body host picture allocation: {e}"));return;}
+                            if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));
                             return;
@@ -9643,6 +9669,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                 } else {
                     None
                 };
+                let resume=resume.map(|r|r.with_original_paint(&mvp.car_paint)).transpose()?;
                 if let Some(resume) = &resume {
                     resume.qualify(&mvp.car_paint)?;
                     anyhow::ensure!(resume.weather_kind==sop_core::weather::Kind::Clear||source_atmosphere,"saved weather requires actual Source atmosphere profile");
@@ -9776,7 +9803,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         police:Default::default(),
         medical:Default::default(),
         fire:Default::default(),service_packets:None,
-        city_continuation:None,contact_prefix:None,contact_record:None,
+        city_continuation:None,contact_prefix:None,contact_record:None,hatch_picture_credit:None,
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
         benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),
         last_redraw: None,
@@ -9914,7 +9941,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         signal_head_instances: Vec::with_capacity(sop_render::signal_heads::MAX_HEADS),
         traffic_driver_source: None,
         traffic_driver_error: None,
-        near_instances: Vec::with_capacity(1024),
+        near_instances: Vec::new(),
         traffic_driver_roles: Vec::with_capacity(1024),
         city_crowd: None,
         mission_places: None,

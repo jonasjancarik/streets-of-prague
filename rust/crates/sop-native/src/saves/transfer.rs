@@ -89,7 +89,7 @@ impl Import {
         if !data.matches_area(&index.area) {
             return Err(Error::OtherArea);
         }
-        let resume = Resume::from_data(data.clone(), index).map_err(|_| Error::Unsupported)?;
+        let resume = Resume::from_data_for_paint(data.clone(), index,Some(paint)).map_err(|_| Error::Unsupported)?;
         // Do not silently relocate an explicitly imported file to a fallback.
         if Coverage::new(index).at(resume.plan.target).is_none() {
             return Err(Error::Unsupported);

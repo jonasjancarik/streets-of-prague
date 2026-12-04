@@ -289,10 +289,15 @@ mod tests{
     }
     #[test]
     fn captured_finite_sedan_moto_pair_keeps_both_masses_and_same_body_after_ejection(){
-        use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle::{self,FourWheelClass}};
+        finite_road_moto_pair(sop_core::vehicle::FourWheelClass::Sedan,None);
+    }
+    #[test]
+    fn actual_hatch_finite_contact_retains_body_mass_and_ejected_peer(){for name in [None,Some("Schade|Vima|1.2"),Some("Dalmaji|Kuro|1.6 D")]{finite_road_moto_pair(sop_core::vehicle::FourWheelClass::Hatch,name);}}
+    fn finite_road_moto_pair(class:sop_core::vehicle::FourWheelClass,name:Option<&str>){
+        use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle};
         use rapier3d_f64::{prelude::ColliderBuilder,math::Vector};
         let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,4).unwrap();
-        let car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,None).unwrap(),-4365.344428791128,2333.5966250844263,0.2625).unwrap();
+        let car=Car::from_profile(vehicle::profile(class,name).unwrap(),-4365.344428791128,2333.5966250844263,0.2625).unwrap();
         let mut sedan=CityVehicle::from_restored_four_wheel(&graph,&ids,car,Support::default(),"#123456").unwrap();
         let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Moto,-4367.114052558466,2335.566699666949,-1.4664054016347992).unwrap();
         let mut moto=CityVehicle::from_restored_cycle(&graph,&ids,car,Support::default(),"#123456").unwrap();moto.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();

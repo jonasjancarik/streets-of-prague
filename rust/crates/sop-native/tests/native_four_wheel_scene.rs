@@ -141,6 +141,7 @@ fn source_for(
     game.car
         .restore_dents(sop_core::damage::DentState::from_saved(None, 7, false).unwrap())
         .unwrap();
+    if class==FourWheelClass::Hatch {game.car.knock_dent(-0.2,-159.5,12.,None).unwrap();assert!(!game.car.damage_state().unwrap().blows().is_empty());}
     let snapshot = saves::Session::snapshot_owned_four_wheel(
         1.,
         &game,
@@ -244,6 +245,9 @@ fn actual_named_taxi_owns_source_yellow_lease_cabin_and_exact_selected_auto() {
         Some(sop_core::traffic::CityVehicle::PLAYER_TAXI_NAME),
     );
 }
+#[test]
+#[ignore="requires existing actual source assets; CPU only"]
+fn actual_hatch_named_and_default_other_paint_keep_private_lease_original_and_source_auto(){actual_cold_scene(FourWheelClass::Hatch,None);actual_cold_scene(FourWheelClass::Hatch,Some("Schade|Vima|1.2"));}
 fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
     let a = assets();
     let (root, raw, old_auto) = source_for(class, variant);

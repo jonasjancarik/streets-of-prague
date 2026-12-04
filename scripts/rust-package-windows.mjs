@@ -9,6 +9,7 @@
 //        [--facade-cache <dir of tiles/<i>_<j>.facades.bin>] [--near-traffic-cache <near-traffic-v1.bin>]
 //        [--formed-sedan-cache <formed-sedan-v1.bin>] (requires near traffic; auto-discovered sibling)
 //        [--formed-coupe-cache <formed-coupe-v1.bin>] (requires near traffic; auto-discovered sibling)
+//        [--boat-model-cache <river-boats-v1.bin>] (explicit boat launcher also requires ferry bank)
 //        [--dependency-notices <offline-generator-bundle>]
 //        [--strict-source-paths] (production hygiene; developer previews report it)
 //   node scripts/rust-package-windows.mjs verify <package dir>
@@ -257,6 +258,7 @@ const PREPARATION_KINDS = {
   'tram-service': {flag:'--tram-model-cache',needs:['--trams','--police']},
   'funicular-service': {flag:'--funicular-model-cache',needs:['--funiculars','--police','--source-atmosphere']},
   'ferry-service': {flag:'--ferry-model-cache',needs:['--ferries','--police','--source-atmosphere']},
+  'boat-service': {flag:'--boat-model-cache',needs:['--boats','--ferries','--police','--source-atmosphere']},
   'formed-sedan': { flag: null, needs: ['--traffic'] },
   'formed-coupe': { flag: null, needs: ['--traffic'] },
 };
@@ -298,7 +300,7 @@ export function validateSpec(spec) {
     if (typeof launcher.title!=='string'||!/^[A-Za-z0-9 ,().+-]{1,120}$/.test(launcher.title)) fail('invalid launcher title');
     if (!Array.isArray(launcher.args)||launcher.args.length>16||launcher.args.some(a=>!/^--[a-z][a-z0-9-]*$/.test(a))) fail('invalid launcher arguments');
     if (!Array.isArray(launcher.groups)||launcher.groups.length<1||launcher.groups.length>32||launcher.groups.some(g=>!Object.hasOwn(spec.groups,g))) fail('unknown launcher asset group');
-    const required={ '--stream':['world','audio','ambience','tram'], '--source-atmosphere':['sky'], '--traffic':['world'], '--crowd':['crowd'], '--cycles':['crowd'], '--police':['police'], '--trams':['tramService'], '--funiculars':[], '--ferries':[], '--rapier-r1':[], '--rapier-r2':[], '--mute':[] };
+    const required={ '--stream':['world','audio','ambience','tram'], '--source-atmosphere':['sky'], '--traffic':['world'], '--crowd':['crowd'], '--cycles':['crowd'], '--police':['police'], '--trams':['tramService'], '--funiculars':[], '--ferries':[], '--boats':['boats'], '--rapier-r1':[], '--rapier-r2':[], '--mute':[] };
     if (!launcher.args.includes('--stream')) fail('only streamed preview launchers are admitted');
     for (const flag of launcher.args) {
       if (!Object.hasOwn(required,flag)) fail(`unsupported preview launcher flag ${flag}`);
@@ -308,9 +310,10 @@ export function validateSpec(spec) {
     if (launcher.args.includes('--rapier-r1')&&!launcher.args.includes('--source-atmosphere')) fail('Rapier R1 requires source atmosphere');
     if (launcher.args.includes('--rapier-r2')&&!launcher.args.includes('--rapier-r1')) fail('Rapier R2 requires R1');
     if (launcher.args.includes('--cycles')&&(!launcher.args.includes('--crowd')||!launcher.args.includes('--source-atmosphere'))) fail('cycles require crowd and source atmosphere');
-    for (const [flag,kind] of [['--funiculars','funicular-service'],['--ferries','ferry-service']]) {
+    for (const [flag,kind] of [['--funiculars','funicular-service'],['--ferries','ferry-service'],['--boats','boat-service']]) {
       if (launcher.args.includes(flag) && (!launcher.args.includes('--police') || !launcher.args.includes('--source-atmosphere') || !launcher.prepared?.some(n=>preparations[n]?.kind===kind))) fail(`${flag} requires police, source atmosphere and its complete prepared bank`);
     }
+    if(launcher.args.includes('--boats')&&(!launcher.args.includes('--ferries')||!launcher.groups.some(g=>spec.groups[g].files.includes('cruiser-occupants.glb'))))fail('boats require ferries and complete crew asset closure');
     if(launcher.args.includes('--trams')&&(!launcher.args.includes('--police')||!launcher.prepared?.some(n=>preparations[n]?.kind==='tram-service')))fail('trams require police inspector and complete tram service preparation');
     if (launcher.args.includes('--police')&&(!launcher.args.includes('--cycles')||!launcher.prepared?.some(n=>preparations[n]?.kind==='near-traffic'))) fail('police requires cycles and prepared near traffic');
     if (launcher.args.includes('--police')) {
@@ -541,14 +544,26 @@ export function standingTransitIdentity(kind, bytes, source) {
   return {bytes:bytes.length,sha256:expected,format:metadata.format,source_sha256:input,
     models:ferry?metadata.models.length:metadata.cars.length,lines:metadata.lines.length};
 }
+/** Complete canonical boat packet plus the actual shared river/map/crew inputs. */
+export function boatServiceIdentity(bytes,index,river,crew) {
+  const expected='2b849620c2f2ad64bf2d102df5e682885f7045017e49330a5f63584aac9dbd8f';
+  if(!Buffer.isBuffer(bytes)||bytes.length<64||bytes.length>4*1024*1024||sha256(bytes)!==expected)fail('boat canonical complete bank identity');
+  const size=bytes.readUInt32LE(12),payload=bytes.readUInt32LE(16),count=bytes.readUInt32LE(20);
+  if(bytes.subarray(0,8).toString()!=='SOPBOAT1'||bytes.readUInt32LE(8)!==1||size>256*1024||64+size+payload!==bytes.length||sha256(bytes.subarray(64))!==bytes.subarray(32,64).toString('hex'))fail('boat bank dimensions/authentication');
+  const metadata=JSON.parse(bytes.subarray(64,64+size));
+  for(const [name,input]of [['index',index],['river',river],['occupants',crew]])if(!Buffer.isBuffer(input)||sha256(input)!==metadata[name+'_sha256'])fail('boat actual '+name+' identity');
+  if(metadata.format!=='SourceRiverBoatsV1'||metadata.models.length!==count||metadata.boats.length!==13||metadata.boats.filter(b=>b.kind==='cruise').length!==4||metadata.occupants>=count)fail('boat complete Source layout');
+  return{bytes:bytes.length,sha256:expected,format:metadata.format,models:count,boats:13,cruises:4,index_sha256:metadata.index_sha256,river_sha256:metadata.river_sha256,crew_sha256:metadata.occupants_sha256};
+}
 function requireTransitPreparations(spec,included) {
-  for (const launcher of spec.launchers) for (const [flag,kind] of [['--police','near-traffic'],['--trams','tram-service'],['--funiculars','funicular-service'],['--ferries','ferry-service']]) {
+  for (const launcher of spec.launchers) for (const [flag,kind] of [['--police','near-traffic'],['--trams','tram-service'],['--funiculars','funicular-service'],['--ferries','ferry-service'],['--boats','boat-service']]) {
     if (launcher.args.includes(flag) && ![...included].some(n=>spec.preparations[n]?.kind===kind)) fail(launcher.file+' requires supplied '+kind+' preparation');
   }
 }
 
 /** Identity of one supplied/packaged preparation; refuses anything incomplete. */
 function preparationIdentity(name, kind, files, index, readData, carsGlb, readPublic = () => null) {
+  if(kind==='boat-service'){if(files.length!==1||files[0].rel!=='')fail(`${name} must be exactly one complete boat bank`);return{name,kind,...boatServiceIdentity(files[0].bytes,readData('index.json'),readData('river.json'),readPublic('cruiser-occupants.glb'))};}
   if(kind==='funicular-service'||kind==='ferry-service'){
     if(files.length!==1||files[0].rel!=='')fail(`${name} must be exactly one complete bank`);
     return{name,kind,...standingTransitIdentity(kind,files[0].bytes,readData(kind==='ferry-service'?'river.json':'index.json'))};
@@ -928,7 +943,7 @@ export function build(opts) {
   const dependency = opts.dependencyNotices == null ? null : readDependencyNotices(opts.dependencyNotices,repo);
 
   // Optional prepared inputs, each mapped to the one declared preparation of its kind.
-  const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache'], ['formed-sedan', opts.formedSedanCache, 'formed Sedan cache'], ['formed-coupe', opts.formedCoupeCache, 'formed Coupe cache'],['tram-service',opts.tramModelCache,'tram service cache'],['funicular-service',opts.funicularModelCache,'funicular service cache'],['ferry-service',opts.ferryModelCache,'ferry service cache']]
+  const supplied = [['facade-tiles', opts.facadeCache, 'facade cache directory'], ['near-traffic', opts.nearTrafficCache, 'near traffic cache'], ['formed-sedan', opts.formedSedanCache, 'formed Sedan cache'], ['formed-coupe', opts.formedCoupeCache, 'formed Coupe cache'],['tram-service',opts.tramModelCache,'tram service cache'],['funicular-service',opts.funicularModelCache,'funicular service cache'],['ferry-service',opts.ferryModelCache,'ferry service cache'],['boat-service',opts.boatModelCache,'boat service cache']]
     .filter(([, path]) => path != null)
     .map(([kind, path, label]) => {
       const name = Object.keys(spec.preparations ?? {}).find((n) => spec.preparations[n].kind === kind) ?? fail(`runtime spec declares no ${kind} preparation`);
@@ -1295,7 +1310,7 @@ function parse(argv) {
   const [command, ...rest] = argv;
   const opts = { _: [] };
   const flags = { '--binary': 'binary', '--public': 'public', '--data': 'data', '--out': 'out', '--repo': 'repo', '--spec': 'spec', '--source-commit': 'sourceCommit',
-    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--formed-coupe-cache':'formedCoupeCache', '--tram-model-cache':'tramModelCache', '--funicular-model-cache':'funicularModelCache', '--ferry-model-cache':'ferryModelCache', '--dependency-notices':'dependencyNotices' };
+    '--facade-cache': 'facadeCache', '--near-traffic-cache': 'nearTrafficCache', '--formed-sedan-cache': 'formedSedanCache', '--formed-coupe-cache':'formedCoupeCache', '--tram-model-cache':'tramModelCache', '--funicular-model-cache':'funicularModelCache', '--ferry-model-cache':'ferryModelCache', '--boat-model-cache':'boatModelCache', '--dependency-notices':'dependencyNotices' };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--zip') opts.zip = true;

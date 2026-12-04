@@ -7,6 +7,7 @@ use sop_world::models::avatar::{AvatarDriverSeats, AvatarSeat};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct DrivenInput {
+    pub dents:dents::Dents,
     pub external:Option<sop_core::driving::ExternalMotion>,
     pub id: CityActorId,
     pub class: FourWheelClass,
@@ -36,7 +37,7 @@ pub struct DrivenInstance {
     pub(super) motion: Option<HatchMotion>,
     pub(super) camera: CameraUniform,
     pub(super) view: NearView,
-    input: DrivenInput,
+    pub(super) input: DrivenInput,
     pub(super) external:crate::hatch::ExternalWheels,
 }
 impl ControlledMotion {
@@ -78,6 +79,7 @@ impl ControlledMotion {
             "controlled motion body/lease changed"
         );
         view.validate()?;
+        input.dents.validate()?;
         ensure!(
             !input.seated || input.occupied,
             "seated body must be occupied"
@@ -87,7 +89,7 @@ impl ControlledMotion {
                 id == input.id
                     && input.occupied
                     && input.seated
-                    && input.class == FourWheelClass::Sedan,
+                    && input.class.ordinary(),
                 "cockpit body/occupied/seated proof mismatch"
             );
         }
@@ -202,7 +204,7 @@ impl DrivenInstance {
                 && view.street
                 && self.input.occupied
                 && self.input.seated
-                && self.input.class == FourWheelClass::Sedan
+                && self.input.class.ordinary()
                 && self.near(),
             "cockpit foreign/transition/unready controlled packet"
         );
@@ -249,7 +251,7 @@ impl DrivenInstance {
                 self.registration().context("controlled plate absent")?,
                 false,
                 self.input.model,
-                None,
+                Some(self.input.dents.seat(l[9]-0.14,l[3]+0.205,-l[10],l[5])?),
             )?,
             door: [0.; 2],
             elapsed: 0.,
@@ -425,7 +427,7 @@ mod tests {
         let mut visual = ControlledMotion::new(&source, id, FourWheelClass::Sedan).unwrap();
         assert!(visual.registration().is_none());
         let mut input = DrivenInput {
-            external:None,
+            dents:Default::default(),external:None,
             id,
             class: FourWheelClass::Sedan,
             model: DMat4::from_translation(glam::DVec3::new(1., 0., 8.)),
