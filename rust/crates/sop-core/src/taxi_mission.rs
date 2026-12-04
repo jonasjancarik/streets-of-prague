@@ -31,6 +31,7 @@ pub enum Family {
     Tour,
     Fetch,
     Wreck,
+    Getaway,
 }
 impl Family {
     pub const fn id(self) -> &'static str {
@@ -40,6 +41,7 @@ impl Family {
             Self::Tour => "tour",
             Self::Fetch => "fetch",
             Self::Wreck => "wreck",
+            Self::Getaway => "getaway",
         }
     }
 }
@@ -181,9 +183,10 @@ impl Plan {
         }
     }
     pub fn step_count(&self) -> usize {
-        if self.family==Family::Wreck {1}else if self.tour().is_some() { 5 } else { 2 }
+        if self.family==Family::Getaway {3}else if self.family==Family::Wreck {1}else if self.tour().is_some() { 5 } else { 2 }
     }
     pub fn step(&self, index: usize) -> Option<MissionStep> {
+        if self.family==Family::Getaway { return match index { 0=>Some(MissionStep::Passenger(PassengerStep::Pickup)), 1=>Some(MissionStep::Lose), 2=>Some(MissionStep::Passenger(PassengerStep::Dropoff)), _=>None }; }
         if self.family==Family::Wreck{return (index==0).then_some(MissionStep::Wreck);}
         if self.tour().is_some() {
             match index {
@@ -214,6 +217,7 @@ impl Plan {
             MissionStep::Fetch(FetchStep::Take) => Some(self.from()),
             MissionStep::Fetch(FetchStep::Bring) => Some(self.to()),
             MissionStep::Wreck=>Some(self.from()),
+            MissionStep::Lose=>None,
         }
     }
     pub fn briefing(&self) -> &[&str] {
@@ -224,6 +228,7 @@ impl Plan {
             (Family::Tour, _) => &crate::tour_mission::BRIEFING,
             (Family::Fetch, _) => &crate::fetch_mission::BRIEFING,
             (Family::Wreck,_)=>&crate::wreck_mission::BRIEFING,
+            (Family::Getaway,_)=>&["Bit of a misunderstanding at the bar. The police didn’t see the funny side.","Pick me up at {from}. They’ll be on us straight away: lose them, then drop me at {to}. Not before."],
         }
     }
     pub fn retained_bytes(&self) -> usize {
@@ -262,6 +267,7 @@ pub enum MissionStep {
     Pass(usize),
     Fetch(FetchStep),
     Wreck,
+    Lose,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -302,6 +308,9 @@ pub trait Host<K: Copy + Eq> {
     }
     /// Existing real body/mark/cargo provider and actual required consumers.
     /// Legacy hosts remain Fetch-closed before ordinary turn/RNG mutation.
+    fn getaway_preflight(&mut self)->Result<(),Error>{Err(Error::Unready("Getaway actual police owner"))}
+    fn wanted(&mut self,_stars:u8)->Result<(),Error>{Err(Error::Unready("Getaway wanted owner"))}
+    fn police_lost(&mut self)->Result<bool,Error>{Err(Error::Unready("Getaway actual stars"))}
     fn wreck_preflight(&mut self)->Result<(),Error>{self.fetch_preflight()}
     fn wreck_tick(&mut self,_run:u64,_plan:&Plan,_dt:f64)->Result<Outcome<K>,Error>{Err(Error::Unready("Wreck actual car provider"))}
     fn fetch_preflight(&mut self) -> Result<(), Error> {
@@ -397,6 +406,7 @@ pub enum Event<K> {
     PassBegun { ordinal: usize },
     FetchBegun(FetchStep),
     WreckBegun,
+    EscapeBegun { stars:u8 },
     Cargo(Option<K>),
     NoWork,
     GiveUpWarning,
@@ -409,6 +419,7 @@ pub enum Event<K> {
     TourDone { paid: f64, taxi_rep: f64 },
     FetchDone { paid: f64, pubs_rep: f64 },
     WreckDone { paid:f64,pubs_rep:f64 },
+    GetawayDone { paid:f64,pubs_rep:f64 },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -466,6 +477,7 @@ pub struct TaxiMission<K: Copy + Eq, D> {
     tour_done: Option<f64>,
     fetch_done: Option<f64>,
     wreck_done:Option<f64>,
+    getaway_done:Option<f64>,
     turn: u64,
 }
 fn point(p: [f64; 2]) -> bool {
@@ -502,6 +514,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             tour_done: None,
             fetch_done: None,
             wreck_done:None,
+            getaway_done:None,
             turn: 0,
         })
     }
@@ -574,6 +587,12 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         self.wreck_done = done;
         Ok(())
     }
+    pub fn replace_getaway_after_stop(&mut self, done:Option<f64>)->Result<(),Error>{
+        if self.fault.is_some(){return Err(Error::Faulted);}
+        if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()||v<0.){return Err(Error::Invalid("Getaway seed requires stopped valid progress"));}
+        self.getaway_done=done; Ok(())
+    }
+    pub fn getaway_done(&self)->Option<f64>{self.getaway_done}
     pub fn wreck_done(&self) -> Option<f64> {
         self.wreck_done
     }
@@ -584,6 +603,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             Family::Tour => self.tour_done.expect("admitted Tour family"),
             Family::Fetch => self.fetch_done.expect("admitted Fetch family"),
             Family::Wreck=>self.wreck_done.expect("admitted Wreck family"),
+            Family::Getaway=>self.getaway_done.expect("admitted Getaway family"),
         }
     }
     /// Source resume calls stop(), then replaces saved progress on the existing
@@ -782,12 +802,13 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 .ok_or(Error::Invalid("actual mission step"))?
             {
                 MissionStep::Passenger(step) => match r.plan.family {
-                    Family::Taxi | Family::Tour => {
+                    Family::Taxi | Family::Tour | Family::Getaway => {
                         host.passenger_tick(r.id, step, &r.plan, r.cargo, dt)?
                     }
                     Family::Courier => host.courier_outcome(r.id, step, &r.plan)?,
                     Family::Fetch|Family::Wreck => return Err(Error::Invalid("car-only passenger step")),
                 },
+                MissionStep::Lose=>if host.police_lost()?{Outcome::Done{cargo:r.cargo}}else{Outcome::Pending},
                 MissionStep::Wreck=>match host.wreck_tick(r.id,&r.plan,dt)?{Outcome::Done{cargo:Some(_)}=>return Err(Error::Invalid("Wreck has no passenger cargo")),other=>other},
                 MissionStep::Fetch(step) => match host.fetch_tick(r.id, step, &r.plan, dt)? {
                     FetchOutcome::Pending => Outcome::Pending,
@@ -843,7 +864,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 if r.step == r.plan.step_count() + usize::from(r.briefing) {
                     self.finish(host, wallet)
                 } else {
-                    self.begin_step()
+                    self.begin_step(host)
                 }
             }
         }
@@ -943,7 +964,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             }
             self.emit(Event::Started { run: id, briefing })?;
             if !briefing {
-                self.begin_step()?
+                self.begin_step(host)?
             }
         } else if self.run.is_some() {
             if self.sure > 0. {
@@ -991,6 +1012,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                     2 => Err(Error::Unready("source next job: bring a car")),
                     3 if self.wreck_done.is_some()=>{host.wreck_preflight()?;Ok(Family::Wreck)}
                     3 => Err(Error::Unready("source next job: settle a debt")),
+                    4 if self.getaway_done.is_some()=>{host.getaway_preflight()?;Ok(Family::Getaway)}
                     _ => Err(Error::Unready("source next job: getaway")),
                 }
             }
@@ -1021,7 +1043,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             Ok(())
         }
     }
-    fn begin_step(&mut self) -> Result<(), Error> {
+    fn begin_step<H:Host<K,Dialog=D>>(&mut self,host:&mut H) -> Result<(), Error> {
         let r = self.run.as_mut().expect("run");
         let step = r
             .plan
@@ -1034,6 +1056,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             MissionStep::Fetch(FetchStep::Take) => r.plan.pickup_limit,
             MissionStep::Fetch(FetchStep::Bring) => r.plan.dropoff_limit,
             MissionStep::Wreck=>r.plan.pickup_limit,
+            MissionStep::Lose=>{host.wanted(2)?;0.},
         };
         r.left = (r.limit > 0.).then_some(r.limit);
         self.emit(match step {
@@ -1041,6 +1064,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             MissionStep::Pass(ordinal) => Event::PassBegun { ordinal },
             MissionStep::Fetch(step) => Event::FetchBegun(step),
             MissionStep::Wreck=>Event::WreckBegun,
+            MissionStep::Lose=>Event::EscapeBegun{stars:2},
         })
     }
     fn stop_inner<H: Host<K, Dialog = D>>(&mut self, host: &mut H) -> Result<(), Error> {
@@ -1057,7 +1081,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                     continue;
                 };
                 match r.plan.family {
-                    Family::Taxi | Family::Tour => host.passenger_end(r.id, step)?,
+                    Family::Taxi | Family::Tour | Family::Getaway => host.passenger_end(r.id, step)?,
                     Family::Courier => host.courier_plan_end(r.id, step, &r.plan)?,
                     Family::Fetch|Family::Wreck => return Err(Error::Invalid("car-only passenger cleanup")),
                 }
@@ -1142,6 +1166,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             Family::Tour => *self.tour_done.as_mut().expect("Tour admission") += 1.,
             Family::Fetch => *self.fetch_done.as_mut().expect("Fetch admission") += 1.,
             Family::Wreck=>*self.wreck_done.as_mut().expect("Wreck admission")+=1.,
+            Family::Getaway=>*self.getaway_done.as_mut().expect("Getaway admission")+=1.,
         }
         self.progress.earned += paid;
         self.note_left = 6.;
@@ -1158,6 +1183,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             Family::Tour => self.emit(Event::TourDone { paid, taxi_rep: 3. })?,
             Family::Fetch => self.emit(Event::FetchDone { paid, pubs_rep: 4. })?,
             Family::Wreck=>self.emit(Event::WreckDone{paid,pubs_rep:5.})?,
+            Family::Getaway=>self.emit(Event::GetawayDone{paid,pubs_rep:8.})?,
         }
         Ok(())
     }
@@ -1270,11 +1296,12 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
     let Some(from) = select(
         host,
         me,
-        if family==Family::Wreck{250.}else if family == Family::Fetch { 150. } else { 120. },
+        if family==Family::Wreck{250.}else if matches!(family,Family::Fetch|Family::Getaway) { 150. } else { 120. },
         match family {
             Family::Taxi => 450.,
             Family::Fetch => 600.,
             Family::Wreck=>900.,
+            Family::Getaway=>500.,
             _ => 500.,
         },
         None,
@@ -1291,11 +1318,13 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
         match family {
             Family::Taxi => 400.,
             Family::Fetch => 500.,
+            Family::Getaway=>600.,
             _ => 350.,
         },
         match family {
             Family::Taxi => 1500.,
             Family::Fetch => 1600.,
+            Family::Getaway=>2000.,
             _ => 1200.,
         },
         Some(&a.name),
@@ -1330,6 +1359,7 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
                 terms.bonus,
             )
         }
+        Family::Getaway=>(js_round(60.+distance(me[0]-a.x,me[1]-a.y)*1.3/6.),js_round(60.+d*1.3/6.),800.,200.),
         Family::Tour => unreachable!("Tour uses its real round recipe"),
         Family::Wreck=>unreachable!("Wreck uses its single selected place"),
     };

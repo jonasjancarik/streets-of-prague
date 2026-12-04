@@ -565,7 +565,16 @@ impl Streaming {
         // Failure status only: distinguish an actual required loading ticket
         // from a queued tile waiting behind an old, already-retired worker.
         let pending:Vec<_>=self.cache.residents().filter(|r|matches!(r.readiness,Readiness::Queued|Readiness::Loading)).map(|r|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"required":r.required(),"has_payload":r.payload.is_some()})).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
+        // Status-only detail for a real collision-ready page whose render
+        // promotion holds a constructor. No frame history or new reservation.
+        let coarse:Vec<_>=self.cache.residents().filter(|r|r.readiness==Readiness::Collision).filter_map(|r|r.payload.as_ref().map(|tile|serde_json::json!({
+            "ticket":r.ticket,"required":r.required(),"gpu_reserved_bytes":r.gpu_bytes,"upload_part":self.uploads.get(&r.ticket),
+            "normal_parts":tile.chunks.len(),"facade_parts":tile.facade_chunks.len(),
+            "normal_max_upload_bytes":tile.chunks.iter().map(|c|c.bytes()).max().unwrap_or(0),
+            "facade_max_upload_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).max().unwrap_or(0),
+            "land_use_max_upload_bytes":tile.land_use.as_ref().ok().and_then(Option::as_ref).and_then(|p|p.parts.iter().map(|p|p.gpu_bytes()).max()).unwrap_or(0)
+        }))).collect();
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"gpu_limit_bytes":self.cache.gpu_limit(),"coarse_pending":coarse,"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),

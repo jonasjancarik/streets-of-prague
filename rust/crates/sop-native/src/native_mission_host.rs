@@ -42,7 +42,7 @@ pub struct Frame<'a, G, B> {
     pub ground: &'a G,
     pub graph: &'a WalkGraph,
     pub crowd: &'a mut NativeCrowd,
-    pub bodies: &'a B,
+    pub bodies: &'a mut B,
     pub traffic: &'a NativeTraffic,
     pub motion: &'a mut NativeMotion,
     pub placement: Option<&'a dyn native_mission_fetch::PlacementQueries>,
@@ -77,11 +77,19 @@ struct Cargo<'a, G, B> {
     queries: Option<&'a dyn native_mission_fetch::PlacementQueries>,
     pictures: bool,
     fetch_enabled: bool,
+    pending_wanted: Option<u8>,
     bodies: &'a B,
     traffic: &'a NativeTraffic,
     motion: &'a mut NativeMotion,
 }
 impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_, G, B> {
+    fn wanted_ready(&self)->bool{self.bodies.mission_stars().is_some()}
+    fn police_lost(&self)->Result<bool,mission::Error>{self.bodies.mission_stars().map(|s|s==0).ok_or(mission::Error::Unready("actual wanted owner"))}
+    fn request_wanted(&mut self,stars:u8)->Result<(),mission::Error>{
+        if !self.wanted_ready(){return Err(mission::Error::Unready("actual wanted owner"));}
+        if stars!=2||self.pending_wanted.is_some(){return Err(mission::Error::Invalid("Getaway wanted commit phase"));}
+        self.pending_wanted=Some(stars); Ok(())
+    }
     fn fetch_ready(&self) -> bool {
         self.fetch_enabled
     }
@@ -407,6 +415,7 @@ fn run_impl<G: Ground, B: HostBodies>(
             r.near_city_cars_ready() && r.formed_sedan_ready() && r.formed_coupe_ready()
         }),
         fetch_enabled: existing_fetch,
+        pending_wanted: None,
         bodies: frame.bodies,
         traffic: frame.traffic,
         motion: frame.motion,
@@ -492,6 +501,9 @@ fn run_impl<G: Ground, B: HostBodies>(
             }
         },
     };
+    // Commit the authenticated begin() effect after the immutable actual-car
+    // frame borrow ends, still before this host returns to body contacts.
+    if let Some(stars)=cargo.pending_wanted { frame.bodies.mission_wanted(stars).map_err(|_|Error::Mission(mission::Error::Invalid("actual Getaway wanted commit")))?; }
     observe(runtime, progress)?;
     result.map_err(Error::Mission)
 }
