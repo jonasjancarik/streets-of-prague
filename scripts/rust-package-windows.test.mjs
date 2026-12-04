@@ -661,6 +661,15 @@ test('police launcher requires its real assets, cycle owners and prepared near b
   assert(!spec.launchers.some(l=>l.args.includes('--police')));
 });
 
+test('police package requires both actual role donors and uniforms',()=>{
+ const complete=structuredClone(spec);const l=complete.launchers[1];l.args.push('--police');l.groups.push('police');validateSpec(complete);
+ for(const file of ['rocketbox/male-adult-10.glb','rocketbox/police-male-adult-10.ktx2','rocketbox/female-adult-05.glb','rocketbox/police-female-adult-05.ktx2']){
+  const missing=structuredClone(complete);missing.groups.police.files=missing.groups.police.files.filter(f=>f!==file);
+  assert.throws(()=>validateSpec(missing),/complete two-role asset closure/,file);
+ }
+ assert(spec.groups.world.files.includes('passage-finishes.webp'));
+});
+
 test('tram service launcher requires actual police/complete prepared bank without altering old launchers',()=>{
  const base=structuredClone(spec);validateSpec(base);
  const active=structuredClone(base.launchers[1]);active.file='play-tram-passenger.cmd';active.args.push('--police','--trams');active.groups.push('police','tramService');active.prepared.push('tramService');base.launchers.push(active);validateSpec(base);

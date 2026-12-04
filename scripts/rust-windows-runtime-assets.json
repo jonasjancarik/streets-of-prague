@@ -33,7 +33,8 @@
         "street-fences.webp",
         "hedge-face.webp",
         "hedge-leaves.webp",
-        "vltava-banks.webp"
+        "vltava-banks.webp",
+        "passage-finishes.webp"
       ]
     },
     "sky": {
@@ -114,7 +115,9 @@
     },
     "police": {
       "reader": "sop-native/src/native_police_assets.rs (--police)",
-      "files": ["rocketbox/male-adult-10.glb", "rocketbox/police-male-adult-10.ktx2"]
+      "files": ["rocketbox/male-adult-10.glb", "rocketbox/police-male-adult-10.ktx2",
+      "rocketbox/female-adult-05.glb",
+      "rocketbox/police-female-adult-05.ktx2"]
     }
   },
   "preparations": {

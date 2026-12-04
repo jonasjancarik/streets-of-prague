@@ -935,3 +935,17 @@ canonical decoder, shared 8 MiB atlas and complete non-weir river/pool/shore sco
 are described in [rust-native-water.md](rust-native-water.md). Weir-bearing tiles
 and model/lamp reflections remain explicitly unavailable. Adding this closure
 does not retroactively qualify any earlier frozen executable or preview ZIP.
+
+## Current police and passage asset closure, 4 December
+
+Police-enabled package specifications must include both actual Source role donors
+(male10/female05), both generated police uniform KTX2 files, shared motion/actions
+and cars. The packager rejects a one-role specification before assembling output.
+The streamed world also includes passage-finishes.webp. Generate uniform assets
+before packaging; the packager does not generate or download them. This closes
+these asset omissions, not whole-port Windows release acceptance. Complete bus,
+funicular and ferry prepared-bank packaging still requires explicit integration.
+
+Affected CPU packaging checks:25 pass,7 optional-input cases skipped,0 fail
+(3.71s). The earlier restricted run could not create three existing junction
+fixtures; its failed log is preserved separately. No game/device run was needed.

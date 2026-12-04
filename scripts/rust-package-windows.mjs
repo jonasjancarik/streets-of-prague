@@ -306,6 +306,13 @@ export function validateSpec(spec) {
     if (launcher.args.includes('--cycles')&&(!launcher.args.includes('--crowd')||!launcher.args.includes('--source-atmosphere'))) fail('cycles require crowd and source atmosphere');
     if(launcher.args.includes('--trams')&&(!launcher.args.includes('--police')||!launcher.prepared?.some(n=>preparations[n]?.kind==='tram-service')))fail('trams require police inspector and complete tram service preparation');
     if (launcher.args.includes('--police')&&(!launcher.args.includes('--cycles')||!launcher.prepared?.some(n=>preparations[n]?.kind==='near-traffic'))) fail('police requires cycles and prepared near traffic');
+    if (launcher.args.includes('--police')) {
+      const files = new Set(launcher.groups.flatMap(name => spec.groups[name].files));
+      const requiredPolice = ['cars.glb', 'rocketbox/clips.bin', 'rocketbox/actions.bin',
+        'rocketbox/male-adult-10.glb', 'rocketbox/police-male-adult-10.ktx2',
+        'rocketbox/female-adult-05.glb', 'rocketbox/police-female-adult-05.ktx2'];
+      if (requiredPolice.some(file => !files.has(file))) fail('police launcher lacks complete two-role asset closure');
+    }
     if (launcher.prepared!=null) {
       if (!Array.isArray(launcher.prepared)||launcher.prepared.length>8||new Set(launcher.prepared).size!==launcher.prepared.length) fail('invalid launcher preparation list');
       for (const name of launcher.prepared) {
