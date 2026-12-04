@@ -6986,16 +6986,17 @@ impl App {
         let fire_credit=if fire_done.is_some(){Some(native_mission_fire::Credit::prepare(self.streaming.as_ref().context("mission Fire credit navigation")?.navigation.drive.budget())?)}else{None};
         // Complete immutable Source hospital catalogue, prepaid before any
         // scheduler/seed publication. This does not start an AI medical call.
-        let hospitals=if ambulance_done.is_some(){
-            let index=&self.mvp.as_ref().context("mission actual hospital map")?.world.index;
-            let owner=native_mission_runtime::Hospitals::prepare(index,self.streaming.as_ref().context("mission hospital navigation")?.navigation.drive.budget())?;
+        let hospitals=if ambulance_done.is_some()&&self.streaming.is_some(){
+            let stream=self.streaming.as_ref().context("mission canonical hospital map/navigation")?;
+            let index=stream.index();
+            let owner=native_mission_runtime::Hospitals::prepare(index,stream.navigation.drive.budget())?;
             anyhow::ensure!(owner.owns(index),"mission foreign hospital map owner");Some(owner)
         }else{None};
         if let Some(runtime)=&mut self.missions {
             runtime.replace_progress_with_work_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done,tour_done,fetch_done)?;
             runtime.replace_wreck_after_stop(wreck_done)?;
             runtime.replace_getaway_after_stop(getaway_done)?;
-            runtime.replace_ambulance_after_stop(ambulance_done,hospitals)?;
+            if self.streaming.is_some(){runtime.replace_ambulance_after_stop(ambulance_done,hospitals)?;}else{runtime.stage_ambulance_counter_after_stop(ambulance_done)?;}
             runtime.replace_fire_after_stop(fire_done,fire_credit)?;
             runtime.set_language(epoch,lang)?;
             self.mission_progress=Some(native_mission_progress::State::new_with_service_work(seed,runtime.scope().clone()));
@@ -7003,7 +7004,7 @@ impl App {
             let mut runtime=native_mission_runtime::NativeMissionRuntime::new_with_work(epoch,seed.progress(),courier_done,tour_done,fetch_done,lang)?;
             runtime.replace_wreck_after_stop(wreck_done)?;
             runtime.replace_getaway_after_stop(getaway_done)?;
-            runtime.replace_ambulance_after_stop(ambulance_done,hospitals)?;
+            if self.streaming.is_some(){runtime.replace_ambulance_after_stop(ambulance_done,hospitals)?;}else{runtime.stage_ambulance_counter_after_stop(ambulance_done)?;}
             runtime.replace_fire_after_stop(fire_done,fire_credit)?;
             self.mission_progress=Some(native_mission_progress::State::new_with_service_work(seed,runtime.scope().clone()));
             self.missions=Some(runtime);
@@ -9203,6 +9204,18 @@ impl ApplicationHandler<Event> for App {
                     );
                 }
                 self.mvp = Some(mvp);
+                // Initial progress was seeded before async loading. Bind only
+                // the real paid catalogue now, without replaying that seed.
+                if let Some(runtime)=self.missions.as_mut()&&let Some(done)=runtime.ambulance_done(){
+                    let result=(||->Result<()>{
+                        let stream=self.streaming.as_ref().context("mission canonical hospital map/navigation")?;
+                        let index=stream.index();
+                        let owner=native_mission_runtime::Hospitals::prepare(index,stream.navigation.drive.budget())?;
+                        anyhow::ensure!(owner.owns(index),"mission foreign hospital map owner");
+                        runtime.replace_ambulance_after_stop(Some(done),Some(owner))?;Ok(())
+                    })();
+                    if let Err(error)=result{self.fail(event_loop,format!("mission hospital startup: {error:#}"));return;}
+                }
                 self.request_shared_bikes();
                 if !self.options.mute {
                     self.audio_source = Some(clips.clone());
