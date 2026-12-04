@@ -43,9 +43,14 @@ impl Audio {
         self.pending.clear();
     }
     pub fn doors(&mut self, count: u8, game: &Game, camera: Camera) -> Result<()> {
+        self.doors_at(&[([game.car.x,game.car.y],count)],game,camera)
+    }
+    pub fn doors_at(&mut self,events:&[([f64;2],u8)],game:&Game,camera:Camera)->Result<()> {
+        ensure!(events.len()<=3&&events.iter().all(|(p,n)|*n<=8&&p.iter().all(|v|v.is_finite())),"actual bounded body door events");
+        let count:usize=events.iter().map(|(_,n)|usize::from(*n)).sum();
         // Actual Car.swing returns a count, never a mask or inferred animation edge.
         ensure!(
-            count <= 8,
+            count <= 16,
             "door event count exceeds bounded browser voices"
         );
         self.clear();
@@ -68,15 +73,16 @@ impl Audio {
             x: r[0] / len,
             z: r[2] / len,
         });
+        for (position,count) in events {
         let spatial = DoorSpatial::from_positions(
             Listener {
                 east: listener[0],
                 north: listener[1],
                 right,
             },
-            [game.car.x, game.car.y],
+            *position,
         );
-        for _ in 0..count {
+        for _ in 0..*count {
             self.sequence = self
                 .sequence
                 .checked_add(1)
@@ -94,6 +100,7 @@ impl Audio {
                 self.played += 1;
                 self.pending.push(serde_json::json!({"sample":"door","sequence":self.sequence,"offset":recipe.offset,"duration":recipe.duration,"rate":recipe.rate,"gain":recipe.gain,"pan":recipe.pan,"lowpass":recipe.lowpass,"q_db":recipe.q_db}));
             }
+        }
         }
         Ok(())
     }

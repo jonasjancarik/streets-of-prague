@@ -1,6 +1,15 @@
 use anyhow::{Context, Result, ensure};
 use sop_core::Camera;
 use sop_world::{AssetSource, HeightGrid, MapIndex, Mesh, TileMetadata, unpack};
+/// Canonical linear road owners; application scheduling remains in each host.
+#[path="road/native_motion.rs"]
+pub mod road_motion;
+#[path="road/native_player_vehicle.rs"]
+pub mod road_player;
+// Compatibility names used by the canonical modules and Native CPU carriers.
+#[doc(hidden)] pub use road_motion as native_motion;
+#[doc(hidden)] pub use road_player as native_player_vehicle;
+pub mod road_people;
 pub mod character;
 pub mod gamepad;
 pub mod credits;

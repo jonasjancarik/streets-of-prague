@@ -249,10 +249,12 @@ impl State {
         renderer: &mut sop_render::Renderer,
     ) -> Result<()> {
         let mut demand = Vec::with_capacity(32);
-        for (x, y, vx, vy) in [
+        for (i,(x, y, vx, vy)) in [
             (game.walker.x, game.walker.y, 0., 0.),
             (game.car.x, game.car.y, game.car.vx, game.car.vy),
-        ] {
+        ].into_iter().enumerate() {
+            if i==0&&game.driving&&self.physics.as_ref().is_some_and(|p|p.owner.is_some()){continue;}
+            if i==1&&self.physics.as_ref().and_then(|p|p.owner.as_ref()).is_some_and(|o|!o.player.current_present()){continue;}
             // Genuine current and swept support neighbourhood, including the
             // parked car after exiting. No source body or fake clear tile.
             for p in [[x, y], [x + vx, y + vy]] {
@@ -478,7 +480,7 @@ impl State {
             self.coverage.at(plan.target).is_some(),
             "saved position outside indexed Source map"
         );
-        self.restore_parked = if plan.car.is_none() {
+        self.restore_parked = if plan.car.is_none() || plan.car.as_ref().and_then(|c|c.descriptor.as_ref()).is_some_and(|d|d.type_key=="van") {
             let car = Game::default().car;
             Some([car.x, car.y])
         } else {
@@ -524,7 +526,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_ground_streaming","physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":COLD,"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu_charge,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"page_upload_pending":self.upload.is_some(),"holds":self.holds,"resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
+        serde_json::json!({"profile":"source_ground_streaming","physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":COLD,"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu_charge,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"page_upload_pending":self.upload.is_some(),"source_job_pending":self.active.is_some(),"holds":self.holds,"resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
     }
 }
 

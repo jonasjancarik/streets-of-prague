@@ -1,0 +1,22 @@
+{
+  "format": "sop-portable-near-traffic-v1",
+  "source_format": "sop-near-traffic-v1",
+  "source_stage": "source-street-wheels-pre-formed",
+  "three_revision": "187",
+  "decoded_bytes": 8710262,
+  "decoded_sha256": "c9288e58bd79267f11e06e5adbbb11d84af0a15e58273af5851cf8c866021fd9",
+  "encoded_bytes": 1854695,
+  "encoded_sha256": "2d09a0dce904bb69ee894bd0f851e079dc1aac166b4ce0350fbce2baebf57d44",
+  "cars_sha256": "516f7d0a8930584adbd87ea915ee5e31da9f4888cda52886a65947778cacb6d7",
+  "catalogue": [
+    "hatch",
+    "sedan",
+    "suv",
+    "van",
+    "coupe",
+    "estate",
+    "taxi",
+    "pickup"
+  ],
+  "derivation": "Lossless gzip of the existing authenticated Native prepared cache; geometry/order/material/group/cabin data unchanged. No model re-export."
+}

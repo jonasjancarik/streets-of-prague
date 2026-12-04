@@ -1,0 +1,836 @@
+//! Explicit saved BASE Van profile. The canonical prepared catalogue, linear
+//! city lease/return slot and shared Scene remain the sole model/body owners.
+use anyhow::{Context, Result, ensure};
+use sop_app::{
+    mvp::Mvp,
+    persistence::four_wheel::Restored,
+    road_motion::{self as motion, Key, NativeMotion},
+    road_player::NativePlayerVehicle,
+};
+use sop_core::{
+    city_identity::{CityActorId, CityIds},
+    driving::Car,
+    network::{GraphBudget, GraphLimits},
+    play::{Game, Ground, View},
+    support::Support,
+    vehicle::FourWheelClass,
+};
+use sop_render::{
+    Renderer,
+    hatch::HatchAppearance,
+    near_city_cars::{
+        self, NearView,
+        player::{ControlledMotion, DrivenInput, DrivenInstance},
+    },
+};
+use sop_world::{
+    AssetSource,
+    models::{near_traffic::PreparedNearTraffic, traffic::PreparedTrafficBodies},
+    streaming::{Cache, TemporaryCpu},
+    tile_job::PreparedTile,
+};
+use std::{mem::size_of, sync::Arc};
+const ASSET_COLD: usize = 32 * 1024 * 1024;
+const FAR_PICTURE_CPU: usize = 256 * 1024;
+const GRAPH_BYTES: usize = 1024 * 1024;
+pub struct Assets {
+    pub near: Arc<PreparedNearTraffic>,
+    pub far: Arc<PreparedTrafficBodies>,
+    gpu: usize,
+    _retained: TemporaryCpu,
+}
+impl Assets {
+    pub async fn prepare(
+        cache: &Cache<PreparedTile>,
+        mvp: &Mvp,
+        source: &impl AssetSource,
+    ) -> Result<Self> {
+        let cold = cache
+            .reserve_temporary_cpu(ASSET_COLD)
+            .context("saved Van actual Source catalogue decode credit")?;
+        let raw = source.read("cars.glb").await?;
+        let near = Arc::new(PreparedNearTraffic::from_portable(&raw)?);
+        let far = mvp
+            .traffic_bodies
+            .clone()
+            .context("saved Van actual shared overview catalogue absent")?;
+        ensure!(
+            near.bodies().len() == 8 && far.bodies().len() == 8,
+            "complete ordinary Source catalogue"
+        );
+        let gpu = near.bytes()
+            + sop_render::city_cars::MAX_INSTANCES * (near_city_cars::INSTANCE_BYTES + 64 + 256)
+            + far
+                .bodies()
+                .iter()
+                .map(|b| b.vertices.len() * 40 + b.indices.len() * 4)
+                .sum::<usize>()
+            + sop_render::city_cars::MAX_INSTANCES * sop_render::city_cars::INSTANCE_BYTES;
+        let retained = cache
+            .reserve_temporary_cpu(
+                near.retained_bytes()
+                    + include_bytes!("../../../assets/near-traffic-v1.bin.gz").len()
+                    + size_of::<Self>()
+                    + near_city_cars::BODY_PICTURE_CPU_BYTES
+                    + FAR_PICTURE_CPU,
+            )
+            .context("saved Van catalogue/current-picture retained CPU credit")?;
+        // raw + expanded cache + decoded complete geometry/metadata all coexist
+        // only within this paid cold phase; far is the already charged MVP Arc.
+        ensure!(
+            raw.capacity() + 8_710_263 + near.retained_bytes() + 256 * 1024 <= cold.bytes(),
+            "saved Van actual catalogue decode overlap"
+        );
+        drop(raw);
+        drop(cold);
+        Ok(Self {
+            near,
+            far,
+            gpu,
+            _retained: retained,
+        })
+    }
+    pub fn gpu_bytes(&self) -> usize {
+        self.gpu
+    }
+    pub async fn prepare_far(&self, r: &mut Renderer) -> Result<()> {
+        r.prepare_city_cars(&self.far).await
+    }
+    pub async fn prepare_near(&self, r: &mut Renderer) -> Result<()> {
+        let ready = r.prepare_near_city_cars(&self.near).await?;
+        ensure!(
+            ready.buffer_bytes() as usize + r.retained_city_car_buffer_bytes() as usize <= self.gpu,
+            "saved Van actual GPU buffers exceed prepaid family"
+        );
+        ensure!(
+            ready.retained_cpu_bytes() <= near_city_cars::BODY_PICTURE_CPU_BYTES
+                && r.retained_city_car_cpu_bytes() <= FAR_PICTURE_CPU,
+            "saved Van actual picture CPU exceeds prepaid family"
+        );
+        r.install_near_city_cars(ready, &self.near)?;
+        // Registration atlas aliases the existing detailed Hatch owner.
+        ensure!(
+            r.retained_near_city_car_texture_bytes() == 0,
+            "saved Van unexpected duplicate atlas owner"
+        );
+        Ok(())
+    }
+    pub fn ready(&self, r: &Renderer) -> bool {
+        r.city_cars_ready() && r.near_city_cars_owns(&self.near)
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"retained_cpu":self._retained.bytes(),"gpu":self.gpu,"catalogue":8,"near_geometry":self.near.bytes(),"far_shared":true,"registration_shared":true})
+    }
+}
+
+pub struct Owner {
+    pub player: NativePlayerVehicle,
+    pub motion: NativeMotion,
+    pub id: CityActorId,
+    pub epoch: u64,
+    paint: String,
+    ids: CityIds,
+    graph: GraphBudget,
+    picture: ControlledMotion,
+    pub draw: Option<DrivenInstance>,
+    pub outcome: Option<sop_app::road_player::PlayerOutcome>,
+    carrier: Option<people::Carrier>,
+    _retained: TemporaryCpu,
+}
+fn player_error(e: impl std::fmt::Debug) -> anyhow::Error {
+    anyhow::anyhow!("saved Van linear owner: {e:?}")
+}
+impl Owner {
+    pub fn restore(
+        cache: &Cache<PreparedTile>,
+        assets: &Assets,
+        mvp: &Mvp,
+        game: &mut Game,
+        restored: Restored,
+        ground: &impl Ground,
+        epoch: u64,
+    ) -> Result<Self> {
+        ensure!(
+            epoch != 0
+                && restored
+                    .car
+                    .four_wheel()
+                    .is_some_and(|p| p.class == FourWheelClass::Van && p.variant.is_none()),
+            "actual BASE Van descriptor required"
+        );
+        let limits = motion::Limits::default();
+        let credit = cache
+            .reserve_temporary_cpu(
+                NativeMotion::preparation_bytes(limits).map_err(player_error)?
+                    + GRAPH_BYTES
+                    + size_of::<Self>()
+                    + 256,
+            )
+            .context("saved Van canonical ownership allocation credit")?;
+        let graph = GraphBudget::new(GraphLimits {
+            bytes: GRAPH_BYTES,
+            ..Default::default()
+        });
+        let ids = CityIds::new(&graph, 1024)?;
+        let motion = NativeMotion::new(limits).map_err(player_error)?;
+        let original = game.car.clone();
+        let mut player = NativePlayerVehicle::from_source_startup_with_owned_at(
+            game,
+            original,
+            Some([restored.car.x, restored.car.y]),
+            ground,
+        )
+        .map_err(player_error)?;
+        player
+            .set_source_original_paint(&mvp.car_paint)
+            .map_err(player_error)?;
+        let paint = restored.paint;
+        let vehicle = sop_core::traffic::CityVehicle::from_restored_four_wheel(
+            &graph,
+            &ids,
+            restored.car,
+            restored.support,
+            &paint,
+        )?;
+        let id = vehicle.id();
+        let pose = sop_core::presentation::car_transform(&vehicle.car, &vehicle.support, ground)
+            .map_err(player_error)?
+            .render_matrix_f64();
+        near_city_cars::player::preflight_seat(
+            &assets.near,
+            mvp.driver_seats
+                .as_ref()
+                .context("Van real SELF seat donor absent")?,
+            FourWheelClass::Van,
+            pose,
+        )?;
+        let transfer = motion
+            .reserve_control_return(vehicle)
+            .map_err(|r| player_error(r.error))?;
+        player
+            .adopt_restored_four_wheel(
+                game,
+                transfer,
+                &motion,
+                ground,
+                sop_core::crowd::Look::SOURCE_SELF,
+            )
+            .map_err(|r| player_error(r.error))?;
+        let picture = ControlledMotion::new(&assets.near, id, FourWheelClass::Van)?;
+        ensure!(
+            motion.scratch_bytes()
+                + size_of::<NativeMotion>()
+                + GRAPH_BYTES
+                + size_of::<Self>()
+                + paint.capacity()
+                <= credit.bytes(),
+            "saved Van actual retained ownership invoice"
+        );
+        Ok(Self {
+            player,
+            motion,
+            id,
+            epoch,
+            paint,
+            ids,
+            graph,
+            picture,
+            draw: None,
+            outcome: None,
+            carrier: None,
+            _retained: credit,
+        })
+    }
+    pub fn body<'a>(&'a self, game: &'a Game) -> Result<(&'a Car, &'a Support)> {
+        ensure!(
+            self.ids.is_live(self.id),
+            "saved Van full-ID lease no longer live"
+        );
+        if self.player.city_id() == Some(self.id) {
+            return Ok((&game.car, &game.car_support));
+        }
+        let v = self
+            .motion
+            .loose()
+            .iter()
+            .find(|v| v.vehicle().id() == self.id)
+            .context("same saved Van body absent from actual loose owner")?;
+        ensure!(!v.held(), "saved Van parked body awaits actual support");
+        Ok((&v.vehicle().car, &v.vehicle().support))
+    }
+    pub fn picture(
+        &mut self,
+        assets: &Assets,
+        game: &Game,
+        ground: &impl Ground,
+        camera: sop_core::Camera,
+        aspect: f32,
+        night: bool,
+    ) -> Result<()> {
+        let (car, support) = self.body(game)?;
+        let pose = sop_core::presentation::car_transform(car, support, ground)
+            .map_err(player_error)?
+            .render_matrix_f64();
+        let on = night
+            && car.burnt != Some(true)
+            && (self.player.city_id() == Some(self.id) && game.driving || car.speed() >= 0.5);
+        let lamps = u32::from(car.burnt == Some(true)) * 128
+            + u32::from(car.damage_state().map_or(0, |d| d.broken()))
+            + if on { 16 } else { 0 }
+            + if car.braking && game.driving {
+                64
+            } else if on {
+                32
+            } else {
+                0
+            };
+        let input = DrivenInput {
+            dents: near_city_cars::dents::Dents::from_car(car),
+            external: car.external_motion,
+            id: self.id,
+            class: FourWheelClass::Van,
+            model: pose,
+            paint: {
+                let p = HatchAppearance::from_hex(&self.paint, lamps)?.linear;
+                [p[0], p[1], p[2], 1.]
+            },
+            lamps,
+            position: [car.x, car.y],
+            heading: car.h,
+            steering: car.steer,
+            travel: car.travel,
+            doors: car.door.map_or([0.; 4], |d| [d[0], d[1], d[2], d[3]]),
+            occupied: self.player.city_id() == Some(self.id),
+            seated: self.player.city_id() == Some(self.id) && game.driving,
+            forward_speed: car.vx * car.h.cos() + car.vy * car.h.sin(),
+        };
+        let view = self.view(game);
+        self.draw = Some(
+            self.picture
+                .prepare(&assets.near, camera, aspect, view, input)?,
+        );
+        Ok(())
+    }
+    pub fn view(&self, game: &Game) -> NearView {
+        NearView {
+            street: game.view != View::Overhead,
+            reach: 30.,
+            cockpit: (game.view == View::Eye
+                && game.driving
+                && self.player.city_id() == Some(self.id))
+            .then_some(self.id),
+        }
+    }
+    pub fn publish(
+        &self,
+        assets: &Assets,
+        game: &Game,
+        camera: sop_core::Camera,
+        aspect: f32,
+        r: &mut Renderer,
+    ) -> Result<()> {
+        ensure!(assets.ready(r), "saved Van real GPU banks unavailable");
+        r.update_city_cars_with_player(camera, aspect, self.view(game), &[], self.draw.as_ref())?;
+        Ok(())
+    }
+    pub fn status(&self) -> serde_json::Value {
+        serde_json::json!({"id":self.id,"epoch":self.epoch,"controlled":self.player.city_id(),"phase":self.player.phase(),"parked":self.motion.loose().iter().any(|v|v.vehicle().id()==self.id),"return_reserved":self.player.return_reservation().is_some(),"original_present":self.player.original_present(),"cpu":self._retained.bytes(),"motion_cpu":self.motion.scratch_bytes(),"identity_cpu":self.graph.usage().bytes,"live":self.ids.is_live(self.id),"registration":self.picture.registration(),"external_wheels":self.picture.external_history()})
+    }
+}
+
+impl Owner {
+    pub fn positions(&self, game: &Game, visit: &mut impl FnMut([f64; 2], [f64; 2])) -> Result<()> {
+        if let Some((c, _)) = self.player.body(game, Key::Foreground) {
+            visit([c.x, c.y], [c.vx, c.vy]);
+        }
+        let (c, _) = self.body(game)?;
+        visit([c.x, c.y], [c.vx, c.vy]);
+        Ok(())
+    }
+    pub fn ready(
+        &mut self,
+        scene: &mut sop_physics::Scene,
+        game: &Game,
+        ground: &impl Ground,
+        input: &sop_physics::actors::Inputs,
+    ) -> Result<bool> {
+        let options = self.player.play_options(Default::default());
+        if !game.step_ready_with_options(ground, 1. / 60., options) {
+            return Ok(false);
+        }
+        let original = self
+            .player
+            .body(game, Key::Foreground)
+            .map(|(c, s)| {
+                sop_core::presentation::car_transform(c, s, ground)
+                    .map(|m| (c, m.render_matrix_f64().to_cols_array_2d()))
+            })
+            .transpose()
+            .map_err(player_error)?;
+        let (car, support) = self.body(game)?;
+        let pose = sop_core::presentation::car_transform(car, support, ground)
+            .map_err(player_error)?
+            .render_matrix_f64()
+            .to_cols_array_2d();
+        if !sop_core::play::native_car::ready(car, ground, 1. / 60.) {
+            return Ok(false);
+        }
+        scene
+            .set_r2_walker_support((!game.driving && !game.boarding.active()).then_some((
+                [game.walker.x, game.walker.y],
+                [game.walker.vx, game.walker.vy],
+            )))
+            .map_err(player_error)?;
+        let result = scene
+            .prepare_r2_original(self.epoch, original, input)
+            .and_then(|_| {
+                scene.prepare_r2_owned_original(self.epoch, self.id, car, pose, original)
+            });
+        match result {
+            Ok(()) => Ok(true),
+            Err(sop_physics::Error::Support(_)) => Ok(false),
+            Err(e) => Err(player_error(e)),
+        }
+    }
+    pub fn step(
+        &mut self,
+        scene: &mut sop_physics::Scene,
+        game: &mut Game,
+        ground: &impl Ground,
+        input: &sop_physics::actors::Inputs,
+        controls: sop_core::driving::Controls,
+        road: sop_core::vehicle::RoadConditions,
+    ) -> Result<bool> {
+        self.player
+            .prepare_boarding_step(game, &self.motion)
+            .map_err(player_error)?;
+        let mut options = self.player.play_options(sop_core::play::PlayOptions {
+            road_conditions: road,
+            ..Default::default()
+        });
+        options.external_person_contacts = true;
+        let epoch = self.epoch;
+        let id = self.id;
+        let controlled = self.player.city_id() == Some(id);
+        let original = self.player.original_present();
+        let scene_steps = scene.steps();
+        // Source may authentically omit the Original. On foot its inert storage
+        // is not a second body/callback; solve only the actual parked Van once.
+        if !original && !controlled {
+            let van = self
+                .motion
+                .vehicles_mut()
+                .find(|v| v.id() == id)
+                .context("actual parked Van mutable owner absent")?;
+            scene
+                .run_r2_without_original(
+                    epoch,
+                    Some((id, &mut van.car, None)),
+                    input,
+                    road,
+                    &mut Vec::new(),
+                )
+                .map_err(player_error)?;
+        }
+        let player = &mut self.player;
+        let motion = &mut self.motion;
+        let ran = game.tick_with_car_step(
+            ground,
+            controls,
+            1. / 60.,
+            options,
+            |car, support, request, _| -> Result<sop_core::play::native_car::Step> {
+                ensure!(
+                    !request.held,
+                    "saved Van step requires its real Source support"
+                );
+                let result = if controlled {
+                    if original {
+                        let original = &mut player
+                            .parked_mut()
+                            .context("same parked Original owner absent")?
+                            .car;
+                        scene
+                            .run_r2_pair(
+                                epoch,
+                                original,
+                                None,
+                                Some((id, car, request.controls)),
+                                input,
+                                road,
+                            )
+                            .map_err(player_error)?
+                            .1
+                            .context("real controlled Van step absent")?
+                    } else {
+                        scene
+                            .run_r2_without_original(
+                                epoch,
+                                Some((id, car, request.controls)),
+                                input,
+                                road,
+                                &mut Vec::new(),
+                            )
+                            .map_err(player_error)?
+                            .context("real controlled Van step absent")?
+                    }
+                } else {
+                    let van = motion
+                        .vehicles_mut()
+                        .find(|v| v.id() == id)
+                        .context("same parked Van owner absent")?;
+                    scene
+                        .run_r2_pair(
+                            epoch,
+                            car,
+                            request.controls,
+                            Some((id, &mut van.car, None)),
+                            input,
+                            road,
+                        )
+                        .map_err(player_error)?
+                        .0
+                };
+                support.track(ground, car.x, car.y);
+                Ok(result)
+            },
+        )?;
+        ensure!(
+            ran && scene.steps() == scene_steps + 1,
+            "saved Van exactly one actual Scene step"
+        );
+        // Keep the ordinary source support providers synchronized with the
+        // same solved bodies, including the unoccupied second controller.
+        if controlled {
+            if let Some(parked) = player.parked_mut() {
+                parked.support.track(ground, parked.car.x, parked.car.y);
+            }
+        } else if let Some(van) = motion.vehicles_mut().find(|v| v.id() == id) {
+            van.support.track(ground, van.car.x, van.car.y);
+        }
+        let stamp = scene.r2_contacts_stamp().map_err(player_error)?;
+        let records = scene.r2_contacts().filter_map(|c| {
+            if let sop_physics::actors::Key::Car(Some(other)) = c.key {
+                Some(Some(motion::CarContact {
+                    source: c.source.map_or(Key::Foreground, Key::City),
+                    other: Key::City(other),
+                    response: if c.already_solved {
+                        motion::ExternalResponse::AlreadySolved
+                    } else {
+                        motion::ExternalResponse::LegacyRelay
+                    },
+                    contact: sop_core::driving::body_contact::Contact {
+                        hit: c.closing_speed,
+                        point: [c.point[0], -c.point[2]],
+                        normal: [c.normal[0], -c.normal[2]],
+                        impulse: true,
+                    },
+                    impulse: [c.impulse[0], -c.impulse[2]],
+                    incoming_velocity: [c.hatch_velocity[0], -c.hatch_velocity[2]],
+                    other_velocity: [c.other_velocity[0], -c.other_velocity[2]],
+                }))
+            } else {
+                None
+            }
+        });
+        motion
+            .queue_car_contacts_iter(stamp.0, stamp.1, records)
+            .map_err(player_error)?;
+        // Solved cars retain actual stamps. These canonical Source phases skip
+        // legacy movement/impulses and consume only their rules/damage effects.
+        motion
+            .advance_loose_guarded(ground, 1. / 60., false)
+            .map_err(player_error)?;
+        player
+            .advance_parked(game, ground, 1. / 60.)
+            .map_err(player_error)?;
+        let mut traffic = NoTraffic;
+        motion
+            .collide_owned_without_cycles(&mut player.bodies(game), &mut traffic, ground)
+            .map_err(player_error)?;
+        motion
+            .collide_standing_owned_without_cycles(&mut player.bodies(game), &mut traffic, ground)
+            .map_err(player_error)?;
+        ensure!(
+            !motion.has_external_contacts(),
+            "saved Van solved pair effects not consumed"
+        );
+        let props = scene.take_r2_prop_impacts(epoch).map_err(player_error)?;
+        ensure!(
+            props.records().next().is_none(),
+            "saved Van prop family requires actual Source consumer"
+        );
+        scene.acknowledge_r2(epoch).map_err(player_error)?;
+        player
+            .reconcile_boarding(game, motion)
+            .map_err(player_error)?;
+        player
+            .prepare_original(game, ground)
+            .map_err(player_error)?;
+        Ok(true)
+    }
+    pub fn interact(
+        &mut self,
+        game: &mut Game,
+        ground: &impl Ground,
+        assets: &Assets,
+        r: &Renderer,
+    ) -> Result<bool> {
+        ensure!(
+            assets.ready(r),
+            "saved Van E awaits actual body/seat/draw resources"
+        );
+        let result = if self.player.city_id() == Some(self.id) {
+            self.player
+                .interact_owned_cabin(game, &mut self.motion, ground)
+        } else {
+            self.player.try_interact_loose_with_cabins(
+                game,
+                &mut self.motion,
+                &[] as &[sop_core::traffic::Agent],
+                ground,
+                &[],
+                sop_core::crowd::Look::SOURCE_SELF,
+                &mut |v| {
+                    v.id() == self.id
+                        && v.car
+                            .four_wheel()
+                            .is_some_and(|p| p.class == FourWheelClass::Van)
+                },
+            )
+        };
+        match result {
+            Ok(sop_app::road_player::CabinAction::Progress(
+                sop_app::road_player::CabinProgress::None,
+            )) => Ok(false),
+            Ok(sop_app::road_player::CabinAction::ImmediateExit(outcome)) => {
+                self.outcome = Some(outcome);
+                Ok(true)
+            }
+            Ok(_) => Ok(true),
+            Err(
+                sop_app::road_player::Error::Unreachable | sop_app::road_player::Error::Occupied,
+            ) => Ok(false),
+            Err(e) => Err(player_error(e)),
+        }
+    }
+}
+struct NoTraffic;
+impl motion::TrafficAccess for NoTraffic {
+    fn candidates(
+        &self,
+        _: [f64; 2],
+        _: f64,
+        _: &mut motion::Candidates,
+    ) -> Result<(), motion::Error> {
+        Ok(())
+    }
+    fn vehicle(&self, _: CityActorId) -> Option<&sop_core::traffic::CityVehicle> {
+        None
+    }
+    fn vehicle_mut(&mut self, _: CityActorId) -> Option<&mut sop_core::traffic::CityVehicle> {
+        None
+    }
+    fn take_for_shunt(&mut self, _: CityActorId) -> Option<sop_core::traffic::CityVehicle> {
+        None
+    }
+}
+impl motion::StandingTrafficAccess for NoTraffic {
+    fn traffic_actors(&self, _: &mut motion::Candidates) -> Result<(), motion::Error> {
+        Ok(())
+    }
+    fn resting_circles(
+        &self,
+        _: [f64; 2],
+        _: f64,
+        _: &mut motion::StandingCircles,
+    ) -> Result<(), motion::Error> {
+        Ok(())
+    }
+}
+
+use sop_app::road_people as people;
+use sop_core::{network::NetworkError, person_contact::Capsule};
+struct SelfContacts {
+    bodies: [Option<people::Body>; 2],
+    candidates: [Option<Key>; 2],
+    count: usize,
+    work: usize,
+    records: usize,
+    events: [Option<people::Event>; 16],
+    event_count: usize,
+}
+impl SelfContacts {
+    fn new(bodies: [Option<people::Body>; 2]) -> Self {
+        Self {
+            bodies,
+            candidates: [None; 2],
+            count: 0,
+            work: 0,
+            records: 0,
+            events: [None; 16],
+            event_count: 0,
+        }
+    }
+}
+impl people::Context for SelfContacts {
+    fn body(&self, key: Key) -> Result<people::Body, NetworkError> {
+        self.bodies
+            .iter()
+            .flatten()
+            .find(|b| b.key == key)
+            .copied()
+            .ok_or(NetworkError::Invalid("current actual browser SELF/car key"))
+    }
+    fn query(&mut self, _point: [f64; 2]) -> Result<(), NetworkError> {
+        self.charge()?;
+        self.count = 0;
+        self.candidates = [None; 2];
+        for body in self.bodies.into_iter().flatten() {
+            self.candidates[self.count] = Some(body.key);
+            self.count += 1;
+        }
+        Ok(())
+    }
+    fn candidates(&self) -> usize {
+        self.count
+    }
+    fn candidate(&self, i: usize) -> Result<Key, NetworkError> {
+        self.candidates
+            .get(i)
+            .copied()
+            .flatten()
+            .ok_or(NetworkError::Invalid("actual browser SELF/car candidate"))
+    }
+    fn charge(&mut self) -> Result<(), NetworkError> {
+        self.work += 1;
+        if self.work > 1024 {
+            Err(NetworkError::Limit("actual two-body SELF/car work"))
+        } else {
+            Ok(())
+        }
+    }
+    fn record(&self) -> Result<(), NetworkError> {
+        if self.records >= 64 {
+            Err(NetworkError::Limit("actual two-body SELF/car records"))
+        } else {
+            Ok(())
+        }
+    }
+    fn hit(&mut self) -> Result<(), NetworkError> {
+        self.charge()
+    }
+    fn event(&mut self, e: people::Event) -> Result<(), NetworkError> {
+        self.record()?;
+        if self.event_count == self.events.len() {
+            return Err(NetworkError::Limit("actual two-body SELF/car events"));
+        }
+        self.records += 1;
+        self.events[self.event_count] = Some(e);
+        self.event_count += 1;
+        Ok(())
+    }
+    fn mutation(&mut self, _: people::Mutation) -> Result<(), NetworkError> {
+        self.record()?;
+        self.records += 1;
+        Ok(())
+    }
+    fn free(&mut self, g: &impl Ground, p: [f64; 2]) -> Result<bool, NetworkError> {
+        self.charge()?;
+        Ok(g.ready(p[0], p[1]) && g.base_cell(p[0], p[1]) == 0)
+    }
+    fn walker_free(
+        &mut self,
+        g: &impl Ground,
+        game: &Game,
+        p: [f64; 2],
+    ) -> Result<bool, NetworkError> {
+        let level = game.walker_support.level.unwrap_or(0);
+        let z = game.walker_support.height.ok_or(NetworkError::Invalid(
+            "actual player contact support absent",
+        ))?;
+        for d in [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]] {
+            self.charge()?;
+            let (x, y) = (p[0] + d[0], p[1] + d[1]);
+            if !g.ready(x, y) || g.cell_at(x, y, level, z) != 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+impl Owner {
+    pub fn self_contacts(
+        &mut self,
+        game: &mut Game,
+        ground: &impl Ground,
+    ) -> Result<[Option<people::Event>; 16]> {
+        if game.driving
+            || game.boarding.active()
+            || game.walker.flight.is_some()
+            || game.walker_support.level == Some(sop_core::support::ROOFTOP)
+        {
+            self.carrier = None;
+            return Ok([None; 16]);
+        }
+        let original = self
+            .player
+            .body(game, Key::Foreground)
+            .map(|(car, s)| {
+                Capsule::from_car(car, s.height).map(|capsule| people::Body {
+                    key: Key::Foreground,
+                    capsule,
+                })
+            })
+            .transpose()?;
+        let (van, s) = self.body(game)?;
+        let van = people::Body {
+            key: Key::City(self.id),
+            capsule: Capsule::from_car(van, s.height)?,
+        };
+        let mut contacts = SelfContacts::new([original, Some(van)]);
+        if self
+            .carrier
+            .is_some_and(|c| !contacts.bodies.iter().flatten().any(|b| b.key == c.key))
+        {
+            self.carrier = None;
+        }
+        people::apply(game, ground, 1. / 60., &mut self.carrier, &mut contacts)?;
+        Ok(contacts.events)
+    }
+    pub fn foreground(
+        &self,
+        game: &Game,
+        ground: &impl Ground,
+    ) -> Result<sop_core::presentation::ForegroundFrame> {
+        let active = if self.player.city_id().is_some() {
+            Some(
+                sop_core::presentation::car_transform(&game.car, &game.car_support, ground)
+                    .map_err(player_error)?,
+            )
+        } else {
+            None
+        };
+        if let Some((hatch, support)) = self.player.body(game, Key::Foreground) {
+            let pose = sop_core::presentation::car_transform(hatch, support, ground)
+                .map_err(player_error)?;
+            sop_core::presentation::try_extract_with_source_hatch_poses(
+                game, hatch, support, pose, active, ground,
+            )
+            .map_err(player_error)
+        } else {
+            sop_core::presentation::try_extract_without_hatch(game, active, ground)
+                .map_err(player_error)
+        }
+    }
+}
+
+impl Owner {
+    pub fn descriptor(&self) -> sop_app::persistence::live::QualifiedCarDescriptor<'_> {
+        sop_app::persistence::live::QualifiedCarDescriptor {
+            type_key: "van",
+            paint: &self.paint,
+            model: None,
+        }
+    }
+}

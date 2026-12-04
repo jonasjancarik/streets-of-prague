@@ -9,21 +9,21 @@ pub struct ReturnReservation {
     id: CityActorId,
 }
 #[derive(Debug)]
-pub(crate) struct ReturnOwner(Arc<AtomicU64>);
+pub struct ReturnOwner(Arc<AtomicU64>);
 impl ReturnOwner {
-    pub(crate) fn same(&self, motion: &NativeMotion) -> bool {
+    pub fn same(&self, motion: &NativeMotion) -> bool {
         Arc::ptr_eq(&self.0, &motion.return_slot)
     }
 }
 impl ReturnReservation {
-    pub(crate) fn owner(&self) -> ReturnOwner { ReturnOwner(self.owner.clone()) }
+    pub fn owner(&self) -> ReturnOwner { ReturnOwner(self.owner.clone()) }
     pub fn id(&self) -> CityActorId {
         self.id
     }
-    pub(crate) fn attach(self, vehicle: CityVehicle) -> ControlTransfer {
+    pub fn attach(self, vehicle: CityVehicle) -> ControlTransfer {
         self.attach_with_state(vehicle, ReturnMotionState::default())
     }
-    pub(crate) fn attach_with_state(
+    pub fn attach_with_state(
         self,
         vehicle: CityVehicle,
         state: ReturnMotionState,
@@ -53,7 +53,7 @@ pub struct ControlTransfer {
 /// genuine pose can be refreshed while controlled; no source wheel reset is
 /// invented by leaving the seat itself.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ReturnMotionState {
+pub struct ReturnMotionState {
     pub settled: bool,
     pub transform: Option<Transform>,
     pub held: bool,
@@ -71,7 +71,7 @@ impl ControlTransfer {
     pub fn reservation(&self) -> &ReturnReservation {
         &self.reservation
     }
-    pub(crate) fn into_parts(self) -> (CityVehicle, ReturnReservation, ReturnMotionState) {
+    pub fn into_parts(self) -> (CityVehicle, ReturnReservation, ReturnMotionState) {
         (self.vehicle, self.reservation, self.state)
     }
 }
@@ -87,7 +87,7 @@ pub struct RejectedTransfer {
 }
 
 impl NativeMotion {
-    pub(crate) fn source_owner(&self)->ReturnOwner{ReturnOwner(self.return_slot.clone())}
+    pub fn source_owner(&self)->ReturnOwner{ReturnOwner(self.return_slot.clone())}
     pub fn reserved_returns(&self) -> usize {
         usize::from(self.return_slot.load(Ordering::Acquire) != 0)
     }
@@ -121,7 +121,7 @@ impl NativeMotion {
             id,
         })
     }
-    pub(crate) fn reserve_city_control_slot(&self,id:CityActorId)->Result<ReturnReservation,Error>{self.reserve_slot(id,false)}
+    pub fn reserve_city_control_slot(&self,id:CityActorId)->Result<ReturnReservation,Error>{self.reserve_slot(id,false)}
     /// Fresh restore candidate already owns its real city lease. Reserve its
     /// eventual loose destination before moving either it or the original hatch.
     #[allow(
@@ -149,7 +149,7 @@ impl NativeMotion {
             Err(error) => Err(RejectedVehicle { error, vehicle }),
         }
     }
-    pub(crate) fn source_loose_room(&self)->Result<(),Error>{
+    pub fn source_loose_room(&self)->Result<(),Error>{
         if let Some(e)=self.fatal{return Err(e);}
         if self.standing_pending||self.car_cursor.is_some()||self.standing_cursor.is_some()||self.tram_cursor.is_some(){return Err(Error::Sequence);}
         if self.loose.len()+self.reserved_returns()>=self.limits.loose{return Err(Error::Limit);}
@@ -158,7 +158,7 @@ impl NativeMotion {
     /// Append the real freshly placed Source car without borrowing the return
     /// reservation already owned by a different controlled body.
     #[allow(clippy::result_large_err,reason="Refusal retains the same real body and lease")]
-    pub(crate) fn insert_source_loose(&mut self,vehicle:CityVehicle,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),RejectedVehicle>{
+    pub fn insert_source_loose(&mut self,vehicle:CityVehicle,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),RejectedVehicle>{
         let id=vehicle.id();
         let checked=(||{
             self.source_loose_room()?;
@@ -239,7 +239,7 @@ impl NativeMotion {
         clippy::result_large_err,
         reason = "Cancellation retains exact body and lease on refusal"
     )]
-    pub(crate) fn return_cancelled_entry(
+    pub fn return_cancelled_entry(
         &mut self,
         transfer: ControlTransfer,
     ) -> Result<(), RejectedTransfer> {
@@ -249,7 +249,7 @@ impl NativeMotion {
         clippy::result_large_err,
         reason = "Timed left retains its actual body and source insertion position"
     )]
-    pub(crate) fn return_borrowed_loose(
+    pub fn return_borrowed_loose(
         &mut self,
         transfer: ControlTransfer,
     ) -> Result<(), RejectedTransfer> {

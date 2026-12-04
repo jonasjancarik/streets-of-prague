@@ -10,8 +10,8 @@ pub struct PreSnapshotReturn {
     id: CityActorId,
 }
 impl NativeMotion {
-    pub(crate) fn source_frame_stamp(&self)->Option<u64>{(self.advanced&&!self.standing_pending&&self.fatal.is_none()).then_some(self.phase_generation)}
-    pub(crate) fn retain_source_frame(&self, epoch: u32) -> Result<SourceFrame, Error> {
+    pub fn source_frame_stamp(&self)->Option<u64>{(self.advanced&&!self.standing_pending&&self.fatal.is_none()).then_some(self.phase_generation)}
+    pub fn retain_source_frame(&self, epoch: u32) -> Result<SourceFrame, Error> {
         if epoch == 0 || self.source_frame_stamp().is_none() {
             return Err(Error::Sequence);
         }
@@ -21,11 +21,11 @@ impl NativeMotion {
             epoch,
         })
     }
-    pub(crate) fn active_source_frame(&self,frame:&SourceFrame,epoch:u32)->Result<u64,Error>{
+    pub fn active_source_frame(&self,frame:&SourceFrame,epoch:u32)->Result<u64,Error>{
         if self.source_frame_stamp()!=Some(frame.generation)||frame.epoch!=epoch||!Arc::ptr_eq(&frame.owner,&self.return_slot){return Err(Error::Sequence);}
         Ok(frame.generation)
     }
-    pub(crate) fn completed_source_frame(
+    pub fn completed_source_frame(
         &self,
         frame: &SourceFrame,
         epoch: u32,
@@ -44,7 +44,7 @@ impl NativeMotion {
         }
         Ok(frame.generation)
     }
-    pub(crate) fn pre_snapshot_return(
+    pub fn pre_snapshot_return(
         &self,
         epoch: u64,
         stamp: u64,
@@ -60,7 +60,7 @@ impl NativeMotion {
         self.pre_snapshot_ready(&permit, epoch, stamp, id)?;
         Ok(permit)
     }
-    pub(crate) fn pre_snapshot_ready(
+    pub fn pre_snapshot_ready(
         &self,
         permit: &PreSnapshotReturn,
         epoch: u64,
@@ -99,7 +99,7 @@ impl NativeMotion {
         clippy::result_large_err,
         reason = "Refusal retains the actual body and its reserved return"
     )]
-    pub(crate) fn return_before_snapshot(
+    pub fn return_before_snapshot(
         &mut self,
         mut transfer: ControlTransfer,
         permit: PreSnapshotReturn,

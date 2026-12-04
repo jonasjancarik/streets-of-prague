@@ -28,6 +28,9 @@ impl Session {
         self.progress.wallet.update(dt);
     }
     pub fn capture(&self, mvp: &Mvp, ground: &impl Ground, game: &Game, at: f64) -> Result<SaveData> {
+        self.capture_with_owner(mvp,ground,game,at,None)
+    }
+    pub fn capture_with_owner(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,at:f64,owner:Option<&crate::van::Owner>)->Result<SaveData>{
         ensure!(
             game.boarding.play.is_none(),
             "finish entering or leaving before saving"
@@ -37,7 +40,7 @@ impl Session {
         let mut support_query = game.clone();
         support_query.paused = false;
         ensure!(
-            support_query.step_ready(ground, 1. / 60.),
+            support_query.step_ready_with_options(ground, 1. / 60.,owner.map_or(Default::default(),|o|o.player.play_options(Default::default()))),
             "save awaits actual collision support"
         );
         let p = &self.progress;
@@ -54,13 +57,9 @@ impl Session {
                 heading: game.walker.h,
             }
         };
-        let descriptor = live::QualifiedCarDescriptor {
-            type_key: "hatch",
-            paint: &mvp.car_paint,
-            model: None,
-        };
+        let descriptor = owner.filter(|o|o.player.city_id().is_some()).map_or(live::QualifiedCarDescriptor{type_key:"hatch",paint:&mvp.car_paint,model:None},|o|o.descriptor());
         let raw_car = to_raw_value(
-            &json!({"type":"hatch","paint":mvp.car_paint,"variant":null,"damage":game.car.damage}),
+            &json!({"type":descriptor.type_key,"paint":descriptor.paint,"variant":null,"damage":game.car.damage}),
         )?;
         let car = live::QualifiedCarInput {
             descriptor,
@@ -93,7 +92,7 @@ impl Session {
             } else {
                 live::capture_existing(base, &mvp.world.index, input)?
             };
-            return Self::capture_damage(data,game);
+            return Self::capture_damage(data,game,owner.is_some_and(|o|o.player.city_id().is_some()));
         }
         // Same explicit fresh-session fields as the native MVP. Imported opaque
         // weather/jobs/reputation/street siblings are never replaced with these.
@@ -127,15 +126,16 @@ impl Session {
                 },
             },
         )?;
-        Self::capture_damage(data,game)
+        Self::capture_damage(data,game,owner.is_some_and(|o|o.player.city_id().is_some()))
     }
-    fn capture_damage(data:SaveData,game:&Game)->Result<SaveData>{
+    fn capture_damage(data:SaveData,game:&Game,owned:bool)->Result<SaveData>{
         if game.driving {
-            persistence::damage::patch(data,game.car.damage_state().context("actual Hatch damage state absent")?)
+            {let data=persistence::damage::patch(data,game.car.damage_state().context("actual body damage state absent")?)?;if owned{persistence::four_wheel::source_optionals(data)}else{Ok(data)}}
         }else{Ok(data)}
     }
     /// Validate host capability without changing gameplay, inputs or streaming.
-    pub fn prepare_restore(&self,mvp:&Mvp,raw:&str)->Result<(SaveData,live::RestorePlan)>{
+    pub fn prepare_restore(&self,mvp:&Mvp,raw:&str)->Result<(SaveData,live::RestorePlan)>{self.prepare_restore_with_owned(mvp,raw,false)}
+    pub fn prepare_restore_with_owned(&self,mvp:&Mvp,raw:&str,van:bool)->Result<(SaveData,live::RestorePlan)>{
         let data = match persistence::check(raw, &mvp.world.index.area) {
             persistence::Check::Ok(data) => data,
             persistence::Check::OtherArea => {
@@ -167,7 +167,7 @@ impl Session {
                 .as_ref()
                 .context("saved vehicle identity is not representable")?;
             ensure!(
-                d.type_key == "hatch" && d.paint == mvp.car_paint && d.model.is_none(),
+                (d.type_key == "hatch" && d.paint == mvp.car_paint || van && d.type_key=="van") && d.model.is_none(),
                 "saved vehicle is not prepared by this browser profile; original retained"
             );
             for field in ["box"] {
@@ -182,7 +182,11 @@ impl Session {
     }
     /// Validate every admitted consumer before mutating live state or storage.
     pub fn candidate_restore(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str)->Result<(Self,Game)>{
-        let (data, plan) = self.prepare_restore(mvp, raw)?;
+        let (session,game,owned)=self.candidate_restore_with_owned(mvp,ground,game,raw,false)?;
+        ensure!(owned.is_none(),"unrequested owned browser body");Ok((session,game))
+    }
+    pub fn candidate_restore_with_owned(&self,mvp:&Mvp,ground:&impl Ground,game:&Game,raw:&str,van:bool)->Result<(Self,Game,Option<persistence::four_wheel::Restored>)>{
+        let (data, plan) = self.prepare_restore_with_owned(mvp, raw,van)?;
         let season = data
             .field_value(&["season"])?
             .and_then(|v| v.as_f64())
@@ -210,7 +214,11 @@ impl Session {
             ground.ready(plan.target[0], plan.target[1]),
             "saved position is outside this bounded browser map; original retained"
         );
-        if let Some(car) = &plan.car {
+        let owned=if van{persistence::four_wheel::read_with_hatch_paint(&data,&plan,plan.target,Some(&mvp.car_paint))?}else{None};
+        if let Some(body)=owned.as_ref(){
+            ensure!(body.car.four_wheel().is_some_and(|p|p.class==sop_core::vehicle::FourWheelClass::Van&&p.variant.is_none()),"actual BASE Van browser profile");
+            next.refresh_support(ground);
+        }else if let Some(car) = &plan.car {
 
             next.car =
                 sop_core::driving::Car::new(plan.target[0], plan.target[1], plan.car_heading);
@@ -233,7 +241,7 @@ impl Session {
             "saved vehicle support is not ready; original retained"
         );
         next.paused = game.paused;
-        Ok((Self{progress,baseline:Some(data)},next))
+        Ok((Self{progress,baseline:Some(data)},next,owned))
     }
 }
 use sop_core::play::Ground;

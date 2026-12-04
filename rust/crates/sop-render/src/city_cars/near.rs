@@ -1034,10 +1034,9 @@ impl Renderer {
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = self.queue.submit([]);
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(std::time::Duration::from_secs(30)),
-        })?;
+        crate::gpu_ready::wait(&self.device, &self.queue, submission,
+            &self.device_loss, &self.lighting_owner, std::time::Duration::from_secs(30),
+            "Source complete traffic bank acknowledgement").await?;
         let validation = validation.await;
         let oom = oom.await;
         if let Some(e) = validation.or(oom) {

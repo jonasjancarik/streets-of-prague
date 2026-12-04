@@ -13,6 +13,8 @@ mod session;
 mod source;
 #[cfg(target_arch="wasm32")]
 mod rapier;
+#[cfg(target_arch="wasm32")]
+mod van;
 #[cfg(target_arch = "wasm32")]
 mod settings;
 #[cfg(target_arch = "wasm32")]
