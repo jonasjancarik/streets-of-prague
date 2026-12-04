@@ -39,7 +39,7 @@ export async function observeFireJob(c,validator){
   if(b.progress.fire_done===1&&completed===null){assert.equal(a.run,run);completed=structuredClone(after);}
  }
  async function advance(input={},count=1){let current=await call({op:'status'});for(let n=0;n<count;n++){const before=current;current=await step(input,1);boundary(before,current);}s=current;return current;}
- const driver={...c,step:advance,mission:fireJob,recordRoute:()=>{}};
+ const driver={...c,step:advance,mission:fireJob};
  const approach=await driveApproach(driver,{goal:[plan.from.x,plan.from.y],stage:1,stopDistance:100,maxEndpointGap:90,arrivalRange:110,cruise:8,turnSpeed:3,batchLimit:1,label:'fire-call',completed:q=>!!fireJob(q).fire_job.mark||fireJob(q).progress.fire_done===1});
  s=await call({op:'status'});assert(target&&arrived,'Source call was a false alarm; no real target is fabricated for this scenario');
  const car=targetCar(s,target),near=await driveApproach(driver,{goal:[car.x,car.y],stage:1,stopDistance:12,maxEndpointGap:10,arrivalRange:17,cruise:5,turnSpeed:2,batchLimit:1,label:'fire-call-hose'});
