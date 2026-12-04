@@ -1,5 +1,48 @@
 # Rust engine port: remaining-stage ledger
 
+## R51 moving Source city and larger gameplay returns, 4 December
+
+Frozen48fd997f/source5d9573c2 passes combined feature/default all-target strict
+checks44.60/43.06s, native release211.66s and shared Wasm19.66s. Earlier R51/R51b
+fixture compile failures remain preserved; only their actual adapters changed.
+The real Source city now finishes all2400 constructors/scatter, preserves moving
+civilian identities, exits normally and walks15.28m. Reviewed pedestrian TPV,
+eye-height and overhead captures show the actual streets/people. Whole151.47s
+receipt1796401548871-29376 is still FAILED at menu reload: the candidate has six
+constructors and one Collision page waiting for render promotion. Its old-world
+bulk pins are replaced by exact accepted constructor/scatter region pins in7d2;
+current ordinary ground, tickets, content and49-pin budget stay intact.
+
+Independent rainy Ujezd1796401860282-14620 fails a real civilian contact lookup
+after partial scatter. Whole27811e71 fixes current full-ID/held/pose/obstacle
+publication on that partial hold, with a reproducing actual2400/cursor case;
+no actor/contact is skipped. Source-only map-boundary corrected tests retain
+both indexed0_0 and1_0 and pass. All failures remain failed until the corrected
+combined runtime completes; unchanged accepted routes are reused.
+
+Root now integrates whole player helicopter/bailout/shared particles, genuine
+Wreck/Getaway job/runtime/HUD/Source progress, authentic chimney vapour and
+roof aerials/pots/slope chimneys/dormers with wet/snow materials. Focused shared
+scheduler12 and progress/save5 checks pass; no live job/flight/roof appearance
+completion is claimed. The helicopter observer's native-required crowd/cycles/
+near-cache forwarding is corrected after CLI preflight; game device acceptance
+stays open. Finite Bus/Minibus whole returndce5ed7f is integrated: actual Source
+route176 arrival/dwell/doors/passengers/same-body take and exact primitive
+contacts pass, with1024 transactional heap-paid mover seals and unchanged Scene
+caps. Ordinary bus device acceptance and the generic finite-Traffic from-rest
+control correction remain required.
+
+The next compatible candidate collects these runnable slices and the authenticated
+post-solve read-only placement foundation for mission/Refuse births. Source
+Refuse rounds/crew/take/return are in progress. Native performance/output/audio,
+remaining jobs/world/services/platform and every remaining plan stage stay open.
+The required browser track is staffed for the next shared-content integration.
+Two additional PRIVATE Claude CLI Opus high owners now run in separate worktrees
+for postprocessing and UI/accessibility, explicitly authorized by the user on
+4December. Earlier public-only assignment notes are historical/superseded for
+these private workers; existing credentials/access configurations are unchanged.
+
+
 ## R50 compatible heavy/weather candidate, 4 December
 
 Frozen5836ae1c/source0a7ba036 passes feature/default all-target strict checks (89.11/44.87s), native release (211.84s) and shared Wasm (19.57s). It combines Truck/Artic/Garbage actual models/Traffic/R2/cab/dents/lights/Source saves, authentic tyre spray, umbrellas, candidate-city station-book/Police identity scope and Source-only map-edge crowd support. Existing accepted lifecycles and unchanged lane ownership/geometry checks are reused; no global stage or device acceptance is implied.
