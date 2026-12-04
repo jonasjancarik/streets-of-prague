@@ -342,6 +342,7 @@ fn actual_hand_parcel_uses_same_eligibility_overlay_actor_release_and_pending_cl
                 ground: &world,
                 crowd: &mut crowd,
                 game: &game,
+                me: if game.driving { [game.car.x, game.car.y] } else { [game.walker.x, game.walker.y] },
                 busy: false,
                 wardrobe: Wardrobe::default(),
                 random: &mut rng,

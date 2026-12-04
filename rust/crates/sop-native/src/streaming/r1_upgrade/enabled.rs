@@ -389,7 +389,7 @@ impl Streaming {
             }
             let candidate = pending.candidate.as_mut().unwrap();
             if !pending.charged {
-                candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.world.landmarks.gpu_bytes();
+                candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.world.landmarks.gpu_bytes()+candidate.tile.chimney_smoke.as_ref().filter(|_|renderer.chimney_smoke_ready()).map_or(0,|p|p.gpu_bytes());
                 if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
                     self.upgrades.wait=Some("primary_gpu_admission");
                     return Ok(true);
@@ -407,14 +407,20 @@ impl Streaming {
             renderer.expect_tile_mapped_fences(next,fences)?;
             let tram=candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready());renderer.expect_tile_static_tram(next,tram)?;
             renderer.expect_tile_landmarks(next,&candidate.tile.world)?;
+            let smoke=candidate.tile.chimney_smoke.as_ref().filter(|_|renderer.chimney_smoke_ready());renderer.expect_tile_chimney_smoke(next,smoke)?;
             let land_end=normal+typed+land.map_or(0,|p|p.parts.len());
             let fence_end=land_end+fences.map_or(0,|p|p.upload_parts());
             let tram_end=fence_end+tram.map_or(0,|p|p.upload_parts());
-            while pending.uploaded < tram_end+candidate.tile.world.landmarks.replacements.len() {
+            let smoke_end=tram_end+smoke.map_or(0,|p|p.upload_parts());
+            while pending.uploaded < smoke_end+candidate.tile.world.landmarks.replacements.len() {
                 let at = pending.uploaded;
-                if at>=tram_end {
-                    if !renderer.upload_landmark_model_bounded(next,&candidate.tile.world,at-tram_end,bytes_left)?{self.upgrades.wait=Some("primary_landmark_upload");return Ok(true);}
+                if at>=smoke_end {
+                    if !renderer.upload_landmark_model_bounded(next,&candidate.tile.world,at-smoke_end,bytes_left)?{self.upgrades.wait=Some("primary_landmark_upload");return Ok(true);}
                     pending.uploaded+=1;continue;
+                }
+                if at>=tram_end {
+                    let source=smoke.unwrap();let bytes=std::mem::size_of_val(source.part(at-tram_end)?);
+                    if bytes>*bytes_left{return Ok(true);}renderer.upload_chimney_smoke_part(next,source,at-tram_end)?;*bytes_left-=bytes;pending.uploaded+=1;continue;
                 }
                 let bytes = if at < normal {
                     candidate.tile.chunks[at].bytes()
