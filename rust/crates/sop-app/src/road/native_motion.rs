@@ -392,6 +392,28 @@ pub struct NativeMotion {
 }
 impl NativeMotion {
     pub fn continuation_bytes()->usize{std::mem::size_of::<Option<continuation::Cursor>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<trams::Cursor>>()}
+    /// Pre-allocation invoice for the unchanged native/default finite banks.
+    /// Callers must still compare actual capacities after construction.
+    pub fn preparation_bytes(limits: Limits) -> Result<usize, Error> {
+        if limits.loose > 4096 || limits.slots > 1_048_576 || limits.loose > limits.slots
+            || limits.candidates > 16384 || limits.events > 65536 || limits.pairs > 1_048_576 {
+            return Err(Error::Limit);
+        }
+        use std::mem::size_of;
+        let fields = [
+            (1, size_of::<Self>() + 64 + Self::continuation_bytes() + size_of::<Option<funicular::Receipt>>()),
+            (64, size_of::<Option<CarContact>>()),
+            (32, size_of::<Option<(CityActorId,[f64;2])>>()),
+            (limits.loose, size_of::<LooseVehicle>() + size_of::<CityActorId>()),
+            (limits.slots, size_of::<Option<usize>>() + 2 * size_of::<Option<CityActorId>>()),
+            (limits.candidates, size_of::<Key>()),
+            (limits.events, size_of::<ContactEvent>()),
+            (8192, size_of::<StandingCircle>()),
+            (limits.pairs.min(16384), size_of::<StandingHit>()),
+        ];
+        fields.into_iter().try_fold(0usize, |sum,(n,size)|
+            sum.checked_add(n.checked_mul(size).ok_or(Error::Limit)?).ok_or(Error::Limit))
+    }
     pub fn new(limits: Limits) -> Result<Self, Error> {
         if limits.loose > 4096
             || limits.slots > 1_048_576

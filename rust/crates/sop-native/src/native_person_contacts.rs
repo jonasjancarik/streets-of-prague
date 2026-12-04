@@ -1140,4 +1140,3 @@ impl player_cars::Context for PlayerCars<'_>{
  fn free(&mut self,g:&impl Ground,p:[f64;2])->Result<bool,NetworkError>{self.state.free(g,p)}
  fn walker_free(&mut self,g:&impl Ground,game:&Game,p:[f64;2])->Result<bool,NetworkError>{self.state.walker_free(g,game,p)}
 }
-

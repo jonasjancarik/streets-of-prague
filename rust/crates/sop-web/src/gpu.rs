@@ -10,7 +10,7 @@ pub(super) struct BrowserGpu {
     pub target:Option<sop_render::source_scene::ReadySourceTarget>,
 }
 impl BrowserGpu {
-    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool,materials:bool,detailed:Option<&crate::detailed::State>)->Result<Self> {
+    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool,materials:bool,detailed:Option<&crate::detailed::State>,owned:Option<&crate::van::Assets>)->Result<Self> {
         let backends = match backend {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
             "webgl2" => wgpu::Backends::GL,
@@ -39,6 +39,7 @@ impl BrowserGpu {
             .await?; }
         renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
         if let Some(state)=detailed{state.prepare_gpu(mvp,&mut renderer).await?;}
+        if let Some(source)=owned{source.prepare_far(&mut renderer).await?;}
         let width = canvas.width().clamp(1, 4096);
         let height = canvas.height().clamp(1, 4096);
         let mut config = surface

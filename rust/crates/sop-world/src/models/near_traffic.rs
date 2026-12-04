@@ -155,6 +155,18 @@ impl PreparedNearTraffic {
                 })
                 .sum::<usize>()
     }
+    /// The exact existing Source cache, losslessly packaged for portable hosts.
+    /// Call only under a prepaid cold loan; input+expanded output coexist.
+    pub fn from_portable(cars_glb:&[u8])->Result<Self>{
+        use std::io::Read;
+        const SIZE:usize=8_710_262;
+        const HASH:[u8;32]=[0xc9,0x28,0x8e,0x58,0xbd,0x79,0x26,0x7f,0x11,0xe0,0x6e,0x5a,0xdb,0xbb,0x11,0xd8,0x4a,0xf0,0xa1,0x5e,0x58,0x27,0x3a,0xf5,0x85,0x1c,0xf8,0xc8,0x66,0x02,0x1f,0xd9];
+        let mut bytes=Vec::new();bytes.try_reserve_exact(SIZE+1)?;
+        flate2::read::GzDecoder::new(&include_bytes!("../../../../assets/near-traffic-v1.bin.gz")[..])
+            .take((SIZE+1)as u64).read_to_end(&mut bytes)?;
+        ensure!(bytes.len()==SIZE&&sha256(&bytes)==HASH,"portable near Source identity/size");
+        Self::decode(&bytes,cars_glb)
+    }
     /// Validate source asset identity/header/payload and all ranges before any
     /// expanded geometry allocation. Encoded input is borrowed, not retained.
     pub fn decode(cache: &[u8], cars_glb: &[u8]) -> Result<Self> {
