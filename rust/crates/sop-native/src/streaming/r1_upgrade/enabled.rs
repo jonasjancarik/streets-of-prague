@@ -682,7 +682,7 @@ impl Streaming {
                         let overlap=sop_world::streaming::checked_bytes([bytes.landmark_input_bytes()?,old_world.landmarks.retained_bytes(),16*1024*1024,index.retained_bytes()?,context.retained_bytes(),64*1024])?;
                         ensure!(overlap<=work.permit.bytes(),"landmark IO/model pins exceed actual Source-worker credit");
                         old_world.landmarks.replacements.clone()};
-                    bytes.fetch_landmarks_with_neighbors(&super::super::landmarks::Capped(assets),&crate::native_physics_io::Capped(&source),&index,context,&previous,&work.neighbors).await?;
+                    bytes.fetch_landmarks_with_neighbors(&super::super::landmarks::Capped(assets),&super::super::landmarks::DataCapped::new(&source,context),&index,context,&previous,&work.neighbors).await?;
                 }
                 if let Some(cache) = facades {
                     bytes.fetch_facades(&*cache, &*source).await;

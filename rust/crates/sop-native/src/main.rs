@@ -3060,6 +3060,13 @@ impl App {
         let contact_frame=self.contact_prefix.as_ref().map(|p|p.frame);
         anyhow::ensure!(tail_resume==contact_frame.is_some(),"actual contact prefix ownership");
         let city_resume=brigade_resume||medical_resume||cannon_resume||tail_resume;
+        if !initial_only && dt == 0. {
+            anyhow::ensure!(
+                !city_resume,
+                "a held Source prefix retains its original positive step credit"
+            );
+            return Ok(());
+        }
         if initial_only && self.city_traffic.as_ref().is_some_and(|t|t.initialized()){return Ok(());}
         let cycle_consumers = self.cycle_consumers_requested();
         if !(self.options.traffic || cycle_consumers) || self.game.paused {
@@ -3248,6 +3255,12 @@ impl App {
             crowd.prepare_frame(&world)?;
         }
         if !city_resume&&initialized {motion.advance_loose_guarded(&world,dt,base_bodies.game().paused).map_err(|e|anyhow::anyhow!("native loose movement: {e:?}"))?;}
+        let mut source_frame = if self.options.fire_brigade && !tail_resume && initialized && dt > 0. {
+            Some(motion.retain_source_frame(self.scene_epoch)
+                .map_err(|e| anyhow::anyhow!("actual late Source frame credit: {e:?}"))?)
+        } else {
+            None
+        };
         if !city_resume&&initialized && self.options.police
             && let (Some(police),Some(arrest),Some(nearby),Some(crowd))=(&mut self.police.owner,&mut self.police.arrest,&self.police.nearby,&mut self.city_crowd){
                 let stamp=motion.source_frame_stamp().context("actual police pre-snapshot stamp")?;
@@ -3354,7 +3367,12 @@ impl App {
         let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref()};
 
         let mut population=None;
-        let receipt = if let Some(f)=contact_frame{population=self.contact_prefix.take().context("actual contact population owner")?.population;f.receipt}else{
+        let receipt = if let Some(f) = contact_frame {
+            let prefix = self.contact_prefix.take().context("actual contact population owner")?;
+            population = prefix.population;
+            source_frame = prefix.source_frame;
+            f.receipt
+        } else {
         let mut frame = native_traffic::Frame {
             game: bodies.game(),
             dt,
@@ -3463,7 +3481,7 @@ impl App {
                 })?;
                 if !complete{
                     let scope=(u64::from(self.scene_epoch),traffic.step_sequence());
-                    self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population});
+                    self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population,source_frame:source_frame.take()});
                     self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::TramDoors});
                     #[cfg(feature="rapier-physics")]
                     self.physics.r2_consumer_wait(Some("actual_tram_alighter_source_birth"));
@@ -3608,7 +3626,7 @@ impl App {
                     ;
                 if matches!(collision,Err(native_motion_bridge::Error::Held)){
                     let scope=contacts.held_scope().context("actual held rider linear scope")?;
-                    self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population});
+                    self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population,source_frame:source_frame.take()});
                     self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Contacts});
                     #[cfg(feature="rapier-physics")]
                     self.physics.r2_consumer_wait(Some("actual_contact_source_readiness"));
@@ -3778,9 +3796,11 @@ impl App {
         // Source Fires follows the actual contacts and precedes Scene's final
         // acknowledgement. A held chosen birth retains THIS Population token;
         // resume cannot run another Game/Scene/Traffic/Crowd/contact prefix.
-        if initialized&&self.options.fire_brigade {
+        if initialized&&dt>0.&&self.options.fire_brigade {
             let (Some(assets),Some(fires),Some(sources),Some(particles),Some(crowd))=(&self.fire.assets,&mut self.fire.fires,&mut self.fire.sources,&mut self.fire.particles,&mut self.city_crowd)else{anyhow::bail!("Fire actual late owners absent");};
-            let stamp=motion.source_frame_stamp().context("Fires actual Source frame")?;
+            let frame = source_frame.as_ref().context("Fires actual retained Source frame")?;
+            let stamp = motion.completed_source_frame(frame, self.scene_epoch)
+                .map_err(|e| anyhow::anyhow!("Fires completed Source frame: {e:?}"))?;
             let controlled=bodies.controlled_key();let player=bodies.game().driving||bodies.game().boarding.active();
             if player&&!fires_resume{
                 for e in motion.events(){
@@ -3807,7 +3827,7 @@ impl App {
                     #[cfg(feature="rapier-physics")]{self.physics.r2_contacts_stamp()?}
                     #[cfg(not(feature="rapier-physics"))]{(u64::from(self.scene_epoch),stamp)}
                 };
-                self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population});
+                self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population,source_frame:source_frame.take()});
                 self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Fires});
                 #[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_fire_late_source_birth"));
                 self.streaming.as_mut().context("Fire actual held navigation")?.navigation.hold_city(scope)?;

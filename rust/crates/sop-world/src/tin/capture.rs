@@ -91,8 +91,11 @@ impl File {
         b.iter().all(|v| v.is_finite())
             && b[2] > b[0]
             && b[3] > b[1]
-            && b[2] - b[0] <= 250.
-            && b[3] - b[1] <= 250.
+            // Keep the validated authored JSON coordinates. Subtracting two
+            // decimal bounds (actual61_59) can round250m upward; compare the
+            // upper coordinate with one directed f64 arithmetic ULP instead.
+            && b[2] <= (b[0]+250.).next_up()
+            && b[3] <= (b[1]+250.).next_up()
     }
 }
 impl Tin {

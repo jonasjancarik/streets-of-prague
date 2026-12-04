@@ -821,7 +821,7 @@ impl Streaming {
                     tile.chunks[*at].bytes()
                 } else if *at<normal+typed {
                     tile.facade_chunks[*at - normal].bytes()
-                }else if *at<land_end{land.unwrap().parts[*at-normal-typed].gpu_bytes()}else if *at<fence_end{fences.unwrap().upload_part(*at-land_end)?.bytes()}else if *at<tram_end{tram.unwrap().upload_part_bytes(*at-fence_end)?}else{tile.world.landmarks.replacements[*at-tram_end].model.gpu_bytes()};
+                }else if *at<land_end{land.unwrap().parts[*at-normal-typed].gpu_bytes()}else if *at<fence_end{fences.unwrap().upload_part(*at-land_end)?.bytes()}else if *at<tram_end{tram.unwrap().upload_part_bytes(*at-fence_end)?}else{tile.world.landmarks.replacements[*at-tram_end].model.upload_bytes()};
                 if bytes > bytes_left && !(*at>=tram_end&&bytes_left==4*1024*1024) {
                     break;
                 }

@@ -238,7 +238,13 @@ fn required_tree(
     .length();
     let radius = (0.35 + 0.06 * crown).max(SOURCE_RADIUS * (crown + other));
     let kind = usize::from(i >= broadleaf);
-    let mature = i < broadleaf + trees.big && (i >= broadleaf || crown >= 0.5);
+    // Source room-fit can collapse a retained big-tree row to exact zero
+    // scale. Its authored grid circle still exists; do not feed a nonexistent
+    // wood transform into strictly positive-height canonical geometry.
+    let collapsed=crown==0.&&other==0.&&x.is_finite()&&z.is_finite()
+        &&matrix[13].is_finite()&&matrix[15]==1.
+        &&[3,4,5,6,7,11].into_iter().all(|n|matrix[n]==0.);
+    let mature = !collapsed && i < broadleaf + trees.big && (i >= broadleaf || crown >= 0.5);
     let coarse = if mature {
         *work += 4;
         Some(templates[kind].horizontal_envelope(
@@ -303,7 +309,7 @@ fn required_tree(
     if !near && !needed {
         return Ok(TreeNeed::Unused);
     }
-    if i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {
+    if collapsed || i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {
         return Ok(TreeNeed::Unsupported);
     }
     let year = *trees.yearly.get(i).ok_or(Error::Invalid)?;

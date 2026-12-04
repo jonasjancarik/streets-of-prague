@@ -596,3 +596,22 @@ fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget()
         ir.stats()
     );
 }
+
+#[test]
+fn actual_muzeum_retained_rgb_is_lossless_opaque_rgba() {
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let files = Files(data);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = ready(crate::tile_sources::TileSources::fetch(&files)).unwrap();
+    let entry = sources.all_landmark_entries().unwrap().find(|e|e.name=="muzeum").unwrap();
+    let encoded = ready(files.read(entry.file.as_ref().unwrap())).unwrap();
+    let mut model = crate::models::landmarks::Prepared::survey_with_budget(&index,entry,&encoded,crate::models::landmarks::PREPARATION_BYTES).unwrap();
+    model.decode_atlas(encoded.len(),384*1024*1024).unwrap();
+    let rgb = model.texture.rgb8.as_ref().unwrap();
+    assert_eq!(rgb.len(),4096*4096*3);
+    assert_eq!(model.texture.rgba_bytes()-rgb.len(),16*1024*1024);
+    let old = image::load_from_memory_with_format(&model.texture.jpeg,image::ImageFormat::Jpeg).unwrap().into_rgba8();
+    assert!(rgb.as_chunks::<3>().0.iter().zip(old.as_raw().as_chunks::<4>().0.iter()).all(|(a,b)|a==&b[..3]&&b[3]==255));
+    assert_eq!(model.upload_bytes(),model.gpu_bytes()+model.texture.rgba_bytes()+4);
+    assert_eq!(crate::landmarks::PAGE_ALLOWANCE,1024+crate::models::landmarks::UPLOAD_SCRATCH_BYTES);
+}
