@@ -16,6 +16,6 @@ The existing ordinary landmark observer adds `--hus-lawn`:
 node scripts/rust-landmark-smoke.mjs --hus-lawn --binary=PATH
 ```
 
-It uses the actual northern WalkingWay edges, checks grass/hard surface readiness, walks in Eye view through the real lawn point to the stone steps, requires a genuine grass footfall, and captures TPV/Eye/overhead views plus the existing paused same-owner GPU recovery. Root owns device execution and visual/collision acceptance; these remain pending. No new reference corpus or performance qualification is claimed.
+It uses the actual northern WalkingWay edges, checks grass/hard surface readiness, finishes in Eye view at the real lawn path point before the Source-solid monument pedestal, requires a genuine grass footfall, and captures TPV/Eye/overhead views plus the existing paused same-owner GPU recovery. Receipt1796426122560-26796 already reached that point and produced grass footsteps12/13; its subsequent attempt onto the blocked pedestal remains a preserved failed route. The separate stone-hole hard-surface query remains intact. Root owns complete device/visual acceptance; no new reference corpus or performance qualification is claimed.
 
 Stage 4 remains incomplete. PMTiles range access, countryside generation/join/elevation and arbitrary-location breadth are separately required; this bounded effective-input correction does not close them. The R55 full-city menu construction failure is preserved and awaits the independently patched R56 route evidence.

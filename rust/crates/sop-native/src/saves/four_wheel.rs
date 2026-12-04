@@ -19,10 +19,9 @@ pub struct Descriptor<'a> {
 }
 pub use sop_app::persistence::four_wheel::{Restored,profile,qualify};
 pub(super) use sop_app::persistence::four_wheel::{source_optionals,read_with_hatch_paint};
-#[cfg(test)] use sop_app::persistence::four_wheel::read;
 #[cfg(test)] use sop_core::driving::Car;
+#[cfg(test)] use sop_core::vehicle::{self, BodyStyle};
 pub(super) use sop_app::persistence::four_wheel::taxi_capture_baseline;
-
 impl Session {
     /// Actual driving role controls capture: during timed entry the source saves
     /// the Walker/car:null; during exit it retains the car until driving ends.

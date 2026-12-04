@@ -21,6 +21,7 @@ pub struct Footprint {
 }
 pub struct Pins {
     map: Arc<MapIndex>,
+    grid:[u32;2],
     available: Vec<u8>,
     tiles: Vec<TileId>,
     next: Vec<TileId>,
@@ -32,20 +33,22 @@ impl Pins {
         if limit == 0 || limit > 64 || bodies == 0 || bodies > super::actors::contact_capacity::FOOTPRINTS {
             return Err(Error::Limit);
         }
-        let count = (map.cols as usize)
-            .checked_mul(map.rows as usize)
+        let grid=map.effective_grid();
+        let count = (grid[0] as usize)
+            .checked_mul(grid[1] as usize)
             .ok_or(Error::Limit)?;
         if count == 0 || count > 1_048_576 || !map.tile.is_finite() || map.tile <= 0. {
             return Err(Error::Limit);
         }
         let mut available = vec![0; count];
-        for tile in &map.tiles {
-            if tile.len() < 2 || tile[0] >= map.cols || tile[1] >= map.rows {
+        for tile in map.tile_ids() {
+            if tile.0 >= grid[0] || tile.1 >= grid[1] {
                 return Err(Error::Invalid);
             }
-            available[tile[1] as usize * map.cols as usize + tile[0] as usize] = 1;
+            available[tile.1 as usize * grid[0] as usize + tile.0 as usize] = 1;
         }
         Ok(Self {
+            grid,
             available,
             map,
             tiles: Vec::with_capacity(limit),
@@ -125,16 +128,18 @@ impl Pins {
     pub(super) fn at(&self, p: [f64; 2]) -> Option<TileId> {
         if p.iter().any(|v| !v.is_finite())
             || (0..2).any(|a| {
-                p[a] < -self.map.origin[a] || p[a] >= self.map.size[a] - self.map.origin[a]
+                p[a] < -self.map.origin[a] || p[a] >= self.map.countryside.as_ref().map_or(self.map.size,|c|c.size())[a] - self.map.origin[a]
             })
         {
             return None;
         }
         let i = ((p[0] + self.map.origin[0]) / self.map.tile).floor() as u32;
         let j = ((p[1] + self.map.origin[1]) / self.map.tile).floor() as u32;
-        (i < self.map.cols
-            && j < self.map.rows
-            && self.available[j as usize * self.map.cols as usize + i as usize] != 0)
+        let bounds=self.map.tile_bounds(TileId(i,j))?;
+        (i < self.grid[0]
+            && j < self.grid[1]
+            && (0..2).all(|a|p[a]>=bounds[a]&&p[a]<bounds[a+2])
+            && self.available[j as usize * self.grid[0] as usize + i as usize] != 0)
             .then_some(TileId(i, j))
     }
 }

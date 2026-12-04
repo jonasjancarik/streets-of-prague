@@ -178,7 +178,7 @@ impl TileBytes {
 
     pub async fn fetch(source: &impl AssetSource, index: &MapIndex, id: TileId) -> Result<Self> {
         ensure!(
-            index.tiles.iter().any(|t| t[0] == id.0 && t[1] == id.1),
+            index.contains_tile(id),
             "requested tile is not in map index"
         );
         let key = format!("tiles/{}_{}", id.0, id.1);

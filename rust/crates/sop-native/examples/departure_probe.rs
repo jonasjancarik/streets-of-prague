@@ -17,6 +17,7 @@ use sop_world::{
 };
 use std::{path::PathBuf, sync::Arc};
 #[path = "../src/assets.rs"]
+#[allow(dead_code, reason = "Local timetable probe does not exercise optional country transport")]
 mod assets;
 #[allow(
     dead_code,

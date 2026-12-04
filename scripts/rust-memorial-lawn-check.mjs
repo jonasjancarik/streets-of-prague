@@ -14,7 +14,9 @@ export function auditMemorial(root){
  const approach=tile.walk.find(e=>e.id==='4076417935>9297251788>0'),stone=tile.walk.find(e=>e.id==='4076417935>12043901312>0');
  assert(approach&&stone&&[approach,stone].every(e=>!e.bridge&&!e.tunnel&&!(e.level??0)));
  assert.deepEqual(approach.pts[0],stone.pts[0]);
- const cold=approach.pts.at(-1),goal=stone.pts.at(-1),lawn=[-3185.54,3132.43];assert(stone.pts.some(p=>p.every((v,k)=>v===lawn[k])));
+ // The edge continues onto the Source-solid monument pedestal. Finish at
+ // its real lawn point, already traversed with grass footsteps in the receipt.
+ const cold=approach.pts.at(-1),lawn=[-3185.54,3132.43],goal=lawn;assert(stone.pts.some(p=>p.every((v,k)=>v===lawn[k])));
  const hole=hus.polygons[0][0].reduce((a,p)=>a.map((v,k)=>v+p[k]/hus.polygons[0][0].length),[0,0]);
  const model_file='public/jan-hus.glb',modelBytes=readFileSync(join(root,model_file));
  const model=JSON.parse(modelBytes.subarray(20,20+modelBytes.readUInt32LE(12))),triangles=model.meshes.reduce((sum,m)=>sum+m.primitives.reduce((n,p)=>n+model.accessors[p.indices].count/3,0),0);

@@ -1,6 +1,7 @@
 //! Cold loader interface check only; no window, device or game.
 //! Optional args: ABSOLUTE_NEAR_CACHE ABSOLUTE_PUBLIC_DIRECTORY
 #[path = "../src/assets.rs"]
+#[allow(dead_code, reason = "Local model probe does not exercise optional country transport")]
 mod assets;
 #[path = "../src/native_near_traffic.rs"]
 mod native_near_traffic;

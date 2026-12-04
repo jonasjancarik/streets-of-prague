@@ -6,6 +6,7 @@ use sop_world::{
 };
 use std::{path::PathBuf, sync::Arc};
 #[path = "../src/assets.rs"]
+#[allow(dead_code, reason = "Local geometry probe does not exercise optional country transport")]
 mod assets;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
