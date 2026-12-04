@@ -44,7 +44,8 @@ pub struct Frame<'a, G, B> {
     pub crowd: &'a mut NativeCrowd,
     pub bodies: &'a B,
     pub traffic: &'a NativeTraffic,
-    pub motion: &'a NativeMotion,
+    pub motion: &'a mut NativeMotion,
+    pub placement: Option<&'a dyn native_mission_fetch::PlacementQueries>,
     pub model: &'a Model,
     pub figures: &'a PreparedFigureParts,
     pub renderer: Option<&'a Renderer>,
@@ -69,12 +70,61 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-struct Cargo<'a, B> {
+struct Cargo<'a, G, B> {
+    epoch: u64,
+    ground: &'a G,
+    budget: &'a sop_core::network::GraphBudget,
+    queries: Option<&'a dyn native_mission_fetch::PlacementQueries>,
+    pictures: bool,
+    fetch_enabled: bool,
     bodies: &'a B,
     traffic: &'a NativeTraffic,
-    motion: &'a NativeMotion,
+    motion: &'a mut NativeMotion,
 }
-impl<B: HostBodies> CargoLookup for Cargo<'_, B> {
+impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_, G, B> {
+    fn fetch_ready(&self) -> bool {
+        self.fetch_enabled
+    }
+    fn fetch_tick(
+        &mut self,
+        fetch: &mut native_mission_fetch::NativeMissionFetch,
+        run: u64,
+        step: mission::FetchStep,
+        plan: &mission::Plan,
+        me: [f64; 2],
+        random: &mut dyn FnMut() -> f64,
+    ) -> Result<mission::FetchOutcome<Key>, mission::Error> {
+        let result = fetch.tick(
+            run,
+            step,
+            plan,
+            me,
+            self.ground,
+            &native_mission_fetch::Actual::new(self.bodies, self.motion),
+        )?;
+        if let (Some(at), Some(queries)) = (fetch.preflight_spawn()?, self.queries) {
+            let resources = native_mission_fetch::Placement {
+                queries,
+                epoch: self.epoch,
+                budget: self.budget,
+                ids: self.traffic.police_ids(),
+                pictures: self.pictures,
+            };
+            if let Some(found) = native_mission_fetch::place_car(
+                at,
+                FourWheelClass::Sedan,
+                None,
+                self.ground,
+                self.bodies,
+                self.motion,
+                resources,
+                random,
+            )? {
+                fetch.accept_spawn(found)?;
+            }
+        }
+        Ok(result)
+    }
     fn burnt(&mut self, key: Key) -> Result<bool, mission::Error> {
         let car = self
             .bodies
@@ -307,8 +357,7 @@ fn run_impl<G: Ground, B: HostBodies>(
             "foreign foot navigation graph",
         )));
     }
-    let actual_fetch = native_mission_fetch::Actual::new(frame.bodies, frame.motion);
-    let fetch_cars = existing_fetch.then_some(&actual_fetch as &dyn native_mission_fetch::Cars);
+    let fetch_cars = existing_fetch.then_some(());
     let game = frame.bodies.game();
     let foot = navigation.map(|n| runtime::Foot {
         navigation: n.navigation,
@@ -348,6 +397,14 @@ fn run_impl<G: Ground, B: HostBodies>(
         figures: frame.figures,
     };
     let mut cargo = Cargo {
+        epoch: frame.epoch,
+        ground: frame.ground,
+        budget: frame.graph.budget(),
+        queries: frame.placement,
+        pictures: frame.renderer.is_some_and(|r| {
+            r.near_city_cars_ready() && r.formed_sedan_ready() && r.formed_coupe_ready()
+        }),
+        fetch_enabled: existing_fetch,
         bodies: frame.bodies,
         traffic: frame.traffic,
         motion: frame.motion,
@@ -375,17 +432,17 @@ fn run_impl<G: Ground, B: HostBodies>(
             _ => Err(mission::Error::Unready("actual foot exchange resources")),
         },
         Request::Run(action, wallet) => match (action, courier, foot, tour, fetch_cars) {
-            (Action::Update(dt), Some(c), Some(f), t, Some(cars)) => runtime
-                .update_with_work(dt, &mut context, wallet, c, f, t, cars)
+            (Action::Update(dt), Some(c), Some(f), t, Some(())) => runtime
+                .update_with_owned_work(dt, &mut context, wallet, c, f, t)
                 .map(|()| false),
-            (Action::Key(key), Some(c), Some(f), t, Some(cars)) => {
-                runtime.key_with_work(key, &mut context, c, f, t, cars)
+            (Action::Key(key), Some(c), Some(f), t, Some(())) => {
+                runtime.key_with_owned_work(key, &mut context, c, f, t)
             }
-            (Action::Stop, Some(c), Some(f), t, Some(cars)) => runtime
-                .stop_with_work(&mut context, c, f, t, cars)
+            (Action::Stop, Some(c), Some(f), t, Some(())) => runtime
+                .stop_with_owned_work(&mut context, c, f, t)
                 .map(|()| false),
-            (Action::Interrupted(wasted), Some(c), Some(f), t, Some(cars)) => runtime
-                .interrupted_with_work(&mut context, wasted, c, f, t, cars)
+            (Action::Interrupted(wasted), Some(c), Some(f), t, Some(())) => runtime
+                .interrupted_with_owned_work(&mut context, wasted, c, f, t)
                 .map(|()| false),
             (Action::Update(dt), Some(c), Some(f), Some(t), _) => runtime
                 .update_with_activities(dt, &mut context, wallet, c, f, t)

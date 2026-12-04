@@ -120,6 +120,9 @@ impl<'a> Receipt<'a> {
 /// Unknown/missing body is a typed error, never a false burnt shortcut.
 pub trait CargoLookup {
     fn burnt(&mut self, key: Key) -> Result<bool, Error>;
+    fn fetch_ready(&self)->bool{false}
+    fn fetch_tick(&mut self,_fetch:&mut NativeMissionFetch,_run:u64,_step:core::FetchStep,_plan:&Plan,_me:[f64;2],_random:&mut dyn FnMut()->f64)->Result<core::FetchOutcome<Key>,Error>{Err(Error::Unready("actual mission car owner"))}
+
 }
 pub struct Context<'a, G> {
     pub epoch: u64,
@@ -224,6 +227,7 @@ fn prompt(availability: Option<Availability>) -> Option<hud::Handoff> {
     })
 }
 impl NativeMissionRuntime {
+    pub fn car_placement_target(&self)->Option<[f64;2]>{self.fetch.spawn_target()}
     pub fn new_with_activities(
         epoch: u64,
         progress: Progress,
@@ -278,6 +282,11 @@ impl NativeMissionRuntime {
     ) -> Result<(), Error> {
         self.update_impl(dt, c, wallet, Some(courier), Some(foot), tour, Some(cars))
     }
+    #[allow(clippy::too_many_arguments,reason="Same Source activity owners, with actual mutable car ownership")]
+    pub fn update_with_owned_work<G:Ground>(&mut self,dt:f64,c:&mut Context<'_,G>,wallet:&mut Wallet,courier:&mut Courier<'_>,foot:Foot<'_>,tour:Option<TourResources<'_>>)->Result<(),Error>{self.update_impl(dt,c,wallet,Some(courier),Some(foot),tour,None)}
+    pub fn key_with_owned_work<G:Ground>(&mut self,key:core::Key,c:&mut Context<'_,G>,courier:&mut Courier<'_>,foot:Foot<'_>,tour:Option<TourResources<'_>>)->Result<bool,Error>{self.key_impl(key,c,Some(courier),Some(foot),tour,None)}
+    pub fn stop_with_owned_work<G:Ground>(&mut self,c:&mut Context<'_,G>,courier:&mut Courier<'_>,foot:Foot<'_>,tour:Option<TourResources<'_>>)->Result<(),Error>{self.end(c,None,Some(courier),Some(foot),tour,None)}
+    pub fn interrupted_with_owned_work<G:Ground>(&mut self,c:&mut Context<'_,G>,wasted:bool,courier:&mut Courier<'_>,foot:Foot<'_>,tour:Option<TourResources<'_>>)->Result<(),Error>{self.end(c,Some(wasted),Some(courier),Some(foot),tour,None)}
     pub fn key_with_work<G: Ground>(
         &mut self,
         key: core::Key,
@@ -656,7 +665,7 @@ impl NativeMissionRuntime {
         self.require_courier(courier.is_some())?;
         self.require_foot(foot.is_some())?;
         self.require_tour(tour_resources.is_some())?;
-        self.require_fetch(fetch_cars.is_some())?;
+        self.require_fetch(fetch_cars.is_some()||c.cargo.fetch_ready())?;
         self.begin(c)?;
         let input = c.input();
         let mut earn = None;
@@ -718,7 +727,7 @@ impl NativeMissionRuntime {
         self.require_courier(courier.is_some())?;
         self.require_foot(foot.is_some())?;
         self.require_tour(tour_resources.is_some())?;
-        self.require_fetch(fetch_cars.is_some())?;
+        self.require_fetch(fetch_cars.is_some()||c.cargo.fetch_ready())?;
         if key == core::Key::J
             && self.snapshot().state == State::On
             && self.snapshot().sure > 0.
@@ -867,7 +876,7 @@ impl NativeMissionRuntime {
         self.require_courier(courier.is_some())?;
         self.require_foot(foot.is_some())?;
         self.require_tour(tour_resources.is_some())?;
-        self.require_fetch(fetch_cars.is_some())?;
+        self.require_fetch(fetch_cars.is_some()||c.cargo.fetch_ready())?;
         if self.handoff.owns() {
             let game = foot
                 .ok_or(Error::Unready("actual handoff cleanup frame"))?
@@ -1356,8 +1365,7 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
         Ok(())
     }
     fn fetch_preflight(&mut self) -> Result<(), Error> {
-        self.fetch_cars
-            .ok_or(Error::Unready("actual existing-car Fetch provider"))?;
+        if self.fetch_cars.is_none()&&!self.context.cargo.fetch_ready(){return Err(Error::Unready("actual mission car provider"));}
         Ok(())
     }
     fn fetch_tick(
@@ -1367,15 +1375,11 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
         plan: &Plan,
         _dt: f64,
     ) -> Result<core::FetchOutcome<Key>, Error> {
-        self.fetch.tick(
-            run,
-            step,
-            plan,
-            self.context.me,
-            self.context.ground,
-            self.fetch_cars
-                .ok_or(Error::Unready("actual existing-car Fetch provider"))?,
-        )
+        if let Some(cars)=self.fetch_cars{
+            self.fetch.tick(run,step,plan,self.context.me,self.context.ground,cars)
+        }else{
+            self.context.cargo.fetch_tick(self.fetch,run,step,plan,self.context.me,self.context.random)
+        }
     }
     fn fetch_end(&mut self, run: u64) -> Result<(), Error> {
         self.fetch.end(run)
