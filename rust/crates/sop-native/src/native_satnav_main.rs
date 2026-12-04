@@ -19,6 +19,10 @@ impl App {
                 .is_some_and(|g| g.renderer.source_scene().is_some())
     }
     pub(super) fn map_action(&mut self, action: Action) -> Result<()> {
+        // The start screen's place pick shares this map, never the satnav goal.
+        if self.start_map_up() {
+            return self.start_map_action(action);
+        }
         if matches!(action, Action::Open) && !self.navigation_map.active() {
             ensure!(
                 self.map_available(),

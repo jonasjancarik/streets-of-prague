@@ -44,6 +44,9 @@ impl App {
             view: true,
             // Source Character: the actual 14 Rocketbox bodies on SELF.
             character: self.character_supported(),
+            // Source Place: this launch's random street and the map pick,
+            // re-aiming the held cold startup (native_start_place_main).
+            place: self.place_supported(),
         }
     }
     /// Source startScreen() at launch. The slot read follows asynchronously.
@@ -56,11 +59,7 @@ impl App {
                 lang: self.pause_menu.status().language,
                 now: [(seconds / 3600 % 24) as u8, (seconds / 60 % 60) as u8],
                 today: f64::from(now.season_day),
-                place: if self.options.at.len() == 2 {
-                    start::Place::Link
-                } else {
-                    start::Place::Default
-                },
+                place: self.start_open_place(),
                 view: sop_app::persistence::preferences::SourceView::from_native(self.game.view),
                 sound: self.audio_preferences.audio().on,
                 character: self.start.character.chosen(),
@@ -103,6 +102,10 @@ impl App {
     ) -> Result<()> {
         use sop_app::mvp::StartScreenAction as A;
         anyhow::ensure!(self.start.screen.is_open(), "start screen is not open");
+        // Source pickStart is modal over the screen.
+        if self.start_map_up() {
+            return self.start_map_panel(action);
+        }
         let key = match action {
             A::Up => Key::Up,
             A::Down => Key::Down,
@@ -122,6 +125,7 @@ impl App {
             start::Action::Start(choice) => self.start_pressed(choice)?,
             start::Action::Language => self.switch_language(),
             start::Action::Character(c) => self.character_pick(c),
+            start::Action::Place(a) => self.start_place_action(a),
             start::Action::Ignored | start::Action::Consumed => {}
         }
         Ok(())
@@ -153,6 +157,8 @@ impl App {
             self.game.paused = true;
             self.character_frame();
             self.portraits_frame();
+            // Source locationPicked: the held start follows the Place row.
+            self.start_place_frame();
             if let Some(choice) = self.start.pending
                 && let Err(error) = self.start_begin(choice)
             {
@@ -174,6 +180,7 @@ impl App {
             let resumed = self.start.pending.is_some_and(|c| c.resume);
             self.start.screen.close();
             self.portraits_release();
+            self.start_place_release();
             self.start.pending = None;
             self.start.wait = None;
             if !resumed {
@@ -223,6 +230,12 @@ impl App {
                 .map(Box::new);
                 let _ = proxy.send_event(Event::StartContinueRead(serial, result));
             });
+            return Ok(());
+        }
+        // Source main.ts: the game begins at the chosen place, so the held
+        // start must already be there (start_place_frame re-aims it).
+        if !self.start_place_settled() {
+            self.start.wait = Some("place");
             return Ok(());
         }
         if choice.weather != sop_core::weather::Kind::Clear
@@ -389,6 +402,7 @@ impl App {
             "screen": s.items(ready),
             "character": self.character_status(),
             "portraits": self.portraits_status(),
+            "place": self.start_place_status(),
             "revision": s.revision(),
         })
     }
