@@ -467,8 +467,8 @@ impl Others<'_> {
                 mode: CarMode::Traffic,
                 h: a.vehicle.car.h,
                 length: a.vehicle.car.dimensions().length,
-                working: false,
-                bin_round: false,
+                working: a.vehicle.car.working,
+                bin_round: a.vehicle.car.bin_round,
             })
             .or_else(|| self.external.get(&key).copied())
     }
@@ -652,6 +652,7 @@ fn step(
     r: &mut dyn FnMut() -> f64,
     migrated: bool,
 ) -> Result<(), NetworkError> {
+    let birth_step = a.refuse.as_ref().is_some_and(|collection| collection.birth_step);
     let key = CarKey(a.vehicle.id().encoded());
     if migrated{a.speed=(a.vehicle.car.vx*a.vehicle.car.h.cos()+a.vehicle.car.vy*a.vehicle.car.h.sin()).max(0.);}
     let c = &a.vehicle.car;
@@ -1087,6 +1088,8 @@ fn step(
         target = target.min(6.);
     }
     if let Some(kerb)=a.kerb{target=target.min(if kerb.left>kerb.merge{2.2}else{4.});}
+    if let Some(w)=&a.refuse{if w.active{target=target.min(crate::refuse::CRAWL);}
+        if let Some((edge,s))=&w.stop{target=target.min((6.*(a.route.to(edge,*s)-0.3).max(0.)).sqrt());}}
     if let Some(run)=&mut a.bus{
         let stop=run.stop_control(c.x,c.y,length,if migrated{c.speed()}else{a.speed},dt,r)?;
         if let Some(max)=stop.target{target=target.min(max);}
@@ -1225,11 +1228,12 @@ fn step(
     let braking=target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
     if !migrated{a.vehicle.car.braking=braking;}
     a.speed += clamp(target - a.speed, -acc * dt, acc * dt);
-    let ds=if migrated {external_motion::actual_progress(a,work.limits.lane_pieces)?}else if retreat != 0. {-retreat}else{a.speed*dt};
+    let ds=if birth_step {0.}else if migrated {external_motion::actual_progress(a,work.limits.lane_pieces)?}else if retreat != 0. {-retreat}else{a.speed*dt};
     let mut choice=RouteChoice{random:r,pick:None};
     let p=if let Some(bus)=&mut a.bus{
         let scratch=work.bus_detour.as_mut().ok_or(NetworkError::Invalid("bus route work not prepared"))?;
         a.route.advance_with_checked_pick(g,ds,&mut choice,&mut |e,opts|bus.pick(g,e,opts,scratch))?
+    }else if a.refuse.is_some(){super::refuse::advance(&mut a.route,g,ds,choice.random)?
     }else if matches!(a.vehicle.car.kind(),VehicleKind::FourWheel(FourWheelClass::Truck|FourWheelClass::Artic)){
         super::lorry::advance(&mut a.route,g,ds,choice.random)?
     }else{a.route.advance(g,ds,&mut choice)?};
@@ -1278,7 +1282,7 @@ fn step(
         y -= p.ang.cos() * a.off;
         ang -= v.atan2(a.speed.max(1.5));
     }
-    if migrated {
+    if migrated || birth_step {
         // Only the existing Source rear-clearance decision authorizes backing.
         // Keep its route cursor at the actual readback, and preview behind on
         // this same leg rather than steering towards a forward-only target.
@@ -1295,7 +1299,7 @@ fn step(
             braking,
         });
     }
-    if !migrated{c.x=x;c.y=y;c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
+    if !migrated && !birth_step{c.x=x;c.y=y;c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
     c.vx = (c.x - prev_x) / dt.max(1e-4);
     c.vy = (c.y - prev_y) / dt.max(1e-4);
     c.w = 0.;}
@@ -1321,6 +1325,9 @@ fn step(
     a.vehicle.support.grounded = a.kerb.is_some() || next
         .is_some_and(|e| named.map_or(!e.raw().bridge && !e.raw().tunnel, |n| n == 0))
         && (on.is_some() || a.vehicle.support.grounded);
+    // Clear only after the Source brain, route policy and next intent finish.
+    // A held/error attempt cannot silently consume this birth obligation.
+    if birth_step { a.refuse.as_mut().unwrap().birth_step = false; }
     Ok(())
 }
 #[cfg(test)]

@@ -50,8 +50,13 @@ pub const FOOTPRINTS: usize = 32 + 5 + PROXY_ACTORS;
 // remains explicit until their owners are integrated, alongside a conservative
 //32KiB double charge for their otherwise Graph-owned wrappers.
 // Shared actual spawn cursor: population mode + immutable topology owner.
-pub const SERVICE_WRAPPER_BYTES: usize = 37_216;
-pub const SERVICE_PHASE_BYTES:usize=1312+SERVICE_WRAPPER_BYTES;
+// Actual unchanged wrapper sum measured by the external layout probe:37,312B.
+// Source spawn cursors add96B; charge them without changing actor/solver caps.
+pub const SERVICE_WRAPPER_BYTES: usize = 37_312;
+// Actual Refuse Main/runtime/view and two shared authentic skin-cache owners.
+// Paid independently; primary1024/secondary48 actor storage remains unchanged.
+pub const REFUSE_WRAPPER_BYTES:usize=44_624;
+pub const SERVICE_PHASE_BYTES:usize=1312+SERVICE_WRAPPER_BYTES+REFUSE_WRAPPER_BYTES;
 pub fn status() -> serde_json::Value {
     serde_json::json!({"scope":"city_car_union_sparse_contacts_full_scheduled_rail_reserved_services","sparse_contacts":true,"solver_records":SOLVER_PAIRS,"road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"player_air_query_slots":PLAYER_AIR_QUERIES,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
 }

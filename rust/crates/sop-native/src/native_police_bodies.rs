@@ -8,6 +8,7 @@ pub struct Bodies<'a, H: HostBodies> {
     pub police: Option<&'a mut State>,
     pub medical: Option<&'a mut crate::native_medical::State>,
     pub fire: Option<&'a mut crate::native_fire::State>,
+    pub refuse: Option<&'a mut dyn crate::native_person_contacts::ExternalPeople>,
 }
 impl<'a, H: HostBodies> Bodies<'a, H> {
     pub fn new(base: &'a mut H, police: &'a mut State) -> Result<Self, NetworkError> {
@@ -24,12 +25,13 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
             police: Some(police),
             medical: None,
             fire: None,
+            refuse: None,
         })
     }
     pub fn optional(base: &'a mut H, police: Option<&'a mut State>) -> Result<Self, NetworkError> {
         match police {
             Some(police) => Self::new(base, police),
-            None => Ok(Self { base, police: None, medical: None, fire: None }),
+            None => Ok(Self { base, police: None, medical: None, fire: None, refuse: None }),
         }
     }
     #[allow(dead_code,reason="Whole ambulance Main adapter is assembled in this feature lane")]
@@ -49,6 +51,18 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
         self.fire=fire;Ok(self)
     }
     fn fire_index(&self,key:Key)->Option<usize>{match key{Key::City(id)=>self.fire.as_deref()?.rigs().iter().position(|r|r.vehicle.id()==id),_=>None}}
+    pub fn with_refuse(mut self, refuse:Option<&'a mut dyn crate::native_person_contacts::ExternalPeople>)->Result<Self,NetworkError>{
+        if let Some(people)=refuse.as_deref(){
+            let ids=people.namespace().ok_or(NetworkError::Invalid("actual Refuse namespace absent"))?;
+            if self.police.as_deref().is_none_or(|police|!police.ids.same_pool(ids)){return Err(NetworkError::Invalid("foreign Refuse/Police namespace"));}
+            people.visit(&mut |key| {
+                if key.owner!=crate::native_person_contacts::ExternalOwner::Dustman || !ids.contains(key.id) || !ids.is_live(key.id)
+                    || self.body(Key::City(key.id)).is_some(){return Err(NetworkError::Invalid("duplicate/foreign actual Dustman"));}
+                Ok(())
+            })?;
+        }
+        self.refuse=refuse;Ok(self)
+    }
     fn cars(&self) -> &[Chase] {
         self.police.as_deref().map_or(&[], |p| p.cars.as_slice())
     }

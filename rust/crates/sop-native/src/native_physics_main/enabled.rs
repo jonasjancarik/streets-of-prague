@@ -315,6 +315,17 @@ impl State {
         let query=scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?;
         match query.region(bounds){Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(_))=>Ok(false),Err(e)=>Err(anyhow::anyhow!("sealed placement region: {e:?}"))}
     }
+    /// Separate demand publication after a read-only sealed query reported a
+    /// real missing indexed tile. Never changes the Scene/solve/receipt itself.
+    pub fn prepare_sealed_car_placement(&mut self,stamp:(u64,u64),bounds:[[f64;2];2])->Result<bool>{
+        let missing={
+            let scene=self.scene.as_deref().context("sealed placement Scene absent")?;
+            let query=scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?;
+            match query.region(bounds){Ok(())=>return Ok(true),Err(crate::native_physics::Error::Support(tile))=>tile,Err(e)=>anyhow::bail!("sealed placement actual region: {e:?}")}
+        };
+        self.add_demand(missing)?;
+        Ok(false)
+    }
     pub fn sealed_car_placement_clear(&self,stamp:(u64,u64),car:&Car,matrix:[[f64;4];4])->Result<bool>{
         let scene=self.scene.as_deref().context("sealed placement Scene absent")?;
         scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?.clear(car,matrix).map_err(|e|anyhow::anyhow!("sealed placement geometry: {e:?}"))
