@@ -79,6 +79,16 @@ impl Default for State {
     }
 }
 impl State {
+    /// Source PrecipitationCover.sheltered: the same retained published grid as
+    /// rain/snow, with map y converted to render-z. Unavailable/outside is false.
+    pub fn umbrella_sheltered(&self,x:f64,y:f64,head:f64)->bool{
+        if self.cover[3]<=0. {return false;}
+        let i=((x-self.cover[0])/2.).floor();let j=((-y-self.cover[1])/2.).floor();
+        if i<0.||j<0.||i>=CELLS as f64||j>=CELLS as f64{return false;}
+        let k=(j as usize*CELLS+i as usize)*4;
+        let top=(f64::from(self.pixels[k])*256.+f64::from(self.pixels[k+1]))/16.-1024.;top>head+0.25
+    }
+
     /// Source lightning uses ambient Math.random, independently of gameplay and
     /// Weather's own forecast stream. A zero-time picture does not consume it.
     pub fn lightning(&mut self, real: f64) -> f64 {
@@ -336,6 +346,7 @@ mod tests {
         s.update_cover([0., 2., 0.], 1, |_, _| Some(5.)).unwrap();
         assert_eq!(s.published, 1);
         assert_eq!(s.cover[3], 1.);
+        assert!(s.umbrella_sheltered(0.,0.,4.));assert!(!s.umbrella_sheltered(0.,0.,5.));assert!(!s.umbrella_sheltered(1000.,0.,1.));
         assert_eq!(s.samples, 1296);
         let bytes = s.pixels;
         s.update_cover([100., 2., 0.], 2, |_, _| None).unwrap();

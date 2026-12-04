@@ -332,3 +332,12 @@ fn invalid_controller_inputs_preserve_previous_pose_and_visual_state() {
         assert_eq!(before.speed, controller.state().speed);
     }
 }
+
+#[test]
+fn actual_m013_umbrella_idle_arm_and_paused_hand_share_one_controller(){
+ let source=AvatarSource::decode(AvatarChoice::new(9).unwrap(),&data("male-adult-07.glb")).unwrap();let clips=AvatarClips::prepare(&source,&data("clips.bin"),&data("actions.bin")).unwrap();let mut c=AvatarController::new_civilian(&source,&clips,1,0).unwrap();
+ let mut input=AvatarVisualInput{target:DMat4::from_translation(glam::DVec3::new(-9.39,13.26,89.38)),dt:1./60.,camera_forward:[1.,0.,0.],idle_choice:0.,seat:None,action:AvatarAction{name:"idle",time:0.,from:None,from_time:0.,from_weight:0.,looped:true,from_looped:false,blend:false,gait:0.,phase:0.,foot_down:0.}};
+ c.set_umbrella(true);c.update(&source,&clips,input,None).unwrap();let umbrella=clips.index("umbrella").unwrap();assert!(c.samples().iter().any(|s|s.clip==umbrella&&s.weight==1.));let before=*c.evaluator().palette();let hand=source.rig.nodes.iter().position(|n|n.name=="Bip01_L_Hand").unwrap();let grip=(c.state().root*c.evaluator().globals()[hand]).transform_point3(glam::DVec3::ZERO);assert!(grip.is_finite());
+ input.dt=0.;c.update(&source,&clips,input,None).unwrap();assert_eq!(*c.evaluator().palette(),before);input.dt=1./60.;input.action.name="walk";for i in 0..60{input.action.phase=f64::from(i)/60.;c.update(&source,&clips,input,None).unwrap();}let arm=clips.index("arm").unwrap();assert!(c.samples().iter().any(|s|s.clip==arm&&s.weight>40.));assert!(c.evaluator().globals()[hand].is_finite());
+ c.release(&source).unwrap();c.set_umbrella(false);input.action.name="idle";c.update(&source,&clips,input,None).unwrap();assert!(!c.samples().iter().any(|s|(s.clip==arm||s.clip==umbrella)&&s.weight>0.));
+}

@@ -608,3 +608,5 @@ pub mod heavy_road;
 pub mod ambulance_service;
 
 pub mod lamp_banners;
+
+pub mod umbrellas;

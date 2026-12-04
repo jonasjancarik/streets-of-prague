@@ -131,6 +131,7 @@ mod native_motion_bridge;
 mod native_near_traffic;
 mod native_pause_menu;
 mod native_weather;
+mod native_umbrellas;
 mod native_weather_main;
 mod native_live_weather;
 mod native_person_contacts;
@@ -390,6 +391,9 @@ struct Options {
     /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
     #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
     lamp_shadows:u8,
+    /// Source beta local volume banks; default sheets remain available.
+    #[arg(long,default_value_t=sop_render::local_mist::Mode::Sheets)]
+    mist_mode:sop_render::local_mist::Mode,
     /// Temporary R1 qualification admission, not a handling mode.
     #[arg(long, requires_all=["stream","source_atmosphere"])]
     rapier_r1: bool,
@@ -689,6 +693,10 @@ impl Gpu {
 enum MissionRequest {
     Run(native_mission_host::Action),
     Exchange,
+}
+impl native_mission_fetch::PlacementQueries for native_physics_main::State {
+    fn region(&self,epoch:u64,bounds:[[f64;2];2])->Result<bool,sop_core::taxi_mission::Error>{self.car_placement_region_ready(epoch,bounds).map_err(|_|sop_core::taxi_mission::Error::Unready("mission actual collider region"))}
+    fn clear(&self,epoch:u64,car:&sop_core::driving::Car,matrix:[[f64;4];4])->Result<bool,sop_core::taxi_mission::Error>{self.car_placement_clear(epoch,car,matrix).map_err(|_|sop_core::taxi_mission::Error::Invalid("mission authenticated collider query"))}
 }
 struct App {
     police: native_police_main::State,
@@ -3178,6 +3186,7 @@ impl App {
     fn update_city_traffic(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,false)}
     fn update_city_traffic_initial(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,true)}
     fn update_city_traffic_mode(&mut self, dt: f64, initial_only: bool) -> Result<()> {
+        if let Some(at)=self.missions.as_ref().and_then(|m|m.car_placement_target()){self.physics.prepare_car_placement(u64::from(self.scene_epoch),sop_core::mission_car::bounds(at)?)?;}
         let police_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::PoliceAir);
         let medical_resume=self.medical.pending();
         let brigade_resume=self.fire.credit.is_some();
@@ -3442,7 +3451,7 @@ impl App {
                                     match action {
                                         Action::MissionWasted{active:true}=>{
                                             if let(Some(runtime),Some(projection),Some(places),Some(figures))=(&mut self.missions,&mut self.mission_progress,&self.mission_places,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
-                                                native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame{epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("shot actual mission wasted"))?;
+                                                native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame { placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("shot actual mission wasted"))?;
                                             }else{return Err(NetworkError::Invalid("shot live mission owner unavailable"));}
                                         }
                                         Action::MissionWasted{active:false}=>{},
@@ -3484,7 +3493,7 @@ impl App {
                     };
                     if transitions.frozen()>0. {return Ok(());}
                     if let(Some(runtime),Some(projection),Some(places),Some(figures))=(&mut self.missions,&mut self.mission_progress,&self.mission_places, self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
-                        native_mission_host::run_with_work(native_mission_host::Action::Interrupted(false),runtime,projection,native_mission_host::Frame{epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}})
+                        native_mission_host::run_with_work(native_mission_host::Action::Interrupted(false),runtime,projection,native_mission_host::Frame { placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}})
                             .map_err(|_|sop_core::network::NetworkError::Invalid("arrest actual mission interruption"))?;
                     }
                     let permit=if let native_motion::Key::City(id)=host.controlled_key(){Some(native_player_vehicle::ScriptReturn::new(bridge.pre_snapshot_return(motion,u64::from(self.scene_epoch),stamp,id).map_err(|_|sop_core::network::NetworkError::Invalid("arrest actual pre-snapshot return"))?,u64::from(self.scene_epoch),stamp))}else{None};
@@ -3763,7 +3772,7 @@ impl App {
                 self.missions.as_mut(), self.mission_progress.as_mut(), self.city_crowd.as_mut(),
                 self.mission_places.as_ref(), figures,
             ) {
-                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame { placement:Some(&self.physics),
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
@@ -3806,7 +3815,7 @@ impl App {
                             if let (Some(runtime),Some(projection),Some(places),Some(figures)) = (
                                 self.missions.as_mut(), self.mission_progress.as_mut(),self.mission_places.as_ref(),figures,
                             ) {
-                                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame {
+                                native_mission_host::run_with_work(native_mission_host::Action::Update(dt),runtime,projection,native_mission_host::Frame { placement:Some(&self.physics),
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
@@ -4116,7 +4125,8 @@ impl App {
                 .map_err(|e| anyhow::anyhow!("native city presentation: {e:?}"))?;
         }
         if let Some((view, crowd)) = self.crowd_visuals.as_mut().zip(self.city_crowd.as_ref()) {
-            view.update(crowd, camera, dt)?;
+            let umbrella=native_umbrellas::rig_target(crowd,view,self.progress.weather.conditions().rain,&self.weather.borrow(),bodies.game().view!=View::Overhead)?;
+            view.update_with_umbrella(crowd, camera, dt,umbrella)?;
         }
         native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),Some(camera),dt,bodies.game().view!=View::Overhead,bodies.game().view!=View::Overhead)?;
         Ok(())
@@ -4575,6 +4585,7 @@ impl App {
             None
         };
         let source_lighting = self.options.source_lighting;
+        let umbrella_capacity=self.options.crowd.then(||self.source_crowd_settings().capacity());
         let initial_sky = self.sky_state;
         let initial_camera = self.camera;
         let initial_wet = self.progress.weather.conditions().wet as f32;
@@ -4921,7 +4932,7 @@ impl App {
                         if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(4).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready()&&let Err(error)=native_water_main::prepare(&mut renderer,&mut water_source,&material_assets,4).await{water_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped water unavailable");}
                         if renderer.native_asphalt_ready()&&renderer.native_pavement_ready()&&let Err(error)=renderer.prepare_static_tram(4).await{static_tram_error=Some(format!("{error:#}"));tracing::warn!(%error,"native static tram surfaces unavailable");}
-                        if prepare_asphalt{renderer.prepare_precipitation(4).await.context("required precipitation picture bank")?;}
+                        if prepare_asphalt{renderer.prepare_precipitation(4).await.context("required precipitation picture bank")?;if let Some(capacity)=umbrella_capacity{renderer.prepare_umbrellas(capacity,4).await.context("required Source umbrella picture bank")?;}}
                         if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,4).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
                         if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,4).await.context("required standing tree picture bank")?;}
                         SourceProfile::BaseLightingAtmosphereNoPost
@@ -5354,6 +5365,7 @@ impl App {
             self.lighting_state
                 .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
         )?;
+        self.refresh_umbrella_picture()?;
         self.update_vehicle_lights()?;self.update_lamp_shadows()?;
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
@@ -5991,7 +6003,7 @@ impl App {
         let stream = self.streaming.as_ref().context("missions need streamed streets")?;
         let gpu = self.gpu.as_ref();
         let traffic = self.city_traffic.as_ref().context("mission traffic owner is preparing")?;
-        let (motion,_) = self.city_motion.as_ref().context("mission loose-body owner is preparing")?;
+        let (motion,_) = self.city_motion.as_mut().context("mission loose-body owner is preparing")?;
         let crowd = self.city_crowd.as_mut().context("mission pedestrians are preparing")?;
         let runtime = self.missions.as_mut().context("missions are unavailable for this profile")?;
         let projection = self.mission_progress.as_mut().context("mission progress is unavailable")?;
@@ -6010,7 +6022,7 @@ impl App {
             (self.options.cycles || self.options.stream && !self.options.foundation) || self.options.traffic && self.near_traffic_source.is_some(),
         );
         let bodies = self.player_vehicle.bodies(&mut self.game);
-        let frame = native_mission_host::Frame {
+        let frame = native_mission_host::Frame { placement:Some(&self.physics),
             epoch:u64::from(self.scene_epoch), ground:&ground, graph:&stream.navigation.walk,
             crowd, bodies:&bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
             places, wardrobe:sop_core::crowd::Wardrobe { cold:season.cold, warm:season.shares()[1] },
@@ -9348,6 +9360,7 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
                 }
+                if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
                 if let Err(error)=self.update_vehicle_lights().and_then(|_|self.update_lamp_shadows()){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 let source_packet = if self.options.source_lighting {
                     let packet = if self.options.source_atmosphere {

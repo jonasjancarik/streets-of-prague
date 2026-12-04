@@ -260,6 +260,7 @@ enum CabinProvenance {
     #[default]
     Unknown,
     RestoredPlayer,
+    SourcePlaced,
     ContactReleasePending,
     SourceContactReleased,
     SourceSharedBike,
@@ -287,6 +288,9 @@ pub use bus_takeover::BusDriver;
 mod contact_release;
 #[path = "traffic/player_factory.rs"]
 mod player_factory;
+#[path = "traffic/source_loose.rs"]
+mod source_loose;
+pub use source_loose::SourceLooseReservation;
 #[path = "traffic/shared_bike_factory.rs"]
 mod shared_bike_factory;
 #[path = "traffic/startup_bike_factory.rs"]
