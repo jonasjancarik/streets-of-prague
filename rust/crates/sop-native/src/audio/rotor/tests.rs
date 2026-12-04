@@ -16,7 +16,7 @@ fn sources(v: &Value) -> Vec<Input> {
         .unwrap()
         .iter()
         .map(|r| Input {
-            key: r["key"].as_u64().unwrap(),
+            key: r["key"].as_u64().unwrap().into(),
             x: number(&r["x"]),
             y: number(&r["y"]),
             z: number(&r["z"]),
@@ -348,7 +348,7 @@ fn source_graphs(real_voice: bool) -> Vec<(String, Vec<f32>)> {
                             assert!(matches!(
                                 passing.submit(passing::Frame {
                                     sources: &[passing::Input {
-                                        key: p["key"].as_u64().unwrap(),
+                                        key: p["key"].as_u64().unwrap().into(),
                                         x: number(&p["x"]),
                                         y: number(&p["y"]),
                                         vx: number(&p["vx"]),
@@ -664,7 +664,7 @@ fn complete_frame_resources_rollback_and_lifecycle_have_explicit_outcomes() {
     let mut key = 0u64;
     while colliding.len() < 182 {
         if (key.wrapping_mul(0x9e3779b97f4a7c15) >> 32) & 2047 == 0 {
-            colliding.push(Input { key, ..sources[0] });
+            colliding.push(Input { key:key.into(), ..sources[0] });
         }
         key += 1;
     }

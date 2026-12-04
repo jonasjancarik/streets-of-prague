@@ -11,7 +11,7 @@ const CAPS: [usize; 5] = [700, 400, 700, 900, 1536];
 const BYTES: usize = 2 * 1024 * 1024;
 #[derive(Clone, Copy)]
 struct Puff {
-    key: Key,
+    key: Option<Key>,
     point: [f64; 3],
     velocity: [f64; 3],
     r0: f64,
@@ -31,7 +31,7 @@ struct Puff {
     lift: f64,
 }
 impl Puff {
-    fn new(key: Key, point: [f64; 3], r0: f64, life: f64, rgb: [f64; 3], alpha: f64) -> Self {
+    fn new(key: Option<Key>, point: [f64; 3], r0: f64, life: f64, rgb: [f64; 3], alpha: f64) -> Self {
         Self {
             key,
             point,
@@ -58,6 +58,7 @@ pub(crate) struct Particles {
     lists: [Vec<Puff>; 5],
     rows: Vec<Packet>,
     cosmetic: u32,
+    epoch:u32,
     _memory: GraphMemory,
 }
 impl Particles {
@@ -76,6 +77,7 @@ impl Particles {
             lists: CAPS.map(Vec::with_capacity),
             rows: Vec::with_capacity(CAPS.iter().sum()),
             cosmetic: epoch.wrapping_add(0x9e3779b9),
+            epoch,
             _memory: memory,
         })
     }
@@ -120,7 +122,7 @@ impl Particles {
                 2.6 + r() + fire * 1.5,
             ];
             let mut p = Puff::new(
-                c.key,
+                Some(c.key),
                 point,
                 0.45 + fire * 0.3,
                 2.2 + r() * 1.4 + fire * 1.5,
@@ -151,7 +153,7 @@ impl Particles {
             let r1 = 0.7 + r() * 0.5;
             let life = 0.35 + r() * 0.35;
             let rgb = [1.3, 0.45 + r() * 0.3, 0.08];
-            let mut p = Puff::new(c.key, point, r0, life, rgb, 0.8);
+            let mut p = Puff::new(Some(c.key), point, r0, life, rgb, 0.8);
             p.velocity = velocity;
             p.r1 = r1;
             p.spin = (r() - 0.5) * 3.;
@@ -160,7 +162,7 @@ impl Particles {
         }
         if fire > 0.3 && r() < dt * 6. * b.rate {
             let mut p = Puff::new(
-                c.key,
+                Some(c.key),
                 [x, y, z + 0.4],
                 1.4,
                 0.35,
@@ -179,7 +181,7 @@ impl Particles {
                 (r() - 0.5) * 1.5 + 0.4,
                 2. + r() * 3.,
             ];
-            let mut p = Puff::new(c.key, point, 0.015, 1. + r() * 1.2, [1.6, 1., 0.5], 1.);
+            let mut p = Puff::new(Some(c.key), point, 0.015, 1. + r() * 1.2, [1.6, 1., 0.5], 1.);
             p.velocity = velocity;
             p.fall = 1.;
             p.drag = 0.8;
@@ -198,7 +200,7 @@ impl Particles {
             ];
             let velocity = [(r() - 0.5) * 0.8 + 0.6, (r() - 0.5) * 0.8 + 0.4, 1.6 + r()];
             let r1 = 1.6 + r();
-            let mut p = Puff::new(c.key, point, 0.5, 1.4 + r(), [0.92, 0.94, 0.96], 0.45);
+            let mut p = Puff::new(Some(c.key), point, 0.5, 1.4 + r(), [0.92, 0.94, 0.96], 0.45);
             p.velocity = velocity;
             p.r1 = r1;
             p.spin = (r() - 0.5) * 0.8;
@@ -207,13 +209,20 @@ impl Particles {
         }
     }
     pub fn fireball(&mut self, c: Body, r: &mut impl FnMut() -> f64) {
-        let (cx, cy, z) = (c.point[0], c.point[1], c.ground + 0.6);
-        let mut p = Puff::new(c.key, [cx, cy, z + 1.], 2.5, 0.2, [1.7, 1.5, 1.1], 0.9);
+        self.fireball_at(Some(c.key),[c.point[0],c.point[1],c.ground],r);
+    }
+    pub fn aircraft_fireball(&mut self,key:sop_core::helicopter::Key,point:[f64;3],r:&mut impl FnMut()->f64)->Result<(),NetworkError>{
+        if key.epoch()!=self.epoch||key.serial()==0||point.into_iter().any(|v|!v.is_finite()){return Err(NetworkError::Invalid("actual aircraft fireball owner"));}
+        self.fireball_at(None,point,r);Ok(())
+    }
+    fn fireball_at(&mut self,key:Option<Key>,point:[f64;3],r:&mut impl FnMut()->f64){
+        let [cx,cy,ground]=point;let z=ground+0.6;
+        let mut p = Puff::new(key, [cx, cy, z + 1.], 2.5, 0.2, [1.7, 1.5, 1.1], 0.9);
         p.r1 = 6.;
         self.add(1, p);
         let mut p = Puff::new(
-            c.key,
-            [cx, cy, c.ground + 0.05],
+            key,
+            [cx, cy, ground + 0.05],
             7.,
             0.8,
             [1., 0.45, 0.1],
@@ -232,7 +241,7 @@ impl Particles {
             let r1 = 2.6 + r() * 2.2;
             let life = 0.55 + r() * 0.6;
             let rgb = [1.4, 0.42 + r() * 0.3, 0.08];
-            let mut p = Puff::new(c.key, point, r0, life, rgb, 0.7);
+            let mut p = Puff::new(key, point, r0, life, rgb, 0.7);
             p.velocity = velocity;
             p.r1 = r1;
             p.spin = (r() - 0.5) * 2.;
@@ -248,7 +257,7 @@ impl Particles {
             let velocity = [r() - 0.5, r() - 0.5, 4. + r() * 2.];
             let r1 = 3. + r() * 1.5;
             let life = 0.9 + r() * 0.5;
-            let mut p = Puff::new(c.key, point, 1.4, life, [1.4, 0.55, 0.12], 0.6);
+            let mut p = Puff::new(key, point, 1.4, life, [1.4, 0.55, 0.12], 0.6);
             p.velocity = velocity;
             p.r1 = r1;
             p.spin = (r() - 0.5) * 1.5;
@@ -264,7 +273,7 @@ impl Particles {
             let r1 = 3.2 + r() * 2.3;
             let life = 5. + r() * 4.;
             let mut p = Puff::new(
-                c.key,
+                key,
                 point,
                 1.3,
                 life,
@@ -287,8 +296,8 @@ impl Particles {
             let r1 = 2.5 + r();
             let life = 1.6 + r();
             let mut p = Puff::new(
-                c.key,
-                [cx, cy, c.ground + 0.6],
+                key,
+                [cx, cy, ground + 0.6],
                 0.8,
                 life,
                 [0.38, 0.35, 0.32],
@@ -306,15 +315,15 @@ impl Particles {
             let point = [
                 cx + (r() - 0.5) * 2.,
                 cy + (r() - 0.5) * 2.,
-                c.ground + 0.6 + r(),
+                ground + 0.6 + r(),
             ];
             let velocity = [a.cos() * v, a.sin() * v, 3. + r() * 12.];
             let r0 = 0.012 + r() * 0.015;
-            let mut p = Puff::new(c.key, point, r0, 0.8 + r() * 1.6, [1.7, 1.15, 0.6], 1.);
+            let mut p = Puff::new(key, point, r0, 0.8 + r() * 1.6, [1.7, 1.15, 0.6], 1.);
             p.velocity = velocity;
             p.fall = 9.8;
             p.drag = 0.5;
-            p.floor = Some(c.ground);
+            p.floor = Some(ground);
             p.bounce = 0.3;
             self.add(2, p);
         }
@@ -328,7 +337,7 @@ impl Particles {
             let point = [
                 cx + (r() - 0.5) * 2.,
                 cy + (r() - 0.5) * 2.,
-                c.ground + 0.5 + r(),
+                ground + 0.5 + r(),
             ];
             let velocity = [a.cos() * v, a.sin() * v, 3. + r() * 7.];
             let r0 = if glass {
@@ -337,7 +346,7 @@ impl Particles {
                 0.015 + big * big * 0.08
             };
             let mut p = Puff::new(
-                c.key,
+                key,
                 point,
                 r0,
                 20. + r() * 10.,
@@ -352,12 +361,12 @@ impl Particles {
             p.spin = (r() - 0.5) * 24.;
             p.fall = 9.8;
             p.drag = 0.1;
-            p.floor = Some(c.ground + lift);
+            p.floor = Some(ground + lift);
             p.lift = lift;
             p.bounce = 0.25;
             self.add(3, p);
         }
-        let mut p = Puff::new(c.key, [cx, cy, c.ground + 0.05], 3.4, 60., [0.03; 3], 0.7);
+        let mut p = Puff::new(key, [cx, cy, ground + 0.05], 3.4, 60., [0.03; 3], 0.7);
         p.r1 = 3.6;
         p.flat = true;
         self.add(0, p);
@@ -396,7 +405,7 @@ impl Particles {
                 if let Some(old) = p.floor {
                     if p.point[2] < old
                         && p.velocity[2] < 0.
-                        && let Some(height) = floor(p.key, [p.point[0], p.point[1]])
+                        && let Some(height) = p.key.and_then(|key|floor(key, [p.point[0], p.point[1]]))
                     {
                         p.floor = Some(height + p.lift);
                     }
@@ -448,7 +457,7 @@ impl Particles {
                 let dx = self.cosmetic() - 0.5;
                 let dy = self.cosmetic() - 0.5;
                 let dz = self.cosmetic() - 0.5;
-                let mut p = Puff::new(key, jet.from, 0.22, 0.4, [1.; 3], 0.55);
+                let mut p = Puff::new(Some(key), jet.from, 0.22, 0.4, [1.; 3], 0.55);
                 p.age = self.cosmetic() * dt;
                 p.velocity = [
                     (jet.to[0] - jet.from[0]) / 0.4 + dx,

@@ -40,7 +40,7 @@ pub const WHEEL_COUNT: usize = 4;
 /// They are never physical wheel/ground support. No body identity is encoded.
 pub(super) const SOURCE_ROOT_PROXY_TAG: u64 = 0x534f5054524f4f54;
 pub(super) fn support_collider(_: ColliderHandle, collider: &rapier3d_f64::geometry::Collider) -> bool {
-    (collider.user_data >> 64) as u64 != SOURCE_ROOT_PROXY_TAG
+    !collider.is_sensor() && (collider.user_data >> 64) as u64 != SOURCE_ROOT_PROXY_TAG
 }
 /// The only accepted controller timestep. The world's `integration_parameters.dt`
 /// must equal it as well, so the controller impulses match the caller's step.

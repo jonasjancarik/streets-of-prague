@@ -1138,7 +1138,7 @@ fn actors_playable<T>(
     options: sop_core::play::PlayOptions,
 ) -> bool {
     let car = [g.car.x, g.car.y];
-    let foot = [g.walker.x, g.walker.y];
+    let foot = options.player_air.map_or([g.walker.x,g.walker.y],|(_,s)|s.point);
     let points = if g.requires_car_support(options) {
         [Some(car), (!g.driving).then_some(foot)]
     } else {
@@ -1231,7 +1231,7 @@ fn actor_demands_with_current_support(
         activity_target,
         support_target,
     } = view;
-    let (p, v) = if game.driving {
+    let (p, v) = if let Some((_,s))=options.player_air{(s.point,s.velocity)}else if game.driving {
         ([game.car.x, game.car.y], [game.car.vx, game.car.vy])
     } else {
         (

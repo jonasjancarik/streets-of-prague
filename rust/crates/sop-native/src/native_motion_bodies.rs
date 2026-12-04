@@ -10,6 +10,8 @@ pub struct Body<'a> {
     pub transform: Option<Transform>,
 }
 pub trait HostBodies {
+    /// Actual player aircraft is a separate Source owner, not a hidden Walker.
+    fn player_air(&self)->Option<(sop_core::helicopter::Key,[f64;2])>{None}
     fn retired_before_contacts(&self,_id:CityActorId)->bool{false}
     fn game(&self) -> &Game;
     fn game_mut(&mut self) -> &mut Game;

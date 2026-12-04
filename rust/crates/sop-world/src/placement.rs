@@ -11,6 +11,16 @@ pub fn nearest_walkable(
         x.is_finite() && y.is_finite() && max_r.is_finite() && (0. ..=150.).contains(&max_r),
         "placement exceeds supported source search radius"
     );
+    search(&mut cell,x,y,max_r)
+}
+/// Source helicopter splash alone uses nearestWalkable200. The supplied
+/// sampler treats absent/unloaded/wet cells as blocked; it does not demand all
+/// possible rings or borrow another actor's placement radius.
+pub fn nearest_helicopter_bank(mut cell:impl FnMut(f64,f64)->Result<u8>,x:f64,y:f64)->Result<[f64;2]>{
+    ensure!(x.is_finite()&&y.is_finite(),"helicopter actual splash coordinates");
+    search(&mut cell,x,y,200.)
+}
+fn search(cell:&mut impl FnMut(f64,f64)->Result<u8>,x:f64,y:f64,max_r:f64)->Result<[f64;2]>{
     let mut r = 0.;
     while r <= max_r {
         let n = (r * 6.).round().max(8.) as usize;

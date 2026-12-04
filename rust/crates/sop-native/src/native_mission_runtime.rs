@@ -170,6 +170,7 @@ impl<G> Context<'_, G> {
     }
     fn handoff<'a>(&'a mut self, game: &'a Game) -> handoff::Context<'a, G> {
         handoff::Context {
+            me:self.me,
             graph: self.graph,
             ground: self.ground,
             crowd: self.crowd,
