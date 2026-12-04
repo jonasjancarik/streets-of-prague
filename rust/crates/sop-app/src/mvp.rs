@@ -338,6 +338,11 @@ pub enum Command {
     Settings {
         action: SettingsAction,
     },
+    /// Source start screen (start/continue/new game), the same keys as the
+    /// ordinary keyboard/controller routing; only while the screen is open.
+    StartScreen {
+        action: StartScreenAction,
+    },
     /// Same native F1 keyboard controls card; no actor/state injection.
     ControlsHelp { action: ControlsHelpAction },
     InspectorPay,
@@ -471,6 +476,17 @@ pub enum SettingsAction {
     Left,
     Right,
     Activate,
+}
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartScreenAction {
+    Up,
+    Down,
+    Left,
+    Right,
+    Activate,
+    Back,
+    Language,
 }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]

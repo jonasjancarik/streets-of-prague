@@ -1,9 +1,28 @@
 //! Source AI intent for a separately owned physical mover. No body advancement.
 use super::*;
 
-// Source Traffic gives a scheduled bus this body-centre offset from its
-// rear-lane route reference. Readback projects the actual same-body reference.
-pub(super) const BUS_ROUTE_OFFSET: f64 = 6. * 0.42;
+/// Source Traffic's rear-lane reference, distinct from physical axle geometry.
+/// Bus/Minibus deliberately use Source's 6m default, not their 7.2/4.5m axles.
+#[derive(Clone, Copy)]
+pub(super) struct HeavyReference {
+    pub wheelbase: f64,
+    pub centre_offset: f64,
+}
+pub(super) fn heavy_reference(car: &Car) -> Option<HeavyReference> {
+    let c = car.four_wheel()?;
+    let wheelbase = match c.class {
+        FourWheelClass::Bus | FourWheelClass::Minibus => 6.,
+        FourWheelClass::Truck
+        | FourWheelClass::Artic
+        | FourWheelClass::Garbage
+        | FourWheelClass::Fire => c.axles.front - c.axles.rear,
+        _ => return None,
+    };
+    Some(HeavyReference {
+        wheelbase,
+        centre_offset: wheelbase * 0.42,
+    })
+}
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct MotionIntent {
@@ -24,11 +43,7 @@ impl Agent {
                 .route
                 .lookahead(
                     2. + self.speed * 0.4
-                        + if self.bus.is_some() {
-                            BUS_ROUTE_OFFSET
-                        } else {
-                            0.
-                        },
+                        + heavy_reference(&self.vehicle.car).map_or(0., |r| r.centre_offset),
                 )
                 .p;
             MotionIntent {
@@ -46,11 +61,7 @@ impl Agent {
 pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, NetworkError> {
     let c = &a.vehicle.car;
     let head = &a.route.legs()[0];
-    let offset = if a.bus.is_some() {
-        BUS_ROUTE_OFFSET
-    } else {
-        0.
-    };
+    let offset = heavy_reference(c).map_or(0., |r| r.centre_offset);
     let x = c.x - c.h.cos() * offset;
     let y = c.y - c.h.sin() * offset;
     let count = a

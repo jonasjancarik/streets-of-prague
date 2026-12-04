@@ -520,7 +520,7 @@ impl Streaming {
                     protected = true;
                 }
             }
-            if protected {
+            if protected && self.constructor_required {
                 self.constructor_replacement = Some(pending.key.replacement.clone());
             }
             drop(candidate._permit);

@@ -1,0 +1,901 @@
+//! Shared view-model for the Source start screen (src/startscreen.ts): Continue
+//! the saved game, or a new game with the choices a Rust host can actually apply
+//! before its first scene publishes. It holds no storage, clock, world or save
+//! authority: the host reports the saved-game card, applies the returned
+//! [`Choice`] through its own owners and tells the screen when play begins.
+//! Source rows a host cannot apply (map/random place, character, graphics) stay
+//! visible with an explicit gate, never an editable control without effect.
+use crate::persistence::preferences::{Lang, SourceView};
+use sop_core::{season::Name as Season, weather::Kind};
+use std::fmt::Write;
+
+pub const ROWS: usize = 22;
+pub const WIDTH: usize = 48;
+/// Widest Source label shown here: Czech "Roční období" (12).
+const LABEL: usize = 13;
+const MAX_ITEMS: usize = 11;
+const ITEM_ROW: usize = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Activate,
+    Back,
+}
+/// Source startscreen.ts controls, in its order: the button(s), the game rows,
+/// then the rows kept for any game, then the quiet sound/language toggles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Item {
+    /// Continue / Start new game / Start game.
+    Go,
+    /// "New game": leave the saved game for the new-game choices.
+    Fresh,
+    Place,
+    Season,
+    Time,
+    Weather,
+    View,
+    Character,
+    Graphics,
+    Sound,
+    Language,
+}
+/// Source TIMES (seconds since midnight), after "Now".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Time {
+    Now,
+    Morning,
+    Midday,
+    Evening,
+    Night,
+}
+const TIMES: [Time; 5] = [
+    Time::Now,
+    Time::Morning,
+    Time::Midday,
+    Time::Evening,
+    Time::Night,
+];
+impl Time {
+    /// Source `{ sec }`; None keeps "the time now".
+    pub fn seconds(self) -> Option<f64> {
+        match self {
+            Self::Now => None,
+            Self::Morning => Some(8. * 3600.),
+            Self::Midday => Some(13. * 3600.),
+            Self::Evening => Some(19. * 3600.),
+            Self::Night => Some(1.5 * 3600.),
+        }
+    }
+}
+const SEASONS: [Season; 4] = [
+    Season::Spring,
+    Season::Summer,
+    Season::Autumn,
+    Season::Winter,
+];
+const KINDS: [Kind; 6] = sop_core::weather::KINDS;
+/// Source chip order, without VR (VR keeps its own button and a page reload).
+const VIEWS: [SourceView; 3] = [SourceView::Overhead, SourceView::First, SourceView::Third];
+
+/// Source season.ts seasonOfDay.
+pub fn season_of_day(day: f64) -> Season {
+    if !(60. ..335.).contains(&day) {
+        Season::Winter
+    } else if day < 152. {
+        Season::Spring
+    } else if day < 244. {
+        Season::Summer
+    } else {
+        Season::Autumn
+    }
+}
+/// Source season.ts seasonStartDay: today for today's season, else TYPICAL.
+pub fn season_start_day(name: Season, today: f64) -> f64 {
+    if name == season_of_day(today) {
+        return today;
+    }
+    match name {
+        Season::Spring => 110.,
+        Season::Summer => 196.,
+        Season::Autumn => 293.,
+        Season::Winter => 15.,
+    }
+}
+
+/// Where a new game begins. Source also offers a random street and a map pick;
+/// a host without those keeps the row as a gate on its real start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// Source "Location from link" (native `--at`).
+    Link,
+    /// The host's own fixed start; no random street or map pick is claimed.
+    Default,
+}
+/// Host-formatted card for the saved game (Source save.ts describe), per language.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Card {
+    pub place: String,
+    pub info: String,
+}
+/// The Source `saved`/`lost` inputs: read once, before the button can start.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Saved {
+    /// No save profile for this run: nothing to continue, nothing overwritten.
+    Off,
+    /// The host is still reading the slot; the button waits for it.
+    Reading,
+    None,
+    /// English and Czech cards.
+    Found(Box<[Card; 2]>),
+    /// Source `unreadable('auto')`: kept on disk, said so, not dropped.
+    Lost,
+}
+/// Why Continue did not start (host's actual read/admission outcome).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Notice {
+    None,
+    ReadFailed,
+    Unsupported,
+}
+/// What the host can apply before its first scene publishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Supports {
+    /// Source clock.setTime / the time now.
+    pub time: bool,
+    /// Source season.set.
+    pub season: bool,
+    /// Source weather.begin with a host weather picture for every kind.
+    pub weather: bool,
+    /// The host can apply and remember the start camera.
+    pub view: bool,
+}
+/// Fixed inputs at the moment the screen opens (Source StartOptions).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Open {
+    pub lang: Lang,
+    /// Source `now` label, hours and minutes of Prague civil time.
+    pub now: [u8; 2],
+    /// Source `season`: Prague day of the year (1..=365).
+    pub today: f64,
+    pub place: Place,
+    pub view: SourceView,
+    pub sound: bool,
+    pub supports: Supports,
+}
+/// Source StartChoice for the fields a host applies.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct Choice {
+    pub resume: bool,
+    /// Seconds since midnight, or None for the time now.
+    pub time: Option<f64>,
+    /// Day of the year to begin with (new game only; a save keeps its own).
+    pub season_day: f64,
+    pub weather: Kind,
+    pub view: SourceView,
+    pub sound: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Choosing,
+    /// The button was pressed; the host is preparing the chosen game.
+    Starting,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Ignored,
+    Consumed,
+    /// Begin this game once the host is ready (the button may come first).
+    Start(Choice),
+    /// Source language toggle: the host switches every panel and stores it.
+    Language,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DisplayKey {
+    lang: Lang,
+    selected: u8,
+    ready: bool,
+    revision: u64,
+}
+
+pub struct Screen {
+    lang: Lang,
+    open: bool,
+    phase: Phase,
+    saved: Saved,
+    resuming: bool,
+    notice: Notice,
+    selected: u8,
+    now: [u8; 2],
+    day: f64,
+    use_today: bool,
+    place: Place,
+    time: Time,
+    weather: Kind,
+    view: SourceView,
+    sound: bool,
+    supports: Supports,
+    /// Bumped on any state change; rows rebuild only when it or the key moves.
+    state: u64,
+    cache: Option<DisplayKey>,
+    lines: [String; ROWS],
+    revision: u64,
+}
+impl Default for Screen {
+    fn default() -> Self {
+        Self {
+            lang: Lang::En,
+            open: false,
+            phase: Phase::Choosing,
+            saved: Saved::Off,
+            resuming: false,
+            notice: Notice::None,
+            selected: 0,
+            now: [0; 2],
+            day: 1.,
+            use_today: true,
+            place: Place::Default,
+            time: Time::Now,
+            weather: Kind::Clear,
+            view: SourceView::Third,
+            sound: true,
+            supports: Supports {
+                time: false,
+                season: false,
+                weather: false,
+                view: false,
+            },
+            state: 0,
+            cache: None,
+            lines: std::array::from_fn(|_| String::with_capacity(WIDTH * 4)),
+            revision: 0,
+        }
+    }
+}
+impl Screen {
+    /// Source startScreen(): opens on the loading screen with these inputs.
+    pub fn open(&mut self, o: Open, saved: Saved) {
+        *self = Self {
+            lang: o.lang,
+            open: true,
+            resuming: matches!(saved, Saved::Found(_)),
+            saved,
+            now: o.now,
+            day: o.today,
+            place: o.place,
+            view: match o.view {
+                SourceView::Vr => SourceView::Third,
+                v => v,
+            },
+            sound: o.sound,
+            supports: o.supports,
+            lines: std::mem::take(&mut self.lines),
+            revision: self.revision,
+            state: self.state.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+    pub fn resuming(&self) -> bool {
+        self.resuming
+    }
+    pub fn saved(&self) -> &Saved {
+        &self.saved
+    }
+    pub fn notice(&self) -> Notice {
+        self.notice
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn language(&self) -> Lang {
+        self.lang
+    }
+    pub fn view(&self) -> SourceView {
+        self.view
+    }
+    pub fn selected(&self) -> Item {
+        let (items, n) = self.items_visible();
+        items[usize::from(self.selected).min(n - 1)]
+    }
+    fn touch(&mut self) {
+        self.state = self.state.wrapping_add(1);
+    }
+    pub fn set_language(&mut self, lang: Lang) {
+        if self.lang != lang {
+            self.lang = lang;
+            self.touch();
+        }
+    }
+    /// The host's slot read finished (Source reads it before the screen).
+    pub fn saved_read(&mut self, saved: Saved) {
+        if self.phase != Phase::Choosing || !matches!(self.saved, Saved::Reading) {
+            return;
+        }
+        self.resuming = matches!(saved, Saved::Found(_));
+        self.saved = saved;
+        self.selected = 0;
+        self.touch();
+    }
+    /// Continue could not begin: the saved game stays on disk, the screen
+    /// comes back with the new-game choices, as for a save it cannot open.
+    pub fn continue_failed(&mut self, notice: Notice) {
+        if !self.open {
+            return;
+        }
+        self.phase = Phase::Choosing;
+        self.resuming = false;
+        self.notice = notice;
+        self.selected = 0;
+        self.touch();
+    }
+    /// The chosen game is playing (or a whole scene replaced this one).
+    pub fn close(&mut self) {
+        if self.open {
+            self.open = false;
+            self.touch();
+        }
+    }
+    fn items_visible(&self) -> ([Item; MAX_ITEMS], usize) {
+        let mut out = [Item::Go; MAX_ITEMS];
+        let mut n = 1;
+        let mut push = |item| {
+            out[n] = item;
+            n += 1;
+        };
+        if self.resuming {
+            push(Item::Fresh);
+        } else {
+            for item in [Item::Place, Item::Season, Item::Time, Item::Weather] {
+                push(item);
+            }
+        }
+        for item in [
+            Item::View,
+            Item::Character,
+            Item::Graphics,
+            Item::Sound,
+            Item::Language,
+        ] {
+            push(item);
+        }
+        (out, n)
+    }
+    /// Whether the button can start now (Source: never before the slot is known).
+    fn can_go(&self) -> bool {
+        !matches!(self.saved, Saved::Reading)
+    }
+    fn editable(&self, item: Item) -> bool {
+        match item {
+            Item::Go => self.can_go(),
+            Item::Fresh | Item::Sound | Item::Language => true,
+            Item::Season => self.supports.season,
+            Item::Time => self.supports.time,
+            Item::Weather => self.supports.weather,
+            Item::View => self.supports.view,
+            Item::Place | Item::Character | Item::Graphics => false,
+        }
+    }
+    /// One key. `today` is Prague's day of the year now (Source pragueToday()).
+    pub fn input(&mut self, key: Key, today: f64) -> Action {
+        if !self.open {
+            return Action::Ignored;
+        }
+        if self.phase != Phase::Choosing {
+            return Action::Consumed;
+        }
+        let (items, n) = self.items_visible();
+        let n = n as u8;
+        let step: i8 = match key {
+            Key::Up | Key::Down => {
+                self.selected = if key == Key::Down {
+                    (self.selected + 1) % n
+                } else {
+                    (self.selected.min(n - 1) + n - 1) % n
+                };
+                self.touch();
+                return Action::Consumed;
+            }
+            Key::Back => {
+                // Back from the new-game choices to the saved game it left.
+                if !self.resuming && matches!(self.saved, Saved::Found(_)) {
+                    self.resuming = true;
+                    self.notice = Notice::None;
+                    self.selected = 0;
+                    self.touch();
+                }
+                return Action::Consumed;
+            }
+            Key::Left => -1,
+            Key::Right => 1,
+            Key::Activate => 0,
+        };
+        let item = items[usize::from(self.selected.min(n - 1))];
+        if !self.editable(item) {
+            return Action::Consumed;
+        }
+        match item {
+            Item::Go if step == 0 => return Action::Start(self.press(today)),
+            Item::Fresh if step == 0 => {
+                // Source "New game": the choices come back, the button stays put.
+                self.resuming = false;
+                self.notice = Notice::None;
+                self.selected = 0;
+            }
+            Item::Season => {
+                let at = SEASONS.iter().position(|s| *s == season_of_day(self.day));
+                let next = SEASONS[cycle(at, step, SEASONS.len())];
+                // Source: the season's start day, today for today's season.
+                self.day = season_start_day(next, today);
+                self.use_today = next == season_of_day(today);
+            }
+            Item::Time => {
+                let at = TIMES.iter().position(|t| *t == self.time);
+                self.time = TIMES[cycle(at, step, TIMES.len())];
+            }
+            Item::Weather => {
+                let at = KINDS.iter().position(|k| *k == self.weather);
+                self.weather = KINDS[cycle(at, step, KINDS.len())];
+            }
+            Item::View => {
+                let at = VIEWS.iter().position(|v| *v == self.view);
+                self.view = VIEWS[cycle(at, step, VIEWS.len())];
+            }
+            Item::Sound if step == 0 => self.sound = !self.sound,
+            Item::Language if step == 0 => return Action::Language,
+            _ => return Action::Consumed,
+        }
+        self.touch();
+        Action::Consumed
+    }
+    fn press(&mut self, today: f64) -> Choice {
+        self.phase = Phase::Starting;
+        self.notice = Notice::None;
+        self.touch();
+        Choice {
+            resume: self.resuming,
+            time: if self.resuming {
+                None
+            } else {
+                self.time.seconds()
+            },
+            season_day: if self.use_today { today } else { self.day },
+            weather: self.weather,
+            view: self.view,
+            sound: self.sound,
+        }
+    }
+    fn go_label(&self) -> &'static str {
+        if self.resuming {
+            "Continue"
+        } else if matches!(self.saved, Saved::Found(_)) {
+            "Start new game"
+        } else {
+            "Start game"
+        }
+    }
+    /// English label key and value for one item.
+    fn cell(&self, item: Item) -> (&'static str, Value) {
+        match item {
+            Item::Go => ("", Value::Text(self.go_label())),
+            Item::Fresh => ("", Value::Text("New game")),
+            Item::Place => (
+                "Place",
+                Value::Text(match self.place {
+                    Place::Link => "Location from link",
+                    Place::Default => "Default start",
+                }),
+            ),
+            Item::Season => ("Season", Value::Text(season_label(season_of_day(self.day)))),
+            Item::Time => (
+                "Time",
+                match self.time {
+                    Time::Now => Value::Now,
+                    Time::Morning => Value::Text("Morning"),
+                    Time::Midday => Value::Text("Midday"),
+                    Time::Evening => Value::Text("Evening"),
+                    Time::Night => Value::Text("Night"),
+                },
+            ),
+            Item::Weather => ("Weather", Value::Weather(self.weather)),
+            Item::View => (
+                "View",
+                Value::Text(match self.view {
+                    SourceView::Overhead => "From above",
+                    SourceView::First => "First person",
+                    _ => "Third person",
+                }),
+            ),
+            Item::Character | Item::Graphics => (
+                if item == Item::Character {
+                    "Character"
+                } else {
+                    "Graphics"
+                },
+                Value::Text("-"),
+            ),
+            Item::Sound => (
+                "",
+                Value::Text(if self.sound { "Sound on" } else { "Sound off" }),
+            ),
+            Item::Language => (
+                "Language",
+                Value::Text(if self.lang == Lang::En {
+                    "Čeština"
+                } else {
+                    "English"
+                }),
+            ),
+        }
+    }
+    /// Source `.ls-load`: a quiet line while loading, all there is once pressed.
+    fn load(&self, ready: bool) -> &'static str {
+        if self.phase == Phase::Starting || !ready {
+            "Loading…"
+        } else {
+            ""
+        }
+    }
+    fn message(&self) -> &'static str {
+        if self.phase == Phase::Starting {
+            return "";
+        }
+        match self.notice {
+            Notice::ReadFailed => return "COULD NOT READ THE SAVE",
+            Notice::Unsupported => return "THIS SAVE IS NOT SUPPORTED YET",
+            Notice::None => {}
+        }
+        let item = self.selected();
+        match item {
+            Item::Go if !self.can_go() => "GAME IS STILL GETTING READY",
+            Item::Place => "RANDOM STREET AND MAP PICK ARE NOT AVAILABLE YET",
+            Item::Season
+            | Item::Time
+            | Item::Weather
+            | Item::View
+            | Item::Character
+            | Item::Graphics
+                if !self.editable(item) =>
+            {
+                "NOT AVAILABLE IN THIS GAME YET"
+            }
+            Item::Go | Item::Fresh if matches!(self.saved, Saved::Off) => {
+                "SAVING IS OFF FOR THIS RUN"
+            }
+            _ => "",
+        }
+    }
+    /// The card (Source `.ls-saved`): shown for the saved game, and for a new
+    /// game once its button was pressed.
+    fn card(&self) -> Option<[String; 3]> {
+        let t = |en| text(self.lang, en);
+        if self.resuming {
+            let Saved::Found(cards) = &self.saved else {
+                return None;
+            };
+            let card = &cards[usize::from(self.lang == Lang::Cs)];
+            return Some([
+                t("Saved game").into(),
+                card.place.clone(),
+                card.info.clone(),
+            ]);
+        }
+        if self.phase != Phase::Starting {
+            return None;
+        }
+        let place = t(self.cell(Item::Place).1.text(self.now).0).to_owned();
+        let mut info = String::new();
+        for (i, item) in [Item::Season, Item::Time, Item::Weather]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                info.push_str(" · ");
+            }
+            let (a, b) = self.cell(item).1.text(self.now);
+            let _ = write!(info, "{}{}", t(a), b);
+        }
+        Some([t("New game").into(), place, info])
+    }
+    /// Localized label and value of one item, Source strings exactly.
+    fn shown(&self, item: Item) -> (&'static str, String) {
+        let (label, value) = self.cell(item);
+        let (a, b) = value.text(self.now);
+        let label = if label.is_empty() {
+            ""
+        } else {
+            text(self.lang, label)
+        };
+        (label, format!("{}{b}", text(self.lang, a)))
+    }
+    /// Retained HUD text rows (glyph-safe forms of the same strings). Unchanged
+    /// state returns the same storage without formatting.
+    pub fn rows(&mut self, ready: bool) -> &[String] {
+        let key = DisplayKey {
+            lang: self.lang,
+            selected: self.selected,
+            ready,
+            revision: self.state,
+        };
+        if self.cache == Some(key) {
+            return &self.lines;
+        }
+        self.cache = Some(key);
+        self.revision = self.revision.saturating_add(1);
+        let mut lines = std::mem::take(&mut self.lines);
+        for line in &mut lines {
+            line.clear();
+        }
+        let t = |en| text(self.lang, en);
+        if let Some(card) = self.card() {
+            for (line, text) in lines.iter_mut().zip(&card) {
+                push_hud(line, text);
+            }
+        }
+        if matches!(self.saved, Saved::Lost) {
+            // Source wording, wrapped onto two HUD rows.
+            let (a, b) = wrap(
+                t("The saved game from an earlier version can’t be opened."),
+                WIDTH,
+            );
+            push_hud(&mut lines[3], a);
+            push_hud(&mut lines[4], b);
+        }
+        if self.phase == Phase::Choosing {
+            let (items, n) = self.items_visible();
+            for (i, item) in items[..n].iter().enumerate() {
+                let line = &mut lines[ITEM_ROW + i];
+                line.push_str(if i == usize::from(self.selected) {
+                    " - "
+                } else {
+                    "   "
+                });
+                let (label, value) = self.shown(*item);
+                if !label.is_empty() {
+                    push_hud(line, label);
+                    for _ in label.chars().count()..LABEL {
+                        line.push(' ');
+                    }
+                    line.push(' ');
+                }
+                push_hud(line, &value);
+            }
+        }
+        push_hud(&mut lines[ROWS - 5], t(self.load(ready)));
+        push_hud(&mut lines[ROWS - 4], t(self.message()));
+        if self.phase == Phase::Choosing {
+            push_hud(
+                &mut lines[ROWS - 3],
+                t("UP DOWN SELECT - LEFT RIGHT CHANGE"),
+            );
+            push_hud(
+                &mut lines[ROWS - 2],
+                t(if !self.resuming && matches!(self.saved, Saved::Found(_)) {
+                    "ENTER CHOOSE - ESC BACK"
+                } else {
+                    "ENTER CHOOSE"
+                }),
+            );
+            lines[ROWS - 1].push_str(if self.lang == Lang::En {
+                "L ČEŠTINA"
+            } else {
+                "L ENGLISH"
+            });
+        }
+        debug_assert!(lines.iter().all(|l| l.chars().count() <= WIDTH));
+        self.lines = lines;
+        &self.lines
+    }
+    /// The same screen, localized and structured with Source's exact strings,
+    /// for hosts that present it as widgets (browser) and for status.
+    pub fn items(&self, ready: bool) -> Items {
+        let t = |en| text(self.lang, en);
+        let (visible, n) = self.items_visible();
+        Items {
+            open: self.open,
+            phase: self.phase,
+            resuming: self.resuming,
+            card: self.card(),
+            lost: matches!(self.saved, Saved::Lost)
+                .then(|| t("The saved game from an earlier version can’t be opened.")),
+            items: visible[..n]
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    let (label, value) = self.shown(*item);
+                    ItemView {
+                        item: *item,
+                        label,
+                        value,
+                        selected: i == usize::from(self.selected),
+                        editable: self.editable(*item),
+                    }
+                })
+                .collect(),
+            load: t(self.load(ready)),
+            message: t(self.message()),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+enum Value {
+    Text(&'static str),
+    /// Source "Now {time}".
+    Now,
+    Weather(Kind),
+}
+impl Value {
+    /// English key to translate, then an already formatted suffix.
+    fn text(self, now: [u8; 2]) -> (&'static str, String) {
+        match self {
+            Self::Text(s) => (s, String::new()),
+            Self::Now => ("Now", format!(" {:02}:{:02}", now[0], now[1])),
+            Self::Weather(k) => (
+                weather_label(k),
+                // Source: `${t('Mist')} (beta)`.
+                if k == Kind::Mist {
+                    " (beta)".into()
+                } else {
+                    String::new()
+                },
+            ),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ItemView {
+    pub item: Item,
+    pub label: &'static str,
+    pub value: String,
+    pub selected: bool,
+    /// False for a gate: the value is shown, never changed by this host.
+    pub editable: bool,
+}
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Items {
+    pub open: bool,
+    pub phase: Phase,
+    pub resuming: bool,
+    pub card: Option<[String; 3]>,
+    pub lost: Option<&'static str>,
+    pub items: Vec<ItemView>,
+    pub load: &'static str,
+    pub message: &'static str,
+}
+fn cycle(at: Option<usize>, step: i8, len: usize) -> usize {
+    match (at, step) {
+        // Enter cycles like the next chip; arrows stop at the ends.
+        (Some(i), 0) => (i + 1) % len,
+        (Some(i), -1) => i.saturating_sub(1),
+        (Some(i), _) => (i + 1).min(len - 1),
+        (None, _) => 0,
+    }
+}
+fn season_label(s: Season) -> &'static str {
+    match s {
+        Season::Spring => "Spring",
+        Season::Summer => "Summer",
+        Season::Autumn => "Autumn",
+        Season::Winter => "Winter",
+    }
+}
+fn weather_label(k: Kind) -> &'static str {
+    match k {
+        Kind::Clear => "Clear",
+        Kind::Cloudy => "Cloudy",
+        Kind::Rain => "Rain",
+        Kind::Storm => "Thunderstorm",
+        Kind::Mist => "Mist",
+        Kind::Snow => "Snow",
+    }
+}
+/// HUD glyphs are uppercase ASCII with Czech marks: write the glyph-safe
+/// equivalents of Source punctuation the font has no shape for.
+fn push_hud(line: &mut String, s: &str) {
+    for c in s.chars() {
+        match c {
+            '…' => line.push_str("..."),
+            '·' | '|' => line.push('-'),
+            '’' => line.push('\''),
+            '(' | ')' => {}
+            c => line.push(c),
+        }
+    }
+    let n = line.chars().count();
+    if n > WIDTH {
+        *line = line.chars().take(WIDTH).collect();
+    }
+}
+/// Split at the last space that keeps the first part within `width`.
+fn wrap(s: &str, width: usize) -> (&str, &str) {
+    if s.chars().count() <= width {
+        return (s, "");
+    }
+    let cut = s
+        .char_indices()
+        .take_while(|(i, _)| s[..*i].chars().count() <= width)
+        .filter(|(_, c)| *c == ' ')
+        .last()
+        .map_or(s.len(), |(i, _)| i);
+    (&s[..cut], s[cut..].trim_start())
+}
+/// Source cs.ts strings for Source labels; native status/hints beside them.
+pub fn text(lang: Lang, en: &'static str) -> &'static str {
+    if lang == Lang::En {
+        return en;
+    }
+    match en {
+        // Source startscreen.ts labels, exactly as cs.ts translates them.
+        "Continue" => "Pokračovat",
+        "Start game" => "Začít hru",
+        "Saved game" => "Uložená hra",
+        "Start new game" => "Začít novou hru",
+        "New game" => "Nová hra",
+        "Place" => "Místo",
+        "Season" => "Roční období",
+        "Time" => "Čas",
+        "Weather" => "Počasí",
+        "View" => "Pohled",
+        "Character" => "Postava",
+        "Graphics" => "Grafika",
+        "Language" => "Jazyk",
+        "Location from link" => "Místo z odkazu",
+        "Spring" => "Jaro",
+        "Summer" => "Léto",
+        "Autumn" => "Podzim",
+        "Winter" => "Zima",
+        // Source 'Now {time}': 'Teď {time}'.
+        "Now" => "Teď",
+        "Morning" => "Ráno",
+        "Midday" => "Poledne",
+        "Evening" => "Večer",
+        "Night" => "Noc",
+        "Clear" => "Jasno",
+        "Cloudy" => "Oblačno",
+        "Rain" => "Déšť",
+        "Thunderstorm" => "Bouřka",
+        "Mist" => "Mlha",
+        "Snow" => "Sníh",
+        "From above" => "Shora",
+        "First person" => "Z první osoby",
+        "Third person" => "Z třetí osoby",
+        "Sound on" => "Zvuk zapnutý",
+        "Sound off" => "Zvuk vypnutý",
+        "Loading…" => "Načítání…",
+        "The saved game from an earlier version can’t be opened." => {
+            "Uloženou hru z dřívější verze nejde otevřít."
+        }
+        // Native status and hints (existing native pause/settings wording).
+        "Default start" => "Výchozí místo",
+        "RANDOM STREET AND MAP PICK ARE NOT AVAILABLE YET" => {
+            "Náhodná ulice ani mapa zatím nejsou k dispozici"
+        }
+        "COULD NOT READ THE SAVE" => "Uloženou hru se nepodařilo přečíst",
+        "THIS SAVE IS NOT SUPPORTED YET" => "Tato uložená hra zatím není podporována",
+        "SAVING IS OFF FOR THIS RUN" => "Ukládání je pro tuto hru vypnuté",
+        "GAME IS STILL GETTING READY" => "Hra se ještě připravuje",
+        "NOT AVAILABLE IN THIS GAME YET" => "V této hře zatím nedostupné",
+        "UP DOWN SELECT - LEFT RIGHT CHANGE" => "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA",
+        "ENTER CHOOSE - ESC BACK" => "ENTER POTVRDIT - ESC ZPĚT",
+        "ENTER CHOOSE" => "ENTER POTVRDIT",
+        _ => en,
+    }
+}
+
+#[cfg(test)]
+#[path = "start/tests.rs"]
+mod tests;

@@ -97,3 +97,16 @@ The additive [`materials=source` consumer](rust-browser-source-materials.md)
 connects the actual Shell/roof producer and shared Source HDR/material kits.
 It has its own explicit limits and pending device gates; the plain foundation
 profile and its evidence remain distinct.
+
+## First actual device publication correction
+
+R53 WebGPU receipt1796411189243-30416 failed at cold startup with `Source GPU
+admission refused during recovery`. The guard compared aggregate
+`Counts.collision_ready`, which intentionally counts every retained payload
+including already published Coarse/Fine pages. A successful final upload left
+that count unchanged, so the guard falsely rejected a completed page. It now
+compares only exact Collision-stage residents awaiting GPU publication. All
+resource, owner, stream-completeness and `coarse_ready` checks remain in force.
+The existing actual three-tile CPU case covers this count transition; actual
+browser qualification belongs to the corrected artifact. The failed R53 receipt
+and its additional unclassified HTTP404 console error remain preserved.

@@ -44,7 +44,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<u64>() /* warm/strict mode plus alignment */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -72,6 +72,7 @@ pub struct Streaming {
     shadow_interest:std::sync::Mutex<Option<sun_shadows::ShadowInterest>>,
     rider_support:Option<SupportRegion>,
     constructor_tickets:[Option<Ticket>;49],
+    constructor_required:bool,
     constructor_replacement: Option<sop_world::streaming::Replacement>,
     pub(super) close:crate::native_close_facades::State,
     pub(super) benches:crate::native_benches::State,
@@ -148,12 +149,12 @@ impl Streaming {
         self.landmark_assets=Some(Arc::new(TrackedAssets{inner:Assets::new(location)?,trace,kind:"landmark"}));Ok(())
     }
     pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;}
-    pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket])->Result<()> {
+    pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool)->Result<()> {
         anyhow::ensure!(tickets.len()<=49,"Source constructor support ticket envelope");
         let mut next=[None;49];for (n,ticket) in tickets.iter().enumerate(){
             anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor support owner retired");next[n]=Some(*ticket);
         }
-        if next!=self.constructor_tickets{self.constructor_tickets=next;self.last_demand=None;}
+        if next!=self.constructor_tickets||required!=self.constructor_required{self.constructor_tickets=next;self.constructor_required=required;self.last_demand=None;}
         // sync_support has consumed the opaque transfer, or the real cold
         // lifetime has ended. A subsequent publication may now hand off again.
         self.constructor_replacement = None;
@@ -477,6 +478,7 @@ impl Streaming {
             local_mist:std::cell::RefCell::new(local_mist::State::new()?),
             rider_support:None,
             constructor_tickets:[None;49],
+            constructor_required:true,
             constructor_replacement:None,
             shelter_effects,
             shell_request,standing_request,land_use_request,mapped_fences_request,static_tram_request,
@@ -574,7 +576,7 @@ impl Streaming {
             "facade_max_upload_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).max().unwrap_or(0),
             "land_use_max_upload_bytes":tile.land_use.as_ref().ok().and_then(Option::as_ref).and_then(|p|p.parts.iter().map(|p|p.gpu_bytes()).max()).unwrap_or(0)
         }))).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"gpu_limit_bytes":self.cache.gpu_limit(),"coarse_pending":coarse,"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"gpu_limit_bytes":self.cache.gpu_limit(),"coarse_pending":coarse,"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":self.constructor_required,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),
@@ -692,7 +694,7 @@ impl Streaming {
                 // must keep the same support ticket until reupload completes.
                 |tile| (self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
-            for ticket in self.constructor_tickets.iter().flatten(){
+            for ticket in self.constructor_tickets.iter().flatten().filter(|_|self.constructor_required){
                 anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor held World ticket changed");
                 if let Some(row)=demand.iter_mut().find(|row|row.tile==ticket.tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile:ticket.tile,priority:0,required:true});}
             }
@@ -745,6 +747,12 @@ impl Streaming {
                 }
                 wanted.insert(neighbor.tile);
                 demand.push(neighbor);
+            }
+            if !self.constructor_required {
+                let worker_paid = self.worker_pool.idle_bytes()+self.worker_pool.lent_bytes()>0 || !self.physics_jobs.is_empty() || self.upgrades.active();
+                let worker = if self.map_scope.is_some() && !worker_paid { self.r1_worker_budget().bytes() } else { 0 };
+                let packet = sop_world::tile_job::physics_budget::RETAINED_BYTES;
+                crate::native_crowd_main::support::append_warm(&self.cache, self.constructor_tickets.iter().flatten().copied(), &mut demand, worker+packet, packet);
             }
             for ticket in self.cache.reconcile(demand)? {
                 if let Some(p)=physics.as_deref_mut(){p.retire(ticket)?;}

@@ -35,6 +35,8 @@ impl App {
     }
     pub(super) fn transfer_import(&mut self, path: PathBuf) -> Result<()> {
         ensure!(path.is_absolute(), "select an absolute save path");
+        // Its preview/confirm keys would sit unreachable behind the start screen.
+        ensure!(!self.start.screen.is_open(), "the start screen is open");
         let profile = self.transfer_profile()?;
         let mvp = self.mvp.as_ref().context("game is preparing")?;
         let proxy = self.proxy.clone();

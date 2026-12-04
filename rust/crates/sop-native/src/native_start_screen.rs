@@ -1,0 +1,137 @@
+//! Native host state for the shared Source start screen (sop_app::start).
+//! The screen is the pause/clock/input owner from launch until the chosen game
+//! is live: a fresh cold startup is held unpublished, Continue converts it into
+//! the established startup restore of the Source `auto` slot, and a new game
+//! applies its Source choices before the held scene publishes. No second Game,
+//! Scene, clock or save path exists here.
+use sop_app::start::{Choice, Screen};
+
+/// Ordinary interactive launches show the start screen. Scripted correctness,
+/// test-API, capture, benchmark and explicit `--resume` runs keep their
+/// established direct start unless a scenario asks for it with `on`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Launch {
+    pub scripted: bool,
+    pub test_api: bool,
+    pub frames: bool,
+    pub capture: bool,
+    pub benchmark: bool,
+    pub metrics: bool,
+    pub lifecycle: bool,
+    pub foundation: bool,
+    pub resume: bool,
+}
+pub fn wanted(request: &str, l: Launch) -> Result<bool, &'static str> {
+    match request {
+        "off" => Ok(false),
+        "on" if l.foundation || l.resume || l.benchmark || l.lifecycle => Err(
+            "--start-screen on needs the playable MVP without --resume, benchmarks or lifecycle smoke",
+        ),
+        "on" => Ok(true),
+        _ => Ok(!(l.scripted
+            || l.test_api
+            || l.frames
+            || l.capture
+            || l.benchmark
+            || l.metrics
+            || l.lifecycle
+            || l.foundation
+            || l.resume)),
+    }
+}
+#[derive(Default)]
+pub struct Flow {
+    pub screen: Screen,
+    /// The pressed choice, until the host has applied it.
+    pub pending: Option<Choice>,
+    /// The choice is applied (new game) or converted into the startup restore
+    /// (Continue): the held scene may publish; the screen waits for play.
+    pub released: bool,
+    /// Continue's slot read in flight (serial).
+    pub reading: Option<u64>,
+    pub serial: u64,
+    /// Why the host is still waiting after the button (status only).
+    pub wait: Option<&'static str>,
+}
+impl Flow {
+    /// The screen owns the pause and holds the unpublished startup scene.
+    pub fn holds(&self) -> bool {
+        self.screen.is_open() && !self.released
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ordinary_launch_shows_it_and_harnesses_keep_direct_start() {
+        assert_eq!(wanted("auto", Launch::default()), Ok(true));
+        for l in [
+            Launch {
+                scripted: true,
+                ..Default::default()
+            },
+            Launch {
+                test_api: true,
+                ..Default::default()
+            },
+            Launch {
+                frames: true,
+                ..Default::default()
+            },
+            Launch {
+                capture: true,
+                ..Default::default()
+            },
+            Launch {
+                metrics: true,
+                ..Default::default()
+            },
+            Launch {
+                resume: true,
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(wanted("auto", l), Ok(false), "{l:?}");
+        }
+        let scenario = Launch {
+            scripted: true,
+            test_api: true,
+            ..Default::default()
+        };
+        assert_eq!(wanted("on", scenario), Ok(true), "opt-in scenario");
+        assert!(
+            wanted(
+                "on",
+                Launch {
+                    resume: true,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(wanted("off", Launch::default()), Ok(false));
+        let mut flow = Flow::default();
+        assert!(!flow.holds());
+        flow.screen.open(
+            sop_app::start::Open {
+                lang: sop_app::persistence::preferences::Lang::En,
+                now: [9, 0],
+                today: 100.,
+                place: sop_app::start::Place::Default,
+                view: sop_app::persistence::preferences::SourceView::Third,
+                sound: true,
+                supports: sop_app::start::Supports {
+                    time: true,
+                    season: true,
+                    weather: false,
+                    view: true,
+                },
+            },
+            sop_app::start::Saved::Off,
+        );
+        assert!(flow.holds());
+        flow.released = true;
+        assert!(!flow.holds(), "released: the scene may publish");
+    }
+}

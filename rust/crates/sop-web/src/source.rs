@@ -525,11 +525,12 @@ impl State {
             .residents()
             .any(|r| r.readiness == Readiness::Collision)
         {
-            // Aggregate collision readiness includes already published pages.
-            let before=self.cache.residents().filter(|r|r.readiness==Readiness::Collision).count();
+            // collision_ready includes Coarse/Fine payloads too. Only the
+            // exact Collision stage is unfinished GPU publication work.
+            let before = self.cache.residents().filter(|r|r.readiness==Readiness::Collision).count();
             self.upload(renderer)?;
             ensure!(
-                self.upload.is_some() || self.cache.residents().filter(|r|r.readiness==Readiness::Collision).count()<before,
+                self.upload.is_some() || self.cache.residents().filter(|r|r.readiness==Readiness::Collision).count() < before,
                 "Source GPU admission refused during recovery"
             );
             yield_browser().await?;

@@ -11,6 +11,7 @@ pub mod persistence;
 pub mod progress;
 pub mod recovery;
 pub mod settings;
+pub mod start;
 pub mod sound;
 pub mod touch;
 

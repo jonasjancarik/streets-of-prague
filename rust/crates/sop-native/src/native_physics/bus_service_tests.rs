@@ -22,6 +22,9 @@ mod traffic_control_tests;
 #[path = "traffic_retreat_tests.rs"]
 mod traffic_retreat_tests;
 
+#[path = "traffic_heavy_tests.rs"]
+mod traffic_heavy_tests;
+
 struct Files(PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
