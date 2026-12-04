@@ -38,6 +38,7 @@ pub const CPU_BYTES: usize = size_of::<State>()
     + lamp_shadows::BLOCKS * (size_of::<Key>() + 2 + 8)
     + lamp_shadows::POOLS * size_of::<Pick>();
 pub struct State {
+    pub close: sop_render::lamp_shadows::close::Close,
     map: Weak<MapIndex>,
     epoch: Option<u32>,
     pub bank: Bank,
@@ -61,6 +62,7 @@ impl State {
             return Ok(None);
         }
         Ok(Some(Self {
+            close: Default::default(),
             map: Weak::new(),
             epoch: None,
             bank: Bank::new()?,
@@ -75,6 +77,7 @@ impl State {
     }
     pub fn begin(&mut self, epoch: u32, map: &Arc<MapIndex>, level: u8) -> Result<()> {
         ensure!(level <= 3, "Source lamplight tier");
+        if self.epoch!=Some(epoch)||!Weak::ptr_eq(&self.map,&Arc::downgrade(map)){self.close.reset();}
         self.map = Arc::downgrade(map);
         self.epoch = Some(epoch);
         self.bank.clear();
@@ -166,7 +169,7 @@ impl State {
         self.prepared && self.epoch == Some(epoch) && self.map.ptr_eq(&Arc::downgrade(map))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"prepared":self.prepared,"level":self.level,"epoch":self.epoch,"pending":self.pending,"blocks":self.bank.blocks().len(),"source_truncated":self.bank.truncated,"pools":self.picks.len(),"cpu_allowance_bytes":CPU_BYTES,"samples":self.keys.iter().zip(self.bank.blocks()).take(8).map(|(key,b)|serde_json::json!({"key":key,"at":b.at,"shape":b.shape})).collect::<Vec<_>>(),"ultra_posed_depth":false})
+        serde_json::json!({"prepared":self.prepared,"level":self.level,"epoch":self.epoch,"pending":self.pending,"blocks":self.bank.blocks().len(),"source_truncated":self.bank.truncated,"pools":self.picks.len(),"cpu_allowance_bytes":CPU_BYTES,"samples":self.keys.iter().zip(self.bank.blocks()).take(8).map(|(key,b)|serde_json::json!({"key":key,"at":b.at,"shape":b.shape})).collect::<Vec<_>>(),"ultra_slots":self.close.slots()})
     }
 }
 

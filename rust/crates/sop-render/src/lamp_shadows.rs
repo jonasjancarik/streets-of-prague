@@ -3,17 +3,19 @@ use anyhow::{Result, ensure};
 use std::mem::size_of;
 mod blocks;
 pub use blocks::*;
+pub mod close;
+pub(crate) use crate::source_scene::lamp_posed as posed;
 pub const GPU_BUFFER_BYTES: u64 = (BLOCKS * size_of::<Block>() + POOLS * size_of::<Pick>()) as u64;
 pub const GPU_UPLOAD_BYTES: u64 = GPU_BUFFER_BYTES;
 /// Full explicit shadow-map kit, including the formerly separate low/high maps.
 /// The same World-tile admission prepays retained resources and one rendered
 /// frame's maximal Queue staging. Source geometry stays in its original kit.
-pub const GPU_ALLOWANCE_BYTES: u64 = crate::street_lamps::MAP_BYTES
+pub const GPU_ALLOWANCE_BYTES: u64 = close::ATLAS_BYTES+480+48+crate::street_lamps::MAP_BYTES
     + crate::street_lamps::UNIFORM_BYTES * 2
     + GPU_BUFFER_BYTES
     + GPU_UPLOAD_BYTES;
 pub const COLD_SHADER_BYTES: usize = 64 * 1024;
-pub const CPU_BYTES: usize = size_of::<Upload>()
+pub const CPU_BYTES: usize = size_of::<posed::Maps>() + size_of::<Upload>()
     + BLOCKS * size_of::<Block>()
     + POOLS * size_of::<Pick>()
     + COLD_SHADER_BYTES;
