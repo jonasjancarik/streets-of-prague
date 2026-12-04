@@ -191,6 +191,17 @@ pub(crate) fn external_wheel_shader(input:&str)->Result<String>{
     s=s.replacen(old,"  let actual=external_wheels.values[external_wheel_id(hinge)];\n  if(actual.w>0.5){p.y+=actual.y;}else{\n  p.y+=sign(-hinge.x*hinge.y)*.0025*floor((car.roll.z+1.)*.5);\n  if(car.roll.w<0.){let pivot=vec3(0.,.44,0.);p=pivot+wheel_level(p-pivot)+car.shift.xyz;n=wheel_level(n);}}",1);
     Ok(s)
 }
+/// Original and its sun caster use the SAME bounded Source blow functions as near cars.
+pub(crate) fn original_body_shader(input:&str)->Result<String>{
+    let mut source=external_wheel_shader(input)?;
+    let rows=crate::near_city_cars::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;","@group(1) @binding(4) var<uniform> original_dents:DentRows;").replace("dents_bank[instance].","original_dents.");
+    source.push_str(&rows);
+    let start="var p=position;var n=normal;var out:Output;";
+    ensure!(source.matches(start).count()==1,"Original Source dent vertex contract");
+    source=source.replacen(start,&format!("{start}\n if hinge.z>=0. {{n=dent_normal(p,n,0u);p+=dent_move(p,0u);}}"),1);
+    let wheel="p=axle+roll_wheel";ensure!(source.matches(wheel).count()==1,"Original Source dent wheel contract");
+    Ok(source.replacen(wheel,"n=dent_normal(axle,n,0u);let bent=dent_wheel(axle,0u);\n p=axle+bent+roll_wheel",1))
+}
 impl HatchPose {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -316,6 +327,8 @@ pub struct ReadyHatch {
     pose: wgpu::Buffer,
     external_wheels:wgpu::Buffer,
     external_active:bool,
+    dents:wgpu::Buffer,
+    last_dents:crate::near_city_cars::dents::Dents,
     pose_ready: bool,
     _texture: wgpu::Texture,
     _sampler: wgpu::Sampler,
@@ -334,7 +347,7 @@ impl ReadyHatch {
         (&self._texture, &self._sampler, self.texture_bytes)
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.vertices.size() + self.markers.size() + self.indices.size() + self.pose.size()+self.external_wheels.size()
+        self.vertices.size() + self.markers.size() + self.indices.size() + self.pose.size()+self.external_wheels.size()+self.dents.size()
     }
     pub fn texture_bytes(&self) -> u64 {
         self.texture_bytes
@@ -434,10 +447,10 @@ impl Renderer {
             limits.max_vertex_buffers >= 2
                 && limits.max_vertex_attributes >= 7
                 && limits.max_vertex_buffer_array_stride >= 68
-                && limits.max_uniform_buffer_binding_size >= 144
+                && limits.max_uniform_buffer_binding_size >= 256
                 && limits.max_bind_groups >= 2
-                && limits.max_uniform_buffers_per_shader_stage >= 3
-                && limits.max_bindings_per_bind_group >= 4
+                && limits.max_uniform_buffers_per_shader_stage >= 4
+                && limits.max_bindings_per_bind_group >= 5
                 && limits.max_sampled_textures_per_shader_stage >= 1
                 && limits.max_samplers_per_shader_stage >= 1,
             "hatch vertex/uniform limits unsupported"
@@ -448,6 +461,7 @@ impl Renderer {
             source.model.indices.len() * 4,
             144,
             64,
+            256,
         ];
         ensure!(
             sizes
@@ -457,6 +471,7 @@ impl Renderer {
             "hatch GPU streams exceed device/preparation budget"
         );
         let chain = registration_chain(limits.max_texture_dimension_2d)?;
+        let shader_code=original_body_shader(include_str!("../../../shaders/hatch.wgsl"))?;
         let oom_scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = self
@@ -490,9 +505,11 @@ impl Renderer {
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry{binding:4,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(256)},count:None},
                     wgpu::BindGroupLayoutEntry{binding:3,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(64)},count:None},
                 ],
             });
+        let default_dents=crate::near_city_cars::dents::Dents::default();
         let upload = |label, contents, usage| {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -521,6 +538,7 @@ impl Renderer {
             &[0u8; 144],
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
+        let dents=upload("Original Source8 blow rows256",bytemuck::bytes_of(&default_dents),wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST);
         let external_wheels=upload("retained external Hatch wheels64",&[0u8;64],wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST);
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("source registration atlas"),
@@ -576,6 +594,7 @@ impl Renderer {
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
                 wgpu::BindGroupEntry{binding:3,resource:external_wheels.as_entire_binding()},
+                wgpu::BindGroupEntry{binding:4,resource:dents.as_entire_binding()},
             ],
         });
         let pipeline_layout = self
@@ -590,7 +609,7 @@ impl Renderer {
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("hatch.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
-                    external_wheel_shader(include_str!("../../../shaders/hatch.wgsl"))?.into(),
+                    shader_code.into(),
                 ),
             });
         let pipelines = [false, true].map(|glazing| {
@@ -652,6 +671,7 @@ impl Renderer {
             pose,
             external_wheels,
             external_active:false,
+            dents,last_dents:Default::default(),
             pose_ready: false,
             _texture: texture,
             _sampler: sampler,
@@ -704,14 +724,16 @@ impl Renderer {
     pub fn hatch_pose(&mut self, model: &Model, pose: &HatchPose) -> Result<()> {
         self.hatch_pose_with_external(model,pose,None)
     }
-    pub fn hatch_pose_with_external(&mut self, model:&Model,pose:&HatchPose,external:Option<ExternalWheels>)->Result<()> {
+    pub fn hatch_pose_with_external(&mut self,model:&Model,pose:&HatchPose,external:Option<ExternalWheels>)->Result<()>{self.hatch_pose_with_damage(model,pose,external,Default::default())}
+    pub fn hatch_pose_with_damage(&mut self, model:&Model,pose:&HatchPose,external:Option<ExternalWheels>,dents:crate::near_city_cars::dents::Dents)->Result<()> {
         let hatch = self
             .hatch
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("formed hatch not active"))?;
         ensure!(hatch.owns(model), "hatch model owner mismatch");
-        pose.validate()?;
+        pose.validate()?;dents.validate()?;
         let active=external.is_some();let external=external.unwrap_or_default();external.validate()?;
+        let dent_write=dents!=hatch.last_dents;if dent_write{self.queue.write_buffer(&hatch.dents,0,bytemuck::bytes_of(&dents));hatch.last_dents=dents;}
         let wheel_write=active||hatch.external_active;
         if wheel_write{self.queue.write_buffer(&hatch.external_wheels,0,bytemuck::bytes_of(&external));}
         hatch.external_active=active;
@@ -720,8 +742,8 @@ impl Renderer {
         hatch.pose_ready = true;
         if self.profiling {
             let mut upload = self.uploads.lock().unwrap();
-            upload.0 += std::mem::size_of_val(pose) as u64+if wheel_write{64}else{0};
-            upload.1 += 1+u64::from(wheel_write);
+            upload.0 += std::mem::size_of_val(pose) as u64+if wheel_write{64}else{0}+if dent_write{256}else{0};
+            upload.1 += 1+u64::from(wheel_write)+u64::from(dent_write);
         }
         Ok(())
     }
@@ -764,8 +786,8 @@ impl Renderer {
    // assemblers, not a copied helper shader. Windows Root/QA uses CRLF.
    let lf=source.replace("\r\n","\n");
    let crlf=lf.replace("\n","\r\n");
-   let expected=external_wheel_shader(&lf).unwrap();
-   for input in [&source,&crlf]{let source=external_wheel_shader(input).unwrap();
+   let expected=original_body_shader(&lf).unwrap();
+   for input in [&source,&crlf]{let source=original_body_shader(input).unwrap();
    assert_eq!(source,expected,"checkout newlines changed production wheel assembly");
    let module=wgpu::naga::front::wgsl::parse_str(&source).unwrap();
    wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::empty()).validate(&module).unwrap();

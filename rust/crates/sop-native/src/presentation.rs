@@ -80,6 +80,7 @@ struct HatchState {
     appearance: HatchAppearance,
     pose: Option<HatchPose>,
     external:Option<sop_render::hatch::ExternalWheels>,
+    dents:sop_render::near_city_cars::dents::Dents,
 }
 /// Copy logical inputs before extraction. Wheel phase does not derive from the
 /// Physical render-origin shift, nor does it mutate the simulation Car.
@@ -91,10 +92,12 @@ pub struct HatchInput {
     travel: [f64; 4],
     lamps: u32,
     source_paint:Option<[f32;3]>,
+    dents:sop_render::near_city_cars::dents::Dents,
     external:Option<sop_core::driving::ExternalMotion>,
 }
 impl HatchInput {
     pub fn with_source_paint(mut self,paint:Option<&str>)->Result<Self>{self.source_paint=paint.map(|p|HatchAppearance::from_hex(p,self.lamps).map(|p|p.linear)).transpose()?;Ok(self)}
+    pub fn damage_picture(self)->sop_render::near_city_cars::dents::Dents{self.dents}
     fn appearance(self,mvp:&Mvp)->Result<HatchAppearance>{Ok(match self.source_paint{Some(linear)=>HatchAppearance{linear,lamps:self.lamps},None=>HatchAppearance::from_hex(&mvp.car_paint,self.lamps)?})}
 
     pub fn from_game(game: &sop_core::play::Game, night: bool) -> Self {
@@ -107,7 +110,7 @@ impl HatchInput {
             heading: car.h,
             steering: car.steer,
             travel: car.travel,
-            external:car.external_motion,source_paint:None,
+            external:car.external_motion,source_paint:None,dents:sop_render::near_city_cars::dents::Dents::from_car(car),
             lamps: if car.burnt==Some(true){128}else{0}+u32::from(car.damage_state().map_or(0,|d|d.broken())) + if on { 16 } else { 0 }
                 + if car.braking && driven {
                     64
@@ -119,27 +122,29 @@ impl HatchInput {
         }
     }
 }
-pub fn initial_hatch_pose(
+pub fn initial_hatch_picture(
     mvp: &Mvp,
     input: HatchInput,
     frame: ForegroundFrame,
-) -> Result<HatchPose> {
+) -> Result<(HatchPose,Option<sop_render::hatch::ExternalWheels>)> {
     let source = mvp
         .formed_hatch
         .as_ref()
         .context("formed CPU model absent")?;
     let mut motion = HatchMotion::new(&source.fittings, input.position)?;
     let wheels = if let Some(external)=input.external{motion.external(input.position,input.steering,external.wheel_rotation[0])?}else{motion.update(input.position, input.heading, input.steering, input.travel)?};
-    HatchPose::new(
+    let pose=HatchPose::new(
         frame.actors[1].transform.render_matrix(),
         input.appearance(mvp)?,
         frame.actors[1].animation.door_angles,
         wheels,
-    )
+    )?;
+    let external=input.external.map(|e|sop_render::hatch::ExternalWheels::from_readback(e.wheel_rotation.map(|r|r-motion.external_offset().unwrap_or(0.)),input.travel,e.wheel_steering)).transpose()?;
+    Ok((pose,external))
 }
 impl ForegroundPoses {
     pub fn hatch_pose_status(&self) -> Option<serde_json::Value> {
-        self.hatch.as_ref().and_then(|h|h.pose.map(|p|serde_json::json!({"roll":p.roll,"level":p.level,"shift":p.shift,"doors":p.doors,"paint":p.paint,"model":p.model,"external_wheels":h.external.map(|e|e.values),"cold_phase":h.motion.external_offset()})))
+        self.hatch.as_ref().and_then(|h|h.pose.map(|p|serde_json::json!({"roll":p.roll,"level":p.level,"shift":p.shift,"doors":p.doors,"paint":p.paint,"model":p.model,"external_wheels":h.external.map(|e|e.values),"cold_phase":h.motion.external_offset(),"dents":h.dents})))
     }
     pub fn hatch_registration(&self) -> Option<u32> {
         self.hatch.as_ref().map(|h| h.motion.registration())
@@ -175,7 +180,7 @@ impl ForegroundPoses {
                     evaluator: source.model.evaluator(),
                     appearance: HatchAppearance::from_hex(&mvp.car_paint, input.lamps)?,
                     pose: None,
-                    external:None,
+                    external:None,dents:Default::default(),
                 })
             })
             .transpose()?;
@@ -364,7 +369,7 @@ impl ForegroundPoses {
                     registration,
                     false,
                     frame.actors[1].transform.render_matrix_f64(),
-                    None,
+                    Some(sop_render::near_city_cars::dents::Dents::from_car(&game.car).seat(formed.fittings.cabin_layout[9]-0.14,formed.fittings.cabin_layout[3]+0.205,-formed.fittings.cabin_layout[10],formed.fittings.cabin_layout[5])?),
                 )?,
                 door: [0.; 2],
                 elapsed: 0.,
@@ -489,7 +494,8 @@ impl ForegroundPoses {
                     wheels,
                 )?;
                 let external=input.external.map(|e|sop_render::hatch::ExternalWheels::from_readback(e.wheel_rotation.map(|r|r-state.motion.external_offset().unwrap_or(0.)),input.travel,e.wheel_steering)).transpose()?;
-                renderer.hatch_pose_with_external(&source.model, &pose,external)?;
+                renderer.hatch_pose_with_damage(&source.model, &pose,external,input.dents)?;
+                state.dents=input.dents;
                 state.pose = Some(pose);
                 state.external=external;
                 continue;

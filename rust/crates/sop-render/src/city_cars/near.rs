@@ -24,7 +24,7 @@ pub const BODY_PICTURE_CPU_BYTES:usize=3*1024*1024;
 pub const BODY_PICTURE_PAYLOAD_BYTES:usize=MAX_INSTANCES*8*size_of::<dents::Dents>();
 pub const BODY_PICTURE_UPLOAD_BYTES:usize=MAX_INSTANCES*2*size_of::<dents::Dents>();
 const _:()=assert!(BODY_PICTURE_PAYLOAD_BYTES+BODY_PICTURE_UPLOAD_BYTES+64*1024<=BODY_PICTURE_CPU_BYTES);
-const _:()=assert!(size_of::<ReadyNearCityCars>()+size_of::<crate::formed_sedan::ReadyFormedSedan>()+4*(size_of::<player::DrivenInstance>()+size_of::<Tagged>())<=64*1024);
+const _:()=assert!(size_of::<ReadyNearCityCars>()+size_of::<crate::formed_sedan::ReadyFormedSedan>()+2*size_of::<crate::hatch::ReadyHatch>()+8*size_of::<dents::Dents>()+4*(size_of::<player::DrivenInstance>()+size_of::<Tagged>())<=64*1024);
 // Every consumer of the shared near-car vertex shader uses this pose ABI,
 // including ordinary police bodies that retain the legacy wheel path.
 fn pose_layout_entries(capacity: usize) -> [wgpu::BindGroupLayoutEntry; 2] {

@@ -259,8 +259,12 @@ fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
     let available = ids.available();
     let mut game = Game::default();
     game.car.damage = 3.;
+    game.car.knock_dent(game.car.x+0.8,game.car.y+0.5,12.,None).unwrap();
+    let original_dents=sop_render::near_city_cars::dents::Dents::from_car(&game.car);
     let original = serde_json::to_value(&game.car).unwrap();
-    let r = resume(&root);
+    let mut r = resume(&root);
+    let mut constructor_random=sop_core::random::SessionRandom::default();
+    let expected_variant=if r.needs_constructor(){let (profile,_)=sop_core::traffic::source_constructor_profile(class,&mut||constructor_random.draw()).unwrap();let expected=profile.variant.map(|v|v.name);constructor_random=Default::default();r.resolve_constructor(&mut constructor_random,graph.budget()).unwrap();assert_eq!(constructor_random.draws(),2);expected}else{variant.map(str::to_owned)};
     assert_eq!(
         r.owned_four_wheel_class(),
         Some(class),
@@ -298,6 +302,7 @@ fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
     assert_eq!(ids.available(), available - 1);
     assert!(c.motion.loose().is_empty());
     assert_eq!(c.motion.reserved_returns(), 1);
+    assert_eq!(c.bodies.hatch.damage_picture(),original_dents,"parked Original picture must retain its own actual Source blows while another car is controlled");
     let packet = c.bodies.city_four_wheel.as_ref().unwrap();
     assert_eq!(packet.id, c.city_id);
     assert_eq!(packet.class, class);
@@ -337,7 +342,7 @@ fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
             .variant
             .as_ref()
             .map(|v| v.name.as_str()),
-        variant
+        expected_variant.as_deref()
     );
     assert_eq!(c.prepared.game.car.damage_state().unwrap().broken(), 7);
     let expected_blows:Vec<sop_core::damage::Blow>=serde_json::from_str(raw.field_raw(&["car","blows"]).unwrap().unwrap().get()).unwrap();
