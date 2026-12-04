@@ -114,6 +114,32 @@ impl Plan {
     }
 }
 
+/// Source bridge/ramp tracking can put one wheel on the adjoining base road.
+/// Complete Source cooking and the sole controller casts still own geometry.
+/// Missing layers and distant lower roads never become invented support.
+pub fn rider_level_supported(v:&CityVehicle,world:&impl sop_core::play::Ground)->bool {
+    if v.car.cycle_rider().is_none(){return true;}
+    let Some(level)=v.support.level else{return false;};
+    if level==0{return true;}
+    let Some(height)=v.support.height.filter(|h|h.is_finite()) else{return false;};
+    let sop_core::driving::VehicleKind::TwoWheel(kind)=v.car.kind() else{return false;};
+    let geometry=sop_world::models::cycles::wheel_geometry(kind);
+    let (cs,sn)=(v.car.h.cos(),v.car.h.sin());let mut declared=false;
+    for along in [0.,geometry.front,geometry.rear]{
+        let x=v.car.x+cs*along;let y=v.car.y+sn*along;
+        if !world.ready(x,y){return false;}
+        let raw=world.raw_level_height(x,y,level);
+        if raw.is_finite(){
+            declared=true;
+            if along==0. && (raw-height).abs()>0.25{return false;}
+        }else{
+            let base=world.level_height(x,y,0);
+            if !base.is_finite()||(base-height).abs()>0.25{return false;}
+        }
+    }
+    declared
+}
+
 /// Same actual R2 prefix owns this full-ID support request until retry/reset.
 #[derive(Clone,Copy,PartialEq)]
 pub struct AdmissionSupport {
@@ -137,6 +163,23 @@ impl AdmissionSupport {
 mod tests {
     use super::*;
     use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle::{self,FourWheelClass}};
+    #[test]
+    fn captured_mixed_bridge_rider_keeps_real_level_and_refuses_missing_floor(){
+        struct Ramp{missing:bool,lower:f64}
+        impl sop_core::play::Ground for Ramp{
+            fn height(&self,_:f64,_:f64)->f64{self.lower}
+            fn solid(&self,_:f64,_:f64)->bool{false}
+            fn raw_level_height(&self,x:f64,_:f64,level:i32)->f64{if !self.missing&&level==1&&x>=0. {13.65152379+x*0.0145}else{f64::NAN}}
+        }
+        let budget=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&budget,1).unwrap();
+        let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,0.,0.,0.).unwrap();
+        let mut support=Support::default();support.level=Some(1);support.height=Some(13.65152379);
+        let mut v=CityVehicle::from_restored_cycle(&budget,&ids,car,support,"#123456").unwrap();v.car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();
+        assert!(rider_level_supported(&v,&Ramp{missing:false,lower:13.67462685}));
+        assert!(!rider_level_supported(&v,&Ramp{missing:true,lower:13.67462685}));
+        assert!(!rider_level_supported(&v,&Ramp{missing:false,lower:3.67462685}));
+        assert_eq!(v.support.level,Some(1));assert_eq!(v.support.height,Some(13.65152379));
+    }
     #[test]
     fn captured_retained_sedan_admits_contact_moto_outside_primary_and_seals_actual_support(){
         let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,64).unwrap();

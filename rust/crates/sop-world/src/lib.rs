@@ -39,6 +39,7 @@ pub mod native_bins;
 pub mod native_benches;
 pub mod stop_shelters;
 pub mod native_wires;
+pub mod native_wire_poles;
 pub mod navigation;
 pub mod parking_inputs;
 pub mod passages;
@@ -585,3 +586,4 @@ impl Mesh {
 }
 
 pub mod tram_service;
+pub mod police_tracks;

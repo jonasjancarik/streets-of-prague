@@ -15,6 +15,8 @@ mod native_controls_help;
 mod native_first_person_settings;
 mod native_bin_assets;
 mod native_benches;
+#[cfg(feature="rapier-physics")]
+mod native_wire_poles;
 mod native_shelter_effects;
 #[cfg(feature="rapier-physics")]
 #[allow(dead_code, reason="Strict legacy contracts also remain covered by standalone CPU checks")]
@@ -433,6 +435,7 @@ fn startup_position(at: &[f64], saved: Option<[f64; 2]>) -> Option<[f64; 2]> {
 enum Event {
     MedicalPrepared(Box<native_medical_main::Completed>),
     FirePrepared(Box<native_fire_main::Completed>),
+    PoliceTracksReady(Box<native_police_main::TrackCompleted>),
     PoliceAssetsReady(Result<(Arc<native_police_assets::Assets>,sop_world::streaming::TemporaryCpu),String>),
     Loaded(Arc<Scene>),
     LoadedMvp(
@@ -1490,16 +1493,17 @@ impl App {
         if self.saved_games.is_open() {
             return match action {
                 PauseMenuAction::Sound => self.settings_action(AudioSettingsAction::Toggle),
-                PauseMenuAction::Language => Ok(()),
+                PauseMenuAction::Language | PauseMenuAction::Difficulty => Ok(()),
                 _ => self.saved_action(match action {
                     PauseMenuAction::Toggle | PauseMenuAction::Close => SavedGamesAction::Back,
                     PauseMenuAction::Up => SavedGamesAction::Up,
                     PauseMenuAction::Down => SavedGamesAction::Down,
                     PauseMenuAction::Activate => SavedGamesAction::Activate,
-                    PauseMenuAction::Sound | PauseMenuAction::Language => unreachable!(),
+                    PauseMenuAction::Sound | PauseMenuAction::Language | PauseMenuAction::Difficulty => unreachable!(),
                 }),
             };
         }
+        self.pause_menu.report_difficulty(self.audio_preferences.difficulty());
         let snapshot = self.pause_snapshot();
         if matches!(action, PauseMenuAction::Toggle) {
             match self.pause_menu.toggle(self.game.paused, snapshot.operation) {
@@ -1518,6 +1522,7 @@ impl App {
                 PauseMenuAction::Activate => Key::Activate,
                 PauseMenuAction::Sound => Key::Sound,
                 PauseMenuAction::Language => Key::Language,
+                PauseMenuAction::Difficulty => Key::Difficulty,
                 PauseMenuAction::Toggle => unreachable!(),
             };
             match self.pause_menu.input(key, snapshot) {
@@ -1535,6 +1540,7 @@ impl App {
                     self.saved_games.open();
                     self.refresh_saved_catalog()?;
                 }
+                Action::Difficulty => {self.audio_preferences.cycle_difficulty();self.pause_menu.report_difficulty(self.audio_preferences.difficulty());},
                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
                 Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind());}},
                 Action::Language => {
@@ -1695,13 +1701,13 @@ impl App {
             .checked_add(1)
             .context("load lifetime exhausted")?;
         let serial = self.menu_load_serial;
-        let police=self.options.police;
+        let police=self.options.police;let police_r2=self.options.rapier_r2;
         self.menu_loading = true;
         self.clear_play_input();
         self.game.paused = true;
         let proxy = self.proxy.clone();
         self.runtime.spawn_blocking(move || {
-            let result = saves::load::read_with_police(&root, &slot, &index, &paint,police).map(Box::new);
+            let result = saves::load::read_with_police_backend(&root, &slot, &index, &paint,police,police_r2).map(Box::new);
             let _ = proxy.send_event(Event::MenuLoadRead(serial, result));
         });
         Ok(())
@@ -2625,7 +2631,7 @@ impl App {
     }
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
-        self.police_sirens();
+        self.police_sirens();self.police_rotors();
         let running = self.audio_clock.running() && self.audio_clock.on() && !self.options.mute;
         let key = self.car_key();
         let listener = traffic_listener(&self.game, self.camera, key);
@@ -2722,6 +2728,7 @@ impl App {
             if self.game.paused{self.physics.discard_wall_debt();return Ok(true);}
             anyhow::ensure!(continuation.epoch==self.scene_epoch&&continuation.dt==dt,"retained city Source fixed credit");
             let scope=match continuation.phase{
+                native_city_continuation::Phase::PoliceAir=>{anyhow::ensure!(self.police.owner.as_ref().is_some_and(|p|p.air_credit_matches(self.scene_epoch,dt)),"Police air Source continuation fixed credit");None}
                 native_city_continuation::Phase::Brigade=>{let prefix=self.fire.credit.context("Fire continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Fire Source continuation fixed credit");None}
                 native_city_continuation::Phase::Cannon=>{let prefix=self.fire.cannon_credit.context("Cannon Source continuation absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Cannon Source fixed credit");None}
                 native_city_continuation::Phase::Medical=>{let prefix=self.medical.credit.context("medical continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"medical Source continuation fixed credit");None}
@@ -3016,6 +3023,7 @@ impl App {
     fn finish_world_city_tail(&mut self,dt:f64)->Result<bool>{
         if self.progress.health.dead()&&self.boats.active(){self.boats.reset_scene(self.scene_epoch); }
         let play_options=self.play_options();
+        if !self.game.paused&&let Some(police)=&mut self.police.owner{police.tracers.update(dt)?;}
 
         if !self.police.inspector_updated&&!self.game.paused{self.inspector_step(dt,false)?;}
         #[cfg(feature="rapier-physics")]
@@ -3025,6 +3033,12 @@ impl App {
         let board_listener=traffic_listener(&self.game,self.camera,self.car_key());
         let events=&mut self.audio_events;let mut board_sound=self.sound.as_mut();
         self.physics.with_board_knocks(u64::from(self.scene_epoch),|sequence,source,speed,mass,point,_by|events.board_knock(sequence,source,speed,mass,point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
+        #[cfg(feature="rapier-physics")]
+        self.physics.with_wire_pole_knocks(u64::from(self.scene_epoch),|_,hit|{
+            // Initial/car contacts already flow through the maximum Post
+            // world notice; only this distinct loose landing is submitted here.
+            if hit.kind==native_physics::wire_poles::Kind::Landing{let pole=hit.source().context("actual post audio descriptor lifetime")?;let k=pole.key();events.wire_pole_knock(audio::crash::PoleKey{epoch:self.scene_epoch,tile:[k.ticket.tile.0,k.ticket.tile.1],ordinal:k.ordinal,digest:k.source_digest},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;}Ok(())
+        })?;
         #[cfg(feature="rapier-physics")]
         self.physics.with_tree_knocks(u64::from(self.scene_epoch),|hit|events.tree_knock(audio::crash::TreeKey{epoch:self.scene_epoch,tile:[hit.ticket.tile.0,hit.ticket.tile.1],ordinal:hit.ordinal,digest:hit.digest},hit.speed,hit.flat,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
         #[cfg(feature="rapier-physics")]
@@ -3063,6 +3077,7 @@ impl App {
     fn update_city_traffic(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,false)}
     fn update_city_traffic_initial(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,true)}
     fn update_city_traffic_mode(&mut self, dt: f64, initial_only: bool) -> Result<()> {
+        let police_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::PoliceAir);
         let medical_resume=self.medical.pending();
         let brigade_resume=self.fire.credit.is_some();
         let cannon_resume=self.fire.cannon_credit.is_some();
@@ -3072,7 +3087,7 @@ impl App {
         let tail_resume=contacts_resume||doors_resume;
         let contact_frame=self.contact_prefix.as_ref().map(|p|p.frame);
         anyhow::ensure!(tail_resume==contact_frame.is_some(),"actual contact prefix ownership");
-        let city_resume=brigade_resume||medical_resume||cannon_resume||tail_resume;
+        let city_resume=police_air_resume||brigade_resume||medical_resume||cannon_resume||tail_resume;
         if !initial_only && dt == 0. {
             anyhow::ensure!(
                 !city_resume,
@@ -3274,19 +3289,97 @@ impl App {
         } else {
             None
         };
-        if !city_resume&&initialized && self.options.police
+        if (!city_resume||police_air_resume)&&initialized && self.options.police
             && let (Some(police),Some(arrest),Some(nearby),Some(crowd))=(&mut self.police.owner,&mut self.police.arrest,&self.police.nearby,&mut self.city_crowd){
                 let stamp=motion.source_frame_stamp().context("actual police pre-snapshot stamp")?;
-                let environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
-                let mut target=native_police_main::target(&base_bodies,&world)?;target.riding=self.tram_service.active()||self.bus_service.active();
+                let environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()};
+                let mut target=if let Some(target)=police.air_frame_target(){target}else{native_police_main::target(&base_bodies,&world)?};target.riding=self.tram_service.active()||self.bus_service.active();
                 let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
                 let pictures=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)};
                 let retirement=std::cell::RefCell::new(|vehicle:sop_core::traffic::CityVehicle,driven:bool|{
                     if let(Some(sources),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
                 });
                 let mut transitions=native_police_main::Transitions{retirement:Some(&retirement),inspector:&mut self.police.inspector,recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.shared_bikes_ui,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
-                police.update(native_police::Frame{retirement:Some(&retirement),environment:&environment,bodies:&mut base_bodies,navigation:&stream.navigation,coverage:&stream.coverage,crowd,target,dt,stamp,dim:self.lighting_state.map_or(0.,|s|s.dark),conditions:sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false},protected_ids:protected},traffic,motion,&pictures,&mut random,&mut |police,host,crowd,traffic,motion,person,tackled,random|{
+                police.update(native_police::Frame{epoch:self.scene_epoch,guns:self.audio_preferences.difficulty(),mass:&mut|effect,car|{
+                    #[cfg(feature="rapier-physics")]
+                    if self.options.rapier_r2{return self.physics.r2_police_mass(effect,car).map_err(|error|{tracing::error!(%error,"actual same-body roadblock mass");sop_core::network::NetworkError::Invalid("Source roadblock finite mass transition")});}
+                    if !effect.authenticates(car){return Err(sop_core::network::NetworkError::Invalid("Source roadblock logical mass transition"));}Ok(())
+                },retirement:Some(&retirement),environment:&environment,bodies:&mut base_bodies,navigation:&stream.navigation,coverage:&stream.coverage,crowd,target,dt,stamp,dim:self.lighting_state.map_or(0.,|s|s.dark),conditions:sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false},protected_ids:protected},traffic,motion,&pictures,&mut random,&mut |police,host,crowd,traffic,motion,effect,random|{
                     use native_police::arrest::Transitions;
+                    let(person,tackled)=match effect{
+                        native_police::Effect::Busted{person,tackled}=>(person,tackled),
+                        native_police::Effect::Shot{person,shot}=>{
+                            use sop_app::recovery::{Action,Capabilities,Context};
+                            use sop_core::network::NetworkError;
+                            if !police.officers_mut().iter().any(|o|o.id()==person){return Err(NetworkError::Invalid("police shot full-ID owner"));}
+                            let points=if host.game().driving&&host.game().car.two_wheel().is_none(){3.}else{10.};
+                            let fatal=shot.hit&&self.progress.health.value>0.&&self.progress.health.value<=points&&transitions.recovery.state.wasted_t<=0.;
+                            let run=transitions.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);
+                            let mut landing=None;police.shot_readiness(None);
+                            if fatal {
+                                if host.game().driving&&let Some(point)=native_player_vehicle::exit_readiness(host.game(),&world).map_err(|_|NetworkError::Invalid("police fatal ordinary exit query"))? {police.shot_readiness(Some(point));return Err(NetworkError::Invalid("police shot recovery source pending"));}
+                                match self.bus_service.recovery_landing(traffic,motion,&world,run).map_err(|_|NetworkError::Invalid("police fatal bus landing query"))? {
+                                    native_bus_main::RecoveryLanding::Inactive=>{},
+                                    native_bus_main::RecoveryLanding::Preparing(point)=>{police.shot_readiness(Some(point));return Err(NetworkError::Invalid("police shot recovery source pending"));}
+                                    native_bus_main::RecoveryLanding::Ready(prepared)=>{
+                                        if run&&let Some(point)=environment.callback_scope(prepared.point(),prepared.point())?{police.shot_readiness(Some(point));return Err(NetworkError::Invalid("police shot recovery source pending"));}
+                                        landing=Some(prepared);
+                                    },
+                                }
+                            }
+                            let mut permit=if fatal&&let native_motion::Key::City(id)=host.controlled_key(){Some(native_player_vehicle::ScriptReturn::new(bridge.pre_snapshot_return(motion,u64::from(self.scene_epoch),stamp,id).map_err(|_|NetworkError::Invalid("shot actual pre-snapshot return"))?,u64::from(self.scene_epoch),stamp))}else{None};
+                            police.tracers.fire(shot)?;crowd.police_shot(shot,random)?;
+                            let listener=traffic_listener(host.game(),Some(camera),self.audio_events.car_key());
+                            if let Some(sound)=&mut self.sound{let dx=shot.from[0]-listener.x;let dy=shot.from[1]-listener.y;sound.shot(dx.hypot(dy),dx,dy,listener.right);}
+                            crowd.fire_scare([shot.from[0],shot.from[1]],35.,random)?;
+                            if shot.hit {
+                                if host.game().driving {let key=host.controlled_key();host.car_mut(key).ok_or(NetworkError::Invalid("police shot controlled body"))?.damage+=6.;}
+                                let context=Context{mission:self.missions.is_some(),funicular:self.funicular.active(),ferry:self.ferries.active(),bus:self.bus_service.active(),boat:self.boats.active(),helicopter:None,car:host.game().driving,inspector:transitions.inspector.is_some(),police:true,arrest:false};
+                                let caps=Capabilities{mission:true,funicular:true,ferry:true,bus:true,boat:true,helicopter:false,car_exit:true,inspector:true,police:true,arrest:false};
+                                transitions.recovery.hurt_live(&mut self.progress.health,points,context,caps,random,&mut|action,_,random|{
+                                    match action {
+                                        Action::MissionWasted{active:true}=>{
+                                            if let(Some(runtime),Some(projection),Some(places),Some(figures))=(&mut self.missions,&mut self.mission_progress,&self.mission_places,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
+                                                native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame{epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("shot actual mission wasted"))?;
+                                            }else{return Err(NetworkError::Invalid("shot live mission owner unavailable"));}
+                                        }
+                                        Action::MissionWasted{active:false}=>{},
+                                        Action::LeaveFunicular=>{self.funicular.owner.leave();self.funicular.permit=None;},
+                                        Action::LeaveFerry=>{self.ferries.owner.as_mut().ok_or(NetworkError::Invalid("shot ferry owner"))?.leave();self.ferries.permit=None;self.ferries.standing=None;},
+                                        Action::LeavePid=>{if context.funicular{self.funicular.pid.leave();}
+                                            if context.ferry{self.ferries.pid.leave();}},
+                                        Action::LeaveBus=>{
+                                            self.bus_service.publish_recovery_landing(landing.take().ok_or(NetworkError::Invalid("shot actual bus landing token"))?,traffic,host.game_mut(),&world).map_err(|_|NetworkError::Invalid("shot actual bus leave"))?;
+                                            if run&&let(Some(inspector),Some(figures))=(transitions.inspector.as_mut(),self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
+                                                inspector.update_with_context(u64::from(self.scene_epoch),0.,&*host,police,traffic,crowd,&stream.navigation,&stream.coverage,&environment,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,random,&mut self.progress.wallet,false,native_police::inspector::PlayerContext{riding:false,suppress_foot:false,in_vehicle:false},true)?;
+                                            }
+                                            if let Some(inspector)=transitions.inspector.as_mut(){inspector.cancel_trip();}
+                                            self.native_follow.reset().map_err(|_|NetworkError::Invalid("shot bus camera reset"))?;self.eye_camera=Default::default();
+                                        }
+                                        Action::ClearBoat{active}=>{if active{self.boats.owner.as_mut().ok_or(NetworkError::Invalid("shot boat owner"))?.leave();}},
+                                        Action::ExitCar=>{
+                                            host.arrest_cancel(motion,permit.as_mut()).map_err(|_|NetworkError::Invalid("shot actual boarding cancellation"))?;
+                                            if host.game().driving {
+                                                let receipt=host.arrest_leave(motion,&world,None,permit.as_mut()).map_err(|_|NetworkError::Invalid("shot actual ordinary car exit"))?;
+                                                if let native_motion::Key::City(id)=receipt.key{native_shared_bikes_host::left(transitions.book,transitions.book_ui,id,motion,self.progress.clock.t,host.game().elapsed,&mut self.progress.wallet).map_err(|_|NetworkError::Invalid("shot actual rental leave"))?;}
+                                                if let Some(outcome)=receipt.outcome{*transitions.camera_shake=transitions.camera_shake.max(outcome.shake);outcome.after_hurt(host.game_mut());}
+                                            }
+                                        }
+                                        Action::ShowWalker|Action::ShowWastedBanner=>{},
+                                        Action::Knock{east,north}=>host.game_mut().walker.knock(east,north),
+                                        Action::Down(t)=>host.game_mut().walker.down=t,
+                                        Action::ResetInspector{active}=>{if active{transitions.inspector.as_mut().ok_or(NetworkError::Invalid("shot actual inspector"))?.wasted();}},
+                                        Action::ClearInspectorOwed=>{if let Some(inspector)=transitions.inspector.as_mut(){inspector.core.owed=0.;}},
+                                        Action::PoliceForgive{live}=>{if live{police.forgive()?;}},
+                                        _=>return Err(NetworkError::Invalid("shot unqualified recovery activity")),
+                                    }Ok(())
+                                })?;
+                                self.police.wasted_seen=Some(transitions.recovery.wasted);
+                                *transitions.camera_shake=transitions.camera_shake.max(0.3);
+                            }
+                            return Ok(());
+                        }
+                    };
                     if transitions.frozen()>0. {return Ok(());}
                     if let(Some(runtime),Some(projection),Some(places),Some(figures))=(&mut self.missions,&mut self.mission_progress,&self.mission_places, self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
                         native_mission_host::run_with_work(native_mission_host::Action::Interrupted(false),runtime,projection,native_mission_host::Frame{epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}})
@@ -3300,11 +3393,17 @@ impl App {
                         self.bus_service.pid.leave();self.boats.reset_scene(self.scene_epoch);if let Some(o)=&mut self.ferries.owner{o.leave();}self.ferries.pid.leave();self.ferries.permit=None;self.ferries.standing=None;self.funicular.owner.leave();self.funicular.pid.leave();self.funicular.permit=None;
                     }result
                 })?;
+                if police.air_pending(){
+                    self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::PoliceAir});
+                    #[cfg(feature="rapier-physics")] self.physics.r2_consumer_wait(Some("actual_police_air_source_surface_or_picture"));
+                    return Ok(());
+                }
+                if police_air_resume{self.city_continuation=None;}
                 #[cfg(feature="rapier-physics")]
                 if self.options.rapier_r2 {native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}
         }
-        if !city_resume&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
-            let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
+        if (!city_resume||police_air_resume)&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
+            let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()};
             inspector.update_with_context(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active(),suppress_foot:self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:base_bodies.game().driving||self.boats.active()},false)?;self.police.inspector_updated=true;
         }
         if !tail_resume&&!cannon_resume&&!medical_resume&&initialized&&self.options.fire_brigade{
@@ -3354,7 +3453,7 @@ impl App {
         if !tail_resume&&self.options.stop_waiting&&let Some(c)=&mut self.city_crowd{c.waiting_traffic_snapshot(&world,traffic);}
         if !tail_resume&&initialized&&self.options.fire_brigade {
             let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?;
-            let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref()};
+            let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};
             let (Some(assets),Some(fires),Some(sources),Some(crowd))=(&self.fire.assets,&mut self.fire.fires,&mut self.fire.sources,&mut self.city_crowd)else{anyhow::bail!("Cannon actual precredited owners missing");};
             let stamp=motion.source_frame_stamp().context("Cannon Source stamp")?;
             let conditions=sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false};
@@ -3377,7 +3476,7 @@ impl App {
         if let Some(fire)=&self.fire.owner{for f in fire.crew(){anyhow::ensure!(self.police.people_snapshot.len()<self.police.people_snapshot.capacity()&&self.police.people_snapshot.iter().all(|p|p.id!=f.id()),"Fire actual snapshot full ID/capacity");self.police.people_snapshot.push(native_traffic::PersonObstacle{id:f.id(),x:f.policy.point[0],y:f.policy.point[1],height:f.support.height,vx:f.policy.velocity[0],vy:f.policy.velocity[1]});}}
         self.police.people_snapshot.as_slice()}else{civilian_people};
         let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?;
-        let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref()};
+        let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};
 
         let mut population=None;
         let receipt = if let Some(f) = contact_frame {
@@ -5518,11 +5617,11 @@ impl App {
             if !matches!(city.role, presentation::ControlledRole::Seated) {
                 return Ok(None);
             }
-            let cabin = if city.class==sop_core::vehicle::FourWheelClass::Hatch {self.mvp.as_ref().and_then(|m|m.formed_hatch.as_ref()).filter(|_|gpu.renderer.hatch_active()).map_or(Cabin::Unavailable,Cabin::Hatch)} else {self
+            let cabin = if city.class==sop_core::vehicle::FourWheelClass::Hatch {self.mvp.as_ref().and_then(|m|m.formed_hatch.as_ref()).filter(|_|gpu.renderer.hatch_active()).map_or(Cabin::Unavailable,Cabin::Hatch)} else if city.class==sop_core::vehicle::FourWheelClass::Sedan {self
                 .formed_sedan_source
                 .as_ref()
                 .filter(|s| gpu.renderer.formed_sedan_owns(s))
-                .map_or(Cabin::Unavailable, |s| Cabin::Sedan(s))};
+                .map_or(Cabin::Unavailable, |s| Cabin::Sedan(s))} else {self.near_traffic_source.as_ref().filter(|s|gpu.renderer.near_city_cars_owns(s)).and_then(|s|s.get(city.class)).map_or(Cabin::Unavailable,Cabin::Ordinary)};
             (CockpitBody::City(city.id), city.transform, cabin)
         } else {
             let cabin = self
@@ -5597,6 +5696,8 @@ impl App {
         let Some(camera) = self.camera else {
             return Ok(());
         };
+        #[cfg(feature="rapier-physics")]
+        let pole_walker=(!self.game.driving&&!self.game.boarding.active()&&!self.play_options().external_walker_motion).then_some([self.game.walker.x,self.game.walker.y]);
         let Some(gpu) = self.gpu.as_mut() else {
             return Ok(());
         };
@@ -5628,6 +5729,8 @@ impl App {
             tiles,
             rigid,
         ))??;
+        #[cfg(feature="rapier-physics")]
+        if let Some(stream)=&mut self.streaming{stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker)?;}
         if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
             self.physics.enable_benches(true);
             let result=stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()));
@@ -5658,6 +5761,9 @@ impl App {
                 "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_cpu_bytes())},
             "host_staging_bytes":self.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>(),
             "hatch_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
+            "ordinary_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
+            "ordinary_picture_payload_bytes":sop_render::near_city_cars::BODY_PICTURE_PAYLOAD_BYTES,
+            "ordinary_picture_upload_overlap_bytes":sop_render::near_city_cars::BODY_PICTURE_UPLOAD_BYTES,
             "ready":self.gpu.as_ref().is_some_and(|g|g.renderer.near_city_cars_ready()),
             "gpu_error":self.gpu.as_ref().and_then(|g|g.near_traffic_error.as_deref()),
             "render":self.gpu.as_ref().and_then(|g|g.renderer.near_city_car_status()),
@@ -5971,6 +6077,7 @@ impl App {
                     KeyCode::ArrowDown => Some(PauseMenuAction::Down),
                     KeyCode::Enter => Some(PauseMenuAction::Activate),
                     KeyCode::KeyL => Some(PauseMenuAction::Language),
+                    KeyCode::KeyD => Some(PauseMenuAction::Difficulty),
                     _ => None,
                 };
                 if let Some(action) = action
@@ -6298,7 +6405,7 @@ impl App {
         self.update_satnav(0.);
         self.refresh_navigation_line();
         if let Err(error)=self.refresh_navigation_map(){tracing::debug!(%error,"map picture is preparing");}
-        self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();
+        self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();self.prepare_police_air();self.prepare_police_tracks();
         if let Err(error)=self.prepare_medical(){self.medical.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_fire(){self.fire.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_tram_service(){self.tram_service.error=Some(format!("{error:#}"));}
@@ -8163,6 +8270,7 @@ impl ApplicationHandler<Event> for App {
             }
             Event::MedicalPrepared(done)=>{self.medical.complete(*done,self.scene_epoch);if let Some(window)=&self.window{window.request_redraw();}},
             Event::FirePrepared(done)=>{self.fire.complete(*done,self.scene_epoch);if let Some(window)=&self.window{window.request_redraw();}},
+            Event::PoliceTracksReady(done)=>{self.police.complete_tracks(*done,self.streaming.as_ref());if let Some(window)=&self.window{window.request_redraw();}},
             Event::PoliceAssetsReady(result)=>{self.police.complete(result);if let Some(window)=&self.window{window.request_redraw();}}
             Event::MissionSightsReady(result)=>{match result {Ok(sights)=>self.mission_sights=Some(sights),Err(error)=>self.mission_sights_error=Some(error)}}
             Event::SharedBikesPrepared(result)=>{
@@ -8286,12 +8394,12 @@ impl ApplicationHandler<Event> for App {
                         self.options.rapier_r2,
                     ) {
                         Ok(mut stream) => {
-                            // Six bounded 1,024-entry picture allocations carry one 256B
-                            // Source blow row each; bounded inline/transfer overlap
-                            // fits the remaining allowance. Charge before births,
+                            // Eight bounded1,024-row vectors grow256B each (2MiB);
+                            // near/formed upload overlap adds512KiB. The remaining
+                            // 512KiB covers fixed packet copies. Charge before births,
                             // host staging or GPU Frame allocations, same Cache.
-                            match stream.cache.reserve_temporary_cpu(2*1024*1024){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Hatch picture CPU credit unavailable".into());return;}}
-                            if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Hatch host picture allocation: {e}"));return;}
+                            match stream.cache.reserve_temporary_cpu(sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Ordinary body picture CPU credit unavailable".into());return;}}
+                            if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Ordinary body host picture allocation: {e}"));return;}
                             if let Err(e)=stream.enable_landmarks(&self.options.assets,self.profiler.trace.clone()){self.fail(event_loop,format!("landmark asset source: {e:#}"));return;} self.streaming = Some(stream);},
                         Err(e) => {
                             self.fail(event_loop, format!("{e:#}"));
@@ -8902,7 +9010,7 @@ impl ApplicationHandler<Event> for App {
                         StreamView {
                             eye,
                             photo_target:photo_interest.map(|p|p.terrain),
-                            support_target:self.police.sight_target.or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),
+                            support_target:self.police.sight_target.or_else(||self.police.owner.as_ref().and_then(|p|p.response_demand())).or_else(||self.police.owner.as_ref().and_then(|p|p.air()).and_then(|a|a.demand())).or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),
                             load_target: self
                                 .pending_restore
@@ -9500,7 +9608,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
             let _ = proxy.send_event(Event::AmbienceReady(result));
         });
     }
-    let police=options.police;
+    let police=options.police;let police_r2=options.rapier_r2;
     let resume_input = options.resume.clone().zip(options.save_dir.clone());
     let standing_request=if streamed&&options.source_atmosphere{sop_world::standing_trees::Request::Requested}else{sop_world::standing_trees::Request::Unrequested};
     let start = startup_position(&options.at, None).unwrap_or([2.7, -184.]);
@@ -9516,7 +9624,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                     let index = sop_world::MapIndex::decode(&assets.read("index.json").await?)?;
                     Some(
                         tokio::task::spawn_blocking(move || {
-                            saves::restore::Resume::read(&root, &slot, &index).map(|r|r.with_police(police))
+                            saves::restore::Resume::read(&root, &slot, &index).map(|r|r.with_police(police).with_r2_police(police_r2))
                         })
                         .await??,
                     )

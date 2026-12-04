@@ -381,6 +381,13 @@ fn supported_police_heat_is_owned_opt_in_and_new_capture_keeps_source_schema() {
     assert_eq!(persistence::encode(&data).unwrap(),original);
     for raw in ["4","8.999"]{let data=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();restore::Resume::from_data(Arc::new(data),&index()).unwrap().with_police(true).qualify("#a03f3f").unwrap();}
     for raw in ["9","25"]{let data=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();assert!(restore::Resume::from_data(Arc::new(data),&index()).unwrap().with_police(true).qualify("#a03f3f").is_err());}
+    #[cfg(feature="rapier-physics")]
+    for (raw,accepted) in [("9",true),("15.999",true),("16",false),("25",false)] {
+        let d=data.patched([SavePatch::from_raw(&["heat"],raw)]).unwrap();let original=persistence::encode(&d).unwrap();
+        let r=restore::Resume::from_data(Arc::new(d.clone()),&index()).unwrap().with_police(true).with_r2_police(true);
+        assert_eq!(r.qualify("#a03f3f").is_ok(),accepted);assert_eq!(persistence::encode(&d).unwrap(),original);
+        assert!(restore::Resume::from_data(Arc::new(d),&index()).unwrap().with_r2_police(true).qualify("#a03f3f").is_err(),"R2 does not invent police opt-in");
+    }
 }
 #[test]
 fn fixed_weather_source_load_and_new_capture_preserve_opaque_siblings(){

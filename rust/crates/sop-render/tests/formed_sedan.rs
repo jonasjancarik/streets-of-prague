@@ -119,6 +119,7 @@ fn source_pose_and_ignition_packing_have_no_per_refresh_allocations() {
     let ((), stats) = counted(|| {
         for i in 0..2048 {
             let p = formed_sedan::Instance {
+                dents:Default::default(),
                 id: lease.id(),
                 pose,
                 physical: true,

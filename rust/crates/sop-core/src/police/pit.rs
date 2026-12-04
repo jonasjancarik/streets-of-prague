@@ -8,6 +8,8 @@ use crate::{
 };
 use serde::Serialize;
 pub const TWO_STAR_HEAT_LIMIT: f64 = 9.;
+/// Fourth-star Source threshold; tier three includes armed foot officers, air and roadblocks.
+pub const THREE_STAR_HEAT_LIMIT: f64 = 16.;
 #[derive(Clone, Copy, Debug)]
 pub struct Response {
     pub chasers: usize,

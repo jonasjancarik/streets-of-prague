@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {alignOrdinary} from './rust-metro-check.mjs';
 import {medicalDriveTargets} from './rust-medical-check.mjs';
-import {pursuit} from './rust-driving-controls.mjs';
+import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
@@ -33,8 +33,8 @@ async function sourceIgnition(c){
  assert(road?.name==='Mělnická'&&road.pts.some(p=>p[0]===-4196.3&&p[1]===2276.8),'actual Fire run-up road changed');
  const edge=[[-4184.88,2221.96],[-4189.92,2345.69]];
  assert(tile.solid.some(p=>p.some(r=>r.some((v,i)=>samePoint(v,edge[0])&&samePoint(r[(i+1)%r.length],edge[1])))),'actual Fire wall changed');
- const start=[-4230,2274.3],end=[-4185,2277.65],heading=Math.atan2(end[1]-start[1],end[0]-start[0]);
- const cs=Math.cos(heading),sn=Math.sin(heading),wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+ let start=[-4230,2274.3],end=[-4185,2277.65],heading=Math.atan2(end[1]-start[1],end[0]-start[0]);
+ let cs=Math.cos(heading),sn=Math.sin(heading);const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
  let ticks=0;const impacts=[];
  const move=async(input,count=1)=>{s=await c.step(input,count);ticks+=count;fire(s);assert(ticks<18000&&s.physics.epoch===epoch&&s.game.driving&&!s.player_vehicle.id&&!s.police.arrest.active,'ordinary Fire run-up lost Original ownership');return s;};
  for(let n=0;n<300&&speed(s)>.1;n++)await move({handbrake:true});
@@ -42,13 +42,20 @@ async function sourceIgnition(c){
  assert(way,'actual Mělnická run-up route unavailable');
  let segment=1;const first=way.points[1],h=Math.atan2(first[1]-s.game.car.y,first[0]-s.game.car.x);
  if(Math.abs(wrap(h-s.game.car.h))>Math.PI/2)({s}=await alignOrdinary(s,h,first,{advance:move,mark:c.mark,ordinal:'fire-run-up'}));
- while(segment<way.points.length){const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:4,turnSpeed:1.5,arrival:1.5,earlyCornerBrake:true});if(control.reached){segment++;continue;}await move(control.input);}
+ while(segment<way.points.length){const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:4,turnSpeed:1.5,arrival:1.5,earlyCornerBrake:true});if(control.reached){segment++;continue;}await move(control.input,cruiseStepCount(s,way.points[segment],control.input,6));}
  for(let n=0;n<240&&speed(s)>.1;n++)await move({handbrake:true});
  if(Math.abs(wrap(heading-s.game.car.h))>Math.PI/2)({s}=await alignOrdinary(s,heading,start,{advance:move,mark:c.mark,ordinal:'fire-east'}));
+ // The three-point turn has real translation. Authenticate the run-up from
+ // that actual stopped pose, not the earlier navigation goal.
+ start=[s.game.car.x,s.game.car.y];heading=s.game.car.h;cs=Math.cos(heading);sn=Math.sin(heading);
+ const wall=[edge[1][0]-edge[0][0],edge[1][1]-edge[0][1]],offset=[edge[0][0]-start[0],edge[0][1]-start[1]],cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+ const denominator=cross([cs,sn],wall),wallDistance=cross(offset,wall)/denominator,wallAlong=cross(offset,[cs,sn])/denominator;
+ assert(Number.isFinite(wallDistance)&&wallDistance>20&&wallDistance<60&&wallAlong>0&&wallAlong<1,'real post-turn heading does not meet the authenticated facade');
+ end=[start[0]+cs*(wallDistance+2),start[1]+sn*(wallDistance+2)];
  // Authenticate actual ground across the straight body corridor up to the
  // building facade. The intentional terminal wall stays solid and is hit by R2.
  let queries=0;const corridor=[];
- for(let at=0;at<=39;at+=1.5)for(const side of[-1.2,0,1.2]){
+ for(let at=0;at<=wallDistance-3;at+=1.5)for(const side of[-1.2,0,1.2]){
   const point=[start[0]+cs*at-sn*side,start[1]+sn*at+cs*side];
   const p=await c.call({op:'surface',x:point[0],y:point[1],level:0});queries++;
   assert(p.ready&&p.level===0&&p.cell===0&&p.water===false&&Number.isFinite(p.height),'actual Fire run-up corridor unavailable');corridor.push(point);
@@ -59,10 +66,10 @@ async function sourceIgnition(c){
   noPeople();const before={damage:s.game.car.damage,collisions:s.game.collisions};let hit=false;
   for(let n=0;n<1800;n++){
    noPeople();const dx=s.game.car.x-start[0],dy=s.game.car.y-start[1];assert(Math.abs(-sn*dx+cs*dy)<3,'ordinary Fire contact left its real corridor');
-   const control=pursuit(s,0,[s.game.car.x,s.game.car.y],[end],{cruise:20,turnSpeed:2,arrival:.05});assert(!control.reached,'actual terminal building produced no contact');await move(control.input);
+   const control=pursuit(s,0,[s.game.car.x,s.game.car.y],[end],{cruise:20,turnSpeed:2,arrival:.05});assert(!control.reached,'actual terminal building produced no contact');await move(control.input,cruiseStepCount(s,end,control.input,6));
    if(s.game.collisions>before.collisions&&s.game.car.damage>before.damage&&speed(s)<1){hit=true;break;}
   }
-  assert(hit&&s.game.car.x>-4193,'actual R2 building contact absent');
+  assert(hit&&Math.abs(cs*(s.game.car.x-start[0])+sn*(s.game.car.y-start[1])-wallDistance)<4,'actual R2 building contact absent');
   impacts.push({attempt,step:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],damage:s.game.car.damage,collisions:s.game.collisions});c.mark('fire-source-wall-contact-'+attempt,s);
   if(s.game.car.damage>=90)break;
   // S reverses the same authentic chassis along its verified approach; it does
@@ -78,7 +85,7 @@ async function sourceIgnition(c){
  assert(s.game.car.damage>=90&&s.game.collisions>originalCollisions,'Source Fire needs genuine accumulated collision damage');
  for(let n=0;n<600&&s.fire.fires.ignitions===baseline;n++)await move({handbrake:true});
  const blaze=s.fire.fires.blazes.find(b=>b.key==='Original'&&b.blaze.fuse>=0);assert(blaze&&s.fire.fires.ignitions>baseline,'actual Source ignition absent');
- const receipt={epoch,step:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],damage:s.game.car.damage,collisions:s.game.collisions,fuse:blaze.blaze.fuse,road:road.id,wall:edge,queries,impacts,steps:ticks};
+ const receipt={epoch,step:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],damage:s.game.car.damage,collisions:s.game.collisions,fuse:blaze.blaze.fuse,road:road.id,wall:edge,run_up:{start,heading,wallDistance},queries,impacts,steps:ticks};
  c.mark('fire-real-source-ignition',s);return receipt;
 }
 function samePoint(a,b){return a?.length===2&&a[0]===b[0]&&a[1]===b[1];}

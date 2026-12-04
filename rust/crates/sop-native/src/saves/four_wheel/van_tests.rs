@@ -231,7 +231,7 @@ fn van_v1_v2_owned_prepare_retains_real_hatch_and_exact_auto_with_failed_write_a
     }
 }
 #[test]
-fn unsupported_van_names_schema_and_deformation_never_rewrite_source_or_auto() {
+fn unsupported_van_names_schema_and_genuine_dents_never_rewrite_source_or_auto() {
     let root = root();
     let mut store = FileStorage::open(&root).unwrap();
     let source = capture(&game(), None);
@@ -284,10 +284,8 @@ fn unsupported_van_names_schema_and_deformation_never_rewrite_source_or_auto() {
     store.set_item("save:hand:1", &raw).unwrap();
     let resume = load::read(&root, "hand:1", &index(), "#a03f3f").unwrap();
     let target = resume.target;
-    assert!(
-        load::prepare_owned_four_wheel(resume, Game::default(), progress(), target, &Floor(true))
-            .is_err()
-    );
+    let restored=load::prepare_owned_four_wheel(resume,Game::default(),progress(),target,&Floor(true)).expect("actual Van dents have a faithful picture");
+    assert_eq!(restored.vehicle.car.damage_state(),g.car.damage_state());
     assert_eq!(
         store.get_item("save:auto").unwrap().as_deref(),
         Some(old_auto.as_str())

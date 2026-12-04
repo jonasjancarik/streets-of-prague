@@ -43,6 +43,8 @@ mod shared_admission;
 mod medical;
 #[path="native_crowd/fire_effects.rs"]
 mod fire_effects;
+#[path="native_crowd/police_shot.rs"]
+mod police_shot;
 #[cfg(feature="rapier-physics")]
 #[path="native_crowd/rigid_contacts.rs"]
 pub(crate) mod rigid_contacts;

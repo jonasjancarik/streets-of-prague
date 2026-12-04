@@ -273,7 +273,7 @@ impl Renderer {
         );
         let storage_bytes = (MAX_INSTANCES * POSE_BYTES) as u64;
         let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("formed 1024 retained source poses160"),
+            label: Some("formed 1024 retained source poses416 with actual blow rows"),
             size: storage_bytes,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,

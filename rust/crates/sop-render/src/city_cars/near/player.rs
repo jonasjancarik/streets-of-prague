@@ -89,7 +89,7 @@ impl ControlledMotion {
                 id == input.id
                     && input.occupied
                     && input.seated
-                    && matches!(input.class, FourWheelClass::Sedan | FourWheelClass::Hatch),
+                    && input.class.ordinary(),
                 "cockpit body/occupied/seated proof mismatch"
             );
         }
@@ -204,7 +204,7 @@ impl DrivenInstance {
                 && view.street
                 && self.input.occupied
                 && self.input.seated
-                && matches!(self.input.class, FourWheelClass::Sedan | FourWheelClass::Hatch)
+                && self.input.class.ordinary()
                 && self.near(),
             "cockpit foreign/transition/unready controlled packet"
         );

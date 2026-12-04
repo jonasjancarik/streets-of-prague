@@ -401,34 +401,8 @@ pub struct BodyFrame {
     pub city_four_wheel: Option<ControlledFourWheel>,
     pub bus_seat:Option<sop_world::models::avatar::AvatarSeat>,
 }
-fn supported_four_wheel(c: &Car) -> bool {
-    c.four_wheel().is_some_and(|p| {
-        p.body_style == sop_core::vehicle::BodyStyle::Default
-            && match p.class {
-                sop_core::vehicle::FourWheelClass::Sedan | sop_core::vehicle::FourWheelClass::Hatch => {
-                    sop_core::traffic::CityVehicle::supported_player_four_wheel(c)
-                }
-                // TYPES.van has no VARIANTS entry: its genuine source identity is None.
-                sop_core::vehicle::FourWheelClass::Van => p.variant.is_none(),
-                sop_core::vehicle::FourWheelClass::Suv => {
-                    p.variant.as_ref().is_some_and(|v| v.id == "suv")
-                }
-                sop_core::vehicle::FourWheelClass::Estate => {
-                    p.variant.as_ref().is_some_and(|v| v.id == "estate")
-                }
-                sop_core::vehicle::FourWheelClass::Coupe => {
-                    p.variant.as_ref().is_some_and(|v| v.id == "flat6")
-                }
-                sop_core::vehicle::FourWheelClass::Pickup => {
-                    p.variant.as_ref().is_some_and(|v| v.id == "v8")
-                }
-                sop_core::vehicle::FourWheelClass::Taxi => p.variant.as_ref().is_some_and(|v| {
-                    v.id == "taxi" && v.name == sop_core::traffic::CityVehicle::PLAYER_TAXI_NAME
-                }),
-                _ => false,
-            }
-    })
-}
+fn supported_four_wheel(c: &Car) -> bool {sop_core::traffic::CityVehicle::supported_player_four_wheel(c)}
+
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlledRole {
@@ -502,7 +476,7 @@ mod tests {
         assert!(!supported_four_wheel(&car(FourWheelClass::Suv, None)));
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Suv) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| v.id == "suv");
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed
@@ -510,7 +484,7 @@ mod tests {
         }
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Estate) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| v.id == "estate");
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed
@@ -518,7 +492,7 @@ mod tests {
         }
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Coupe) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| v.id == "flat6");
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed
@@ -526,18 +500,16 @@ mod tests {
         }
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Pickup) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| v.id == "v8");
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed
             );
         }
-        assert!(!supported_four_wheel(&Car::new(0., 0., 0.)));
+        assert!(supported_four_wheel(&Car::new(0., 0., 0.))); // Accepted explicit Native base Hatch.
         for p in vehicle::profiles().filter(|p| p.class == FourWheelClass::Taxi) {
             let allowed = p.body_style == sop_core::vehicle::BodyStyle::Default
-                && p.variant.as_ref().is_some_and(|v| {
-                    v.id == "taxi" && v.name == sop_core::traffic::CityVehicle::PLAYER_TAXI_NAME
-                });
+                && p.variant.is_some();
             assert_eq!(
                 supported_four_wheel(&Car::from_profile(p, 0., 0., 0.).unwrap()),
                 allowed

@@ -25,6 +25,7 @@ mod hatch_geometry;
 mod hatch_wheels;
 pub mod near_traffic;
 pub mod police;
+pub mod police_air;
 pub mod metro_markers;
 pub mod metro_ride;
 pub mod signal_heads;

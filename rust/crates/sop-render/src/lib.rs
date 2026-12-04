@@ -61,6 +61,7 @@ pub mod fire_gear;
 pub mod fire_particles;
 pub mod funicular;
 pub mod ferry_service;
+pub mod police_air;
 pub mod river_boats;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
@@ -196,6 +197,7 @@ pub struct Renderer {
     tram_service: Option<tram_service::ReadyTrams>,
     funicular:Option<funicular::Ready>,
     ferry_service:Option<ferry_service::Ready>,
+    police_air:Option<police_air::Ready>,
     river_boats:Option<river_boats::Ready>,
     bus_service:Option<bus_service::ReadyBuses>,
     fire_service:Option<fire_service::ReadyFireEngines>,
@@ -410,6 +412,7 @@ impl Renderer {
             tram_service: None,
             funicular:None,
             ferry_service:None,
+            police_air:None,
             river_boats:None,
             bus_service:None,
             ambulance_service:None,
@@ -1112,6 +1115,7 @@ impl Renderer {
         let profile = self.profiling && frame.is_some();
         self.check_native_wires_source()
             .expect("native wire bank must belong to this renderer and scene");
+        self.flush_native_wire_poles().expect("current Source post draw upload");
         self.check_cockpit_visibility(false)
             .expect("cockpit visibility must match actual renderer path");
         let draw_start = profile.then(Instant::now);

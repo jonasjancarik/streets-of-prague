@@ -31,7 +31,7 @@ fn select(out:&mut Plan,counts:&mut[usize;4],candidate:Candidate<'_>,kept:bool,c
     if !crate::native_physics::ridden::admitted(car){return Err("actual_ridden_profile_physics_unavailable");}
     if (cop||medic||firefighter)&&!kept&&car.physical.as_ref().is_some_and(|p|p.handoff(car).is_err()){return Ok(());}
     if !crate::native_traffic::traffic_footprint_ready(world,car)||!native_car::ready(car,world,1./60.){return Err(support_error(v,support));}
-    if car.cycle_rider().is_some()&&v.support.level!=Some(0){return Err("actual_rider_level_support");}
+    if !crate::native_physics::driver::rider_level_supported(v,world){return Err(support_error(v,support));}
     car_transform(car,&v.support,world).map_err(|_|support_error(v,support))?;
     if cop{counts[1]+=1;}else if medic{counts[2]+=1;}else if firefighter{counts[3]+=1;}else{counts[0]+=1;}
     if counts[0]>crate::native_physics::actors::contact_capacity::ROAD_PEERS||counts[1]>crate::native_physics::actors::contact_capacity::POLICE_CARS||counts[2]>crate::native_physics::actors::contact_capacity::MEDICAL_CARS||counts[3]>crate::native_physics::actors::contact_capacity::FIRE_CARS{return Err("actual_local_road_police_capacity");}

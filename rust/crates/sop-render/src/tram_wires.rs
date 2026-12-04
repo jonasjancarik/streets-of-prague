@@ -28,6 +28,10 @@ pub const MAX_TILES: usize = 128;
 pub const MAX_GPU_BYTES: u64 = 64 * 1024 * 1024;
 pub const WIRE_STRIDE: u64 = 12;
 pub const POLE_STRIDE: u64 = 28;
+#[path="tram_wires/poles.rs"]
+mod poles;
+pub use poles::{ACTOR_GPU_BYTES,ACTOR_GPU_ALLOWANCE_BYTES,ACTOR_UPLOAD_BYTES,ACTOR_METADATA_BYTES,PoleView};
+
 const MATERIAL_BYTES: u64 = 48;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +82,7 @@ pub struct DrawCounts {
     pub triangles: u64,
     pub tiles: u64,
     pub culled: u64,
+    pub pole_actors:u64,
 }
 
 struct Stream<B> {
@@ -162,7 +167,7 @@ impl<B> Bank<B> {
         let bytes = g.wires.len() as u64 * WIRE_STRIDE + g.poles.len() as u64 * POLE_STRIDE;
         if g.wires.len() > u32::MAX as usize
             || g.poles.len() > u32::MAX as usize
-            || self.bytes + bytes > MAX_GPU_BYTES
+            || self.bytes + bytes + ACTOR_GPU_ALLOWANCE_BYTES + MATERIAL_BYTES > MAX_GPU_BYTES
         {
             return Err(Error::Limit("vertex bytes"));
         }
@@ -249,13 +254,16 @@ impl<B> Bank<B> {
     /// Visits the drawable streams of the tiles in view, in ticket order:
     /// (wires, poles) per tile. Returns (tiles visited, tiles culled). No
     /// allocation.
-    pub fn visit<'s>(
+    pub fn visit<'s>(&'s self,view_projection:[[f32;4];4],mut each:impl FnMut(Option<(&'s B,u32)>,Option<(&'s B,u32)>))->(u64,u64){
+        self.visit_tickets(view_projection,|_,wires,poles|each(wires,poles))
+    }
+    pub fn visit_tickets<'s>(
         &'s self,
         view_projection: [[f32; 4]; 4],
-        mut each: impl FnMut(Option<(&'s B, u32)>, Option<(&'s B, u32)>),
+        mut each: impl FnMut(Ticket,Option<(&'s B, u32)>, Option<(&'s B, u32)>),
     ) -> (u64, u64) {
         let (mut tiles, mut culled) = (0, 0);
-        for r in self.tiles.values() {
+        for (ticket,r) in &self.tiles {
             if r.wires.is_none() && r.poles.is_none() {
                 continue;
             }
@@ -265,7 +273,7 @@ impl<B> Bank<B> {
             }
             tiles += 1;
             let s = |s: &'s Option<Stream<B>>| s.as_ref().map(|s| (&s.buffer, s.vertices));
-            each(s(&r.wires), s(&r.poles));
+            each(*ticket,s(&r.wires), s(&r.poles));
         }
         (tiles, culled)
     }
@@ -354,10 +362,12 @@ pub struct Inputs<'a> {
 struct Pipelines {
     wires: wgpu::RenderPipeline,
     poles: wgpu::RenderPipeline,
+    actors: wgpu::RenderPipeline,
 }
 pub struct ReadyTramWires {
     device: wgpu::Device,
     bank: Bank<wgpu::Buffer>,
+    actors:poles::Actors,
     legacy: Pipelines,
     source: Option<(SourceProfile, u32, Pipelines)>,
     material: wgpu::Buffer,
@@ -392,7 +402,7 @@ fn pipeline(
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
     let [wire, pole] = layouts();
-    let make = |label, vs, fs, buffer: &wgpu::VertexBufferLayout<'_>, cull| {
+    let make = |label, vs, fs, buffers: &[Option<wgpu::VertexBufferLayout<'_>>], cull| {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&layout),
@@ -400,7 +410,7 @@ fn pipeline(
                 module: &module,
                 entry_point: Some(vs),
                 compilation_options: Default::default(),
-                buffers: &[Some(buffer.clone())],
+                buffers,
             },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
@@ -431,14 +441,16 @@ fn pipeline(
             cache: None,
         })
     };
+    let actor_layout=poles::layout();
     Pipelines {
+        actors:make("Source moving traction poles","vs_pole_actor","fs_pole",&[Some(pole.clone()),Some(actor_layout)],Some(wgpu::Face::Back)),
         // MeshBasicMaterial side: DoubleSide; MeshLambertMaterial: FrontSide.
-        wires: make("standing tram wires", "vs_wire", "fs_wire", &wire, None),
+        wires: make("standing tram wires", "vs_wire", "fs_wire", &[Some(wire)], None),
         poles: make(
             "standing tram poles",
             "vs_pole",
             "fs_pole",
-            &pole,
+            &[Some(pole.clone())],
             Some(wgpu::Face::Back),
         ),
     }
@@ -517,6 +529,7 @@ impl ReadyTramWires {
                 pipeline(device, &code, &groups, SCENE_FORMAT, s.samples),
             )
         });
+        let actors=poles::Actors::new(device);
         let validation = validation.pop();
         let oom = oom.pop();
         if let Some(e) = validation.await.or(oom.await) {
@@ -525,6 +538,7 @@ impl ReadyTramWires {
         Ok(Self {
             device: device.clone(),
             bank: Bank::default(),
+            actors,
             legacy,
             source,
             material,
@@ -564,6 +578,7 @@ impl ReadyTramWires {
     /// With Renderer::begin_streaming: every tile retired, pipelines kept.
     pub fn clear(&mut self) {
         self.bank.clear();
+        self.actors.clear();
     }
     pub fn bank(&self) -> &Bank<wgpu::Buffer> {
         &self.bank
@@ -583,8 +598,11 @@ impl ReadyTramWires {
         }
         Ok(())
     }
+    pub(crate) fn prepare_poles(&mut self,views:&[PoleView<'_>])->anyhow::Result<usize>{self.actors.prepare(views)}
+    pub(crate) fn flush_poles(&self,queue:&wgpu::Queue)->anyhow::Result<(u64,u64)>{self.actors.flush(queue)}
+    pub(crate) fn publish_poles(&mut self,token:usize){self.actors.publish(token);}
     pub fn buffer_bytes(&self) -> u64 {
-        self.bank.bytes() + MATERIAL_BYTES
+        self.bank.bytes() + MATERIAL_BYTES + ACTOR_GPU_BYTES
     }
     /// After the opaque world, inside the same pass. Group 0 (camera) and, for a
     /// source scene, group 3 (shared lighting) are the caller's; this binds
@@ -612,7 +630,7 @@ impl ReadyTramWires {
         let mut pipeline: Option<bool> = None;
         let (mut draws, mut triangles) = (0, 0);
         // Every tile's wires then its poles; the pipeline switches only on change.
-        let (tiles, culled) = self.bank.visit(view_projection, |wires, poles| {
+        let (tiles, culled) = self.bank.visit_tickets(view_projection, |ticket,wires, poles| {
             for (is_pole, stream) in [(false, wires), (true, poles)] {
                 let Some((buffer, vertices)) = stream else {
                     continue;
@@ -626,11 +644,10 @@ impl ReadyTramWires {
                     pipeline = Some(is_pole);
                 }
                 pass.set_vertex_buffer(0, buffer.slice(..));
-                pass.draw(0..vertices, 0..1);
-                draws += 1;
-                triangles += u64::from(vertices / 3);
+                self.actors.draw_static(pass,ticket,is_pole,vertices,&mut draws,&mut triangles);
             }
         });
+        counts.pole_actors+=self.actors.draw(pass,&pipelines.actors,view_projection,&mut draws,&mut triangles);
         counts.draws += draws;
         counts.triangles += triangles;
         counts.tiles += tiles;

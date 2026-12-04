@@ -6,7 +6,8 @@ use sop_render::{ground_bags, source_scene};
 #[allow(dead_code)]
 #[path = "../../sop-world/src/tram_wires.rs"]
 mod cpu;
-#[allow(dead_code)]
+// This private embedding also carries public Native invoice exports.
+#[allow(dead_code, unused_imports)]
 #[path = "../src/tram_wires.rs"]
 mod tram_wires;
 use sop_world::streaming::{Ticket, TileId};
