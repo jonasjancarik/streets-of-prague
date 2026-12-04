@@ -148,8 +148,11 @@ impl NativeCrowd {
         if !choice.relocate {
             let p = self.core.pending().ok_or(NetworkError::Invalid("Source Crowd constructed person absent"))?;
             let coverage=self.source_coverage()?;
-            let floor=super::source_support(world,p,coverage.as_deref())?;
-            if floor.is_none() && !coverage.as_ref().is_some_and(|c|c.at([p.x,p.y]).is_none()) {
+            // The synchronous Source room constructs logical people without
+            // sampling a floor. Scatter/live admission must reacquire it.
+            let constructor=state.constructed<state.settings.constructor_count();
+            let floor=if constructor{None}else{super::source_support(world,p,coverage.as_deref())?};
+            if !constructor && floor.is_none() && !coverage.as_ref().is_some_and(|c|c.at([p.x,p.y]).is_none()) {
                 state.needed=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);return Ok(false);
             }
             let Some(id) = self.core.admit(&self.ids, picture)? else { return Ok(false); };
@@ -215,4 +218,37 @@ mod tests {
         for (id,_,_) in crowd.contact_people(){assert!(crowd.contact_person(id).is_some());}
         assert!(crowd.retire(id));assert!(crowd.contact_person(id).is_none());
     }
+    #[test]
+    fn cold_source_room_needs_no_neighbor_floor_and_cannot_publish_unsupported_people() {
+        struct Missing;
+        impl Ground for Missing {
+            fn ready(&self,_:f64,_:f64)->bool {false}
+            fn height(&self,_:f64,_:f64)->f64 {panic!("cold constructor must not invent or sample a floor")}
+            fn solid(&self,_:f64,_:f64)->bool {true}
+        }
+        let mut graph=WalkGraph::default();
+        let _batch=graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"foot","u":"a","v":"b","hw":"footway","width":4,"pts":[[-400,-480],[-380,-480]]}
+        ])).unwrap()).unwrap();
+        let settings=Settings::default();let ids=CityIds::new_with_crowd_pool(graph.budget(),1024,settings.capacity()).unwrap();
+        let mut crowd=NativeCrowd::new_source(&graph,ids,8,settings).unwrap();
+        let path=std::env::var_os("SOP_TEST_UJEZD_DATA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        let map=Arc::new(sop_world::MapIndex::decode(&std::fs::read(path.join("index.json")).unwrap()).unwrap());
+        let coverage=Arc::new(sop_world::streaming::Coverage::new(&map));
+        crowd.set_source_coverage(&coverage,&map).unwrap();
+        crowd.set_source_constructor_topology(crowd::PopulationTopology::prepare(&graph,graph.edges()).unwrap()).unwrap();
+        let mut draws=0;assert!(crowd.construct_source_roster(&graph,&Missing,Wardrobe::default(),&mut||{draws+=1;0.7},&mut |_|true,&mut |_|true).unwrap());
+        assert_eq!(crowd.core.people().len(),2400);assert!(draws>0);
+        assert!(crowd.core.people().iter().all(|p|p.person().support.height.is_none()));
+        assert!(crowd.source_support_region().is_none(),"no invented neighbor page demand");
+        assert!(crowd.construct_source_roster(&graph,&Missing,Wardrobe::default(),&mut||panic!("constructor replay"),&mut |_|true,&mut |_|true).unwrap());
+        crowd.source_empty_scatter(&Missing).unwrap();
+        assert!(crowd.poses().is_empty());
+        let first=crowd.core.people()[0].id();assert!(crowd.contact_person(first).unwrap().1);
+        // The SAME logical IDs acquire real support through the ordinary live path.
+        crowd.prepared=false;crowd.prepare_frame(&Floor).unwrap();crowd.refresh(&Floor).unwrap();
+        assert_eq!(crowd.poses().len(),2400);assert_eq!(crowd.poses()[0].id,first);
+        assert!(crowd.poses().iter().all(|p|!p.held&&p.height==0.));
+    }
+
 }

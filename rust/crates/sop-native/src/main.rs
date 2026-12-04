@@ -9727,7 +9727,7 @@ impl ApplicationHandler<Event> for App {
                     let population_region=self.source_crowd.cold.as_ref().and_then(|c|c.crowd.source_support_region())
                         .or_else(||self.menu_candidate.as_ref().and_then(|c|c.startup_contacts.as_ref()).and_then(|c|c.0.source_support_region()))
                         .or_else(||self.city_crowd.as_ref().and_then(|c|c.source_support_region()));
-                    let constructor_required=!self.source_crowd.constructing();
+                    let constructor_required=true; // Current accepted constructor cohort, then real scatter support.
                     let pins=self.source_crowd.sync_support(stream,self.scene_epoch,self.menu_candidate.as_ref().map(|c|c.epoch),population_region)
                         .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets,constructor_required));
                     if let Err(e)=pins{self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
