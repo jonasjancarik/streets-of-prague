@@ -131,7 +131,16 @@ impl Scene {
     pub fn begin_r2_person_queries(&mut self, epoch: u64, plan: &driver::Plan, original: bool,
         owned: Option<sop_core::city_identity::CityActorId>) -> Result<(), Error> {
         self.check_epoch(epoch)?;
-        let Some(r) = self.r2.as_mut() else { return Ok(()); };
+        let Some(r) = self.r2.as_mut() else {
+            // Source selects genuine cold-car/Walker relevance before creating
+            // the first finite R2 owner. This same prepaid query bank must have
+            // a current stamp even while there are no dynamic cars yet.
+            if !self.r2_budget { return Err(Error::ForeignSource); }
+            return self.person_queries.get_or_insert_with(Box::default).begin(
+                &self.backend, std::iter::empty(),
+                self.props.iter().map(|p| p.body), epoch, self.steps + 1,
+            );
+        };
         if r.pending { return Err(Error::ForeignSource); }
         let b = &self.backend;
         let dynamic = r.hatch.iter().filter(|_| original)
