@@ -1,4 +1,4 @@
-//! Source missions.ts + JOBS.taxi scheduler. This is not a passenger/booking
+//! Source missions.ts scheduler over genuine job hosts. This is not a passenger/booking
 //! implementation. A real host must supply dialog and passenger step consumers;
 //! their absence is Unready, never a successful imaginary passenger.
 use crate::{
@@ -28,6 +28,7 @@ pub const FOOT_COURIER_BRIEFING: [&str; 1] =
 pub enum Family {
     Taxi,
     Ambulance,
+    Fire,
     Courier,
     Tour,
     Fetch,
@@ -39,6 +40,7 @@ impl Family {
         match self {
             Self::Taxi => "taxi",
             Self::Ambulance => "ambulance",
+            Self::Fire => "fire",
             Self::Courier => "courier",
             Self::Tour => "tour",
             Self::Fetch => "fetch",
@@ -158,7 +160,7 @@ impl Plan {
     pub fn family(&self) -> Family {
         self.family
     }
-    pub const fn required_vehicle(&self)->Option<Vehicle>{match self.family{Family::Taxi=>Some(Vehicle::Taxi),Family::Ambulance=>Some(Vehicle::Ambulance),_=>None}}
+    pub const fn required_vehicle(&self)->Option<Vehicle>{match self.family{Family::Taxi=>Some(Vehicle::Taxi),Family::Ambulance=>Some(Vehicle::Ambulance),Family::Fire=>Some(Vehicle::Fire),_=>None}}
     pub fn dropoff_radius(&self)->f64{if self.family==Family::Ambulance{30.}else{14.}}
     pub fn from(&self) -> &Place {
         match &self.recipe {
@@ -187,10 +189,11 @@ impl Plan {
         }
     }
     pub fn step_count(&self) -> usize {
-        if self.family==Family::Getaway {3}else if self.family==Family::Wreck {1}else if self.tour().is_some() { 5 } else { 2 }
+        if self.family==Family::Getaway {3}else if matches!(self.family,Family::Wreck|Family::Fire) {1}else if self.tour().is_some() { 5 } else { 2 }
     }
     pub fn step(&self, index: usize) -> Option<MissionStep> {
         if self.family==Family::Getaway { return match index { 0=>Some(MissionStep::Passenger(PassengerStep::Pickup)), 1=>Some(MissionStep::Lose), 2=>Some(MissionStep::Passenger(PassengerStep::Dropoff)), _=>None }; }
+        if self.family==Family::Fire{return (index==0).then_some(MissionStep::PutOut);}
         if self.family==Family::Wreck{return (index==0).then_some(MissionStep::Wreck);}
         if self.tour().is_some() {
             match index {
@@ -220,7 +223,7 @@ impl Plan {
             MissionStep::Pass(n) => Some(self.tour()?.sights()[n - 1]),
             MissionStep::Fetch(FetchStep::Take) => Some(self.from()),
             MissionStep::Fetch(FetchStep::Bring) => Some(self.to()),
-            MissionStep::Wreck=>Some(self.from()),
+            MissionStep::Wreck|MissionStep::PutOut=>Some(self.from()),
             MissionStep::Lose=>None,
         }
     }
@@ -228,6 +231,7 @@ impl Plan {
         match (self.family, self.pedestrian().is_some()) {
             (Family::Taxi, _) => &BRIEFING,
             (Family::Ambulance,_)=>&crate::ambulance_mission::BRIEFING,
+            (Family::Fire,_)=>&crate::fire_mission::BRIEFING,
             (Family::Courier, false) => &COURIER_BRIEFING,
             (Family::Courier, true) => &FOOT_COURIER_BRIEFING,
             (Family::Tour, _) => &crate::tour_mission::BRIEFING,
@@ -272,6 +276,7 @@ pub enum MissionStep {
     Pass(usize),
     Fetch(FetchStep),
     Wreck,
+    PutOut,
     Lose,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,6 +284,7 @@ pub enum Failure {
     PassengerKnocked,
     HandoffInterrupted,
     CarWreck,
+    FireExploded,
     Away,
     Timeout,
     Wasted,
@@ -293,8 +299,13 @@ pub enum Outcome<K> {
 /// No default implementations: production acceptance requires actual consumers.
 /// Passenger methods must implement source pickUp/dropOff using the same real
 /// Crowd/Car owners. They must not move/board a second player or invent actors.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum FireOutcome {Pending,Arrived,Done,Failed(Failure)}
 pub trait Host<K: Copy + Eq> {
     type Dialog;
+    fn fire_preflight(&mut self)->Result<(),Error>{Err(Error::Unready("actual Fire job owner"))}
+    fn fire_tick(&mut self,_run:u64,_plan:&Plan,_dt:f64)->Result<FireOutcome,Error>{Err(Error::Unready("actual Fire job target"))}
+    fn fire_end(&mut self,_run:u64)->Result<(),Error>{Err(Error::Unready("actual Fire job cleanup"))}
     fn places(&mut self) -> Result<Arc<Places>, Error>;
     /// Complete ordered in-map Source hospital catalogue; empty enables the genuine fallback.
     fn hospitals(&mut self)->Result<Arc<Places>,Error>{Err(Error::Unready("actual ambulance hospitals"))}
@@ -413,6 +424,7 @@ pub enum Event<K> {
     PassBegun { ordinal: usize },
     FetchBegun(FetchStep),
     WreckBegun,
+    FireBegun,
     EscapeBegun { stars:u8 },
     Cargo(Option<K>),
     NoWork,
@@ -424,6 +436,7 @@ pub enum Event<K> {
     Done { paid: f64, taxi_rep: f64 },
     CourierDone { paid: f64, courier_rep: f64 },
     AmbulanceDone { paid:f64 },
+    FireDone { paid:f64 },
     TourDone { paid: f64, taxi_rep: f64 },
     FetchDone { paid: f64, pubs_rep: f64 },
     WreckDone { paid:f64,pubs_rep:f64 },
@@ -482,6 +495,7 @@ pub struct TaxiMission<K: Copy + Eq, D> {
     event_len: usize,
     fault: Option<Error>,
     ambulance_done:Option<f64>,
+    fire_done:Option<f64>,
     courier_done: Option<f64>,
     tour_done: Option<f64>,
     fetch_done: Option<f64>,
@@ -520,6 +534,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             event_len: 0,
             fault: None,
             ambulance_done:None,
+            fire_done:None,
             courier_done: None,
             tour_done: None,
             fetch_done: None,
@@ -558,6 +573,8 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         self.ambulance_done=done;Ok(())
     }
     pub fn ambulance_done(&self)->Option<f64>{self.ambulance_done}
+    pub fn replace_fire_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()||v<0.){return Err(Error::Invalid("Fire seed requires stopped valid progress"));}self.fire_done=done;Ok(())}
+    pub fn fire_done(&self)->Option<f64>{self.fire_done}
     pub fn courier_done(&self) -> Option<f64> {
         self.courier_done
     }
@@ -616,6 +633,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         match family {
             Family::Taxi => self.progress.done,
             Family::Ambulance=>self.ambulance_done.unwrap_or(0.),
+            Family::Fire=>self.fire_done.unwrap_or(0.),
             Family::Courier => self.courier_done.expect("admitted courier family"),
             Family::Tour => self.tour_done.expect("admitted Tour family"),
             Family::Fetch => self.fetch_done.expect("admitted Fetch family"),
@@ -767,14 +785,14 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 *t -= dt;
                 if *t <= 0. {
                     let family=*family;self.next=None;
-                    if input.vehicle == Some(if family==Family::Ambulance{Vehicle::Ambulance}else{Vehicle::Taxi}) {
+                    if input.vehicle == Some(match family{Family::Ambulance=>Vehicle::Ambulance,Family::Fire=>Vehicle::Fire,_=>Vehicle::Taxi}) {
                         self.propose(input, host, true, family)?
                     }
                     return Ok(());
                 }
             }
-            if (input.vehicle==Some(Vehicle::Taxi)||input.vehicle==Some(Vehicle::Ambulance)&&self.ambulance_done.is_some()) && !self.asked_in && self.in_for > 2.5 {
-                let family=if input.vehicle==Some(Vehicle::Ambulance){Family::Ambulance}else{Family::Taxi};
+            if (input.vehicle==Some(Vehicle::Taxi)||input.vehicle==Some(Vehicle::Ambulance)&&self.ambulance_done.is_some()||input.vehicle==Some(Vehicle::Fire)&&self.fire_done.is_some()) && !self.asked_in && self.in_for > 2.5 {
+                let family=match input.vehicle{Some(Vehicle::Ambulance)=>Family::Ambulance,Some(Vehicle::Fire)=>Family::Fire,_=>Family::Taxi};
                 self.asked_in = true;
                 self.propose(input, host, true, family)?;
             }
@@ -824,7 +842,12 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                         host.passenger_tick(r.id, step, &r.plan, r.cargo, dt)?
                     }
                     Family::Courier => host.courier_outcome(r.id, step, &r.plan)?,
-                    Family::Fetch|Family::Wreck => return Err(Error::Invalid("car-only passenger step")),
+                    Family::Fetch|Family::Wreck|Family::Fire => return Err(Error::Invalid("car-only passenger step")),
+                },
+                MissionStep::PutOut=>match host.fire_tick(r.id,&r.plan,dt)?{
+                    FireOutcome::Pending=>Outcome::Pending,
+                    FireOutcome::Arrived=>{if let Some(left)=r.left.take()&&r.limit>0.{r.spare[r.spare_len]=(left/r.limit).max(0.);r.spare_len+=1;}Outcome::Pending},
+                    FireOutcome::Done=>Outcome::Done{cargo:None},FireOutcome::Failed(why)=>Outcome::Failed(why),
                 },
                 MissionStep::Lose=>if host.police_lost()?{Outcome::Done{cargo:r.cargo}}else{Outcome::Pending},
                 MissionStep::Wreck=>match host.wreck_tick(r.id,&r.plan,dt)?{Outcome::Done{cargo:Some(_)}=>return Err(Error::Invalid("Wreck has no passenger cargo")),other=>other},
@@ -899,6 +922,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             && self.run.is_none()
             && input.vehicle != Some(Vehicle::Taxi)
             && !(input.vehicle==Some(Vehicle::Ambulance)&&self.ambulance_done.is_some())
+            && !(input.vehicle==Some(Vehicle::Fire)&&self.fire_done.is_some())
             && key == Key::J
         {
             return Err(Error::Unready("other job definitions"));
@@ -908,6 +932,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             && self.offer.is_some()
             && input.vehicle != Some(Vehicle::Taxi)
             && !(input.vehicle==Some(Vehicle::Ambulance)&&self.ambulance_done.is_some())
+            && !(input.vehicle==Some(Vehicle::Fire)&&self.fire_done.is_some())
         {
             return Err(Error::Unready("other job definitions"));
         }
@@ -1010,6 +1035,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         match input.vehicle {
             Some(Vehicle::Taxi) => Ok(Family::Taxi),
             Some(Vehicle::Ambulance) if self.ambulance_done.is_some()=>{host.hospitals()?;Ok(Family::Ambulance)},
+            Some(Vehicle::Fire) if self.fire_done.is_some()=>{host.fire_preflight()?;Ok(Family::Fire)},
             None if self.courier_done.is_some() => {
                 let rep = host.pubs_standing()?;
                 if !rep.is_finite() {
@@ -1076,7 +1102,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             MissionStep::Pass(_) => 0.,
             MissionStep::Fetch(FetchStep::Take) => r.plan.pickup_limit,
             MissionStep::Fetch(FetchStep::Bring) => r.plan.dropoff_limit,
-            MissionStep::Wreck=>r.plan.pickup_limit,
+            MissionStep::Wreck|MissionStep::PutOut=>r.plan.pickup_limit,
             MissionStep::Lose=>{host.wanted(2)?;0.},
         };
         r.left = (r.limit > 0.).then_some(r.limit);
@@ -1085,6 +1111,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             MissionStep::Pass(ordinal) => Event::PassBegun { ordinal },
             MissionStep::Fetch(step) => Event::FetchBegun(step),
             MissionStep::Wreck=>Event::WreckBegun,
+            MissionStep::PutOut=>Event::FireBegun,
             MissionStep::Lose=>Event::EscapeBegun{stars:2},
         })
     }
@@ -1093,6 +1120,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             if let Some(dialog) = r.dialog.take() {
                 host.end_dialog(dialog)?
             }
+            if r.plan.family==Family::Fire{host.fire_end(r.id)?;}
             if matches!(r.plan.family,Family::Fetch|Family::Wreck) {
                 host.fetch_end(r.id)?;
             }
@@ -1104,7 +1132,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 match r.plan.family {
                     Family::Taxi | Family::Ambulance | Family::Tour | Family::Getaway => host.passenger_end(r.id, step)?,
                     Family::Courier => host.courier_plan_end(r.id, step, &r.plan)?,
-                    Family::Fetch|Family::Wreck => return Err(Error::Invalid("car-only passenger cleanup")),
+                    Family::Fetch|Family::Wreck|Family::Fire => return Err(Error::Invalid("car-only passenger cleanup")),
                 }
             }
         }
@@ -1184,6 +1212,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         match family {
             Family::Taxi => self.progress.done += 1.,
             Family::Ambulance=>*self.ambulance_done.as_mut().expect("Ambulance admission")+=1.,
+            Family::Fire=>*self.fire_done.as_mut().expect("Fire admission")+=1.,
             Family::Courier => *self.courier_done.as_mut().expect("courier admission") += 1.,
             Family::Tour => *self.tour_done.as_mut().expect("Tour admission") += 1.,
             Family::Fetch => *self.fetch_done.as_mut().expect("Fetch admission") += 1.,
@@ -1199,6 +1228,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 self.next = Some((Family::Taxi,4.));
             }
             Family::Ambulance=>{self.emit(Event::AmbulanceDone{paid})?;self.next=Some((Family::Ambulance,4.));}
+            Family::Fire=>{self.emit(Event::FireDone{paid})?;self.next=Some((Family::Fire,4.));}
             Family::Courier => self.emit(Event::CourierDone {
                 paid,
                 courier_rep: 4.,
@@ -1315,6 +1345,12 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
             dropoff_limit: 90. + (d / 1.4).ceil(),
         }));
     }
+    if family==Family::Fire{
+        host.fire_preflight()?;let mut work=0;
+        let Some(from)=select(host,me,300.,800.,None,&mut work)?else{return Ok(None);};
+        let limit=crate::fire_mission::limit(me,[from.get().x,from.get().y])?;
+        return Ok(Some(Plan{family,recipe:Recipe::Places{to:from.clone(),from},pay:400.,bonus:300.,pickup_limit:limit,dropoff_limit:0.}));
+    }
     if family==Family::Ambulance {
         let hospitals=host.hospitals()?;
         let mut work=0;
@@ -1393,7 +1429,7 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
             )
         }
         Family::Getaway=>(js_round(60.+distance(me[0]-a.x,me[1]-a.y)*1.3/6.),js_round(60.+d*1.3/6.),800.,200.),
-        Family::Ambulance=>unreachable!("Ambulance uses its ordered hospital recipe"),
+        Family::Ambulance|Family::Fire=>unreachable!("service job uses its Source recipe"),
         Family::Tour => unreachable!("Tour uses its real round recipe"),
         Family::Wreck=>unreachable!("Wreck uses its single selected place"),
     };

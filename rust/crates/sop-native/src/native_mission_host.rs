@@ -43,8 +43,9 @@ pub struct Frame<'a, G, B> {
     pub graph: &'a WalkGraph,
     pub crowd: &'a mut NativeCrowd,
     pub bodies: &'a mut B,
-    pub traffic: &'a NativeTraffic,
+    pub traffic: &'a mut NativeTraffic,
     pub motion: &'a mut NativeMotion,
+    pub fire:Option<&'a mut dyn crate::native_mission_fire::FireJobs>,
     pub placement: Option<&'a dyn native_mission_fetch::PlacementQueries>,
     pub model: &'a Model,
     pub figures: &'a PreparedFigureParts,
@@ -70,7 +71,7 @@ impl fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-struct Cargo<'a, G, B> {
+struct Cargo<'a,'j, G, B> {
     epoch: u64,
     ground: &'a G,
     budget: &'a sop_core::network::GraphBudget,
@@ -78,17 +79,65 @@ struct Cargo<'a, G, B> {
     pictures: bool,
     fetch_enabled: bool,
     pending_wanted: Option<u8>,
+    fire:Option<&'j mut dyn crate::native_mission_fire::FireJobs>,
+    pending_ignition:Option<crate::native_mission_fire::Ignition>,
+    pending_cleanup:Option<Key>,
     bodies: &'a B,
     traffic: &'a NativeTraffic,
     motion: &'a mut NativeMotion,
 }
-impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_, G, B> {
+impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
     fn wanted_ready(&self)->bool{self.bodies.mission_stars().is_some()}
     fn police_lost(&self)->Result<bool,mission::Error>{self.bodies.mission_stars().map(|s|s==0).ok_or(mission::Error::Unready("actual wanted owner"))}
     fn request_wanted(&mut self,stars:u8)->Result<(),mission::Error>{
         if !self.wanted_ready(){return Err(mission::Error::Unready("actual wanted owner"));}
         if stars!=2||self.pending_wanted.is_some(){return Err(mission::Error::Invalid("Getaway wanted commit phase"));}
         self.pending_wanted=Some(stars); Ok(())
+    }
+    fn fire_ready(&self)->bool{self.fire.as_ref().is_some_and(|f|f.ready(self.epoch).is_ok())&&self.fetch_enabled&&self.pictures}
+    fn fire_tick(&mut self,fire:&mut crate::native_mission_fire::NativeMissionFire,run:u64,plan:&mission::Plan,me:[f64;2],random:&mut dyn FnMut()->f64)->Result<mission::FireOutcome,mission::Error>{
+        use native_mission_fetch::Cars;
+        if plan.family()!=mission::Family::Fire||!self.fire_ready(){return Err(mission::Error::Unready("actual Fire call provider"));}
+        fire.bind(run)?;let jobs=self.fire.as_deref_mut().ok_or(mission::Error::Unready("actual Fire effects"))?;
+        if fire.mark.is_none(){
+            let at=[plan.from().x,plan.from().y];fire.at=Some(at);
+            if (me[0]-at[0]).hypot(me[1]-at[1])>170.{return Ok(mission::FireOutcome::Pending);}
+            if !self.ground.ready(at[0],at[1])||self.ground.base_cell(at[0],at[1])==255{fire.hold=Some("loading");return Ok(mission::FireOutcome::Pending);}
+            let actual=native_mission_fetch::Actual::new(self.bodies,self.motion);
+            let found=actual.existing_fire(me,at,&mut|key|jobs.contains(key))?;
+            let (found,made)=if let Some(found)=found{(Some(found),false)}else{
+                let Some(queries)=self.queries else{fire.hold=Some("spawn_posts_unavailable");return Ok(mission::FireOutcome::Pending);};
+                // Capacity/effects are authenticated before any constructor/RNG.
+                jobs.spawn_ready(self.epoch)?;
+                let bounds=sop_core::mission_car::bounds(at)?;
+                if !self.ground.ready_region(bounds)||!queries.region(self.epoch,bounds)?{fire.hold=Some("loading");return Ok(mission::FireOutcome::Pending);}
+                let found=native_mission_fetch::place_car(at,FourWheelClass::Hatch,None,self.ground,self.bodies,self.motion,native_mission_fetch::Placement{queries,epoch:self.epoch,budget:self.budget,ids:self.traffic.police_ids(),pictures:self.pictures},random)?;
+                (found,true)
+            };
+            let Some(found)=found else{return Ok(if (me[0]-at[0]).hypot(me[1]-at[1])<25.{mission::FireOutcome::Done}else{fire.hold=Some("spawn_posts_unavailable");mission::FireOutcome::Pending});};
+            let (car,support)=actual_fire_body(self.bodies,self.motion,found.key).ok_or(mission::Error::Unready("actual Fire selected body"))?;
+            jobs.preflight(self.epoch,found.key,car,support)?;
+            if self.pending_ignition.is_some(){return Err(mission::Error::Invalid("duplicate Fire ignition callback"));}
+            self.pending_ignition=Some(crate::native_mission_fire::Ignition::new(found.key,car));
+            fire.mark=Some(found.key);fire.made=made;fire.at=Some(found.at);
+            return Ok(mission::FireOutcome::Arrived);
+        }
+        let key=fire.mark.expect("actual Fire mark");
+        let (car,support)=actual_fire_body(self.bodies,self.motion,key).ok_or(mission::Error::Unready("actual marked Fire body"))?;
+        fire.at=Some([car.x,car.y]);
+        if car.burnt==Some(true){return Ok(mission::FireOutcome::Failed(mission::Failure::FireExploded));}
+        if car.damage<sop_core::fire::BURNING{return Ok(mission::FireOutcome::Done);}
+        if !jobs.contains(key){jobs.preflight(self.epoch,key,car,support)?;let mut proof=crate::native_mission_fire::Ignition::new(key,car);proof.raise=false;self.pending_ignition=Some(proof);}
+        Ok(mission::FireOutcome::Pending)
+    }
+    fn fire_end(&mut self,fire:&mut crate::native_mission_fire::NativeMissionFire,run:u64)->Result<(),mission::Error>{
+        if fire.run.is_some_and(|r|r!=run){return Err(mission::Error::Invalid("foreign Fire cleanup run"));}
+        if let Some(key)=fire.mark&&fire.made{
+            let (car,_)=actual_fire_body(self.bodies,self.motion,key).ok_or(mission::Error::Unready("actual Fire cleanup body"))?;
+            let jobs=self.fire.as_deref_mut().ok_or(mission::Error::Unready("actual Fire cleanup effects"))?;
+            if car.burnt!=Some(true)&&jobs.offscreen([car.x,car.y]){jobs.preflight_remove(self.epoch,key,self.motion,self.traffic)?;self.pending_cleanup=Some(key);}
+        }
+        fire.reset();Ok(())
     }
     fn fetch_ready(&self) -> bool {
         self.fetch_enabled
@@ -366,6 +415,7 @@ fn run_impl<G: Ground, B: HostBodies>(
         )));
     }
     let fetch_cars = existing_fetch.then_some(());
+    let(result,wanted,ignition,cleanup,mut jobs)={
     let game = frame.bodies.game();
     let air=frame.bodies.player_air();
     if air.is_some_and(|(key,p)|u64::from(key.epoch())!=frame.epoch||!p.into_iter().all(f64::is_finite)||game.driving||game.boarding.active()){return Err(Error::Mission(mission::Error::Invalid("foreign actual aircraft mission context")));}
@@ -390,7 +440,7 @@ fn run_impl<G: Ground, B: HostBodies>(
         .and_then(|c|match c.class{
             FourWheelClass::Taxi=>Some(mission::Vehicle::Taxi),
             FourWheelClass::Ambulance if sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)&&matches!(frame.bodies.controlled_key(),Key::City(_))=>Some(mission::Vehicle::Ambulance),
-            FourWheelClass::Fire=>Some(mission::Vehicle::Fire),
+            FourWheelClass::Fire if sop_core::traffic::CityVehicle::supported_fire_body(&game.car)&&matches!(frame.bodies.controlled_key(),Key::City(_))=>Some(mission::Vehicle::Fire),
             _=>None,
         });
     let protected_ejections = if frame.traffic.initialized()
@@ -421,6 +471,7 @@ fn run_impl<G: Ground, B: HostBodies>(
         }),
         fetch_enabled: existing_fetch,
         pending_wanted: None,
+        fire:frame.fire, pending_ignition:None,pending_cleanup:None,
         bodies: frame.bodies,
         traffic: frame.traffic,
         motion: frame.motion,
@@ -508,7 +559,30 @@ fn run_impl<G: Ground, B: HostBodies>(
     };
     // Commit the authenticated begin() effect after the immutable actual-car
     // frame borrow ends, still before this host returns to body contacts.
-    if let Some(stars)=cargo.pending_wanted { frame.bodies.mission_wanted(stars).map_err(|_|Error::Mission(mission::Error::Invalid("actual Getaway wanted commit")))?; }
+    let wanted=cargo.pending_wanted;
+    let ignition=cargo.pending_ignition.take();let cleanup=cargo.pending_cleanup.take();let jobs=cargo.fire.take();
+    (result,wanted,ignition,cleanup,jobs)
+    };
+    // All immutable car borrows have ended before effects on the SAME owner.
+    if let Some(stars)=wanted {frame.bodies.mission_wanted(stars).map_err(|_|Error::Mission(mission::Error::Invalid("actual Getaway wanted commit")))?;}
+    if let Some(proof)=ignition{
+        let jobs=jobs.as_deref_mut().ok_or(Error::Mission(mission::Error::Unready("actual Fire ignition owner")))?;
+        commit_ignition(frame.epoch,frame.bodies,frame.motion,jobs,proof)?;
+    }
+    if let Some(key)=cleanup{jobs.ok_or(Error::Mission(mission::Error::Unready("actual Fire cleanup owner")))?.remove(frame.epoch,key,frame.motion,frame.traffic).map_err(Error::Mission)?;}
     observe(runtime, progress)?;
     result.map_err(Error::Mission)
 }
+
+fn actual_fire_body<'a>(bodies:&'a impl HostBodies,motion:&'a NativeMotion,key:Key)->Option<(&'a sop_core::driving::Car,&'a sop_core::support::Support)>{bodies.body(key).map(|b|(b.car,b.support)).or_else(||bodies.source_storage(key)).or_else(||match key{Key::City(id)=>motion.vehicle(id).map(|v|(&v.car,&v.support)),Key::Foreground=>None})}
+
+fn commit_ignition(epoch:u64,bodies:&mut impl HostBodies,motion:&mut NativeMotion,jobs:&mut dyn crate::native_mission_fire::FireJobs,proof:crate::native_mission_fire::Ignition)->Result<(),Error>{
+        let (_,support)=actual_fire_body(bodies,motion,proof.key).ok_or(Error::Mission(mission::Error::Unready("actual Fire ignition body")))?;let support=support.clone();
+        let car=if bodies.body(proof.key).is_some(){bodies.car_mut(proof.key)}else{match proof.key{Key::City(id)=>motion.vehicle_mut(id).map(|v|&mut v.car),Key::Foreground=>bodies.source_storage_car_mut(proof.key)}}.ok_or(Error::Mission(mission::Error::Unready("actual Fire mutable target")))?;
+        proof.validate(car).map_err(Error::Mission)?;jobs.preflight(epoch,proof.key,car,&support).map_err(Error::Mission)?;
+        if proof.raise{car.damage=car.damage.max(95.);}jobs.check(epoch,proof.key,car,&support).map_err(Error::Mission)?;
+Ok(())
+}
+#[cfg(test)]
+#[path="native_mission_fire_tests.rs"]
+mod fire_tests;

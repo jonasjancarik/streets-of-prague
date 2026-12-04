@@ -33,7 +33,9 @@ impl Note {
             | Event::TourDone { paid, .. }
             | Event::FetchDone { paid, .. }
             | Event::WreckDone { paid, .. }
-            | Event::GetawayDone { paid, .. } => Some(Self::Done { paid }),
+            | Event::GetawayDone { paid, .. }
+            | Event::AmbulanceDone { paid }
+            | Event::FireDone { paid } => Some(Self::Done { paid }),
             _ => None,
         }
     }
@@ -192,6 +194,7 @@ impl State {
                 let family = k.family.ok_or(Error::Invalid)?;
                 self.scratch[0].push_str(match family {
                     Family::Ambulance=>text(k.lang,"Ambulance control - job offer","Dispečink záchranky - nabídka práce"),
+                    Family::Fire=>text(k.lang,"Fire control - job offer","Hasičský dispečink - nabídka práce"),
                     Family::Getaway=>text(k.lang,"Venca from the Regulars - job offer","Venca od Štamgastů - nabídka práce"),
                     Family::Wreck => text(k.lang, "Jarka - job offer", "Jarka - nabídka práce"),
                     Family::Fetch => text(
@@ -244,6 +247,8 @@ impl State {
                             k.from, k.to
                         )
                     }
+                } else if family==Family::Fire {
+                    if cs{write!(self.text,"Poblíž místa {} hoří auto. Dojeď tam a uhas ho, než vybuchne.",k.from)}else{write!(self.text,"A car is on fire near {}. Get there and put it out before it blows up.",k.from)}
                 } else if family==Family::Ambulance {
                     if cs{write!(self.text,"Pacient čeká tady: {}. Potřebuje se dostat sem: {}.",k.from,k.to)}else{write!(self.text,"A patient is waiting at {} and has to get to {}.",k.from,k.to)}
                 } else if family==Family::Getaway {
@@ -288,6 +293,7 @@ impl State {
                 let title = match family {
                     Family::Taxi => text(k.lang, "Taxi fare", "Taxikaření"),
                     Family::Ambulance=>text(k.lang,"Patient run","Převoz pacienta"),
+                    Family::Fire=>text(k.lang,"Fire call","Výjezd k požáru"),
                     Family::Courier => text(k.lang, "Courier run", "Kurýrní zásilka"),
                     Family::Tour => text(k.lang, "Sightseeing tour", "Vyhlídková jízda"),
                     Family::Fetch => text(k.lang, "Bring a car", "Přivez auto"),
@@ -327,7 +333,7 @@ impl State {
                         .expect("String write"),
                         _ => return Err(Error::Invalid),
                     }
-                } else if step==0 && match family {Family::Wreck=>k.steps==2,Family::Getaway=>k.steps==4,Family::Taxi|Family::Ambulance|Family::Courier|Family::Fetch=>k.steps==3,Family::Tour=>false} {
+                } else if step==0 && match family {Family::Wreck|Family::Fire=>k.steps==2,Family::Getaway=>k.steps==4,Family::Taxi|Family::Ambulance|Family::Courier|Family::Fetch=>k.steps==3,Family::Tour=>false} {
                     self.text.push_str(title);
                 } else if family==Family::Getaway {
                     let phase=step-usize::from(k.steps==4);
@@ -337,6 +343,8 @@ impl State {
                         2=>write!(self.text,"{}{}",text(k.lang,"Drop Venca at ","Vysadit Vencu: "),k.to).expect("String write"),
                         _=>return Err(Error::Invalid),
                     }
+                } else if family==Family::Fire {
+                    if k.fetch_marked{self.text.push_str(text(k.lang,"Put the fire out with the water cannon","Uhas požár vodním dělem"));}else{write!(self.text,"{}{}",text(k.lang,"Drive to the fire near ","Dojeď k požáru poblíž: "),k.from).expect("String write");}
                 } else if family == Family::Wreck {
                     if k.fetch_marked { self.text.push_str(text(k.lang,"Set the marked car on fire", "Zapálit označené auto")); } else { write!(self.text,"{}{}",text(k.lang,"Find the car near ", "Najdi auto poblíž: "),k.from).expect("String write"); }
                 } else if family == Family::Fetch {
@@ -390,6 +398,7 @@ impl State {
                         match family {
                             Family::Taxi =>
                                 text(k.lang, "Pick up your fare at ", "Naber zákazníka: "),
+                            Family::Fire=>return Err(Error::Invalid),
                             Family::Ambulance=>text(k.lang,"Pick up the patient at ","Naber pacienta: "),
                             Family::Courier =>
                                 text(k.lang, "Pick up the parcel at ", "Vyzvedni balík: "),
@@ -405,6 +414,7 @@ impl State {
                         match family {
                             Family::Taxi =>
                                 text(k.lang, "Drive your fare to ", "Odvez zákazníka: "),
+                            Family::Fire=>return Err(Error::Invalid),
                             Family::Ambulance=>text(k.lang,"Take the patient to ","Odvez pacienta: "),
                             Family::Courier =>
                                 text(k.lang, "Bring the parcel to ", "Doruč balík: "),
@@ -682,6 +692,7 @@ fn failure(lang: Lang, f: Failure) -> &'static str {
             "Your passenger was knocked over",
             "Někdo ti srazil pasažéra",
         ),
+        Failure::FireExploded=>text(lang,"The car blew up before the fire was out","Auto vybuchlo dřív, než požár zhasl"),
         Failure::CarWreck => text(lang, "The car is a wreck", "Z auta je vrak"),
         Failure::Away => text(
             lang,

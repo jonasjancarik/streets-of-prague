@@ -234,6 +234,7 @@ impl State {
             .transpose()
             .map(Option::flatten)
     }
+    pub fn preflight_new_check(&self)->Result<(),NetworkError>{if self.entries.len()>=self.entries.capacity(){return Err(NetworkError::Limit("fire actual Source map capacity"));}Ok(())}
     pub fn check(&mut self, body: Body) -> Result<(), NetworkError> {
         body.validate()?;
         if body.state.needs_check() && !self.contains(body.key) {

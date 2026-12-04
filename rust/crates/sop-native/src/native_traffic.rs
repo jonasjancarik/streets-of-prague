@@ -872,6 +872,19 @@ impl NativeTraffic {
     #[cfg(feature="rapier-physics")]
     pub(crate) fn actor_held(&self,id:CityActorId)->bool{held(&self.held_mask,id)}
     pub(crate) fn retired_before_contacts(&self,id:CityActorId)->bool{held(&self.retired_mask,id)}
+    pub(crate) fn source_loose_retirement_ready(&self,vehicle:&CityVehicle)->Result<(),NetworkError>{
+        let id=vehicle.id();if !vehicle.has_city_owner(&self.ids)||self.vehicle(id).is_some()||self.retired_mask.get(id.slot() as usize).is_none(){return Err(NetworkError::Invalid("actual loose retirement identity/namespace"));}
+        let _query=self.query.try_borrow_mut().map_err(|_|NetworkError::Invalid("retirement during frozen query"))?;Ok(())
+    }
+    pub(crate) fn mark_source_loose_retired(&mut self,vehicle:&CityVehicle)->Result<(),NetworkError>{
+        self.source_loose_retirement_ready(vehicle)?;let id=vehicle.id();
+        if let Some(old)=self.retired_mask[id.slot() as usize]&&old!=id{
+            // Consume only an already-authenticated old retirement witness:
+            // remove its remaining query rows before reusing this paid slot.
+            self.snapshot.circles.retain(|c|c.body!=Some(BodyKey::City(old)));
+        }
+        self.retired_mask[id.slot() as usize]=Some(id);Ok(())
+    }
     pub fn poses(&self) -> &[Pose] {
         &self.poses
     }
@@ -2129,4 +2142,18 @@ mod r2_mover_tests {
             eprintln!("Traffic seal banks=1024+1024 actual Graph charge={}B header={}B; 1MiB constructor/drop PASS",R2Movers::bytes(),std::mem::size_of::<R2Movers>());
         }).unwrap().join().unwrap();
     }
+}
+#[cfg(test)]
+mod source_retirement_tests {
+ use super::*;
+ fn vehicle(graph:&DriveGraph,ids:&CityIds)->CityVehicle{CityVehicle::from_restored_four_wheel(graph.budget(),ids,Car::from_profile(sop_core::vehicle::profile(FourWheelClass::Van,None).unwrap(),0.,0.,0.).unwrap(),Default::default(),"#112233").unwrap()}
+ #[test]
+ fn source_loose_retirement_consumes_old_generation_query_rows_before_reusing_paid_witness(){
+  let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),4).unwrap();let mut traffic=NativeTraffic::new(&graph,ids.clone(),Limits{agents:4,..Default::default()}).unwrap();
+  let first=vehicle(&graph,&ids);let old=first.id();traffic.snapshot.car(&first.car,BodyKey::City(old),Some(0.),false,true).unwrap();traffic.mark_source_loose_retired(&first).unwrap();assert!(traffic.retired_before_contacts(old));drop(first);
+  let second=vehicle(&graph,&ids);let id=second.id();assert_eq!(id.slot(),old.slot());assert_ne!(id.generation(),old.generation());assert!(!traffic.retired_before_contacts(id));
+  traffic.snapshot.car(&second.car,BodyKey::City(id),Some(0.),false,true).unwrap();assert!(traffic.snapshot.circles.iter().any(|c|c.body==Some(BodyKey::City(old))));
+  traffic.mark_source_loose_retired(&second).unwrap();assert!(traffic.retired_before_contacts(id));assert!(!traffic.snapshot.circles.iter().any(|c|c.body==Some(BodyKey::City(old))));
+  let mut count=0;traffic.frozen_cars_near([0.,0.],8.,&mut |_|{count+=1;Ok(())}).unwrap();assert_eq!(count,0,"only authenticated actual retirements are absent from later Source queries");
+ }
 }

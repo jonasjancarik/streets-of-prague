@@ -83,6 +83,8 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
         Option<(Key, Snapshot)>,
         f64,
         &mut dyn FnMut() -> f64,
+        &mut native_fire_sources::Sources,
+        &mut native_fires::State,
     ) -> Result<HealthResult, NetworkError>,
 ) -> Result<bool> {
     if f.state.effects_finished == Some((f.epoch, f.stamp)) {
@@ -184,7 +186,7 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
                 f.motion,
                 current,
                 damage,
-                random
+                random,f.sources,f.fires
             )?,
             HealthResult::Hold
         ) {
@@ -216,7 +218,7 @@ pub(crate) fn update<H: HostBodies, W: Ground, E: native_fire::Environment>(
             f.motion,
             if occupied { None } else { current },
             damage,
-            random,
+            random,f.sources,f.fires,
         )?;
         match result {
             HealthResult::Ready { clear_air: true } => {

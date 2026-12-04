@@ -91,7 +91,7 @@ async function sourceIgnition(c){
 }
 function samePoint(a,b){return a?.length===2&&a[0]===b[0]&&a[1]===b[1];}
 
-export async function observeFire(c,validator){
+export async function observeFire(c,validator,options={}){
  const{call,step,shot,mark,walkTo,profile,data:mapData,index}=c;const ignition=await sourceIgnition(c);let s=await call({op:'status'});
  s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
  assert(!s.game.driving&&!s.game.boarding.play,'genuine burning-car exit failed');
@@ -123,6 +123,7 @@ export async function observeFire(c,validator){
  const tank=s.fire.cannon.tank;for(let n=0;n<30;n++){s=await pad(1<<5);owned(s,id);}s=await pad(0);
  assert(s.fire.cannon.tank<tank&&s.fire.cannon.jet===null,'ordinary held F did not consume and stop real water');
  await shot('fire-owned-third','third');s=await shot('fire-owned-eye','eye');serviceDents(s,s.fire.owned.draw_dents);await shot('fire-owned-overhead','overhead');
+ if(options.job)return{ignition,engine:id,crew:crewIds,job:await options.job(c,validator),genuine_brigade_theft_reused:true};
  const drivePreflight=medicalDriveTargets(mapData,index,s);drivePreflight.queries=[];let way;
  for(const {point:goal,edge}of drivePreflight.targets){
   let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:goal[0],y:goal[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);owned(s,id);}
