@@ -18,6 +18,14 @@ pub(crate) struct Entry {
     pub aircraft: Chopper,
     pub exploded: bool,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct Credit {
+    pub epoch: u32,
+    pub sequence: u64,
+    pub geometry: u64,
+    pub dt: f64,
+    pub controls: Option<air::Controls>,
+}
 struct Pad {
     point: [f64; 2],
     roof: bool,
@@ -27,10 +35,12 @@ struct Pad {
 struct Requested {
     key: Key,
     step: air::Step,
+    selected: bool,
 }
 struct Frame {
     epoch: u32,
     sequence: u64,
+    geometry: u64,
     dt: f64,
     controls: Option<air::Controls>,
     requested: Vec<Requested>,
@@ -49,12 +59,14 @@ pub(crate) struct State {
     frame: Option<Frame>,
     finished: Option<u64>,
     needed: Option<[[f64; 2]; 2]>,
+    park_needed: Option<[[f64; 2]; 2]>,
     _memory: GraphMemory,
 }
 impl State {
     pub(crate) fn new(epoch: u32, map: &Arc<MapIndex>, budget: &GraphBudget) -> Result<Self> {
         ensure!(epoch > 0, "player aircraft Source epoch");
-        let memory = budget.reserve_memory(size_of::<Self>() + 18 * size_of::<Pad>())?;
+        let memory = budget
+            .reserve_memory(size_of::<Self>() + 4 * size_of::<usize>() + 18 * size_of::<Pad>())?;
         let projection = map.projection()?;
         let mut pads = Vec::new();
         pads.try_reserve_exact(18)?;
@@ -81,6 +93,7 @@ impl State {
             frame: None,
             finished: None,
             needed: None,
+            park_needed: None,
             _memory: memory,
         })
     }
@@ -97,7 +110,7 @@ impl State {
         self.entries.iter().find(|e| e.key == key)
     }
     pub(crate) fn demand(&self) -> Option<[[f64; 2]; 2]> {
-        self.needed
+        self.needed.or(self.park_needed)
     }
     pub(crate) fn pending(&self) -> bool {
         self.frame.is_some()
@@ -128,6 +141,7 @@ impl State {
             .ok_or_else(|| anyhow::anyhow!("aircraft storage arithmetic"))?;
         let bytes = capacity
             .checked_mul(size_of::<Entry>())
+            .and_then(|n| n.checked_add(2 * size_of::<usize>()))
             .ok_or_else(|| anyhow::anyhow!("aircraft retained arithmetic"))?;
         let memory = match self.budget.reserve_memory(bytes) {
             Ok(memory) => memory,
@@ -155,6 +169,7 @@ impl State {
         if self.frame.is_some() {
             return Ok(false);
         }
+        self.park_needed = None;
         for index in 0..self.pads.len() {
             let point = self.pads[index].point;
             if self.pads[index].waiting.is_some_and(|key| {
@@ -181,6 +196,14 @@ impl State {
             }
             if !world.ready(point[0], point[1]) {
                 continue;
+            }
+            let bounds = [
+                [point[0] - 8., point[1] - 8.],
+                [point[0] + 8., point[1] + 8.],
+            ];
+            if !world.ready_region(bounds) {
+                self.park_needed = Some(bounds);
+                return Ok(false);
             }
             let z = if self.pads[index].roof {
                 world.rooftop_at(point[0], point[1])
@@ -254,18 +277,22 @@ impl State {
     }
     pub(crate) fn prepare(
         &mut self,
-        epoch: u32,
-        sequence: u64,
-        dt: f64,
-        controls: Option<air::Controls>,
+        credit: Credit,
         world: &impl Ground,
+        mut relevant: impl FnMut(Key, Snapshot) -> Result<bool, air::Error>,
         mut sweep: impl FnMut(
             Key,
-            Snapshot,
-            [f64; 3],
-            [f64; 3],
+            air::BodyPose,
+            air::BodyPose,
         ) -> Result<Option<air::Sweep>, air::Error>,
     ) -> Result<bool> {
+        let Credit {
+            epoch,
+            sequence,
+            geometry,
+            dt,
+            controls,
+        } = credit;
         ensure!(
             epoch == self.epoch && sequence > 0 && dt > 0. && dt <= 0.05,
             "actual aircraft fixed credit"
@@ -274,9 +301,14 @@ impl State {
             self.finished != Some(sequence),
             "aircraft Source frame already consumed"
         );
-        ensure!(!self.entries.iter().any(|e| e.exploded), "unconsumed actual aircraft wreck transition");
+        ensure!(
+            !self.entries.iter().any(|e| e.exploded),
+            "unconsumed actual aircraft wreck transition"
+        );
         if self.frame.is_none() {
-            let bytes = size_of::<Frame>() + self.entries.len() * size_of::<Requested>();
+            let bytes = size_of::<Frame>()
+                + 2 * size_of::<usize>()
+                + self.entries.len() * size_of::<Requested>();
             let memory = match self.budget.reserve_memory(bytes) {
                 Ok(memory) => memory,
                 Err(sop_core::network::NetworkError::Limit(_)) => return Ok(false),
@@ -291,6 +323,7 @@ impl State {
             self.frame = Some(Frame {
                 epoch,
                 sequence,
+                geometry,
                 dt,
                 controls,
                 requested,
@@ -306,17 +339,51 @@ impl State {
                 && same_controls(frame.controls, controls),
             "retained actual aircraft credit"
         );
+        if frame.geometry != geometry {
+            // Static publication can complete during an IO hold. Re-evaluate
+            // pure casts against that real owner with the SAME before/control
+            // credit; no Source timer, RNG or actual movement has advanced.
+            frame.requested.clear();
+            frame.next = 0;
+            frame.geometry = geometry;
+        }
         while frame.next < self.entries.len() {
             let e = &self.entries[frame.next];
             let before = e.aircraft.snapshot();
+            let selected = if before.wrecked {
+                false
+            } else if Some(e.key) == self.occupied || !before.resting {
+                true
+            } else {
+                match relevant(e.key, before) {
+                    Ok(selected) => selected,
+                    Err(air::Error::Waiting(point)) => {
+                        self.needed = Some([
+                            [point[0] - 8., point[1] - 8.],
+                            [point[0] + 8., point[1] + 8.],
+                        ]);
+                        return Ok(false);
+                    }
+                    Err(error) => anyhow::bail!("actual aircraft query relevance: {error:?}"),
+                }
+            };
             match e.aircraft.request(
                 dt,
                 (Some(e.key) == self.occupied).then_some(controls).flatten(),
                 world,
-                |from, to| sweep(e.key, before, from, to),
+                |from, to| {
+                    if !selected {
+                        return Err(air::Error::Invalid);
+                    }
+                    sweep(e.key, from, to)
+                },
             ) {
                 Ok(step) => {
-                    frame.requested.push(Requested { key: e.key, step });
+                    frame.requested.push(Requested {
+                        key: e.key,
+                        step,
+                        selected,
+                    });
                     frame.next += 1;
                 }
                 Err(air::Error::Waiting(point)) => {
@@ -332,10 +399,18 @@ impl State {
         self.needed = None;
         Ok(true)
     }
-    pub(crate) fn requests(&self) -> impl Iterator<Item = (Key, Snapshot)> + '_ {
+    pub(crate) fn requests(&self) -> impl Iterator<Item = (Key, Snapshot, Snapshot)> + '_ {
+        self.frame.iter().flat_map(|f| {
+            f.requested
+                .iter()
+                .filter(|r| r.selected)
+                .map(|r| (r.key, r.step.before(), r.step.snapshot()))
+        })
+    }
+    pub(crate) fn geometry_current(&self, revision: u64) -> bool {
         self.frame
-            .iter()
-            .flat_map(|f| f.requested.iter().map(|r| (r.key, r.step.snapshot())))
+            .as_ref()
+            .is_some_and(|f| f.geometry == revision && f.next == self.entries.len())
     }
     pub(crate) fn commit(
         &mut self,
@@ -358,7 +433,11 @@ impl State {
             ensure!(
                 entry.key == request.key
                     && entry.aircraft.accepts(&request.step)
-                    && readback(entry.key, request.step.snapshot()),
+                    && if request.selected {
+                        readback(entry.key, request.step.snapshot())
+                    } else {
+                        request.step.before().body_pose() == request.step.snapshot().body_pose()
+                    },
                 "aircraft same-body Scene readback"
             );
         }
@@ -389,16 +468,32 @@ impl State {
             .map_err(|e| anyhow::anyhow!("aircraft actual impact: {e:?}"))
     }
     pub(crate) fn hit(&mut self, key: Key, points: f64) -> Result<()> {
-        ensure!(self.frame.is_none(), "aircraft health before Source pose publication");
-        let entry = self.entries.iter_mut().find(|e| e.key == key)
+        ensure!(
+            self.frame.is_none(),
+            "aircraft health before Source pose publication"
+        );
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| e.key == key)
             .ok_or_else(|| anyhow::anyhow!("aircraft actual health owner absent"))?;
-        entry.aircraft.hit(points).map_err(|e| anyhow::anyhow!("aircraft actual health: {e:?}"))
+        entry
+            .aircraft
+            .hit(points)
+            .map_err(|e| anyhow::anyhow!("aircraft actual health: {e:?}"))
     }
     pub(crate) fn consume_explosion(&mut self, key: Key) -> Result<()> {
-        let entry = self.entries.iter_mut().find(|e| e.key == key)
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| e.key == key)
             .ok_or_else(|| anyhow::anyhow!("aircraft actual wreck owner absent"))?;
-        ensure!(entry.exploded && entry.aircraft.snapshot().wrecked, "actual once-only aircraft wreck transition");
-        entry.exploded = false; Ok(())
+        ensure!(
+            entry.exploded && entry.aircraft.snapshot().wrecked,
+            "actual once-only aircraft wreck transition"
+        );
+        entry.exploded = false;
+        Ok(())
     }
 }
 fn same_controls(a: Option<air::Controls>, b: Option<air::Controls>) -> bool {

@@ -171,6 +171,45 @@ mod wire_poles;
 #[path="lamp_posts.rs"]
 mod lamp_posts;
 impl State {
+    pub fn player_air_geometry_revision(&self)->Option<u64>{self.scene.as_deref().map(Scene::player_air_geometry_revision)}
+    pub fn retire_player_air(&mut self,key:sop_core::helicopter::Key)->Result<bool>{
+        let Some(scene)=self.scene.as_deref_mut()else{return Ok(true);};
+        scene.retire_player_air(self.epoch,key).map_err(|e|anyhow::anyhow!("actual aircraft Source retirement: {e:?}"))
+    }
+    pub fn prepare_player_air_body(&mut self,cache:&Cache<PreparedTile>,
+        source:&sop_world::models::police_air::PreparedPoliceAir,
+        body:&sop_world::models::police_air::BodySource)->Result<bool>{
+        ensure!(self.r2_requested,"player aircraft requires the actual R2 Scene");
+        let Some(scene)=self.scene.as_deref_mut()else{return Ok(false);};
+        if scene.player_air_body_ready(self.epoch,source,body){return Ok(true);}
+        if scene.r2_pending_contacts(){return Ok(false);}
+        ensure!(self._charge.as_ref().is_some_and(|p|cache.owns_temporary_cpu(p)),"player aircraft same-cache prepaid Scene");
+        let Some(_staging)=cache.reserve_temporary_cpu(Scene::player_air_cook_bytes())else{return Ok(false);};
+        scene.prepare_player_air_body(self.epoch,source,body).map_err(|e|anyhow::anyhow!("actual aircraft body hull: {e:?}"))?;
+        Ok(true)
+    }
+    pub fn player_air_relevant(&self,key:sop_core::helicopter::Key,point:[f64;2])->Result<bool>{
+        let scene=self.scene.as_deref().context("aircraft query Scene absent")?;
+        scene.player_air_relevant(self.epoch,self.r2_next_sequence()?,key,point)
+            .map_err(|e|anyhow::anyhow!("aircraft real query union: {e:?}"))
+    }
+    pub fn cast_player_air(&self,key:sop_core::helicopter::Key,
+        from:sop_core::helicopter::BodyPose,to:sop_core::helicopter::BodyPose)
+        ->Result<Option<sop_core::helicopter::Sweep>,sop_core::helicopter::Error>{
+        use crate::native_physics::Error as PhysicsError;
+        use sop_core::helicopter::Error as AirError;
+        let Some(scene)=self.scene.as_deref()else{return Err(AirError::Waiting([from.point[0],from.point[1]]));};
+        scene.cast_player_air(self.epoch,key,from,to).map_err(|error|match error{
+            PhysicsError::Support(tile)=>{
+                let map=self.map.as_ref().expect("Scene owns its map");
+                AirError::Waiting([(f64::from(tile.0)+0.5)*map.tile-map.origin[0],(f64::from(tile.1)+0.5)*map.tile-map.origin[1]])
+            }
+            _=>AirError::Invalid,
+        })
+    }
+    pub fn player_air_readback(&self,key:sop_core::helicopter::Key,expected:sop_core::helicopter::Snapshot)->bool{
+        self.scene.as_deref().is_some_and(|s|s.player_air_readback(self.epoch,s.steps(),key,expected))
+    }
     fn reclaim_scene_credit(&mut self)->Result<()>{
         if self.scene.is_some()&&let(Some(scope),Some(current))=(&self.map_scope,&self._charge)&&let Some(reserved)=scope.reclaim_scene_credit(current)?{self._charge=Some(reserved);}
         Ok(())

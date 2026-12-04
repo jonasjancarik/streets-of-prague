@@ -32,6 +32,7 @@ fn source_street_views_compose_aim_strafe_and_deferred_look() {
         g.walker.down = c.down;
         if c.flight {
             g.walker.flight = Some(sop_core::flight::Flight {
+                helicopter:false,
                 height: 10.,
                 peak: 10.,
                 vz: 1.,

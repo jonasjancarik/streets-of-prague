@@ -1,5 +1,6 @@
-//! Source people.ts ledge takeoff/freefall/wing equations. Helicopter ejection
-//! and its nearest-bank search require their own producer and are not synthesized.
+//! Source people.ts ledge/helicopter takeoff, freefall and wing equations.
+//! The Native host resolves a helicopter splash's real nearest-bank request
+//! before publishing its retained candidate; no bank is fabricated here.
 use crate::{
     driving::Controls,
     interaction::distance,
@@ -18,6 +19,8 @@ pub struct Flight {
     pub from_x: f64,
     pub from_y: f64,
     pub deck: i32,
+    #[serde(default)]
+    pub helicopter: bool,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,6 +46,10 @@ pub struct PlayerOutcomes {
     pub landed: bool,
     pub splash: bool,
     pub hurt_points: f64,
+    /// Actual attempted splash point for Source's nearestWalkable200 dry-bank
+    /// query. The candidate already retains the real boarding fallback.
+    #[serde(default)]
+    pub helicopter_splash: Option<[f64; 2]>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct MotionOptions {
@@ -62,6 +69,60 @@ fn water_surface(world: &impl Ground, x: f64, y: f64) -> Result<f64, Waiting> {
     if h.is_finite() { Ok(h) } else { Err([x, y]) }
 }
 impl Walker {
+    pub fn jump_from_helicopter(
+        &mut self,
+        world: &impl Ground,
+        support: &mut Support,
+        c: crate::helicopter::Snapshot,
+    ) -> Result<(), crate::helicopter::Error> {
+        use crate::helicopter::Error;
+        if !c.validate() || c.wrecked || self.flight.is_some() {
+            return Err(Error::Invalid);
+        }
+        let left = [-c.heading.sin(), c.heading.cos()];
+        let mut point = c.point;
+        let mut side = 0.;
+        for k in [1., -1.] {
+            let p = [c.point[0] + k * left[0] * 2., c.point[1] + k * left[1] * 2.];
+            ready(world, p[0], p[1]).map_err(Error::Waiting)?;
+            let roof = world.rooftop_at(p[0], p[1]);
+            let landing = support::landing(world, p[0], p[1], c.z);
+            if !roof.is_finite() || !landing.height.is_finite() {
+                return Err(Error::Waiting(p));
+            }
+            if roof >= c.z || landing.height >= c.z {
+                continue;
+            }
+            point = p;
+            side = k;
+            break;
+        }
+        let flight = Flight {
+            height: c.z + 0.8,
+            peak: c.z + 0.8,
+            vz: c.vz,
+            inflation: 0.,
+            open: false,
+            from_x: self.x,
+            from_y: self.y,
+            deck: support.level.unwrap_or(0),
+            helicopter: true,
+        };
+        self.x = point[0];
+        self.y = point[1];
+        self.h = c.heading;
+        self.vx = c.velocity[0] + left[0] * side * 2.;
+        self.vy = c.velocity[1] + left[1] * side * 2.;
+        self.perch = 0.;
+        self.side = 0.;
+        self.speed = 0.;
+        self.down = 0.;
+        self.flight = Some(flight);
+        self.flight_pose = FlightPose::default();
+        *support = Support::default();
+        self.animation.play(Clip::Jump, true, 0.);
+        Ok(())
+    }
     pub fn end_flight(&mut self) {
         self.flight = None;
         self.z = 0.;
@@ -81,6 +142,21 @@ impl Walker {
         blocked: impl Fn(f64, f64) -> bool,
         options: MotionOptions,
     ) -> PlayerOutcomes {
+        self.try_update_world(dt, ctl, support, world, blocked, options)
+            .unwrap_or_default()
+    }
+    /// The same Source policy with an explicit chosen-query readiness result.
+    /// Rollback remains local and complete; retained Native requests can wait
+    /// before the sole Scene step without advancing the actual Walker twice.
+    pub fn try_update_world(
+        &mut self,
+        dt: f64,
+        ctl: Controls,
+        support: &mut Support,
+        world: &impl Ground,
+        blocked: impl Fn(f64, f64) -> bool,
+        options: MotionOptions,
+    ) -> Result<PlayerOutcomes, Waiting> {
         let previous = self.clone();
         let previous_support = support.clone();
         let result = (|| {
@@ -122,6 +198,10 @@ impl Walker {
                 }
                 PlayerOutcomes::default()
             };
+            // The retained helicopter candidate has not chosen its actual dry
+            // bank yet. Do not query/place the old boarding fallback early:
+            // Source searches first, and needs that fallback only on failure.
+            if outcomes.helicopter_splash.is_some(){return Ok(outcomes);}
             ready(world, self.x, self.y)?;
             support.track(world, self.x, self.y);
             let ground = support.view(world).height(self.x, self.y);
@@ -132,11 +212,11 @@ impl Walker {
             Ok(outcomes)
         })();
         match result {
-            Ok(events) => events,
-            Err(_point) => {
+            Ok(events) => Ok(events),
+            Err(point) => {
                 *self = previous;
                 *support = previous_support;
-                PlayerOutcomes::default()
+                Err(point)
             }
         }
     }
@@ -187,6 +267,7 @@ impl Walker {
                 from_x: self.x,
                 from_y: self.y,
                 deck,
+                helicopter: false,
             });
             self.x = x;
             self.y = y;
@@ -274,15 +355,18 @@ impl Walker {
             self.end_flight();
             outcomes.landed = true;
             let level = if wet {
-                ready(world, f.from_x, f.from_y)?;
+                if !f.helicopter {ready(world, f.from_x, f.from_y)?;}
                 self.x = f.from_x;
                 self.y = f.from_y;
                 outcomes.splash = true;
+                if f.helicopter {
+                    outcomes.helicopter_splash = Some([nx, ny]);
+                }
                 f.deck
             } else {
                 under.level
             };
-            support.place(world, self.x, self.y, level);
+            if outcomes.helicopter_splash.is_none(){support.place(world, self.x, self.y, level);}
             self.speed = 0.;
             self.side = 0.;
             self.vx = 0.;

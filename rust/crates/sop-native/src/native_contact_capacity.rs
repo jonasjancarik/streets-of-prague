@@ -27,7 +27,10 @@ pub const FUNICULAR_PARTS: usize = 4;
 ///37 real routes can hold442 simultaneous scheduled vehicles. Reserve their
 /// actual three logical bodies; runtime selects only the required whole union.
 pub const TRAM_PARTS:usize=sop_core::trams::MAX_TRAMS*3;
-pub const PROXY_ACTORS: usize = ACTORS + FUNICULAR_PARTS+TRAM_PARTS;
+/// Local query bodies, independent of the growable logical Source aircraft
+/// list. The complete air/car product shares the existing sparse pair bank.
+pub const PLAYER_AIR_QUERIES:usize=1024;
+pub const PROXY_ACTORS: usize = ACTORS + FUNICULAR_PARTS+TRAM_PARTS+PLAYER_AIR_QUERIES;
 /// Only actual car/car receipts enter NativeMotion. People, Walker and rail
 /// keep their separate consumers; Original and owned are additional real cars.
 pub const HOST_CAR_BODIES: usize = CARS + 2;
@@ -42,7 +45,7 @@ pub const SOLVER_PAIRS: usize = 32768;
 /// Each retained and transactional host table is fully charged. NativeMotion
 /// asserts this ceiling against its actual production Option<CarContact>.
 pub const HOST_CONTACT_RECORD_BYTES: usize = 128;
-pub const FOOTPRINTS: usize = 32 + 5 + ACTORS + FUNICULAR_PARTS+TRAM_PARTS;
+pub const FOOTPRINTS: usize = 32 + 5 + PROXY_ACTORS;
 // Actual production service Phase<4,16>600B +Phase<4,24>712B. This reservation
 // remains explicit until their owners are integrated, alongside a conservative
 //32KiB double charge for their otherwise Graph-owned wrappers.

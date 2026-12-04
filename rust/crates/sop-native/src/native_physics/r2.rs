@@ -49,6 +49,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     let bodies = limits.props + 1 + actors::PROXY_CAPACITY + 2;
     let colliders = limits.colliders + bodies;
     size_of::<R2>()
+        + size_of::<super::player_air::Hull>() + 2*size_of::<usize>()
         + Proxies::heap_capacity_bytes()
         + super::sparse_contacts::Budget::heap_capacity_bytes()
         + super::person_queries::Queries::capacity_bytes()
@@ -102,6 +103,14 @@ struct OwnedVehicle {
     birth:Option<super::ridden::Birth>,
     last: Option<Readback>,
 }
+impl R2 {
+    pub(super) fn player_air_body(&self,key:sop_core::helicopter::Key)->Option<Body>{
+        self.proxies.player_air_body(key)
+    }
+    pub(super) fn pending_sequence(&self,sequence:u64)->bool{
+        self.pending&&self.last_step==Some(sequence)
+    }
+}
 #[derive(Clone, Copy, serde::Serialize)]
 struct Readback {
     model: [[f64; 4]; 4],
@@ -125,6 +134,13 @@ fn readback(car: &Car) -> Result<Readback, Error> {
     })
 }
 impl Scene {
+    pub fn retire_player_air(&mut self,epoch:u64,key:sop_core::helicopter::Key)->Result<bool,Error>{
+        self.check_epoch(epoch)?;
+        if u64::from(key.epoch())!=epoch{return Err(Error::ForeignSource);}
+        let Some(r)=&mut self.r2 else{return Ok(true);};
+        if r.pending{return Ok(false);}
+        r.proxies.retire_player_air(&mut self.backend,key)
+    }
     /// Full logical civilians share this existing prepaid bound bank before
     /// the final solver admission. Current props, sleeping cars and real wheel
     /// rays remain covered; this performs no Rapier/control/effect update.
@@ -238,10 +254,15 @@ impl Scene {
     }
     pub fn set_r2_rail_footprints(&mut self,input:&actors::Inputs)->Result<(),Error>{
         let mut next=[None;actors::PROXY_CAPACITY];let mut n=0;
-        for s in input.iter(){if let Some(epoch)=match s.key{actors::Key::Funicular(k)=>Some(k.epoch()),actors::Key::Tram(k)=>Some(k.epoch()),_=>None}{
+        for s in input.iter(){if let Some(epoch)=match s.key{actors::Key::Funicular(k)=>Some(k.epoch()),actors::Key::Tram(k)=>Some(k.epoch()),actors::Key::PlayerAir(k)=>Some(k.epoch()),_=>None}{
             if u64::from(epoch)!=self.epoch||n==next.len(){return Err(Error::ForeignSource);}
-            let actors::Primitive::Box{half,offset}=s.primitive else{return Err(Error::ForeignSource);};
             let m=DMat4::from_cols_array_2d(&s.matrix);RigidPose::from_matrix(s.matrix)?;
+            if matches!(s.key,actors::Key::PlayerAir(_)){
+                let radius=self.player_air_hull.as_ref().ok_or(Error::ForeignSource)?.radius()+1.;
+                let c=m.w_axis.truncate();let to=c+DVec3::from_array(s.velocity)*DT;
+                next[n]=Some(pins::Footprint{bounds:[c.x.min(to.x)-radius,(-c.z).min(-to.z)-radius,c.x.max(to.x)+radius,(-c.z).max(-to.z)+radius]});n+=1;continue;
+            }
+            let actors::Primitive::Box{half,offset}=s.primitive else{return Err(Error::ForeignSource);};
             let c=m.transform_point3(DVec3::from_array(offset));
             let radius=DVec3::from_array(half).length()+1.;
             let v=DVec3::from_array(s.velocity);let angular=DVec3::from_array(s.angular_velocity).length();

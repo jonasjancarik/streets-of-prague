@@ -50,7 +50,7 @@ pub struct State {
     pub gpu_error: Option<String>,
     gpu_attempt: Option<sop_render::RendererOwner>,
     air_gpu_attempt:Option<(sop_render::RendererOwner,usize)>,
-    cpu: Option<TemporaryCpu>,
+    cpu: Option<Arc<TemporaryCpu>>,
     cpu_compact: bool,
     air_cpu:Option<TemporaryCpu>,
     air_inputs:Vec<sop_render::police_air::Instance>,
@@ -85,7 +85,7 @@ impl State {
         match result {
             Ok((assets, permit)) => {
                 self.assets = Some(assets);
-                self.cpu = Some(permit);
+                self.cpu = Some(Arc::new(permit));
                 self.cpu_compact = false;
                 self.error = None;
             }
@@ -94,6 +94,10 @@ impl State {
     }
     pub fn active(&self) -> bool {
         self.arrest.as_ref().is_some_and(|s| s.active())
+    }
+    pub(super) fn shared_air_assets(&self)->Option<(Arc<native_police_assets::Assets>,Arc<TemporaryCpu>)>{
+        if !self.cpu_compact{return None;}
+        Some((self.assets.as_ref()?.clone(),self.cpu.as_ref()?.clone()))
     }
     pub fn scripted(&self) -> bool {
         self.arrest.as_ref().is_some_and(|s| s.scripted())
@@ -791,7 +795,7 @@ impl App {
             return;
         };
         if !self.police.cpu_compact
-            && let Some(permit) = self.police.cpu.as_mut()
+            && let Some(permit) = self.police.cpu.as_mut().and_then(Arc::get_mut)
         {
             let bytes = assets.retained_bytes()+sop_render::police_cars::cpu_preparation_bytes(&assets.bodies)
                 + assets

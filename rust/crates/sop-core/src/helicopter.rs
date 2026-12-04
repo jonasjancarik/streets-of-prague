@@ -36,6 +36,21 @@ pub struct Controls {
     pub up: bool,
     pub down: bool,
 }
+/// Full authored body pose for the host's immutable convex-body cast. Keeping
+/// attitude here prevents a stationary yaw or bank from crossing a real wall.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyPose {
+    pub point: [f64; 3], // map X/Y, elevation
+    pub heading: f64,
+    pub pitch: f64,
+    pub roll: f64,
+}
+impl BodyPose {
+    fn at(mut self, point: [f64; 3]) -> Self {
+        self.point = point;
+        self
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
     pub point: Point,
@@ -55,6 +70,14 @@ pub struct Snapshot {
     pub impact_cooldown: f64,
 }
 impl Snapshot {
+    pub fn body_pose(self) -> BodyPose {
+        BodyPose {
+            point: [self.point[0], self.point[1], self.z],
+            heading: self.heading,
+            pitch: self.pitch,
+            roll: self.roll,
+        }
+    }
     pub fn speed(self) -> f64 {
         self.velocity[0].hypot(self.velocity[1])
     }
@@ -237,6 +260,9 @@ pub struct Step {
     pub exploded: bool,
 }
 impl Step {
+    pub fn before(&self) -> Snapshot {
+        self.before
+    }
     pub fn snapshot(&self) -> Snapshot {
         self.after
     }
@@ -273,7 +299,9 @@ impl Chopper {
     pub fn snapshot(&self) -> Snapshot {
         self.state
     }
-    pub fn accepts(&self, step: &Step) -> bool { self.state == step.before }
+    pub fn accepts(&self, step: &Step) -> bool {
+        self.state == step.before
+    }
     pub fn hit(&mut self, points: f64) -> Result<(), Error> {
         if !points.is_finite() {
             return Err(Error::Invalid);
@@ -306,7 +334,7 @@ impl Chopper {
         dt: f64,
         controls: Option<Controls>,
         world: &impl Ground,
-        mut sweep: impl FnMut([f64; 3], [f64; 3]) -> Result<Option<Sweep>, Error>,
+        mut sweep: impl FnMut(BodyPose, BodyPose) -> Result<Option<Sweep>, Error>,
     ) -> Result<Step, Error> {
         if !dt.is_finite()
             || !(0. ..=0.05).contains(&dt)
@@ -369,6 +397,15 @@ impl Chopper {
             }
         }
         h.heading += h.yaw_rate * dt;
+        if h.heading != self.state.heading
+            && sweep(self.state.body_pose(), h.body_pose())?
+                .map(Sweep::validate)
+                .transpose()?
+                .is_some()
+        {
+            h.heading = self.state.heading;
+            h.yaw_rate = 0.;
+        }
         let wanted = if lift {
             if ctl.up {
                 9.
@@ -395,7 +432,10 @@ impl Chopper {
             let from = [h.point[0], h.point[1], h.z];
             let to = [next[0], next[1], h.z];
             if source_hits(world, h, next)?
-                || sweep(from, to)?.map(Sweep::validate).transpose()?.is_some()
+                || sweep(h.body_pose().at(from), h.body_pose().at(to))?
+                    .map(Sweep::validate)
+                    .transpose()?
+                    .is_some()
             {
                 impact = impact.max(h.velocity[axis].abs());
                 h.velocity[axis] *= -0.2;
@@ -407,8 +447,8 @@ impl Chopper {
         let next_z = h.z + h.vz * dt;
         let vertical_hit = if next_z != from_z {
             sweep(
-                [h.point[0], h.point[1], from_z],
-                [h.point[0], h.point[1], next_z],
+                h.body_pose().at([h.point[0], h.point[1], from_z]),
+                h.body_pose().at([h.point[0], h.point[1], next_z]),
             )?
             .map(Sweep::validate)
             .transpose()?
@@ -459,10 +499,20 @@ impl Chopper {
             if !flying && h.z == ground && h.speed() < 0.05 {
                 h.resting = true;
             }
+            let before_attitude = h.body_pose();
             h.pitch = -0.25
                 * ((h.velocity[0] * fx + h.velocity[1] * fy) / TOP).clamp(-1., 1.)
                 * if low { 0. } else { 1. };
             h.roll = (-h.yaw_rate * h.speed() * 0.02).clamp(-0.35, 0.35);
+            if (h.pitch != before_attitude.pitch || h.roll != before_attitude.roll)
+                && sweep(before_attitude, h.body_pose())?
+                    .map(Sweep::validate)
+                    .transpose()?
+                    .is_some()
+            {
+                h.pitch = before_attitude.pitch;
+                h.roll = before_attitude.roll;
+            }
         }
         if !h.validate() {
             return Err(Error::Invalid);

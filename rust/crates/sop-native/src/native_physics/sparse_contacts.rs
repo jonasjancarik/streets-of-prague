@@ -17,6 +17,8 @@ pub struct Counts {
     pub proxies: usize,
     pub solver: usize,
     pub host: usize,
+    /// Included in solver's shared reservation; these perform no solver push.
+    pub aircraft_queries: usize,
     pub ccd_substeps: usize,
     pub bounded_soft_sweeps: usize,
 }
@@ -73,7 +75,7 @@ pub(super) fn collider_aabb(b: &Backend, body: Body, pose: Option<Pose>, primiti
     let rb = &b.world.bodies[body.body];
     let body_pose = pose.unwrap_or(*rb.position());
     let position = body_pose * *c.position_wrt_parent().ok_or(Error::Backend)?;
-    if primitive_only && c.shape().as_cuboid().is_none() && c.shape().as_capsule().is_none() {
+    if primitive_only && c.shape().as_cuboid().is_none() && c.shape().as_capsule().is_none() && c.shape().as_cylinder().is_none() {
         return Err(Error::ForeignSource);
     }
     let mut aabb = c
@@ -136,6 +138,7 @@ impl Budget {
             proxies: self.bounds.len() - dynamic,
             solver: 0,
             host: 0,
+            aircraft_queries: 0,
             ccd_substeps: b.world.integration_parameters.max_ccd_substeps,
             bounded_soft_sweeps: self
                 .bounds
@@ -151,7 +154,8 @@ impl Budget {
             for (j, other) in self.bounds.iter().enumerate().skip(i + 1) {
                 // Existing cached/sleeping pairs are included even when their
                 // conservative AABBs ceased overlapping; no unknown pair is skipped.
-                if a.aabb.intersects(&other.aabb)
+                if matches!(other.key,Key::PlayerAir(_))
+                    || a.aabb.intersects(&other.aabb)
                     || b.world
                         .narrow_phase
                         .contact_pair(a.collider, other.collider)
@@ -159,10 +163,24 @@ impl Budget {
                 {
                     potential([i as u16, j as u16]);
                     out.solver += 1;
+                    if matches!(other.key,Key::PlayerAir(_)){out.aircraft_queries+=1;}
                     if matches!(other.key, Key::Car(Some(_))) {
                         out.host += 1;
                     }
                 }
+            }
+        }
+        // Source tests helicopter/car contacts AFTER movement. Every actual
+        // car/air query pair is reserved, independent of pre-solve distance,
+        // so an earlier car impulse cannot create an unreserved late pair.
+        // Legacy car proxies share the same union; other kinematic pairs do
+        // not participate in this query-only Source interaction.
+        for (i,_) in self.bounds.iter().enumerate().skip(dynamic).filter(|(_,a)|matches!(a.key,Key::PlayerAir(_))) {
+            for (j,_) in self.bounds.iter().enumerate().skip(dynamic).filter(|(_,a)|matches!(a.key,Key::Car(_))) {
+                potential([i.min(j) as u16,i.max(j) as u16]);
+                out.solver+=1;
+                out.aircraft_queries+=1;
+                if out.solver>actors::contact_capacity::SOLVER_PAIRS{return out;}
             }
         }
         out
