@@ -24,6 +24,8 @@ export function p2Clock(line){
  const period=2*(75+length/2.4+2.4/.25),start=line.hours[0]*3600;
  return start+Math.floor((43200-start)/period)*period+5;
 }
+export function checkStock(s){if(s.startup_stock){assert(s.startup_stock.committed&&s.startup_stock.foot);assert.equal(s.startup_stock.epoch,s.pause_menu.scene_epoch);assert.equal(s.police.body_presence.original,!s.startup_stock.omitted,'whole-scene stock follows actual Source constructor/omission');}else assert.equal(s.police.body_presence.original,true,'legacy whole-scene Source startup stock');}
+export function sourceRestoreData(actual,saved){assert(actual&&Number.isFinite(actual.at)&&actual.at>=saved.at);const{at:actualAt,...a}=actual,{at:savedAt,...b}=saved;assert.deepEqual(a,b,'menu autosave changed Source data beyond its new capture timestamp');}
 export async function observeFerry({call,step,mark,shot,pauseResume,saveMidRide}){
  let s=await call({op:'status'});ferry(s);
  // This authored bank has no isolated-tile WalkingWay. Use the same Eye
@@ -53,5 +55,5 @@ export async function observeFerry({call,step,mark,shot,pauseResume,saveMidRide}
  mark('ferry-p2-source-bank-alighting',s);await shot('ferry-p2-podhori-eye','eye');await shot('ferry-p2-podhori-top','overhead');
  return{completed:true,ferry:1,line:'P2',day:338,waiting_real_ticks:waiting,ride_real_ticks:frames,expected_money:money-46,landing:l,mid_ride_source_save:true,source_restore_uses_nearest_walkable_150m:true,performance_qualified:false,audio_output_checked:false};
 }
-export function selfTest(){const line={ref:'P2',allYear:true,hours:[5.47,22],legs:[[[0,0],[164.201888143903,0]]]};assert(p2Clock(line)>42800&&p2Clock(line)<=43205);assert.deepEqual(P2_START,[P2_SHORE[0],P2_SHORE[1]+5]);assert.throws(()=>p2Clock({...line,allYear:false}));}
+export function selfTest(){const line={ref:'P2',allYear:true,hours:[5.47,22],legs:[[[0,0],[164.201888143903,0]]]};assert(p2Clock(line)>42800&&p2Clock(line)<=43205);assert.deepEqual(P2_START,[P2_SHORE[0],P2_SHORE[1]+5]);assert.throws(()=>p2Clock({...line,allYear:false}));const saved={at:1,lon:14,lat:50,car:null,clock:43200};sourceRestoreData({...saved,at:2},saved);assert.throws(()=>sourceRestoreData({...saved,at:2,lon:15},saved));const state={startup_stock:{committed:true,foot:true,epoch:3,omitted:true},pause_menu:{scene_epoch:3},police:{body_presence:{original:false}}};checkStock(state);assert.throws(()=>checkStock({...state,police:{body_presence:{original:true}}}));}
 
