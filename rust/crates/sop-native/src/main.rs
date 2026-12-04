@@ -1799,16 +1799,16 @@ impl App {
         foot: [f64; 2],
     ) -> Result<()> {
         if resume.weather_requires_picture() {self.require_weather_picture()?;}
-        // Reserve the fresh non-persisted book before candidate body adoption
-        // and exact auto write. Refusal preserves the complete live rental scene.
-        let fresh_shared_bikes=self.fresh_shared_book()?;
         let mission_seed = resume.mission_seed();
         if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Taxi) {
             self.require_taxi_missions(mission_seed)?;
         }
-        let mut source_cold=self.source_crowd.cold.take();
-        let candidate_ids=if let Some(cold)=&source_cold {Some(cold.ids.clone())}
+        let candidate_ids=if let Some(cold)=&self.source_crowd.cold {Some(cold.ids.clone())}
             else if let Some(stream)=&self.streaming {Some(self.fresh_city_ids(stream.navigation.drive.budget())?)}else{None};
+        // Prepay the fresh book against the SAME candidate city before taking
+        // constructor state, adopting a body or writing the selected auto save.
+        let fresh_shared_bikes=self.fresh_shared_book(candidate_ids.as_ref())?;
+        let mut source_cold=self.source_crowd.cold.take();
         let mvp = self.mvp.as_ref().context("resume model not ready")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let mut game = Game::default();
@@ -1870,7 +1870,7 @@ impl App {
             let assets=self.police.assets.as_ref().context("saved Police bank preparing")?;
             anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.police_cars_ready(&assets.bodies)),"saved Police GPU preparing");
             let graph=&self.streaming.as_ref().context("saved Police actual map")?.navigation.drive;
-            let ids=match &self.city_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};self.city_ids=Some(ids.clone());
+            let ids=match &candidate_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};
             let c=native_police_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&assets.bodies)?;
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
         }else if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Fire){
@@ -2092,6 +2092,7 @@ impl App {
         Ok(())
     }
     fn maybe_commit_menu_load(&mut self) -> Result<()> {
+        if let Some(c)=&self.menu_candidate&&let Some(book)=&c.shared_bikes{anyhow::ensure!(c.ids.as_ref().is_some_and(|ids|book.owns_city(ids)),"saved candidate shared-bike identity owner mismatch before write");}
         if self.menu_candidate.as_ref().is_some_and(|c|!c.write_started){
             if !self.poll_candidate_population()? {return Ok(());}
             let candidate=self.menu_candidate.as_mut().unwrap();
