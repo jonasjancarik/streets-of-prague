@@ -1,5 +1,8 @@
 //! PRIVATE isolated source comparison; never installs or hides coarse geometry.
 //! CPU --plan; device access requires root serialized lease --gpu-authorized.
+#[allow(dead_code)] // Same cold acknowledgement used by the included mip producer.
+#[path = "../src/gpu_ready.rs"]
+mod gpu_ready;
 #[path = "support/stone_backend.rs"]
 mod backend;
 #[path = "../src/building_plaster_base.rs"]

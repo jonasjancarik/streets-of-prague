@@ -36,6 +36,9 @@ pub enum SourceProfile {
     BaseLightingNoPost,
     BaseLightingAtmosphereNoPost,
 }
+/// Explicit retained actor contract; Native callers keep the strict default.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum SourceActors {NativeDetailed,PortableCanonical}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputFormat {
     Bgra8Unorm,
@@ -474,6 +477,7 @@ pub struct ReadySourceScene {
     generation: u64,
     profile: SourceProfile,
     samples: u32,
+    actors:SourceActors,
     _empty_layout: wgpu::BindGroupLayout,
     empty: wgpu::BindGroup,
     world: [wgpu::RenderPipeline; 2],
@@ -481,12 +485,12 @@ pub struct ReadySourceScene {
     pub(crate) chip_vertices:wgpu::Buffer,
     area_world:[wgpu::RenderPipeline;2],
     actor: wgpu::RenderPipeline,
-    shadow_canopy:wgpu::RenderPipeline,shadow_actor:wgpu::RenderPipeline,shadow_hatch:wgpu::RenderPipeline,shadow_avatar:[wgpu::RenderPipeline;2],shadow_traffic:Option<wgpu::RenderPipeline>,
+    shadow_canopy:wgpu::RenderPipeline,shadow_actor:wgpu::RenderPipeline,shadow_hatch:Option<wgpu::RenderPipeline>,shadow_avatar:Option<[wgpu::RenderPipeline;2]>,shadow_traffic:Option<wgpu::RenderPipeline>,
     traffic: Option<wgpu::RenderPipeline>,
     canopy: [wgpu::RenderPipeline; 2],
     tunnel: [wgpu::RenderPipeline; 2],
-    hatch: [wgpu::RenderPipeline; 2],
-    avatar: [wgpu::RenderPipeline; 2],
+    hatch: Option<[wgpu::RenderPipeline; 2]>,
+    avatar: Option<[wgpu::RenderPipeline; 2]>,
     output: [wgpu::RenderPipeline; 2],
     fade: [wgpu::RenderPipeline; 2],
     hud: [wgpu::RenderPipeline; 2],
@@ -499,6 +503,7 @@ impl ReadySourceScene {
     pub(super) fn city_token(&self) -> &Arc<()> {
         &self.token
     }
+    pub const fn actor_contract(&self)->SourceActors {self.actors}
     pub const fn sample_count(&self) -> u32 {
         self.samples
     }
@@ -700,6 +705,9 @@ impl Renderer {
         initial: &SourceFramePacket,
         samples: u32,
     ) -> Result<ReadySourceScene> {
+        self.prepare_source_scene_with_actors(profile,initial,samples,SourceActors::NativeDetailed).await
+    }
+    pub async fn prepare_source_scene_with_actors(&self,profile:SourceProfile,initial:&SourceFramePacket,samples:u32,actors:SourceActors)->Result<ReadySourceScene>{
         validate_samples(samples)?;
         validate_multisample_formats(
             self.adapter.get_texture_format_features(SCENE_FORMAT),
@@ -731,14 +739,13 @@ impl Renderer {
             None
         };
         let shared_layout = atmosphere.map_or_else(|| light.layout(), |a| &a.layout);
-        let hatch = self
-            .hatch
-            .as_ref()
-            .context("source formed Phong hatch not installed")?;
-        let avatar = self
-            .detailed_avatar
-            .as_ref()
-            .context("source detailed avatar/phone not installed")?;
+        let (hatch,avatar)=match actors {
+            SourceActors::NativeDetailed=>(Some(self.hatch.as_ref().context("source formed Phong hatch not installed")?),Some(self.detailed_avatar.as_ref().context("source detailed avatar/phone not installed")?)),
+            SourceActors::PortableCanonical=>{
+                ensure!(self.hatch.is_none()&&self.detailed_avatar.is_none()&&self.actors.len()==2&&self.actors[0].source_actions&&!self.actors[1].source_actions,"portable Source requires the actual canonical avatar/car pair");
+                (None,None)
+            }
+        };
         let canopy = self.canopy.as_ref().context("source canopy not prepared")?;
         let tunnel = self
             .tunnel_materials
@@ -749,7 +756,7 @@ impl Renderer {
             .as_ref()
             .context("source overhead avatar not prepared")?;
         ensure!(
-            self.actors.len() == 1 && self.actors[0].source_actions && self.hud.is_some(),
+            (actors==SourceActors::PortableCanonical || self.actors.len() == 1) && self.actors[0].source_actions && self.hud.is_some(),
             "source profile requires exact overhead avatar/HUD kit; generic fallback car not admitted"
         );
         validate_target_formats(
@@ -848,8 +855,8 @@ impl Renderer {
         let shadow=|module:usize,one:&wgpu::BindGroupLayout,two:&wgpu::BindGroupLayout,vs:&str,buffers:&[Option<wgpu::VertexBufferLayout<'static>>],cull,alpha|crate::sun_shadows::vertex_pipeline(&self.device,&modules[module],&[Some(&self.camera_layout),Some(one),Some(two),Some(shared_layout)],vs,buffers,cull,alpha);
         let shadow_canopy=shadow(2,&canopy.layout,&empty_layout,"vs_main",&[Some(mesh_buffer())],None,None);
         let shadow_actor=shadow(1,actor_layout,&empty_layout,"vs_main",&[Some(Actor::layout())],Some(wgpu::Face::Back),None);
-        let shadow_hatch=shadow(4,&hatch.layout,&empty_layout,"vs_main",&crate::hatch::vertex_layouts().map(Some),None,None);
-        let shadow_avatar=[false,true].map(|phone|shadow(5,&avatar.pose_layout,&avatar.material_layout,if phone{"vs_phone"}else{"vs_body"},&crate::avatar::vertex_layouts().map(Some),phone.then_some(wgpu::Face::Back),if phone{None}else{Some("fs_shadow")}));
+        let shadow_hatch=hatch.map(|hatch|shadow(4,&hatch.layout,&empty_layout,"vs_main",&crate::hatch::vertex_layouts().map(Some),None,None));
+        let shadow_avatar=avatar.map(|avatar|[false,true].map(|phone|shadow(5,&avatar.pose_layout,&avatar.material_layout,if phone{"vs_phone"}else{"vs_body"},&crate::avatar::vertex_layouts().map(Some),phone.then_some(wgpu::Face::Back),if phone{None}else{Some("fs_shadow")})));
         let shadow_traffic=self.city_cars.as_ref().map(|_|shadow(0,&empty_layout,&empty_layout,"vs_traffic",&crate::city_cars::vertex_layouts().map(Some),Some(wgpu::Face::Back),None));
         let triangles = wgpu::PrimitiveTopology::TriangleList;
         let le = wgpu::CompareFunction::LessEqual;
@@ -931,7 +938,7 @@ impl Renderer {
                 triangles,
             )
         });
-        let hatch_p = [false, true].map(|glass| {
+        let hatch_p = hatch.map(|hatch|[false, true].map(|glass| {
             build(
                 4,
                 &hatch.layout,
@@ -944,8 +951,8 @@ impl Renderer {
                 glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
                 triangles,
             )
-        });
-        let avatar_p = [false, true].map(|phone| {
+        }));
+        let avatar_p = avatar.map(|avatar|[false, true].map(|phone| {
             build(
                 5,
                 &avatar.pose_layout,
@@ -958,7 +965,7 @@ impl Renderer {
                 None,
                 triangles,
             )
-        });
+        }));
         let dome = atmosphere.map(|_| {
             build(
                 8,
@@ -1081,6 +1088,7 @@ impl Renderer {
             generation: self.source_generation,
             profile,
             samples,
+            actors,
             _empty_layout: empty_layout,
             empty,
             world,
@@ -1977,12 +1985,15 @@ impl Renderer {
                 self.detailed_avatar.as_ref().unwrap().draw_with(
                     &mut pass,
                     &mut stats,
-                    &source.avatar,
+                    source.avatar.as_ref().context("Source detailed avatar pipeline absent")?,
                 );
             }
             pass.set_bind_group(2, &source.empty, &[]);
-            let hatch = self.hatch.as_ref().unwrap();
-            if self.original_hatch_visible { hatch.draw_with(&mut pass, false, &mut stats, &source.hatch[0]); }
+            if self.original_hatch_visible {
+                if source.actors==SourceActors::PortableCanonical {
+                    let actor=&self.actors[1];pass.set_pipeline(&source.actor);pass.set_bind_group(1,&actor.bind,&[]);pass.set_vertex_buffer(0,actor.vertices.slice(..));pass.set_index_buffer(actor.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..actor.count,0,0..1);stats.actor_draws+=1;stats.triangles+=u64::from(actor.count)/3;
+                }else{self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_with(&mut pass,false,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[0]);}
+            }
             if let Some(cars) = &self.near_city_cars {
                 cars.draw(&mut pass, &mut stats, true, true);
                 pass.set_bind_group(2, &source.empty, &[]);
@@ -1999,8 +2010,8 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
-            if self.original_hatch_visible && !self.original_hatch_cockpit {
-                hatch.draw_with(&mut pass, true, &mut stats, &source.hatch[1]);
+            if self.original_hatch_visible && !self.original_hatch_cockpit && source.actors==SourceActors::NativeDetailed {
+                self.hatch.as_ref().context("Source formed Hatch owner absent")?.draw_with(&mut pass,true,&mut stats,&source.hatch.as_ref().context("Source formed Hatch pipeline absent")?[1]);
             }
             if let Some(markers) = &self.metro_markers {
                 markers.draw(&mut pass, &mut stats, true, true);
@@ -2200,9 +2211,9 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if self.avatar_visible&&!self.detailed_avatar_visible{let a=&self.actors[0];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;d.triangles+=u64::from(a.count)/3;}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if self.detailed_avatar_visible{self.detailed_avatar.as_ref().unwrap().draw_with(&mut pass,&mut d,&source.shadow_avatar);}
+  if self.detailed_avatar_visible{self.detailed_avatar.as_ref().context("Source detailed avatar caster absent")?.draw_with(&mut pass,&mut d,source.shadow_avatar.as_ref().context("Source detailed avatar shadow pipeline absent")?);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if self.original_hatch_visible{let h=self.hatch.as_ref().unwrap();for glass in [false,true]{h.draw_with(&mut pass,glass,&mut d,&source.shadow_hatch);}}
+  if self.original_hatch_visible{if source.actors==SourceActors::PortableCanonical{let a=&self.actors[1];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;d.triangles+=u64::from(a.count)/3;}else{let h=self.hatch.as_ref().context("Source formed Hatch caster absent")?;for glass in [false,true]{h.draw_with(&mut pass,glass,&mut d,source.shadow_hatch.as_ref().context("Source formed Hatch shadow pipeline absent")?);}}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.city_avatars{p.draw_sun_shadow(&mut pass,&mut d,true);}
   if let Some(p)=&self.umbrellas{pass.set_bind_group(2,&source.empty,&[]);p.draw(&mut pass,&mut d,true);}

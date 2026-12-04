@@ -378,10 +378,7 @@ impl crate::Renderer {
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(Duration::from_secs(30)),
-        })?;
+        crate::gpu_ready::wait(&self.device, &self.queue, submission, &self.device_loss, &self.lighting_owner, Duration::from_secs(30), "bounded native_asphalt resource preparation").await?;
         let validation = validation.await;
         let oom = oom.await;
         self.device_loss

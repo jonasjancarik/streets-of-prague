@@ -1,3 +1,6 @@
+#[allow(dead_code)] // Same cold acknowledgement used by the included mip producer.
+#[path = "../src/gpu_ready.rs"]
+mod gpu_ready;
 #[allow(dead_code)]
 #[path = "../src/buffer_upload.rs"]
 mod buffer_upload;

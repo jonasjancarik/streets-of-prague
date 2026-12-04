@@ -1,11 +1,9 @@
 //! Standalone pre-Ready resource preparation; no family installation/coarse hiding.
-//! This checkpoint is Native only. Exact source/native GPU hashes remain a gate.
+//! Identical GPU mip passes on Native and opt-in portable Source materials.
 use super::building_plaster_base::{
     BASE_BYTES, CanonicalPlasterBase, LEVELS, MIP_BYTES, SOURCE_VERSION, WIDTH,
 };
 use super::device_loss::DeviceLossState;
-#[cfg(not(target_arch = "wasm32"))]
-use anyhow::Context;
 use anyhow::{Result, ensure};
 use std::{num::NonZeroU64, sync::Arc};
 pub const WGSL: &str = include_str!("../../../shaders/plaster_mips.wgsl");
@@ -185,18 +183,9 @@ pub(crate) async fn prepare(
 ) -> Result<ReadyPlaster> {
     validate_limits(&device.limits())?;
     validate_format(format, downlevel)?;
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (queue, owner, device_loss, base);
-        anyhow::bail!("source plaster GPU mip readiness is not qualified on Wasm; no CPU fallback");
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        prepare_native(device, queue, owner, device_loss, base).await
-    }
+    prepare_ordered(device, queue, owner, device_loss, base).await
 }
-#[cfg(not(target_arch = "wasm32"))]
-async fn prepare_native(
+async fn prepare_ordered(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     owner: &Arc<()>,
@@ -345,12 +334,8 @@ async fn prepare_native(
     // Pop both scopes in LIFO order BEFORE any await (wgpu30 guard is !Send).
     let validation = validation.pop();
     let oom = oom.pop();
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(PREPARATION_WAIT),
-        })
-        .context("bounded source plaster mip preparation wait")?;
+    crate::gpu_ready::wait(device, queue, submission, device_loss, owner,
+        PREPARATION_WAIT, "bounded source plaster mip preparation wait").await?;
     let validation = validation.await;
     let oom = oom.await;
     device_loss.poll_and_check(device, owner)?;

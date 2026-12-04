@@ -91,3 +91,9 @@ rail families, facade/landmark materials, weather/lighting/shadows/audio, wider
 saves and XR/mobile/platform/resource/performance qualification remain required.
 Flat-lit geometry is not evidence that these native consumers are complete.
 Existing B1 receipts are preserved and do not qualify this opt-in profile.
+
+
+The additive [`materials=source` consumer](rust-browser-source-materials.md)
+connects the actual Shell/roof producer and shared Source HDR/material kits.
+It has its own explicit limits and pending device gates; the plain foundation
+profile and its evidence remain distinct.
