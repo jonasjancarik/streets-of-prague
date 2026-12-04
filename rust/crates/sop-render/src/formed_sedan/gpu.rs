@@ -120,9 +120,7 @@ pub(crate) fn upload_mips_levels(r:&Renderer,encoder:&mut wgpu::CommandEncoder,r
         label: Some("literal Three187 mip WGSL"),
         source: wgpu::ShaderSource::Wgsl(mips::WGSL.into()),
     });
-    let pipeline = r
-        .device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("source formed exact format mip chain"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -396,8 +394,7 @@ impl Renderer {
                 immediate_size: 0,
             });
         let pipelines = [false, true].map(|glass| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("formed coachwork/coachglass forward"),
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {

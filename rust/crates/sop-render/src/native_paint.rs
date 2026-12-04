@@ -38,7 +38,7 @@ impl NativePaintInput {
     }
 }
 pub fn shader() -> String {
-    let s = crate::native_windows::WGSL;
+    let s = crate::native_windows::sun_shader();
     let at = s
         .find("@fragment fn fs_windows")
         .expect("source window fragment seam");

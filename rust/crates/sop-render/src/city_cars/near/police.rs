@@ -163,8 +163,8 @@ pub struct ReadyPoliceCars {
     material: wgpu::BindGroup,
     registration: wgpu::Texture,
     registration_bytes: u64,
-    legacy: [wgpu::RenderPipeline; 2],
-    source: Option<[wgpu::RenderPipeline; 2]>,
+    legacy: [crate::sun_shadows::Pipeline; 2],
+    source: Option<[crate::sun_shadows::Pipeline; 2]>,
     frame: PoliceFrame,
     cabins: [Vec<f64>; 4],
 }
@@ -278,6 +278,45 @@ impl ReadyPoliceCars {
             pass.set_pipeline(&effects[usize::from(glass)]);
             let vertices=if glass{6}else{36};let count=self.frame.beacons.len()as u32;
             pass.draw(0..vertices,0..count);stats.actor_draws+=1;stats.triangles+=u64::from(vertices*count/3);
+        }
+        if !glass {
+            stats.near_city_car_instances += self.frame.status.visible as u64;
+        }
+    }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+        glass: bool,
+    ) {
+        if self.frame.status.visible == 0 {
+            return;
+        }
+        let pipelines = if source {
+            self.source.as_ref().unwrap()
+        } else {
+            &self.legacy
+        };
+        pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[usize::from(glass)]));
+        pass.set_bind_group(1, &self.bind, &[]);
+        pass.set_bind_group(2, &self.material, &[]);
+        for (body, instances) in self.bodies.iter().zip(&self.frame.ranges) {
+            if instances.is_empty() {
+                continue;
+            }
+            let range = if glass {
+                body.glazing.clone()
+            } else {
+                body.opaque.clone()
+            };
+            pass.set_vertex_buffer(0, body.vertices.slice(..));
+            pass.set_index_buffer(body.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(range.clone(), 0, instances.clone());
+            stats.actor_draws += 1;
+            stats.near_city_car_draws += 1;
+            stats.triangles +=
+                u64::from(range.end - range.start) * u64::from(instances.end - instances.start) / 3;
         }
         if !glass {
             stats.near_city_car_instances += self.frame.status.visible as u64;

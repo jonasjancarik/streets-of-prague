@@ -33,6 +33,7 @@ pub mod lighting;
 pub mod material_closure;
 pub mod shared_atmosphere;
 pub mod street_lamps;
+pub mod sun_shadows;
 pub mod shared_lighting;
 pub mod sky_admission;
 pub mod sky_composition;

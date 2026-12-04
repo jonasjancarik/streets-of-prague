@@ -295,6 +295,7 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
         "dyed(diffuse.rgb,in.uv)",
         "dyed(diffuse.rgb,in.uv,pose.body.top,pose.body.bottom)",
     )?;
+    s.push_str("\n@fragment fn fs_shadow(in:Output){let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){discard;}}\n");
     Ok(s)
 }
 struct SceneOwner {
@@ -349,8 +350,8 @@ pub struct ReadyCityAvatars {
     texture_bytes: u64,
     pose: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    legacy: [wgpu::RenderPipeline; 2],
-    source: Option<[wgpu::RenderPipeline; 2]>,
+    legacy: [crate::sun_shadows::Pipeline; 2],
+    source: Option<[crate::sun_shadows::Pipeline; 2]>,
     frame: Frame,
     /// Existing cold asset preparation's temporary single-pose buffer, dropped
     /// before Ready. Static assets are moved, never duplicated in the bank.
@@ -437,6 +438,47 @@ impl ReadyCityAvatars {
         }
         stats.city_avatar_instances += u64::from(n);
     }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+    ) {
+        let n = self.frame.status.visible as u32;
+        if n == 0 {
+            return;
+        }
+        let pipelines = if source {
+            self.source.as_ref().unwrap()
+        } else {
+            &self.legacy
+        };
+        pass.set_bind_group(1, &self.bind, &[]);
+        pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[0]));
+        let draw = |pass: &mut wgpu::RenderPass<'a>, streams: &'a Streams, m: &'a MaterialDraw| {
+            pass.set_bind_group(2, &m.bind, &[]);
+            pass.set_vertex_buffer(0, streams.vertices.slice(..));
+            pass.set_vertex_buffer(1, streams.surface.slice(..));
+            pass.set_index_buffer(streams.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(m.indices.clone(), 0, 0..n);
+        };
+        for m in &self.materials[..self.materials.len() - 1] {
+            draw(pass, &self.body, m);
+            stats.actor_draws += 1;
+            stats.city_avatar_draws += 1;
+            stats.triangles += u64::from(m.indices.end - m.indices.start) * u64::from(n) / 3;
+        }
+        if self.frame.status.phones > 0 {
+            pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[1]));
+            draw(pass, &self.phone, self.materials.last().unwrap());
+            stats.actor_draws += 1;
+            stats.city_avatar_draws += 1;
+            // Hidden phone instances clip in the vertex stage; count submitted
+            // triangles consistently with the other renderer diagnostics.
+            stats.triangles += 12 * u64::from(n);
+        }
+        stats.city_avatar_instances += u64::from(n);
+    }
 }
 fn pipelines(
     renderer: &Renderer,
@@ -445,7 +487,7 @@ fn pipelines(
     material: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
-) -> [wgpu::RenderPipeline; 2] {
+) -> [crate::sun_shadows::Pipeline; 2] {
     let mut layouts = vec![Some(&renderer.camera_layout), Some(pose), Some(material)];
     if let Some(shared) = shared {
         layouts.push(Some(shared));
@@ -464,9 +506,7 @@ fn pipelines(
             source: wgpu::ShaderSource::Wgsl(code.into()),
         });
     [false, true].map(|phone| {
-        renderer
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        crate::sun_shadows::Pipeline::new(&renderer.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("shared civilian body/phone instanced"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {

@@ -220,7 +220,7 @@ pub struct ReadyFormedSedan {
     weather: wgpu::Buffer,
     pose_bind: wgpu::BindGroup,
     material_bind: wgpu::BindGroup,
-    pipelines: [wgpu::RenderPipeline; 2],
+    pipelines: [crate::sun_shadows::Pipeline; 2],
     _textures: [wgpu::Texture; 2],
     registration: wgpu::Texture,
     shared_registration_bytes: u64,
@@ -373,6 +373,25 @@ impl ReadyFormedSedan {
             0..self.count,
         );
     }
+    pub(crate) fn draw_sun_shadow<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, glass: bool) {
+        if self.count == 0 {
+            return;
+        }
+        p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[usize::from(glass)]));
+        p.set_bind_group(1, &self.pose_bind, &[]);
+        p.set_bind_group(2, &self.material_bind, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        p.draw_indexed(
+            if glass {
+                self.glass.clone()
+            } else {
+                self.opaque.clone()
+            },
+            0,
+            0..self.count,
+        );
+    }
 }
 pub fn shader(profile: SourceProfile) -> String {
     let atmosphere = if profile == SourceProfile::BaseLightingAtmosphereNoPost {
@@ -380,11 +399,12 @@ pub fn shader(profile: SourceProfile) -> String {
     } else {
         "fn formed_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}"
     };
+    let sun=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::sun_shadows::WGSL}else{"fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}"};
     format!(
-        "{}\n{}\n{}\n{}\n{atmosphere}",
+        "{sun}\n{}\n{}\n{}\n{}\n{atmosphere}",
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
-        include_str!("formed.wgsl"),crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","cars[instance].blows.rows")
+        include_str!("formed.wgsl").replace("*cloud_at(world)","*cloud_at(world)*source_sun_visibility(world,n)").replace("cloud_at(i.world)","(cloud_at(i.world)*source_sun_visibility(i.world,n))"),crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","cars[instance].blows.rows")
     )
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {

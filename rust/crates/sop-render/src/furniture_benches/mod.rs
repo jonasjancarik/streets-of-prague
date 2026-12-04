@@ -150,6 +150,23 @@ impl ReadyBenches {
         stats.furniture_bench_instances += s.visible as u64;
         stats.triangles += (if s.street { 1060 } else { 108 }) * s.visible as u64;
     }
+    pub(crate) fn draw_sun_shadow<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
+        let s = self.frame.status;
+        if s.visible == 0 {
+            return;
+        }
+        self.shared.draw_sun_shadow(
+            pass,
+            s.street,
+            &self.vertices[usize::from(!s.street)],
+            s.first_instance as u32,
+            s.visible as u32,
+        );
+        stats.actor_draws += 1;
+        stats.furniture_bench_draws += 1;
+        stats.furniture_bench_instances += s.visible as u64;
+        stats.triangles += (if s.street { 1060 } else { 108 }) * s.visible as u64;
+    }
 }
 
 /// Exclusive draw publication after the adjacent Scene admission. Preparation

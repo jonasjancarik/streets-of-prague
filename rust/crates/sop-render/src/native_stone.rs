@@ -10,6 +10,7 @@ use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub const WGSL: &str = include_str!("../../../shaders/building_stone_gpu.wgsl");
+pub fn sun_shader()->String{crate::sun_shadows::material_shader(WGSL)}
 pub const UNIFORM_BYTES: u64 = 352;
 pub const FRAME_UPLOAD_BYTES: u64 = 192;
 /// One actual native camera/light snapshot, not captured TS solar anchors.
@@ -287,7 +288,7 @@ impl ReadyNativeStone {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("native source stone Lambert"),
-            source: wgpu::ShaderSource::Wgsl(WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(sun_shader().into()),
         });
         let a0 = [
             wgpu::VertexAttribute {

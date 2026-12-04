@@ -83,8 +83,8 @@ pub struct Ready {
     poses: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
-    opaque: wgpu::RenderPipeline,
-    glass: wgpu::RenderPipeline,
+    opaque: crate::sun_shadows::Pipeline,
+    glass: crate::sun_shadows::Pipeline,
     input: Vec<Instance>,
     rows: Vec<Packed>,
     draws: Vec<Draw>,
@@ -125,6 +125,34 @@ impl Ready {
             p.set_pipeline(if glass { &self.glass } else { &self.opaque });
             for d in &self.draws {
                 if d.glass == glass {
+                    p.draw_indexed(d.indices.clone(), d.base, d.row..d.row + 1);
+                    stats.ferry_draws += 1;
+                    stats.ferry_glass_draws += u64::from(glass && !d.wake);
+                    stats.ferry_wake_draws += u64::from(d.wake);
+                    stats.actor_draws += 1;
+                    stats.triangles += u64::from(d.indices.end - d.indices.start) / 3;
+                }
+            }
+        }
+        stats.ferry_parts += self.status.parts as u64;
+    }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        _shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        if self.draws.is_empty() {
+            return;
+        }
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for glass in [false, true] {
+            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if glass { &self.glass } else { &self.opaque }));
+            for d in &self.draws {
+                if d.glass == glass&&!d.wake {
                     p.draw_indexed(d.indices.clone(), d.base, d.row..d.row + 1);
                     stats.ferry_draws += 1;
                     stats.ferry_glass_draws += u64::from(glass && !d.wake);
@@ -210,11 +238,10 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     samples: u32,
     glass: bool,
-) -> wgpu::RenderPipeline {
+) -> crate::sun_shadows::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 5] =
         wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32,4=>Float32x2];
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source ferry, pontoon and wake materials"),
             layout: Some(layout),
             vertex: wgpu::VertexState {

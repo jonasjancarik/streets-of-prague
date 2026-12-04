@@ -216,8 +216,7 @@ impl Renderer {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
             const OVERVIEW: [wgpu::VertexAttribute; 3] =
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("retained source bin LOD"),
                     layout: Some(&layout),
                     vertex: wgpu::VertexState {

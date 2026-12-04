@@ -478,8 +478,8 @@ pub struct ReadyCityCycles {
     crank: Mesh,
     frames: wgpu::Buffer,
     cranks: wgpu::Buffer,
-    legacy: [wgpu::RenderPipeline; 2],
-    pipelines: Option<[wgpu::RenderPipeline; 2]>,
+    legacy: [crate::sun_shadows::Pipeline; 2],
+    pipelines: Option<[crate::sun_shadows::Pipeline; 2]>,
     empty: wgpu::BindGroup,
     _empty_layout: wgpu::BindGroupLayout,
     frame: Frame,
@@ -575,6 +575,56 @@ impl ReadyCityCycles {
         stats.city_cycle_instances += self.frame.status.frames as u64;
         stats.cycle_crank_instances += self.frame.status.crank_parts as u64;
     }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        stats: &mut DrawStats,
+        source: bool,
+    ) {
+        if self.frame.status.frames == 0 {
+            return;
+        }
+        let pipelines = if source {
+            self.pipelines.as_ref().unwrap()
+        } else {
+            &self.legacy
+        };
+        if source {
+            p.set_bind_group(1, &self.empty, &[]);
+            p.set_bind_group(2, &self.empty, &[]);
+        }
+        p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[0]));
+        p.set_vertex_buffer(1, self.frames.slice(..));
+        for (key,(m, range)) in self.meshes.iter().zip(&self.frame.ranges).enumerate() {
+            if range.is_empty() {
+                continue;
+            }
+            p.set_vertex_buffer(0, m.vertices.slice(..));
+            p.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(0..m.count, 0, range.clone());
+            stats.actor_draws += 1;
+            stats.city_cycle_draws += 1;
+            if key>=16&&(key-16)%3!=0{stats.cycle_wheel_draws+=1;stats.cycle_wheel_instances+=u64::from(range.end-range.start);}
+            stats.triangles += u64::from(m.count) * u64::from(range.end - range.start) / 3;
+        }
+        if self.frame.status.crank_parts > 0 {
+            p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&pipelines[1]));
+            p.set_vertex_buffer(0, self.crank.vertices.slice(..));
+            p.set_vertex_buffer(1, self.cranks.slice(..));
+            p.set_index_buffer(self.crank.indices.slice(..), wgpu::IndexFormat::Uint32);
+            p.draw_indexed(
+                0..self.crank.count,
+                0,
+                0..self.frame.status.crank_parts as u32,
+            );
+            stats.actor_draws += 1;
+            stats.cycle_crank_draws += 1;
+            stats.triangles +=
+                u64::from(self.crank.count) * self.frame.status.crank_parts as u64 / 3;
+        }
+        stats.city_cycle_instances += self.frame.status.frames as u64;
+        stats.cycle_crank_instances += self.frame.status.crank_parts as u64;
+    }
 }
 fn pipeline(
     r: &Renderer,
@@ -583,7 +633,7 @@ fn pipeline(
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
     crank: bool,
-) -> wgpu::RenderPipeline {
+) -> crate::sun_shadows::Pipeline {
     let mut groups = vec![Some(&r.camera_layout)];
     if let Some(s) = shared {
         groups.extend([Some(empty), Some(empty), Some(s)]);
@@ -599,8 +649,7 @@ fn pipeline(
         label: Some("source cycle/crank material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("retained cycle actual source family"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {

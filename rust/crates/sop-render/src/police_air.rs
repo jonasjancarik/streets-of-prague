@@ -46,7 +46,7 @@ pub struct Ready {
     poses: wgpu::Buffer,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
-    pipelines: [wgpu::RenderPipeline; 8],
+    pipelines: [crate::sun_shadows::Pipeline; 8],
     effects: fx::Effects,
     capacity: usize,
     rows: Vec<Packed>,
@@ -141,6 +141,27 @@ impl Ready {
             }
         }
         self.effects.draw(pass, stats);
+    }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        _shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        pass.set_bind_group(1, &self.bind, &[]);
+        pass.set_bind_group(2, &self.empty, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        for transparent in [false, true] {
+            for draw in &self.draws {
+                if (draw.pipeline & 1 != 0) == transparent {
+                    pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[draw.pipeline]));
+                    pass.draw(draw.vertices.clone(), draw.row..draw.row + 1);
+                    stats.actor_draws += 1;
+                    stats.triangles += u64::from(draw.vertices.end - draw.vertices.start) / 3;
+                }
+            }
+        }
+
     }
     pub fn status(&self) -> Status<'_> {
         Status {
@@ -259,8 +280,7 @@ impl Renderer {
             });
         const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32,4=>Float32,5=>Float32];
         let pipelines = std::array::from_fn(|flags| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source helicopter material flags"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {

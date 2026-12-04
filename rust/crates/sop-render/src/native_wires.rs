@@ -66,6 +66,23 @@ impl ReadyNativeWires {
         stats.world_draws += counts.draws;
         stats.triangles += counts.triangles;
     }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        source: bool,
+        projection: [[f32; 4]; 4],
+        stats: &mut DrawStats,
+    ) {
+        let mut counts = tram_wires::DrawCounts::default();
+        self.bank.draw_sun_shadow(pass, source, projection, &mut counts);
+        stats.tram_wire_draws += counts.draws;
+        stats.tram_wire_pole_actors += counts.pole_actors;
+        stats.tram_wire_tiles += counts.tiles;
+        stats.tram_wire_culled += counts.culled;
+        stats.tram_wire_triangles += counts.triangles;
+        stats.world_draws += counts.draws;
+        stats.triangles += counts.triangles;
+    }
     pub(crate) fn clear(&mut self) {
         self.bank.clear();
     }

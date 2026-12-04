@@ -298,7 +298,7 @@ pub struct ReadyBins {
     pose_bind: wgpu::BindGroup,
     material_bind: wgpu::BindGroup,
     _texture: wgpu::Texture,
-    pipelines: [wgpu::RenderPipeline; 2],
+    pipelines: [crate::sun_shadows::Pipeline; 2],
     bounds: [[[f32; 3]; 2]; 2],
     frame: Frame,
 }
@@ -356,6 +356,22 @@ impl ReadyBins {
         }
         let index = usize::from(!self.frame.status.street);
         p.set_pipeline(&self.pipelines[index]);
+        p.set_bind_group(1, &self.pose_bind, &[]);
+        p.set_bind_group(2, &self.material_bind, &[]);
+        p.set_vertex_buffer(0, self.vertices[index].slice(..));
+        let count = if self.frame.status.street { 3984 } else { 108 };
+        p.draw(0..count, 0..self.frame.status.visible as u32);
+        stats.actor_draws += 1;
+        stats.furniture_bin_draws += 1;
+        stats.furniture_bin_instances += self.frame.status.visible as u64;
+        stats.triangles += u64::from(count / 3) * self.frame.status.visible as u64;
+    }
+    pub(crate) fn draw_sun_shadow<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
+        if self.frame.status.visible == 0 {
+            return;
+        }
+        let index = usize::from(!self.frame.status.street);
+        p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[index]));
         p.set_bind_group(1, &self.pose_bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
         p.set_vertex_buffer(0, self.vertices[index].slice(..));
@@ -511,8 +527,9 @@ pub fn shader(profile: SourceProfile) -> String {
     } else {
         "fn bins_fog(c:vec4<f32>,depth:f32)->vec4<f32>{return c;}".into()
     };
+    let sun=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::sun_shadows::WGSL}else{"fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}"};
     format!(
-        "{}\n{}\n{}\n{fog}",
+        "{sun}\n{}\n{}\n{}\n{fog}",
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
         include_str!("bins.wgsl")

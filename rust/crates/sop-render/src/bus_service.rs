@@ -171,9 +171,9 @@ pub struct ReadyBuses {
     empty: wgpu::BindGroup,
     labels: wgpu::Texture,
     roofs: wgpu::Texture,
-    opaque: wgpu::RenderPipeline,
-    glass: wgpu::RenderPipeline,
-    label: wgpu::RenderPipeline,
+    opaque: crate::sun_shadows::Pipeline,
+    glass: crate::sun_shadows::Pipeline,
+    label: crate::sun_shadows::Pipeline,
     ranges: [Range<u32>; DRAWS],
     slots: [Option<usize>; RESIDENT_SETS],
     frame: Frame,
@@ -218,6 +218,39 @@ impl ReadyBuses {
                 } else {
                     &self.opaque
                 });
+                p.draw_indexed(self.ranges[d].clone(), 0, self.frame.ranges[d].clone());
+                stats.actor_draws += 1;
+                stats.triangles += u64::from(self.ranges[d].end - self.ranges[d].start)
+                    * u64::from(self.frame.ranges[d].end - self.frame.ranges[d].start)
+                    / 3;
+            }
+        }
+    }
+    pub(crate) fn draw_sun_shadow<'a>(
+        &'a self,
+        p: &mut wgpu::RenderPass<'a>,
+        _shared: &'a wgpu::BindGroup,
+        stats: &mut DrawStats,
+    ) {
+        if self.frame.rows.is_empty() {
+            return;
+        }
+        p.set_bind_group(1, &self.bind, &[]);
+        p.set_bind_group(2, &self.empty, &[]);
+        p.set_vertex_buffer(0, self.vertices.slice(..));
+        p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for glass in [false, true] {
+            for d in 0..DRAWS {
+                if self.frame.ranges[d].is_empty() || (d == 2 || d == 5) != glass {
+                    continue;
+                }
+                p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if glass {
+                    &self.glass
+                } else if d == 7 {
+                    &self.label
+                } else {
+                    &self.opaque
+                }));
                 p.draw_indexed(self.ranges[d].clone(), 0, self.frame.ranges[d].clone());
                 stats.actor_draws += 1;
                 stats.triangles += u64::from(self.ranges[d].end - self.ranges[d].start)
@@ -306,11 +339,10 @@ fn pipeline(
     samples: u32,
     glass: bool,
     label: bool,
-) -> wgpu::RenderPipeline {
+) -> crate::sun_shadows::Pipeline {
     const ATTR: [wgpu::VertexAttribute; 5] =
         wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32];
-    r.device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
             label: Some("Source shared procedural bus"),
             layout: Some(layout),
             vertex: wgpu::VertexState {

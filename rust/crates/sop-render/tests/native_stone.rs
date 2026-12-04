@@ -1,7 +1,7 @@
 #[allow(dead_code)]
 #[path = "../src/buffer_upload.rs"]
 mod buffer_upload;
-use sop_render::{CameraUniform, shared_atmosphere, shared_lighting, sky_textures, source_scene};
+use sop_render::{sun_shadows, CameraUniform, shared_atmosphere, shared_lighting, sky_textures, source_scene};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
