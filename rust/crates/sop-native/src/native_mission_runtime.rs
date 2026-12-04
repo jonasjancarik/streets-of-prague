@@ -475,6 +475,12 @@ impl NativeMissionRuntime {
         if self.sequence!=0||self.awaiting||done.is_some()&&hospitals.is_none(){return Err(Error::Invalid("Ambulance seed requires fresh stopped actual catalogue"));}
         self.scheduler.replace_ambulance_after_stop(done)?;self.hospitals=hospitals;Ok(())
     }
+    /// Initial App progress exists before the async live map. This records the
+    /// owned counter only; every actual Ambulance call still requires hospitals.
+    pub(crate) fn stage_ambulance_counter_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{
+        if self.sequence!=0||self.awaiting||self.hospitals.is_some(){return Err(Error::Invalid("counter-only Ambulance seed requires unbound fresh scope"));}
+        self.scheduler.replace_ambulance_after_stop(done)
+    }
     pub fn ambulance_done(&self)->Option<f64>{self.scheduler.ambulance_done()}
     pub fn replace_wreck_after_stop(&mut self, done: Option<f64>) -> Result<(), Error> {
         if self.sequence != 0 || self.awaiting { return Err(Error::Invalid("Wreck seed requires fresh stopped scope")); }
