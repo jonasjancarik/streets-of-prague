@@ -9,11 +9,7 @@ pub(super) struct BrowserGpu {
     pub depth: wgpu::TextureView,
 }
 impl BrowserGpu {
-    pub async fn prepare(
-        canvas: web_sys::HtmlCanvasElement,
-        mvp: &Mvp,
-        backend: &str,
-    ) -> Result<Self> {
+    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool)->Result<Self> {
         let backends = match backend {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
             "webgl2" => wgpu::Backends::GL,
@@ -37,9 +33,9 @@ impl BrowserGpu {
             tile: sop_world::streaming::TileId(first[0], first[1]),
             generation: 1,
         };
-        renderer
+        if !streamed { renderer
             .prepare_resident_world(&mvp.world.mesh, ticket, 256 * 1024 * 1024)
-            .await?;
+            .await?; }
         renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
         let width = canvas.width().clamp(1, 4096);
         let height = canvas.height().clamp(1, 4096);

@@ -43,6 +43,14 @@ impl State {
             .or_else(|| pins.published().then_some(epoch));
         anyhow::ensure!(expected.is_some_and(|e| pins.matches(e, stream.index())),
             "Source bootstrap support scene/map lifetime");
+        // A constructor query copies a logical person's support synchronously.
+        // Its unfinished chosen query is already required by SourceCrowd support;
+        // retaining completed queries accumulates whole Worlds across the roster
+        // and can deadlock admission before the actual initial scatter begins.
+        if self.cold.as_ref().is_some_and(|c| !c.crowd.source_constructors_complete()) {
+            anyhow::ensure!(pins.tickets().is_empty(), "cold constructor retained completed World pages");
+            return Ok(pins.tickets());
+        }
         if let Some(replacement) = stream.crowd_constructor_replacement() {
             pins.follow_published(&stream.cache, replacement)?;
         }
@@ -180,12 +188,13 @@ impl App {
         let world = GroundView::new(&mvp.world, Some(stream));
         let season = sop_core::season::Season::at(cold.progress.season_day).context("Source Crowd season")?;
         let wardrobe = sop_core::crowd::Wardrobe { cold: season.cold, warm: season.shares()[1] };
-        let mut pins=Some(self.source_crowd.support.as_mut().context("actual Source constructor support owner")?);
-        let mut support_error=None;
+        // No persistent page pin is needed across completed constructor queries:
+        // this immutable GroundView is used through the full choice/admission,
+        // and no World borrow escapes. Only the unfinished cursor's region must
+        // remain required; initial scatter separately captures published support.
         let ready = cold.crowd.construct_source_roster(&stream.navigation.walk, &world, wardrobe,
-            &mut || cold.random.draw(), &mut |bounds| accepted_region(stream,&world,&mut pins,&mut support_error,bounds),
+            &mut || cold.random.draw(), &mut |bounds| world.source_crowd_region_ready(bounds),
             &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
-        if let Some(error)=support_error{return Err(error);}
         self.source_crowd.wait = (!ready).then_some("Source Crowd constructor support preparing");
         Ok(ready)
     }

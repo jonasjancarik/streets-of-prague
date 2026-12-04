@@ -9,9 +9,12 @@ import {checkIn} from './game-lock.mjs';
 import {saveOccupied,observeSourceSaves} from './rust-browser-source-save-check.mjs';
 import {observeTouch} from './rust-browser-touch-check.mjs';
 import {observeZoom} from './rust-browser-zoom-check.mjs';
+import {observeSettings} from './rust-browser-settings-check.mjs';
+import {observeSourceWorld} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port)=.+$/.test(a)));
+
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
@@ -36,7 +39,7 @@ try{
  const page=await browser.newPage({viewport:{width:960,height:640}});
  if(args.includes('--xr'))await installXRProbe(page);
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error')result.errors.push(m.text());});
- const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':''),{waitUntil:'domcontentloaded'});
+ const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
  await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
@@ -75,6 +78,7 @@ try{
   await pad(1<<7,[0,1]);await page.evaluate(()=>__rust.step(1));await pad(0,[0,.4]);
  }
  const driven=record('driven',await page.evaluate(pad=>__rust.step(120,pad?{}:{throttle:.4}),args.includes('--gamepad')));assert(driven.game.distance_driven>entered.game.distance_driven+1);
+ if(args.includes('--source-world'))result.source_world=await observeSourceWorld(page,out,record);
  if(args.includes('--haptics')){
   // Substitute only optional device endpoints; shared Rust produces the real
   // driven impact. Keep one unresolved effect so pause/disable must cancel it.
@@ -156,6 +160,7 @@ try{
  await page.setViewportSize({width:760,height:600});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());assert.equal(resized.width,760);assert.equal(resized.height,600);
  if(args.includes('--touch'))result.touch=await observeTouch(page,out,record);
  if(args.includes('--zoom'))result.zoom=await observeZoom(page,out,record);
+ if(args.includes('--settings'))result.settings=await observeSettings(page,out,record);
  if(args.includes('--xr'))result.xr=await observeXR(page,out,record);
  for(const [p,receipt]of Object.entries(result.inputs))assert.equal(hash(readFileSync(join(root,p))),receipt.sha256,'host input changed: '+p);
  assert(!result.errors.length,result.errors.join('\n'));result.passed=true;result.server_log=log;

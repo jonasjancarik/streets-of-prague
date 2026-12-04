@@ -13,6 +13,7 @@ pub mod building_close;
 pub mod bus_service;
 pub mod canvas_lines;
 pub mod carriageway;
+pub mod cache_ground;
 pub mod chunks;
 pub mod chimney_smoke;
 #[cfg(feature = "compat")]

@@ -15,6 +15,8 @@ mod native_audio_settings;
 mod native_controls_help;
 mod native_links;
 mod native_first_person_settings;
+mod native_reduced_motion;
+mod native_settings_post;
 mod native_bin_assets;
 mod native_benches;
 #[cfg(feature="rapier-physics")]
@@ -258,7 +260,7 @@ use clap::Parser;
 use native_motion::HostBodies;
 use profiling::{Frame, Profiler, Trace, elapsed};
 use sop_app::Scene;
-use sop_app::mvp::{AudioSettingsAction, Command, FirstPersonSettingsAction, Mvp, PauseMenuAction, SavedGamesAction};
+use sop_app::mvp::{AudioSettingsAction, Command, FirstPersonSettingsAction, Mvp, PauseMenuAction, SavedGamesAction, SettingsAction};
 use sop_core::Camera;
 use sop_core::{
     driving::Controls,
@@ -404,6 +406,10 @@ struct Options {
     /// Settings "Motion blur when driving"; `full` is Source `?motionblur=full`.
     #[arg(long,default_value="on",value_parser=["on","off","full"])]
     motion_blur:String,
+    /// Custom ambient shading (Source GTAO + denoise): `tier` follows the Custom
+    /// setting (Source default off), or Source `?ao=off|on|1|2|3` for one run.
+    #[arg(long,default_value="tier",value_parser=["tier","off","on","1","2","3"])]
+    ao:String,
     /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
     #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
     lamp_shadows:u8,
@@ -786,6 +792,16 @@ struct App {
     source_links:native_links::State,
     first_person_settings: native_first_person_settings::Panel,
     first_person_receipt: Option<native_audio_preferences::Persistence>,
+    /// Pause-menu Settings (shared sop_app view-model), nested under the menu.
+    settings_panel: sop_app::settings::Panel,
+    settings_receipt: Option<native_audio_preferences::Persistence>,
+    /// Source motionBlurOn() as applied to the driving motion-blur owner; None
+    /// while no such owner exists this run (the Settings row is then a gate).
+    settings_motion_blur: Option<bool>,
+    /// Platform reduce-motion request for Source "Use device setting".
+    reduced_motion: Option<bool>,
+    /// Walking-camera gate consumed by the latest on-foot Eye frame (observer).
+    eye_motion: Option<bool>,
     pause_menu: native_pause_menu::Menu,
     weather:std::cell::RefCell<native_weather::State>,
     live_weather:native_live_weather::State,
@@ -1020,10 +1036,12 @@ fn departure_hud_line(value: &str) -> String {
 }
 impl App {
     fn refresh_minimap(&mut self, dt: f64) {
+        // Source minimap.update(dt, minimapOn() && ...): the saved Settings row.
         let show = self.started.is_some()
             && self.streaming.is_some()
             && !(self.pending_restore.is_some() || self.cold_startup.is_some())
-            && !self.menu_loading;
+            && !self.menu_loading
+            && self.audio_preferences.minimap();
         let actor = if let Some((_,s))=self.player_air.current(){native_minimap::Actor{x:s.point[0],y:s.point[1],h:s.heading}}else if self.game.driving {
             native_minimap::Actor {
                 x: self.game.car.x,
@@ -1082,7 +1100,7 @@ impl App {
             .gpu
             .as_ref()
             .and_then(|gpu| self.minimap.frame(gpu.config.width, gpu.config.height));
-        serde_json::json!({"requested":self.streaming.is_some(),"state":self.minimap.status(),
+        serde_json::json!({"requested":self.streaming.is_some(),"enabled":self.audio_preferences.minimap(),"state":self.minimap.status(),
             "state_cpu_bytes":self.minimap.retained_bytes(),"error":self.minimap_error,
             "render":self.gpu.as_ref().and_then(|g|g.renderer.minimap_status()),
             "frame":frame.map(|f|serde_json::json!({"width":f.width,"height":f.height,"dpr":f.dpr,"offset":f.offset,"heading":f.heading,"goal":f.goal}))})
@@ -1588,6 +1606,16 @@ impl App {
                 _ => Ok(()),
             };
         }
+        if self.settings_panel.is_open() {
+            return self.settings_panel_action(match action {
+                PauseMenuAction::Toggle | PauseMenuAction::Close => SettingsAction::Back,
+                PauseMenuAction::Up => SettingsAction::Up,
+                PauseMenuAction::Down => SettingsAction::Down,
+                PauseMenuAction::Activate => SettingsAction::Activate,
+                PauseMenuAction::Sound => return self.settings_action(AudioSettingsAction::Toggle),
+                PauseMenuAction::Language | PauseMenuAction::Difficulty => return Ok(()),
+            });
+        }
         if self.saved_games.is_open() {
             return match action {
                 PauseMenuAction::Sound => self.settings_action(AudioSettingsAction::Toggle),
@@ -1648,6 +1676,7 @@ impl App {
                     self.saved_games.set_language(language);
                     self.audio_settings.set_language(language);
                     self.first_person_settings.set_language(language);
+                    self.settings_panel.set_language(language);
                     self.transfer.set_language(language);
                     if let Some(runtime)=&mut self.missions
                         && let Err(error)=runtime.set_language(u64::from(self.scene_epoch),language) {
@@ -1675,6 +1704,7 @@ impl App {
                     };
                     self.pause_menu.report_language(receipt);
                 }
+                Action::Settings => self.settings_panel.open(),
                 Action::Quit => self.request_exit(event_loop),
                 Action::Ignored | Action::Consumed => {}
             }
@@ -2319,6 +2349,7 @@ impl App {
         self.audio_settings.dismiss();
         self.controls_help.dismiss();
         self.first_person_settings.dismiss();
+        self.settings_panel.dismiss();
         self.pause_menu.dismiss();
         {let mut weather=self.weather.borrow_mut();weather.open=false;weather.time=0.;weather.reset_cover();}
         self.saved_games.dismiss();
@@ -2363,6 +2394,7 @@ impl App {
         self.audio_settings.dismiss();
         self.controls_help.dismiss();
         self.first_person_settings.dismiss();
+        self.settings_panel.dismiss();
         self.native_follow
             .reset()
             .map_err(|e| anyhow::anyhow!("camera reset: {e:?}"))?;
@@ -2705,6 +2737,10 @@ impl App {
             _ => None,
         };
         if let Some(transition) = transition {
+            if transition == Transition::Opened {
+                // "Use device setting" shows the OS state the camera follows.
+                self.reduced_motion = native_reduced_motion::read();
+            }
             self.clear_play_input();
             self.game.paused = match transition {
                 Transition::Opened => true,
@@ -2730,11 +2766,92 @@ impl App {
     fn first_person_status(&self) -> serde_json::Value {
         let prefs = self.audio_preferences.first_person();
         serde_json::json!({"fov":prefs.fov,"sensitivity":prefs.sensitivity,
+            "motion":prefs.motion.as_str(),"reduced_motion":self.reduced_motion,
+            "walking_motion":self.walking_motion(),"eye_motion":self.eye_motion,
             "profile_mode":format!("{:?}",self.audio_preferences.profile_mode()),
             "last":self.first_person_receipt.map(|p|format!("{p:?}")),
             "open":self.first_person_settings.is_open(),
             "selection":self.first_person_settings.selection(),
             "revision":self.first_person_settings.revision()})
+    }
+    /// Source main.ts: gait sway/rise only when the walking camera allows it.
+    fn walking_motion(&self) -> bool {
+        self.audio_preferences
+            .first_person()
+            .motion
+            .walking_motion(self.reduced_motion == Some(true))
+    }
+    /// Pause-menu Settings: Back returns to the menu, which keeps the pause.
+    fn settings_panel_action(&mut self, action: SettingsAction) -> Result<()> {
+        use sop_app::settings::{Action, Edit, Key};
+        anyhow::ensure!(self.settings_panel.is_open() && self.pause_menu.is_open(), "settings are not open");
+        anyhow::ensure!(
+            !self.controls_help.is_open() && !self.weather.borrow().open
+                && !self.first_person_settings.is_open() && !self.audio_settings.is_open()
+                && !self.saved_games.is_open() && !self.transfer.is_open(),
+            "another panel is open over the settings"
+        );
+        let key = match action {
+            SettingsAction::Back => {
+                self.settings_panel.close();
+                return Ok(());
+            }
+            SettingsAction::Up => Key::Up,
+            SettingsAction::Down => Key::Down,
+            SettingsAction::Left => Key::Left,
+            SettingsAction::Right => Key::Right,
+            SettingsAction::Activate => Key::Activate,
+        };
+        let snapshot = settings_snapshot(
+            self.game.view,
+            self.settings_view_available(),
+            self.settings_motion_blur,
+            &self.audio_preferences,
+            self.settings_receipt,
+        );
+        match self.settings_panel.input(key, snapshot) {
+            Action::Edit(Edit::View(view)) => {
+                let native = view.native_view().context("settings offered an unsupported view")?;
+                // Same camera change as the native view keys, then Source's
+                // caught playerView write (memory-first; failure is reported).
+                self.game.view = native;
+                self.game.camera.fresh = true;
+                self.settings_receipt = Some(self.audio_preferences.set_view(view));
+            }
+            Action::Edit(Edit::Minimap(on)) => {
+                self.settings_receipt = Some(self.audio_preferences.set_minimap(on));
+            }
+            Action::Edit(Edit::MotionBlur(on)) => {
+                // Source setMotionBlur: memory, caught write, then the next
+                // driving frame reads it (post owner via apply_motion_blur).
+                self.settings_receipt = Some(self.audio_preferences.set_motion_blur(on));
+                self.apply_motion_blur();
+            }
+            Action::OpenFirstPerson => {
+                self.first_person_settings_action(FirstPersonSettingsAction::Toggle)?;
+            }
+            Action::Ignored | Action::Consumed => {}
+        }
+        Ok(())
+    }
+    /// Another owner holds the camera (Metro trip, navigation map, flight).
+    fn settings_view_available(&self) -> bool {
+        !self.metro_trip.active() && !self.navigation_map.active()
+            && !self.player_air.active() && !self.player_air.pending()
+    }
+    fn settings_status(&self) -> serde_json::Value {
+        serde_json::json!({"open":self.settings_panel.is_open(),
+            "selected":self.settings_panel.selected(),
+            "view":sop_app::persistence::preferences::SourceView::from_native(self.game.view).as_str(),
+            "view_available":self.settings_view_available(),
+            "minimap":self.audio_preferences.minimap(),
+            "motion_blur_stored":self.audio_preferences.motion_blur(),
+            "motion_blur_applied":self.settings_motion_blur,
+            "crash_slow_mo":self.audio_preferences.crash_slow_mo(),
+            "handling":"physical",
+            "profile_mode":format!("{:?}",self.audio_preferences.profile_mode()),
+            "last":self.settings_receipt.map(|p|format!("{p:?}")),
+            "revision":self.settings_panel.revision()})
     }
     fn sync_audio_state(&mut self) {
         let hidden = self.suspended || self.occluded;
@@ -4755,8 +4872,10 @@ impl App {
         let cached_standing=self.standing_source.clone();let cached_tree_pixels=self.standing_pixels.clone();
         let prepare_asphalt=self.options.stream&&source_atmosphere;
         // Source High/Ultra post is prepared whenever it could be turned on, so a
-        // later settings change never needs a pipeline build mid-play.
-        let prepare_post=source_atmosphere&&self.options.post!="off";
+        // later settings change never needs a pipeline build mid-play. Custom
+        // ambient shading (GTAO) is prepared with it when asked for; recovery
+        // re-reads the current settings through this same path.
+        let (prepare_post,prepare_ambient)=self.post_preparation(source_atmosphere);
         let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
@@ -5082,7 +5201,12 @@ impl App {
                     // Before the target: its bloom chain and sampled depth follow.
                     // Recovery reuses this order; failure keeps the plain grade.
                     if prepare_post {
-                        match renderer.prepare_source_post(ready.sample_count()).await {
+                        let mut post = renderer.prepare_source_post(ready.sample_count(), prepare_ambient).await;
+                        if prepare_ambient && let Err(error) = &post {
+                            tracing::warn!(%error, "Source ambient shading unavailable; retaining post without it");
+                            post = renderer.prepare_source_post(ready.sample_count(), false).await;
+                        }
+                        match post {
                             Ok(post) => renderer.install_source_post(post)?,
                             Err(error) => tracing::warn!(%error, "Source post unavailable; retaining plain grade output"),
                         }
@@ -5564,7 +5688,7 @@ impl App {
             let packet=self.weather_packet(packet,extent)?;
             let packet=self.sun_shadow_packet(packet,extent)?;
             // The Source canvas capture is the post-processed picture.
-            let packet=self.post_packet_for(packet,extent,target.post_ready())?;
+            let packet=self.post_packet_for(packet,extent,Some(&target))?;
             let packet=packet.with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 &target,
@@ -5714,6 +5838,7 @@ impl App {
         record["traffic_audio"] = self.traffic_audio.status(self.sound.as_ref());
         record["audio_preferences"] = self.audio_preferences_status();
         record["first_person_settings"] = self.first_person_status();
+        record["settings"] = self.settings_status();
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
         record["vehicle_damage"] = self.vehicle_damage_status();
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
@@ -6361,6 +6486,27 @@ impl App {
             self.window.as_ref().unwrap().request_redraw();
             return;
         }
+        // Pause-menu Settings: Escape/P (controller B/Menu) go back to the menu.
+        if self.settings_panel.is_open() {
+            if state == ElementState::Pressed && !repeat {
+                let action = match key {
+                    KeyCode::Escape | KeyCode::KeyP => Some(SettingsAction::Back),
+                    KeyCode::ArrowUp => Some(SettingsAction::Up),
+                    KeyCode::ArrowDown => Some(SettingsAction::Down),
+                    KeyCode::ArrowLeft => Some(SettingsAction::Left),
+                    KeyCode::ArrowRight => Some(SettingsAction::Right),
+                    KeyCode::Enter => Some(SettingsAction::Activate),
+                    _ => None,
+                };
+                if let Some(action) = action
+                    && let Err(error) = self.settings_panel_action(action)
+                {
+                    tracing::warn!(%error,"settings action unavailable");
+                }
+            }
+            self.window.as_ref().unwrap().request_redraw();
+            return;
+        }
         // Keep the existing ordinary save and native pause-menu dispatch reachable.
         // Escape remains Metro Back, while P opens the normal pause/menu.
         if self.metro_trip.active() && !self.pause_menu.is_open() && !matches!(key,KeyCode::F5|KeyCode::KeyP) {
@@ -6933,6 +7079,11 @@ impl App {
                 let ferry_view=self.ferries.camera_ground(&world,self.scene_epoch);
                 let boat_view=self.boats.camera_ground(&world,self.scene_epoch,&self.game);
                 let ferry_eye_height=self.eye_camera.height();
+                // Source: gait motion is also gated by Walking camera
+                // (gentle / steady / device reduce-motion request).
+                let eye_motion = !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()||self.boats.active())
+                    && self.audio_preferences.first_person().motion.walking_motion(self.reduced_motion == Some(true));
+                self.eye_motion = Some(eye_motion);
                 let result = self.eye_camera.frame_with_clearance(
                     sop_core::camera::EyeInput {
                         x: w.x,
@@ -6946,7 +7097,7 @@ impl App {
                             && g.walker_support.level != Some(sop_core::support::ROOFTOP)
                             && w.perch < 0.4,
                         gait_active: !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()||self.boats.active()) && self.audio_events.gait_active(),
-                        motion: !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()||self.boats.active()),
+                        motion: eye_motion,
                         rise: motion[0],
                         sway: motion[1],
                     },
@@ -7327,6 +7478,7 @@ impl App {
                 prefs: self.audio_preferences.first_person(),
                 profile: self.audio_preferences.profile_mode(),
                 last: self.first_person_receipt,
+                reduced_motion: self.reduced_motion,
             });
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.audio_settings.is_open() {
@@ -7347,6 +7499,12 @@ impl App {
                 profile: self.audio_preferences.profile_mode(),
                 last: self.audio_preference_receipt,
             });
+            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+        } else if self.settings_panel.is_open() {
+            let view_available = !self.metro_trip.active() && !self.navigation_map.active()
+                && !self.player_air.active() && !self.player_air.pending();
+            let snapshot = settings_snapshot(g.view, view_available, self.settings_motion_blur, &self.audio_preferences, self.settings_receipt);
+            let rows = self.settings_panel.rows(snapshot);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.saved_games.is_open() {
             let rows = self
@@ -7703,6 +7861,7 @@ impl App {
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["first_person_settings"] = self.first_person_status();
+            value["settings"] = self.settings_status();
             value["controls_help"] = self.controls_help.status();
             value["source_links"]=self.source_links.status();
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
@@ -8161,6 +8320,11 @@ impl App {
             Command::FirstPersonSettings { action } => {
                 if let Err(e) = self.first_person_settings_action(action) {
                     error = Some(e.to_string());
+                }
+            }
+            Command::Settings { action } => {
+                if let Err(e) = self.settings_panel_action(action) {
+                    error = Some(format!("{e:#}"));
                 }
             }
             Command::InspectorPay => {if let Err(e)=self.inspector_pay(){error=Some(format!("{e:#}"));}}
@@ -9122,7 +9286,11 @@ impl ApplicationHandler<Event> for App {
                 self.profiler.marker("occlusion", serde_json::json!(value));
                 tracing::info!(value, "window occlusion");
             }
-            WindowEvent::Focused(true) => { self.input_focused = true; }
+            WindowEvent::Focused(true) => {
+                self.input_focused = true;
+                // An OS animation change made while away applies on return.
+                self.reduced_motion = native_reduced_motion::read();
+            }
             WindowEvent::Focused(false) => {
                 self.input_focused = false;
                 self.pad.focus_lost();
@@ -10172,7 +10340,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         "native civil clock ready"
     );
     let pad_device = native_gamepad::Device::new(!options.scripted);
-    let post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur)?;
+    let post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur, &options.ao)?;
     let rapier_r1 = options.rapier_r1;
     let rapier_r2 = options.rapier_r2;
     let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;
@@ -10243,6 +10411,11 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         source_links:Default::default(),
         first_person_settings: Default::default(),
         first_person_receipt: None,
+        settings_panel: Default::default(),
+        settings_receipt: None,
+        settings_motion_blur: None,
+        reduced_motion: native_reduced_motion::read(),
+        eye_motion: None,
         pause_menu: native_pause_menu::Menu::default(),
         weather:std::cell::RefCell::new(native_weather::State::default()),
         live_weather:native_live_weather::State::default(),
@@ -10406,12 +10579,54 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     app.saved_games.set_language(language);
     app.audio_settings.set_language(language);
     app.first_person_settings.set_language(language);
+    app.settings_panel.set_language(language);
     app.transfer.set_language(language);
+    // Source initialView: an explicitly stored camera choice; otherwise the
+    // native TPV default remains (ViewOrigin::SourceDefault / imported VR).
+    if let Some(view) = app.audio_preferences.startup_view() {
+        app.game.view = view;
+        app.game.camera.fresh = true;
+    }
+    // Source post.ts reads motionBlur once at start; the owner gets it before play.
+    app.apply_motion_blur();
     if app.options.stream && app.options.traffic && app.options.crowd {
         app.install_mission_seed(Ok(saves::mission::Seed::fresh()),u64::from(app.scene_epoch))
             .context("mission startup")?;
     }
     Ok(Some((event_loop, Box::new(app))))
+}
+/// Field-level snapshot so the HUD draw can build it beside a live GPU borrow.
+fn settings_snapshot(
+    view: View,
+    view_available: bool,
+    motion_blur: Option<bool>,
+    prefs: &native_audio_preferences::Session,
+    last: Option<native_audio_preferences::Persistence>,
+) -> sop_app::settings::Snapshot {
+    use native_audio_preferences::{Persistence, ProfileMode};
+    use sop_app::settings::{Save, Supports};
+    sop_app::settings::Snapshot {
+        view: sop_app::persistence::preferences::SourceView::from_native(view),
+        view_available,
+        // Gated: the stored value is shown unchanged until an owner applies it.
+        motion_blur: motion_blur.unwrap_or(prefs.motion_blur()),
+        minimap: prefs.minimap(),
+        crash_slow_mo: prefs.crash_slow_mo(),
+        supports: Supports {
+            first_person: true,
+            motion_blur: motion_blur.is_some(),
+            minimap: true,
+        },
+        save: match prefs.profile_mode() {
+            ProfileMode::Disabled => Save::SessionOnly,
+            ProfileMode::Unavailable => Save::Failed,
+            ProfileMode::Ready => match last {
+                Some(Persistence::Stored) => Save::Stored,
+                Some(Persistence::Failed) => Save::Failed,
+                _ => Save::Automatic,
+            },
+        },
+    }
 }
 fn main() -> Result<()> {
     let Some((event_loop, mut app)) = prepare_app()? else { return Ok(()); };

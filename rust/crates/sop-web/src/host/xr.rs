@@ -79,7 +79,14 @@ impl WebGame {
         let head=transform(&head)?;
         canvas.set_width(width);canvas.set_height(height);
         self.gamepad_suspend();self.accumulator=0.;
-        let gpu=crate::gpu::BrowserGpu::prepare(canvas,&self.mvp,"webgl2").await?;
+        // Source pages own one GPU allowance. Retire the ordinary device before
+        // preparing the XR owner; returning from XR uses normal recovery.
+        if let Some(source)=self.source.as_mut(){
+            if let Some(old)=self.gpu.take(){old.renderer.device.destroy();}
+            source.reset_render();
+        }
+        let mut gpu=crate::gpu::BrowserGpu::prepare_world(canvas,&self.mvp,"webgl2",self.source.is_some()).await?;
+        if let Some(source)=self.source.as_mut(){source.restore_pages(&mut gpu.renderer).await?;}
         let heading=if self.game.driving{self.game.car.h}else{self.game.walker.h+self.game.orbit_yaw};
         let forward=head.transform_vector3(-DVec3::Z);
         let head_heading=(-forward.z).atan2(forward.x)-std::f64::consts::FRAC_PI_2;
@@ -92,7 +99,7 @@ impl WebGame {
         let projection=matrix(&projection)?;
         ensure!(projection.determinant().abs()>1e-10,"singular XR projection");
         let eye=transform(&eye)?;
-        let base=self.game.camera(self.mvp.world.as_ref(),0.);
+        let base=self.game.camera(&crate::source::View::new(self.source.as_ref(),&self.mvp),0.);
         let x=self.xr_graphics.as_mut().context("XR renderer absent")?;
         ensure!(width>0&&height>0&&width<=x.gpu.config.width&&height<=x.gpu.config.height,"invalid XR viewport");
         x.gpu.renderer.poll_device_loss()?;

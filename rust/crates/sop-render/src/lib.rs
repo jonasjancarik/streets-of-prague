@@ -1089,6 +1089,7 @@ impl Renderer {
             + self.retained_lighting_texture_bytes()
             + self.retained_atmosphere_texture_bytes()
             + self.retained_native_asphalt_texture_bytes()
+            + self.retained_source_post_texture_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_TEXTURE_BYTES)
             + if self.local_mist_ready(){sop_world::local_mist::NOISE_BYTES as u64}else{0}
             + self.retained_native_pavement_gpu_bytes()

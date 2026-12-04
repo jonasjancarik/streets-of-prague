@@ -1,0 +1,93 @@
+# Browser Source world streaming foundation
+
+`rust-host/index.html?world=source&backend=webgpu` selects real prepared Source
+terrain/IPR/surface pages. B1 remains the default. This is a connected streaming
+foundation, not full native parity.
+
+The host uses the same Core Game, Physical handling, walking, E boarding,
+presentation/camera and App Source-save adapters. `finish_prepared_home` prepares
+actual foreground assets once, without also loading B1's eager 25-tile world.
+`CacheGround` borrows only current complete pages with exact map/tile ownership.
+Unknown indexed tiles hold movement and discard time debt. Map absence stays
+blocked cell255 with unavailable height; no default floor is fabricated.
+
+An owned cold job carries its full ticket, scene weak owner, source/map owners,
+cancellation signal and real prepaid loan through fetch/build. No mutable
+WebGame borrow survives tile IO. Retired jobs abort actual fetches and acknowledge
+stale completion before another job starts. Failures stay visible in status.
+Cold credit transfers through the existing same-cache `finish_reserved` checks.
+
+Normal and facade streams enter a private page in batches of at most4MiB. Only
+a complete page becomes drawn/playable. Current/swept player and parked-Hatch
+support outranks camera interest. The Mvp convenience World retargets before its
+birth tile can retire. Recovery rebuilds current retained pages without changing
+Game, clock or Source documents. In this profile XR replaces the ordinary GPU
+owner; returning uses normal recovery, keeping one funded set of pages.
+
+Source import first loads its real indexed destination/support, holds input/time,
+then commits through the unchanged save rules. Invalid or unsupported saves keep
+live state and storage. The existing nine-page bound can explicitly refuse a
+widely separated union of old and candidate support; no required actor is cut.
+
+## Resource admission
+
+One cold job reserves384MiB inside the same768MiB CPU envelope: nine slots, one
+job. Tile JSON is bounded at512KiB, other tile inputs at2MiB, index/landmark
+context at4MiB. Optional HTTP404 absence is distinct from transport failures.
+Existing completed World packet/decoder/work guards stay in force.
+
+Shared map/context, actual Model/action/evaluator/traffic allocations, encoded
+tunnel assets, portable HUD CPU capacity and a256KiB host/handle allowance are
+charged before retaining the first page. Each page additionally charges actual
+portable GPU-handle vector growth and map bookkeeping. Actual foreground
+buffers/HUD/atlas bytes and a conservative construction overlap are carved from
+the same512MiB World-tile GPU admission; pending pages likewise reserve retained
+plus construction space before upload, reducing to retained bytes on publication.
+These are logical owned-buffer/handle invoices, not RSS or a global renderer cap.
+
+Actual unchanged Source-ground recipe preflight (additional foreground/page
+metadata is charged separately):
+
+| Tile | CPU bytes | World GPU bytes | Normal chunks |
+| --- | ---: | ---: | ---: |
+|2_1|9,613,518|4,287,020|153|
+|2_2|12,551,487|5,753,740|156|
+|1_1|12,407,785|3,784,248|163|
+
+## Focused checks and pending device run
+
+The real three-tile CPU case passed: boundary ground/cells, unknown/foreign-owner
+refusal, loan transfer, walking, actual E entry,134.415m northbound Hatch drive
+across2_1 into2_2 with zero collisions, retirement and stale cancellation. Runtime
+was0.58s; this is correctness, not a performance receipt. It explicitly models a
+completed GPU-page acknowledgement and makes no appearance claim.
+
+Set `SOP_SOURCE_DATA` to genuine `public/data/ujezd_now`, then run:
+
+```powershell
+./scripts/rust.ps1 test --manifest-path rust/Cargo.toml -p sop-world --test cache_ground_source actual_source_three_tile_ground_ticket_retirement_and_gameplay -- --ignored --nocapture
+```
+
+Affected Core/World/App/Render/Web strict Wasm metadata and JS syntax checks pass.
+A preserved historical B1 release-graph codegen attempt built all four shared
+crates, then refused Web: that old web-sys lacks ReadableStream reader features
+already used by current Root transport. This is not a successful linked Wasm
+receipt. Use the normal locked build from `rust-browser-host.md` with current
+Cargo features and wasm-bindgen-cli0.2.130; do not copy old generated web glue.
+
+The existing ordinary scenario extension is:
+
+```text
+node scripts/rust-browser-smoke.mjs --source-world --source-saves --recovery
+node scripts/rust-browser-smoke.mjs --source-world --source-saves --recovery --webgl2
+```
+
+It preserves ordinary B1 walk/entry/exit, adds the genuine north boundary drive
+and Source save preparation, and reuses pause/recovery/eye/third/overhead views.
+This lane made no browser/GPU/performance run; device acceptance remains pending.
+
+Full native Rapier, population/gameplay/transit/responders, standing/land/fence/
+rail families, facade/landmark materials, weather/lighting/shadows/audio, wider
+saves and XR/mobile/platform/resource/performance qualification remain required.
+Flat-lit geometry is not evidence that these native consumers are complete.
+Existing B1 receipts are preserved and do not qualify this opt-in profile.

@@ -2,7 +2,7 @@
 //! Pure glam/bytemuck/anyhow: settings, per-frame uniform, bloom geometry,
 //! Gaussian kernels, resource accounting and shader assembly. No wgpu here,
 //! so the same code serves native, the browser adapter and CPU checks.
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use glam::{DMat3, DMat4, DVec3, DVec4};
 
 /// Source bloom by day and at night: [strength, radius, threshold]; the
@@ -29,6 +29,31 @@ pub const BLUR_NEAR: f64 = 60.;
 pub const UNDER_WAY_SQ: f64 = 1.;
 /// Ambient shading strength exponent per level (Custom only, Source AO_POWER).
 pub const AO_POWER: [f64; 4] = [0., 0.8, 2., 3.5];
+/// Source webgpu/post.ts GTAONode settings: half resolution, radius 1.5 m,
+/// scale (exponent) 1.6, thickness 1.5 m, 12 samples (3 directions x 4 steps).
+pub const AO_RESOLUTION_SCALE: f64 = 0.5;
+pub const AO_RADIUS: f64 = 1.5;
+pub const AO_EXPONENT: f64 = 1.6;
+pub const AO_THICKNESS: f64 = 1.5;
+pub const AO_SAMPLES: usize = 12;
+pub const AO_DIRECTIONS: usize = if AO_SAMPLES < 30 { 3 } else { 5 };
+pub const AO_STEPS: usize = AO_SAMPLES.div_ceil(AO_DIRECTIONS);
+/// Three DenoiseNode defaults: lumaPhi, depthPhi, normalPhi, radius; its
+/// sample kernel (16 samples on 2 rings, radius exponent 1) and noise size.
+pub const DENOISE: [f64; 4] = [5., 5., 5., 5.];
+pub const DENOISE_SAMPLES: usize = 16;
+pub const DENOISE_RINGS: f64 = 2.;
+pub const DENOISE_NOISE: u32 = 64;
+/// GTAONode generateMagicSquareNoise(5).
+pub const MAGIC: usize = 5;
+/// Three RedFormat/UnsignedByte GTAO target: R8Unorm.
+pub const AO_TEXEL_BYTES: u64 = 1;
+/// Retained single-channel denoise noise (only its red channel is ever read).
+pub const DENOISE_NOISE_BYTES: u64 = (DENOISE_NOISE * DENOISE_NOISE) as u64;
+pub const AMBIENT_BYTES: u64 = std::mem::size_of::<AmbientUniform>() as u64;
+/// The per-frame head of AmbientUniform (matrices, sizes, controls); the
+/// noise and kernel tail is written once when the owner is prepared.
+pub const AMBIENT_FRAME_BYTES: u64 = 208;
 /// Rgba16Float bytes per texel.
 pub const HDR_TEXEL_BYTES: u64 = 8;
 /// Post-owned bloom targets: an explicit cap separate from the scene target's.
@@ -120,28 +145,53 @@ pub struct PostOther {
 }
 
 /// Source main.ts candidate order: nearest first within BLUR_NEAR, under way,
-/// not the player's own; ties keep the caller's order (stable JS sort).
+/// not the player's own; ties keep the caller's order (stable JS sort). The
+/// caller offers Source `allCars()` in its order: loose (incl. a parked
+/// original), Traffic, police, fire engines, ambulances.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NearestOthers {
-    list: [Option<(f64, PostOther)>; OTHERS],
+    list: [Option<(f64, Option<u64>, PostOther)>; OTHERS],
+    offered: u32,
 }
 impl NearestOthers {
     /// `dx`,`dy`: map offset from the player's vehicle; `vx`,`vy`: map velocity.
     /// `other` is only evaluated (ground query etc.) for a kept candidate.
     pub fn offer(&mut self, dx: f64, dy: f64, vx: f64, vy: f64, other: impl FnOnce() -> PostOther) {
+        self.offer_keyed(None, dx, dy, vx, vy, other);
+    }
+    /// As `offer`, for an identified body. Each body is one Source car, so a
+    /// second offer of the same key (another owner's view of it) is refused
+    /// rather than smearing it twice.
+    pub fn offer_keyed(
+        &mut self,
+        key: Option<u64>,
+        dx: f64,
+        dy: f64,
+        vx: f64,
+        vy: f64,
+        other: impl FnOnce() -> PostOther,
+    ) {
+        self.offered = self.offered.saturating_add(1);
         let far = dx * dx + dy * dy;
         if !(vx * vx + vy * vy > UNDER_WAY_SQ && far < BLUR_NEAR * BLUR_NEAR) {
             return;
         }
+        if key.is_some() && self.list.iter().flatten().any(|(_, k, _)| *k == key) {
+            return;
+        }
         // Stable insertion: an equal distance goes after those already kept.
-        let Some(at) = (0..OTHERS).find(|&i| self.list[i].is_none_or(|(d, _)| far < d)) else {
+        let Some(at) = (0..OTHERS).find(|&i| self.list[i].is_none_or(|(d, _, _)| far < d)) else {
             return;
         };
         self.list.copy_within(at..OTHERS - 1, at + 1);
-        self.list[at] = Some((far, other()));
+        self.list[at] = Some((far, key, other()));
     }
     pub fn others(&self) -> [Option<PostOther>; OTHERS] {
-        self.list.map(|e| e.map(|(_, o)| o))
+        self.list.map(|e| e.map(|(_, _, o)| o))
+    }
+    /// How many bodies were offered this frame (status/diagnostics only).
+    pub const fn offered(&self) -> u32 {
+        self.offered
     }
 }
 
@@ -234,6 +284,184 @@ impl BloomState {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct AmbientUniform {
+    pub proj: [[f32; 4]; 4],
+    pub back: [[f32; 4]; 4],
+    /// GTAO target width, height, 1/width, 1/height.
+    pub ao_size: [f32; 4],
+    /// Scene depth width, height, 1/width, 1/height.
+    pub depth_size: [f32; 4],
+    /// radius, thickness, scale (exponent), AO_POWER[level]
+    pub gtao: [f32; 4],
+    /// DenoiseNode lumaPhi, depthPhi, normalPhi, radius
+    pub denoise: [f32; 4],
+    /// Temporal direction 0 and offset 1: Source leaves temporal filtering off.
+    pub temporal: [f32; 4],
+    pub magic: [[f32; 4]; MAGIC * MAGIC],
+    pub kernel: [[f32; 4]; DENOISE_SAMPLES],
+}
+const _: () = assert!(std::mem::size_of::<AmbientUniform>() == 864);
+const _: () = assert!(std::mem::offset_of!(AmbientUniform, magic) as u64 == AMBIENT_FRAME_BYTES);
+impl AmbientUniform {
+    /// The constant tail (noise, kernel) with an empty frame head.
+    pub fn constants() -> Self {
+        Self {
+            proj: [[0.; 4]; 4],
+            back: [[0.; 4]; 4],
+            ao_size: [0.; 4],
+            depth_size: [0.; 4],
+            gtao: [0.; 4],
+            denoise: DENOISE.map(|v| v as f32),
+            temporal: [0., 1., 0., 0.],
+            magic: magic_noise(),
+            kernel: denoise_kernel(),
+        }
+    }
+    /// Source setPost: aoPower = AO_POWER[level]; Three GTAONode.setSize and
+    /// DenoiseNode.updateBefore read the actual drawing-buffer and AO sizes.
+    pub fn frame(level: u8, projection: DMat4, extent: [u32; 2]) -> Result<Self> {
+        ensure!((1..=3).contains(&level), "ambient shading level outside Source 1..3");
+        let [aw, ah] = ao_extent(extent);
+        let mut u = Self::constants();
+        u.proj = projection.as_mat4().to_cols_array_2d();
+        u.back = projection.inverse().as_mat4().to_cols_array_2d();
+        u.ao_size = [aw as f32, ah as f32, 1. / aw as f32, 1. / ah as f32];
+        u.depth_size = [extent[0] as f32, extent[1] as f32, 1. / extent[0] as f32, 1. / extent[1] as f32];
+        u.gtao = [AO_RADIUS as f32, AO_THICKNESS as f32, AO_EXPONENT as f32, AO_POWER[usize::from(level)] as f32];
+        Ok(u)
+    }
+    pub fn frame_bytes(&self) -> &[u8] {
+        &bytemuck::bytes_of(self)[..AMBIENT_FRAME_BYTES as usize]
+    }
+}
+
+/// Three GTAONode.setSize: Math.round(resolutionScale * size), at least one texel.
+pub fn ao_extent(extent: [u32; 2]) -> [u32; 2] {
+    extent.map(|v| ((f64::from(v) * AO_RESOLUTION_SCALE).round() as u32).max(1))
+}
+pub fn ambient_target_bytes(extent: [u32; 2]) -> u64 {
+    let [w, h] = ao_extent(extent);
+    u64::from(w) * u64::from(h) * AO_TEXEL_BYTES
+}
+/// Every post-owned per-extent texture (bloom chain plus, when the ambient
+/// capability is prepared, the GTAO target), under one explicit cap.
+pub fn post_target_bytes(extent: [u32; 2], ambient: bool) -> Result<u64> {
+    let bytes = target_bytes(extent)? + if ambient { ambient_target_bytes(extent) } else { 0 };
+    ensure!(bytes <= MAX_POST_TARGET_BYTES, "post targets exceed 32MiB budget ({bytes} B)");
+    Ok(bytes)
+}
+
+/// JS Uint8Array store (ToUint8): truncate, then modulo 256.
+fn to_uint8(v: f64) -> u8 {
+    if v.is_finite() { (v.trunc() as i64).rem_euclid(256) as u8 } else { 0 }
+}
+/// GTAONode generateMagicSquare (Siamese method, odd size).
+pub fn magic_square(size: usize) -> Vec<usize> {
+    let odd = if size.is_multiple_of(2) { size + 1 } else { size };
+    let n = odd as i64;
+    let mut square = vec![0usize; (n * n) as usize];
+    let (mut i, mut j) = (n / 2, n - 1);
+    let mut num = 1usize;
+    while num as i64 <= n * n {
+        if i == -1 && j == n {
+            j = n - 2;
+            i = 0;
+        } else {
+            if j == n {
+                j = 0;
+            }
+            if i < 0 {
+                i = n - 1;
+            }
+        }
+        let at = (i * n + j) as usize;
+        if square[at] != 0 {
+            j -= 2;
+            i += 1;
+            continue;
+        }
+        square[at] = num;
+        num += 1;
+        j += 1;
+        i -= 1;
+    }
+    square
+}
+/// GTAONode generateMagicSquareNoise(5) texels as a shader samples them.
+pub fn magic_noise() -> [[f32; 4]; MAGIC * MAGIC] {
+    let square = magic_square(MAGIC);
+    std::array::from_fn(|inx| {
+        let angle = 2. * std::f64::consts::PI * square[inx] as f64 / (MAGIC * MAGIC) as f64;
+        let (s, c) = angle.sin_cos();
+        let len = c.hypot(s);
+        let byte = |v: f64| f32::from(to_uint8((v / len * 0.5 + 0.5) * 255.)) / 255.;
+        [byte(c), byte(s), 127. / 255., 1.]
+    })
+}
+/// DenoiseNode generateDenoiseSamples(16, 2, 1).
+pub fn denoise_kernel() -> [[f32; 4]; DENOISE_SAMPLES] {
+    std::array::from_fn(|i| {
+        let angle = 2. * std::f64::consts::PI * DENOISE_RINGS * i as f64 / DENOISE_SAMPLES as f64;
+        let radius = i as f64 / (DENOISE_SAMPLES - 1) as f64;
+        [angle.cos() as f32, angle.sin() as f32, radius as f32, 0.]
+    })
+}
+/// DenoiseNode generateDefaultNoise(64), red channel only (the only one its
+/// rotation reads: `index` stays 0). Three's SimplexNoise draws its table from
+/// Math.random each session; this realization draws it from a fixed seed, so
+/// every run and capture has the same grain.
+pub fn denoise_noise(seed: u64) -> Vec<u8> {
+    let mut state = seed;
+    let mut random = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let p: Vec<usize> = (0..256).map(|_| (random() * 256.).floor() as usize).collect();
+    let perm: Vec<usize> = (0..512).map(|i| p[i & 255]).collect();
+    let n = DENOISE_NOISE as usize;
+    let mut data = vec![0u8; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            data[i * n + j] = to_uint8((simplex2(&perm, i as f64, j as f64) * 0.5 + 0.5) * 255.);
+        }
+    }
+    data
+}
+/// Three SimplexNoise.noise (2D).
+fn simplex2(perm: &[usize], xin: f64, yin: f64) -> f64 {
+    const GRAD: [[f64; 2]; 12] = [
+        [1., 1.], [-1., 1.], [1., -1.], [-1., -1.], [1., 0.], [-1., 0.],
+        [1., 0.], [-1., 0.], [0., 1.], [0., -1.], [0., 1.], [0., -1.],
+    ];
+    let f2 = 0.5 * (3f64.sqrt() - 1.);
+    let s = (xin + yin) * f2;
+    let i = (xin + s).floor();
+    let j = (yin + s).floor();
+    let g2 = (3. - 3f64.sqrt()) / 6.;
+    let t = (i + j) * g2;
+    let (x0, y0) = (xin - (i - t), yin - (j - t));
+    let (i1, j1) = if x0 > y0 { (1, 0) } else { (0, 1) };
+    let (x1, y1) = (x0 - i1 as f64 + g2, y0 - j1 as f64 + g2);
+    let (x2, y2) = (x0 - 1. + 2. * g2, y0 - 1. + 2. * g2);
+    let ii = (i as i64 & 255) as usize;
+    let jj = (j as i64 & 255) as usize;
+    let gi0 = perm[ii + perm[jj]] % 12;
+    let gi1 = perm[ii + i1 + perm[jj + j1]] % 12;
+    let gi2 = perm[ii + 1 + perm[jj + 1]] % 12;
+    let corner = |g: usize, x: f64, y: f64| {
+        let t = 0.5 - x * x - y * y;
+        if t < 0. { 0. } else { t * t * t * t * (GRAD[g][0] * x + GRAD[g][1] * y) }
+    };
+    70. * (corner(gi0, x0, y0) + corner(gi1, x1, y1) + corner(gi2, x2, y2))
+}
+/// The fixed seed of the native denoise noise realization.
+pub const DENOISE_SEED: u64 = 0x534f_5050_6f73_7441;
+
 /// The exact per-frame inputs; the frame is complete or it is an error.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PostFrame {
@@ -241,6 +469,8 @@ pub struct PostFrame {
     pub bloom: BloomState,
     pub blurring: bool,
     pub settings: PostSettings,
+    /// Source GTAO + denoise for this frame (Custom level 1..3), else None.
+    pub ambient: Option<AmbientUniform>,
 }
 impl PostFrame {
     /// `projection`/`view`: the actual renderer matrices (sop_core Camera::matrices)
@@ -259,11 +489,12 @@ impl PostFrame {
             scene.blur.is_finite() && (0. ..=1.).contains(&scene.blur),
             "motion blur share outside 0..1"
         );
-        if settings.ao_level > 0 {
-            // Source GTAO+denoise is a separate required capability. Never fake it.
-            bail!("Source ambient shading (GTAO) is not available in this renderer yet");
-        }
         ensure!(settings.on(), "post frame requested while Source post is off");
+        // Custom ambient shading: the renderer must own the GTAO pipelines and
+        // this target's AO texture, or the draw refuses (checked there).
+        let ambient = (settings.ao_level > 0)
+            .then(|| AmbientUniform::frame(settings.ao_level, projection, extent))
+            .transpose()?;
         let bloom = BloomState::new(scene.night, scene.wet, exposure)?;
         let aspect = extent[0] as f64 / extent[1] as f64;
         let [bw, bh] = bloom_extents(extent)[0];
@@ -329,7 +560,11 @@ impl PostFrame {
             bytemuck::cast_slice::<_, f32>(std::slice::from_ref(&u)).iter().all(|x| x.is_finite()),
             "post uniform not finite"
         );
-        Ok(Self { uniform: u, bloom, blurring, settings })
+        ensure!(
+            ambient.iter().flat_map(|a| bytemuck::cast_slice::<_, f32>(std::slice::from_ref(a))).all(|x| x.is_finite()),
+            "ambient uniform not finite"
+        );
+        Ok(Self { uniform: u, bloom, blurring, settings, ambient })
     }
 }
 
@@ -415,20 +650,28 @@ pub enum Module {
     Output,
     Blur,
     Composite,
+    /// The same colour read with Source's GTAO + denoise compiled in.
+    HighAmbient,
+    OutputAmbient,
+    /// Three GTAONode's own pass into its half-size target.
+    Gtao,
 }
 /// Assemble one module from the sectioned source. `samples` selects the depth
 /// binding representation of the actual scene target (1 or 4). `grade` is
-/// grade.wgsl, prepended to the Output module only.
+/// grade.wgsl, prepended to the Output modules only.
 pub fn module_source(module: Module, samples: u32, grade: &str) -> Result<String> {
     ensure!(matches!(samples, 1 | 4), "post supports the scene's explicit 1x/4x targets");
     let keep: &[&str] = match module {
-        Module::High => &["POST_COLOUR"],
-        Module::Output => &["POST_COLOUR", "POST_OUTPUT"],
+        Module::High => &["POST_COLOUR", "POST_PLAIN"],
+        Module::Output => &["POST_COLOUR", "POST_PLAIN", "POST_OUTPUT"],
         Module::Blur => &["POST_BLUR"],
         Module::Composite => &["POST_COMPOSITE"],
+        Module::HighAmbient => &["POST_COLOUR", "POST_AMBIENT_MATH", "POST_AMBIENT_COLOUR"],
+        Module::OutputAmbient => &["POST_COLOUR", "POST_AMBIENT_MATH", "POST_AMBIENT_COLOUR", "POST_OUTPUT"],
+        Module::Gtao => &["POST_AMBIENT_MATH", "POST_GTAO"],
     };
     let mut out = String::with_capacity(SHADER.len() + grade.len());
-    if module == Module::Output {
+    if matches!(module, Module::Output | Module::OutputAmbient) {
         out.push_str(grade);
         out.push('\n');
     }
