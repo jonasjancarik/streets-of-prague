@@ -16,6 +16,7 @@ mod native_cycle_view {
         use super::*;
         use sop_core::{
             city_identity::CityIds,
+            driving::CourierColour,
             network::{GraphBudget, GraphLimits},
             presentation::Transform,
         };
@@ -225,7 +226,7 @@ mod native_cycle_view {
                 hex: [0x3b4a63, 0x23272e, 0xe3b99a, 0x2a1d15],
                 sleeves: true,
             });
-            c.courier = courier;
+            c.courier = courier.map(Into::into);
             c.advance_cycle_rider(1. / 60., false).unwrap();
             c
         }
