@@ -33,6 +33,7 @@ export async function main(argv){
   const [lon,lat]=proj4(projection(index),'EPSG:4326',BOAT_START);
   seed={...seed,lon,lat,clock:43200,season:338};const seedRaw=Buffer.from(JSON.stringify(seed)),seedHash=hash(seedRaw),initial=checkSeed(seed,index);assert(validator.upgrade(seed));
   const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024)),near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024));
+  assert(option('ferry-model-cache'),'--ferry-model-cache=FILE required');const ferryCache=resolve(root,option('ferry-model-cache'));read(ferryCache,4*1024*1024);
   assert(option('boat-model-cache'),'--boat-model-cache=FILE required');const modelCache=resolve(root,option('boat-model-cache')),modelHash=hash(read(modelCache,4*1024*1024));
   assert.equal(read(modelCache,4*1024*1024).subarray(0,8).toString(),'SOPBOAT1');
   assert(option('ferry-model-cache'),'--ferry-model-cache=FILE shared river owner required');const ferryCache=resolve(root,option('ferry-model-cache')),ferryHash=hash(read(ferryCache,4*1024*1024));
@@ -57,7 +58,7 @@ export async function main(argv){
   }throw Error(`owned readiness timeout: ${label}`);}
   async function start(slot,label){bound();assert(!child);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
-    const args=[...(rapierR1?['--rapier-r1']:[]),...(rapierR2?['--rapier-r2']:[]),'--stream','--traffic','--crowd','--cycles','--police','--ferries','--boat-model-cache',modelCache,'--near-traffic-cache',near,'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640'];
+    const args=[...(rapierR1?['--rapier-r1']:[]),...(rapierR2?['--rapier-r2']:[]),'--stream','--traffic','--crowd','--cycles','--police','--ferries','--ferry-model-cache',ferryCache,'--boat-model-cache',modelCache,'--near-traffic-cache',near,'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640'];
     const process=spawn(binary,args,{cwd:root,windowsHide:true,env:{...globalThis.process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}}),a=child={process,args,port,number:runs.length,exited:false,confirmed:false,log:''};runs.push(a);
     a.done=new Promise(r=>{process.once('error',e=>{a.exited=true;r({error:String(e)});});process.once('exit',(code,signal)=>{a.exited=true;a.exit={code,signal};r(a.exit);});});
     for(const stream of [process.stdout,process.stderr])stream.on('data',b=>{if(Buffer.byteLength(a.log)+b.length>4*1024*1024){a.overflow=true;process.kill();}else a.log+=b;});a.timer=setTimeout(()=>{a.timeout=true;process.kill();},480000);
