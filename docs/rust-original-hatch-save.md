@@ -36,7 +36,7 @@ The extra logical GPU bytes also appear in retained Hatch buffer diagnostics.
 Focused actual-source case:
 
 ```
-native_source_hatch::named_source_original_capture_and_baseline_hatch_lease_restore_keep_both_actual_owners
+cargo test -p sop-native --test native_source_hatch named_source_original_capture_and_baseline_hatch_lease_restore_keep_both_actual_owners -- --ignored --nocapture
 ```
 
 The external `native_source_hatch` CPU target loads the real Ujezd World/formed

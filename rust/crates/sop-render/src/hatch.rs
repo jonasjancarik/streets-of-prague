@@ -386,7 +386,7 @@ impl ReadyHatch {
         let Some(i) = self
             .secondary
             .as_ref()
-            .filter(|i| i.ready && (!glazing || !i.cockpit))
+            .filter(|i| i.ready)
         else {
             return;
         };
@@ -404,12 +404,14 @@ impl ReadyHatch {
         stats.actor_draws += 1;
         pass.draw_indexed(range, 0, 0..1);
     }
+    pub(super) fn secondary_glazing_visible(&self)->bool{self.secondary.as_ref().is_some_and(|i|i.ready&&!i.cockpit)}
     pub(super) fn draw_secondary<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         glazing: bool,
         stats: &mut DrawStats,
     ) {
+        if glazing && !self.secondary_glazing_visible(){return;}
         self.draw_secondary_with(pass, glazing, stats, &self.pipelines[usize::from(glazing)]);
     }
     pub(super) fn draw<'a>(
