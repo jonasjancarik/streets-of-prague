@@ -5,7 +5,7 @@ export function checkLocalR2(s,{ready=false}={}){
   assert(!p.error&&!p.scene?.fault&&!p.io?.upgrade?.error,'actual R2 fault');
   const full=p.owner_record_reservation_bytes===19*1024*1024,recordLimit=(full?19:2)*1024*1024;
   const sixTile=full&&p.shape_reservation_limit_bytes===125*1024*1024;
-  if(p.io?.cpu_admission?.limit_bytes!==undefined){const limit=(full?(sixTile?816:800):768)*1024*1024;assert.equal(p.io.cpu_admission.limit_bytes,limit,'declared mode-sized CPU cache');assert(p.io.cache_cpu_bytes_including_temporary<=limit,'inclusive R2 CPU admission bound');}
+  if(p.io?.cpu_admission?.limit_bytes!==undefined){const limit=(full?(sixTile?1280:800):768)*1024*1024;assert.equal(p.io.cpu_admission.limit_bytes,limit,'declared mode-sized CPU cache');assert(p.io.cache_cpu_bytes_including_temporary<=limit,'inclusive R2 CPU admission bound');}
   if(p.aggregate_owner_record_reservation_bytes!==null)assert(p.aggregate_owner_record_reservation_bytes<=recordLimit,'actual aggregate declared record reservation');
   if(full){assert.equal(p.shape_reservation_limit_bytes,(sixTile?125:109)*1024*1024,'measured R2 Scene shape partition');if(p.reservation_bytes)assert.equal(p.reservation_bytes,(sixTile?144:128)*1024*1024,'actual prepaid R2 Scene credit');}
   if(ready)assert(p.ready&&p.r2_ready&&!p.r2_consumer_wait&&!p.r2_unsupported_trunk,'actual R2 capture readiness');

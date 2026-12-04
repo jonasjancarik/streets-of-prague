@@ -44,7 +44,7 @@ impl AssetSource for Capped<'_> {
             .read_bounded(
                 path,
                 if tile_json {
-                    256 * 1024
+                    sop_world::tile_job::physics_budget::METADATA
                 } else {
                     sop_world::tile_job::physics_budget::READ_BYTES
                 },
@@ -161,6 +161,25 @@ pub type Cancel = Arc<std::sync::atomic::AtomicBool>;
 mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Cache, Demand, TileId};
+    #[test]
+    fn actual_vysehrad_cold_json_uses_shared_charged_metadata_limit() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let data = TrackedAssets {
+            inner: crate::assets::Assets::Local(root),
+            trace: Arc::new(crate::profiling::Trace::new(false)),
+            kind: "data",
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            assert!(data.inner.read_bounded("tiles/55_54.json", 256*1024).await.is_err());
+            let raw = Capped(&data).read("tiles/55_54.json").await.unwrap();
+            assert_eq!(raw.len(),294521);
+            assert!(raw.len() <= sop_world::tile_job::physics_budget::METADATA);
+            let json: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+            assert!(json.is_object());
+            assert_eq!(sop_world::tile_job::physics_budget::READ_BYTES,2*1024*1024);
+        });
+    }
     #[test]
     fn publication_holds_actual_reservation_through_refusal_and_stale_drop() {
         let mut cache = Cache::<()>::new(Budget {

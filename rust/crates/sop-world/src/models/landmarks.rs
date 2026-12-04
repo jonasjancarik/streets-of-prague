@@ -17,6 +17,8 @@ pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
 pub const ATLAS_2K_BYTES: usize = 96 * 1024 * 1024;
 /// Measured survey4K child profile; always bounded by actual shared worker remainder.
 pub const ATLAS_4K_BYTES: usize = 288 * 1024 * 1024;
+/// One cold RGB-to-opaque-RGBA upload batch, prepaid with the owning page.
+pub const UPLOAD_SCRATCH_BYTES: usize = 256 * 1024;
 pub const MAX_VERTICES: usize = 200_000;
 pub const MAX_TRIANGLES: usize = 200_000;
 #[repr(C)]
@@ -39,12 +41,16 @@ const _: () = assert!(size_of::<Attributes>() == 20);
 pub struct Texture {
     pub jpeg: Vec<u8>,
     /// Cold, portable atlas decoding. Geometry-only preparation is insufficient
-    /// for visual admission; the original JPEG remains the provenance source.
-    pub rgba: Option<Vec<u8>>,
+    /// for visual admission. Retain lossless RGB8; upload supplies opaque alpha.
+    /// The original JPEG remains the provenance source.
+    pub rgb8: Option<Vec<u8>>,
     pub size: [u32; 2],
     pub digest: [u8; 32],
 }
 impl Texture {
+    pub fn rgb_bytes(&self) -> usize {
+        self.size[0] as usize * self.size[1] as usize * 3
+    }
     pub fn rgba_bytes(&self) -> usize {
         self.size[0] as usize * self.size[1] as usize * 4
     }
@@ -380,7 +386,7 @@ impl Prepared {
             triangles,
             positions,
             texture: Texture {
-                rgba: None,
+                rgb8: None,
                 jpeg: encoded.to_vec(),
                 size: dimensions,
                 digest: asset_hash::sha256(encoded),
@@ -412,7 +418,7 @@ impl Prepared {
     #[cfg(any(feature = "landmark-assets", feature = "compat"))]
     pub fn decode_atlas(&mut self, held: usize, budget: usize) -> Result<()> {
         ensure!(
-            self.texture.rgba.is_none(),
+            self.texture.rgb8.is_none(),
             "landmark atlas already decoded"
         );
         let rgba = self.texture.rgba_bytes();
@@ -440,12 +446,13 @@ impl Prepared {
             [decoded.width(), decoded.height()] == self.texture.size,
             "landmark decoded atlas dimensions"
         );
-        let pixels = decoded.into_rgba8().into_raw();
+        ensure!(decoded.color() == image::ColorType::Rgb8, "actual three-channel landmark JPEG output");
+        let pixels = decoded.into_rgb8().into_raw();
         ensure!(
-            pixels.len() == rgba && pixels.capacity() <= rgba,
+            pixels.len() == self.texture.rgb_bytes() && pixels.capacity() <= self.texture.rgb_bytes(),
             "landmark retained atlas allocation"
         );
-        self.texture.rgba = Some(pixels);
+        self.texture.rgb8 = Some(pixels);
         self.preparation_bytes = self.preparation_bytes.max(phase);
         Ok(())
     }
@@ -469,10 +476,15 @@ impl Prepared {
             + self.positions.capacity() * 24
             + self.triangles.capacity() * 12
             + self.texture.jpeg.capacity()
-            + self.texture.rgba.as_ref().map_or(0, Vec::capacity)
+            + self.texture.rgb8.as_ref().map_or(0, Vec::capacity)
             + self.roofs.retained_bytes()
             - size_of::<LandmarkRoofs>()
             + 2 * size_of::<usize>()
+    }
+    /// Retained GPU page plus its actual level-zero queue staging overlap.
+    /// The four-byte mip uniform remains live through the same submission.
+    pub fn upload_bytes(&self) -> usize {
+        self.gpu_bytes() + self.texture.rgba_bytes() + 4
     }
     pub fn gpu_bytes(&self) -> usize {
         self.vertices.len() * size_of::<Vertex>()

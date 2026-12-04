@@ -27,7 +27,7 @@ impl WorkerBudget {
     }
 }
 pub const READ_BYTES: usize = 2 * 1024 * 1024;
-const METADATA: usize = 512 * 1024;
+pub const METADATA: usize = 512 * 1024;
 const IPR: usize = 1024 * 1024;
 const HEIGHTS: usize = 1024 * 1024;
 // Shares the existing bounded lattice reservation. At n=63 this admits at most
