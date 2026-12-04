@@ -81,6 +81,13 @@ impl PreparedAvatar {
         Self::prepare_inner(AvatarChoice::new(if member==0{10}else{2})?,glb,motion,actions,
             AvatarAppearance{look:None,outfit:-1},Some(uniform))
     }
+    /// Refuse.render uses the stable Dustman id modulo CREW, independent of
+    /// draw-slot reuse and global City identity. Actual Source pair male10/17.
+    pub fn prepare_dustman_member(member:u8,glb:&[u8],uniform:&[u8],motion:&[u8],actions:&[u8])->Result<Self>{
+        ensure!(member<2,"actual Source dustman member");
+        Self::prepare_inner(AvatarChoice::new(if member==0{10}else{12})?,glb,motion,actions,
+            AvatarAppearance{look:None,outfit:-1},Some(uniform))
+    }
     /// Source brigade.render supplies f.member; fire uniforms alternate male10,
     /// male17, male10 for the three real engine members. No City-ID parity.
     pub fn prepare_fire_member(member:u8,glb:&[u8],uniform:&[u8],motion:&[u8],actions:&[u8])->Result<Self> {

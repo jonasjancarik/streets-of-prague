@@ -198,6 +198,7 @@ impl App {
         // fixed ticks. A full-bank rail envelope never creates a giant stack
         // temporary or allocates another input array every step.
         let mut input=self.r2_input.take().unwrap_or_default();input.clear();
+        if let Some(refuse)=&self.refuse.owner{input.bind_city_namespace(refuse.namespace()).map_err(|e|anyhow::anyhow!("R2 Refuse actual namespace: {e:?}"))?;}
         macro_rules! hold {
             ($why:expr) => {{
                 self.physics.r2_consumer_wait(Some($why));
@@ -216,6 +217,10 @@ impl App {
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
         let mvp = self.mvp.as_ref().context("R2 actual world absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        if let Some(traffic)=&mut self.city_traffic&&let Some(point)=traffic.release_refuse_birth(&world,u64::from(self.scene_epoch),self.physics.r2_next_sequence()?)?{
+            self.refuse.waits.borrow_mut().target=Some(point);hold!("actual_refuse_first_physical_support");
+        }
+
         if self.r2_people.as_ref().is_none_or(|p|!mvp.avatar.owns(&p.owner)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
         if self.game.walker.flight.is_some_and(|f|f.helicopter){
             let prefix=self.r2_prefix.context("bailout retained fixed credit absent")?;
@@ -458,6 +463,7 @@ impl App {
         if let Some(reason)=crate::native_r2_police::append(&mut self.police,&world,&mut input,&near,people,self.gpu.as_ref().map(|g|&g.renderer),&ridden_plan)?{hold!(reason);}
         if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world)?{hold!(reason);}
         if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world)?{hold!(reason);}
+        if let Some(refuse)=self.refuse.owner.as_deref_mut()&&let Some(reason)=refuse.append_r2(&mut input,&self.physics,epoch,&near,&world)?{hold!(reason);}
         if let Some(crowd) = &self.city_crowd {
             let mut civilian_proxies=0;
             for (id,p,held) in crowd.contact_people() {
@@ -613,7 +619,8 @@ impl App {
             let pairs=self.physics.r2_prepared_car_pairs().context("R2 sparse pair proof absent")?;
             match motion.preflight_external_contacts(pairs){Ok(())=>{},Err(crate::native_motion::Error::Limit)=>hold!("actual_sparse_car_consumer_capacity"),Err(e)=>anyhow::bail!("R2 sparse car consumer: {e:?}")}
         }
-        crate::native_r2_police::begin(&mut self.police,self.medical.owner.as_deref_mut(),self.fire.owner.as_deref_mut(),&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;
+        let mut refuse_people=self.refuse.owner.as_deref_mut().map(|owner|crate::native_refuse::People{owner,world:&world});
+        crate::native_r2_police::begin(&mut self.police,self.medical.owner.as_deref_mut(),self.fire.owner.as_deref_mut(),refuse_people.as_mut().map(|p|p as &mut dyn crate::native_person_contacts::ExternalPeople),&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;
         if let Some(crowd) = self.city_crowd.as_mut() {
             let mut ids = [None; crate::native_crowd::MAX_CIVILIANS];
             let mut n = 0;

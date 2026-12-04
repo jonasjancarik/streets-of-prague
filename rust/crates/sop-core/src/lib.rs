@@ -94,3 +94,5 @@ pub mod arrest;
 pub mod inspector;
 
 pub mod trams;
+
+pub mod refuse;

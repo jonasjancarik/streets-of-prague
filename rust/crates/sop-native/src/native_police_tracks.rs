@@ -23,13 +23,13 @@ impl Source {
         anyhow::ensure!(prepared.owns_map(map), "police actual tram-line map owner");
         Ok(Self::Shared(prepared))
     }
-    pub(super) fn owns(&self, map: &Arc<MapIndex>) -> bool {
+    pub(crate) fn owns(&self, map: &Arc<MapIndex>) -> bool {
         match self {
             Self::Shared(p) => p.owns_map(map),
             Self::Owned(bank, _) => bank.owns_map(map),
         }
     }
-    pub(super) fn near(&self, point: Point, radius: f64) -> Result<bool, NetworkError> {
+    pub(crate) fn near(&self, point: Point, radius: f64) -> Result<bool, NetworkError> {
         if !point.into_iter().chain([radius]).all(f64::is_finite) || radius < 0. || radius > 16. {
             return Err(NetworkError::Invalid("police Source track query"));
         }

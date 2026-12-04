@@ -81,6 +81,7 @@ pub enum Mutation {
 /// Full actor generation and real owner; effect delivery must match both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum ExternalOwner {
+    Dustman,
     Medic,
     Fighter,
     #[allow(
@@ -119,6 +120,20 @@ pub struct RigidExternalContact {
 /// Source police/inspector people remain in their actual owners. No lease or
 /// mutable Person escapes; foreign/stale effects must refuse without mutation.
 pub trait ExternalPeople {
+    /// Optional actual primary namespace for a borrowed independent service.
+    fn namespace(&self) -> Option<&sop_core::city_identity::CityIds> { None }
+    #[cfg(feature = "rapier-physics")]
+    fn rigid_contains(&self, _id: CityActorId) -> bool { false }
+    #[cfg(feature = "rapier-physics")]
+    fn prepare_rigid(&mut self, _stamp:(u64,u64), _selected:&dyn Fn(CityActorId)->bool) -> Result<(),NetworkError> {
+        Err(NetworkError::Invalid("external rigid person preparation absent"))
+    }
+    /// true=live, false=retired before effects. The owner consumes its one
+    /// existing witness; an absent/default provider cannot fabricate one.
+    #[cfg(feature = "rapier-physics")]
+    fn consume_rigid(&mut self, _stamp:(u64,u64), _key:ExternalKey, _live:bool) -> Result<bool,NetworkError> {
+        Err(NetworkError::Invalid("external rigid person witness absent"))
+    }
     fn visit(
         &self,
         visitor: &mut dyn FnMut(ExternalKey) -> Result<(), NetworkError>,
@@ -500,7 +515,7 @@ impl NativePersonContacts {
         person: ExternalKey,
         point: [f64; 2],
     ) -> Result<bool, NetworkError> {
-        if person.owner != ExternalOwner::Officer {
+        if !matches!(person.owner, ExternalOwner::Officer | ExternalOwner::Dustman) {
             return self.free(ground, point);
         }
         for [x, y] in sop_core::police::foot_samples(point) {

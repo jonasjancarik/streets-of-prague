@@ -176,6 +176,12 @@ pub struct Car {
     /// a real burn transition owns setting it. It is not a damage threshold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burnt: Option<bool>,
+    /// Source Refuse runtime state, carried by this exact Car through ownership.
+    /// Neither flag belongs to Source save data or can be imported from BodyWire.
+    #[serde(skip)]
+    pub working:bool,
+    #[serde(skip)]
+    pub bin_round:bool,
     #[serde(skip)]
     source_burn:Option<crate::fire::BurnIdentity>,
     #[serde(skip)]
@@ -415,6 +421,8 @@ impl Car {
             skid_back: 0.,
             damage: 0.,
             burnt: None,
+            working:false,
+            bin_round:false,
             source_burn:None,
             source_roadblock:None,
             steer: 0.,
