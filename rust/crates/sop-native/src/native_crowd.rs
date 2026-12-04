@@ -36,6 +36,8 @@ pub(crate) mod waiting;
 mod source_birth;
 #[allow(unused_imports,reason="Shared late Source callback contract for the complete Fire consumer") ]
 pub(crate) use source_birth::{SourceBirth,SourceBirthKey,SourceBirthKind};
+#[path="native_crowd/population.rs"]
+mod population;
 #[path="native_crowd/shared_admission.rs"]
 mod shared_admission;
 #[path="native_crowd/medical.rs"]
@@ -208,7 +210,9 @@ pub struct NativeCrowd {
     people: Vec<PersonObstacle>,
     velocities: Vec<Option<Velocity>>,
     threats: Vec<Threat>,
-    held: [bool; MAX_CIVILIANS],
+    held: Vec<bool>,
+    held_ids: Vec<CityActorId>,
+    indices: Vec<u32>,
     fault: Option<NetworkError>,
     steps: u64,
     last_traffic: Option<u64>,
@@ -226,12 +230,15 @@ pub struct NativeCrowd {
     tram_reserved: usize,
     tram_wave:Option<sop_core::city_identity::ActorCapacity>,
     base_capacity: usize,
+    callback_capacity: usize,
+    source_population: Option<population::State>,
     source_birth_marker:std::sync::Arc<std::sync::atomic::AtomicU64>,
     source_birth_serial:u64,
     shared_people:[Option<(CityActorId,shared_admission::Role)>;MAX_CIVILIANS],
     shared_admission:shared_admission::Snapshot,
 }
 impl NativeCrowd {
+    pub(crate) fn capacity(&self)->usize {self.capacity}
     #[cfg(feature="rapier-physics")]
     pub(crate) fn extra_picture_count(&self)->usize{
         self.core.people().iter().filter(|p|{
@@ -265,15 +272,33 @@ impl NativeCrowd {
         ambient: usize,
         capacity: usize,
     ) -> Result<Self, NetworkError> {
-        if capacity == 0 || capacity > MAX_CIVILIANS || ambient > capacity.min(8) {
+        Self::new_configured(graph, ids, ambient, capacity, None)
+    }
+    pub(crate) fn new_source(graph: &WalkGraph, ids: CityIds, callbacks: usize, settings: crowd::population::Settings) -> Result<Self, NetworkError> {
+        let people_ids = ids.crowd_pool().ok_or(NetworkError::Invalid("Source Crowd identity pool absent"))?;
+        if people_ids.capacity() != settings.capacity() {
+            return Err(NetworkError::Invalid("Source Crowd room/identity pool"));
+        }
+        Self::new_configured(graph, people_ids, settings.constructor_count(), callbacks, Some(settings))
+    }
+    fn new_configured(graph: &WalkGraph, ids: CityIds, ambient: usize, callback_capacity: usize,
+        settings: Option<crowd::population::Settings>) -> Result<Self, NetworkError> {
+        let capacity = settings.map_or(callback_capacity, |s| s.capacity());
+        if callback_capacity == 0 || callback_capacity > MAX_CIVILIANS
+            || settings.is_none() && ambient > callback_capacity.min(8) {
             return Err(NetworkError::Limit("native crowd capacity"));
         }
         let limit = ambient;
-        let extra=capacity.saturating_sub(8);
-        let extra_records=extra*(2*std::mem::size_of::<Pose>()+std::mem::size_of::<PersonObstacle>())+(MAX_CIVILIANS-BASE_PEOPLE)*(std::mem::size_of::<Option<(CityActorId,shared_admission::Role)>>()+1)+std::mem::size_of::<Option<sop_core::city_identity::ActorCapacity>>();
-        #[cfg(feature="rapier-physics")]
-        let extra_records=extra_records+std::mem::size_of::<rigid_contacts::Frame<MAX_CIVILIANS>>()-std::mem::size_of::<rigid_contacts::Frame<8>>();
-        let tram_memory=graph.budget().reserve_memory(std::mem::size_of::<Option<tram::Spawn>>()+extra_records+32+48)?;
+        // Full wrapper owns these vectors; Core/path caches own separate permits.
+        // Prepay capacities before allocations, including the original preview.
+        let records = std::mem::size_of::<Self>() + 64
+            + capacity * (2 * std::mem::size_of::<Pose>() + std::mem::size_of::<PersonObstacle>() + std::mem::size_of::<bool>() + std::mem::size_of::<CityActorId>())
+            + ambient * std::mem::size_of::<CityActorId>()
+            + 1024 * std::mem::size_of::<Option<Velocity>>()
+            + 1025 * std::mem::size_of::<Threat>()
+            + ids.namespace_capacity() * std::mem::size_of::<u32>();
+        let tram_memory = graph.budget().reserve_memory(records)?;
+        let indices = vec![u32::MAX; ids.namespace_capacity()];
         let core = Crowd::new(
             graph,
             crowd::Limits {
@@ -291,14 +316,16 @@ impl NativeCrowd {
             revision: None,
             limit,
             source_birth_marker:std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),source_birth_serial:0,
-            capacity,base_capacity:capacity.min(8),tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
+            capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
             ambient_actors: Vec::with_capacity(limit),
             poses: Vec::with_capacity(capacity),
             next: Vec::with_capacity(capacity),
             people: Vec::with_capacity(capacity),
             velocities: vec![None; 1024],
             threats: Vec::with_capacity(1025),
-            held: [false; MAX_CIVILIANS],
+            held: vec![false; capacity],
+            held_ids: Vec::with_capacity(capacity),
+            indices,
             fault: None,
             steps: 0,
             last_traffic: None,
@@ -318,7 +345,8 @@ impl NativeCrowd {
         if self.fault().is_some() || self.core.pending().is_some() {
             return 0;
         }
-        let ambient = self.limit.saturating_sub(self.ambient_actors.len());
+        let ambient = if self.source_population.is_some() { 0 }
+            else { self.limit.saturating_sub(self.ambient_actors.len()) };
         self.ordinary_available()
             .saturating_sub(self.mission.as_ref().map_or(0, |r| r.future_count()))
             .saturating_sub(self.r2_ejection_count())
@@ -415,6 +443,7 @@ impl NativeCrowd {
         self.poses.retain(|p| p.id != id);
         self.next.clear();
         self.rebuild_people();
+        self.rebuild_indices();
         self.prepared = false;
         true
     }
@@ -450,6 +479,7 @@ impl NativeCrowd {
                     self.held[i] = true
                 }
             }
+            self.rebuild_indices();
             self.rebuild_people();
             self.prepared = true;
             Ok(())
@@ -478,6 +508,9 @@ impl NativeCrowd {
             + self.velocities.capacity() * std::mem::size_of::<Option<Velocity>>()
             + self.threats.capacity() * std::mem::size_of::<Threat>()
             + self.ambient_actors.capacity() * std::mem::size_of::<CityActorId>()
+            + self.held.capacity() * std::mem::size_of::<bool>()
+            + self.held_ids.capacity() * std::mem::size_of::<CityActorId>()
+            + self.indices.capacity() * std::mem::size_of::<u32>()
     }
     pub fn sync_graph(&mut self, graph: &WalkGraph, revision: u64) -> Result<(), NetworkError> {
         if let Some(e) = self.fault() {
@@ -499,6 +532,7 @@ impl NativeCrowd {
         wardrobe: Wardrobe,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<bool, NetworkError> {
+        if self.source_population.is_some() { return Ok(false); }
         if self.pending_mission.is_some() || self.tram_reserved>0 {
             return Ok(false);
         }
@@ -810,9 +844,10 @@ impl NativeCrowd {
                     vy: game.walker.vy,
                     height: game.walker_support.height.unwrap_or(0.),
                 });
-            let ids: [Option<CityActorId>; MAX_CIVILIANS] =
-                std::array::from_fn(|i| self.core.people().get(i).map(|p| p.id()));
-            let held = self.held;
+            self.held_ids.clear();
+            self.held_ids.extend(self.core.people().iter().zip(&self.held).filter(|(_,held)|**held).map(|(p,_)|p.id()));
+            self.held_ids.sort_unstable_by_key(|id| id.encoded());
+            let held_ids = &self.held_ids;
             self.core.update(
                 graph,
                 &env,
@@ -821,11 +856,7 @@ impl NativeCrowd {
                 player,
                 figure_size,
                 random,
-                &mut |p| {
-                    ids.iter()
-                        .position(|id| *id == Some(p.id()))
-                        .is_some_and(|i| !held[i])
-                },
+                &mut |p| held_ids.binary_search_by_key(&p.id().encoded(), |id| id.encoded()).is_err(),
                 seen,
             )?;
             if !defer_pose {
@@ -868,6 +899,17 @@ impl NativeCrowd {
             .enumerate()
             .map(|(i, a)| (a.id(), a.person(), self.held[i]))
     }
+    pub(crate) fn contact_person(&self, id: CityActorId) -> Option<(&Person, bool)> {
+        let i = *self.indices.get(id.slot() as usize)? as usize;
+        let actor = self.core.people().get(i).filter(|p| p.id() == id)?;
+        Some((actor.person(), self.held[i]))
+    }
+    fn rebuild_indices(&mut self) {
+        self.indices.fill(u32::MAX);
+        for (i, person) in self.core.people().iter().enumerate() {
+            self.indices[person.id().slot() as usize] = i as u32;
+        }
+    }
     pub(crate) fn leap_contact(
         &mut self,
         id: CityActorId,
@@ -898,7 +940,6 @@ impl NativeCrowd {
     fn refresh_inner(&mut self, ground: &impl Ground) -> Result<(), NetworkError> {
         self.next.clear();
         for (i, a) in self.core.people_mut().iter_mut().enumerate() {
-            let old = self.poses.iter().find(|p| p.id == a.id());
             let sampled = if self.held[i] {
                 None
             } else {
@@ -911,6 +952,7 @@ impl NativeCrowd {
             }
             let p = a.person();
             let pose = if self.held[i] {
+                let old = self.poses.iter().find(|p| p.id == a.id());
                 let mut pose = *old.ok_or(NetworkError::Invalid("held crowd pose unavailable"))?;
                 pose.held = true;
                 pose
@@ -946,33 +988,28 @@ impl NativeCrowd {
             self.next.push(pose);
         }
         std::mem::swap(&mut self.poses, &mut self.next);
+        self.rebuild_indices();
         self.rebuild_people();
         Ok(())
     }
     fn rebuild_people(&mut self) {
         self.people.clear();
-        self.core.traffic_people(&mut |id, x, y, height, vx, vy| {
-            let held = self
-                .core
-                .people()
-                .iter()
-                .position(|p| p.id() == id)
-                .is_some_and(|i| self.held[i]);
+        for (i, actor) in self.core.people().iter().enumerate() {
+            let p = actor.person();
+            if p.state == crowd::State::Walk && p.edge.side() != 0. { continue; }
+            let held = self.held[i];
             self.people.push(PersonObstacle {
-                id,
-                x,
-                y,
-                height,
-                vx: if held { 0. } else { vx },
-                vy: if held { 0. } else { vy },
+                id: actor.id(), x: p.x, y: p.y, height: p.support.height,
+                vx: if held { 0. } else { p.vx },
+                vy: if held { 0. } else { p.vy },
             })
-        });
+        }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_ordinary_crowd","limit":self.limit,"capacity":self.capacity,"ordinary_capacity":self.base_capacity,"source_birth_reserved":self.source_birth_kind().is_some(),"tram_reserved":self.tram_reserved,"tram_extra_live":self.tram_extra_live(),"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
+        serde_json::json!({"profile":if self.source_population_enabled(){"source_logical_crowd_local_query_physics"}else{"native_known_ordinary_crowd"},"source":self.source_population_status(),"limit":self.limit,"capacity":self.capacity,"ordinary_capacity":self.base_capacity,"source_birth_reserved":self.source_birth_kind().is_some(),"tram_reserved":self.tram_reserved,"tram_extra_live":self.tram_extra_live(),"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
             "shared_admission":self.shared_admission,"pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
             "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
-            "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"missing":["source_base_grid","complete_fences","footfall_scatter","tours_passengers","injury_responders","umbrellas"]})
+            "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"missing":["source_base_grid","complete_fences","tours_passengers","injury_responders","umbrellas"]})
     }
 }
 fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkError> {

@@ -17,11 +17,13 @@ impl App {
         if !self.options.traffic || !self.options.crowd || !self.options.source_atmosphere {
             return;
         }
-        let request = match self.metro_trip.request(
-            self.scene_epoch,
-            metro.prepared().catalogue.clone(),
-            &stream.navigation.walk,
-        ) {
+        let field = self.source_crowd.field.clone();
+        if self.options.stream && !self.options.foundation && field.is_none() { return; }
+        let prepared = if let Some(field) = field {
+            self.metro_trip.request_with_footfall(self.scene_epoch, metro.prepared().catalogue.clone(),
+                &stream.navigation.walk, Some(field))
+        } else { self.metro_trip.request(self.scene_epoch, metro.prepared().catalogue.clone(), &stream.navigation.walk) };
+        let request = match prepared {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(%e,"Metro preparation refused");

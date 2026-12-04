@@ -1,6 +1,6 @@
 //! Host-lifetime identity. The non-Clone lease moves with one owned city actor.
 use crate::network::{GraphBudget, NetworkError, OwnedAllocation};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct CityActorId {
     slot: u32,
@@ -26,66 +26,84 @@ struct Slot {
 #[derive(Debug)]
 struct State {
     slots: Vec<Slot>,
-    free: Vec<u32>,
-    reserved: usize,
+    pools: [Pool; 2],
+    crowd: Weak<Scope>,
     _allocation: OwnedAllocation,
 }
+#[derive(Debug)]
+struct Pool { start: usize, capacity: usize, free: Vec<u32>, reserved: usize, active: usize }
 #[derive(Clone, Debug)]
-pub struct CityIds(Arc<Mutex<State>>);
+pub struct CityIds(Arc<Scope>);
+#[derive(Debug)]
+struct Scope { state: Arc<Mutex<State>>, pool: usize }
 impl CityIds {
     pub fn new(budget: &GraphBudget, capacity: usize) -> Result<Self, NetworkError> {
-        if capacity > 1_048_576 {
-            return Err(NetworkError::Limit("city identity slots"));
-        }
-        let allocation = budget.reserve_owned(
-            0,
-            capacity
-                .checked_mul(32)
-                .and_then(|n| n.checked_add(256))
-                .ok_or(NetworkError::Limit("city identity bytes"))?,
-        )?;
-        Ok(Self(Arc::new(Mutex::new(State {
-            slots: (0..capacity)
-                .map(|_| Slot {
-                    generation: 1,
-                    live: false,
-                })
-                .collect(),
-            free: (0..capacity as u32).rev().collect(),
-            reserved: 0,
-            _allocation: allocation,
-        }))))
+        Self::new_with_crowd_pool(budget, capacity, 0)
+    }
+    /// One namespace with separately bounded vehicle/service and Crowd places.
+    /// It issues the same full identities; pools never borrow each other's slots.
+    pub fn new_with_crowd_pool(budget: &GraphBudget, primary: usize, crowd: usize) -> Result<Self, NetworkError> {
+        let capacity = primary.checked_add(crowd).ok_or(NetworkError::Limit("city identity slots"))?;
+        if capacity > 1_048_576 { return Err(NetworkError::Limit("city identity slots")); }
+        let allocation = budget.reserve_owned(0, capacity.checked_mul(32)
+            .and_then(|n| n.checked_add(std::mem::size_of::<State>() + 2 * (std::mem::size_of::<Scope>() + 2 * std::mem::size_of::<usize>()) + 64))
+            .ok_or(NetworkError::Limit("city identity bytes"))?)?;
+        let pool = |start: usize, capacity: usize| Pool { start, capacity,
+            free: (start as u32..(start + capacity) as u32).rev().collect(), reserved: 0, active: 0 };
+        let state = Arc::new(Mutex::new(State {
+            slots: (0..capacity).map(|_| Slot { generation: 1, live: false }).collect(),
+            pools: [pool(0, primary), pool(primary, crowd)], crowd: Weak::new(), _allocation: allocation,
+        }));
+        Ok(Self(Arc::new(Scope { state, pool: 0 })))
+    }
+    pub fn crowd_pool(&self) -> Option<Self> {
+        let mut state = self.0.state.lock().expect("city identity lock");
+        if state.pools[1].capacity == 0 { return None; }
+        if self.0.pool == 1 { return Some(self.clone()); }
+        if let Some(scope) = state.crowd.upgrade() { return Some(Self(scope)); }
+        let scope = Arc::new(Scope { state: self.0.state.clone(), pool: 1 });
+        state.crowd = Arc::downgrade(&scope);
+        Some(Self(scope))
+    }
+    pub fn namespace_capacity(&self) -> usize { self.0.state.lock().expect("city identity lock").slots.len() }
+    pub fn active(&self) -> usize { self.0.state.lock().expect("city identity lock").pools[self.0.pool].active }
+    pub fn contains(&self, id: CityActorId) -> bool {
+        let state = self.0.state.lock().expect("city identity lock");
+        let pool = &state.pools[self.0.pool];
+        (pool.start..pool.start + pool.capacity).contains(&(id.slot as usize))
     }
     pub fn available(&self) -> usize {
-        let state = self.0.lock().expect("city identity lock");
-        state.free.len() - state.reserved
+        let state = self.0.state.lock().expect("city identity lock");
+        state.pools[self.0.pool].free.len() - state.pools[self.0.pool].reserved
     }
     /// Actual host population storage, including currently leased slots. This
     /// is not a local visibility/physics envelope and allocates no identity.
     pub fn capacity(&self) -> usize {
-        self.0.lock().expect("city identity lock").slots.len()
+        self.0.state.lock().expect("city identity lock").pools[self.0.pool].capacity
     }
     pub fn allocate(&self) -> Result<ActorLease, NetworkError> {
-        let mut state = self.0.lock().expect("city identity lock");
-        if state.reserved != 0 && state.free.len() == state.reserved {
+        let mut state = self.0.state.lock().expect("city identity lock");
+        if state.pools[self.0.pool].reserved != 0 && state.pools[self.0.pool].free.len() == state.pools[self.0.pool].reserved {
             return Err(NetworkError::Limit("city actor slots reserved"));
         }
-        let slot = state
+        let slot = state.pools[self.0.pool]
             .free
             .pop()
             .ok_or(NetworkError::Limit("city actor slots"))?;
         let value = &mut state.slots[slot as usize];
         value.live = true;
+        let generation = value.generation;
+        state.pools[self.0.pool].active += 1;
         Ok(ActorLease {
             id: CityActorId {
                 slot,
-                generation: value.generation,
+                generation,
             },
             owner: self.clone(),
         })
     }
     pub fn is_live(&self, id: CityActorId) -> bool {
-        self.0
+        self.0.state
             .lock()
             .expect("city identity lock")
             .slots
@@ -93,22 +111,22 @@ impl CityIds {
             .is_some_and(|s| s.live && s.generation == id.generation)
     }
     pub fn owns(&self, lease: &ActorLease) -> bool {
-        Arc::ptr_eq(&self.0, &lease.owner.0)
+        Arc::ptr_eq(&self.0.state, &lease.owner.0.state) && self.0.pool == lease.owner.0.pool
     }
     /// Capacity only: no slot is popped, identity issued or generation changed.
     pub fn reserve_capacity(&self, count: usize) -> Result<ActorCapacity, NetworkError> {
-        let mut state = self.0.lock().expect("city identity lock");
-        if count > state.free.len() - state.reserved {
+        let mut state = self.0.state.lock().expect("city identity lock");
+        if count > state.pools[self.0.pool].free.len() - state.pools[self.0.pool].reserved {
             return Err(NetworkError::Limit("city identity capacity"));
         }
-        state.reserved += count;
+        state.pools[self.0.pool].reserved += count;
         Ok(ActorCapacity {
             owner: self.clone(),
             remaining: count,
         })
     }
     pub fn owns_capacity(&self, capacity: &ActorCapacity) -> bool {
-        Arc::ptr_eq(&self.0, &capacity.owner.0)
+        Arc::ptr_eq(&self.0.state, &capacity.owner.0.state) && self.0.pool == capacity.owner.0.pool
     }
     /// The actual constructor/admission consumes its credit and issues the
     /// same next free identity atomically. Ordinary allocation cannot steal it.
@@ -119,23 +137,25 @@ impl CityIds {
         if !self.owns_capacity(capacity) || capacity.remaining == 0 {
             return Err(NetworkError::Invalid("foreign/exhausted city capacity"));
         }
-        let mut state = self.0.lock().expect("city identity lock");
-        let slot = *state
+        let mut state = self.0.state.lock().expect("city identity lock");
+        let slot = *state.pools[self.0.pool]
             .free
             .last()
             .ok_or(NetworkError::Limit("reserved city slot missing"))?;
-        if state.reserved == 0 {
+        if state.pools[self.0.pool].reserved == 0 {
             return Err(NetworkError::Invalid("city capacity accounting"));
         }
-        state.free.pop();
-        state.reserved -= 1;
+        state.pools[self.0.pool].free.pop();
+        state.pools[self.0.pool].reserved -= 1;
         capacity.remaining -= 1;
         let value = &mut state.slots[slot as usize];
         value.live = true;
+        let generation = value.generation;
+        state.pools[self.0.pool].active += 1;
         Ok(ActorLease {
             id: CityActorId {
                 slot,
-                generation: value.generation,
+                generation,
             },
             owner: self.clone(),
         })
@@ -155,9 +175,9 @@ impl ActorCapacity {
 }
 impl Drop for ActorCapacity {
     fn drop(&mut self) {
-        let mut state = self.owner.0.lock().expect("city identity lock");
-        debug_assert!(state.reserved >= self.remaining);
-        state.reserved -= self.remaining;
+        let mut state = self.owner.0.state.lock().expect("city identity lock");
+        debug_assert!(state.pools[self.owner.0.pool].reserved >= self.remaining);
+        state.pools[self.owner.0.pool].reserved -= self.remaining;
     }
 }
 #[derive(Debug)]
@@ -172,14 +192,15 @@ impl ActorLease {
 }
 impl Drop for ActorLease {
     fn drop(&mut self) {
-        let mut state = self.owner.0.lock().expect("city identity lock");
+        let mut state = self.owner.0.state.lock().expect("city identity lock");
         let slot = &mut state.slots[self.id.slot as usize];
         debug_assert!(slot.live && slot.generation == self.id.generation);
         slot.live = false;
         if let Some(next) = slot.generation.checked_add(1) {
             slot.generation = next;
-            state.free.push(self.id.slot);
+            state.pools[self.owner.0.pool].free.push(self.id.slot);
         }
+        state.pools[self.owner.0.pool].active -= 1;
         // An exhausted generation is never recycled/aliased.
     }
 }
@@ -187,6 +208,35 @@ impl Drop for ActorLease {
 mod tests {
     use super::*;
     use crate::network::GraphLimits;
+    #[test]
+    fn source_crowd_pool_keeps_car_slots_and_count_credits_separate_in_one_namespace() {
+        let budget = GraphBudget::new(GraphLimits::default());
+        let before = budget.usage().bytes;
+        let ids = CityIds::new_with_crowd_pool(&budget, 1024, 2416).unwrap();
+        let crowd = ids.crowd_pool().unwrap();
+        assert_eq!((ids.capacity(), crowd.capacity(), ids.namespace_capacity()), (1024, 2416, 3440));
+        let cars: Vec<_> = (0..1024).map(|_| ids.allocate().unwrap()).collect();
+        assert!(ids.allocate().is_err());
+        assert_eq!(crowd.available(), 2416);
+        let mut held = crowd.reserve_capacity(2416).unwrap();
+        assert!(ids.allocate_reserved(&mut held).is_err());
+        let people: Vec<_> = (0..2416).map(|_| crowd.allocate_reserved(&mut held).unwrap()).collect();
+        assert_eq!((ids.active(), crowd.active()), (1024, 2416));
+        for person in &people {
+            assert!(person.id().slot() >= 1024);
+            assert!(crowd.owns(person));
+            assert!(!ids.owns(person));
+            assert!(ids.is_live(person.id()), "one shared generation table");
+        }
+        let old = people[0].id();
+        drop(people);
+        let fresh = crowd.allocate().unwrap();
+        assert_ne!(fresh.id(), old);
+        assert!(fresh.id().slot() >= 1024);
+        assert!(ids.allocate().is_err(), "free Crowd places cannot become cars");
+        drop((fresh, held, cars, crowd, ids));
+        assert_eq!(budget.usage().bytes, before);
+    }
     #[test]
     fn capacity_never_issues_or_retires_speculative_ids_and_consumes_atomically() {
         let budget = GraphBudget::new(GraphLimits::default());
@@ -239,7 +289,7 @@ mod tests {
         assert_eq!(new.id().slot(), old.slot());
         assert_ne!(new.id(), old);
         drop(new);
-        ids.0.lock().unwrap().slots[0].generation = u32::MAX;
+        ids.0.state.lock().unwrap().slots[0].generation = u32::MAX;
         let last = ids.allocate().unwrap();
         let key = last.id();
         drop(last);

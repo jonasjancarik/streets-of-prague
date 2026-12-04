@@ -79,6 +79,11 @@ pub struct Candidate {
     owner: native_tram_service::State,
     _staging: Option<TemporaryCpu>,
 }
+impl Candidate {
+    pub(crate) fn initial_traffic(&mut self,traffic:&mut native_traffic::NativeTraffic,at:[f64;2])->Result<()> {
+        self.owner.freeze_bodies(at,430.)?;traffic.set_trams(self.owner.obstacles(),&self.owner.ride)?;Ok(())
+    }
+}
 pub struct State {
     driver_record_memory:Option<GraphMemory>,
     driver_record_budget:Option<GraphBudget>,

@@ -127,10 +127,6 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
         mut prepared,
         cycle,
     } = load::prepare_cycle(resume, game, progress, foot, input.ground)?;
-    ensure!(
-        cycle.car.courier.is_none(),
-        "carried courier-box load is not admitted"
-    );
     let sop_core::driving::VehicleKind::TwoWheel(kind) = cycle.car.kind() else {
         anyhow::bail!("prepared cycle body kind differs")
     };
@@ -165,7 +161,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
     for detail in [Detail::Fitted, Detail::Overhead] {
         let mesh = input.cycles.bodies.mesh(CycleKey {
             kind,
-            courier: None,
+            courier: cycle.car.courier,
             detail,
         });
         ensure!(

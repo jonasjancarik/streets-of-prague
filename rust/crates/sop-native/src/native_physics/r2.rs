@@ -51,6 +51,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     size_of::<R2>()
         + Proxies::heap_capacity_bytes()
         + super::sparse_contacts::Budget::heap_capacity_bytes()
+        + super::person_queries::Queries::capacity_bytes()
         + super::ridden::CAPACITY*size_of::<Option<super::ridden::Rider>>()
         + 2*super::driver::CAPACITY*(size_of::<Option<super::driver::Planned>>()+size_of::<Option<sop_core::city_identity::CityActorId>>())
         + super::npc_prop_impacts::Effects::heap_capacity_bytes()
@@ -124,6 +125,44 @@ fn readback(car: &Car) -> Result<Readback, Error> {
     })
 }
 impl Scene {
+    /// Full logical civilians share this existing prepaid bound bank before
+    /// the final solver admission. Current props, sleeping cars and real wheel
+    /// rays remain covered; this performs no Rapier/control/effect update.
+    pub fn begin_r2_person_queries(&mut self, epoch: u64, plan: &driver::Plan, original: bool,
+        owned: Option<sop_core::city_identity::CityActorId>) -> Result<(), Error> {
+        self.check_epoch(epoch)?;
+        let Some(r) = self.r2.as_mut() else { return Ok(()); };
+        if r.pending { return Err(Error::ForeignSource); }
+        let b = &self.backend;
+        let dynamic = r.hatch.iter().filter(|_| original)
+            .map(|h| h.query_aabb(b).map(|a| (None, Body { body: h.body(), collider: h.collider() }, a)))
+            .chain(r.owned.iter().filter(|v| Some(v.id) == owned)
+                .map(|v| v.hatch.query_aabb(b).map(|a| (Some(v.id), Body { body: v.hatch.body(), collider: v.hatch.collider() }, a))))
+            .chain(r.riders.slots.iter().flatten().filter(|v| plan.contains(v.id))
+                .map(|v| v.bike.query_aabb(b).map(|a| (Some(v.id), Body { body: v.bike.body(), collider: v.bike.collider() }, a))));
+        self.person_queries.get_or_insert_with(Box::default)
+            .begin(b, dynamic, self.props.iter().map(|p| p.body), epoch, self.steps + 1)
+    }
+    pub fn r2_person_unknown_relevant(&self,epoch:u64,id:sop_core::city_identity::CityActorId,point:[f64;2],radius:f64)->Result<bool,Error>{
+        self.check_epoch(epoch)?;let previous=self.r2.as_ref().and_then(|r|r.proxies.budget_slots().find(|(s,_)|s.key==actors::Key::Person(id)).map(|(_,b)|b.collider));
+        self.person_queries.as_deref().ok_or(Error::ForeignSource)?.unknown_relevant(&self.backend,point,radius,previous,epoch,self.steps+1)
+    }
+    pub fn r2_person_proxy_relevant(&self, epoch: u64, candidate: &actors::Snapshot) -> Result<bool, Error> {
+        self.check_epoch(epoch)?;
+        let previous = self.r2.as_ref().and_then(|r| r.proxies.budget_slots().find(|(s, _)| s.key == candidate.key).map(|(_, b)| b.collider));
+        self.person_queries.as_deref().ok_or(Error::ForeignSource)?
+            .relevant(&self.backend, candidate, previous, epoch, self.steps + 1)
+    }
+    pub fn r2_person_query_snapshot(&mut self, epoch:u64, candidate:&actors::Snapshot) -> Result<(),Error> {
+        self.check_epoch(epoch)?;
+        self.person_queries.as_deref_mut().ok_or(Error::ForeignSource)?
+            .snapshot(&self.backend,candidate,epoch,self.steps+1)
+    }
+    pub fn r2_person_query_cold_car(&mut self, epoch:u64, id:Option<sop_core::city_identity::CityActorId>, car:&Car, height:Option<f64>) -> Result<(),Error> {
+        self.check_epoch(epoch)?;
+        self.person_queries.as_deref_mut().ok_or(Error::ForeignSource)?
+            .cold_car(id,car,height,epoch,self.steps+1)
+    }
     /// Repartition only unused capacity within the prepaid144MiB R2 owner. Actual
     /// retained shapes must fit first; the host must reserve real R2 cache
     /// credit before constructing/promoting this owner. No oversized allocation yet.

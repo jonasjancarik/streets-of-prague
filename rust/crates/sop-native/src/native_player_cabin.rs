@@ -356,6 +356,7 @@ impl NativePlayerVehicle {
             .find(|v| v.vehicle().id() == id)
             .ok_or(Error::Occupied)?;
         if loose.vehicle().car.two_wheel().is_some() {
+            if !ready(loose.vehicle()){return Err(Error::Unready)}
             return self
                 .mount_selected_cycle(game, motion, world, best, look)
                 .map(CabinAction::Legacy);

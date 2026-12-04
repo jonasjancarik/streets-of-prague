@@ -94,7 +94,7 @@ const _: () = assert!(
         + std::mem::size_of::<native_fire_view::View>()
         + std::mem::size_of::<Option<native_city_continuation::CityContinuation>>()
         + std::mem::size_of::<native_service_packets::Packets>()
-        <= 37_200
+        <= 37_216
 );
 impl State {
     pub fn pending(&self) -> bool {

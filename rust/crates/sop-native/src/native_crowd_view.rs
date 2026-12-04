@@ -62,6 +62,9 @@ impl CivilianView {
     }
     /// This is called once per successful logical step, never per GPU draw.
     pub fn update(&mut self, crowd: &NativeCrowd, camera: Camera, dt: f64) -> Result<()> {
+        // Full Source population publishes ordinal0 through the same FigureKit
+        // stream as everyone else. The old single-person preview cannot double it.
+        if crowd.source_population_enabled() { self.actor = None; return Ok(()); }
         let Some(p) = crowd
             .poses()
             .iter()

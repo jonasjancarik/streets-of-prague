@@ -43,7 +43,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=49*std::mem::size_of::<Option<Ticket>>() + crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -64,6 +64,7 @@ pub struct StreamView {
 pub struct Streaming {
     shadow_interest:std::sync::Mutex<Option<sun_shadows::ShadowInterest>>,
     rider_support:Option<[[f64;2];2]>,
+    constructor_tickets:[Option<Ticket>;49],
     pub(super) close:crate::native_close_facades::State,
     pub(super) benches:crate::native_benches::State,
     #[cfg(feature="rapier-physics")]
@@ -139,6 +140,13 @@ impl Streaming {
         self.landmark_assets=Some(Arc::new(TrackedAssets{inner:Assets::new(location)?,trace,kind:"landmark"}));Ok(())
     }
     pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;}
+    pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket])->Result<()> {
+        anyhow::ensure!(tickets.len()<=49,"Source constructor support ticket envelope");
+        let mut next=[None;49];for (n,ticket) in tickets.iter().enumerate(){
+            anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor support owner retired");next[n]=Some(*ticket);
+        }
+        if next!=self.constructor_tickets{self.constructor_tickets=next;self.last_demand=None;}Ok(())
+    }
     pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {if self.rider_support!=bounds{self.rider_support=bounds;self.last_demand=None;}}
     pub fn navigation_route_status(&self) -> serde_json::Value {
         serde_json::json!({
@@ -447,6 +455,7 @@ impl Streaming {
         Ok(Self {
             shadow_interest:std::sync::Mutex::new(None),
             rider_support:None,
+            constructor_tickets:[None;49],
             shelter_effects,
             shell_request,standing_request,land_use_request,mapped_fences_request,static_tram_request,
             cache,
@@ -531,7 +540,10 @@ impl Streaming {
     }
     pub fn cpu_admission_status(&self)->serde_json::Value{
         let rows:Vec<_>=self.cache.residents().filter_map(|r|r.cpu_rejection.map(|rejection|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"rejection":rejection}))).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows})
+        // Failure status only: distinguish an actual required loading ticket
+        // from a queued tile waiting behind an old, already-retired worker.
+        let pending:Vec<_>=self.cache.residents().filter(|r|matches!(r.readiness,Readiness::Queued|Readiness::Loading)).map(|r|serde_json::json!({"ticket":r.ticket,"state":r.readiness,"required":r.required(),"has_payload":r.payload.is_some()})).collect();
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"pending_tiles":pending,"source_support":self.rider_support,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),
@@ -647,8 +659,12 @@ impl Streaming {
                 // GPU reset retains these accepted CPU/collision payloads while
                 // Coarse/Fine becomes Collision. Their actual current actors
                 // must keep the same support ticket until reupload completes.
-                |tile| self.rider_support.is_some() && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
+                |tile| (self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
+            for ticket in self.constructor_tickets.iter().flatten(){
+                anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor held World ticket changed");
+                if let Some(row)=demand.iter_mut().find(|row|row.tile==ticket.tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile:ticket.tile,priority:0,required:true});}
+            }
             if let Some(p)=physics.as_deref() {
                 for needed in p.demands() {
                     if let Some(old)=demand.iter_mut().find(|d|d.tile==needed.tile){old.required=true;old.priority=old.priority.min(needed.priority);}else{demand.push(*needed);}
@@ -1268,7 +1284,7 @@ fn actor_demands_with_current_support(
     for (n, (position, predicted)) in city.into_iter().enumerate() {
         // At most 1024 leased actors plus one unadmitted civilian's
         // actual pending support target. Pending has no invented ID.
-        anyhow::ensure!(n < 1025, "city streaming interest budget");
+        anyhow::ensure!(n < 1024 + sop_core::crowd::population::PEOPLE*sop_core::crowd::population::MAX_FACTOR+sop_core::crowd::population::EXTRA_PICTURES+1326+64, "logical Source city streaming interest budget");
         for (tier, point) in [(1500, position), (2500, predicted)] {
             anyhow::ensure!(
                 point.into_iter().all(f64::is_finite),
@@ -1277,15 +1293,9 @@ fn actor_demands_with_current_support(
             for x in [-8., 8.] {
                 for y in [-8., 8.] {
                     if let Some(tile) = coverage.at([point[0] + x, point[1] + y]) {
-                        demand.push(sop_world::streaming::Demand {
-                            tile,
-                            priority: tier,
-                            // A held Source prefix still owes Population's
-                            // support tracking for these actual current actors.
-                            // Keep only already-prepared current support; far
-                            // unknown bodies and predicted tiles stay optional.
-                            required: tier == 1500 && retain_current(tile),
-                        });
+                        let required=tier==1500&&retain_current(tile);
+                        if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.priority=row.priority.min(tier);row.required|=required;}
+                        else{demand.push(sop_world::streaming::Demand{tile,priority:tier,required});}
                     }
                 }
             }

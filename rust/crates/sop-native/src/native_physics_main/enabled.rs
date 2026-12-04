@@ -191,6 +191,22 @@ impl State {
     }
     pub fn r2_prepared_car_pairs(&self)->Option<usize>{self.scene.as_deref().and_then(Scene::r2_prepared_car_pairs)}
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.scene.as_deref().into_iter().flat_map(|s|s.r2_ridden_ids())}
+    pub fn begin_r2_person_queries(&mut self, epoch: u64, plan: &crate::native_physics::driver::Plan, original: bool,
+        owned: Option<sop_core::city_identity::CityActorId>) -> Result<()> {
+        self.scene.as_deref_mut().context("R2 person query Scene absent")?.begin_r2_person_queries(epoch, plan, original, owned)
+            .map_err(|e| anyhow::anyhow!("R2 person actual query bounds: {e:?}"))
+    }
+    pub fn r2_person_unknown_relevant(&self,epoch:u64,id:sop_core::city_identity::CityActorId,point:[f64;2],radius:f64)->Result<bool>{self.scene.as_deref().context("R2 person query Scene absent")?.r2_person_unknown_relevant(epoch,id,point,radius).map_err(|e|anyhow::anyhow!("R2 actual unknown person query: {e:?}"))}
+    pub fn r2_person_proxy_relevant(&self, epoch: u64, candidate: &crate::native_physics::actors::Snapshot) -> Result<bool> {
+        self.scene.as_deref().context("R2 person query Scene absent")?.r2_person_proxy_relevant(epoch, candidate)
+            .map_err(|e| anyhow::anyhow!("R2 actual person relevance: {e:?}"))
+    }
+    pub fn r2_person_query_snapshot(&mut self,epoch:u64,s:&crate::native_physics::actors::Snapshot)->Result<()> {
+        self.scene.as_deref_mut().context("R2 person query Scene absent")?.r2_person_query_snapshot(epoch,s).map_err(|e|anyhow::anyhow!("R2 Walker query: {e:?}"))
+    }
+    pub fn r2_person_query_cold_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car,height:Option<f64>)->Result<()> {
+        self.scene.as_deref_mut().context("R2 person query Scene absent")?.r2_person_query_cold_car(epoch,id,car,height).map_err(|e|anyhow::anyhow!("R2 cold car query: {e:?}"))
+    }
     pub fn r2_prop_proxy_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool>{
         self.scene.as_deref().map_or(Ok(false),|scene|scene.r2_prop_proxy_relevant(epoch,car,height).map_err(|e|anyhow::anyhow!("R2 actual prop query envelope: {e:?}")))
     }

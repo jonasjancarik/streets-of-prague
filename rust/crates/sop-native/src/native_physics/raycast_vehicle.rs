@@ -379,6 +379,19 @@ pub struct RaycastVehicle {
 }
 
 impl RaycastVehicle {
+    /// The actual pinned controller rays at this current body pose. No wheel,
+    /// broadphase, support or controller state is changed by this read.
+    pub(super) fn query_aabb(&self, world: &PhysicsWorld) -> Result<rapier3d_f64::parry::bounding_volume::Aabb, VehicleError> {
+        use rapier3d_f64::parry::bounding_volume::{Aabb, BoundingVolume};
+        let body = world.bodies.get(self.chassis).ok_or(VehicleError::InvalidConfig("query body"))?;
+        let mut bounds = Aabb::new_invalid();
+        for wheel in self.controller.wheels() {
+            let start = body.position().transform_point(wheel.chassis_connection_point_cs);
+            let end = start + body.position().rotation * wheel.direction_cs * (wheel.suspension_rest_length + wheel.radius);
+            bounds.merge(&Aabb::new(start.min(end), start.max(end)));
+        }
+        Ok(bounds)
+    }
     /// Validates `config`, then inserts the chassis and its collider into the caller's
     /// existing `world` and authors four wheels. If it returns an error, nothing was inserted.
     pub fn insert(world: &mut PhysicsWorld, config: &VehicleConfig) -> Result<Self, VehicleError> {

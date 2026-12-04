@@ -583,6 +583,7 @@ pub struct NativeTraffic {
     next_poses: Vec<Pose>,
     external_bodies: Vec<ExternalBody>,
     people: Vec<PersonObstacle>,
+    _people_memory: sop_core::network::GraphMemory,
     external: Vec<ExternalCar>,
     emergencies: Vec<Emergency>,
     external_mask: Vec<Option<CityActorId>>,
@@ -594,6 +595,7 @@ pub struct NativeTraffic {
     population_owner: Arc<()>,
     pending_population: Option<population::Meta>,
     defer_population: bool,
+    population_life: bool,
     life_t: f64,
     spawn_t: f64,
     initial_requested: usize,
@@ -626,6 +628,11 @@ impl NativeTraffic {
         {
             return Err(NetworkError::Limit("native traffic limits"));
         }
+        // Full CPU people are independent of the primary car-slot tables.
+        let people_capacity = ids.namespace_capacity();
+        let people_memory = graph.budget().reserve_memory(
+            people_capacity * std::mem::size_of::<PersonObstacle>() + 64,
+        )?;
         let mut traffic = Traffic::new(
             graph,
             ids.clone(),
@@ -671,7 +678,8 @@ impl NativeTraffic {
             external_bodies: Vec::with_capacity(1025),
             // Crowd remains capped at eight. Additional actual officer/crew
             // people share the SAME host-wide 1024 actor identity capacity.
-            people: Vec::with_capacity(1024),
+            people: Vec::with_capacity(people_capacity),
+            _people_memory: people_memory,
             external: Vec::with_capacity(1025),
             emergencies: Vec::with_capacity(1024),
             external_mask: vec![None; 1024],
@@ -687,6 +695,7 @@ impl NativeTraffic {
             population_owner: Arc::new(()),
             pending_population: None,
             defer_population: false,
+            population_life:false,
             life_t: 0.,
             spawn_t: 0.,
             initial_requested: 0,
@@ -1029,6 +1038,16 @@ impl NativeTraffic {
             &mut Readiness::Vehicles { admission, ready },
         )
     }
+    pub(crate) fn initial_complete(&self)->bool {self.initialized&&!self.initial_cancelled&&!self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial))}
+    /// Resume ONLY the already-drawn initial constructor batch. No mover, timer,
+    /// contact, life/refill or world credit is replayed.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn resume_initial_vehicles(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,admission:VehicleAdmission,ready:&mut impl FnMut(VehicleNeed)->bool)->Result<Receipt,NetworkError>{
+        self.check(frame)?;let mut r=Receipt::default();
+        if !self.initialized||self.initial_cancelled||self.pending_population.is_some()||self.batch.as_ref().is_some_and(|b|!matches!(b.kind,BatchKind::Initial)){return Err(NetworkError::Invalid("actual initial population cursor"));}
+        let mut readiness=Readiness::Vehicles{admission,ready};readiness.validate()?;
+        self.continue_batch(graph,world,frame,random,&mut readiness,&mut r)?;self.traffic.track_support(world)?;self.extract(world)?;Ok(r)
+    }
     fn initialize_impl(
         &mut self,
         graph: &DriveGraph,
@@ -1294,11 +1313,11 @@ impl NativeTraffic {
                 ..Default::default()
             });
         }
-        if people.len() > 1024 {
+        if people.len() > self.people.capacity() {
             return Err(NetworkError::Limit("native crowd snapshot"));
         }
         for (i, p) in people.iter().enumerate() {
-            if p.id.slot() >= 1024 {
+            if p.id.slot() as usize >= self.ids.namespace_capacity() || !self.ids.is_live(p.id) {
                 return Err(NetworkError::Limit("native crowd shared identity slots"));
             }
             if ![p.x, p.y, p.vx, p.vy].into_iter().all(f64::is_finite)
@@ -1346,8 +1365,7 @@ impl NativeTraffic {
             .filter(|b| matches!(b.key, BodyKey::City(_)))
             .count()
             + self.traffic.agents().len()
-            + self.people.len()
-            > 1024
+            > self.ids.capacity()
         {
             return Err(NetworkError::Limit("shared native city actors"));
         }

@@ -469,3 +469,60 @@ fn actual_spawn_at_inherits_rider_and_down_hurt_then_recovery() {
         assert_eq!(ids.available(), 8);
     }
 }
+#[test]
+fn full_source_constructor_scatter_and_same_id_place_preserve_actual_choices() {
+    let fixture: Value = serde_json::from_slice(include_bytes!("../../../tests/fixtures/crowd.json")).unwrap();
+    let case = &fixture["cases"][0];
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new_with_crowd_pool(&budget, 1024, 2416).unwrap();
+    let people_ids = ids.crowd_pool().unwrap();
+    let mut graph = WalkGraph::with_budget(budget.clone());
+    let _batch = graph.add_batch(serde_json::from_value(case["definition"]["edges"].clone()).unwrap()).unwrap();
+    let empty = json!([]);
+    let env = Env { def: &case["definition"], obstacles: &empty };
+    let mut crowd = Crowd::new(&graph, Limits { people: 2416, ..Default::default() }).unwrap();
+    // The other authenticated graph edges model metadata-only neighbours.
+    // This constructor's actual loaded World owns only the first edge.
+    let topology = PopulationTopology::prepare(&graph, &graph.edges()[..1]).unwrap();
+    let draws = Cell::new(0usize);
+    let mut rng = || { draws.set(draws.get() + 1); 0.4 };
+    for serial in 0..2400 {
+        let mut c = crowd.begin_population_constructor_with_topology(&graph, &topology).unwrap();
+        let before = draws.get();
+        assert!(matches!(crowd.advance_spawn_at_cursor(&mut c, &env, Wardrobe::default(), &mut rng, &mut |_|false).unwrap(), SpawnProgress::Support(_)));
+        let chosen = draws.get();
+        assert!(chosen > before);
+        assert!(matches!(crowd.advance_spawn_at_cursor(&mut c, &env, Wardrobe::default(), &mut rng, &mut |_|false).unwrap(), SpawnProgress::Support(_)));
+        assert_eq!(draws.get(), chosen, "held Source choice cannot reroll");
+        assert!(matches!(crowd.advance_spawn_at_cursor(&mut c, &env, Wardrobe::default(), &mut rng, &mut |_|true).unwrap(), SpawnProgress::Ready));
+        assert_eq!(crowd.pending().unwrap().serial, serial);
+        assert!(std::sync::Arc::ptr_eq(&crowd.pending().unwrap().edge, &graph.edges()[0]));
+        let id = crowd.admit(&people_ids, &mut |_|true).unwrap().unwrap();
+        assert!(id.slot() >= 1024);
+    }
+    assert_eq!((crowd.people().len(), ids.active(), people_ids.active()), (2400, 0, 2400));
+    let mut pass = population::Pass::new(&graph, &crowd,
+        population::Sampler::new(&graph, graph.edges(), |e| Ok(e.path().length())).unwrap(),
+        1200, false, [0.; 2]).unwrap();
+    let mut retired = 0;
+    let mut moved = 0;
+    loop {
+        match pass.next(&crowd, &mut rng, &mut |_|true, &|_|false).unwrap() {
+            population::Action::Retire(id) => { assert!(crowd.retire(id)); retired += 1; }
+            population::Action::Relocate(id, spot) => {
+                let a = crowd.people().iter().find(|p|p.id()==id).unwrap().person();
+                let (serial, look) = (a.serial, a.appearance);
+                let mut c = crowd.begin_population_relocate(&graph, id, spot).unwrap();
+                assert!(matches!(crowd.advance_spawn_at_cursor(&mut c, &env, Wardrobe::default(), &mut rng, &mut |_|true).unwrap(), SpawnProgress::Ready));
+                let p = crowd.people().iter().find(|p|p.id()==id).unwrap().person();
+                assert_eq!((p.serial, p.appearance), (serial, look));
+                moved += 1;
+            }
+            population::Action::Add(_) => panic!("initial constructor room already has the exact wanted population"),
+            population::Action::Complete => break,
+        }
+    }
+    assert_eq!((retired, moved, crowd.people().len(), people_ids.active()), (1200, 1200, 1200, 1200));
+    assert_eq!(ids.available(), 1024);
+    eprintln!("Source constructor2400 -> initial scatter1200; same-ID places1200; Graph={} bytes; constructor draws={}", budget.usage().bytes, draws.get());
+}

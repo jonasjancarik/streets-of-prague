@@ -13,6 +13,9 @@ use sop_world::models::{BakedSample, Model, ModelIdentity, figure_parts::Prepare
 use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 1024;
+/// Source max constructor room +callback pictures +mounted/self/inspector stream.
+pub const MAX_SOURCE_INSTANCES: usize = sop_core::crowd::population::PEOPLE
+    * sop_core::crowd::population::MAX_FACTOR + sop_core::crowd::population::EXTRA_PICTURES + 9;
 pub const INSTANCE_BYTES: usize = 160;
 #[derive(Clone, Copy)]
 pub struct Instance {
@@ -41,26 +44,30 @@ pub struct Status {
     pub capacity: usize,
 }
 struct Frame {
+    _memory: Option<sop_core::network::GraphMemory>,
     ids: Vec<u64>,
     packed: Vec<Packed>,
     rows: u32,
     status: Status,
 }
 impl Frame {
-    fn new(rows: u32) -> Self {
+    #[cfg(test)]
+    fn new(rows: u32) -> Self { Self::new_capacity(rows, MAX_INSTANCES, None) }
+    fn new_capacity(rows: u32, capacity: usize, memory: Option<sop_core::network::GraphMemory>) -> Self {
         Self {
-            ids: Vec::with_capacity(MAX_INSTANCES),
-            packed: Vec::with_capacity(MAX_INSTANCES),
+            _memory: memory,
+            ids: Vec::with_capacity(capacity),
+            packed: Vec::with_capacity(capacity),
             rows,
             status: Status {
-                capacity: MAX_INSTANCES,
+                capacity,
                 ..Default::default()
             },
         }
     }
     fn prepare(&mut self, instances: &[Instance]) -> Result<Status> {
         ensure!(
-            instances.len() <= MAX_INSTANCES,
+            instances.len() <= self.status.capacity,
             "simple person instance capacity"
         );
         self.ids.clear();
@@ -117,7 +124,7 @@ impl Frame {
             });
         }
         Ok(Status {
-            capacity: MAX_INSTANCES,
+            capacity: self.status.capacity,
             visible: instances.len(),
         })
     }
@@ -184,13 +191,17 @@ pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
     Ok(s)
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
+    validate_capacity_limits(l, MAX_INSTANCES)
+}
+fn validate_capacity_limits(l: &wgpu::Limits, capacity: usize) -> Result<()> {
+    ensure!(capacity > 0 && capacity <= MAX_SOURCE_INSTANCES, "Source simple person capacity");
     ensure!(
         l.max_bind_groups >= 2
             && l.max_bindings_per_bind_group >= 3
             && l.max_storage_buffers_per_shader_stage >= 1
             && l.max_sampled_textures_per_shader_stage >= 2
-            && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
-            && l.max_buffer_size >= (MAX_INSTANCES * INSTANCE_BYTES) as u64
+            && l.max_storage_buffer_binding_size >= (capacity * INSTANCE_BYTES) as u64
+            && l.max_buffer_size >= (capacity * INSTANCE_BYTES) as u64
             && l.max_vertex_buffers >= 1
             && l.max_vertex_attributes >= 1
             && l.max_vertex_buffer_array_stride >= 4,
@@ -389,9 +400,24 @@ impl Renderer {
         model: &Model,
         parts: &PreparedFigureParts,
     ) -> Result<ReadySimplePeople> {
+        self.prepare_simple_people_bounded(model, parts, MAX_INSTANCES, None).await
+    }
+    /// Actual Native population invoice is retained with this CPU frame through
+    /// GPU recovery. Existing model/VAT owners and GPU buffers remain separate.
+    pub async fn prepare_source_people(
+        &self, model: &Model, parts: &PreparedFigureParts, capacity: usize,
+        budget: &sop_core::network::GraphBudget,
+    ) -> Result<ReadySimplePeople> {
+        self.prepare_simple_people_bounded(model, parts, capacity, Some(budget)).await
+    }
+    async fn prepare_simple_people_bounded(
+        &self, model: &Model, parts: &PreparedFigureParts, capacity: usize,
+        budget: Option<&sop_core::network::GraphBudget>,
+    ) -> Result<ReadySimplePeople> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        validate_limits(&self.device.limits())?;
+        validate_capacity_limits(&self.device.limits(), capacity)?;
+        let memory = budget.map(|b| b.reserve_memory(size_of::<Frame>() + capacity * (8 + INSTANCE_BYTES) + 64)).transpose()?;
         ensure!(
             parts.owns(model),
             "simple figure parts/model owner mismatch"
@@ -414,9 +440,9 @@ impl Renderer {
                 && atlas.rows == a.normal_frames.height(),
             "simple figure atlas/parts dimensions"
         );
-        let bytes = parts.parts().len() * 4 + MAX_INSTANCES * INSTANCE_BYTES;
+        let bytes = parts.parts().len() * 4 + capacity * INSTANCE_BYTES;
         ensure!(
-            bytes <= 1024 * 1024
+            bytes <= 1024 * 1024 + capacity.saturating_sub(MAX_INSTANCES) * INSTANCE_BYTES
                 && (parts.parts().len() * 4) as u64 <= self.device.limits().max_buffer_size,
             "simple people extra GPU budget/part stream limit"
         );
@@ -463,7 +489,7 @@ impl Renderer {
             });
         let instances = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained simple person instances"),
-            size: (MAX_INSTANCES * INSTANCE_BYTES) as u64,
+            size: (capacity * INSTANCE_BYTES) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -479,7 +505,7 @@ impl Renderer {
                             ty: wgpu::BufferBindingType::Storage { read_only: true },
                             has_dynamic_offset: false,
                             min_binding_size: std::num::NonZeroU64::new(
-                                (MAX_INSTANCES * INSTANCE_BYTES) as u64,
+                                (capacity * INSTANCE_BYTES) as u64,
                             ),
                         },
                         count: None,
@@ -581,7 +607,7 @@ impl Renderer {
             empty,
             legacy,
             source,
-            frame: Frame::new(atlas.rows),
+            frame: Frame::new_capacity(atlas.rows, capacity, memory),
         };
         ready.check(self)?;
         Ok(ready)

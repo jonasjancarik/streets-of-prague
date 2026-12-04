@@ -204,6 +204,58 @@ impl NativeTraffic {
         self.pending_population = None;
         Ok(receipt)
     }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_population_polling(
+        &mut self,
+        population: Population,
+        graph: &DriveGraph,
+        world: &impl Ground,
+        frame: &mut Frame<'_>,
+        random: &mut dyn FnMut() -> f64,
+        admission: VehicleAdmission,
+        ready: &mut impl FnMut(VehicleNeed) -> bool,
+        on_city_life: &mut impl FnMut(&CityLife, &mut dyn FnMut() -> f64) -> Result<bool, NetworkError>,
+        mut on_bus_refill:Option<&mut BusRefillFn<'_>>,
+        on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>,
+    ) -> Result<Option<Population>, NetworkError> {
+        if !Arc::ptr_eq(&self.population_owner, &population.owner) {
+            return Err(NetworkError::Invalid("foreign native population owner"));
+        }
+        self.check(frame)?;
+        let m = population.meta;
+        if self
+            .pending_population
+            .is_none_or(|p| p.sequence != m.sequence)
+            || self.steps != m.sequence
+            || frame.dt != m.dt
+            || frame.clock != m.clock
+            || frame.density != m.density
+            || std::ptr::from_ref(graph) as usize != m.graph
+            || graph.edges().len() != m.edges
+        {
+            return Err(NetworkError::Invalid("stale native population inputs"));
+        }
+        let mut readiness = Readiness::Vehicles { admission, ready };
+        readiness.validate()?;
+        let mut receipt = Receipt {
+            updated: true,
+            ..Default::default()
+        };
+        let result = self.advance_population_polling(
+            graph,
+            world,
+            frame,
+            random,
+            &mut readiness,
+            &mut receipt,
+            on_city_life,
+            &mut on_bus_refill,
+            on_retired,
+        );
+        if !self.latch(result)? {return Ok(Some(population));}
+        self.pending_population = None;
+        Ok(None)
+    }
     #[allow(clippy::too_many_arguments, dead_code)]
     pub(crate) fn finish_population_with_buses(
         &mut self,
@@ -271,15 +323,21 @@ impl NativeTraffic {
     pub(super) fn advance_population_with_bus(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:impl FnOnce(&CityLife,&mut dyn FnMut()->f64)->Result<(),NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>)->Result<(),NetworkError>{self.advance_population_with_sources(graph,world,frame,random,ready,receipt,on_city_life,on_bus_refill,&mut|vehicle|{drop(vehicle);Ok(())})}
     #[allow(clippy::too_many_arguments)]
     pub(super) fn advance_population_with_sources(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:impl FnOnce(&CityLife,&mut dyn FnMut()->f64)->Result<(),NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>)->Result<(),NetworkError>{
+        let mut once=Some(on_city_life);
+        self.advance_population_polling(graph,world,frame,random,ready,receipt,&mut|life,random|{once.take().ok_or(NetworkError::Invalid("replayed immediate city life"))?(life,random)?;Ok(true)},on_bus_refill,on_retired).and_then(|done|if done{Ok(())}else{Err(NetworkError::Invalid("immediate life consumer held"))})
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn advance_population_polling(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,ready:&mut Readiness<'_>,receipt:&mut Receipt,on_city_life:&mut impl FnMut(&CityLife,&mut dyn FnMut()->f64)->Result<bool,NetworkError>,on_bus_refill:&mut Option<&mut BusRefillFn<'_>>,on_retired:&mut dyn FnMut(CityVehicle)->Result<(),NetworkError>)->Result<bool,NetworkError>{
         let g = frame.game;
         // A resource/readiness-interrupted batch resumes its remaining attempts.
         // Population timers freeze while interrupted; real admitted cars still move.
         if self.batch.is_some() {
-            if self.bus_refill_pending&&!self.run_bus_refill(world,frame,random,receipt,on_bus_refill)?{return Ok(());}
+            if self.bus_refill_pending&&!self.run_bus_refill(world,frame,random,receipt,on_bus_refill)?{return Ok(true);}
             self.continue_batch(graph, world, frame, random, ready, receipt)?;
         } else {
-            self.life_t -= frame.dt;
-            if self.life_t < 0. {
+            if !self.population_life {self.life_t -= frame.dt;}
+            if self.life_t < 0. || self.population_life {
+                if !self.population_life {
                 self.life_t = 0.5;
                 self.life_rounds += 1;
                 let [x, y] = actor(g);
@@ -324,11 +382,14 @@ impl NativeTraffic {
                     let (id, reason) = self.retire[i];
                     self.recycle(id, reason, receipt,on_retired)?;
                 }
+                self.population_life=true;
+                }
                 let life = CityLife {
                     sequence: self.steps,
                     clock: frame.clock,
                 };
-                on_city_life(&life, random)?;
+                if !on_city_life(&life,random)? {return Ok(false);}
+                self.population_life=false;
             }
             self.spawn_t -= frame.dt;
             self.wanted = self.target(frame.clock, frame.density)?;
@@ -339,7 +400,7 @@ impl NativeTraffic {
                     kind: BatchKind::Refill,
                     remaining: 10,
                 });
-                if on_bus_refill.is_some(){self.bus_refill_pending=true;if !self.run_bus_refill(world,frame,random,receipt,on_bus_refill)?{return Ok(());}}
+                if on_bus_refill.is_some(){self.bus_refill_pending=true;if !self.run_bus_refill(world,frame,random,receipt,on_bus_refill)?{return Ok(true);}}
                 self.continue_batch(graph, world, frame, random, ready, receipt)?;
             }
         }
@@ -358,7 +419,7 @@ impl NativeTraffic {
             }
         })?;
 
-        Ok(())
+        Ok(true)
     }
 }
 

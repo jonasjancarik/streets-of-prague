@@ -60,11 +60,20 @@ fn config(b: &Backend) -> Result<(), Error> {
     Ok(())
 }
 fn bound(b: &Backend, key: Key, body: Body, pose: Option<Pose>) -> Result<Bound, Error> {
+    let aabb = collider_aabb(b, body, pose, true)?;
+    Ok(Bound {
+        key,
+        collider: body.collider,
+        aabb,
+    })
+}
+/// Same conservative current geometry used by solver admission and read-only queries.
+pub(super) fn collider_aabb(b: &Backend, body: Body, pose: Option<Pose>, primitive_only: bool) -> Result<Aabb, Error> {
     let c = &b.world.colliders[body.collider];
     let rb = &b.world.bodies[body.body];
     let body_pose = pose.unwrap_or(*rb.position());
     let position = body_pose * *c.position_wrt_parent().ok_or(Error::Backend)?;
-    if c.shape().as_cuboid().is_none() && c.shape().as_capsule().is_none() {
+    if primitive_only && c.shape().as_cuboid().is_none() && c.shape().as_capsule().is_none() {
         return Err(Error::ForeignSource);
     }
     let mut aabb = c
@@ -88,11 +97,8 @@ fn bound(b: &Backend, key: Key, body: Body, pose: Option<Pose>) -> Result<Bound,
     if !aabb.mins.is_finite() || !aabb.maxs.is_finite() {
         return Err(Error::Invalid);
     }
-    Ok(Bound {
-        key,
-        collider: body.collider,
-        aabb,
-    })
+
+    Ok(aabb)
 }
 fn body_bound(b: &Backend, id: Option<CityActorId>, body: Body) -> Result<Bound, Error> {
     bound(b, Key::Car(id), body, None)

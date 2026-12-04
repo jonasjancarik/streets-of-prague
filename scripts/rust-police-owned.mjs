@@ -13,6 +13,13 @@ export function ownedPolice(s,id=null){
  const body=s.physics?.r2?.owned_four_wheel;assert(body&&key(body.id)===key(p.id)&&body.class==='police'&&body.body?.wheel_count===4&&body.body_handle,'actual same-key four-wheel body absent');assert.equal(p.legacy_solver,false,'legacy mover retained on R2 Police');
  const plates=s.police.render.cars.plates.filter(i=>i&&key(i.id)===key(p.id));assert.equal(plates.length,1);assert(plates[0].external,'Police body draw omitted genuine wheel readback');return body;
 }
+export function originalDentsProof(s){
+ assert(s.game.driving&&!s.player_vehicle.controlled&&s.game.car.class==='hatch','actual Original owner required');
+ const rows=s.hatch_pose?.dents?.rows,blows=s.vehicle_damage?.blows??[];assert(rows?.length===8&&blows.length<=8);
+ const expected=Array.from({length:8},(_,i)=>{const b=blows[i];return b?[[b.x,b.y,b.z,b.landed?-b.r:b.r],[b.dx,b.dy,b.dz,b.depth]]:[[0,0,0,0],[0,0,0,0]];});
+ assert(rows.every((r,i)=>r.length===2&&r.every((v,j)=>v.length===4&&v.every((n,k)=>Number.isFinite(n)&&Math.fround(n)===Math.fround(expected[i][j][k])))),'Original GPU picture lost or borrowed another body Source blow rows');
+ return{key:s.player_vehicle.key,blows:blows.length,rows};
+}
 export async function observePoliceOwnership(c,s,officer){
  const {call,step,mark,shot,recordWalkRoute,recover}=c,id=officer.car;let car=row(s,id);assert(!s.police.arrest.active&&s.game.driving);
  const start=[s.game.car.x,s.game.car.y],money=s.progress.money;let driving=0;

@@ -185,6 +185,10 @@ pub struct CycleView {
     _memory:Option<sop_core::network::GraphMemory>,
     pub assets: Arc<CycleAssets>,
     slots: Vec<Option<Slot>>,
+    people_slots: Vec<Option<Slot>>,
+    crowd_ids: Vec<u64>,
+    cohort_limit: usize,
+    include_ambient: bool,
     poses: Vec<CyclePose>,
     people: Vec<PersonPose>,
     selected: Vec<Selected>,
@@ -228,11 +232,18 @@ fn lamp_flags(night: bool, loose: bool, braking: bool, speed: f64) -> u32 {
         }
 }
 impl CycleView {
-    pub const fn capacity_bytes()->usize{
+    pub(crate) fn reset_scene(&mut self,budget:Option<&sop_core::network::GraphBudget>)->Result<()>{
+        let _overlap=budget.map(|b|b.reserve_memory(PreparedAvatar::CONTROLLER_BYTES)).transpose()?;
+        let controller=self.detailed.prepared.civilian_controller(2,0)?;let packet=self.detailed.prepared.pose(&controller)?;
+        self.detailed.controller=controller;self.detailed.packet=packet;
+        self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();Ok(())
+    }
+    pub const fn capacity_bytes()->usize { Self::population_bytes(MAX_COHORT) }
+    pub const fn population_bytes(cohort: usize)->usize {
         size_of::<Self>()
             +MAX_CYCLES*(size_of::<Option<Slot>>()+size_of::<CyclePose>()+size_of::<Selected>()+size_of::<u64>()+size_of::<CycleInstance>())
-            +MAX_COHORT*size_of::<PersonPose>()+MAX_MOUNTED*size_of::<Pending>()
-            +(MAX_COHORT+2)*size_of::<simple_people::Instance>()+128*size_of::<ground_bags::Instance>()
+            +cohort*(size_of::<PersonPose>()+size_of::<Option<Slot>>()+8)+MAX_MOUNTED*size_of::<Pending>()
+            +(cohort+2)*size_of::<simple_people::Instance>()+128*size_of::<ground_bags::Instance>()
             +PreparedAvatar::CONTROLLER_BYTES-size_of::<AvatarController>()
     }
     pub fn new_bounded(assets:Arc<CycleAssets>,model:&Model,prepared:Arc<PreparedAvatar>,resolver:OutfitResolver,budget:&sop_core::network::GraphBudget)->Result<Self>{
@@ -240,6 +251,15 @@ impl CycleView {
         let mut view=Self::new(assets,model,prepared,resolver)?;
         ensure!(view.retained_bytes()<=Self::capacity_bytes(),"actual cycle/cohort coordinator invoice");
         view._memory=Some(memory);Ok(view)
+    }
+    pub(crate) fn new_population(assets: Arc<CycleAssets>, model: &Model, prepared: Arc<PreparedAvatar>,
+        resolver: OutfitResolver, crowd_capacity: usize, budget: &sop_core::network::GraphBudget) -> Result<Self> {
+        let cohort = crowd_capacity.checked_add(MAX_MOUNTED).context("Source combined cohort overflow")?;
+        ensure!(cohort + 2 <= simple_people::MAX_SOURCE_INSTANCES, "Source combined people capacity");
+        let memory = budget.reserve_memory(Self::population_bytes(cohort))?;
+        let mut view = Self::new_configured(assets, model, prepared, resolver, cohort, true)?;
+        ensure!(view.retained_bytes() <= Self::population_bytes(cohort), "Source cycle/full Crowd invoice");
+        view._memory = Some(memory); Ok(view)
     }
     /// Cold controller for the first actual rider ordinal0/seed104729 only.
     /// Other identities retain their source simple figure, even if a future
@@ -250,6 +270,10 @@ impl CycleView {
         prepared: Arc<PreparedAvatar>,
         resolver: OutfitResolver,
     ) -> Result<Self> {
+        Self::new_configured(assets, model, prepared, resolver, MAX_COHORT, false)
+    }
+    fn new_configured(assets: Arc<CycleAssets>, model: &Model, prepared: Arc<PreparedAvatar>,
+        resolver: OutfitResolver, cohort: usize, include_ambient: bool) -> Result<Self> {
         ensure!(
             assets.owns(model) && prepared.source.choice.index() == 9,
             "native cycle FigureKit/M013 owner mismatch"
@@ -261,9 +285,10 @@ impl CycleView {
         Ok(Self {
             _memory:None,
             assets,
-            slots,
+            slots, people_slots: vec![None; cohort], crowd_ids: Vec::with_capacity(cohort),
+            cohort_limit: cohort, include_ambient,
             poses: Vec::with_capacity(MAX_CYCLES),
-            people: Vec::with_capacity(MAX_COHORT),
+            people: Vec::with_capacity(cohort),
             selected: Vec::with_capacity(MAX_CYCLES),
             ids: Vec::with_capacity(MAX_CYCLES),
             group_order: [0; 16],
@@ -278,7 +303,7 @@ impl CycleView {
             ejected_person: None,
             frames: Vec::with_capacity(MAX_CYCLES),
             // Genuine NPC/ejected cohort plus one separately owned SELF slot.
-            simple: Vec::with_capacity(MAX_COHORT + 2),
+            simple: Vec::with_capacity(cohort + 2),
             bags: Vec::with_capacity(128),
             detailed: Detailed {
                 prepared,
@@ -350,6 +375,8 @@ impl CycleView {
         ensure!(self.claims_finished, "unfinished native cycle claims");
         input.validate()?;
         self.figure_size = if life_size { 1. } else { 1.35 };
+        self.crowd_ids.sort_unstable();
+        ensure!(self.crowd_ids.windows(2).all(|p| p[0] != p[1]), "duplicate native extra Crowd ID");
         self.poses.clear();
         self.ids.clear();
         for p in poses {
@@ -506,18 +533,16 @@ impl CycleView {
         ensure!(dt.is_finite() && dt >= 0., "invalid native cycle visual dt");
         let input = self.input.context("plan actual cycle view before update")?;
         self.people.clear();
+        self.crowd_ids.clear();
         for p in people {
-            if p.is_ambient() {
+            if !self.include_ambient && p.is_ambient() {
                 continue;
             }
             ensure!(
-                self.people.len() < MAX_COHORT && (p.id.slot() as usize) < MAX_CYCLES,
+                self.people.len() < self.cohort_limit,
                 "native extra Crowd capacity"
             );
-            ensure!(
-                self.people.iter().all(|old| old.id != p.id),
-                "duplicate native extra Crowd ID"
-            );
+            self.crowd_ids.push(p.id.encoded());
             ensure!(self.ids.binary_search(&p.id.encoded()).is_err(),"same full ID owns a cycle and civilian picture");
             self.people.push(p);
         }
@@ -549,7 +574,7 @@ impl CycleView {
         }
         ensure!(
             self.poses.iter().filter(|p| p.rider.is_some()).count() + self.people.len()
-                <= MAX_COHORT,
+                <= self.cohort_limit,
             "native combined rider/ejected reservation exceeded"
         );
         self.frames.clear();
@@ -667,7 +692,7 @@ impl CycleView {
                 detailed = true;
             } else {
                 ensure!(
-                    self.simple.len() < MAX_COHORT,
+                    self.simple.len() < self.cohort_limit,
                     "native simple rider preview capacity"
                 );
                 self.simple.push(simple_people::Instance {
@@ -690,8 +715,7 @@ impl CycleView {
             if !self.ready.basic() {
                 continue;
             }
-            let index = p.id.slot() as usize;
-            let slot = self.slots[index].get_or_insert(Slot {
+            let slot = self.people_slots[n].get_or_insert(Slot {
                 id: p.id,
                 close: false,
                 look: None,
@@ -787,7 +811,7 @@ impl CycleView {
                 detailed = true;
             } else {
                 ensure!(
-                    self.simple.len() < MAX_COHORT,
+                    self.simple.len() < self.cohort_limit,
                     "native simple/ejected reservation capacity"
                 );
                 self.simple
@@ -877,7 +901,7 @@ impl CycleView {
         self.render_with_player_and_inspector(r,model,cycle,simple,None)
     }
     pub fn render_with_player_and_inspector(&mut self,r:&mut Renderer,model:&Model,cycle:Option<CycleInstance>,simple:Option<simple_people::Instance>,inspector:Option<simple_people::Instance>)->Result<()>{
-        if let Some(i)=inspector{ensure!(self.simple.len()+usize::from(simple.is_some())<MAX_COHORT+2&&self.simple.iter().all(|p|p.id!=i.id)&&simple.is_none_or(|p|p.id!=i.id),"actual inspector aggregate identity/capacity");}
+        if let Some(i)=inspector{ensure!(self.simple.len()+usize::from(simple.is_some())<self.cohort_limit+2&&self.simple.iter().all(|p|p.id!=i.id)&&simple.is_none_or(|p|p.id!=i.id),"actual inspector aggregate identity/capacity");}
         self.push_player(cycle, simple)?;
         if let Some(i)=inspector{self.simple.push(i);}
         let result = self.render(r, model);
@@ -910,7 +934,7 @@ impl CycleView {
         }
         if let Some(s) = simple {
             ensure!(
-                self.simple.len() <= MAX_COHORT && self.simple.iter().all(|p| p.id != s.id),
+                self.simple.len() <= self.cohort_limit && self.simple.iter().all(|p| p.id != s.id),
                 "SELF simple duplicates or exceeds retained source rider cohort"
             );
         }
@@ -938,6 +962,8 @@ impl CycleView {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
             + self.slots.capacity() * size_of::<Option<Slot>>()
+            + self.people_slots.capacity() * size_of::<Option<Slot>>()
+            + self.crowd_ids.capacity() * 8
             + self.poses.capacity() * size_of::<CyclePose>()
             + self.people.capacity() * size_of::<PersonPose>()
             + self.selected.capacity() * size_of::<Selected>()

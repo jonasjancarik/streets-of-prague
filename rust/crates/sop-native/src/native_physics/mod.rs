@@ -13,6 +13,7 @@ mod owned;
 mod r2;
 mod proxy_relevance;
 mod sparse_contacts;
+mod person_queries;
 pub mod trunks;
 mod steps;
 pub mod prop_impacts;
@@ -320,6 +321,7 @@ pub struct Scene {
     proxy: Option<(Body, [f64; 3])>,
     r2_budget:bool,
     r2: Option<Box<r2::R2>>,
+    person_queries: Option<Box<person_queries::Queries>>,
     r2_ridden_footprints:[Option<pins::Footprint>;actors::CAPACITY],
     r2_rail_footprints:[Option<pins::Footprint>;actors::PROXY_CAPACITY],
     r2_walker_support:Option<pins::Footprint>,
@@ -375,6 +377,7 @@ impl Scene {
             proxy: None,
             r2_budget:false,
             r2: None,
+            person_queries: None,
             r2_ridden_footprints:[None;actors::CAPACITY],
             r2_rail_footprints:[None;actors::PROXY_CAPACITY],
             r2_walker_support:None,
