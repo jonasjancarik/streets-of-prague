@@ -94,6 +94,31 @@ impl Page {
     }
 }
 impl Renderer {
+    /// Portable foreground's actual retained buffers/textures and CPU HUD/cache
+    /// capacities, before construction. Includes the existing hidden bitmap HUD;
+    /// browser DOM input hints do not make that allocation disappear.
+    pub fn portable_foreground_residency(avatar:&sop_world::models::Model,car:&sop_world::models::Model)->anyhow::Result<(usize,usize)>{
+        let cpu=std::mem::size_of::<crate::Hud>()
+            +(crate::hud::GPU_BYTES as usize/std::mem::size_of::<sop_world::Vertex>())*std::mem::size_of::<sop_world::Vertex>()
+            +crate::hud::MAX_ROWS*crate::hud::MAX_COLUMNS*4
+            +2*std::mem::size_of::<crate::actors::Actor>();
+        let mut gpu=crate::hud::GPU_BYTES as usize;
+        for m in [avatar,car] {
+            let bytes=m.vertices.len()*std::mem::size_of::<sop_world::models::ActorVertex>()+m.indices.len()*4+std::mem::size_of::<crate::actors::Pose>()
+                +usize::try_from(m.baked_actions().map_or(32,|a|a.texture_bytes())).map_err(|_|anyhow::anyhow!("portable foreground atlas overflow"))?;
+            gpu=gpu.checked_add(bytes).ok_or_else(||anyhow::anyhow!("portable foreground GPU overflow"))?;
+        }
+        Ok((cpu,gpu))
+    }
+    /// Host prepaid CPU owner for the two portable page streams. push growth is
+    /// bounded by the next power of two; node allowance includes ticket/map
+    /// bookkeeping. Geometry lives in the separately charged PreparedTile.
+    pub fn streamed_page_cpu_bytes(tile:&sop_world::tile_job::PreparedTile)->anyhow::Result<usize>{
+        fn capacity(n:usize)->anyhow::Result<usize>{if n==0{Ok(0)}else{n.checked_next_power_of_two().map(|n|n.max(4)).ok_or_else(||anyhow::anyhow!("streamed page capacity overflow"))}}
+        let normal=capacity(tile.chunks.len())?.checked_mul(std::mem::size_of::<GpuChunk>());
+        let facade=capacity(tile.facade_chunks.len())?.checked_mul(std::mem::size_of::<crate::native_stone::GpuStoneChunk>());
+        normal.and_then(|n|facade.and_then(|f|n.checked_add(f))).and_then(|n|n.checked_add(std::mem::size_of::<Page>()+128)).ok_or_else(||anyhow::anyhow!("streamed page metadata overflow"))
+    }
     /// Stamp the exact immutable input before its first normal GPU chunk.
     pub fn expect_water_ground_owner(&mut self,ticket:Ticket,chunks:&std::sync::Arc<Vec<Chunk>>)->anyhow::Result<()> {
         let page=self.pages.get_mut(&ticket).ok_or_else(||anyhow::anyhow!("water Page expectation order"))?;

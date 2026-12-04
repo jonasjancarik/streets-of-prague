@@ -181,6 +181,11 @@ pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:Asset
     if let Some(Err(error)) = catalogue {
         tile.bins = Err(error);
     }
+    finish_prepared_home(assets, tile).await
+}
+/// Shared foreground preparation for a host which already owns an authenticated
+/// prepared home. This does not fetch another map or eagerly build its neighbours.
+pub async fn finish_prepared_home<A: AssetSource>(assets: &A, tile: sop_world::tile_job::PreparedTile) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
     let mut avatar = Model::decode(&assets.read("figures.glb").await?, true)?;
     avatar
         .prepare_actions()
