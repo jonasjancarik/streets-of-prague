@@ -461,7 +461,7 @@ impl Renderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Source authored pool occlusion0..3"),
-                source: wgpu::ShaderSource::Wgsl(format!("{}\n{}",include_str!("pools.wgsl"),include_str!("shadow_cover.wgsl")).into()),
+                source: wgpu::ShaderSource::Wgsl(pool_shader().into()),
             });
         let pool = self
             .device
@@ -838,6 +838,19 @@ impl Renderer {
         })
     }
 }
+
+impl Renderer{
+ pub fn stage_street_lamp_shadows(&mut self,source:&Prepared,blocks:&[crate::lamp_shadows::Block],picks:&[crate::lamp_shadows::Pick],truncated:usize,level:u8)->Result<()>{
+  ensure!(level<=3,"Source lamplight shadow level");let s=self.street_lamps.as_ref().context("Source lamplight model owner")?;s.check(self)?;ensure!(std::ptr::eq(s.source.as_ref(),source)&&picks.len()==s.status.pools,"Source lamplight same pool/model owner");let s=self.street_lamps.as_mut().unwrap();s.shadows.stage(blocks,picks,[s.status.frame,s.vehicle_frame,s.tram_frame])?;s.status.shadow_blocks=s.shadows.count();s.status.shadow_source_truncated=truncated;s.status.shadow_level=level;Ok(())
+ }
+ pub(crate) fn check_street_lamp_shadows(&self,level:f32)->Result<()>{let s=self.street_lamps.as_ref().context("Source lamplight current bank")?;ensure!(level==f32::from(s.status.shadow_level)&&s.shadows.current([s.status.frame,s.vehicle_frame,s.tram_frame],s.status.pools),"Source lamplight current pool/vehicle/tram frame mismatch");Ok(())}
+ pub(crate) fn flush_street_lamp_shadows(&self)->(u64,u64){self.street_lamps.as_ref().map_or((0,0),|s|s.shadows.flush(&self.queue,&self.shared_atmosphere.as_ref().unwrap().lamps))}
+}
+
+pub fn police_searchlight_pool(spot:crate::police_air::Spot)->Result<Pool>{ensure!(spot.origin.into_iter().chain(spot.target).all(f64::is_finite),"Source searchlight actual pose");fn linear(v:f64)->f32{if v<=0.04045{(v/12.92)as f32}else{((v+0.055)/1.055).powf(2.4)as f32}}let out=Pool{at:[spot.target[0]as f32,-spot.target[1]as f32,spot.target[2]as f32,4.],shape:[(spot.origin[0]-spot.target[0])as f32,-(spot.origin[1]-spot.target[1])as f32,9.,9.],colour:[2.4,linear(243./255.)*2.4,linear(214./255.)*2.4,(spot.origin[2]-spot.target[2])as f32]};ensure!(out.at.into_iter().chain(out.shape).chain(out.colour).all(f32::is_finite),"Source searchlight f32");Ok(out)}
+
+fn pool_shader() -> String { format!("{}\n{}",include_str!("pools.wgsl"),include_str!("shadow_cover.wgsl")) }
+
 #[cfg(test)]
 mod tests {
     use wgpu::naga;
@@ -845,7 +858,7 @@ mod tests {
     fn source_lamp_shaders_validate() {
         for s in [
             super::shader().unwrap(),
-            include_str!("pools.wgsl").to_owned(),
+            super::pool_shader(),
         ] {
             let m = naga::front::wgsl::parse_str(&s).unwrap();
             naga::valid::Validator::new(
@@ -857,13 +870,3 @@ mod tests {
         }
     }
 }
-
-impl Renderer{
- pub fn stage_street_lamp_shadows(&mut self,source:&Prepared,blocks:&[crate::lamp_shadows::Block],picks:&[crate::lamp_shadows::Pick],truncated:usize,level:u8)->Result<()>{
-  ensure!(level<=3,"Source lamplight shadow level");let s=self.street_lamps.as_ref().context("Source lamplight model owner")?;s.check(self)?;ensure!(std::ptr::eq(s.source.as_ref(),source)&&picks.len()==s.status.pools,"Source lamplight same pool/model owner");let s=self.street_lamps.as_mut().unwrap();s.shadows.stage(blocks,picks,[s.status.frame,s.vehicle_frame,s.tram_frame])?;s.status.shadow_blocks=s.shadows.count();s.status.shadow_source_truncated=truncated;s.status.shadow_level=level;Ok(())
- }
- pub(crate) fn check_street_lamp_shadows(&self,level:f32)->Result<()>{let s=self.street_lamps.as_ref().context("Source lamplight current bank")?;ensure!(level==f32::from(s.status.shadow_level)&&s.shadows.current([s.status.frame,s.vehicle_frame,s.tram_frame],s.status.pools),"Source lamplight current pool/vehicle/tram frame mismatch");Ok(())}
- pub(crate) fn flush_street_lamp_shadows(&self)->(u64,u64){self.street_lamps.as_ref().map_or((0,0),|s|s.shadows.flush(&self.queue,&self.shared_atmosphere.as_ref().unwrap().lamps))}
-}
-
-pub fn police_searchlight_pool(spot:crate::police_air::Spot)->Result<Pool>{ensure!(spot.origin.into_iter().chain(spot.target).all(f64::is_finite),"Source searchlight actual pose");fn linear(v:f64)->f32{if v<=0.04045{(v/12.92)as f32}else{((v+0.055)/1.055).powf(2.4)as f32}}let out=Pool{at:[spot.target[0]as f32,-spot.target[1]as f32,spot.target[2]as f32,4.],shape:[(spot.origin[0]-spot.target[0])as f32,-(spot.origin[1]-spot.target[1])as f32,9.,9.],colour:[2.4,linear(243./255.)*2.4,linear(214./255.)*2.4,(spot.origin[2]-spot.target[2])as f32]};ensure!(out.at.into_iter().chain(out.shape).chain(out.colour).all(f32::is_finite),"Source searchlight f32");Ok(out)}
