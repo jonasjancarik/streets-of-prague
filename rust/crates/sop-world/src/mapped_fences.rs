@@ -32,7 +32,8 @@ pub enum Request {
     Requested,
 }
 pub const PREPARATION_BYTES: usize = 32 * 1024 * 1024;
-pub const MAX_VERTICES: usize = 32768;
+// Actual42_62 needs36,408 complete Source vertices; byte/work limits stay fixed.
+pub const MAX_VERTICES: usize = 65536;
 pub const MAX_SECTIONS: usize = 4096;
 pub const WORK: u64 = 10_000_000;
 /// Cross-crate retained Page descriptor reservations. Renderer asserts its real

@@ -257,7 +257,17 @@ impl Inputs {
             } else {
                 if matches!(
                     entry.name.as_str(),
-                    "manes" | "obecni" | "mostecka" | "vit" | "vysehrad" | "emauzy" | "rudolfinum" | "muzeum" | "ludmila"
+                    "manes"
+                        | "obecni"
+                        | "mostecka"
+                        | "vit"
+                        | "vysehrad"
+                        | "emauzy"
+                        | "rudolfinum"
+                        | "muzeum"
+                        | "ludmila"
+                        | "okamura"
+                        | "tancici"
                 ) {
                     let file = entry
                         .file

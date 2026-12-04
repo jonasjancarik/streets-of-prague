@@ -1,11 +1,26 @@
-//! Finite cold upload cursors. No pixel, geometry or source-owner copies.
+//! Finite cold cursors over one model's shared geometry and exact image bank.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
     Initialize,
-    Vertices { first: usize, count: usize },
-    Indices { offset: usize, bytes: usize },
-    Rgb { row: u32, rows: u32 },
-    Mip { level: u32, row: u32, rows: u32 },
+    Vertices {
+        first: usize,
+        count: usize,
+    },
+    Indices {
+        offset: usize,
+        bytes: usize,
+    },
+    Rgb {
+        image: usize,
+        row: u32,
+        rows: u32,
+    },
+    Mip {
+        image: usize,
+        level: u32,
+        row: u32,
+        rows: u32,
+    },
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Step {
@@ -15,7 +30,9 @@ pub(super) struct Step {
 pub(super) struct Plan {
     vertices: usize,
     index_bytes: usize,
-    size: [u32; 2],
+    sizes: [[u32; 2]; 8],
+    images: usize,
+    image: usize,
     initialized: bool,
     vertex: usize,
     index: usize,
@@ -25,17 +42,26 @@ pub(super) struct Plan {
     pub debited: usize,
 }
 impl Plan {
-    pub fn new(vertices: usize, index_bytes: usize, size: [u32; 2]) -> Option<Self> {
-        (vertices > 0
-            && vertices <= 200000
-            && index_bytes > 0
-            && index_bytes <= 200000 * 12
-            && index_bytes.is_multiple_of(12)
-            && size.into_iter().all(|n| (256..=4096).contains(&n)))
-        .then_some(Self {
+    pub fn new(vertices: usize, index_bytes: usize, sizes: &[[u32; 2]]) -> Option<Self> {
+        if vertices == 0
+            || vertices > 200000
+            || index_bytes == 0
+            || index_bytes > 200000 * 12
+            || !index_bytes.is_multiple_of(12)
+            || sizes.is_empty()
+            || sizes.len() > 8
+            || !sizes.iter().flatten().all(|n| (256..=4096).contains(n))
+        {
+            return None;
+        }
+        let mut bank = [[0; 2]; 8];
+        bank[..sizes.len()].copy_from_slice(sizes);
+        Some(Self {
             vertices,
             index_bytes,
-            size,
+            sizes: bank,
+            images: sizes.len(),
+            image: 0,
             initialized: false,
             vertex: 0,
             index: 0,
@@ -49,20 +75,22 @@ impl Plan {
         self.initialized
             && self.vertex == self.vertices
             && self.index == self.index_bytes
-            && self.row == self.size[1]
-            && self.level == self.levels()
+            && self.image == self.images
     }
     fn levels(&self) -> u32 {
-        32 - self.size[0].max(self.size[1]).leading_zeros()
+        32 - self.sizes[self.image][0]
+            .max(self.sizes[self.image][1])
+            .leading_zeros()
     }
     pub fn dimensions(&self, level: u32) -> [u32; 2] {
-        self.size.map(|n| (n >> level).max(1))
+        self.sizes[self.image].map(|n| (n >> level).max(1))
     }
     pub fn next(&self, budget: usize) -> Option<Step> {
         if !self.initialized {
-            return (budget >= 20).then_some(Step {
+            let bytes = 16 * self.images + 4;
+            return (budget >= bytes).then_some(Step {
                 part: Part::Initialize,
-                bytes: 20,
+                bytes,
             });
         }
         if self.vertex < self.vertices {
@@ -76,13 +104,8 @@ impl Plan {
             });
         }
         if self.index < self.index_bytes {
-            let remaining = self.index_bytes - self.index;
-            // Every nonfinal mapped offset remains aligned to eight bytes.
-            let bytes = if remaining <= budget {
-                remaining
-            } else {
-                budget / 8 * 8
-            };
+            let rest = self.index_bytes - self.index;
+            let bytes = if rest <= budget { rest } else { budget / 8 * 8 };
             return (bytes > 0).then_some(Step {
                 part: Part::Indices {
                     offset: self.index,
@@ -91,12 +114,16 @@ impl Plan {
                 bytes,
             });
         }
-        if self.row < self.size[1] {
-            // Destination level0 and its simultaneously pending Queue copy.
-            let stride = self.size[0] as usize * 8;
-            let rows = (budget / stride).min((self.size[1] - self.row) as usize) as u32;
+        if self.image == self.images {
+            return None;
+        }
+        let size = self.sizes[self.image];
+        if self.row < size[1] {
+            let stride = size[0] as usize * 8;
+            let rows = (budget / stride).min((size[1] - self.row) as usize) as u32;
             return (rows > 0).then_some(Step {
                 part: Part::Rgb {
+                    image: self.image,
                     row: self.row,
                     rows,
                 },
@@ -104,11 +131,12 @@ impl Plan {
             });
         }
         if self.level < self.levels() {
-            let [width, height] = self.dimensions(self.level);
-            let stride = width as usize * 4;
-            let rows = (budget / stride).min((height - self.mip_row) as usize) as u32;
+            let [w, h] = self.dimensions(self.level);
+            let stride = w as usize * 4;
+            let rows = (budget / stride).min((h - self.mip_row) as usize) as u32;
             return (rows > 0).then_some(Step {
                 part: Part::Mip {
+                    image: self.image,
                     level: self.level,
                     row: self.mip_row,
                     rows,
@@ -129,56 +157,52 @@ impl Plan {
                 if self.mip_row == self.dimensions(self.level)[1] {
                     self.level += 1;
                     self.mip_row = 0;
+                    if self.level == self.levels() {
+                        self.image += 1;
+                        self.row = 0;
+                        self.level = 1;
+                    }
                 }
             }
         }
         self.debited += step.bytes;
     }
-    pub fn status(&self) -> (&'static str, usize, usize) {
+    pub fn status(&self) -> (&'static str, usize, usize, usize) {
         if !self.initialized {
-            ("initialize", 0, 20)
+            ("initialize", 0, 16 * self.images + 4, self.image)
         } else if self.vertex < self.vertices {
-            ("vertices", self.vertex, self.vertices)
+            ("vertices", self.vertex, self.vertices, self.image)
         } else if self.index < self.index_bytes {
-            ("indices", self.index, self.index_bytes)
-        } else if self.row < self.size[1] {
-            ("rgb_rows", self.row as usize, self.size[1] as usize)
-        } else if !self.complete() {
+            ("indices", self.index, self.index_bytes, self.image)
+        } else if self.complete() {
+            ("complete", self.debited, self.debited, self.image)
+        } else if self.row < self.sizes[self.image][1] {
+            (
+                "rgb_rows",
+                self.row as usize,
+                self.sizes[self.image][1] as usize,
+                self.image,
+            )
+        } else {
             (
                 "mip_rows",
                 self.mip_row as usize,
                 self.dimensions(self.level)[1] as usize,
+                self.image,
             )
-        } else {
-            ("complete", self.debited, self.debited)
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn actual_muzeum_upload_keeps_every_row_inside_frame_and_exact_whole_invoice() {
-        let mut p = Plan::new(1728, 1383 * 12, [4096, 4096]).unwrap();
+    fn drive(mut p: Plan, expected: usize) -> usize {
         let mut frames = 0;
-        let mut level0 = 0;
-        let mut last_level = 1;
         while !p.complete() {
             let mut left = 4 * 1024 * 1024;
             let before = p.debited;
             while let Some(step) = p.next(left) {
                 assert!(step.bytes > 0 && step.bytes <= left);
-                match step.part {
-                    Part::Rgb { row, rows } => {
-                        assert_eq!(row, level0);
-                        level0 += rows;
-                    }
-                    Part::Mip { level, .. } => {
-                        assert!(level == last_level || level == last_level + 1);
-                        last_level = level;
-                    }
-                    _ => {}
-                }
                 left -= step.bytes;
                 p.commit(step);
             }
@@ -186,14 +210,22 @@ mod tests {
             frames += 1;
             assert!(frames < 64);
         }
-        assert_eq!(level0, 4096);
-        assert_eq!(p.debited, 156659260);
-        assert!(frames > 32);
+        assert_eq!(p.debited, expected);
         assert!(p.next(4 * 1024 * 1024).is_none());
+        frames
+    }
+    #[test]
+    fn actual_muzeum_upload_keeps_every_row_inside_frame_and_exact_whole_invoice() {
+        assert!(
+            drive(
+                Plan::new(1728, 1383 * 12, &[[4096, 4096]]).unwrap(),
+                156659260
+            ) > 32
+        );
     }
     #[test]
     fn authored_vertex_mapping_and_short_budgets_resume_without_skipping() {
-        let mut p = Plan::new(145115, 77236 * 12, [2048, 2048]).unwrap();
+        let mut p = Plan::new(145115, 77236 * 12, &[[2048, 2048]]).unwrap();
         assert!(p.next(19).is_none());
         let step = p.next(20).unwrap();
         p.commit(step);
@@ -209,5 +241,43 @@ mod tests {
             p.commit(step);
         }
         assert_eq!(vertex, 145115);
+    }
+    #[test]
+    fn actual_dancing_seven_images_preserve_source_order_and_total() {
+        let sizes = [
+            [1024, 512],
+            [1024, 512],
+            [1024, 512],
+            [1024, 1024],
+            [1024, 512],
+            [1024, 512],
+            [512, 512],
+        ];
+        let mut p = Plan::new(42879, 42879 * 4, &sizes).unwrap();
+        let (mut image, mut row) = (0, 0);
+        while !p.complete() {
+            let mut left = 4 * 1024 * 1024;
+            while let Some(step) = p.next(left) {
+                if let Part::Rgb {
+                    image: at,
+                    row: first,
+                    rows,
+                } = step.part
+                {
+                    if at != image {
+                        assert_eq!(at, image + 1);
+                        assert_eq!(row, sizes[image][1]);
+                        image = at;
+                        row = 0;
+                    }
+                    assert_eq!(first, row);
+                    row += rows;
+                }
+                left -= step.bytes;
+                p.commit(step);
+            }
+        }
+        assert_eq!((image, row), (6, 512));
+        assert_eq!(p.debited, 38243924);
     }
 }

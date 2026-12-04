@@ -10,8 +10,8 @@ use std::mem::size_of;
 
 const MAX_PATCHES: usize = 256;
 const MAX_SKIN: usize = 65536;
-const MAX_LEAVES: usize = 131072;
-const MAX_INDEX: usize = 196608;
+const MAX_LEAVES: usize = 262144;
+const MAX_INDEX: usize = 393216;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Skin {

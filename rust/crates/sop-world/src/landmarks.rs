@@ -26,18 +26,27 @@ pub fn coupled_neighbor(entry: &LandmarkEntry) -> Option<TileId> {
     match (entry.name.as_str(), entry.home, entry.tiles.as_slice()) {
         ("tyn", Some(TileId(56, 64)), [TileId(56, 64), TileId(57, 64)]) => Some(TileId(57, 64)),
         ("fantova", Some(TileId(60, 62)), [TileId(60, 62), TileId(60, 63)]) => Some(TileId(60, 63)),
-        ("rudolfinum",Some(TileId(54,65)),[TileId(54,65),TileId(55,65)])=>Some(TileId(55,65)),
-        ("muzeum",Some(TileId(59,60)),[TileId(59,60),TileId(59,61)])=>Some(TileId(59,61)),
-        ("ludmila",Some(TileId(61,59)),[TileId(60,59),TileId(61,59)])=>Some(TileId(60,59)),
+        ("rudolfinum", Some(TileId(54, 65)), [TileId(54, 65), TileId(55, 65)]) => {
+            Some(TileId(55, 65))
+        }
+        ("muzeum", Some(TileId(59, 60)), [TileId(59, 60), TileId(59, 61)]) => Some(TileId(59, 61)),
+        ("ludmila", Some(TileId(61, 59)), [TileId(60, 59), TileId(61, 59)]) => Some(TileId(60, 59)),
         _ => None,
     }
 }
 /// A larger encoded read is reserved for an exact declared and validated map
 /// asset, never an extension-derived exemption for ordinary tile inputs.
-pub fn authenticated_data_asset(context:&crate::tile_sources::TileSources,path:&str)->Result<bool>{
-    if !path.starts_with("landmarks/")||!path.ends_with(".glb"){return Ok(false);}
+pub fn authenticated_data_asset(
+    context: &crate::tile_sources::TileSources,
+    path: &str,
+) -> Result<bool> {
+    if !path.starts_with("landmarks/") || !path.ends_with(".glb") {
+        return Ok(false);
+    }
     crate::validate_path(path)?;
-    Ok(context.all_landmark_entries()?.any(|e|e.home.is_some()&&e.file.as_deref()==Some(path)))
+    Ok(context
+        .all_landmark_entries()?
+        .any(|e| e.home.is_some() && e.file.as_deref() == Some(path)))
 }
 /// Existing cache pays the retained renderer-side handles/weak stamps before
 /// uploading the matching immutable geometry and atlas.
@@ -99,12 +108,8 @@ impl Replacement {
             "whole landmark inside authenticated Source tile family"
         );
         ensure!(
-            model
-                .texture
-                .rgb8
-                .as_ref()
-                .is_some_and(|p| p.len() == model.texture.rgb_bytes()),
-            "complete landmark atlas required before replacement"
+            model.atlases_ready(),
+            "complete landmark atlas bank required before replacement"
         );
         let counts = tile
             .ipr

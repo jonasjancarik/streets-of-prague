@@ -1,5 +1,5 @@
 //! One page's private cold upload. Only complete GpuModels may draw/check current.
-use super::{Context, Duration, GpuModel, Result, ensure};
+use super::{Context, Duration, GpuImage, GpuModel, Result, ensure};
 use crate::native_asphalt::image::Mips;
 mod plan;
 use plan::{Part, Plan};
@@ -12,32 +12,51 @@ impl Upload {
     pub fn new(
         device: &wgpu::Device,
         model: &sop_world::models::landmarks::Prepared,
+        image_metadata: usize,
     ) -> Result<Self> {
+        let mut sizes = [[0; 2]; 8];
+        for (at, image) in model.textures.iter().enumerate() {
+            sizes[at] = image.size;
+        }
         let plan = Plan::new(
             model.vertices.len(),
             model.triangles.len() * 12,
-            model.texture.size,
+            &sizes[..model.textures.len()],
         )
         .context("landmark finite upload recipe")?;
-        let scratch = vec![
-            0;
-            sop_world::models::landmarks::UPLOAD_SCRATCH_BYTES
-                .min(model.texture.rgba_bytes())
-        ];
-        let out = Self {
+        let metadata = std::mem::size_of::<GpuModel>()
+            + std::mem::size_of::<Self>()
+            + image_metadata
+            + std::mem::size_of::<Vec<GpuModel>>()
+            + 128;
+        let room = super::PAGE_ALLOWANCE
+            .checked_sub(metadata)
+            .context("landmark private metadata allowance")?;
+        let stride = model
+            .textures
+            .iter()
+            .map(|t| t.size[0] as usize * 4)
+            .max()
+            .context("landmark actual images absent")?;
+        let bytes = room.min(sop_world::models::landmarks::UPLOAD_SCRATCH_BYTES) / stride * stride;
+        ensure!(
+            bytes >= stride,
+            "landmark prepaid upload batch remaining room"
+        );
+        let scratch = vec![0; bytes];
+        ensure!(
+            scratch.capacity() <= bytes,
+            "landmark actual upload batch capacity"
+        );
+        Ok(Self {
             plan,
             mips: Mips::new(device, wgpu::TextureFormat::Rgba8UnormSrgb),
             scratch,
-        };
-        ensure!(
-            out.scratch.capacity() <= sop_world::models::landmarks::UPLOAD_SCRATCH_BYTES,
-            "landmark actual upload scratch capacity"
-        );
-        Ok(out)
+        })
     }
-    pub fn status(&self) -> (&'static str, usize, usize, usize) {
-        let (a, b, c) = self.plan.status();
-        (a, b, c, self.plan.debited)
+    pub fn status(&self) -> (&'static str, usize, usize, usize, usize) {
+        let (a, b, c, image) = self.plan.status();
+        (a, b, c, self.plan.debited, image)
     }
     pub fn cpu_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.scratch.capacity()
@@ -48,8 +67,14 @@ impl Upload {
 }
 // Vec capacity is checked by the page. These are the real pending box/header,
 // ready element and transient pass/view handles inside the existing1KiB slot.
-const _: () =
-    assert!(std::mem::size_of::<GpuModel>() + std::mem::size_of::<Upload>() + 128 <= 1024);
+const _: () = assert!(
+    std::mem::size_of::<GpuModel>()
+        + std::mem::size_of::<Upload>()
+        + 8 * std::mem::size_of::<GpuImage>()
+        + 128
+        + 4096 * 4
+        <= super::PAGE_ALLOWANCE
+);
 pub(super) fn advance(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -96,23 +121,27 @@ pub(super) fn advance(
                         gpu.indices.unmap();
                     }
                 }
-                Part::Rgb { row, rows } => {
+                Part::Rgb { image, row, rows } => {
                     crate::native_asphalt::image::upload_rgb_rows(
                         queue,
-                        &gpu._texture,
-                        model
-                            .texture
+                        &gpu.images[image].texture,
+                        model.textures[image]
                             .rgb8
                             .as_ref()
                             .context("landmark retained RGB8 absent")?,
-                        model.texture.size,
+                        model.textures[image].size,
                         row,
                         rows,
                         &mut pending.scratch,
                     )?;
                     finish(device, queue.submit([]))?;
                 }
-                Part::Mip { level, row, rows } => {
+                Part::Mip {
+                    image,
+                    level,
+                    row,
+                    rows,
+                } => {
                     let mut encoder =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                             label: Some("bounded Source landmark mip rows"),
@@ -120,7 +149,7 @@ pub(super) fn advance(
                     pending.mips.encode(
                         device,
                         &mut encoder,
-                        &gpu._texture,
+                        &gpu.images[image].texture,
                         level,
                         row..row + rows,
                         pending.plan.dimensions(level),
