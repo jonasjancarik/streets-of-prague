@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 pub mod shader;
+mod upload;
 #[derive(serde::Serialize)]
 pub struct LandmarkPagesStatus {
     ready: bool,
@@ -14,6 +15,7 @@ pub struct LandmarkPagesStatus {
 }
 #[derive(serde::Serialize)]
 pub struct LandmarkPageStatus {
+    model_cpu_bytes: usize,
     ticket: Ticket,
     ready: bool,
     models: Vec<LandmarkModelStatus>,
@@ -24,7 +26,16 @@ pub struct LandmarkModelStatus {
     current_owner: bool,
     indices: u32,
     bytes: u64,
+    upload: Option<LandmarkUploadStatus>,
 }
+#[derive(serde::Serialize)]
+pub struct LandmarkUploadStatus {
+    phase: &'static str,
+    completed: usize,
+    total: usize,
+    debited: usize,
+}
+
 pub const PAGE_ALLOWANCE: usize = sop_world::landmarks::PAGE_ALLOWANCE;
 pub(crate) struct Ready {
     owner: Arc<()>,
@@ -36,6 +47,7 @@ pub(crate) struct Ready {
     sampler: wgpu::Sampler,
 }
 pub(crate) struct GpuModel {
+    upload: Option<Box<upload::Upload>>,
     pub ticket: Ticket,
     source: Weak<Replacement>,
     world: Weak<World>,
@@ -53,12 +65,22 @@ impl GpuModel {
         self.buffer_bytes() + self.texture_bytes
     }
     pub(crate) fn buffer_bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.size() + self.style.size()
+        self.vertices.size()
+            + self.indices.size()
+            + self.style.size()
+            + self.upload.as_ref().map_or(0, |p| p.uniform_bytes())
     }
     pub(crate) fn texture_bytes(&self) -> u64 {
         self.texture_bytes
     }
     pub(crate) fn check(&self) -> Result<()> {
+        ensure!(
+            self.upload.is_none(),
+            "landmark private upload is incomplete"
+        );
+        self.check_source()
+    }
+    fn check_source(&self) -> Result<()> {
         let world = self
             .world
             .upgrade()
@@ -80,16 +102,17 @@ impl GpuModel {
         Ok(())
     }
     pub(crate) fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
-        sop_world::chunks::Chunk {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            bounds: self.bounds,
-            double_sided: false,
-            visibility: Default::default(),
-            material: Default::default(),
-            role: Default::default(),
-        }
-        .visible(matrix)
+        self.upload.is_none()
+            && sop_world::chunks::Chunk {
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                bounds: self.bounds,
+                double_sided: false,
+                visibility: Default::default(),
+                material: Default::default(),
+                role: Default::default(),
+            }
+            .visible(matrix)
     }
 }
 impl Ready {
@@ -339,6 +362,12 @@ impl crate::Renderer {
                 .iter()
                 .filter(|(_, p)| !p.landmarks.is_empty())
                 .map(|(&ticket, p)| LandmarkPageStatus {
+                    model_cpu_bytes: std::mem::size_of_val(&p.landmarks)
+                        + p.landmarks.capacity() * std::mem::size_of::<GpuModel>()
+                        + p.landmarks
+                            .iter()
+                            .map(|m| m.upload.as_ref().map_or(0, |u| u.cpu_bytes()))
+                            .sum::<usize>(),
                     ticket,
                     ready: p.ready,
                     models: p
@@ -349,6 +378,15 @@ impl crate::Renderer {
                             current_owner: m.check().is_ok(),
                             indices: m.count,
                             bytes: m.bytes(),
+                            upload: m.upload.as_ref().map(|u| {
+                                let (phase, completed, total, debited) = u.status();
+                                LandmarkUploadStatus {
+                                    phase,
+                                    completed,
+                                    total,
+                                    debited,
+                                }
+                            }),
                         })
                         .collect(),
                 })
@@ -427,39 +465,76 @@ impl crate::Renderer {
         );
         Ok(())
     }
-    pub fn upload_landmark_model(
+    /// Resume one private model. Native advances its part only after true.
+    pub fn upload_landmark_model_bounded(
         &mut self,
         ticket: Ticket,
         world: &Arc<World>,
         at: usize,
-    ) -> Result<()> {
+        left: &mut usize,
+    ) -> Result<bool> {
+        self.poll_device_loss()?;
+        self.native_landmarks
+            .as_ref()
+            .context("landmark pipeline absent")?
+            .check(self)?;
+        let source = world
+            .landmarks
+            .replacements
+            .get(at)
+            .context("landmark actual upload ordinal")?;
         let page = self
             .pages
             .get(&ticket)
             .context("landmark expectation before upload")?;
         ensure!(
             !page.ready
-                && page.landmarks.len() == at
+                && (page.landmarks.len() == at || page.landmarks.len() == at + 1)
                 && page
                     .landmark_world
                     .as_ref()
                     .is_some_and(|p| p.ptr_eq(&Arc::downgrade(world))),
             "landmark actual current upload owner/order"
         );
-        let source = world
-            .landmarks
-            .replacements
-            .get(at)
-            .context("landmark actual upload ordinal")?;
-        let model = self.prepare_landmark_model(ticket, world, source)?;
-        self.pages
+        if page.landmarks.len() == at {
+            if *left < 20 {
+                return Ok(false);
+            }
+            let model = self.begin_landmark_model(ticket, world, source)?;
+            self.pages
+                .get_mut(&ticket)
+                .context("landmark page retired during allocation")?
+                .landmarks
+                .push(model);
+        }
+        let page = self
+            .pages
             .get_mut(&ticket)
-            .context("landmark page retired during upload")?
-            .landmarks
-            .push(model);
-        Ok(())
+            .context("landmark page retired during upload")?;
+        let metadata = std::mem::size_of_val(&page.landmarks)
+            + page.landmarks.capacity() * std::mem::size_of::<GpuModel>()
+            + page
+                .landmarks
+                .iter()
+                .map(|m| m.upload.as_ref().map_or(0, |u| u.cpu_bytes()))
+                .sum::<usize>();
+        ensure!(
+            metadata + 128 <= world.landmarks.replacements.len() * PAGE_ALLOWANCE,
+            "landmark actual pending page CPU allowance"
+        );
+        let gpu = &mut page.landmarks[at];
+        ensure!(
+            gpu.ticket == ticket
+                && gpu.source.ptr_eq(&Arc::downgrade(source))
+                && gpu.world.ptr_eq(&Arc::downgrade(world)),
+            "landmark exact resumed source"
+        );
+        gpu.check_source()?;
+        let complete = upload::advance(&self.device, &self.queue, gpu, &source.model, left)?;
+        self.poll_device_loss()?;
+        Ok(complete)
     }
-    pub(crate) fn prepare_landmark_model(
+    fn begin_landmark_model(
         &self,
         ticket: Ticket,
         world: &Arc<World>,
@@ -508,33 +583,29 @@ impl crate::Renderer {
             usage: wgpu::BufferUsages::VERTEX,
             mapped_at_creation: true,
         });
-        {
-            let mut mapped = vertices
-                .get_mapped_range_mut(..)
-                .context("landmark vertex cold mapping")?;
-            for at in 0..model.vertices.len() {
-                let vertex = model
-                    .display_vertex(at)
-                    .context("landmark authoritative position/attribute domain")?;
-                mapped
-                    .slice(at * 32..(at + 1) * 32)
-                    .copy_from_slice(bytemuck::bytes_of(&vertex));
-            }
-        }
-        vertices.unmap();
-        let indices = crate::buffer_upload::create(
-            &self.device,
-            "authored landmark original indices",
-            bytemuck::cast_slice(&model.triangles),
-            wgpu::BufferUsages::INDEX,
-        )?;
-        let texture = crate::native_asphalt::image::prepare_rgb_image(
-            &self.device,
-            &self.queue,
-            pixels,
-            model.texture.size[0],
-            model.texture.size[1],
-        )?;
+        let indices = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("private landmark original indices"),
+            size: (model.triangles.len() * 12) as u64,
+            usage: wgpu::BufferUsages::INDEX,
+            mapped_at_creation: true,
+        });
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("private Source landmark atlas"),
+            size: wgpu::Extent3d {
+                width: model.texture.size[0],
+                height: model.texture.size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 32
+                - model.texture.size[0]
+                    .max(model.texture.size[1])
+                    .leading_zeros(),
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: crate::building_plaster_mips::USAGES,
+            view_formats: &[],
+        });
         let view = texture.create_view(&Default::default());
         let style = crate::buffer_upload::create(
             &self.device,
@@ -566,6 +637,7 @@ impl crate::Renderer {
         });
         self.poll_device_loss()?;
         Ok(GpuModel {
+            upload: Some(Box::new(upload::Upload::new(&self.device, model)?)),
             ticket,
             source: Arc::downgrade(source),
             world: Arc::downgrade(world),

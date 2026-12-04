@@ -817,19 +817,23 @@ impl Streaming {
             let tram_end=fence_end+tram.map_or(0,|p|p.upload_parts());
             let count=tram_end+tile.world.landmarks.replacements.len();
             while *at < count {
+                if *at>=tram_end {
+                    if !renderer.upload_landmark_model_bounded(ticket,&tile.world,*at-tram_end,&mut bytes_left)?{break;}
+                    *at+=1;continue;
+                }
                 let bytes = if *at < tile.chunks.len() {
                     tile.chunks[*at].bytes()
                 } else if *at<normal+typed {
                     tile.facade_chunks[*at - normal].bytes()
                 }else if *at<land_end{land.unwrap().parts[*at-normal-typed].gpu_bytes()}else if *at<fence_end{fences.unwrap().upload_part(*at-land_end)?.bytes()}else if *at<tram_end{tram.unwrap().upload_part_bytes(*at-fence_end)?}else{tile.world.landmarks.replacements[*at-tram_end].model.upload_bytes()};
-                if bytes > bytes_left && !(*at>=tram_end&&bytes_left==4*1024*1024) {
+                if bytes > bytes_left {
                     break;
                 }
                 if *at < tile.chunks.len() {
                     renderer.upload_chunk(ticket, &tile.chunks[*at])?;
                 } else if *at<normal+typed {
                     renderer.upload_facade_chunk(ticket,&tile.facade_chunks[*at-normal])?;
-                }else if *at<land_end{renderer.upload_land_use_part(ticket,land.unwrap(),*at-normal-typed)?;}else if *at<fence_end{renderer.upload_mapped_fence_part(ticket,fences.unwrap(),*at-land_end)?;}else if *at<tram_end{renderer.upload_static_tram_part(ticket,tram.unwrap(),&tile.world,*at-fence_end)?;}else{renderer.upload_landmark_model(ticket,&tile.world,*at-tram_end)?;}
+                }else if *at<land_end{renderer.upload_land_use_part(ticket,land.unwrap(),*at-normal-typed)?;}else if *at<fence_end{renderer.upload_mapped_fence_part(ticket,fences.unwrap(),*at-land_end)?;}else if *at<tram_end{renderer.upload_static_tram_part(ticket,tram.unwrap(),&tile.world,*at-fence_end)?;}else{unreachable!("bounded landmark handled before regular parts");}
                 bytes_left = bytes_left.saturating_sub(bytes);
                 *at += 1;
             }

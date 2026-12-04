@@ -385,6 +385,7 @@ impl Streaming {
             if !pending.charged {
                 candidate.gpu_bytes=candidate.tile.chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.facade_chunks.iter().map(|c|c.bytes()).sum::<usize>()+candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes())+candidate.tile.mapped_fences.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.mapped_fences_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.static_tram.as_ref().ok().and_then(|p|p.as_deref()).filter(|_|renderer.static_tram_ready()).map_or(0,|p|p.gpu_bytes())+candidate.tile.world.landmarks.gpu_bytes();
                 if !self.cache.add_fine_gpu_bytes(old, candidate.gpu_bytes) {
+                    self.upgrades.wait=Some("primary_gpu_admission");
                     return Ok(true);
                 }
                 pending.gpu_owner = Some(renderer.owner_stamp());
@@ -405,23 +406,27 @@ impl Streaming {
             let tram_end=fence_end+tram.map_or(0,|p|p.upload_parts());
             while pending.uploaded < tram_end+candidate.tile.world.landmarks.replacements.len() {
                 let at = pending.uploaded;
+                if at>=tram_end {
+                    if !renderer.upload_landmark_model_bounded(next,&candidate.tile.world,at-tram_end,bytes_left)?{self.upgrades.wait=Some("primary_landmark_upload");return Ok(true);}
+                    pending.uploaded+=1;continue;
+                }
                 let bytes = if at < normal {
                     candidate.tile.chunks[at].bytes()
                 } else if at<normal+typed {
                     candidate.tile.facade_chunks[at-normal].bytes()
                 }else if at<land_end{land.unwrap().parts[at-normal-typed].gpu_bytes()}else if at<fence_end{fences.unwrap().upload_part(at-land_end)?.bytes()}else if at<tram_end{tram.unwrap().upload_part_bytes(at-fence_end)?}else{candidate.tile.world.landmarks.replacements[at-tram_end].model.gpu_bytes()};
                 ensure!(
-                    bytes <= 4 * 1024 * 1024 || at>=tram_end&&bytes<=64*1024*1024,
+                    bytes <= 4 * 1024 * 1024,
                     "R1 primary upload exceeds frame bound"
                 );
-                if bytes > *bytes_left && !(at>=tram_end&&*bytes_left==4*1024*1024) {
+                if bytes > *bytes_left {
                     return Ok(true);
                 }
                 if at < normal {
                     renderer.upload_chunk(next, &candidate.tile.chunks[at])?;
                 } else if at<normal+typed {
                     renderer.upload_facade_chunk(next,&candidate.tile.facade_chunks[at-normal])?;
-                }else if at<land_end{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}else if at<fence_end{renderer.upload_mapped_fence_part(next,fences.unwrap(),at-land_end)?;}else if at<tram_end{renderer.upload_static_tram_part(next,tram.unwrap(),&candidate.tile.world,at-fence_end)?;}else{renderer.upload_landmark_model(next,&candidate.tile.world,at-tram_end)?;}
+                }else if at<land_end{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}else if at<fence_end{renderer.upload_mapped_fence_part(next,fences.unwrap(),at-land_end)?;}else if at<tram_end{renderer.upload_static_tram_part(next,tram.unwrap(),&candidate.tile.world,at-fence_end)?;}else{unreachable!("bounded landmark handled before regular parts");}
                 pending.uploaded += 1;
                 *bytes_left = bytes_left.saturating_sub(bytes);
             }
