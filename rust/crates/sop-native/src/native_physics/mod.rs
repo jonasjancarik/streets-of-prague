@@ -14,6 +14,9 @@ mod r2;
 mod proxy_relevance;
 mod sparse_contacts;
 mod person_queries;
+mod player_air;
+#[cfg_attr(test,allow(unused_imports,reason="Standalone Scene carriers need not name the live aircraft effect token"))]
+pub use r2::PlayerAirCarContact;
 pub mod trunks;
 mod steps;
 pub mod prop_impacts;
@@ -321,6 +324,7 @@ pub struct Scene {
     proxy: Option<(Body, [f64; 3])>,
     r2_budget:bool,
     r2: Option<Box<r2::R2>>,
+    player_air_hull: Option<Box<player_air::Hull>>,
     person_queries: Option<Box<person_queries::Queries>>,
     r2_ridden_footprints:[Option<pins::Footprint>;actors::CAPACITY],
     r2_rail_footprints:[Option<pins::Footprint>;actors::PROXY_CAPACITY],
@@ -377,6 +381,7 @@ impl Scene {
             proxy: None,
             r2_budget:false,
             r2: None,
+            player_air_hull: None,
             person_queries: None,
             r2_ridden_footprints:[None;actors::CAPACITY],
             r2_rail_footprints:[None;actors::PROXY_CAPACITY],
@@ -585,6 +590,7 @@ impl Scene {
             .and_then(|b| b.checked_add(cooked.shape_bytes))
             .and_then(|b| b.checked_add(base_shape_capacity_bytes(self.limits)))
             .and_then(|b| b.checked_add(self.wire_pole_future_shape_bytes()))
+            .and_then(|b| b.checked_add(self.player_air_hull.as_ref().map_or(0,|h|h.bytes())))
             .and_then(|b| {
                 b.checked_add(if self.r2.is_some() {
                     r2::SHAPE_CAPACITY_BYTES
@@ -599,6 +605,8 @@ impl Scene {
         Ok(old)
     }
     fn commit_install(&mut self, ticket: Ticket, mut cooked: Cooked, old: Option<usize>) {
+        // Even an empty static recipe can refine the real Ground owner.
+        self.backend.source_changed();
         if let Some(i)=old&&let Some(b)=self.benches.as_mut(){b.replace(self.chunks[i].ticket,ticket,&cooked.world);}
         if let Some(i)=old && let Some(trunks)=self.trunks.as_mut(){
             trunks.replace(self.chunks[i].ticket,ticket,&cooked.world,&mut self.backend);
@@ -837,6 +845,7 @@ impl Scene {
             return Err(Error::Pinned(ticket.tile));
         }
         if let Some(i) = self.chunks.iter().position(|c| c.ticket == ticket) {
+            self.backend.source_changed();
             let c = self.chunks.swap_remove(i);
             for h in c.colliders {
                 self.backend.remove_static(h);
@@ -914,6 +923,7 @@ impl Scene {
             fault: self.fault,
             owned_bytes,
             shape_reservation_bytes: self.wire_pole_future_shape_bytes() + self.chunks.iter().map(|c| c.bytes).sum::<usize>()
+                + self.player_air_hull.as_ref().map_or(0,|h|h.bytes())
                 + base_shape_capacity_bytes(self.limits)
                 + self.trunks.as_ref().map_or(0,|t|t.bytes())
                 + self.doorsteps.as_ref().map_or(0,|s|s.bytes())

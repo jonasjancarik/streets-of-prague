@@ -167,7 +167,7 @@ impl State {
     pub fn update(
         &mut self,
         dt: f64,
-        game: &sop_core::play::Game,
+        player: (&sop_core::play::Game,Option<([f64;2],f64)>),
         progress: &sop_app::progress::Progress,
         stream: Option<&Streaming>,
         shelter: Option<f64>,
@@ -176,7 +176,10 @@ impl State {
         if !self.enabled {
             return;
         }
-        let actor = if game.driving {
+        let (game,air)=player;
+        let aloft=air.map_or(0.,|(_,a)|a);
+        if !aloft.is_finite()||!(0. ..=1.).contains(&aloft){self.input_error=Some(InputError::Spatial);return;}
+        let actor = if let Some((point,_))=air{point}else if game.driving {
             [game.car.x, game.car.y]
         } else {
             [game.walker.x, game.walker.y]
@@ -203,7 +206,7 @@ impl State {
             rain: weather.rain,
             snow: weather.snow,
             shelter,
-            aloft: 0.,
+            aloft,
             season: Some(audio::BirdSeason {
                 fresh: season.fresh,
                 dry: season.dry,
@@ -220,7 +223,7 @@ impl State {
                 rain: frame.rain,
                 snow: frame.snow,
                 shelter,
-                aloft: 0.,
+                aloft,
                 season: [season.fresh, season.dry, season.cold],
             });
         }

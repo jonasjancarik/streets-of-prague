@@ -27,7 +27,10 @@ pub const FUNICULAR_PARTS: usize = 4;
 ///37 real routes can hold442 simultaneous scheduled vehicles. Reserve their
 /// actual three logical bodies; runtime selects only the required whole union.
 pub const TRAM_PARTS:usize=sop_core::trams::MAX_TRAMS*3;
-pub const PROXY_ACTORS: usize = ACTORS + FUNICULAR_PARTS+TRAM_PARTS;
+/// Local query bodies, independent of the growable logical Source aircraft
+/// list. The complete air/car product shares the existing sparse pair bank.
+pub const PLAYER_AIR_QUERIES:usize=1024;
+pub const PROXY_ACTORS: usize = ACTORS + FUNICULAR_PARTS+TRAM_PARTS+PLAYER_AIR_QUERIES;
 /// Only actual car/car receipts enter NativeMotion. People, Walker and rail
 /// keep their separate consumers; Original and owned are additional real cars.
 pub const HOST_CAR_BODIES: usize = CARS + 2;
@@ -42,7 +45,7 @@ pub const SOLVER_PAIRS: usize = 32768;
 /// Each retained and transactional host table is fully charged. NativeMotion
 /// asserts this ceiling against its actual production Option<CarContact>.
 pub const HOST_CONTACT_RECORD_BYTES: usize = 128;
-pub const FOOTPRINTS: usize = 32 + 5 + ACTORS + FUNICULAR_PARTS+TRAM_PARTS;
+pub const FOOTPRINTS: usize = 32 + 5 + PROXY_ACTORS;
 // Actual production service Phase<4,16>600B +Phase<4,24>712B. This reservation
 // remains explicit until their owners are integrated, alongside a conservative
 //32KiB double charge for their otherwise Graph-owned wrappers.
@@ -50,7 +53,7 @@ pub const FOOTPRINTS: usize = 32 + 5 + ACTORS + FUNICULAR_PARTS+TRAM_PARTS;
 pub const SERVICE_WRAPPER_BYTES: usize = 37_216;
 pub const SERVICE_PHASE_BYTES:usize=1312+SERVICE_WRAPPER_BYTES;
 pub fn status() -> serde_json::Value {
-    serde_json::json!({"scope":"city_car_union_sparse_contacts_full_scheduled_rail_reserved_services","sparse_contacts":true,"solver_records":SOLVER_PAIRS,"road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
+    serde_json::json!({"scope":"city_car_union_sparse_contacts_full_scheduled_rail_reserved_services","sparse_contacts":true,"solver_records":SOLVER_PAIRS,"road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"player_air_query_slots":PLAYER_AIR_QUERIES,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
 }
 
 // Actual production Source police phase records, also covered by its existing

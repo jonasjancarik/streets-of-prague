@@ -48,7 +48,7 @@ impl Plan {
         fire:Option<&crate::native_fire::State>,
         retained: impl Iterator<Item = CityActorId>,
         owned: Option<CityActorId>,
-        centres: [[f64; 2]; 3],
+        centres: impl IntoIterator<Item=[f64;2]>+Clone,
         primaries: [Option<(&Car,f64)>;2],
         world: &impl Ground,
         support:&mut Option<AdmissionSupport>,
@@ -66,7 +66,7 @@ impl Plan {
         for candidate in sources(traffic,motion,police,medical,fire){
             let v=candidate.vehicle;let id=v.id();
             if Some(id)==owned{continue;}
-            let near=centres.into_iter().any(|at|(v.car.x-at[0]).abs()<=16.+v.car.speed()/60.&&(v.car.y-at[1]).abs()<=16.+v.car.speed()/60.);
+            let near=centres.clone().into_iter().any(|at|(v.car.x-at[0]).abs()<=16.+v.car.speed()/60.&&(v.car.y-at[1]).abs()<=16.+v.car.speed()/60.);
             let kept=old.contains(&Some(id));
             let initial=near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
             if kept||initial{select(&mut out,&mut counts,candidate,kept,false,world,support)?;}

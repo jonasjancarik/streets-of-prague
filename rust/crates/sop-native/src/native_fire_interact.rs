@@ -163,7 +163,7 @@ impl App {
             world: &world,
             stream,
             renderer: Some(&gpu.renderer),
-            assets,
+            assets: Some(assets),
             camera,
             radius,
             signals: self.signal_head_placement.as_ref(),

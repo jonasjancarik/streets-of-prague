@@ -245,6 +245,7 @@ fn airborne(height: f64) -> Walker {
         ..Default::default()
     };
     w.flight = Some(Flight {
+        helicopter:false,
         height,
         peak: height,
         vz: 0.,

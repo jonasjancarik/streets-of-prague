@@ -745,7 +745,7 @@ impl NativeCrowd {
             dt,
             updated,
             figure_size,
-            eye_gait_active,
+            eye_gait_active&&host.player_air().is_none(),
             random,
             seen,
             true,

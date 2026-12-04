@@ -1007,6 +1007,7 @@ impl Trunks {
             {
                 // Only Source ground elevation changed. The immutable wood
                 // shape is identical; translate the same authority atomically.
+                backend.source_changed();
                 let collider = &mut backend.world.colliders[handle];
                 collider.set_translation(collider.translation() + Vector::new(0., rise, 0.));
                 let aabb = collider.compute_aabb();

@@ -17,6 +17,14 @@ use sop_core::{
 /// service's frozen circle centres/velocity must agree with all three sealed
 /// rigid snapshots; neither a missing group nor an old epoch means no contact.
 pub struct TramContacts<'a>(pub &'a State);
+/// Sequential access to the SAME Scene while a Source pre-contact callback
+/// updates an aircraft-shunted car before the later tram receipt consumer.
+pub struct TramContactsCell<'a,'b>(pub &'a std::cell::RefCell<&'b mut State>);
+impl crate::native_motion::trams::RigidContacts for TramContactsCell<'_,'_>{
+    fn stamp(&self)->std::result::Result<(u64,u64),crate::native_motion::Error>{TramContacts(&self.0.borrow()).stamp()}
+    fn covers(&self,epoch:u32,body:&crate::native_motion::trams::TramBody)->bool{TramContacts(&self.0.borrow()).covers(epoch,body)}
+    fn contact(&self,epoch:u32,id:sop_core::trams::TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{TramContacts(&self.0.borrow()).contact(epoch,id,car)}
+}
 impl crate::native_motion::trams::RigidContacts for TramContacts<'_>{
     fn stamp(&self)->std::result::Result<(u64,u64),crate::native_motion::Error>{self.0.r2_contacts_stamp().map_err(|_|crate::native_motion::Error::Sequence)}
     fn covers(&self,epoch:u32,body:&crate::native_motion::trams::TramBody)->bool{
@@ -208,6 +216,18 @@ impl App {
         ensure!([road.wet,road.snow,road.street_snow].into_iter().all(|v|v.is_finite()&&(0. ..=1.).contains(&v)),"R2 invalid actual road conditions");
         let mvp = self.mvp.as_ref().context("R2 actual world absent")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+        if self.r2_people.as_ref().is_none_or(|p|!mvp.avatar.owns(&p.owner)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
+        if self.game.walker.flight.is_some_and(|f|f.helicopter){
+            let prefix=self.r2_prefix.context("bailout retained fixed credit absent")?;
+            let canopy=self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared());
+            if prefix.controls.jump&&!canopy{hold!("actual_bailout_canopy_picture");}
+            let primitive=self.r2_people.as_ref().unwrap().primitive(false,self.game.walker.animation);
+            let budget=self.streaming.as_ref().context("bailout actual graph owner")?.navigation.drive.budget();
+            if !self.player_air.prepare_flight(&self.game,&world,&self.physics,budget,crate::native_player_air_main::FlightRequest{epoch:self.scene_epoch,sequence:self.physics.r2_next_sequence()?,dt:prefix.dt,controls:prefix.controls,primitive,canopy})?{
+                if let Some(point)=self.player_air.demand(){self.physics.plan_player_air_source(u64::from(self.scene_epoch),[[point[0]-4.,point[1]-4.],[point[0]+4.,point[1]+4.]])?;}
+                hold!("actual_bailout_source_or_static_cast");
+            }
+        }
         // A constructor already drawn at the prior Source crowd phase can
         // await its real support/look while the next fixed prefix is held.
         // Park that exact, ready constructor before reserving ejections;
@@ -251,7 +271,7 @@ impl App {
             Err(sop_core::presentation::ExtractError::Unready) => hold!("actual_actor_support"),
             Err(e) => anyhow::bail!("R2 original pose: {e:?}"),
         }))}else{None};
-        let matrix=if let Some((_,m))=original{m}else{match crate::native_physics_host::without_original_anchor(&self.player_vehicle,&self.game,&world)?{Some(m)=>m,None=>hold!("actual_walker_support")}};
+        let matrix=if let Some((_,m))=original{m}else if let Some(matrix)=self.player_air_anchor(){matrix}else{match crate::native_physics_host::without_original_anchor(&self.player_vehicle,&self.game,&world)?{Some(m)=>m,None=>hold!("actual_walker_support")}};
         let at=[matrix[3][0],-matrix[3][2]];
         // The ordinary first Traffic phase cold-creates this owner after Game.
         // With no admitted cycle yet there is no effect consumer to require.
@@ -264,12 +284,17 @@ impl App {
         // player may occupy three different places. Never use a stale Walker
         // location after returning to driving.
         let centres=[at,owned.map_or(at,|(_,c,_)|[c.x,c.y]),if self.game.driving{at}else{[self.game.walker.x,self.game.walker.y]}];
+        let me=self.player_air.current().map_or(centres[2],|(_,s)|s.point);
         if let Some(proof)=self.r2_prefix.and_then(|p|p.support){ensure!(crate::native_ridden_host::support_current(proof,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref()),"R2 held finite admission body changed");}
         if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=None;}
         let mut admission_support=None;
-        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids(),owned_id,centres,[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support){Ok(p)=>p,Err(reason)=>{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason)}};
+        let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids(),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support){Ok(p)=>p,Err(reason)=>{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason)}};
         let vehicle=|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id)));
         let car_proxy_relevant=|car:&sop_core::driving::Car,height:Option<f64>|->Result<bool>{
+            // The late Source aircraft/car sensor consumes these same real
+            // kinematic owners. Its 8m query must not disappear merely because
+            // no finite car or prop is close to this aircraft.
+            if self.player_air.owner.as_ref().is_some_and(|o|o.contact_centres(me).any(|p|(car.x-p[0]).abs()<=8.+car.dimensions().length&&(car.y-p[1]).abs()<=8.+car.dimensions().length)){return Ok(true);}
             if crate::native_physics::driver::proxy_relevant(car,height,
                 original.into_iter().map(|(c,m)|(c,Some(m[3][1])))
                     .chain(owned.into_iter().map(|(_,c,m)|(c,Some(m[3][1]))))){return Ok(true);}
@@ -286,7 +311,7 @@ impl App {
         let mut prop_centres=[None;32];
         for(i,p)in self.physics.r2_prop_centres().enumerate(){ensure!(i<prop_centres.len(),"actual retained prop centre envelope");prop_centres[i]=Some(p);}
         let near = |x: f64, y: f64, v: f64| -> bool {
-            centres.into_iter().chain(peer_centres.into_iter().flatten()).any(|at|
+            centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).chain(peer_centres.into_iter().flatten()).any(|at|
                 (x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt())
         };
         // Source throws use the OTHER presolve contact-point velocity. Include
@@ -386,7 +411,7 @@ impl App {
             self.r2_people = Some(PeoplePrimitives::prepare(&mvp.avatar)?);
         }
         let people = self.r2_people.as_ref().unwrap();
-        let walker_snapshot = if !self.game.driving
+        let walker_snapshot = if let Some(body)=self.player_air.flight_body(){Some(body)}else if !self.game.driving
             && !self.game.boarding.active()
             && !self.play_options().external_walker_motion
             && near(
@@ -441,7 +466,7 @@ impl App {
                 if crowd.source_point_absent([p.x,p.y]) { continue; }
                 let Some(height)=p.support.height else {
                     let radius=match people.primitive(p.state==sop_core::crowd::State::Down,p.animation){
-                        Primitive::Capsule{radius,..}=>radius,Primitive::Box{half,offset}=>half[0].hypot(half[2])+offset[0].hypot(offset[2]),
+                        Primitive::Capsule{radius,..}|Primitive::Cylinder{radius,..}=>radius,Primitive::Box{half,offset}=>half[0].hypot(half[2])+offset[0].hypot(offset[2]),
                     }+p.vx.hypot(p.vy)*native_physics_dt();
                     if self.physics.r2_person_unknown_relevant(epoch,id,[p.x,p.y],radius)? {hold!("actual_person_support");}
                     continue;
@@ -551,14 +576,39 @@ impl App {
             && self.gpu.as_ref().is_none_or(|g|!g.renderer.standing_tree_owns(source)){
             hold!("actual_trunk_model_picture_owner");
         }
+        if self.options.player_helicopters {
+            if !self.player_air.hull_ready{hold!("actual_player_air_body_source");}
+            if self.fire.fires.is_none()||self.fire.sources.is_none()||self.fire.particles.is_none(){hold!("actual_player_air_shared_effect_owners");}
+            if self.gpu.as_ref().is_none_or(|g|!self.player_air.effects_ready(&g.renderer)){hold!("actual_player_air_shared_effects");}
+            let Some(owner)=self.player_air.owner.as_deref_mut()else{hold!("actual_player_air_source_owner");};
+            let prefix=self.r2_prefix.context("aircraft retained fixed credit absent")?;
+            let ctl=prefix.controls;
+            let turn=if let Some(aim)=ctl.aim&&let Some(key)=owner.occupied(){
+                let heading=owner.vehicle(key).context("actual aircraft pilot owner")?.aircraft.snapshot().heading;
+                (sop_core::network::turn_of(heading,aim.h)*1.2).clamp(-1.,1.)
+            }else{ctl.steer};
+            let controls=Some(sop_core::helicopter::Controls{movement:ctl.throttle,turn,up:ctl.handbrake,down:ctl.run});
+            let geometry=self.physics.player_air_geometry_revision().context("aircraft actual static revision")?;
+            let physics=&self.physics;
+            if !owner.prepare(crate::native_player_air::Credit{epoch:self.scene_epoch,sequence:physics.r2_next_sequence()?,geometry,dt:prefix.dt,controls},&world,
+                |key,s|physics.player_air_relevant(key,s.point).map_err(|_|sop_core::helicopter::Error::Invalid),
+                |key,from,to|physics.cast_player_air(key,from,to))? {
+                if let Some(bounds)=owner.demand(){self.physics.plan_player_air_source(u64::from(self.scene_epoch),bounds)?;}
+                hold!("actual_player_air_source_or_static_cast");
+            }
+            for (key,before,after) in owner.requests(){
+                input.push(crate::native_physics::Scene::player_air_query(key,before,after).map_err(|e|anyhow::anyhow!("actual aircraft query: {e:?}"))?).map_err(|e|anyhow::anyhow!("actual aircraft query capacity: {e:?}"))?;
+            }
+        }
         let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
-        let walker=(!self.game.driving).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
+        let walker=(!self.game.driving&&!self.player_air.active()).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
         if !self.physics.prepare_r2_original(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired[..])?
         {
             if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){contacts.cancel_external(crowd)?;}
             self.r2_input=Some(input);
             return Ok(false);
         }
+        if self.options.player_helicopters&&self.physics.player_air_geometry_revision().is_none_or(|revision|self.player_air.owner.as_ref().is_some_and(|o|!o.geometry_current(revision))||!self.player_air.flight_geometry_current(revision)){hold!("actual_player_air_static_owner_refined");}
         if let Some((motion,_))=&self.city_motion{
             let pairs=self.physics.r2_prepared_car_pairs().context("R2 sparse pair proof absent")?;
             match motion.preflight_external_contacts(pairs){Ok(())=>{},Err(crate::native_motion::Error::Limit)=>hold!("actual_sparse_car_consumer_capacity"),Err(e)=>anyhow::bail!("R2 sparse car consumer: {e:?}")}

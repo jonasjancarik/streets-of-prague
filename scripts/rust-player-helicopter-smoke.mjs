@@ -1,0 +1,86 @@
+// Ordinary Source walk -> authored helipad -> flight -> landed exit/save.
+// Root owns the one serialized device run. No placement or state mutation API.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import proj4 from 'proj4';
+import {main} from './rust-rapier-praha-smoke.mjs';
+import {projection} from './rust-courier-smoke.mjs';
+import {checkLocalR2} from './rust-rapier-r2-local.mjs';
+import {walkSourceRoute} from './rust-courier-walk.mjs';
+
+const padGeo=[14.4147706,50.0722078]; // Source helipads.ts: Zítkovy sady.
+const distance=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+function guard(s){
+  checkLocalR2(s);
+  assert(s.player_air?.requested&&!s.player_air.error,'actual player aircraft prerequisite fault');
+  assert(!s.fire?.error&&!s.fire?.gpu_error,'actual shared Source effects prerequisite fault');
+}
+function approach(tile,pad){
+  const choices=[];
+  for(const edge of tile.walk)for(let i=1;i<edge.pts.length;i++){
+    const a=edge.pts[i-1],b=edge.pts[i],dx=b[0]-a[0],dy=b[1]-a[1],d=dx*dx+dy*dy;
+    if(!d)continue;
+    const t=Math.max(0,Math.min(1,((pad[0]-a[0])*dx+(pad[1]-a[1])*dy)/d));
+    const point=[a[0]+t*dx,a[1]+t*dy];choices.push({id:edge.id,point,gap:distance(point,pad)});
+  }
+  choices.sort((a,b)=>a.gap-b.gap||a.id.localeCompare(b.id));
+  assert(choices[0]?.gap<20,'authored pad has no bounded real walking approach');
+  return choices[0];
+}
+export const scenario={
+  profile:'r2',flags:['--rapier-r2','--traffic','--player-helicopters'],
+  source_paths:['src/helicopter.ts','src/helipads.ts','public/helicopters.glb',
+    'rust/crates/sop-core/src/helicopter.rs','rust/crates/sop-native/src/native_player_air_main.rs',
+    'rust/crates/sop-native/src/native_physics/player_air.rs','scripts/rust-player-helicopter-smoke.mjs'],
+  check:guard,validate:guard,
+  async observe(context){
+    const {call,step,shot,mark,ready,data,index,walkTo,recordWalkRoute,saved,menuReload}=context;
+    let s=await call({op:'status'});guard(s);
+    const pad=proj4('EPSG:4326',projection(index),padGeo);
+    const home=pad.map((v,i)=>Math.floor((v+index.origin[i])/index.tile));
+    assert.deepEqual(home,[54,57]);
+    const tile=JSON.parse(readFileSync(join(data,'tiles/54_57.json'),'utf8')),way=approach(tile,pad);
+    // The existing runner boards the genuine startup Hatch. Leave it normally.
+    assert(s.game.driving);await step({handbrake:true},90);s=await call({op:'interact'});
+    for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
+    assert(!s.game.driving&&!s.game.boarding.play);
+    const walking=await walkSourceRoute(context,{goal:way.point,label:'authored-helipad',endpointGap:1,
+      guard,arrived:s=>distance([s.game.walker.x,s.game.walker.y],way.point)<1,
+      stepAllowance:w=>({profile:'actual_helipad_walking_way',max_steps:Math.min(36000,Math.max(7200,Math.ceil(w.length*60/2.5)+2400))})});
+    s=await call({op:'status'});
+    // Only the final authored grass connector is direct, with real support.
+    const from=[s.game.walker.x,s.game.walker.y],n=Math.ceil(distance(from,pad)/.5);
+    assert(n<=42);for(let i=1;i<=n;i++){
+      const point=from.map((v,k)=>v+(pad[k]-v)*i/n),surface=await call({op:'surface',x:point[0],y:point[1],level:0});
+      assert(surface.ready&&surface.cell===0&&surface.level===0&&Number.isFinite(surface.height),'actual pad connector is obstructed');
+    }
+    s=await walkTo(pad,'authored-pad-foot-arrival');
+    for(let n=0;n<120&&!s.player_air.entries?.some(e=>distance(e.state.point,pad)<1);n++)s=await step({},1);
+    assert(s.player_air.hull_ready&&s.player_air.entries.some(e=>distance(e.state.point,pad)<1),'authored pad aircraft did not admit');
+    await shot('player-air-parked-eye','eye');await shot('player-air-parked-top','overhead');
+    s=await call({op:'interact'});const key=s.player_air.active?.key;assert(key,'ordinary E did not board the real pad aircraft');
+    const initial=s.player_air.active.state,hidden=structuredClone(s.game.walker);
+    const refused=await call({op:'save',slot:'hand:99'});assert.match(refused.error,/helicopter/i,'Source forbids save even aboard a landed aircraft');
+    for(let n=0;n<600&&s.player_air.active.state.z<initial.z+8;n++)s=await step({handbrake:true},1);
+    assert.deepEqual(s.player_air.active.key,key);assert(s.player_air.active.state.spin>.85&&s.player_air.active.state.z>initial.z+7);
+    assert.deepEqual(s.game.walker,hidden,'boarding Walker must not become a second moving aircraft');
+    s=await step({steer:.25},30);s=await step({throttle:.3},12);s=await step({},120);
+    assert(Math.abs(s.player_air.active.state.heading-initial.heading)>.01,'ordinary airborne turn did not reach Source policy');
+    const flying=await shot('player-air-flying-third','third');await shot('player-air-flying-top','overhead');
+    await call({op:'pause',value:true});s=await call({op:'status'});
+    const held={state:s.player_air.active,game:s.game,clock:s.progress.clock,steps:s.physics.scene.steps},generation=s.graphics.generation;
+    await call({op:'gpu_destroy'});s=await ready('player-air-paused-recovery');
+    assert.equal(s.graphics.generation,generation+1);assert.deepEqual({state:s.player_air.active,game:s.game,clock:s.progress.clock,steps:s.physics.scene.steps},held);
+    await call({op:'pause',value:false});
+    for(let n=0;n<900&&!s.player_air.active.state.resting;n++)s=await step({run:true},1);
+    assert(s.player_air.active.state.resting&&!s.player_air.active.state.wrecked,'ordinary descent did not land');
+    s=await call({op:'interact'});assert.equal(s.player_air.active,null);assert(s.game.walker.flight===null);
+    await shot('player-air-landed-exit-eye','eye');s=await saved('hand:1');await menuReload('hand:1');
+    mark('player-air-lifecycle-complete',s);
+    return {ordinary_controls:true,pad:{name:'Zítkovy sady',point:pad,home,walking_edge:way.id},walking,key,
+      initial,flying:flying.player_air.active,source_save_forbidden_aboard:true,paused_gpu_recovery:true,landed_exit:true};
+  },
+};
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)await main(process.argv.slice(2),scenario);

@@ -76,6 +76,20 @@ impl NativeFollow {
     pub fn snapshot(&self) -> follow::Snapshot {
         self.state.follow.snapshot()
     }
+    /// Actual Source carried-aircraft camera: both non-VR street views use the
+    /// existing chase/recentring state, 14m length/4m height and no wall callback.
+    #[cfg_attr(test,allow(dead_code,reason="Standalone ground-camera carrier excludes the actual aircraft host"))]
+    pub fn aircraft_frame(&mut self,game:&mut Game,air:sop_core::helicopter::Snapshot,previous:Option<Camera>,dt:f64)->Result<Camera,follow::Error>{
+        if !air.validate()||!dt.is_finite()||!(0. ..=1.).contains(&dt)||game.driving||game.view==View::Overhead{return Err(follow::Error::Invalid);}
+        let dt=if game.paused{0.}else{dt};let mut next=self.state;
+        let angles=[game.orbit_yaw,game.orbit_pitch];let mut eyes=next.eyes;
+        if next.angles!=Some(angles){eyes=host::Eyes{yaw:angles[0].to_degrees(),pitch:angles[1].to_degrees(),still:Some(0.)};}
+        let carried=follow::Followed{key:next.key,x:air.point[0],y:air.point[1],h:air.heading,vx:air.velocity[0],vy:air.velocity[1]};
+        next.recenter.update(&mut next.follow,&mut eyes,host::LookInput{dt,carried:Some(carried),vehicle:true,headset:false})?;
+        let camera=next.follow.chase(dt,carried,follow::ChaseOptions{ground:air.z,len:14.,tall:4.,car:false,tram:false,forward_speed:0.,slide:false,yaw:eyes.yaw.to_radians(),pitch:eyes.pitch.to_radians()},previous.map(incoming).transpose()?,Collision::Absent,MAX_PROBES)?;
+        next.eyes=eyes;next.angles=Some([eyes.yaw.to_radians(),eyes.pitch.to_radians()]);self.state=next;
+        [game.orbit_yaw,game.orbit_pitch]=next.angles.unwrap();Ok(camera)
+    }
     /// Source main.ts3612: front logical rail part, ordinary retained chase state.
     /// The caller provides the genuine middle-seat support floor, not a GLB height.
     #[cfg_attr(test,allow(dead_code,reason="Standalone follow-camera carrier excludes the live tram host caller"))]
