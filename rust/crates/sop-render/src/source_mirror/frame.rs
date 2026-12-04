@@ -63,6 +63,10 @@ impl Reflections {
     pub const fn mirror_on(self, look: bool) -> bool {
         look && matches!(self, Self::Mirror)
     }
+    /// graphics.ts apply(): `STREAKS_ON = look && reflections === 'lights'`.
+    pub const fn lights_on(self, look: bool) -> bool {
+        look && matches!(self, Self::Lights)
+    }
 }
 /// renderMirror: `MIRROR = MIRROR_ON && wet > 0.02`.
 pub fn drawn(mirror_on: bool, wet: f64) -> bool {
@@ -299,6 +303,34 @@ fn source_wet_mirror(w:vec3<f32>,shine:f32)->vec3<f32>{
  return (light.sky_ref.rgb*(1.-m.a)+m.rgb*.06)*(ground_mirror.control.y/.06)+max(m.rgb-vec3(ground_mirror.control.z),vec3(0.))*ground_mirror.control.w*ground_mirror.night.x;
 }
 "#;
+/// shading.ts LAMP_MIRROR: where the lamps' light on wet ground is this
+/// bright (its luma), the ground mirrors the lamps themselves.
+pub const LAMP_MIRROR: [f32; 2] = [0.8, 1.5];
+const LAMBERT_HEAD: &str = "fn source_lambert(color:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{return ";
+const LAMBERT_LAMP: &str = "+color*source_lamp_light(world,n,false)";
+/// The ground's lighting (webgpu.ts groundGraph emissive): its colour lit as
+/// every other Source surface (`source_lambert`, the lamps' light `l` taken
+/// once), plus `l * smoothstep(LAMP_MIRROR, luma(l)) * .85` on its wet shine.
+/// Derived from the assembled atmosphere `source_lambert`, so the two never
+/// part: the same sun, sky, cloud, sun shadow and lamp light, `l` computed once.
+pub fn ground_light(assembled: &str) -> Result<String> {
+    ensure!(assembled.matches(LAMBERT_HEAD).count() == 1, "ground light: source_lambert moved");
+    let start = assembled.find(LAMBERT_HEAD).unwrap() + LAMBERT_HEAD.len();
+    let end = start + assembled[start..].find(";}").ok_or_else(|| anyhow::anyhow!("ground light: source_lambert end"))?;
+    let body = &assembled[start..end];
+    ensure!(
+        body.matches(LAMBERT_LAMP).count() == 1 && body.ends_with(LAMBERT_LAMP),
+        "ground light: source_lambert lamp term moved"
+    );
+    let unlit = &body[..body.len() - LAMBERT_LAMP.len()];
+    // source_ground_unlit: the same lighting without the lamps, for grounds
+    // that read the lamps elsewhere (open water reads them at its wave offset).
+    Ok(format!(
+        "fn source_ground_unlit(color:vec3<f32>,n:vec3<f32>,world:vec3<f32>)->vec3<f32>{{return {unlit};}}\nfn source_ground_lit(color:vec3<f32>,n:vec3<f32>,world:vec3<f32>,shine:f32)->vec3<f32>{{let l=source_lamp_light(world,n,false);return source_ground_unlit(color,n,world)+color*l+l*smoothstep({:?},{:?},dot(l,vec3(.3,.59,.11)))*.85*shine;}}\n",
+        LAMP_MIRROR[0], LAMP_MIRROR[1]
+    ))
+}
+
 /// Swap the plain hook for the mirror reading in an assembled ground shader
 /// whose group 2 is the ground mirror layout.
 pub fn ground_shader(code: &str) -> Result<String> {
