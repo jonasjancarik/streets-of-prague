@@ -10,6 +10,7 @@ pub mod overhead_zoom;
 pub mod persistence;
 pub mod progress;
 pub mod recovery;
+pub mod settings;
 pub mod sound;
 pub mod touch;
 

@@ -50,6 +50,7 @@ pub fn text(lang: Lang, en: &str) -> &str {
         "LOAD GAME" => "Načíst hru",
         "SAVED GAMES" => "Uložené hry",
         "SOUND SETTINGS - F10" => "Zvuk - F10",
+        "SETTINGS" => "Nastavení",
         "ON FOOT" => "Pěšky",
         "CAR" => "Auto",
         "[text unavailable]" => "[text nedostupný]",

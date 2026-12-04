@@ -33,7 +33,28 @@ pub const BUSES: [Bus; 9] = [
     Bus::Bangs,
 ];
 
+impl Motion {
+    /// Source main.ts walking-camera gate: Gentle always moves, Steady never,
+    /// Device follows the platform reduce-motion request (unknown = not reduced,
+    /// as a browser without that media feature reports no preference).
+    pub fn walking_motion(self, reduced_motion: bool) -> bool {
+        match self {
+            Self::Gentle => true,
+            Self::Steady => false,
+            Self::Device => !reduced_motion,
+        }
+    }
+}
+
 impl SourceView {
+    /// Inverse native mapping for the persisted Source camera choice.
+    pub fn from_native(view: View) -> Self {
+        match view {
+            View::Overhead => Self::Overhead,
+            View::Eye => Self::First,
+            View::Third => Self::Third,
+        }
+    }
     /// Mapping only; no camera changes. VR remains an unsupported imported intent.
     pub fn native_view(self) -> Option<View> {
         match self {
@@ -142,6 +163,14 @@ pub struct Preferences {
     pub first_person: FirstPersonPrefs,
     pub audio: AudioPrefs,
     pub tab: SettingsTab,
+    /// Source minimap.ts: anything but a stored "off" (including read failure) is on.
+    pub minimap: bool,
+    /// Source crashCam.ts: only a stored "on" enables it. Read-only here: no native
+    /// crash camera consumes it yet, so the stored value is preserved, never edited.
+    pub crash_slow_mo: bool,
+    /// Source post.ts blurOn: anything but a stored "off" (including read
+    /// failure) is on. A one-run `motionblur=off` request is the host's, not this.
+    pub motion_blur: bool,
 }
 const LIMITS: DecodeLimits = DecodeLimits {
     max_bytes: 64 * 1024,
@@ -247,10 +276,21 @@ impl Preferences {
             first_person,
             audio,
             tab,
+            minimap: read(store, "minimap").as_deref() != Some("off"),
+            crash_slow_mo: read(store, "crashSlowMo").as_deref() == Some("on"),
+            motion_blur: read(store, "motionBlur").as_deref() != Some("off"),
         }
     }
     pub fn handling(&self) -> Handling {
         Handling::Physical
+    }
+    /// Source initialView for a Rust host start: only an explicitly stored camera
+    /// replaces the host's TPV default; an imported VR intent keeps TPV. Query
+    /// flags are applied by the host's own options, not reinterpreted here.
+    pub fn startup_view(&self) -> Option<View> {
+        (self.view_origin == ViewOrigin::Stored)
+            .then(|| self.view.native_view())
+            .flatten()
     }
 
     /// Mutates only preference data, before attempting persistence as source does.
@@ -301,6 +341,16 @@ impl Preferences {
                 self.tab = v;
                 ("settingsTab", v.as_str().into())
             }
+            // Source setMinimap: memory first, then the caught 'on'/'off' write.
+            PreferenceEdit::Minimap(v) => {
+                self.minimap = v;
+                ("minimap", if v { "on" } else { "off" }.into())
+            }
+            // Source setMotionBlur: memory first, then the caught 'on'/'off' write.
+            PreferenceEdit::MotionBlur(v) => {
+                self.motion_blur = v;
+                ("motionBlur", if v { "on" } else { "off" }.into())
+            }
         };
         persist(store, key, &value)
     }
@@ -316,6 +366,8 @@ pub enum PreferenceEdit {
     Anc(bool),
     Radio(bool),
     Tab(SettingsTab),
+    Minimap(bool),
+    MotionBlur(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PersistenceOutcome {
