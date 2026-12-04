@@ -66,7 +66,7 @@ impl State {
         self.lamp_wait = wait;
     }
     pub fn lamp_post_capacity(&self) -> usize {
-        self.scene.as_ref().map_or(0, Scene::lamp_post_capacity)
+        self.scene.as_deref().map_or(0, Scene::lamp_post_capacity)
     }
     pub fn lamp_post_interested(&self, point: [f64; 3]) -> bool {
         self.scene
