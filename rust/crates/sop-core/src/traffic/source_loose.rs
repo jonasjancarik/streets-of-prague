@@ -53,3 +53,26 @@ impl SourceLooseReservation {
         })
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cancel_and_refused_finish_preserve_the_unissued_city_lease_and_body_budget() {
+        let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,1).unwrap();
+        let before=budget.usage().bytes;
+        let permit=CityVehicle::reserve_source_loose(&budget,&ids).unwrap();
+        assert_eq!(ids.available(),0);assert_eq!(ids.active(),0);assert!(ids.allocate().is_err());
+        drop(permit);assert_eq!(ids.available(),1);assert_eq!(budget.usage().bytes,before);
+        let profile=crate::traffic::source_constructor_profile(FourWheelClass::Sedan,&mut||0.5).unwrap().0;
+        let car=Car::from_profile(profile,1.,2.,0.).unwrap();
+        let permit=CityVehicle::reserve_source_loose(&budget,&ids).unwrap();
+        assert!(permit.finish(car,Support::default(),"bad").is_err());
+        assert_eq!(ids.available(),1);assert_eq!(ids.active(),0);assert_eq!(budget.usage().bytes,before);
+        let profile=crate::traffic::source_constructor_profile(FourWheelClass::Sedan,&mut||0.5).unwrap().0;
+        let car=Car::from_profile(profile,1.,2.,0.).unwrap();
+        let v=CityVehicle::reserve_source_loose(&budget,&ids).unwrap().finish(car,Support::default(),"#123456").unwrap();
+        assert_eq!(v.id().generation(),1);assert!(v.has_empty_cabin());assert!(v.has_city_owner(&ids));assert_eq!(ids.active(),1);
+        let key=v.id();let (car,support,owner)=v.into_parts();let v=owner.join(car,support);assert_eq!(v.id(),key);assert!(v.has_empty_cabin());
+        drop(v);assert_eq!(ids.available(),1);assert_eq!(ids.active(),0);assert_eq!(budget.usage().bytes,before);
+    }
+}
