@@ -1,5 +1,41 @@
 # Rust engine port: remaining-stage ledger
 
+## Integrated R34 native results, 4 December
+
+Frozen e8e8e261/sourceeb257e8e passes feature/default/release/sharedWasm
+(15.54/27.42/188.14/20.14s), reusing the unchanged executed Source-patio check.
+Ambulance1796342481411-29552 PASSES genuine damaged owned cold resume,
+85.25m authored street route, Source owned save, same-body return, Foot menu and
+fresh process. It reuses genuine R33 treatment/revival/theft; the earlier whole
+clinical failed receipt remains failed. This continuation is25.47 simulated
+seconds/15.23 command seconds (45.29s whole IO/lifecycle), not a10x/performance claim.
+Whole Mala1796342900639-25112 PASSES ordinary R2 source-model walking/draw/recovery;
+new image review is pending. Other accepted unchanged evidence remains reused.
+
+Scheduled tram1796342688569-6508 now executes actual boarding/ride/arrival,
+GPU recovery, supported exit, exact9954Kc save and menu load. Its complete receipt
+remains FAILED at the observer's private boardings==0 check on the rebound same
+owner (actual inactive, boardings1). Fresh-process continuation and correction
+of that diagnostic assertion are pending; no previous failed receipt is relabelled.
+Manual1796342531053-1908 reaches a genuine cache-credit hold. Its current
+required gameplay/camera floor sources cannot be retired mid-prefix; captured
+used840,278,490B plus252,926,448B worker overlap needs1,093,204,938B. Cold Obecni/Vit
+also refuse required construction credit under816MiB. The declared native R2
+cache profile is now1280MiB (1,342,177,280B), including existing Scene/assets/
+workers; pure R1/default768MiB,144MiB Scene,125MiB shapes and browser limits remain
+unchanged. No actor, support or geometry is removed. This is native admission
+capacity, not an RSS/performance improvement or full device/global-density proof.
+
+Fire1796342526747-27272 crashes at GPU preparation: particle error scopes are
+popped in the wrong order. The pending fix aligns push/pop order with the other
+actual renderer families; required validation remains enabled. Fantova still
+fails canonical standing preflight ForeignSource; World owns that captured defect.
+Vysehrad1796343028947-22780 fails before GPU because cold bootstrap retains a
+256KiB tile JSON gate; its authentic294,521B input requires the already approved
+512KiB typed path. Obecni/Vit90s failures and all earlier receipts remain preserved.
+Next compatible batch combines these real repairs with complete returned features.
+All remaining stages4–10/browser/platform/performance scope stays required.
+
 ## Combined Fire and world candidate, 4 December
 
 R33 b73bf26a/source7c163e13 passes all four build gates. Its seven practical

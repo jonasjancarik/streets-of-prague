@@ -26,11 +26,13 @@ pub(crate) use r1_upgrade::Finished as UpgradeFinished;
 
 /// Source Photo terrain is optional support interest, never a gameplay gate.
 pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
-// Preserve the established non-Scene residency/worker allowance when full R2
-// grows its prepaid Scene from96 to128MiB. This is a declared native bound,
-// not allocator/RSS evidence; pure R1 and the default host retain768MiB.
+// Full-content native R2 retains current gameplay/camera sources while a real
+// required tile is constructed. R34's captured825MB-class residency plus its
+// 252,926,448B worker overlap cannot fit the former816MiB. This finite desktop
+// profile includes Scene/assets/workers; pure R1/default remain768MiB. Browser
+// memory and the wider native device matrix qualify independently.
 fn cpu_budget(r2:bool)->usize{
-    768*1024*1024+crate::native_physics_main::scene_reservation(r2)-crate::native_physics_main::SCENE_RESERVATION
+    if r2 { 1280*1024*1024 } else { 768*1024*1024 }
 }
 #[derive(Clone,Copy,serde::Serialize)]
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}

@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 pub const DT: f64 = backend::DT;
 /// Pure R1 retains its prepaid96MiB Scene. R2 requires a real144MiB
-/// reservation from its prepaid816MiB cache before allocating its larger union.
+/// reservation from its prepaid1280MiB native cache before allocating its larger union.
 pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
 pub const R2_OWNER_RECORD_BYTES:usize=19*1024*1024;
 pub const R2_SHAPE_BYTES:usize=125*1024*1024;

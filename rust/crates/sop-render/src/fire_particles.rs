@@ -99,8 +99,8 @@ impl Renderer {
                 && bytes as u64 <= self.device.limits().max_storage_buffer_binding_size,
             "fire puff GPU reservation"
         );
-        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let storage = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Source fire particles"),
             size: bytes as u64,
