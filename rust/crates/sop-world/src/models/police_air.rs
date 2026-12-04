@@ -8,8 +8,8 @@ use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
 
 const ENCODED: &[u8] = include_bytes!("../../../../assets/police-air-v1.bin.gz");
-const DECODED: usize = 3_814_494;
-const CANONICAL: &str = "b71efb7a932f69ffb6dbec05ac8f3b40233444fcef94920bee05a99baf0132bb";
+const DECODED: usize = 3_817_640;
+const CANONICAL: &str = "7552ea4ed51b91862629bd1e2cfdf2d069f00298e3569ccb82e3298c311a93c6";
 pub const CACHE_LIMIT: usize = 4 * 1024 * 1024;
 pub const PREPARATION_BYTES: usize = 16 * 1024 * 1024;
 
@@ -33,6 +33,7 @@ pub struct Group {
     pub vertices: usize,
     pub part: u8,
     pub painted: u8,
+    pub wear: Option<Wear>,
     pub transparent: bool,
     pub depth_write: bool,
     pub double_side: bool,
@@ -40,6 +41,14 @@ pub struct Group {
     pub phong: bool,
     pub shininess: f32,
     pub specular: [f32; 3],
+}
+#[derive(Deserialize)]
+pub struct Wear {
+    #[serde(default)] pub foot: f32,
+    #[serde(default)] pub grime: f32,
+    #[serde(default)] pub streaks: f32,
+    #[serde(default)] pub dust: f32,
+    pub mottle: f32,
 }
 #[derive(Deserialize)]
 pub struct Page {

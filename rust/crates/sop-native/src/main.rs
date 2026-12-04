@@ -3003,6 +3003,7 @@ impl App {
     }
     fn finish_world_city_tail(&mut self,dt:f64)->Result<bool>{
         let play_options=self.play_options();
+        if !self.game.paused&&let Some(police)=&mut self.police.owner{police.tracers.update(dt)?;}
 
         if !self.police.inspector_updated&&!self.game.paused{self.inspector_step(dt,false)?;}
         #[cfg(feature="rapier-physics")]
@@ -3050,6 +3051,7 @@ impl App {
     fn update_city_traffic(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,false)}
     fn update_city_traffic_initial(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,true)}
     fn update_city_traffic_mode(&mut self, dt: f64, initial_only: bool) -> Result<()> {
+        let police_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::PoliceAir);
         let medical_resume=self.medical.pending();
         let brigade_resume=self.fire.credit.is_some();
         let cannon_resume=self.fire.cannon_credit.is_some();
@@ -3059,7 +3061,7 @@ impl App {
         let tail_resume=contacts_resume||doors_resume;
         let contact_frame=self.contact_prefix.as_ref().map(|p|p.frame);
         anyhow::ensure!(tail_resume==contact_frame.is_some(),"actual contact prefix ownership");
-        let city_resume=brigade_resume||medical_resume||cannon_resume||tail_resume;
+        let city_resume=police_air_resume||brigade_resume||medical_resume||cannon_resume||tail_resume;
         if !initial_only && dt == 0. {
             anyhow::ensure!(
                 !city_resume,
@@ -3261,19 +3263,35 @@ impl App {
         } else {
             None
         };
-        if !city_resume&&initialized && self.options.police
+        if (!city_resume||police_air_resume)&&initialized && self.options.police
             && let (Some(police),Some(arrest),Some(nearby),Some(crowd))=(&mut self.police.owner,&mut self.police.arrest,&self.police.nearby,&mut self.city_crowd){
                 let stamp=motion.source_frame_stamp().context("actual police pre-snapshot stamp")?;
                 let environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
-                let mut target=native_police_main::target(&base_bodies,&world)?;target.riding=self.tram_service.active()||self.bus_service.active();
+                let mut target=if let Some(target)=police.air_frame_target(){target}else{native_police_main::target(&base_bodies,&world)?};target.riding=self.tram_service.active()||self.bus_service.active();
                 let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
                 let pictures=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)};
                 let retirement=std::cell::RefCell::new(|vehicle:sop_core::traffic::CityVehicle,driven:bool|{
                     if let(Some(sources),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
                 });
                 let mut transitions=native_police_main::Transitions{retirement:Some(&retirement),inspector:&mut self.police.inspector,recovery:&mut self.recovery,book:&mut self.shared_bikes,book_ui:&mut self.shared_bikes_ui,camera_shake:&mut self.camera_shake,renderer:None,contacts:None,epoch:self.scene_epoch};
-                police.update(native_police::Frame{retirement:Some(&retirement),environment:&environment,bodies:&mut base_bodies,navigation:&stream.navigation,coverage:&stream.coverage,crowd,target,dt,stamp,dim:self.lighting_state.map_or(0.,|s|s.dark),conditions:sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false},protected_ids:protected},traffic,motion,&pictures,&mut random,&mut |police,host,crowd,traffic,motion,person,tackled,random|{
+                police.update(native_police::Frame{epoch:self.scene_epoch,guns:self.audio_preferences.preferences.difficulty,retirement:Some(&retirement),environment:&environment,bodies:&mut base_bodies,navigation:&stream.navigation,coverage:&stream.coverage,crowd,target,dt,stamp,dim:self.lighting_state.map_or(0.,|s|s.dark),conditions:sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false},protected_ids:protected},traffic,motion,&pictures,&mut random,&mut |police,host,crowd,traffic,motion,effect,random|{
                     use native_police::arrest::Transitions;
+                    let(person,tackled)=match effect{
+                        native_police::Effect::Busted{person,tackled}=>(person,tackled),
+                        native_police::Effect::Shot{person:_,shot}=>{
+                            police.tracers.fire(shot)?;crowd.police_shot(shot,random)?;
+                            let listener=traffic_listener(host.game(),Some(camera),self.audio_events.car_key());
+                            if let Some(sound)=&mut self.sound{let dx=shot.from[0]-listener.x;let dy=shot.from[1]-listener.y;sound.shot(dx.hypot(dy),dx,dy,listener.right);}
+                            crowd.fire_scare([shot.from[0],shot.from[1]],35.,random)?;
+                            if shot.hit{
+                                let points=if host.game().driving{let key=host.controlled_key();let body=host.body_mut(key).ok_or(sop_core::network::NetworkError::Invalid("police shot controlled body"))?;body.car.damage+=6.;if matches!(body.car.vehicle_kind(),sop_core::driving::VehicleKind::TwoWheel(_)){10.}else{3.}}else{10.};
+                                let wasted=transitions.recovery.wasted;transitions.recovery.hurt_with_random(host.game_mut(),&mut self.progress,random,points).map_err(|_|sop_core::network::NetworkError::Invalid("police actual shot injury"))?;
+                                *transitions.camera_shake=transitions.camera_shake.max(0.3);
+                                if transitions.recovery.wasted!=wasted{police.wanted.forgive();for car in police.cars_mut(){car.calm=true;}if let Some(inspector)=transitions.inspector.as_mut(){inspector.wasted();}}
+                            }
+                            return Ok(());
+                        }
+                    };
                     if transitions.frozen()>0. {return Ok(());}
                     if let(Some(runtime),Some(projection),Some(places),Some(figures))=(&mut self.missions,&mut self.mission_progress,&self.mission_places, self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
                         native_mission_host::run_with_work(native_mission_host::Action::Interrupted(false),runtime,projection,native_mission_host::Frame{epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}})
@@ -3287,10 +3305,16 @@ impl App {
                         self.bus_service.pid.leave();if let Some(o)=&mut self.ferries.owner{o.leave();}self.ferries.pid.leave();self.ferries.permit=None;self.ferries.standing=None;self.funicular.owner.leave();self.funicular.pid.leave();self.funicular.permit=None;
                     }result
                 })?;
+                if police.air_pending(){
+                    self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::PoliceAir});
+                    #[cfg(feature="rapier-physics")] self.physics.r2_consumer_wait(Some("actual_police_air_source_roof_or_picture"));
+                    return Ok(());
+                }
+                if police_air_resume{self.city_continuation=None;}
                 #[cfg(feature="rapier-physics")]
                 if self.options.rapier_r2 {native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}
         }
-        if !city_resume&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
+        if (!city_resume||police_air_resume)&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
             let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby)};
             inspector.update_with_transit(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,self.tram_service.active()||self.bus_service.active(),self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()),false)?;self.police.inspector_updated=true;
         }

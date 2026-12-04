@@ -51,20 +51,29 @@ mod contact_capacity;
 pub const MAX_CARS: usize = contact_capacity::POLICE_CARS;
 pub const MAX_OFFICERS: usize = contact_capacity::OFFICERS;
 pub const MAX_SUPPORTED_STARS: u8 = 2;
+#[path="native_police_air.rs"]
+pub(crate) mod air;
+struct AirPrefix{epoch:u32,stamp:u64,dt:f64,target:Target,policy:police::Step}
+#[derive(Clone,Copy)]
+pub enum Effect{Busted{person:CityActorId,tackled:bool},Shot{person:CityActorId,shot:police::Shot}}
 /// Real renderer/aggregate-capacity proof. No public bool can admit an officer.
 pub trait Pictures {
     fn preflight(&self, assets: &Assets, additional_people: usize) -> Result<(), NetworkError>;
+    fn air(&self,_assets:&Assets,_capacity:usize)->bool{false}
 }
 /// Actual map visibility and complete local collision coverage. A missing
 /// rectangle must refuse, never turn a missing collision cell into empty space.
 pub trait Environment {
     type World: Ground;
     fn world(&self) -> &Self::World;
+    fn rooftop(&self,_point:Point)->Result<Option<f64>,NetworkError>{Ok(None)}
     fn offscreen(&self, point: Point) -> bool;
     fn foot_scope(&self, from: Point, to: Point) -> Result<(), NetworkError>;
     fn red_against(&self, point: Point, heading: f64, far: f64) -> Result<bool, NetworkError>;
 }
 pub struct Frame<'a, E: Environment, H: HostBodies> {
+    pub epoch:u32,
+    pub guns:police::GunDifficulty,
     pub retirement:Option<&'a crate::native_traffic::SourceRetirement<'a>>,
     pub environment: &'a E,
     pub bodies: &'a mut H,
@@ -158,6 +167,10 @@ pub struct Notice {
     pub heat: f64,
 }
 pub struct State {
+    pub(crate) tracers:police::Tracers,
+    pub(crate) air:Option<Box<air::State>>,
+    air_credit:Option<AirPrefix>,
+    air_random:u32,
     notice: Option<Notice>,
     notice_sequence: u64,
     owner: DriveGraphIdentity,
@@ -296,6 +309,9 @@ impl State {
             return Err(NetworkError::Limit("police retained owner bytes"));
         }
         Ok(Self {
+            tracers:Default::default(),
+            air:None,air_credit:None,
+            air_random:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x9e3779b9,|d|d.subsec_nanos().wrapping_add(0x9e3779b9)).max(1),
             notice: None,
             notice_sequence: 0,
             owner: nav.drive.identity(),
@@ -841,8 +857,7 @@ impl State {
             &mut NativeCrowd,
             &mut NativeTraffic,
             &mut native_motion::NativeMotion,
-            CityActorId,
-            bool,
+            Effect,
             &mut dyn FnMut() -> f64,
         ) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
@@ -856,11 +871,15 @@ impl State {
             || !frame.dt.is_finite()
             || !(0. ..=0.05).contains(&frame.dt)
             || !frame.dim.is_finite()
-            || self.last_stamp.is_some_and(|s| frame.stamp <= s)
+            || self.last_stamp.is_some_and(|s| frame.stamp <= s)&&!self.air_credit.as_ref().is_some_and(|p|p.stamp==frame.stamp)
         {
             return Err(NetworkError::Invalid("police actual frame owner/stamp"));
         }
         frame.target.validate()?;
+        if let Some(prefix)=&self.air_credit{
+            if prefix.epoch!=frame.epoch||prefix.stamp!=frame.stamp||prefix.dt!=frame.dt||prefix.target.point!=frame.target.point||prefix.target.velocity!=frame.target.velocity{return Err(NetworkError::Invalid("police air retained prefix owner"));}
+            let policy=prefix.policy;return self.finish_air_and_officers(&mut frame,traffic,motion,pictures,policy,random,on_busted);
+        }
         if self.sight_support(traffic, frame.environment.world(), frame.coverage, frame.target.point, frame.crowd)?.is_some() {
             self.hold=Some(NetworkError::Invalid("police sight support unavailable"));
             return Ok(());
@@ -902,8 +921,7 @@ impl State {
             &mut NativeCrowd,
             &mut NativeTraffic,
             &mut native_motion::NativeMotion,
-            CityActorId,
-            bool,
+            Effect,
             &mut dyn FnMut() -> f64,
         ) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
@@ -931,6 +949,7 @@ impl State {
                 crowd: frame.crowd,
                 cars: &self.cars,
                 officers: &self.officers,
+                air:self.air.as_deref(),
                 routes: &mut self.routes,
                 nav: frame.navigation,
                 coverage: frame.coverage,
@@ -1167,9 +1186,34 @@ impl State {
                 self.get_out_owned(index, traffic, frame.environment)?;
             }
         }
-        self.step_officers(frame, traffic, motion, policy, random, on_busted)?;
-        self.finish_cars(frame, traffic, random)
+        self.finish_cars(frame,traffic,random)?;
+        self.air_credit=Some(AirPrefix{epoch:frame.epoch,stamp:frame.stamp,dt:frame.dt,target:frame.target,policy});
+        self.finish_air_and_officers(frame,traffic,motion,pictures,policy,random,on_busted)
     }
+    #[allow(clippy::too_many_arguments)]
+    fn finish_air_and_officers<E:Environment,H:HostBodies>(
+        &mut self,frame:&mut Frame<'_,E,H>,traffic:&mut NativeTraffic,
+        motion:&mut native_motion::NativeMotion,pictures:&impl Pictures,
+        policy:police::Step,random:&mut impl FnMut()->f64,
+        effects:&mut impl FnMut(&mut Self,&mut H,&mut NativeCrowd,&mut NativeTraffic,
+            &mut native_motion::NativeMotion,Effect,&mut dyn FnMut()->f64)->Result<(),NetworkError>,
+    )->Result<(),NetworkError>{
+        let wanted=police::air::watching_for_stars(self.wanted.stars())?;
+        if wanted>0&&self.air.is_none(){
+            self.air=Some(Box::new(air::State::new(frame.epoch,frame.navigation.drive.budget())?));
+        }
+        if let Some(air)=&mut self.air{
+            let r=&mut self.air_random;
+            let complete=air.advance(frame.epoch,frame.stamp,frame.dt,self.search.air_target(policy.goal),wanted,
+                &mut||{*r^=*r<<13;*r^=*r>>17;*r^=*r<<5;f64::from(*r)/4294967296.},
+                &mut|point|frame.environment.rooftop(point),&mut|capacity|pictures.air(&self.assets,capacity))?;
+            if !complete{self.hold=Some(NetworkError::Invalid("police air actual roof or picture pending"));return Ok(());}
+        }
+        self.air_credit=None;self.hold=None;
+        self.step_officers(frame,traffic,motion,policy,random,effects)
+    }
+    pub(crate) fn air_pending(&self)->bool{self.air_credit.is_some()}
+    pub(crate) fn air_frame_target(&self)->Option<Target>{self.air_credit.as_ref().map(|p|p.target)}
     fn spawn_chaser<E: Environment, H: HostBodies>(
         &mut self,
         frame: &Frame<'_, E, H>,
@@ -1342,8 +1386,7 @@ impl State {
             &mut NativeCrowd,
             &mut NativeTraffic,
             &mut native_motion::NativeMotion,
-            CityActorId,
-            bool,
+            Effect,
             &mut dyn FnMut() -> f64,
         ) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
@@ -1417,7 +1460,7 @@ impl State {
                 traffic,
                 snapshots: &snapshots,
             };
-            let outcome = police::walk_officer(
+            let outcome = police::walk_officer_armed(
                 &mut o.state,
                 &mut o.actor,
                 frame.navigation.drive.budget(),
@@ -1437,6 +1480,7 @@ impl State {
                 frame.dt,
                 &mut scene,
                 random,
+                Some(frame.guns),
             )?;
             o.support.track(
                 frame.environment.world(),
@@ -1463,11 +1507,11 @@ impl State {
                     frame.crowd,
                     traffic,
                     motion,
-                    id,
-                    tackled,
+                    Effect::Busted{person:id,tackled},
                     random,
                 )?;
             }
+            if let Some(shot)=outcome.shot{on_busted(self,frame.bodies,frame.crowd,traffic,motion,Effect::Shot{person:id,shot},random)?;}
             if outcome.returned {
                 let c = self
                     .cars
@@ -1531,6 +1575,7 @@ impl State {
             crowd,
             cars: &self.cars,
             officers: &self.officers,
+            air:self.air.as_deref(),
             routes: &mut self.routes,
             nav,
             coverage,
@@ -1833,6 +1878,7 @@ struct Eyes<'a, E: Environment> {
     crowd: &'a NativeCrowd,
     cars: &'a [Chase],
     officers: &'a [Officer],
+    air:Option<&'a air::State>,
     routes: &'a mut native_police_routes::State,
     nav: &'a Navigation,
     coverage: &'a Coverage,
@@ -1874,6 +1920,7 @@ impl<E: Environment> Eyes<'_, E> {
 }
 impl<E: Environment> police::Observations for Eyes<'_, E> {
     fn sees(&mut self, at: Point, far: f64, z: f64, level: i32) -> Result<bool, NetworkError> {
+        if self.air.is_some_and(|air|air.sees(at)){return Ok(true);}
         let reach = far * (1. - 0.55 * self.dim.clamp(0., 1.));
         for v in self
             .traffic

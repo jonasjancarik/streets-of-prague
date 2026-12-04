@@ -11,9 +11,10 @@ pub use pit::{PitPhase, PitPolicy, Response, TWO_STAR_HEAT_LIMIT, response};
 mod officer;
 mod routes;
 pub use foot::{FootRoute, Footway, foot_samples, footway, walkable};
-pub use officer::{FootFrame, FootOutcome, FootScene, FootState, OtherOfficer, walk_officer};
+pub use officer::{FootFrame, FootOutcome, FootScene, FootState, OtherOfficer, walk_officer, walk_officer_armed};
 mod shots;
-pub use shots::{GunDifficulty, Shot, ShotFrame, shot, shot_pace};
+pub use shots::{GunDifficulty, Shot, ShotFrame, shot, shot_pace, Tracers, TracePicture, TRACERS};
+pub mod air;
 pub use routes::{Look, Lookout, Nearby, Network, Search, Way};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

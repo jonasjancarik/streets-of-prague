@@ -79,6 +79,20 @@ impl Search {
     pub fn active(&self) -> bool {
         self.active
     }
+    /// Same Source search sweep supplied to Helicopters.update, without a
+    /// second search timer, observer target or random stream.
+    pub fn air_target(&self, goal: Target) -> super::air::Target {
+        if self.active {
+            let sweep = (15. + self.elapsed * 4.).min(70.);
+            super::air::Target {
+                point: [self.point[0] + (self.elapsed * 0.3).cos() * sweep,
+                    self.point[1] + (self.elapsed * 0.3).sin() * sweep],
+                velocity: goal.velocity,
+            }
+        } else {
+            super::air::Target { point: goal.point, velocity: goal.velocity }
+        }
+    }
     fn visited(&mut self, node: &Arc<str>) -> Result<(), NetworkError> {
         if self.been.iter().any(|n| n == node) {
             return Ok(());

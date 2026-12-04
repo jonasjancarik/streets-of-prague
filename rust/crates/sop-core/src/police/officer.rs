@@ -129,6 +129,8 @@ pub struct FootOutcome {
     pub busted: Option<bool>,
     pub returned: bool,
     pub gone: bool,
+    /// Synchronous Source onShot callback, before the next officer is stepped.
+    pub shot: Option<super::Shot>,
 }
 fn sample(random: &mut impl FnMut() -> f64) -> Result<f64, NetworkError> {
     let n = random();
@@ -267,6 +269,21 @@ pub fn walk_officer(
     scene: &mut impl FootScene,
     random: &mut impl FnMut() -> f64,
 ) -> Result<FootOutcome, NetworkError> {
+    walk_officer_armed(state, actor, budget, frame, dt, scene, random, None)
+}
+/// Same Source walker and reload state; the ordinary unarmed wrapper above
+/// remains available to consumers without connected shot callbacks.
+#[allow(clippy::too_many_arguments)]
+pub fn walk_officer_armed(
+    state: &mut FootState,
+    actor: &mut Officer,
+    budget: &GraphBudget,
+    frame: FootFrame<'_>,
+    dt: f64,
+    scene: &mut impl FootScene,
+    random: &mut impl FnMut() -> f64,
+    difficulty: Option<super::GunDifficulty>,
+) -> Result<FootOutcome, NetworkError> {
     if !dt.is_finite() || !(0. ..=0.05).contains(&dt) || !frame.height.is_finite() {
         return Err(NetworkError::Invalid("officer frame"));
     }
@@ -371,6 +388,10 @@ pub fn walk_officer(
             state.reload = Some(0.5 + sample(random)? * 0.6);
         }
         state.reload = state.reload.map(|t| t - dt);
+        let stars = [1., 4., 9., 16., 25.].into_iter().filter(|v| frame.heat >= *v).count() as u8;
+        let aiming = difficulty.is_some() && !state.back && !frame.arresting
+            && stars >= 3 && !frame.me.air && level && to_me > 5. && to_me < 24.
+            && scene.clear(actor.point, frame.me.point)?;
         if frame.arresting && !state.back {
             stand_round(
                 state,
@@ -384,6 +405,17 @@ pub fn walk_officer(
                 scene,
                 random,
             )?;
+        } else if aiming {
+            actor.velocity = [0.; 2];
+            actor.heading = (frame.me.point[1]-actor.point[1]).atan2(frame.me.point[0]-actor.point[0]);
+            if state.reload.is_some_and(|t| t <= 0.) {
+                state.reload = Some(super::shot_pace(stars, random)?);
+                outcome.shot = Some(super::shot(super::ShotFrame {
+                    from: [actor.point[0],actor.point[1],frame.height+1.3],
+                    to: [frame.me.point[0],frame.me.point[1],frame.me.z+frame.target_car.map_or(1.1,|c|c.dimensions().height*0.7)],
+                    speed:frame.me.speed, stars, difficulty:difficulty.unwrap(),
+                },random)?);
+            }
         } else if state.back {
             let goal = if frame.own_ride {
                 [frame.own_car.x, frame.own_car.y]

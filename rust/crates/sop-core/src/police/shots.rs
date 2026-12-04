@@ -45,6 +45,47 @@ pub struct Shot {
     pub to: [f64; 3],
     pub hit: bool,
 }
+pub const TRACERS: usize = 24;
+#[derive(Clone, Copy, Debug)]
+struct Trace { shot: Shot, length: f64, age: f64 }
+#[derive(Default)]
+pub struct Tracers { traces: [Option<Trace>;TRACERS], len: usize }
+#[derive(Clone, Copy, Debug)]
+pub struct TracePicture {
+    pub head:[f64;3],pub heading:f64,pub streak:f64,
+    pub muzzle:[f64;3],pub flash:f64,
+}
+impl Tracers {
+    pub fn fire(&mut self, shot: Shot) -> Result<(),NetworkError> {
+        if shot.from.into_iter().chain(shot.to).any(|v|!v.is_finite()) {
+            return Err(NetworkError::Invalid("police tracer coordinates"));
+        }
+        if self.len==TRACERS { self.traces.copy_within(1..TRACERS,0);self.len-=1; }
+        let length=shot.from.into_iter().zip(shot.to).map(|(a,b)|(b-a).powi(2)).sum::<f64>().sqrt();
+        self.traces[self.len]=Some(Trace{shot,length:if length==0.{1.}else{length},age:0.});
+        self.len+=1;Ok(())
+    }
+    pub fn update(&mut self,dt:f64)->Result<(),NetworkError>{
+        if !dt.is_finite()||dt<0.||dt>0.05{return Err(NetworkError::Invalid("police tracer step"));}
+        let mut next=0;
+        for i in 0..self.len{
+            let mut t=self.traces[i].unwrap();t.age+=dt;
+            if t.age<0.06||t.age*160.-2.4<t.length{self.traces[next]=Some(t);next+=1;}
+        }
+        self.traces[next..self.len].fill(None);self.len=next;Ok(())
+    }
+    pub fn pictures(&self)->impl Iterator<Item=TracePicture>+'_ {
+        self.traces[..self.len].iter().map(|t|{
+            let t=t.unwrap();let head=t.length.min(t.age*160.);let tail=(head-2.4).max(0.);
+            let share=head/t.length;
+            TracePicture{head:std::array::from_fn(|i|t.shot.from[i]+(t.shot.to[i]-t.shot.from[i])*share),
+                heading:(t.shot.to[1]-t.shot.from[1]).atan2(t.shot.to[0]-t.shot.from[0]),streak:head-tail,
+                muzzle:t.shot.from,flash:if t.age<0.06{1.-t.age/0.06}else{0.}}
+        })
+    }
+    pub fn len(&self)->usize{self.len}
+    pub fn is_empty(&self)->bool{self.len==0}
+}
 pub fn shot(frame: ShotFrame, random: &mut impl FnMut() -> f64) -> Result<Shot, NetworkError> {
     if !(3..=5).contains(&frame.stars)
         || frame

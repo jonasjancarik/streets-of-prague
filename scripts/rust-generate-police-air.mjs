@@ -56,7 +56,7 @@ for(const street of [false,true]){
   }
   if(part===1)rotor+=position.count;if(part===2)tail+=position.count;
   if(material.vertexColors)cabin+=position.count;
-  groups.push({start,vertices:position.count,part,painted,transparent:material.transparent,depth_write:material.depthWrite,double_side:material.side===THREE.DoubleSide,basic:material.isMeshBasicMaterial===true,phong:material.isMeshPhongMaterial===true,shininess:material.shininess??0,specular:material.specular?.toArray()??[0,0,0]});
+  groups.push({start,vertices:position.count,part,painted,wear:material.userData.wear??null,transparent:material.transparent,depth_write:material.depthWrite,double_side:material.side===THREE.DoubleSide,basic:material.isMeshBasicMaterial===true,phong:material.isMeshPhongMaterial===true,shininess:material.shininess??0,specular:material.specular?.toArray()??[0,0,0]});
   geometry.dispose();
  });
  const bytes=Buffer.alloc(vertices.length*4);vertices.forEach((value,i)=>bytes.writeFloatLE(value,i*4));chunks.push(bytes);

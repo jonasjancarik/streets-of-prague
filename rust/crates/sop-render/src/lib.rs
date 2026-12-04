@@ -61,6 +61,7 @@ pub mod fire_gear;
 pub mod fire_particles;
 pub mod funicular;
 pub mod ferry_service;
+pub mod police_air;
 pub mod tram_wires;
 pub use city_cars::near as near_city_cars;
 pub use city_cars::near::police as police_cars;
@@ -195,6 +196,7 @@ pub struct Renderer {
     tram_service: Option<tram_service::ReadyTrams>,
     funicular:Option<funicular::Ready>,
     ferry_service:Option<ferry_service::Ready>,
+    police_air:Option<police_air::Ready>,
     bus_service:Option<bus_service::ReadyBuses>,
     fire_service:Option<fire_service::ReadyFireEngines>,
     fire_gear:Option<fire_gear::ReadyGear>,
@@ -408,6 +410,7 @@ impl Renderer {
             tram_service: None,
             funicular:None,
             ferry_service:None,
+            police_air:None,
             bus_service:None,
             ambulance_service:None,
             fire_service:None,
