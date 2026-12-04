@@ -11,8 +11,13 @@ const BANK_CORRIDORS={
  5:[[-4027.2017034974483,1930.1707939063174],[-4024.2661575053116,1930.1999028423309],[-4023.7661575053116,1930.9499028423309],[-4023.0161575053116,1943.1999028423309]],
  6:[[-4060.2225879882485,2119.7574420767733],[-4065.4984938338953,2119.7273768966106],[-4065.7484938338953,2119.2273768966106],[-4071.4984938338953,2101.4773768966106]]
 };
-export function boatBankCorridor(id,bank){const p=BANK_CORRIDORS[id];assert(p&&Math.hypot(bank[0]-p.at(-1)[0],bank[1]-p.at(-1)[1])<.05,"actual Source mooring differs from this measured route");return p;}
-export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,recordWalkRoute}){
+// First successful placement can choose the island instead of the western
+// quay. This joins actual footway1185935184>4749441977>0 on the island;
+// it does not draw a walking connector across the water to the eastern bank.
+const ISLAND_SWAN=[[-3963.96,2338.68],[-3986.7315015029717,2330.2911930087444],[-3987.7315015029717,2329.2911930087444],[-3987.7315015029717,2327.5411930087444],[-3987.2315015029717,2322.0411930087444],[-3986.7315015029717,2318.5411930087444],[-3963.9815015029717,2249.5411930087444],[-3946.7315015029717,2164.7911930087444]];
+export function boatBankCorridor(id,bank){const choices=id===6?[BANK_CORRIDORS[6],ISLAND_SWAN]:[BANK_CORRIDORS[id]],p=choices.find(p=>p&&Math.hypot(bank[0]-p.at(-1)[0],bank[1]-p.at(-1)[1])<.05);assert(p,"actual Source mooring differs from the measured routes: "+JSON.stringify({id,bank}));return p;}
+export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,recordWalkRoute,kinds=['pedal','swan']}){
+ assert(kinds.length>0&&kinds.length<=2&&new Set(kinds).size===kinds.length&&kinds.every(k=>k==='pedal'||k==='swan'));
  let s=await call({op:'status'});boat(s);const money=s.progress.money,completed=[];let quayRefusal=null;
  // Authenticated existing footway points and dry lower-quay corridors. The
  // nearest graph endpoint is ABOVE a real retaining wall; it is not a landing.
@@ -42,7 +47,7 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
  async function returnToFootway(points,label){
   const reverse=points.toReversed();let join=-1;for(let n=0;n<reverse.length;n++){if(distance(s,reverse[n])<=12&&await clearSegment([s.game.walker.x,s.game.walker.y],reverse[n])!==null)join=n;}assert(join>=0,'actual returned landing cannot join its measured dry bank');await localWalk(reverse.slice(join),label);
  }
- for(const kind of ['pedal','swan']){
+ for(const kind of kinds){
   let waited=0,target;
   while(!(target=boat(s).moorings?.filter(m=>m.kind===kind).sort((a,b)=>distance(s,a.bank)-distance(s,b.bank))[0])){assert(waited<3600,'Source mooring not available in the actual loaded neighborhood');s=await step({},6);waited+=6;}
   if(kind==='pedal'){assert(boat(s).boats.some(b=>b.kind==='cruise'&&b.live),'actual wide fairway must admit ambient cruises');mark('boat-source-ambient-courses',s);await shot('boat-ambient-shore-top','overhead');s=await call({op:'status'});}
@@ -67,4 +72,4 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
  const liveCruises=boat(s).boats.filter(b=>b.kind==='cruise'&&b.live).length;
  return{completed:true,boats:completed,expected_money:money,logical_boats:13,cruises:4,cruises_nonboardable:true,live_cruises:liveCruises,ambient_cruise_policy:"Source fairway/cut/loading admission; no forced placement",cruise_rendering_qualified:false,mid_ride_source_save:true,source_restore_uses_nearest_walkable_150m:true,performance_qualified:false,audio_output_checked:false};
 }
-export function selfTest(){for(const id of [4,5,6]){const p=BANK_CORRIDORS[id];assert(p.length>=4&&p.length<=6);assert(p.flat().every(Number.isFinite));assert.equal(boatBankCorridor(id,p.at(-1)),p);assert.throws(()=>boatBankCorridor(id,[p.at(-1)[0]+1,p.at(-1)[1]]));}assert.throws(()=>boatBankCorridor(12,[0,0]));const s={boat:{requested:true,ready:true,profile:'actual_source_boats',epoch:2,boats:Array.from({length:13},(_,i)=>({kind:i<4?'cruise':'pedal'})),render:{bytes:7e6}},pause_menu:{scene_epoch:2},game:{driving:false,boarding:{play:null}}};assert.equal(boat(s).boats.length,13);assert.throws(()=>boat({...s,game:{...s.game,driving:true}}));assert.throws(()=>boat({...s,boat:{...s.boat,error:'unavailable actual model'}}));}
+export function selfTest(){for(const [id,p] of [...[4,5,6].map(id=>[id,BANK_CORRIDORS[id]]),[6,ISLAND_SWAN]]){assert(p.length>=4&&p.length<=8);assert(p.flat().every(Number.isFinite));assert.equal(boatBankCorridor(id,p.at(-1)),p);assert.throws(()=>boatBankCorridor(id,[p.at(-1)[0]+1,p.at(-1)[1]]));}assert.throws(()=>boatBankCorridor(12,[0,0]));const s={boat:{requested:true,ready:true,profile:'actual_source_boats',epoch:2,boats:Array.from({length:13},(_,i)=>({kind:i<4?'cruise':'pedal'})),render:{bytes:7e6}},pause_menu:{scene_epoch:2},game:{driving:false,boarding:{play:null}}};assert.equal(boat(s).boats.length,13);assert.throws(()=>boat({...s,game:{...s.game,driving:true}}));assert.throws(()=>boat({...s,boat:{...s.boat,error:'unavailable actual model'}}));}
