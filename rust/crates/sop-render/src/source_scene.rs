@@ -1251,6 +1251,7 @@ impl Renderer {
         self.check_funicular_source()?;
         self.check_ferry_service_source()?;
         if let Some(air)=&self.police_air{air.check(self)?;}
+        self.check_river_boats_source()?;
         self.check_stop_signs_source(&camera)?;
         self.check_metro_markers_source(&camera)?;
         self.check_native_wires_source()?;
@@ -1804,6 +1805,7 @@ impl Renderer {
             if let Some(f)=&self.funicular{f.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(f)=&self.ferry_service{f.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(air)=&self.police_air{air.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(f)=&self.river_boats{f.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(drivers) = &self.near_city_drivers {
                 drivers.draw(&mut pass, &mut stats, true);
                 pass.set_bind_group(1, &source.empty, &[]);

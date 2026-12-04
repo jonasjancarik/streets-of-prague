@@ -2,6 +2,9 @@
 //! No collision/support geometry or default/unrequested World is changed.
 use super::*;
 use crate::{Vertex as GeneralVertex, chunks::Chunk};
+// The paired cold recipe prepares the complete water surface, Source Base and
+// original Page cut. Its finite work envelope is separate from Surface-only.
+pub const WORK: u64 = 20_000_000;
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Stats {
     pub full_base_vertices: usize,
@@ -108,7 +111,9 @@ fn slice(
         .filter(|c| c.role == crate::render_roles::Role::GroundBase)
         .map(|c| c.indices.len() / 3)
         .sum::<usize>();
-    ensure!(n <= 131072 / 3, "water base cut input bound");
+    // Original Page faces are mostly retained by reference; only boundary faces
+    // become three independent cutter vertices. Keep those separate units.
+    ensure!(n <= 131072, "water original triangle census bound");
     let fixed = n * (size_of::<(usize, [u32; 3])>() + 1 + size_of::<usize>()) + water.len() * 32;
     m.phase(external + fixed + 65536)?;
     let mut boxes = Vec::new();
@@ -233,6 +238,7 @@ fn slice(
         }
     }
     drop(index);
+    ensure!(touched.len() <= 131072 / 3, "water actual boundary corner bound");
     m.phase(external + fixed + touched.len() * 3 * 40 + 65536)?;
     let mut input = g::Geometry {
         extra: Some(Vec::new()),
@@ -488,6 +494,7 @@ pub fn prepare(
     let mut out = prepare_profile(world, digest, budget, cancel, true)?;
     let mut m = Meter {
         budget,
+        work_limit: WORK,
         stats: out.stats,
         cancel,
         external: out.retained_bytes(),

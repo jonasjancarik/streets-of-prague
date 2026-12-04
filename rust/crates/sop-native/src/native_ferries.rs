@@ -576,7 +576,7 @@ impl App {
             return Ok(steps);
         }
         ensure!(
-            !self.funicular.active() && !self.tram_service.active() && !self.bus_service.active(),
+            !self.boats.active() && !self.funicular.active() && !self.tram_service.active() && !self.bus_service.active(),
             "one actual active ride authority"
         );
         let real = if self.game.paused { 0. } else { dt };
@@ -644,6 +644,7 @@ impl App {
             || self.police.active()
             || self.tram_service.active()
             || self.bus_service.active()
+            || self.boats.active()
             || self.funicular.active()
             || self.recovery.state.frozen > 0.
             || self.progress.health.dead()

@@ -19,6 +19,26 @@ pub const ATLAS_2K_BYTES: usize = 96 * 1024 * 1024;
 pub const ATLAS_4K_BYTES: usize = 288 * 1024 * 1024;
 /// One cold RGB-to-opaque-RGBA upload batch, prepaid with the owning page.
 pub const UPLOAD_SCRATCH_BYTES: usize = 256 * 1024;
+pub const MAX_TEXTURES: usize = 8;
+pub const DOUBLE_SIDED: u32 = 1 << 31;
+/// Original primitive order; indices address the one authoritative geometry bank.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Primitive {
+    pub first_triangle: u32,
+    pub triangles: u32,
+    pub texture: u32,
+    pub material: u32,
+}
+impl Primitive {
+    pub fn double_sided(&self) -> bool {
+        self.material & DOUBLE_SIDED != 0
+    }
+    pub fn material_id(&self) -> u32 {
+        self.material & !DOUBLE_SIDED
+    }
+}
+const _: () = assert!(size_of::<Primitive>() == 16);
 pub const MAX_VERTICES: usize = 200_000;
 pub const MAX_TRIANGLES: usize = 200_000;
 #[repr(C)]
@@ -86,7 +106,8 @@ pub struct Prepared {
     /// Authored positions transformed before display downcast. Renderer meshes
     /// never become physical input.
     pub positions: Vec<[f64; 3]>,
-    pub texture: Texture,
+    pub textures: Vec<Texture>,
+    pub primitives: Vec<Primitive>,
     pub roofs: LandmarkRoofs,
     pub bounds: [[f64; 3]; 2],
     pub preparation_bytes: usize,
@@ -146,14 +167,9 @@ impl Prepared {
         budget: usize,
     ) -> Result<Self> {
         ensure!(
-            budget <= PREPARATION_BYTES,
+            budget <= PREPARATION_BYTES && bytes.len() <= 16 * 1024 * 1024,
             "landmark bounded preparation category"
         );
-        ensure!(
-            bytes.len() <= 16 * 1024 * 1024,
-            "custom landmark encoded bound"
-        );
-
         let glb = gltf::binary::Glb::from_slice(bytes)?;
         ensure!(
             glb.json.len() <= 4 * 1024 * 1024 && bytes.len() + glb.json.len() * 16 <= budget,
@@ -169,8 +185,8 @@ impl Prepared {
             ("meshes", 4096),
             ("scenes", 128),
             ("materials", 64),
-            ("textures", 64),
-            ("images", 64),
+            ("textures", MAX_TEXTURES),
+            ("images", MAX_TEXTURES),
         ] {
             ensure!(
                 json[key]
@@ -185,8 +201,9 @@ impl Prepared {
             "single actual embedded landmark buffer"
         );
         let bin = glb.bin.as_deref().context("landmark embedded BIN")?;
-        let declared = number(&json["buffers"][0]["byteLength"])?;
-        let bin = bin.get(..declared).context("landmark declared BIN range")?;
+        let bin = bin
+            .get(..number(&json["buffers"][0]["byteLength"])?)
+            .context("landmark declared BIN range")?;
         let doc = Document { json: &json, bin };
         let selected = json.get("scene").and_then(Value::as_u64).unwrap_or(0) as usize;
         if style != Style::Authored {
@@ -200,86 +217,72 @@ impl Prepared {
             .context("landmark selected roots")?;
         ensure!(
             roots.len() == 1 && json["nodes"].as_array().is_some_and(|a| a.len() == 1),
-            "whole custom landmark single rigid mesh profile"
+            "whole landmark single rigid mesh profile"
         );
-        let root = number(&roots[0])?;
-        let node = &json["nodes"][root];
+        let node = &json["nodes"][number(&roots[0])?];
         ensure!(
-            node.get("children").is_none(),
-            "custom landmark children need complete preparation"
+            node.get("children").is_none() && node.get("matrix").is_none(),
+            "landmark actual rigid TRS profile"
         );
-        let translation = vector(node, "translation", [0.; 3])?;
-        let rotation = vector(node, "rotation", [0., 0., 0., 1.])?;
-        let scale = vector(node, "scale", [1.; 3])?;
-        let world =
-            landmark_roofs::multiply(scene, landmark_roofs::compose(translation, rotation, scale));
-        let mesh = number(&node["mesh"])?;
-        let primitives = json["meshes"][mesh]["primitives"]
+        let world = landmark_roofs::multiply(
+            scene,
+            landmark_roofs::compose(
+                vector(node, "translation", [0.; 3])?,
+                vector(node, "rotation", [0., 0., 0., 1.])?,
+                vector(node, "scale", [1.; 3])?,
+            ),
+        );
+        let pieces = json["meshes"][number(&node["mesh"])?]["primitives"]
             .as_array()
-            .context("custom landmark primitives")?;
+            .context("landmark primitives")?;
         ensure!(
-            primitives.len() == 1,
-            "whole custom landmark single material profile"
+            !pieces.is_empty()
+                && pieces.len() <= MAX_TEXTURES
+                && (style != Style::Authored || pieces.len() == 1),
+            "whole landmark bounded material profile"
         );
-        let p = &primitives[0];
-        let pos = doc.accessor(number(&p["attributes"]["POSITION"])?)?;
-        let normal = if style == Style::Authored {
-            Some(doc.accessor(number(&p["attributes"]["NORMAL"])?)?)
-        } else {
+        let mut total_v = 0usize;
+        let mut total_t = 0usize;
+        for p in pieces {
             ensure!(
-                p["attributes"].get("NORMAL").is_none(),
-                "actual survey up-normal profile"
+                p.get("mode").is_none_or(|v| v == 4),
+                "landmark actual TRIANGLES primitive"
             );
-            None
-        };
-        let uv = doc.accessor(number(&p["attributes"]["TEXCOORD_0"])?)?;
-        let ix = doc.accessor(number(&p["indices"])?)?;
-        ensure!(
-            pos.count <= MAX_VERTICES
-                && normal.as_ref().is_none_or(|n| pos.count == n.count)
-                && pos.count == uv.count
-                && ix.count.is_multiple_of(3)
-                && ix.count / 3 <= MAX_TRIANGLES,
-            "whole custom landmark geometry bounds"
-        );
-        if let Some(normal) = &normal {
+            let pos = doc.accessor(number(&p["attributes"]["POSITION"])?)?;
+            let count = p
+                .get("indices")
+                .map(number)
+                .transpose()?
+                .map(|i| doc.accessor(i).map(|a| a.count))
+                .transpose()?
+                .unwrap_or(pos.count);
             ensure!(
-                normal.json["type"] == "VEC3"
-                    && matches!(normal.kind, 5120 | 5122 | 5126)
-                    && (normal.kind == 5126 || normal.normalized),
-                "authored custom landmark normals"
+                count > 0 && count.is_multiple_of(3),
+                "whole landmark triangle count"
             );
+            total_v = total_v
+                .checked_add(pos.count)
+                .context("landmark vertex count overflow")?;
+            total_t = total_t
+                .checked_add(count / 3)
+                .context("landmark triangle count overflow")?;
         }
         ensure!(
-            uv.json["type"] == "VEC2"
-                && matches!(uv.kind, 5121 | 5123 | 5126)
-                && (uv.kind == 5126 || uv.normalized),
-            "authored landmark UV"
+            total_v <= MAX_VERTICES && total_t <= MAX_TRIANGLES,
+            "whole landmark geometry bounds"
         );
-        ensure!(
-            ix.json["type"] == "SCALAR" && matches!(ix.kind, 5121 | 5123 | 5125) && !ix.normalized,
-            "authored landmark indices"
-        );
-        let envelope = crate::roof_surface::RoofSurface::landmark_preparation_bound(ix.count / 3)?
+        let envelope = crate::roof_surface::RoofSurface::landmark_preparation_bound(total_t)?
             .checked_add(
-                pos.count * size_of::<Attributes>()
-                    + pos.count * 24
-                    + ix.count * 4
+                total_v * (size_of::<Attributes>() + 24)
+                    + total_t * 12
+                    + pieces.len() * size_of::<Primitive>()
+                    + MAX_TEXTURES * size_of::<Texture>()
                     + bytes.len() * 2
                     + glb.json.len() * 16,
             )
             .context("landmark cold envelope overflow")?;
-        ensure!(
-            envelope <= budget,
-            "actual full custom landmark cold envelope"
-        );
-        // The source-qualified preparer validates hierarchy/extensions and exact
-        // support bounds AFTER its complete geometry/reference overlap is charged.
+        ensure!(envelope <= budget, "actual full landmark cold envelope");
         let roofs = LandmarkRoofs::decode(bytes, scene)?;
-        let mut positions = Vec::new();
-        positions.try_reserve_exact(pos.count)?;
-        let mut vertices = Vec::new();
-        vertices.try_reserve_exact(pos.count)?;
         let normal_matrix = glam::DMat3::from_mat4(glam::DMat4::from_cols_array(&world))
             .inverse()
             .transpose();
@@ -287,94 +290,187 @@ impl Prepared {
             normal_matrix.is_finite(),
             "landmark inverse normal transform"
         );
+        let (mut positions, mut vertices, mut triangles, mut primitives, mut textures) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        positions.try_reserve_exact(total_v)?;
+        vertices.try_reserve_exact(total_v)?;
+        triangles.try_reserve_exact(total_t)?;
+        primitives.try_reserve_exact(pieces.len())?;
+        textures.try_reserve_exact(json["images"].as_array().unwrap().len())?;
+        let mut image_ids = Vec::new();
+        image_ids.try_reserve_exact(MAX_TEXTURES)?;
         let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-        for i in 0..pos.count {
-            let position = landmark_roofs::transform(
-                world,
-                std::array::from_fn(|axis| pos.component(i, axis)),
-            );
-            let n = normal.as_ref().map_or(glam::DVec3::Y, |normal| {
-                normal_matrix
-                    * glam::DVec3::from_array(std::array::from_fn(|axis| normal.component(i, axis)))
-            });
-            let n = n.normalize_or_zero();
-            let tex = [uv.component(i, 0), uv.component(i, 1)];
+        for p in pieces {
+            let pos = doc.accessor(number(&p["attributes"]["POSITION"])?)?;
+            let uv = doc.accessor(number(&p["attributes"]["TEXCOORD_0"])?)?;
+            let normal = if style == Style::Authored {
+                Some(doc.accessor(number(&p["attributes"]["NORMAL"])?)?)
+            } else {
+                ensure!(
+                    p["attributes"].get("NORMAL").is_none(),
+                    "actual survey up-normal profile"
+                );
+                None
+            };
             ensure!(
-                position
-                    .into_iter()
-                    .chain(n.to_array())
-                    .chain(tex)
-                    .all(f64::is_finite),
-                "finite actual landmark attributes"
+                pos.count == uv.count && normal.as_ref().is_none_or(|n| n.count == pos.count),
+                "landmark complete attribute domain"
             );
-            for axis in 0..3 {
-                bounds[0][axis] = bounds[0][axis].min(position[axis]);
-                bounds[1][axis] = bounds[1][axis].max(position[axis]);
+            if let Some(n) = &normal {
+                ensure!(
+                    n.json["type"] == "VEC3"
+                        && matches!(n.kind, 5120 | 5122 | 5126)
+                        && (n.kind == 5126 || n.normalized),
+                    "authored landmark normals"
+                );
             }
-            positions.push(position);
-            vertices.push(Attributes {
-                normal: n.as_vec3().to_array(),
-                uv: tex.map(|v| v as f32),
+            ensure!(
+                uv.json["type"] == "VEC2"
+                    && matches!(uv.kind, 5121 | 5123 | 5126)
+                    && (uv.kind == 5126 || uv.normalized),
+                "landmark UV"
+            );
+            let base = positions.len();
+            for i in 0..pos.count {
+                let point = landmark_roofs::transform(
+                    world,
+                    std::array::from_fn(|axis| pos.component(i, axis)),
+                );
+                let n = normal
+                    .as_ref()
+                    .map_or(glam::DVec3::Y, |n| {
+                        normal_matrix
+                            * glam::DVec3::from_array(std::array::from_fn(|axis| {
+                                n.component(i, axis)
+                            }))
+                    })
+                    .normalize_or_zero();
+                let tex = [uv.component(i, 0), uv.component(i, 1)];
+                ensure!(
+                    point
+                        .into_iter()
+                        .chain(n.to_array())
+                        .chain(tex)
+                        .all(f64::is_finite),
+                    "finite actual landmark attributes"
+                );
+                for axis in 0..3 {
+                    bounds[0][axis] = bounds[0][axis].min(point[axis]);
+                    bounds[1][axis] = bounds[1][axis].max(point[axis]);
+                }
+                positions.push(point);
+                vertices.push(Attributes {
+                    normal: n.as_vec3().to_array(),
+                    uv: tex.map(|v| v as f32),
+                });
+            }
+            let ix = p
+                .get("indices")
+                .map(number)
+                .transpose()?
+                .map(|i| doc.accessor(i))
+                .transpose()?;
+            if let Some(ix) = &ix {
+                ensure!(
+                    ix.json["type"] == "SCALAR"
+                        && matches!(ix.kind, 5121 | 5123 | 5125)
+                        && !ix.normalized,
+                    "landmark ordinary index profile"
+                );
+            }
+            let count = ix.as_ref().map_or(pos.count, |i| i.count);
+            let first = triangles.len();
+            for at in 0..count / 3 {
+                let mut t = [0; 3];
+                for (v, out) in t.iter_mut().enumerate() {
+                    let i = ix
+                        .as_ref()
+                        .map_or(Ok(at * 3 + v), |ix| ix.integer(at * 3 + v))?;
+                    ensure!(i < pos.count, "landmark full index domain");
+                    *out = (base + i) as u32;
+                }
+                triangles.push(t);
+            }
+            let material_id = number(&p["material"])?;
+            let material = &json["materials"][material_id];
+            let factors = &material["pbrMetallicRoughness"];
+            ensure!(
+                factors
+                    .get("baseColorFactor")
+                    .is_none_or(|v| v == &serde_json::json!([1., 1., 1., 1.]))
+                    && material.get("alphaMode").is_none_or(|v| v == "OPAQUE"),
+                "actual opaque white landmark material"
+            );
+            let map = &factors["baseColorTexture"];
+            ensure!(
+                map.get("texCoord").is_none_or(|v| v == 0) && map.get("extensions").is_none(),
+                "actual landmark UV0 texture mapping"
+            );
+            let source_texture = &json["textures"][number(&map["index"])?];
+            if let Some(sampler) = source_texture.get("sampler") {
+                let sampler = &json["samplers"][number(sampler)?];
+                ensure!(
+                    sampler.get("magFilter").is_none_or(|v| v == 9729)
+                        && sampler.get("minFilter").is_none_or(|v| v == 9987)
+                        && sampler.get("wrapS").is_none_or(|v| v == 10497)
+                        && sampler.get("wrapT").is_none_or(|v| v == 10497),
+                    "actual landmark repeat/trilinear sampler"
+                );
+            }
+            let image_id = number(&source_texture["source"])?;
+            let texture = if let Some(at) = image_ids.iter().position(|&i| i == image_id) {
+                at
+            } else {
+                ensure!(textures.len() < MAX_TEXTURES, "whole landmark texture bank");
+                let image = &json["images"][image_id];
+                ensure!(
+                    image["mimeType"] == "image/jpeg" && image.get("uri").is_none(),
+                    "actual embedded landmark JPEG"
+                );
+                let view = &json["bufferViews"][number(&image["bufferView"])?];
+                ensure!(number(&view["buffer"])? == 0, "landmark image buffer");
+                let offset = view.get("byteOffset").map(number).transpose()?.unwrap_or(0);
+                let length = number(&view["byteLength"])?;
+                let encoded = bin
+                    .get(
+                        offset
+                            ..offset
+                                .checked_add(length)
+                                .context("landmark image overflow")?,
+                    )
+                    .context("landmark image view")?;
+                let size = jpeg_dimensions(encoded)?;
+                ensure!(
+                    size.into_iter().all(|n| (256..=4096).contains(&n)),
+                    "actual landmark image dimensions"
+                );
+                let at = textures.len();
+                textures.push(Texture {
+                    jpeg: encoded.to_vec(),
+                    rgb8: None,
+                    size,
+                    digest: asset_hash::sha256(encoded),
+                });
+                image_ids.push(image_id);
+                at
+            };
+            let side =
+                style != Style::Authored && material["doubleSided"].as_bool().unwrap_or(false);
+            let material = material_id as u32 | if side { DOUBLE_SIDED } else { 0 };
+            ensure!(
+                primitives
+                    .iter()
+                    .filter(|p: &&Primitive| p.texture == texture as u32)
+                    .all(|p| p.double_sided() == side),
+                "same landmark image needs consistent Source side"
+            );
+            primitives.push(Primitive {
+                first_triangle: first as u32,
+                triangles: (triangles.len() - first) as u32,
+                texture: texture as u32,
+                material,
             });
         }
-        let mut triangles = Vec::new();
-        triangles.try_reserve_exact(ix.count / 3)?;
-        for i in 0..ix.count / 3 {
-            let t = [
-                ix.integer(i * 3)?,
-                ix.integer(i * 3 + 1)?,
-                ix.integer(i * 3 + 2)?,
-            ];
-            ensure!(
-                t.into_iter().all(|v| v < positions.len()),
-                "landmark full index domain"
-            );
-            triangles.push(t.map(|v| v as u32));
-        }
-        let material = &json["materials"][number(&p["material"])?];
-        let map_info = &material["pbrMetallicRoughness"]["baseColorTexture"];
-        ensure!(
-            map_info.get("texCoord").is_none_or(|v| v == 0) && map_info.get("extensions").is_none(),
-            "actual landmark UV0 texture mapping"
-        );
-        ensure!(
-            material.get("alphaMode").is_none_or(|v| v == "OPAQUE"),
-            "opaque custom landmark material"
-        );
-        let texture = &json["textures"]
-            [number(&material["pbrMetallicRoughness"]["baseColorTexture"]["index"])?];
-        if let Some(sampler) = texture.get("sampler") {
-            let sampler = &json["samplers"][number(sampler)?];
-            ensure!(
-                sampler.get("magFilter").is_none_or(|v| v == 9729)
-                    && sampler.get("minFilter").is_none_or(|v| v == 9987)
-                    && sampler.get("wrapS").is_none_or(|v| v == 10497)
-                    && sampler.get("wrapT").is_none_or(|v| v == 10497),
-                "actual landmark repeat/trilinear sampler"
-            );
-        }
-        let image = &json["images"][number(&texture["source"])?];
-        ensure!(
-            image["mimeType"] == "image/jpeg" && image.get("uri").is_none(),
-            "actual embedded landmark JPEG"
-        );
-        let view = &json["bufferViews"][number(&image["bufferView"])?];
-        ensure!(number(&view["buffer"])? == 0, "landmark image buffer");
-        let offset = view.get("byteOffset").map(number).transpose()?.unwrap_or(0);
-        let length = number(&view["byteLength"])?;
-        let encoded = bin
-            .get(
-                offset
-                    ..offset
-                        .checked_add(length)
-                        .context("landmark image overflow")?,
-            )
-            .context("landmark image view")?;
-        let dimensions = jpeg_dimensions(encoded)?;
-        ensure!(
-            dimensions.into_iter().all(|n| (256..=4096).contains(&n)),
-            "actual landmark image dimensions"
-        );
         let out = Self {
             name: name.into(),
             file: file.into(),
@@ -385,19 +481,15 @@ impl Prepared {
             vertices,
             triangles,
             positions,
-            texture: Texture {
-                rgb8: None,
-                jpeg: encoded.to_vec(),
-                size: dimensions,
-                digest: asset_hash::sha256(encoded),
-            },
+            textures,
+            primitives,
             roofs,
             bounds,
             preparation_bytes: envelope,
         };
         ensure!(
             out.retained_bytes() + bytes.len() + glb.json.len() * 16 <= budget,
-            "actual custom landmark source/geometry/roof overlap"
+            "actual landmark source/geometry/roof overlap"
         );
         Ok(out)
     }
@@ -412,61 +504,79 @@ impl Prepared {
             uv: attributes.uv,
         })
     }
-    /// Decode the actual single-scan baseline, three-component authored atlas.
-    /// Geometry/roof preparation has ended. The caller supplies its still-live
-    /// input bytes and actual remaining worker credit, not a second permit.
+    /// Sequential real JPEG decode, charging all earlier retained images.
     #[cfg(any(feature = "landmark-assets", feature = "compat"))]
     pub fn decode_atlas(&mut self, held: usize, budget: usize) -> Result<()> {
         ensure!(
-            self.texture.rgb8.is_none(),
-            "landmark atlas already decoded"
+            !self.textures.is_empty() && self.textures.iter().all(|t| t.rgb8.is_none()),
+            "landmark atlas bank already decoded"
         );
-        let rgba = self.texture.rgba_bytes();
-        let phase = self.atlas_preparation_bytes(held)?;
-        ensure!(
-            phase
-                <= budget.min(if self.texture.size.into_iter().all(|n| n <= 2048) {
-                    ATLAS_2K_BYTES
-                } else {
-                    ATLAS_4K_BYTES
-                }),
-            "landmark atlas actual worker envelope"
-        );
-        let mut reader = image::ImageReader::with_format(
-            std::io::Cursor::new(&self.texture.jpeg),
-            image::ImageFormat::Jpeg,
-        );
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(self.texture.size[0]);
-        limits.max_image_height = Some(self.texture.size[1]);
-        limits.max_alloc = Some((4 * rgba) as u64);
-        reader.limits(limits);
-        let decoded = reader.decode().context("authored landmark JPEG")?;
-        ensure!(
-            [decoded.width(), decoded.height()] == self.texture.size,
-            "landmark decoded atlas dimensions"
-        );
-        ensure!(decoded.color() == image::ColorType::Rgb8, "actual three-channel landmark JPEG output");
-        let pixels = decoded.into_rgb8().into_raw();
-        ensure!(
-            pixels.len() == self.texture.rgb_bytes() && pixels.capacity() <= self.texture.rgb_bytes(),
-            "landmark retained atlas allocation"
-        );
-        self.texture.rgb8 = Some(pixels);
-        self.preparation_bytes = self.preparation_bytes.max(phase);
+        for at in 0..self.textures.len() {
+            let phase = self.atlas_phase(held, at)?;
+            let t = &mut self.textures[at];
+            let rgba = t.rgba_bytes();
+            ensure!(
+                phase
+                    <= budget.min(if t.size.into_iter().all(|n| n <= 2048) {
+                        ATLAS_2K_BYTES
+                    } else {
+                        ATLAS_4K_BYTES
+                    }),
+                "landmark atlas actual worker envelope"
+            );
+            let mut reader = image::ImageReader::with_format(
+                std::io::Cursor::new(&t.jpeg),
+                image::ImageFormat::Jpeg,
+            );
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(t.size[0]);
+            limits.max_image_height = Some(t.size[1]);
+            limits.max_alloc = Some((4 * rgba) as u64);
+            reader.limits(limits);
+            let decoded = reader.decode().context("actual landmark JPEG")?;
+            ensure!(
+                [decoded.width(), decoded.height()] == t.size
+                    && decoded.color() == image::ColorType::Rgb8,
+                "actual three-channel landmark JPEG output"
+            );
+            let pixels = decoded.into_rgb8().into_raw();
+            ensure!(
+                pixels.len() == t.rgb_bytes() && pixels.capacity() <= t.rgb_bytes(),
+                "landmark retained RGB8 allocation"
+            );
+            t.rgb8 = Some(pixels);
+            self.preparation_bytes = self.preparation_bytes.max(phase);
+        }
         Ok(())
     }
-    pub fn atlas_preparation_bytes(&self, held: usize) -> Result<usize> {
-        let rgba = self.texture.rgba_bytes();
-        let phase = self
-            .retained_bytes()
+    fn atlas_phase(&self, held: usize, at: usize) -> Result<usize> {
+        let t = self
+            .textures
+            .get(at)
+            .context("landmark actual atlas ordinal")?;
+        self.retained_bytes()
             .checked_add(held)
-            .and_then(|n| n.checked_add(2 * self.texture.jpeg.len()))
-            // Pinned image0.25.8/zune-jpeg0.4.21: input copy, baseline
-            // component/row scratch, RGB output and simultaneous RGBA output.
-            .and_then(|n| n.checked_add(4 * rgba + 64 * 1024))
-            .context("landmark atlas preparation overflow")?;
-        Ok(phase)
+            .and_then(|n| n.checked_add(2 * t.jpeg.len()))
+            .and_then(|n| n.checked_add(4 * t.rgba_bytes() + 64 * 1024))
+            .context("landmark atlas preparation overflow")
+    }
+    pub fn atlas_preparation_bytes(&self, held: usize) -> Result<usize> {
+        ensure!(!self.textures.is_empty(), "landmark atlas bank absent");
+        (0..self.textures.len()).try_fold(0, |peak, i| Ok(peak.max(self.atlas_phase(held, i)?)))
+    }
+    pub fn atlases_ready(&self) -> bool {
+        !self.textures.is_empty()
+            && self.textures.len() <= MAX_TEXTURES
+            && self
+                .textures
+                .iter()
+                .all(|t| t.rgb8.as_ref().is_some_and(|p| p.len() == t.rgb_bytes()))
+    }
+    pub fn texture_double_sided(&self, at: usize) -> bool {
+        self.primitives
+            .iter()
+            .find(|p| p.texture as usize == at)
+            .is_some_and(Primitive::double_sided)
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
@@ -475,24 +585,29 @@ impl Prepared {
             + self.vertices.capacity() * size_of::<Attributes>()
             + self.positions.capacity() * 24
             + self.triangles.capacity() * 12
-            + self.texture.jpeg.capacity()
-            + self.texture.rgb8.as_ref().map_or(0, Vec::capacity)
+            + self.primitives.capacity() * size_of::<Primitive>()
+            + self.textures.capacity() * size_of::<Texture>()
+            + self
+                .textures
+                .iter()
+                .map(|t| t.jpeg.capacity() + t.rgb8.as_ref().map_or(0, Vec::capacity))
+                .sum::<usize>()
             + self.roofs.retained_bytes()
             - size_of::<LandmarkRoofs>()
             + 2 * size_of::<usize>()
     }
-    /// Retained GPU page plus its actual level-zero queue staging overlap.
-    /// The four-byte mip uniform remains live through the same submission.
-    pub fn upload_bytes(&self) -> usize {
-        self.gpu_bytes() + self.texture.rgba_bytes() + 4
-    }
     pub fn gpu_bytes(&self) -> usize {
         self.vertices.len() * size_of::<Vertex>()
             + self.triangles.len() * 12
-            + self.texture.mip_bytes()
-            + 16 // immutable per-model Source style uniform
+            + self.textures.iter().map(Texture::mip_bytes).sum::<usize>()
+            + self.textures.len() * 16
+    }
+    /// Retained GPU plus every level0 Queue overlap and one shared mip uniform.
+    pub fn upload_bytes(&self) -> usize {
+        self.gpu_bytes() + self.textures.iter().map(Texture::rgba_bytes).sum::<usize>() + 4
     }
 }
+
 fn number(v: &Value) -> Result<usize> {
     usize::try_from(v.as_u64().context("landmark integer")?).context("landmark integer overflow")
 }

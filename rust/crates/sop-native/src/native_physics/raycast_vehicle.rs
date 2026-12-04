@@ -36,6 +36,12 @@ use rapier3d_f64::pipeline::{PhysicsWorld, QueryFilter};
 
 /// Number of authored wheels owned by one vehicle.
 pub const WHEEL_COUNT: usize = 4;
+/// Source post/root-circle gameplay proxies have horizontal contacts only.
+/// They are never physical wheel/ground support. No body identity is encoded.
+pub(super) const SOURCE_ROOT_PROXY_TAG: u64 = 0x534f5054524f4f54;
+pub(super) fn support_collider(_: ColliderHandle, collider: &rapier3d_f64::geometry::Collider) -> bool {
+    (collider.user_data >> 64) as u64 != SOURCE_ROOT_PROXY_TAG
+}
 /// The only accepted controller timestep. The world's `integration_parameters.dt`
 /// must equal it as well, so the controller impulses match the caller's step.
 pub const FIXED_DT: f64 = 1.0 / 60.0;
@@ -512,7 +518,7 @@ impl RaycastVehicle {
             }
         }
 
-        let filter = QueryFilter::default().exclude_rigid_body(self.chassis);
+        let filter = QueryFilter::default().exclude_rigid_body(self.chassis).predicate(&support_collider);
         let queries = world.broad_phase.as_query_pipeline_mut(
             world.narrow_phase.query_dispatcher(),
             &mut world.bodies,

@@ -1,14 +1,18 @@
 //! Canonical broadleaf wood and Source small-tree pivot falls in the same Scene.
 //! Rapier owns car response; Source owns the once-only snap, damage and tree pose.
-//! Shrub/conifer destruction and wind deformation remain required separately.
+//! Source conifers/shrubs keep their horizontal root contact and fall/flatten rules.
+//! Wind deformation remains a separate presentation follow-on.
 use super::*;
 use rapier3d_f64::{
     math::Vector,
     prelude::{Collider, ColliderBuilder, ColliderHandle},
 };
 use sop_world::models::standing_trees::PreparedTrees;
+pub(super) mod root_proxy;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod variant_tests;
 
 // Full local road/rail peers can require more than the original two-tree MVP.
 // R35 manual receipt1796345788225-27060 reaches a genuine third required tree.
@@ -20,6 +24,7 @@ const TRIANGLES: usize = 64;
 const SOURCE_RADIUS: f64 = 0.086;
 const WOOD_COUNTS: [(usize, usize); 2] = [(840, 1080), (1140, 1456)];
 fn wood_shape_bytes(kind: usize) -> usize {
+    if kind>=2{return root_proxy::SHAPE_BYTES;}
     let (v, t) = WOOD_COUNTS[kind];
     v * 48 + t * 256 + 4096
 }
@@ -151,6 +156,8 @@ enum TreeNeed {
     Unsupported,
     Required(usize),
 }
+#[derive(Clone,Copy)]
+struct RootPolicy {ground:f64,reach:Option<f64>}
 struct BodyQuery<'a> {
     bodies: &'a [Option<Bounds>],
     half_x: f64,
@@ -216,6 +223,7 @@ fn required_tree(
     i: usize,
     query: &BodyQuery<'_>,
     work: &mut usize,
+    ground: Option<RootPolicy>,
 ) -> Result<TreeNeed, Error> {
     let broadleaf = trees
         .count()
@@ -240,7 +248,9 @@ fn required_tree(
         f64::from(matrix[10]),
     )
     .length();
-    let radius = (0.35 + 0.06 * crown).max(SOURCE_RADIUS * (crown + other));
+    let root_kind=i>=broadleaf+trees.big;
+    let source_circle=0.35+0.06*crown;
+    let radius = if root_kind {ground.and_then(|p|p.reach).unwrap_or(source_circle)}else{source_circle.max(SOURCE_RADIUS * (crown + other))};
     let kind = usize::from(i >= broadleaf);
     // Source room-fit can collapse a retained big-tree row to exact zero
     // scale. Its authored grid circle still exists; do not feed a nonexistent
@@ -277,6 +287,10 @@ fn required_tree(
     }
     if !near && !possible_upper {
         return Ok(TreeNeed::Unused);
+    }
+    if root_kind {
+        let Some(g)=ground.map(|p|p.ground).filter(|g|g.is_finite()) else {return Ok(TreeNeed::Unsupported);};
+        return Ok(if bodies.iter().flatten().any(|b|b.horizontal(x,z,radius)&&b.min.y<=g+2.5&&b.max.y>=g-2.5){TreeNeed::Required(if i<trees.count()-trees.conifers {2}else{3})}else{TreeNeed::Unused});
     }
     let mut needed = false;
     if possible_upper {
@@ -752,10 +766,12 @@ impl Installed {
                 f64::from(self.matrix[2]),
             )
             .length();
-            let same_kind = if self.kind == 0 {
-                self.ordinal < broadleaf && crown >= 0.5
-            } else {
-                self.ordinal >= broadleaf && self.ordinal < broadleaf + t.big
+            let same_kind = match self.kind {
+                0=>self.ordinal<broadleaf&&crown>=0.5,
+                1=>self.ordinal>=broadleaf&&self.ordinal<broadleaf+t.big,
+                2=>self.ordinal>=broadleaf+t.big&&self.ordinal<t.count()-t.conifers,
+                3=>self.ordinal>=t.count()-t.conifers&&self.ordinal<t.count(),
+                _=>false,
             };
             same_kind
                 && s.instances
@@ -803,6 +819,7 @@ pub struct TreeKnock {
     pub mass: f64,
     pub point: [f64; 3],
     pub give: f64,
+    pub flat: bool,
     pub by: Option<sop_core::city_identity::CityActorId>,
 }
 pub(super) struct Trunks {
@@ -900,13 +917,13 @@ impl Trunks {
             let s = self.slots[i].as_mut().unwrap();
             let mut give = None;
             if let Some(standing) = &s.world.standing
-                && let Some(rule) = standing.breakable_broadleaf(s.ordinal)
+                && let Some(rule) = standing.breakable(s.ordinal)
                 && speed > rule.tough
                 && !standing.down(s.ordinal)
             {
                 // The selected genuine solver point/closing speed is the sole
                 // contact witness. No second car shove or legacy bump runs.
-                if standing.snap_broadleaf(s.ordinal, direction) {
+                if standing.snap(s.ordinal, direction) {
                     s.fall_s = Some(0.);
                     self.knocks[i] = Some(TreeKnock {
                         epoch: stamp.0,
@@ -914,8 +931,8 @@ impl Trunks {
                         ordinal: s.ordinal,
                         digest: s.digest,
                         sequence: stamp.1,
-                        speed: speed * 0.8,
-                        mass: 300.,
+                        speed: speed * if rule.flat {0.5}else{0.8},
+                        mass: if rule.flat {60.}else{300.},
                         point: [
                             f64::from(s.matrix[12]),
                             standing
@@ -924,6 +941,7 @@ impl Trunks {
                             f64::from(s.matrix[14]),
                         ],
                         give: rule.give,
+                        flat: rule.flat,
                         by,
                     });
                     self.snapped += 1;
@@ -983,7 +1001,7 @@ impl Trunks {
                 .as_ref()
                 .and_then(|trees| trees.rest_matrix(s.ordinal))
                 .expect("preflighted same Source tree ordinal");
-            let rise = f64::from(matrix[13]) - f64::from(s.matrix[13]);
+            let rise = if s.kind>=2 {world.standing.as_ref().and_then(|t|t.ground(s.ordinal)).expect("preflighted Source ground")-s.world.standing.as_ref().and_then(|t|t.ground(s.ordinal)).expect("retained Source ground")}else{f64::from(matrix[13]) - f64::from(s.matrix[13])};
             if rise != 0.
                 && let Some(handle) = s.collider
             {
@@ -999,6 +1017,7 @@ impl Trunks {
                 );
                 moved = true;
             }
+            if s.kind>=2 && let Some(handle)=s.collider {backend.world.colliders[handle].user_data=root_proxy::tag(world.standing.as_ref().and_then(|t|t.ground(s.ordinal)).expect("preflighted Source ground"));}
             s.matrix = matrix;
             s.ticket = new;
             s.world = world.clone();
@@ -1030,8 +1049,8 @@ impl Trunks {
             "shared_model_bytes":self.source.retained_bytes(),"shared_model_counted_by":"App.standing_source","wait":self.wait,
             "installed":self.installed,"retired":self.retired,"solved":self.solved,"contacts":self.contacts,"last_wall":self.last_wall,
             "receipt":"selected_solver_point_normal_impulse; existing max Wall notification",
-            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":if s.collider.is_some(){wood_shape_bytes(s.kind)}else{0},"fall_s":s.fall_s})).collect::<Vec<_>>(),
-            "wind_deformation":false,"upper_wood":true,"falling":self.slots.iter().flatten().any(|s|s.fall_s.is_some_and(|t|t<1.2)),"destruction":true,"knocks":self.knocks,"snapped":self.snapped,"last_snap":self.last_snap})
+            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":if s.collider.is_some(){wood_shape_bytes(s.kind)}else{0},"fall_s":s.fall_s,"source_kind":s.world.standing.as_ref().and_then(|t|t.source_kind(s.ordinal)),"horizontal_source_proxy":s.kind>=2})).collect::<Vec<_>>(),
+            "source_root_contact":true,"wind_deformation":false,"upper_wood":true,"falling":self.slots.iter().flatten().any(|s|s.fall_s.is_some_and(|t|t<1.2)),"destruction":true,"knocks":self.knocks,"snapped":self.snapped,"last_snap":self.last_snap})
     }
 }
 impl Scene {
@@ -1217,7 +1236,8 @@ impl Scene {
             let trees = &standing.instances;
             for (i, &matrix) in trees.matrices.iter().enumerate() {
                 if standing.down(i){continue;}
-                let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work).inspect_err(|error|{tracing::error!(?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),"standing Source query refused");})?;
+                let root_policy=if i>=trees.count()-trees.shrubs-trees.conifers {standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
+                let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{tracing::error!(?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),"standing Source query refused");})?;
                 let kind=match need{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
                 let year=*trees.yearly.get(i).ok_or(Error::Invalid)?;
                 if count == CAPACITY {
@@ -1279,6 +1299,7 @@ impl Scene {
                     .any(|s| s.matches(c, &self.chunks))
             })
             .map(|c| {
+                if c.kind>=2 {return 1;}
                 bank.templates[c.kind].wood_vertices.len()
                     + VERTICES
                     + source.parts()[c.kind + 4].count as usize / 3
@@ -1342,7 +1363,7 @@ impl Scene {
                 .ok_or(Error::Invalid)?;
             *output = Some((
                 *c,
-                bank.templates[c.kind].cook(
+                if c.kind>=2 {root_proxy::cook(standing,c.ordinal)?}else{bank.templates[c.kind].cook(
                     source,
                     c,
                     *standing
@@ -1350,7 +1371,7 @@ impl Scene {
                         .outlines
                         .get(c.ordinal)
                         .ok_or(Error::Invalid)?,
-                )?,
+                )?},
             ));
         }
         // Independent cold retirement only for shapes proven clear of every

@@ -38,7 +38,7 @@ async function sourceIgnition(c){
    const blaze=p.fire.fires.blazes.find(b=>b.key==='Original'&&b.blaze.fuse>=0);
    if(blaze&&p.fire.fires.ignitions>baseline){assert(p.game.car.damage>=90&&p.game.collisions>0,'Source ignition lacks genuine accumulated collision damage');
     Object.assign(receipt,{epoch:p.physics.epoch,step:p.physics.scene.steps,point:[p.game.car.x,p.game.car.y],damage:p.game.car.damage,collisions:p.game.collisions,fuse:blaze.blaze.fuse});throw stop;}return p;
-  },mark:(label,p)=>c.mark('fire-setup-'+label,p)},{twoStars:true});
+  },mark:(label,p)=>c.mark('fire-setup-'+label,p)},{twoStars:true,trafficBackoff:true});
  }catch(error){if(error!==stop)throw error;}
  assert(receipt.step,'ordinary route did not produce Source ignition');c.mark('fire-real-source-ignition',await c.call({op:'status'}));return receipt;
 }

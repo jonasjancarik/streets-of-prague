@@ -127,7 +127,7 @@ fn actual_weir_pair_credit() -> Result<()> {
                     );
                     assert!(
                         bank.retained_bytes() <= OUTPUT_BYTES
-                            && bank.stats.work <= WORK
+                            && bank.stats.work <= super::weir::WORK
                             && bank.stats.preparation_peak <= PREPARATION_BYTES
                     );
                     if id == TileId(2, 1) || id == TileId(2, 2) {

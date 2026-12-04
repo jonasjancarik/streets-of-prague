@@ -274,6 +274,7 @@ pub enum Command {
     Bus { key:BusKey },
     Funicular{key:TramKey},
     Ferry{key:TramKey},
+    Boat{key:TramKey},
     Photo { #[serde(flatten)] action: PhotoAction },
     /// Input-only native wheel harness, browser positive-down CSS pixels.
     Wheel { delta_y: f64 },

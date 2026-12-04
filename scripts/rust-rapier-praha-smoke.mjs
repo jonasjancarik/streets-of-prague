@@ -151,7 +151,7 @@ export async function main(argv,scenario=null){
   // Semantic refusals are not pending IO: surface them on a held step too.
   // Keep the generic fixed stepper's real ground/preparation retry policy.
   const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true}),step=fixed.step;
-  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,medical:s.medical,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk});}
+  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,medical:s.medical,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);
       let expected=sceneHomes.get(s.physics.epoch);

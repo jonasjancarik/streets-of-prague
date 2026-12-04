@@ -1,5 +1,6 @@
 //! The existing uncompressed cars.glb hatch and figures.glb foreground avatar.
 //! Static geometry stays resident; only a compact skeleton palette changes per frame.
+pub mod boats;
 use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};
 use std::sync::Arc;

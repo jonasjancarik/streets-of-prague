@@ -14,47 +14,8 @@ pub struct View<'a, G> {
 const RADIUS: f64 = 0.05;
 impl<G: Ground> View<'_, G> {
     pub fn blocked(&self, p: [f64; 3]) -> bool {
-        if !p.into_iter().all(f64::is_finite) {
+        if surface_blocked(self.world, p) {
             return true;
-        }
-        let (x, y) = (p[0], -p[2]);
-        if !self
-            .world
-            .ready_region([[x - RADIUS, y - RADIUS], [x + RADIUS, y + RADIUS]])
-        {
-            return true;
-        }
-        match self.world.water_at(x, y) {
-            None => return true,
-            Some(false) => {
-                if self.world.solid(x, y) {
-                    return true;
-                }
-            }
-            Some(true) => {
-                let water = self.world.water_height(x, y);
-                let terrain = self.world.terrain_height(x, y);
-                let roof = self.world.rooftop_at(x, y);
-                if !water.is_finite()
-                    || !terrain.is_finite()
-                    || roof.is_nan()
-                    || p[1] <= water.max(terrain) + RADIUS
-                    || roof >= p[1] - RADIUS
-                {
-                    return true;
-                }
-                // ground.ts's authored1.2m bridge fascia/slab: the surface is
-                // not an infinite vertical camera wall over the river.
-                let mut hit = false;
-                self.world.each_level(x, y, &mut |level, h| {
-                    if level > 0 {
-                        hit |= !h.is_finite() || (p[1] >= h - 1.2 - RADIUS && p[1] <= h + RADIUS);
-                    }
-                });
-                if hit {
-                    return true;
-                }
-            }
         }
         for (id, pose) in self.owner.poses() {
             if let Some(z) = pose.z {
@@ -87,30 +48,16 @@ impl<G: Ground> View<'_, G> {
         false
     }
     fn page(&self, page: usize, root: glam::DMat4, p: [f64; 3]) -> bool {
-        let p = root.inverse().transform_point3(glam::DVec3::from_array(p));
-        let bounds = self.model.metadata.models[page].bounds;
-        if (0..3).any(|a| p[a] < bounds[0][a] - RADIUS || p[a] > bounds[1][a] + RADIUS) {
-            return false;
-        }
-        let range = &self.model.ranges[page];
-        self.model.indices[range.indices.start as usize..range.indices.end as usize]
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .any(|ids| {
-                let tri = ids.map(|i| {
-                    position(&self.model.vertices[range.vertices.start as usize + i as usize])
-                });
-                if (0..3).any(|a| {
-                    tri.iter().map(|q| q[a]).fold(f64::INFINITY, f64::min) > p[a] + RADIUS
-                        || tri.iter().map(|q| q[a]).fold(f64::NEG_INFINITY, f64::max)
-                            < p[a] - RADIUS
-                }) {
-                    return false;
-                }
-                distance_triangle(p, tri) <= RADIUS * RADIUS
-            })
+        page_blocked(
+            &self.model.vertices,
+            &self.model.indices,
+            &self.model.ranges[page],
+            self.model.metadata.models[page].bounds,
+            root,
+            p,
+        )
     }
+
     /// Validate the actual eye too. View changes can interpolate through the
     /// awning even when both endpoint XY footprints are clear.
     pub fn clamp(&self, mut camera: Camera) -> Option<Camera> {
@@ -237,4 +184,75 @@ impl<G: Ground> Ground for View<'_, G> {
     fn cell_at(&self, x: f64, y: f64, _l: i32, _z: f64) -> u8 {
         self.base_cell(x, y)
     }
+}
+
+/// The unchanged land raster and the actual water/bridge/roof volume.
+pub(super) fn surface_blocked(world: &impl Ground, p: [f64; 3]) -> bool {
+    if !p.into_iter().all(f64::is_finite) {
+        return true;
+    }
+    let (x, y) = (p[0], -p[2]);
+    if !world.ready_region([[x - RADIUS, y - RADIUS], [x + RADIUS, y + RADIUS]]) {
+        return true;
+    }
+    match world.water_at(x, y) {
+        None => return true,
+        Some(false) => {
+            if world.solid(x, y) {
+                return true;
+            }
+        }
+        Some(true) => {
+            let water = world.water_height(x, y);
+            let terrain = world.terrain_height(x, y);
+            let roof = world.rooftop_at(x, y);
+            if !water.is_finite()
+                || !terrain.is_finite()
+                || roof.is_nan()
+                || p[1] <= water.max(terrain) + RADIUS
+                || roof >= p[1] - RADIUS
+            {
+                return true;
+            }
+            // ground.ts's authored1.2m bridge fascia/slab: the surface is
+            // not an infinite vertical camera wall over the river.
+            let mut hit = false;
+            world.each_level(x, y, &mut |level, h| {
+                if level > 0 {
+                    hit |= !h.is_finite() || (p[1] >= h - 1.2 - RADIUS && p[1] <= h + RADIUS);
+                }
+            });
+            if hit {
+                return true;
+            }
+        }
+    }
+    false
+}
+pub(super) fn page_blocked(
+    vertices: &[Vertex],
+    indices: &[u32],
+    range: &sop_world::models::ferry_service::Ranges,
+    bounds: [[f64; 3]; 2],
+    root: glam::DMat4,
+    p: [f64; 3],
+) -> bool {
+    let p = root.inverse().transform_point3(glam::DVec3::from_array(p));
+    if (0..3).any(|a| p[a] < bounds[0][a] - RADIUS || p[a] > bounds[1][a] + RADIUS) {
+        return false;
+    }
+    indices[range.indices.start as usize..range.indices.end as usize]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .any(|ids| {
+            let tri = ids.map(|i| position(&vertices[range.vertices.start as usize + i as usize]));
+            if (0..3).any(|a| {
+                tri.iter().map(|q| q[a]).fold(f64::INFINITY, f64::min) > p[a] + RADIUS
+                    || tri.iter().map(|q| q[a]).fold(f64::NEG_INFINITY, f64::max) < p[a] - RADIUS
+            }) {
+                return false;
+            }
+            distance_triangle(p, tri) <= RADIUS * RADIUS
+        })
 }

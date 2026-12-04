@@ -625,7 +625,10 @@ impl Streaming {
                 },
                 city,
                 options,
-                |tile| self.rider_support.is_some() && self.cache.playable(tile),
+                // GPU reset retains these accepted CPU/collision payloads while
+                // Coarse/Fine becomes Collision. Their actual current actors
+                // must keep the same support ticket until reupload completes.
+                |tile| self.rider_support.is_some() && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
             if let Some(p)=physics.as_deref() {
                 for needed in p.demands() {
@@ -1248,7 +1251,7 @@ fn actor_demands_with_current_support(
                             priority: tier,
                             // A held Source prefix still owes Population's
                             // support tracking for these actual current actors.
-                            // Keep only already-playable current support; far
+                            // Keep only already-prepared current support; far
                             // unknown bodies and predicted tiles stay optional.
                             required: tier == 1500 && retain_current(tile),
                         });
@@ -1338,6 +1341,9 @@ pub enum GroundView<'a> {
     Stream(&'a Streaming),
 }
 impl<'a> GroundView<'a> {
+    pub fn boat_waters(&self)->BoatWaters<'_,'a>{BoatWaters{ground:self}}
+    fn boat_world(&self,x:f64,y:f64)->Option<&World>{match self{Self::Stream(s)=>s.world(x,y),Self::Bounded(w)=>{let b=w.bounds;(x>=b[0]&&y>=b[1]&&x<b[2]&&y<b[3]).then_some(*w)}}}
+
     pub fn new(bounded: &'a World, stream: Option<&'a Streaming>) -> Self {
         stream.map_or(Self::Bounded(bounded), Self::Stream)
     }
@@ -1566,6 +1572,16 @@ impl Streaming {
      self.close = state;
      result
  }
+}
+
+/// Borrow actual coverage and the same live collision overlays as walking.
+pub struct BoatWaters<'a,'b>{ground:&'a GroundView<'b>}
+impl sop_core::boats::Waters for BoatWaters<'_,'_>{
+ fn water_at(&self,x:f64,y:f64)->Option<bool>{self.ground.water_at(x,y)}
+ fn terrain_at(&self,x:f64,y:f64,water:bool)->f64{if !self.ground.ready(x,y){return f64::NAN}
+ if water{self.ground.water_height(x,y)}else{self.ground.terrain_height(x,y)}}
+ fn cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{self.ground.cell_at(x,y,level,z)}
+ fn fences_block(&self,x:f64,y:f64,r:f64,up:f64)->bool{sop_world::models::boats::WaterView{world:|x,y|self.ground.boat_world(x,y)}.fences_block(x,y,r,up)}
 }
 
 #[cfg(test)]
@@ -1797,7 +1813,7 @@ mod tests {
             let mut rows = actor_demands_with_current_support(
                 &coverage, &game, view(),
                 [([450.,50.],[550.,50.]),([650.,50.],[650.,50.])],
-                local(), |tile| cache.playable(tile),
+                local(), |tile| cache.resident(tile).is_some_and(|r|r.payload.is_some()),
             ).unwrap();
             // Same mandatory-residency pruning as a real held contact.
             rows.push(Demand { tile: TileId(2,0), priority: 0, required: true });
@@ -1812,6 +1828,14 @@ mod tests {
             assert!(cache.resident(TileId(5,0)).is_none(), "known prediction is still optional");
             assert!(cache.resident(TileId(6,0)).is_none(), "unknown actors do not acquire a hold");
         }
+        // Device loss must not prune a current actor's already accepted floor.
+        cache.reset_render();
+        assert!(!cache.playable(floor.tile));
+        assert!(cache.resident(floor.tile).unwrap().payload.is_some());
+        let retired = cache.reconcile(held(&cache)).unwrap();
+        assert!(!retired.contains(&floor));
+        assert_eq!(cache.resident(floor.tile).unwrap().ticket, floor);
+        assert!(cache.coarse_ready(floor,1));
         for ticket in cache.requests() {
             assert_eq!(ticket.tile, TileId(2,0));
             assert!(cache.finish(ticket, Ok(((),1))));

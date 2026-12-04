@@ -34,6 +34,7 @@ pub struct LandmarkUploadStatus {
     completed: usize,
     total: usize,
     debited: usize,
+    image: usize,
 }
 
 pub const PAGE_ALLOWANCE: usize = sop_world::landmarks::PAGE_ALLOWANCE;
@@ -42,6 +43,7 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     pipeline: wgpu::RenderPipeline,
+    double_pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     cut: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -54,11 +56,14 @@ pub(crate) struct GpuModel {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
-    _texture: wgpu::Texture,
-    style: wgpu::Buffer,
-    bind: wgpu::BindGroup,
+    images: Vec<GpuImage>,
     bounds: [[f32; 3]; 2],
     texture_bytes: u64,
+}
+pub(crate) struct GpuImage {
+    texture: wgpu::Texture,
+    style: wgpu::Buffer,
+    bind: wgpu::BindGroup,
 }
 impl GpuModel {
     pub(crate) fn bytes(&self) -> u64 {
@@ -67,7 +72,7 @@ impl GpuModel {
     pub(crate) fn buffer_bytes(&self) -> u64 {
         self.vertices.size()
             + self.indices.size()
-            + self.style.size()
+            + self.images.iter().map(|t| t.style.size()).sum::<u64>()
             + self.upload.as_ref().map_or(0, |p| p.uniform_bytes())
     }
     pub(crate) fn texture_bytes(&self) -> u64 {
@@ -148,19 +153,32 @@ impl Ready {
         matrix: [[f32; 4]; 4],
         stats: &mut crate::diagnostics::DrawStats,
     ) {
-        pass.set_pipeline(&self.pipeline);
         for model in models {
             if !model.visible(matrix) {
                 stats.landmark_culled += 1;
                 continue;
             }
-            pass.set_bind_group(1, &model.bind, &[]);
+            let Some(source) = model.source.upgrade() else {
+                continue;
+            };
             pass.set_vertex_buffer(0, model.vertices.slice(..));
             pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..model.count, 0, 0..1);
-            stats.landmark_draws += 1;
-            stats.landmark_triangles += u64::from(model.count) / 3;
-            stats.triangles += u64::from(model.count) / 3;
+            for part in &source.model.primitives {
+                pass.set_pipeline(if part.double_sided() {
+                    &self.double_pipeline
+                } else {
+                    &self.pipeline
+                });
+                pass.set_bind_group(1, &model.images[part.texture as usize].bind, &[]);
+                pass.draw_indexed(
+                    part.first_triangle * 3..(part.first_triangle + part.triangles) * 3,
+                    0,
+                    0..1,
+                );
+                stats.landmark_draws += 1;
+                stats.landmark_triangles += u64::from(part.triangles);
+                stats.triangles += u64::from(part.triangles);
+            }
         }
     }
 }
@@ -281,49 +299,52 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             });
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("authored landmark opaque HDR"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: 32,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &attrs,
-                    })],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs_landmark"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: crate::source_scene::SCENE_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: Some(wgpu::Face::Back),
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: samples,
-                    ..Default::default()
-                },
-                multiview_mask: None,
-                cache: None,
-            });
+        let make_pipeline = |cull_mode| {
+            self.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("authored landmark opaque HDR"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs_main"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: 32,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &attrs,
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_landmark"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: crate::source_scene::SCENE_FORMAT,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+        };
+        let pipeline = make_pipeline(Some(wgpu::Face::Back));
+        let double_pipeline = make_pipeline(None);
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -344,6 +365,7 @@ impl crate::Renderer {
             shared: shared.token.clone(),
             samples,
             pipeline,
+            double_pipeline,
             layout,
             cut,
             sampler,
@@ -366,7 +388,10 @@ impl crate::Renderer {
                         + p.landmarks.capacity() * std::mem::size_of::<GpuModel>()
                         + p.landmarks
                             .iter()
-                            .map(|m| m.upload.as_ref().map_or(0, |u| u.cpu_bytes()))
+                            .map(|m| {
+                                m.images.capacity() * std::mem::size_of::<GpuImage>()
+                                    + m.upload.as_ref().map_or(0, |u| u.cpu_bytes())
+                            })
                             .sum::<usize>(),
                     ticket,
                     ready: p.ready,
@@ -379,12 +404,13 @@ impl crate::Renderer {
                             indices: m.count,
                             bytes: m.bytes(),
                             upload: m.upload.as_ref().map(|u| {
-                                let (phase, completed, total, debited) = u.status();
+                                let (phase, completed, total, debited, image) = u.status();
                                 LandmarkUploadStatus {
                                     phase,
                                     completed,
                                     total,
                                     debited,
+                                    image,
                                 }
                             }),
                         })
@@ -497,7 +523,7 @@ impl crate::Renderer {
             "landmark actual current upload owner/order"
         );
         if page.landmarks.len() == at {
-            if *left < 20 {
+            if *left < source.model.textures.len() * 16 + 4 {
                 return Ok(false);
             }
             let model = self.begin_landmark_model(ticket, world, source)?;
@@ -516,7 +542,10 @@ impl crate::Renderer {
             + page
                 .landmarks
                 .iter()
-                .map(|m| m.upload.as_ref().map_or(0, |u| u.cpu_bytes()))
+                .map(|m| {
+                    m.images.capacity() * std::mem::size_of::<GpuImage>()
+                        + m.upload.as_ref().map_or(0, |u| u.cpu_bytes())
+                })
                 .sum::<usize>();
         ensure!(
             metadata + 128 <= world.landmarks.replacements.len() * PAGE_ALLOWANCE,
@@ -543,112 +572,117 @@ impl crate::Renderer {
         let kit = self
             .native_landmarks
             .as_ref()
-            .context("landmark pipeline not prepared")?;
+            .context("landmark pipeline absent")?;
         kit.check(self)?;
-        ensure!(
-            source.tile == ticket.tile && source.model.owns(&world.index),
-            "landmark current Source map/ticket"
-        );
         let model = &source.model;
-        let pixels = model
-            .texture
-            .rgb8
-            .as_ref()
-            .context("landmark actual decoded atlas")?;
         ensure!(
-            pixels.len() == model.texture.rgb_bytes()
-                && model
-                    .texture
-                    .size
-                    .into_iter()
-                    .all(|n| n <= self.device.limits().max_texture_dimension_2d),
-            "landmark actual texture resource limits"
+            source.tile == ticket.tile && model.owns(&world.index) && model.atlases_ready(),
+            "landmark actual map/ticket/atlas bank"
+        );
+        ensure!(
+            model
+                .textures
+                .iter()
+                .flat_map(|t| t.size)
+                .all(|n| n <= self.device.limits().max_texture_dimension_2d),
+            "landmark actual texture limits"
+        );
+        let vertex_bytes = model.vertices.len() * 32;
+        let index_bytes = model.triangles.len() * 12;
+        ensure!(
+            vertex_bytes > 0
+                && vertex_bytes as u64 <= self.device.limits().max_buffer_size
+                && index_bytes > 0
+                && index_bytes as u64 <= self.device.limits().max_buffer_size,
+            "landmark actual buffer limits"
         );
         self.poll_device_loss()?;
-        // The already cache-charged GPU buffer is its own mapped cold upload
-        // target. Reconstruct one32B vertex on the stack, avoiding an uncharged
-        // full display-position Vec during initial upload and device recovery.
-        let bytes = model
-            .vertices
-            .len()
-            .checked_mul(32)
-            .context("landmark vertex upload size overflow")?;
-        ensure!(
-            bytes != 0 && bytes as u64 <= self.device.limits().max_buffer_size,
-            "landmark vertex upload device bound"
-        );
         let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("authored landmark vertices"),
-            size: bytes as u64,
+            label: Some("private landmark vertices"),
+            size: vertex_bytes as u64,
             usage: wgpu::BufferUsages::VERTEX,
             mapped_at_creation: true,
         });
         let indices = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("private landmark original indices"),
-            size: (model.triangles.len() * 12) as u64,
+            label: Some("private landmark indices"),
+            size: index_bytes as u64,
             usage: wgpu::BufferUsages::INDEX,
             mapped_at_creation: true,
         });
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("private Source landmark atlas"),
-            size: wgpu::Extent3d {
-                width: model.texture.size[0],
-                height: model.texture.size[1],
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 32
-                - model.texture.size[0]
-                    .max(model.texture.size[1])
-                    .leading_zeros(),
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: crate::building_plaster_mips::USAGES,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
-        let style = crate::buffer_upload::create(
+        let mut images = Vec::new();
+        images.try_reserve_exact(model.textures.len())?;
+        for (at, image) in model.textures.iter().enumerate() {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("private Source landmark image"),
+                size: wgpu::Extent3d {
+                    width: image.size[0],
+                    height: image.size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 32 - image.size[0].max(image.size[1]).leading_zeros(),
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: crate::building_plaster_mips::USAGES,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let style = crate::buffer_upload::create(
+                &self.device,
+                "static Source landmark material",
+                bytemuck::cast_slice(&[
+                    model.style as u32,
+                    u32::from(model.texture_double_sided(at)),
+                    0,
+                    0,
+                ]),
+                wgpu::BufferUsages::UNIFORM,
+            )?;
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("actual Source landmark image"),
+                layout: &kit.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&kit.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: kit.cut.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: style.as_entire_binding(),
+                    },
+                ],
+            });
+            images.push(GpuImage {
+                texture,
+                style,
+                bind,
+            });
+        }
+        let pending = upload::Upload::new(
             &self.device,
-            "static Source landmark style",
-            bytemuck::cast_slice(&[model.style as u32, 0, 0, 0]),
-            wgpu::BufferUsages::UNIFORM,
+            model,
+            images.capacity() * std::mem::size_of::<GpuImage>(),
         )?;
-        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("whole authored landmark atlas"),
-            layout: &kit.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&kit.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: kit.cut.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: style.as_entire_binding(),
-                },
-            ],
-        });
         self.poll_device_loss()?;
         Ok(GpuModel {
-            upload: Some(Box::new(upload::Upload::new(&self.device, model)?)),
+            upload: Some(Box::new(pending)),
             ticket,
             source: Arc::downgrade(source),
             world: Arc::downgrade(world),
             vertices,
             indices,
             count: u32::try_from(model.triangles.len() * 3)?,
-            _texture: texture,
-            style,
-            bind,
+            images,
             bounds: model.bounds.map(|p| p.map(|v| v as f32)),
-            texture_bytes: model.texture.mip_bytes() as u64,
+            texture_bytes: model.textures.iter().map(|t| t.mip_bytes() as u64).sum(),
         })
     }
 }

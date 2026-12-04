@@ -98,6 +98,10 @@ impl App {
             ground: f32,
             radius: f32,
             kind: usize,
+            source_kind:u8,
+            down:bool,
+            matrix:[f32;16],
+            breakable:Option<sop_world::standing_trees::Breakable>,
             distance: f64,
         }
         let mut nearest: [Option<Sample>; 8] = [None; 8];
@@ -112,8 +116,6 @@ impl App {
                 for (i, m) in t.instances.matrices.iter().enumerate() {
                     let distance = (f64::from(m[12]) - self.game.walker.x)
                         .hypot(-f64::from(m[14]) - self.game.walker.y);
-                    let unit = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).sqrt();
-                    let stem = (t.instances.yearly[i] / 4.).floor() / 128.;
                     let kind = if i < t.stats.broadleaf {
                         0
                     } else if i < t.stats.broadleaf + t.stats.big {
@@ -127,9 +129,13 @@ impl App {
                         tile: [r.ticket.tile.0, r.ticket.tile.1],
                         ordinal: i,
                         root: [m[12], m[13], -m[14]],
-                        ground: m[13] - stem * unit,
+                        ground: t.ground(i).expect("admitted Source tree pivot") as f32,
                         radius: (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt(),
                         kind,
+                        source_kind:t.source_kind(i).expect("admitted Source row"),
+                        down:t.down(i),
+                        matrix:t.matrix(i).expect("admitted Source pose"),
+                        breakable:t.breakable(i),
                         distance,
                     };
                     if let Some(at) = nearest
@@ -146,6 +152,6 @@ impl App {
         }
         let layers=self.streaming.as_ref().map(|s|s.cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"source_digest":p.source_digest,"preparation":p.world.standing.as_ref().map(|s|s.stats),"error":p.world.standing_error,"native_known_static":p.world.standing.is_some(),"runtime":p.world.standing.as_ref().map(|s|serde_json::json!({"revision":s.revision(),"cache_bytes":s.runtime_bytes()})),"request":p.world.standing_request}))).collect::<Vec<_>>());
         let bytes = self.gpu.as_ref().map(|g| g.renderer.standing_tree_bytes());
-        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"bank_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.standing_tree_status().is_some()),"error":self.gpu.as_ref().and_then(|g|g.standing_error.as_deref()),"view_error":self.standing_view_error,"render":self.gpu.as_ref().and_then(|g|g.renderer.standing_tree_status()),"renderer_bytes":bytes,"model_cpu_bytes":self.standing_source.as_ref().map(|s|s.retained_bytes()),"image_cpu_bytes":self.standing_pixels.as_ref().map(|s|s.retained_bytes()),"layers":layers,"nearest":nearest,"source_tile_grid":false,"tree_falls":serde_json::json!({"small_broadleaf":self.options.rapier_r2,"shrubs":false,"conifers":false}),"rapier_trunks":self.physics.r2_trunks_active(),"dynamic_tree_shadows":false})
+        serde_json::json!({"requested":self.options.stream&&self.options.source_atmosphere,"bank_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.standing_tree_status().is_some()),"error":self.gpu.as_ref().and_then(|g|g.standing_error.as_deref()),"view_error":self.standing_view_error,"render":self.gpu.as_ref().and_then(|g|g.renderer.standing_tree_status()),"renderer_bytes":bytes,"model_cpu_bytes":self.standing_source.as_ref().map(|s|s.retained_bytes()),"image_cpu_bytes":self.standing_pixels.as_ref().map(|s|s.retained_bytes()),"layers":layers,"nearest":nearest,"source_tile_grid":false,"tree_falls":serde_json::json!({"small_broadleaf":self.options.rapier_r2,"shrubs":self.options.rapier_r2,"conifers":self.options.rapier_r2}),"rapier_trunks":self.physics.r2_trunks_active(),"dynamic_tree_shadows":false})
     }
 }

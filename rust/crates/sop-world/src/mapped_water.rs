@@ -103,6 +103,7 @@ pub struct Budget {
 }
 struct Meter<'a> {
     budget: Budget,
+    work_limit: u64,
     stats: Stats,
     cancel: &'a dyn Fn() -> bool,
     external: usize,
@@ -115,7 +116,7 @@ impl Meter<'_> {
             .work
             .checked_add(n)
             .context("water work overflow")?;
-        ensure!(self.stats.work <= WORK, "water work limit");
+        ensure!(self.stats.work <= self.work_limit, "water work limit: {} > {}", self.stats.work, self.work_limit);
         Ok(())
     }
     fn phase(&mut self, n: usize) -> Result<()> {
@@ -234,7 +235,7 @@ fn finish(
             .checked_sub(prior)
             .and_then(|n| n.checked_sub(m.external))
             .context("water output overlap")?,
-        work: WORK - m.stats.work,
+        work: m.work_limit - m.stats.work,
     };
     let p = kernel(g::prepare_refined(
         mesh,
@@ -360,6 +361,7 @@ fn prepare_profile(
     );
     let mut m = Meter {
         budget,
+        work_limit: WORK,
         stats: Stats {
             polygons: water.len(),
             weirs: d.weirs.len(),
@@ -503,7 +505,7 @@ fn lay(part: &mut Part, world: &World, prior: usize, m: &mut Meter<'_>) -> Resul
                 .checked_sub(live)
                 .and_then(|n| n.checked_sub(m.external))
                 .context("water laying overlap")?,
-            work: WORK - m.stats.work,
+            work: m.work_limit - m.stats.work,
             ..Default::default()
         },
         m.cancel,

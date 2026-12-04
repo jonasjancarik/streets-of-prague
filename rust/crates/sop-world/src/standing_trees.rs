@@ -15,6 +15,8 @@ use std::{
     mem::size_of,
     sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering},
 };
+#[cfg(test)]
+mod tests;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Request {
@@ -96,11 +98,12 @@ struct Fall {
     ground: AtomicU64,
     base_height: AtomicU32,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Breakable {
     pub tough: f64,
     pub give: f64,
     pub reach: f64,
+    pub flat: bool,
 }
 pub struct Prepared {
     pub instances: tree_instances::Instances,
@@ -123,14 +126,32 @@ impl Prepared {
         self.revision.load(Ordering::Acquire)
     }
     pub fn breakable_broadleaf(&self, i: usize) -> Option<Breakable> {
+        if self.source_kind(i)? != 0 {return None;}
+        self.breakable(i)
+    }
+    /// Actual Source order: ordinary broadleaf, big broadleaf, shrubs, conifers.
+    pub fn source_kind(&self, i: usize) -> Option<u8> {
         let t = &self.instances;
         let broad = t.count().checked_sub(t.big + t.shrubs + t.conifers)?;
+        (i < t.count()).then_some(if i < broad {0} else if i < broad+t.big {3} else if i < t.count()-t.conifers {1} else {2})
+    }
+    /// tileWorker.ts SNAP, after the exact common crown<.5 exclusion.
+    pub fn breakable(&self, i: usize) -> Option<Breakable> {
+        let t = &self.instances;
         let m = t.matrices.get(i)?;
         let crown = crate::source_math::hypot3([f64::from(m[0]), f64::from(m[1]), f64::from(m[2])]);
-        (i < broad && (0.5..=3.2).contains(&crown)).then_some(Breakable {
-            tough: if crown < 2.2 { 5.5 } else { 9. },
-            give: if crown < 2.2 { 0.25 } else { 0.45 },
+        if !crown.is_finite() || crown < 0.5 {return None;}
+        let (tough,give,flat)=match self.source_kind(i)? {
+            0 if crown<=3.2 => if crown<2.2 {(5.5,0.25,false)} else {(9.,0.45,false)},
+            1 => (2.5,0.15,true),
+            2 if crown<=2. => (6.,0.3,false),
+            _ => return None,
+        };
+        Some(Breakable {
+            tough,
+            give,
             reach: 0.35 + 0.06 * crown + 0.4,
+            flat,
         })
     }
     pub fn down(&self, i: usize) -> bool {
@@ -146,7 +167,10 @@ impl Prepared {
     /// One actual tree contributes once to every Source stamp cell. Removing
     /// that contribution cannot erase a second trunk or the World's base255.
     pub fn snap_broadleaf(&self, i: usize, direction: f64) -> bool {
-        if !direction.is_finite() || self.breakable_broadleaf(i).is_none() {
+        self.breakable_broadleaf(i).is_some() && self.snap(i,direction)
+    }
+    pub fn snap(&self, i: usize, direction: f64) -> bool {
+        if !direction.is_finite() || self.breakable(i).is_none() {
             return false;
         }
         let Some(f) = self.falls.get(i) else {
@@ -193,9 +217,15 @@ impl Prepared {
             f64::from_bits(f.ground.load(Ordering::Acquire)),
             f64::from(original[14]),
         );
-        let axis = glam::DVec3::new(-direction.sin(), 0., -direction.cos());
+        let deform = if self.breakable(i).is_some_and(|r|r.flat) {
+            let k=angle/(std::f64::consts::FRAC_PI_2-0.06);
+            glam::DMat4::from_scale(glam::DVec3::new(1.+0.2*k,1.-0.75*k,1.+0.2*k))
+        } else {
+            let axis = glam::DVec3::new(-direction.sin(), 0., -direction.cos());
+            glam::DMat4::from_axis_angle(axis,angle)
+        };
         let turn = glam::DMat4::from_translation(pivot)
-            * glam::DMat4::from_axis_angle(axis, angle)
+            * deform
             * glam::DMat4::from_translation(-pivot);
         Some(
             (turn * glam::DMat4::from_cols_array(&original.map(f64::from)))
@@ -252,7 +282,7 @@ impl Prepared {
                     .store(f.ground.load(Ordering::Acquire), Ordering::Release);
                 let direction = f64::from_bits(f.direction.load(Ordering::Acquire));
                 if !self.down(i) {
-                    ensure!(self.snap_broadleaf(i, direction), "tree fall replacement");
+                    ensure!(self.snap(i, direction), "tree fall replacement");
                 }
                 ensure!(
                     self.set_fall_angle(i, f64::from_bits(f.angle.load(Ordering::Acquire))),

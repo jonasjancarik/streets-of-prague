@@ -2,24 +2,11 @@
 
 ## Current critical path, 4 December
 
-1. World returned bounded primary/coarse atlas publication6669 and ordinary
-   Mala/Vysehrad approach views; Root batches live qualification with three
-   integrated surveys31ce. World now owns complete Okamura/Dancing and then
-   remaining full19/8 appearance/content. Keep all real geometry and caps.
-2. Transit returned the P2 actual camera/deck repairccdd, awaiting combined
-   live qualification; it now owns all13 Source pedal/swan/cruise boats with
-   actual boarding/landing, presentation, saves and application wiring.
-3. Physics returned the Fire frame receipt repair1da, awaiting combined live
-   qualification; it now owns complete tier3 guns/helicopter/roadblocks behind
-   the existing gate.
-   Both actual police roles pass focused CPU bounds; live upload is blocked by1.
-4. Integration batches these returns with the three survey models into one
-   candidate, then runs affected ordinary scenarios. Reuse accepted ambulance,
-   scheduled tram, Bus/funicular and unchanged evidence. Manual readiness needs
-   the genuine third-tree capacity guard; Root1411 admits16 within existing
-   shape/work/record checks. No unnecessary lifecycle replay.
-5. Remaining activities/vehicles, global density, native performance/audio,
-   full secondary browser, platform and release coverage remain required.
+1. Integration finishes actual boat controls, manual tram driving and ferry recovered-frame publication on frozen R37; police full arrest/cell/Source and three additional model runtime routes pass. Reuse unchanged evidence. Next candidate batches complete vegetation with compatible Hatch/tier3 returns.
+2. Vehicles owns complete NPC Hatch finite Rapier contact/released vacancy, ordinary E ownership, dents/cab/glazing, driving, return and Source restore. Physics owns sealed roadblock mass; avoid duplicate authority.
+3. World returned complete shrub/conifer contacts/reactions/audio/recovery (integrated e24facca, live pending). Wind is already wired. Next: actual Vit reachable approach and Vys/Obecni foreground classification; dynamic shadows remain required.
+4. Physics owns complete tier3 guns/helicopter/roadblocks behind its existing gate. Fire setup needs a bounded ordinary collision sequence; real Fire frame and police arrival retirement repairs are integrated.
+5. All remaining activities/vehicles, global density, native performance/audio, full secondary browser, platform and release coverage stay required. Native TPV/wgpu, Physical-only, shared saves/data and required RapierR1/R2 remain unchanged.
 
 Owners return complete runnable slices and focused checks. Main batches builds
 and affected practical checks, preserves failed receipts and immutable binaries,

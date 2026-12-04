@@ -5,6 +5,7 @@ use std::sync::Arc;
 enum Domain {
     Funicular,
     Ferry,
+    Boat,
 }
 pub struct Passenger {
     _scope: Arc<()>,
@@ -35,12 +36,14 @@ impl Passenger {
             domain: Domain::Ferry,
         })
     }
+    pub(crate) fn for_active_boat(scope:Arc<()>,epoch:u32,rider:Option<usize>)->Option<Self>{let car=rider?;(epoch>0&&car<13).then_some(Self{_scope:scope,epoch,car,domain:Domain::Boat})}
     pub fn current(&self, epoch: u32) -> bool {
         self.epoch == epoch
             && self.car
                 < match self.domain {
                     Domain::Funicular => 3,
                     Domain::Ferry => 64,
+                    Domain::Boat => 13,
                 }
     }
 }
