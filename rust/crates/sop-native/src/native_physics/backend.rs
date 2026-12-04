@@ -124,7 +124,7 @@ impl Backend {
         self.world.bodies[prop.body].set_body_type(RigidBodyType::Dynamic, true);
     }
     pub fn step(&mut self) {
-        self.world.step();
+        self.world.step_with_events(&super::trunks::root_proxy::Hooks,&());
     }
     pub fn pose(&self, prop: Body) -> ([f64; 3], [f64; 4]) {
         let body = &self.world.bodies[prop.body];

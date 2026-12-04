@@ -477,6 +477,7 @@ impl Events {
         &mut self,
         key: audio::crash::TreeKey,
         speed: f64,
+        flat: bool,
         point: [f64; 3],
         listener: audio::PassingListener,
         sound: Option<&mut audio::Sound>,
@@ -495,6 +496,7 @@ impl Events {
                 audio::crash::TreeInput {
                     key,
                     speed,
+                    flat,
                     x: point[0],
                     y: -point[2],
                 },

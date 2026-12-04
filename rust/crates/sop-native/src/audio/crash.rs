@@ -48,7 +48,7 @@ pub(super) enum SourceKey {Board(BoardKey),Tree(TreeKey),Shelter(ShelterKey)}
 #[derive(Clone,Copy,Debug)]
 pub struct ShelterInput{pub key:ShelterKey,pub speed:f64,pub x:f64,pub y:f64}
 #[derive(Clone,Copy,Debug)]
-pub struct TreeInput {pub key:TreeKey,pub speed:f64,pub x:f64,pub y:f64}
+pub struct TreeInput {pub key:TreeKey,pub speed:f64,pub x:f64,pub y:f64,pub flat:bool}
 #[derive(Clone,Copy,Debug)]
 pub struct BoardInput {pub key:BoardKey,pub speed:f64,pub mass:f64,pub x:f64,pub y:f64}
 #[derive(Clone,Copy)]

@@ -29,13 +29,13 @@ fn actual_fantova_collapsed_big_row_keeps_source_grid_and_near_hold() {
     ]))];
     let mut work = 0;
     let query = body_query(&mut cold, &mut work).unwrap();
-    assert_eq!(required_tree(&source,&templates,trees,9,&query,&mut work).unwrap(), TreeNeed::Unused);
+    assert_eq!(required_tree(&source,&templates,trees,9,&query,&mut work,None).unwrap(), TreeNeed::Unused);
     // A query intersecting its authored 0.35m grid circle still holds;
     // a collapsed row cannot supply invented positive-height rigid wood.
     let root = DVec3::new(f64::from(matrix[12]), f64::from(matrix[13]), f64::from(matrix[14]));
     let mut near = [Some(Bounds::points([root-DVec3::splat(0.1), root+DVec3::splat(0.1)]))];
     let query = body_query(&mut near, &mut work).unwrap();
-    assert_eq!(required_tree(&source,&templates,trees,9,&query,&mut work).unwrap(), TreeNeed::Unsupported);
+    assert_eq!(required_tree(&source,&templates,trees,9,&query,&mut work,None).unwrap(), TreeNeed::Unsupported);
     assert!(tile.world.standing_tree_blocked(root.x, -root.z, 0));
     assert!(!standing.down(9));
     assert_eq!(standing.matrix(9), Some(matrix));
@@ -70,7 +70,7 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let source=PreparedTrees::prepare().unwrap();let templates=[Template::prepare(&source,4).unwrap(),Template::prepare(&source,5).unwrap()];
     let(mut work,mut total,mut needed,mut unsupported)=(0,0,0,0);let query=body_query(&mut bodies,&mut work).unwrap();
-    for row in last["physics"]["installed"].as_array().unwrap(){let pair:[u32;2]=serde_json::from_value(row["tile"].clone()).unwrap();let tile=ready(TileBytes::fetch(&files,&index,TileId(pair[0],pair[1]))).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested).build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let standing=tile.world.standing.as_ref().unwrap();total+=standing.instances.count();for i in 0..standing.instances.count(){match required_tree(&source,&templates,&standing.instances,i,&query,&mut work).unwrap_or_else(|e|panic!("tile{pair:?} row{i} work{work}: {e:?}")){TreeNeed::Unused=>{},TreeNeed::Required(_)=>needed+=1,TreeNeed::Unsupported=>unsupported+=1}}}
+    for row in last["physics"]["installed"].as_array().unwrap(){let pair:[u32;2]=serde_json::from_value(row["tile"].clone()).unwrap();let tile=ready(TileBytes::fetch(&files,&index,TileId(pair[0],pair[1]))).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested).build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let standing=tile.world.standing.as_ref().unwrap();total+=standing.instances.count();for i in 0..standing.instances.count(){match required_tree(&source,&templates,&standing.instances,i,&query,&mut work,None).unwrap_or_else(|e|panic!("tile{pair:?} row{i} work{work}: {e:?}")){TreeNeed::Unused=>{},TreeNeed::Required(_)=>needed+=1,TreeNeed::Unsupported=>unsupported+=1}}}
     assert_eq!(total,if old{2726}else{974});assert!(work<=65536);
     eprintln!("actual captured standing reader: {total} source rows,{roots} actual body roots with conservative Source-class dimensions/1.3m sweeps, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",Trunks::records_bytes());
 }
