@@ -35,6 +35,16 @@ pub struct EyeFrame {
     pub close_wall: bool,
 }
 impl EyeCamera {
+    /// A real hosted attachment changes the eye's floor reference atomically.
+    /// This initializes the lens only; no simulation time or actor moves.
+    pub fn reset_height(&mut self, base: f64) -> bool {
+        if !base.is_finite() {
+            return false;
+        }
+        self.height = base;
+        self.ahead = 0.30;
+        true
+    }
     /// Called for every street view, including chase/TPV, like source eyeH.
     pub fn follow_height(&mut self, base: f64, dt: f64) -> bool {
         if !base.is_finite() || !dt.is_finite() || !(0. ..=3600.).contains(&dt) {

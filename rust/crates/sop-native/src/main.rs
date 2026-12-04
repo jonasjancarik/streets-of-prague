@@ -196,6 +196,7 @@ mod native_stop_bank_io;
 mod native_stop_waiting;
 mod native_funicular;
 mod native_ferries;
+mod native_ferry_camera;
 mod native_funicular_passenger;
 mod native_stream_wires;
 mod native_traffic;
@@ -3480,7 +3481,9 @@ impl App {
         }
         if !contacts_resume{
         self.funicular.step(bodies.game_mut(),&world,self.progress.clock.t)?;
+        let first_ferry_seat=self.ferries.active()&&self.ferries.standing.is_none();
         self.ferries.update(bodies.game_mut(),&world,self.progress.clock.t,self.progress.season_day,dt)?;
+        if first_ferry_seat&&let Some(floor)=self.ferries.standing{anyhow::ensure!(self.eye_camera.reset_height(floor.height+bodies.game().walker.z+1.75),"actual ferry eye attachment");self.native_follow.reset().map_err(|e|anyhow::anyhow!("actual ferry camera attachment: {e:?}"))?;}
         if let Some(bus)=&mut self.bus_service.owner{bus.remember_runs(traffic);}
         if let Some(bus)=&self.bus_service.owner&&bus.active()&&!bus.ride.lost(traffic.core_traffic())?{let seat=bus.ride.seat(traffic.core_traffic())?;let game=bodies.game_mut();[game.walker.x,game.walker.y]=seat.position;game.walker.h=seat.heading;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.position[0],seat.position[1]);}
         }
@@ -6359,10 +6362,8 @@ impl App {
         } else if self.game.view == View::Third
             || (self.game.view == View::Eye && self.game.driving)
         {
-            match self
-                .native_follow
-                .frame(&mut self.game, &world, previous_camera, camera_dt)
-            {
+            let frame=if let Some(view)=self.ferries.camera_ground(&world,self.scene_epoch){self.native_follow.frame(&mut self.game,&view,previous_camera,camera_dt)}else{self.native_follow.frame(&mut self.game,&world,previous_camera,camera_dt)};
+            match frame {
                 Ok(camera) => self.camera = Some(camera),
                 Err(error) => {
                     self.follow_error = Some(error);
@@ -6441,6 +6442,8 @@ impl App {
                     .filter(|s| s.height > 0)
                     .map_or(1., |s| f64::from(s.width) / f64::from(s.height));
                 let motion = self.audio_events.gait_motion();
+                let ferry_view=self.ferries.camera_ground(&world,self.scene_epoch);
+                let ferry_eye_height=self.eye_camera.height();
                 let result = self.eye_camera.frame_with_clearance(
                     sop_core::camera::EyeInput {
                         x: w.x,
@@ -6450,7 +6453,7 @@ impl App {
                         pitch: g.orbit_pitch,
                         dt: camera_dt,
                         aspect,
-                        wall_probe: !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()) && w.flight.is_none()
+                        wall_probe: ferry_view.is_some() || !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()) && w.flight.is_none()
                             && g.walker_support.level != Some(sop_core::support::ROOFTOP)
                             && w.perch < 0.4,
                         gait_active: !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()) && self.audio_events.gait_active(),
@@ -6459,6 +6462,7 @@ impl App {
                         sway: motion[1],
                     },
                     |x, y| {
+                        if let Some(view)=&ferry_view{return Ok(view.blocked([x,ferry_eye_height,-y]));}
                         if world.ready(x, y) {
                             Ok(world.cell_at(
                                 x,
@@ -6493,6 +6497,7 @@ impl App {
         // generation first, against this FINAL camera. Otherwise ready() waits
         // for benches which the car-picture early return can never advance.
         // The surface remains retained until every later consumer completes.
+        if self.game.view!=View::Overhead&&let Some(view)=self.ferries.camera_ground(&world,self.scene_epoch)&&let Some(camera)=self.camera{if let Some(camera)=view.clamp(camera){self.camera=Some(camera);}else{self.follow_error=Some(sop_core::follow_camera::Error::Unready);self.camera=previous_camera;return;}}
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         let Some(mvp) = &self.mvp else { return; };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
@@ -7856,6 +7861,7 @@ impl App {
         };
         let support = self.game.active_ground(&world);
         let camera_blocked=self.camera.map(|c|{
+            if self.game.view!=View::Overhead&&let Some(view)=self.ferries.camera_ground(&world,self.scene_epoch){return view.blocked(c.eye);}
             let footprint=support.solid(c.eye[0],-c.eye[2]);
             if self.game.view!=View::Overhead||!footprint{return footprint}
             let top=if let Some(stream)=&self.streaming{stream.precipitation_top(c.eye[0],-c.eye[2])}else{

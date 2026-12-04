@@ -101,6 +101,34 @@ impl State {
             self.owner.as_ref()?.me.map(|id| id.0),
         )
     }
+    pub fn camera_ground<'a, G: sop_core::play::Ground>(
+        &'a self,
+        world: &'a G,
+        epoch: u32,
+    ) -> Option<native_ferry_camera::View<'a, G>> {
+        if epoch != self.epoch {
+            return None;
+        }
+        let owner = self.owner.as_ref()?;
+        let id = owner.me?;
+        let pose = owner.pose(id)?;
+        let model = self.prepared.as_ref()?;
+        let floor = self.standing?;
+        if !Arc::ptr_eq(&owner.data, &model.data)
+            || floor.point != [pose.x, pose.y]
+            || pose
+                .z
+                .is_none_or(|z| (floor.height - z - ferries::DECK).abs() > 1e-8)
+        {
+            return None;
+        }
+        Some(native_ferry_camera::View {
+            world,
+            owner,
+            model,
+            floor,
+        })
+    }
     pub fn capture_anchor(&self) -> Option<[f64; 2]> {
         let owner = self.owner.as_ref()?;
         let p = owner.pose(owner.me?)?;
