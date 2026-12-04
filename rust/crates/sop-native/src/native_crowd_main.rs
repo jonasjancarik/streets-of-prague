@@ -43,6 +43,9 @@ impl State {
             .or_else(|| pins.published().then_some(epoch));
         anyhow::ensure!(expected.is_some_and(|e| pins.matches(e, stream.index())),
             "Source bootstrap support scene/map lifetime");
+        if let Some(replacement) = stream.crowd_constructor_replacement() {
+            pins.follow_published(&stream.cache, replacement)?;
+        }
         pins.capture(&stream.cache, &stream.coverage, region)?;
         Ok(pins.tickets())
     }
