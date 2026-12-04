@@ -6,6 +6,42 @@ use std::{
 };
 struct Files(PathBuf);
 #[test]
+fn actual_fantova_collapsed_big_row_keeps_source_grid_and_near_hold() {
+    let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(60, 62))).unwrap()
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .build_r1(index, Some(context), None, || false).unwrap();
+    let standing = tile.world.standing.as_ref().unwrap();
+    let trees = &standing.instances;
+    assert_eq!((trees.count(), trees.big), (10, 2));
+    let matrix = trees.matrices[9];
+    assert!(matrix[..12].iter().all(|v| *v == 0.));
+    assert_eq!(matrix[15], 1.);
+    assert_eq!([matrix[12],matrix[13],matrix[14]].map(f64::from), [-2276.669921875,29.767452239990234,-2500.89697265625]);
+    let source = PreparedTrees::prepare().unwrap();
+    let templates = [Template::prepare(&source, 4).unwrap(), Template::prepare(&source, 5).unwrap()];
+    // Conservative box around both actual cold body roots in the R34 receipt.
+    // This changes no live body, source row, render instance or grid cell.
+    let mut cold = [Some(Bounds::points([
+        DVec3::new(-2225., -100., -2640.), DVec3::new(-2205., 100., -2620.)
+    ]))];
+    let mut work = 0;
+    let query = body_query(&mut cold, &mut work).unwrap();
+    assert_eq!(required_tree(&source,&templates,trees,9,&query,&mut work).unwrap(), TreeNeed::Unused);
+    // A query intersecting its authored 0.35m grid circle still holds;
+    // a collapsed row cannot supply invented positive-height rigid wood.
+    let root = DVec3::new(f64::from(matrix[12]), f64::from(matrix[13]), f64::from(matrix[14]));
+    let mut near = [Some(Bounds::points([root-DVec3::splat(0.1), root+DVec3::splat(0.1)]))];
+    let query = body_query(&mut near, &mut work).unwrap();
+    assert_eq!(required_tree(&source,&templates,trees,9,&query,&mut work).unwrap(), TreeNeed::Unsupported);
+    assert!(tile.world.standing_tree_blocked(root.x, -root.z, 0));
+    assert!(!standing.down(9));
+    assert_eq!(standing.matrix(9), Some(matrix));
+    assert!(work <= 65536);
+}
+#[test]
 #[ignore = "uses a preserved funicular or scheduled-tram actual-state receipt; no device or simulation"]
 fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limit(){
     let path=std::env::var_os("SOP_FUNI_STANDING_RECEIPT").expect("preserved last.json");
