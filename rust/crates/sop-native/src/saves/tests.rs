@@ -40,7 +40,7 @@ fn funicular_attachment_keeps_source_base_anchor_capture_without_transport_field
     let before=serde_json::to_value(&live).unwrap();
     let snapshot=Session::snapshot(2.,&live,&progress(),"#a03f3f",7).unwrap().with_funicular_anchor([-4441.99,2561.]).unwrap();
     assert_eq!([snapshot.pose.east,snapshot.pose.north],[-4441.99,2561.]);assert!(snapshot.car.is_none());
-    let saved=WriteJob{root:PathBuf::new(),index:index(),base:None,base_car_key:None,snapshot,slot:"hand:1".into()}.capture().unwrap();
+    let saved=WriteJob{root:PathBuf::new(),index:index(),base:None,base_car_key:None,constructor_choice:None,snapshot,slot:"hand:1".into()}.capture().unwrap();
     assert_eq!(saved.field_value(&["car"]).unwrap(),Some(json!(null)));
     for field in ["funicular","rider","perch","standing"]{assert!(saved.field_raw(&[field]).unwrap().is_none());}
     assert_eq!(serde_json::to_value(&live).unwrap(),before,"capture does not move the real rider");
@@ -77,6 +77,7 @@ pub(super) fn capture(game: &Game) -> SaveData {
         index: index(),
         base: None,
         base_car_key: None,
+        constructor_choice:None,
         snapshot: Session::snapshot(1., game, &progress(), "#a03f3f", 7).unwrap(),
         slot: "hand:1".into(),
     }
@@ -247,6 +248,7 @@ fn actual_source_nearest_merge_at_eight_retains_correct_surviving_opaque_objects
         index: index(),
         base: Some(Arc::new(small)),
         base_car_key: Some(7),
+        constructor_choice:None,
         snapshot: Session::snapshot(4., &next_game, &progress(), "#a03f3f", 7).unwrap(),
         slot: "hand:1".into(),
     }
@@ -375,7 +377,7 @@ fn supported_police_heat_is_owned_opt_in_and_new_capture_keeps_source_schema() {
     let resume=restore::Resume::from_data(Arc::new(data.clone()),&index()).unwrap().with_police(true);
     resume.qualify("#a03f3f").unwrap();assert_eq!(resume.police_heat(),2.5);
     let snapshot=Session::snapshot(2.,&game(),&progress(),"#a03f3f",7).unwrap().with_police_heat(1.25).unwrap();
-    let saved=WriteJob{root:PathBuf::new(),index:index(),base:Some(Arc::new(data.clone())),base_car_key:None,snapshot,slot:"hand:2".into()}.capture().unwrap();
+    let saved=WriteJob{root:PathBuf::new(),index:index(),base:Some(Arc::new(data.clone())),base_car_key:None,constructor_choice:None,snapshot,slot:"hand:2".into()}.capture().unwrap();
     assert_eq!(saved.field_value(&["heat"]).unwrap(),Some(json!(1.25)));
     assert!(saved.field_raw(&["confiscated"]).unwrap().is_none());
     assert_eq!(persistence::encode(&data).unwrap(),original);
@@ -405,7 +407,7 @@ fn fixed_weather_source_load_and_new_capture_preserve_opaque_siblings(){
         if kind=="snow"{assert_eq!(actual_progress.weather.conditions().cover,1.);}
         if kind=="rain"{assert_eq!(actual_progress.weather.conditions().wet,1.);}
         actual_progress.weather.set(sop_core::weather::Kind::Cloudy,false);
-        let saved=WriteJob{root:PathBuf::new(),index:index(),base:Some(exact),base_car_key:None,snapshot:Session::snapshot(2.,&actual_game,&actual_progress,"#a03f3f",7).unwrap(),slot:"hand:1".into()}.capture().unwrap();
+        let saved=WriteJob{root:PathBuf::new(),index:index(),base:Some(exact),base_car_key:None,constructor_choice:None,snapshot:Session::snapshot(2.,&actual_game,&actual_progress,"#a03f3f",7).unwrap(),slot:"hand:1".into()}.capture().unwrap();
         assert_eq!(saved.field_value(&["weather","kind"]).unwrap(),Some(json!("cloudy")));
         assert_eq!(saved.field_raw(&["weather","note"]).unwrap().unwrap().get(),r#"{"text":"\udfff"}"#);
     }

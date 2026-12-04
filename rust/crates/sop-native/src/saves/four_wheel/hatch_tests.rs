@@ -30,6 +30,7 @@ fn damaged_default_hatch_restores_owned_other_paint_without_reclassifying_origin
         root: PathBuf::new(),
         index: index(),
         base_car_key: None,
+        constructor_choice:None,
         base: None,
         snapshot,
         slot: "hand:1".into(),
