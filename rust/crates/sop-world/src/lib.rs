@@ -57,6 +57,7 @@ pub mod roof_surface;
 pub mod sign_placement;
 pub mod signals;
 pub mod street_lamps;
+pub mod local_mist;
 pub mod solid_stamp;
 pub mod sound_surface;
 mod source_data;

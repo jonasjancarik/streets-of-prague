@@ -98,6 +98,7 @@ pub mod static_tram;
 pub mod mapped_water;
 pub mod precipitation;
 mod mist_sheets;
+pub mod local_mist;
 mod renderer_owner;
 pub use renderer_owner::RendererOwner;
 pub mod native_paint;

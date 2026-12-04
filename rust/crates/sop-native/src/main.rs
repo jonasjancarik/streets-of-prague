@@ -387,6 +387,9 @@ struct Options {
     /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
     #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
     lamp_shadows:u8,
+    /// Source beta local volume banks; default sheets remain available.
+    #[arg(long,default_value_t=sop_render::local_mist::Mode::Sheets)]
+    mist_mode:sop_render::local_mist::Mode,
     /// Temporary R1 qualification admission, not a handling mode.
     #[arg(long, requires_all=["stream","source_atmosphere"])]
     rapier_r1: bool,

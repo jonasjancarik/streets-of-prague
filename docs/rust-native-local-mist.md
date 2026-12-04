@@ -1,0 +1,29 @@
+# Native Source local mist volumes
+
+The optional Source beta volume mode is connected end to end. Default sheets remain the default. Start the existing ordinary Theatre route with `node scripts/rust-landmark-smoke.mjs --local-mist --binary=<qualified-native>`; the native option is `--mist-mode volume` (or `sheets`). The runner selects actual Mist through the pause menu, walks the existing public footway/porch, captures pedestrian/TPV/overhead views and checks the same paused game/weather through GPU recreation. Appearance, depth-edge quality and device/performance acceptance remain pending Root's serialized run.
+
+## Source and ownership
+
+The producer implements unchanged `src/localmist.ts` defaults, cell/order/Math.round/hash, all169 maximum banks, authentic Three BoxGeometry corners/indices, terrain slopes and actual water/bank widening. The seeded32³ R8 noise and12-step two-sample ray march follow `src/webgpu/localmist.ts`. It uses existing visual time/weather/sky and no gameplay RNG, actor or Scene authority. Source no-normal particle lamplight uses the current low/high/open/near/posed maps.
+
+The actual Theatre cold stance[-3752.37,2405.26], edge1548825608>1548825616>0, gives49 banks at the checked118.84656m source radius. Read-only actual geography finds18 raw-water centers and25 water/bank offers across53_61/53_62/54_61/54_62/55_61/55_62. Those raw-polygon counts are preflight, not a claim that runtime water rasters/height readiness have been device-qualified. Runtime queries real current World pre-kerb terrain and the genuine water side; missing coverage never becomes fabricated zero terrain.
+
+The current/candidate banks authenticate full tickets, source digests, Weak World/map ownership and epoch. Source queries are bounded by64 owners; optional coarse tile interests remain behind actual gameplay/support priorities. A changed owner or GPU generation causes a fresh complete preparation/stage. Missing input reports pending/error and falls back to sheets. Off mode clears interest. No world geometry is pinned merely for a cosmetic bank. Preparation refresh is Source's existing two visual seconds or changed cell/rings/owners.
+
+## Depth and render order
+
+The capability gate requires sampled/renderable Depth32Float at the actual sample count, filterable R8/3D32,12 sampled textures and4 samplers. The private volume layout uses G0 existing camera80, G1 frame128/noise3D/sampler, G2 stored original scene depth, G3 unchanged atmosphere18 bindings. No new atmosphere slot or SourceFramePacket field is added. Both single and multisample WGSL use explicit textureLoad sample/level0. Original source near/projection/view and viewport coordinates reconstruct ray distance; no far/near replacement.
+
+Only an active complete volume packet splits the existing pass: main scene clears then STORES MSAA color/depth; volume LOADS color and samples that stored depth with NO depth attachment; rain/snow then LOADS the same color AND original depth. Each pass preserves/stores the actual multisample color and resolves to the same existing HDR target, so later alpha/grade cannot discard earlier color. Default sheets retain their previous single-pass order. The direct original-depth read is a native backend adaptation of Source's post-pass viewport-depth copy. No full-size depth texture/copy is allocated.
+
+The latest fixed CPU upload slot is flushed once immediately before the actual render pass. Current/candidate GPU vertex slots switch only at this flush; unflushed or wrong-token/epoch geometry cannot draw. Recovery rebuilds GPU/noise resources and re-stages the same live Source bank while paused; it does not advance weather/game/Scene state.
+
+## Charged envelope
+
+All allocations are prepaid by the existing cache admission. Native current/candidate vertices,64-owner proof arrays, Weak tombstones/map and bounded diagnostic overlap charge **665,008B**. Renderer latest vertices, complete indices/noise, actual retained handles/target binds and bounded shader assembly charge **279,646B** on the checked compiler: total **944,654B**. These are enclosing retained+cold allowances; they are not an allocator/driver RSS claim.
+
+The fixed **735,032B** GPU allowance is carved from the SAME512MiB World-tile GPU admission; this is not an enforced cap over every unrelated external renderer bank. Actual retained buffers/textures are466,888B (two210,912B vertex slots,12,168B shared indices,32,768B noise,128B frame). A conservative concurrent noise+maximum-vertex+frame Queue staging envelope is243,808B, yielding710,696B and24,336B reserve inside the prepaid allowance. Index creation uses the existing fallible mapped-at-creation path, not another queue copy. Actual current view49 banks uploads61,152B vertices+128B frame on refresh; unchanged banks upload128B per rendered frame. No frame-sized depth storage is added. Native draw diagnostics include local_mist_draws/banks and actual queue bytes/calls. Hardware capability and source ownership/readiness are separate status objects.
+
+## Focused evidence
+
+In the isolated local-mist worktree: production bank CPU checks pass Source rounding/169 banks/index/noise bounds, actual Theatre coordinate/radius selection, water-vs-dry slope semantics, all query bounds and unavailable-candidate/current preservation. The test height/water callbacks are controlled fixtures; real terrain/water are checked by the ordinary route. Both assembled single/MSAA shaders pass Naga. Affected World/App/Render/Native strict metadata and default declarations are checked separately; Root's coherent Cargo/device batch is authoritative. The existing precipitation test now includes both shaders and rejects a different-camera volume packet or invalid bank count. Prior failed integration receipts and accepted sheet/weather evidence are unchanged. No pixel/reference corpus, GPU/performance run or claimed speedup was added.
