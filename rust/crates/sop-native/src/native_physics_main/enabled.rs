@@ -303,6 +303,22 @@ impl State {
     pub fn car_placement_clear(&self,epoch:u64,car:&Car,matrix:[[f64;4];4])->Result<bool>{
         self.scene.as_deref().ok_or_else(||anyhow::anyhow!("mission car Scene unavailable"))?.car_placement_clear(epoch,car,matrix).map_err(|e|anyhow::anyhow!("mission car actual query: {e:?}"))
     }
+    pub fn sealed_placement_stamp(&self,epoch:u64)->Result<(u64,u64)>{
+        ensure!(self.r2_requested,"sealed placement requires the actual R2 owner");
+        let scene=self.scene.as_deref().context("sealed placement Scene absent")?;
+        let stamp=scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?;
+        ensure!(stamp.0==epoch,"sealed placement Source epoch changed");
+        let _=scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement phase: {e:?}"))?;Ok(stamp)
+    }
+    pub fn sealed_car_placement_region_ready(&self,stamp:(u64,u64),bounds:[[f64;2];2])->Result<bool>{
+        let scene=self.scene.as_deref().context("sealed placement Scene absent")?;
+        let query=scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?;
+        match query.region(bounds){Ok(())=>Ok(true),Err(crate::native_physics::Error::Support(_))=>Ok(false),Err(e)=>Err(anyhow::anyhow!("sealed placement region: {e:?}"))}
+    }
+    pub fn sealed_car_placement_clear(&self,stamp:(u64,u64),car:&Car,matrix:[[f64;4];4])->Result<bool>{
+        let scene=self.scene.as_deref().context("sealed placement Scene absent")?;
+        scene.sealed_placement(stamp).map_err(|e|anyhow::anyhow!("sealed placement receipt: {e:?}"))?.clear(car,matrix).map_err(|e|anyhow::anyhow!("sealed placement geometry: {e:?}"))
+    }
     pub fn r2_prop_centres(&self)->impl Iterator<Item=[f64;2]>+'_ {self.scene.as_deref().into_iter().flat_map(|s|s.r2_prop_centres())}
     pub fn r2_owned_id(&self)->Option<sop_core::city_identity::CityActorId>{self.scene.as_deref().and_then(Scene::r2_owned_id)}
     pub fn prepare_r2_pair(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,

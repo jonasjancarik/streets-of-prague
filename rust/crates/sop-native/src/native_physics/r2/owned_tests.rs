@@ -950,3 +950,42 @@ fn actual_police_source_handoff_keeps_3d_motion_one_body_contacts_and_safe_retur
         scene.status().owned_bytes
     );
 }
+
+#[test]
+fn actual_home_sealed_placement_keeps_pending_receipt_and_swept_peers(){
+ let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+ let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+ let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+ let tile=ready(TileBytes::fetch(&files,&map,TileId(2,1))).unwrap().build_r1(map.clone(),Some(context),None,||false).unwrap();
+ let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+ let mut scene=Scene::new(1,map,assets,Limits{shape_bytes:super::super::R2_SHAPE_BYTES,..Default::default()}).unwrap();
+ scene.configure_r2_budget().unwrap();let ticket=Ticket{tile:TileId(2,1),generation:1};scene.expect(1,ticket).unwrap();
+ scene.install(1,ticket,Cooked::prepare(tile.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();
+ let mut car=Car::new(1.,-179.,std::f64::consts::FRAC_PI_2);car.vy=30.;car.w=2.;let mut support=Support::default();support.track(&*tile.world,car.x,car.y);
+ let input=Inputs::default();let matrix=pose(&car,&support,&tile.world);scene.prepare_r2(1,&car,matrix,&input).unwrap();
+ assert!(scene.sealed_placement((1,1)).is_err(),"no invented solve stamp before actual step");
+ scene.run_r2(1,&mut car,None,&input,Default::default()).unwrap();let stamp=scene.r2_contacts_stamp().unwrap();assert_eq!(stamp,(1,1));assert!(scene.r2_pending_contacts());
+ let matrix=pose(&car,&support,&tile.world);assert_eq!(scene.car_placement_clear(1,&car,matrix),Err(Error::ForeignSource));
+ let next=Car::new(car.x+car.h.cos()*(car.dimensions().length+0.4),car.y+car.h.sin()*(car.dimensions().length+0.4),car.h);
+ let mut next_support=Support::default();next_support.track(&*tile.world,next.x,next.y);let next_matrix=pose(&next,&next_support,&tile.world);
+ let mut random=sop_core::random::SessionRandom::default();
+ let (empty,_paint)=sop_core::mission_car::place(FourWheelClass::Hatch,[2.7,-184.],None,&*tile.world,&mut ||random.draw(),&mut |_,_|Ok(false),&mut |candidate|{let mut support=Support::default();support.track(&*tile.world,candidate.x,candidate.y);let matrix=pose(candidate,&support,&tile.world);scene.sealed_placement(stamp).unwrap().clear(candidate,matrix).map_err(|_|sop_core::taxi_mission::Error::Invalid("actual sealed candidate query"))}).unwrap().expect("actual Source search finds clear supported Home candidate");
+ let mut empty_support=Support::default();empty_support.track(&*tile.world,empty.x,empty.y);let empty_matrix=pose(&empty,&empty_support,&tile.world);eprintln!("actual Source clear Home placement {:?}, draws={}",[empty.x,empty.y,empty.h],random.draws());
+ let before=(scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),car.external_motion,car.origin,car.axes);
+ for _ in 0..3 {
+    let query=scene.sealed_placement(stamp).unwrap();
+    assert!(query.region([[-5.,-190.],[10.,-170.]]).is_ok());
+    assert!(!query.clear(&car,matrix).unwrap(),"actual occupied same chassis");
+    assert!(!query.clear(&next,next_matrix).unwrap(),"actual linear/angular peer sweep protects first displacement");
+    assert!(query.clear(&empty,empty_matrix).unwrap(),"genuine separated Home position");
+    assert!(matches!(query.region([[-130.,-180.],[-126.,-176.]]),Err(Error::Support(_))));
+ }
+ assert_eq!((scene.steps(),scene.backend.world.bodies.len(),scene.backend.world.colliders.len(),scene.r2_status(),car.external_motion,car.origin,car.axes),before);
+ assert!(scene.sealed_placement((2,1)).is_err());assert!(scene.sealed_placement((1,2)).is_err());
+ scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();assert!(!scene.r2_pending_contacts());
+ assert!(scene.sealed_placement(stamp).is_err(),"acknowledged receipt cannot authorize a Source callback");
+ assert!(scene.car_placement_clear(1,&next,next_matrix).unwrap(),"ordinary query retains exact current geometry semantics");
+ let matrix=pose(&car,&support,&tile.world);scene.prepare_r2(1,&car,matrix,&input).unwrap();scene.run_r2(1,&mut car,None,&input,Default::default()).unwrap();assert!(scene.sealed_placement(stamp).is_err());assert!(scene.sealed_placement((1,2)).is_ok());
+ scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
+ eprintln!("actual Home Source2_1 geometry; occupied/clear/swept +3read-only queries +epoch/sequence/ack reuse rejection PASS");
+}
