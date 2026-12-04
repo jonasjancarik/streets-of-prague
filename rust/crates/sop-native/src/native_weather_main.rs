@@ -231,6 +231,8 @@ impl App {
                 .as_ref()
                 .is_some_and(|g| g.renderer.precipitation_ready())
         );
+        status["umbrellas"]=self.streaming.as_ref().and_then(|s|s.umbrellas.as_ref().map(|u|u.status(self.scene_epoch,s.index(),self.camera.map(|c|c.eye)))).into();
+        status["umbrella_gpu"]=serde_json::to_value(self.gpu.as_ref().and_then(|g|g.renderer.umbrella_status())).unwrap();
         status["particle_lamplight"] = true.into();
         status["particle_lamplight_cpu_bytes"]=sop_render::precipitation::LAMP_CPU_BYTES.into();
         status["mist_mode"] = self.options.mist_mode.to_string().into();

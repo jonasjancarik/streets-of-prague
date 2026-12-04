@@ -92,6 +92,7 @@ pub struct AvatarController {
     samples: [AvatarClipSample; 64],
     gaits: [usize; 3],
     umbrella: usize,
+    umbrella_up:bool,
     arm: usize,
     getin: usize,
     last: DVec3,
@@ -143,6 +144,7 @@ impl AvatarController {
             }; 64],
             gaits: [index("walk")?, index("jog")?, index("run")?],
             umbrella: index("umbrella")?,
+            umbrella_up:false,
             arm: index("arm")?,
             getin: index("getin")?,
             last: DVec3::ZERO,
@@ -193,6 +195,9 @@ impl AvatarController {
             time.clamp(0., len)
         };
     }
+    /// Source Rocketbox claim owns the umbrella decision; clips/pose remain in
+    /// this one controller. Other roles retain their existing default false.
+    pub fn set_umbrella(&mut self,up:bool){self.umbrella_up=up;}
     fn targets(&mut self, clips: &AvatarClips, input: AvatarVisualInput<'_>) {
         self.want.fill(0.);
         let a = input.action;
@@ -219,7 +224,7 @@ impl AvatarController {
                 self.want[current] = 1. - a.foot_down;
             }
         } else if a.name == "idle" {
-            self.want[self.state.rest] = 1.;
+            self.want[if self.umbrella_up{self.umbrella}else{self.state.rest}] = 1.;
         } else {
             let gait = if a.blend {
                 a.gait
@@ -233,6 +238,7 @@ impl AvatarController {
             let mix = (gait - lo as f64).clamp(0., 1.);
             self.want[self.gaits[lo]] = 1. - mix;
             self.want[self.gaits[lo + 1]] = mix;
+            if self.umbrella_up {self.want[self.arm]=1.;}
         }
         if let Some(seat) = input.seat {
             let takeover = seat.standing_weight();
@@ -548,6 +554,7 @@ impl AvatarController {
     pub fn release(&mut self, source: &AvatarSource) -> Result<()> {
         self.corrections.release(source, &mut self.evaluator)?;
         self.claimed = false;
+        self.umbrella_up=false;
         self.mounted = false;
         Ok(())
     }
