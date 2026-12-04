@@ -1,10 +1,10 @@
 //! Real device contracts and encoded background output; not performance parity.
 #[allow(dead_code)]
-#[path = "../src/native_bag_placement.rs"]
-mod native_bag_placement;
-#[allow(dead_code)]
 #[path = "../src/assets.rs"]
 mod assets;
+#[allow(dead_code)]
+#[path = "../src/native_bag_placement.rs"]
+mod native_bag_placement;
 #[allow(dead_code)]
 #[path = "../src/native_motion.rs"]
 mod native_motion;
@@ -97,13 +97,19 @@ async fn prepare(
             .context("actual avatar pose absent")?,
     )?;
     let hatch = mvp.formed_hatch.as_ref().context("actual hatch absent")?;
-    let pose = presentation::initial_hatch_pose(
+    let (pose, external) = presentation::initial_hatch_picture(
         mvp,
         presentation::HatchInput::from_game(&game, false),
         sop_core::presentation::extract(&game, mvp.world.as_ref()),
     )?;
     let ready = r.prepare_hatch(hatch).await?;
-    r.install_hatch(ready, &hatch.model, &pose)?;
+    r.install_hatch_unposed(ready, &hatch.model)?;
+    r.hatch_pose_with_damage(
+        &hatch.model,
+        &pose,
+        external,
+        sop_render::near_city_cars::dents::Dents::from_car(&game.car),
+    )?;
     Ok(r)
 }
 fn output(r: &Renderer, format: OutputFormat) -> wgpu::Texture {
