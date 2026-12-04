@@ -2,6 +2,7 @@ mod native_gamepad;
 mod native_overhead_zoom;
 mod native_photo;
 mod native_photo_main;
+mod native_post_main;
 mod assets;
 mod audio;
 mod benchmark;
@@ -396,6 +397,13 @@ struct Options {
     /// Opt-in source fog/dome plus base lighting (view 400); remaining effects are separate.
     #[arg(long, requires = "stream", conflicts_with_all = ["foundation", "benchmark"])]
     source_atmosphere: bool,
+    /// Source High/Ultra glow, dark corners and street-view motion blur on the
+    /// atmosphere profile: `tier` (its High default), or `?post=on|off` for one run.
+    #[arg(long,default_value="tier",value_parser=["tier","on","off"])]
+    post:String,
+    /// Settings "Motion blur when driving"; `full` is Source `?motionblur=full`.
+    #[arg(long,default_value="on",value_parser=["on","off","full"])]
+    motion_blur:String,
     /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
     #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
     lamp_shadows:u8,
@@ -919,6 +927,8 @@ struct App {
     cockpit_refusal: Option<native_vehicle_eye::Error>,
     eye_error: Option<&'static str>,
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
+    /// Typed Source post controls (settings/UI owner writes; render reads).
+    post: native_post_main::PostState,
     sky_state: Option<sop_render::atmosphere::SourceSkyFrame>,
     sky_encoded: Option<Arc<[u8]>>,
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
@@ -4744,6 +4754,9 @@ impl App {
         let cached_setts=self.setts_source.clone();
         let cached_standing=self.standing_source.clone();let cached_tree_pixels=self.standing_pixels.clone();
         let prepare_asphalt=self.options.stream&&source_atmosphere;
+        // Source High/Ultra post is prepared whenever it could be turned on, so a
+        // later settings change never needs a pipeline build mid-play.
+        let prepare_post=source_atmosphere&&self.options.post!="off";
         let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
@@ -5066,6 +5079,14 @@ impl App {
                     let ready = renderer.prepare_source_scene_with_samples(
                         profile, &packet, if source_atmosphere { 4 } else { 1 },
                     ).await?;
+                    // Before the target: its bloom chain and sampled depth follow.
+                    // Recovery reuses this order; failure keeps the plain grade.
+                    if prepare_post {
+                        match renderer.prepare_source_post(ready.sample_count()).await {
+                            Ok(post) => renderer.install_source_post(post)?,
+                            Err(error) => tracing::warn!(%error, "Source post unavailable; retaining plain grade output"),
+                        }
+                    }
                     let target = renderer
                         .prepare_source_target(
                             &ready,
@@ -5542,6 +5563,8 @@ impl App {
             let packet=self.static_tram_packet(packet)?;let packet=self.water_packet(packet)?;
             let packet=self.weather_packet(packet,extent)?;
             let packet=self.sun_shadow_packet(packet,extent)?;
+            // The Source canvas capture is the post-processed picture.
+            let packet=self.post_packet_for(packet,extent,target.post_ready())?;
             let packet=packet.with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 &target,
@@ -5755,6 +5778,10 @@ impl App {
             .as_ref()
             .map_or(0, ReadySourceTarget::texture_bytes)
             .into();
+        record["capture_post_texture_bytes"] = source_capture_target
+            .as_ref()
+            .map_or(0, ReadySourceTarget::post_texture_bytes)
+            .into();
         record["window_hdr_texture_bytes"] = gpu
             .source_target
             .as_ref()
@@ -5807,6 +5834,7 @@ impl App {
             "texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_texture_bytes()),
             "grade_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_source_scene_buffer_bytes()),
             "hdr_target_bytes":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|t.texture_bytes()),
+            "post":self.post_status(),
             "hdr_extent":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|[t.extent().width(),t.extent().height()]),
             "hdr_samples":self.gpu.as_ref().and_then(|g|g.source_target.as_ref()).map(|t|t.sample_count()),
             "stone_samples":self.gpu.as_ref().and_then(|g|g.renderer.native_stone_samples()),
@@ -9532,7 +9560,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -10144,6 +10172,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         "native civil clock ready"
     );
     let pad_device = native_gamepad::Device::new(!options.scripted);
+    let post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur)?;
     let rapier_r1 = options.rapier_r1;
     let rapier_r2 = options.rapier_r2;
     let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;
@@ -10348,6 +10377,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         cockpit_refusal: None,
         eye_error: None,
         lighting_state: None,
+        post: post_state,
         sky_state: None,
         sky_encoded: None,
         sky_source: None,
