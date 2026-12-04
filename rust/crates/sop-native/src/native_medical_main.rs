@@ -773,6 +773,7 @@ impl App {
             camera,
             radius,
             nearby: self.police.nearby.as_ref(),
+        tracks:self.police.tracks.as_ref(),
         };
         police.crime(
             sop_core::police::Crime::Carjack,

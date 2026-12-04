@@ -2,6 +2,7 @@
   "schema": "sop-native-runtime-assets/1",
   "about": "Public runtime files the native game (sop-native) reads from --assets, grouped by the launch options that need them. Derived from the readers named in each group at 3c94eff2 and re-audited at abe08591; shaders, cycle models, stop-sign geometry, the canonical Source shop-sign mask, Source lamp model bank and sky/noise tables are compiled into the binary. The map directory given by --data is copied whole and checked against its index.json separately. Optional preparations are packaged only when explicitly supplied to the packager; launchers then pass them with package-relative paths.",
   "groups": {
+    "busService": {"files":["car-drivers.glb"],"reader":"native_bus_assets.rs: complete authentic bus/minibus bank and commercial driver donor"},
     "boats": {"files":["cruiser-occupants.glb"],"reader":"Complete Source boat/crew geometry is in the authenticated prepared bank; original crew GLB verifies its source identity."},
     "tramService": {"reader":"native_tram_assets.rs (--trams), complete five Source kinds","files":["trams.glb","car-drivers.glb"]},
     "world": {
@@ -122,6 +123,7 @@
     }
   },
   "preparations": {
+    "busService": {"kind":"bus-service","target":"assets/native/bus-service-v1.bin","groups":["busService"],"reader":"native_bus_assets.rs SOPBUS01 canonical complete packet, actual Praha buses.json and all declared timetable shards"},
     "boatService": {"kind":"boat-service","target":"assets/native/river-boats-v1.bin","groups":["boats"],"reader":"sop-world/src/models/boats.rs decode SOPBOAT1; native_boats.rs shared authentic river/map/crew packet"},
     "funicularService": {"kind":"funicular-service","target":"assets/native/funicular-v1.bin","groups":[],"reader":"native_funicular.rs: complete SOPFUNI1 canonical bank and exact map index"},
     "ferryService": {"kind":"ferry-service","target":"assets/native/ferry-service-v1.bin","groups":[],"reader":"native_ferries.rs: complete SOPFER01 canonical bank and exact river.json"},

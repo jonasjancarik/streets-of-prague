@@ -8,6 +8,7 @@ use crate::{
 #[path = "search.rs"]
 mod search;
 pub use search::{Look, Lookout, Search};
+#[path="ahead.rs"]mod ahead;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

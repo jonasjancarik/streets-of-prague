@@ -150,6 +150,10 @@ pub(super) fn landing(
     if !prop.is_bench() || !prop.detached {
         return Ok(None);
     }
+    prop_landing(backend,prop,motion)
+}
+/// Same actual downward solver-point reader shared by admitted loose furniture.
+pub(super) fn prop_landing(backend:&Backend,prop:&Prop,motion:super::prop_impacts::Motion)->Result<Option<super::prop_impacts::Solved>,Error>{
     let (v, w) = motion.components();
     let mut total = 0.;
     let mut point = Vector::ZERO;

@@ -166,6 +166,9 @@ impl Control {
             random,
         )
     }
+    pub fn submit_pole(&mut self,input:super::PoleInput,listener:Listener,clock:impl FnMut()->u64,random:impl FnMut()->f64)->Submit{
+        self.submit_keyed(Input{a:0,b:None,kind:super::Kind::Post,speed:input.speed,x:input.x,y:input.y,mass:400.},Some(super::SourceKey::Pole(input.key)),listener,clock,random)
+    }
     pub fn submit_shelter(&mut self,input:super::ShelterInput,listener:Listener,clock:impl FnMut()->u64,random:impl FnMut()->f64)->Submit{
         self.submit_keyed(Input{a:0,b:None,kind:super::Kind::Panel,speed:input.speed,x:input.x,y:input.y,mass:300.},Some(super::SourceKey::Shelter(input.key)),listener,clock,random)
     }

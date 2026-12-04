@@ -19,6 +19,7 @@ pub struct Resume {
     pub target: [f64; 2],
     pub placing: bool,
     police_admitted:bool,
+    police_r2:bool,
     pub remembered_station: super::radio::Remembered,
     cycle: Option<Box<super::cycle::Restored>>,
     four_wheel: Option<Box<super::four_wheel::Restored>>,
@@ -112,6 +113,7 @@ impl Resume {
             target,
             placing: false,
             police_admitted:false,
+            police_r2:false,
             remembered_station,
             cycle,
             four_wheel,
@@ -140,6 +142,7 @@ impl Resume {
             .map(|car| car.class)
     }
     pub fn with_police(mut self,enabled:bool)->Self{self.police_admitted=enabled;self}
+    pub fn with_r2_police(mut self,enabled:bool)->Self{self.police_r2=cfg!(feature="rapier-physics")&&enabled;self}
     pub fn police_heat(&self)->f64{self.plan.vitals.heat}
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
@@ -148,8 +151,8 @@ impl Resume {
             "saved weather is not implemented by native presentation; original retained"
         );
         ensure!(
-            self.plan.vitals.heat == 0. || self.police_admitted&&(0. ..sop_core::police::TWO_STAR_HEAT_LIMIT).contains(&self.plan.vitals.heat),
-            "saved heat requires the supported two-star police profile; original retained"
+            self.plan.vitals.heat == 0. || self.police_admitted&&(0. ..if self.police_r2{sop_core::police::THREE_STAR_HEAT_LIMIT}else{sop_core::police::TWO_STAR_HEAT_LIMIT}).contains(&self.plan.vitals.heat),
+            "saved heat requires the actual supported police backend; original retained"
         );
         if self.cycle.is_none()
             && self.four_wheel.is_none()

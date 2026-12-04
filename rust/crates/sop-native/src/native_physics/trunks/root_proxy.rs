@@ -6,7 +6,7 @@ use rapier3d_f64::prelude::{
 };
 const TAG: u128 = (super::super::raycast_vehicle::SOURCE_ROOT_PROXY_TAG as u128) << 64;
 pub(super) const SHAPE_BYTES: usize = 128;
-pub(super) fn tag(ground: f64) -> u128 {
+pub(crate) fn tag(ground: f64) -> u128 {
     TAG | u128::from(ground.to_bits())
 }
 fn ground(c: &Collider) -> Option<f64> {

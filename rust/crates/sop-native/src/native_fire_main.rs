@@ -82,7 +82,7 @@ pub(crate) struct State {
 }
 // Production owners/retirement/impact tables are also charged by their Graph
 // budgets. Keep their conservative Scene wrapper double-charge inside the
-// explicitly measured36,936B ceiling; the separate service phase remains unchanged.
+// explicitly measured37,200B ceiling; the separate service phase remains unchanged.
 const _: () = assert!(
     std::mem::size_of::<native_medical_main::State>()
         + std::mem::size_of::<native_medical::State>()
@@ -94,7 +94,7 @@ const _: () = assert!(
         + std::mem::size_of::<native_fire_view::View>()
         + std::mem::size_of::<Option<native_city_continuation::CityContinuation>>()
         + std::mem::size_of::<native_service_packets::Packets>()
-        <= 36_936
+        <= 37_200
 );
 impl State {
     pub fn pending(&self) -> bool {

@@ -40,13 +40,17 @@ pub struct Input {
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct BoardKey {pub epoch:u32,pub tile:[u32;2],pub wall:u32,pub bay:u32,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+pub struct PoleKey {pub epoch:u32,pub tile:[u32;2],pub ordinal:u32,pub digest:[u8;32]}
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct TreeKey {pub epoch:u32,pub tile:[u32;2],pub ordinal:usize,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct ShelterKey{pub epoch:u32,pub tile:[u32;2],pub row:u32,pub digest:[u8;32]}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(super) enum SourceKey {Board(BoardKey),Tree(TreeKey),Shelter(ShelterKey)}
+pub(super) enum SourceKey {Board(BoardKey),Tree(TreeKey),Pole(PoleKey),Shelter(ShelterKey)}
 #[derive(Clone,Copy,Debug)]
 pub struct ShelterInput{pub key:ShelterKey,pub speed:f64,pub x:f64,pub y:f64}
+#[derive(Clone,Copy,Debug)]
+pub struct PoleInput{pub key:PoleKey,pub speed:f64,pub x:f64,pub y:f64}
 #[derive(Clone,Copy,Debug)]
 pub struct TreeInput {pub key:TreeKey,pub speed:f64,pub x:f64,pub y:f64,pub flat:bool}
 #[derive(Clone,Copy,Debug)]

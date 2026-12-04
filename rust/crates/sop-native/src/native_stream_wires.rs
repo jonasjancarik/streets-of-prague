@@ -523,6 +523,15 @@ impl State {
         Ok(())
     }
     /// Optional demand only; no unknown mapped tile ever becomes a required gate.
+    /// Only actual Source post contact homes upgrade their existing authentic
+    /// neighboring height consumers; no new producer or all-map demand.
+    #[cfg(feature="rapier-physics")]
+    pub fn pole_neighbor_demands(&self,cache:&Cache<PreparedTile>,homes:&[Option<Ticket>])->Result<Vec<Demand>,Error>{
+        let mut out=Vec::with_capacity(MAX_HOMES);
+        for row in &self.rows{if !homes.contains(&Some(row.home.value.ticket))||!row.home.current(cache)||self.receipt(cache,row.home.value.ticket).is_some(){continue;}
+            for &tile in &row.needed{if !out.iter().any(|d:&Demand|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{tile,priority:0,required:true});}}
+        }Ok(out)
+    }
     pub fn neighbor_demands(&self, cache: &Cache<PreparedTile>) -> Vec<Demand> {
         let mut out = Vec::new();
         for r in &self.rows {

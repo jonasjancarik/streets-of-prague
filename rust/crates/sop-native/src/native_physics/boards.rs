@@ -95,7 +95,7 @@ pub(super) fn same(a: &Board, b: &Board) -> bool {
 fn of(prop: &Prop) -> Option<Arc<Board>> {
     match &prop.source {
         PropSource::Board(w) => w.upgrade(),
-        PropSource::Bin(_)|PropSource::Bench(_) => None,
+        PropSource::Bin(_)|PropSource::Bench(_)|PropSource::Pole(..) => None,
     }
 }
 /// No body or Source owner mutates until the adjacent publish after stair admission.
@@ -115,9 +115,9 @@ impl Scene {
     pub fn board_status(&self) -> serde_json::Value {
         serde_json::json!({"capacity":CAPACITY,"same_prop_pool":32,"body_mass":MASS,"tough":TOUGH,"give":GIVE,"records_bytes":Self::board_record_capacity_bytes(),"active":self.props.iter().filter_map(|p|{let b=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"source":{"ticket":b.key().ticket,"wall":b.key().wall,"bay":b.ordinal(),"digest":b.key().digest},"centre":c,"rotation":q,"detached":p.detached,"sleeping":self.backend.sleeping(p.body),"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
     }
-    pub fn remaining_board_capacity(&self)->usize{self.limits.props-self.props.iter().filter(|p|p.row.is_some()).count()}
+    pub fn remaining_board_capacity(&self)->usize{self.limits.props-self.props.iter().filter(|p|!matches!(p.source,PropSource::Board(_))).count()}
     pub fn board_count(&self) -> usize {
-        self.props.iter().filter(|p| p.row.is_none()).count()
+        self.props.iter().filter(|p|matches!(p.source,PropSource::Board(_))).count()
     }
     pub fn retains_board(&self, b: &Board) -> bool {
         self.props.iter().filter_map(of).any(|o| same(&o, b))
@@ -214,7 +214,7 @@ impl Scene {
             return Err(Error::ForeignSource);
         }
         if wanted.len() > CAPACITY
-            || wanted.len() + self.props.iter().filter(|p| p.row.is_some()).count()
+            || wanted.len() + self.props.iter().filter(|p|!matches!(p.source,PropSource::Board(_))).count()
                 > self.limits.props
         {
             return Err(Error::Limit);
@@ -262,7 +262,7 @@ impl Scene {
         }
         let mut retire = [false; 32];
         for (i, p) in self.props.iter().enumerate() {
-            if p.row.is_some() {
+            if !matches!(p.source,PropSource::Board(_)) {
                 continue;
             }
             let b = of(p).ok_or(Error::ForeignSource)?;
@@ -356,7 +356,7 @@ impl Scene {
             return Ok(());
         }
         for p in &mut self.props {
-            if p.row.is_some() || p.detached {
+            if !matches!(p.source,PropSource::Board(_)) || p.detached {
                 continue;
             }
             let b = of(p).ok_or(Error::ForeignSource)?;

@@ -178,6 +178,8 @@ pub struct Car {
     pub burnt: Option<bool>,
     #[serde(skip)]
     source_burn:Option<crate::fire::BurnIdentity>,
+    #[serde(skip)]
+    pub(crate) source_roadblock:Option<crate::police::roadblock::Identity>,
     pub steer: f64,
     pub roll: f64,
     pub pitch: f64,
@@ -354,6 +356,7 @@ impl Car {
         }
     }
     pub fn mass(&self) -> f64 {
+        if let Some(identity)=self.source_roadblock{return identity.effective_mass(self);}
         match &self.chassis {
             Chassis::FourWheel(c) => c.physical_spec.mass,
             Chassis::TwoWheel(k, _) => crate::two_wheel::profile(*k).spec().mass,
@@ -413,6 +416,7 @@ impl Car {
             damage: 0.,
             burnt: None,
             source_burn:None,
+            source_roadblock:None,
             steer: 0.,
             roll: 0.,
             pitch: 0.,
