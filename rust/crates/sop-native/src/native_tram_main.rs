@@ -413,7 +413,7 @@ impl App {
         if let Some(e)=&self.funicular.error{anyhow::bail!("funicular service: {e}")}
         if self.bus_service.error.is_some(){anyhow::bail!("bus service: {:?}",self.bus_service.error);}
         if self.gpu.as_ref().is_none_or(|g| {
-            !g.renderer.city_cars_ready() || self.options.ferries&&!self.ferries.ready(Some(&g.renderer)) || self.options.funiculars&&self.funicular.prepared.as_ref().is_none_or(|p|!g.renderer.funicular_ready(p)) || self.options.trams&&self.tram_service.owner.as_ref().is_none_or(|o|g.renderer.trams_admission(&o.models).is_err()) || self.options.buses&&(!self.bus_service.ready()||self.bus_service.owner.as_ref().is_none_or(|o|!o.pictures_ready(&g.renderer)))
+            !g.renderer.city_cars_ready() || self.options.boats&&!self.boats.ready(Some(&g.renderer)) || self.options.ferries&&!self.ferries.ready(Some(&g.renderer)) || self.options.funiculars&&self.funicular.prepared.as_ref().is_none_or(|p|!g.renderer.funicular_ready(p)) || self.options.trams&&self.tram_service.owner.as_ref().is_none_or(|o|g.renderer.trams_admission(&o.models).is_err()) || self.options.buses&&(!self.bus_service.ready()||self.bus_service.owner.as_ref().is_none_or(|o|!o.pictures_ready(&g.renderer)))
         }) {
             self.tram_service.hold = Some("renderer_preparing");
             return Ok(false);
@@ -457,7 +457,7 @@ impl App {
             let world = GroundView::new(&mvp.world, Some(stream));
             let eligible = !self.game.driving
                 && !self.game.boarding.active()
-                && !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active())
+                && !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()||self.boats.active())
                 && self.game.walker.flight.is_none()
                 && self.game.walker_support.level != Some(sop_core::support::ROOFTOP);
             let dt = if self.game.paused { 0. } else { real_dt };
@@ -510,6 +510,7 @@ impl App {
         }
         let mut frame = self.tram_service.frame.take().unwrap();
         while frame.next < frame.steps.count {
+            if self.city_continuation.is_none()&&self.boats.active(){let world=GroundView::new(&self.mvp.as_ref().context("boat world")?.world,self.streaming.as_ref());if !self.boats.ride_ready(frame.steps.dt,&world)?{self.tram_service.frame=Some(frame);self.tram_service.hold=Some("boat_support_preparing");return Ok(false);}}
             if self.city_continuation.is_none()&&self.ferries.active(){let world=GroundView::new(&self.mvp.as_ref().context("ferry world")?.world,self.streaming.as_ref());if !self.ferries.ride_ready(self.progress.clock.t,self.progress.season_day,frame.steps.dt,&world)?{self.tram_service.frame=Some(frame);self.tram_service.hold=Some("ferry_support_preparing");return Ok(false);}}
             if self.city_continuation.is_none()&&self.funicular.active(){let world=GroundView::new(&self.mvp.as_ref().context("funicular world")?.world,self.streaming.as_ref());if !self.funicular.ride_ready(self.progress.clock.t,frame.steps.dt,&world){self.tram_service.frame=Some(frame);self.tram_service.hold=Some("funicular_support_preparing");return Ok(false);}}
             anyhow::ensure!(
@@ -582,7 +583,7 @@ impl App {
             || self.game.paused
             || self.game.driving
             || self.game.boarding.active()
-            || self.police.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active())
+            || self.police.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active())
         {
             return Ok(false);
         }
@@ -703,6 +704,7 @@ impl App {
         Ok(true)
     }
     pub(super) fn tram_interrupt(&mut self) {
+        self.boats.reset_scene(self.scene_epoch);
         if self.ferries.active(){self.ferries.reset_scene(self.scene_epoch);self.game.walker.perch=0.;}
         self.cancel_tram_takeover();
         if let (Some(owner),Some(crowd))=(&mut self.tram_service.owner,&mut self.city_crowd)&&let Err(e)=owner.passengers.close(&mut owner.service,crowd){self.tram_service.error=Some(format!("{e:#}"));}

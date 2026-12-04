@@ -1334,6 +1334,9 @@ pub enum GroundView<'a> {
     Stream(&'a Streaming),
 }
 impl<'a> GroundView<'a> {
+    pub fn boat_waters(&self)->BoatWaters<'_,'a>{BoatWaters{ground:self}}
+    fn boat_world(&self,x:f64,y:f64)->Option<&World>{match self{Self::Stream(s)=>s.world(x,y),Self::Bounded(w)=>{let b=w.bounds;(x>=b[0]&&y>=b[1]&&x<b[2]&&y<b[3]).then_some(*w)}}}
+
     pub fn new(bounded: &'a World, stream: Option<&'a Streaming>) -> Self {
         stream.map_or(Self::Bounded(bounded), Self::Stream)
     }
@@ -1870,4 +1873,14 @@ mod tests {
             .is_err()
         );
     }
+}
+
+/// Borrow actual coverage and the same live collision overlays as walking.
+pub struct BoatWaters<'a,'b>{ground:&'a GroundView<'b>}
+impl sop_core::boats::Waters for BoatWaters<'_,'_>{
+ fn water_at(&self,x:f64,y:f64)->Option<bool>{self.ground.water_at(x,y)}
+ fn terrain_at(&self,x:f64,y:f64,water:bool)->f64{if !self.ground.ready(x,y){return f64::NAN}
+ if water{self.ground.water_height(x,y)}else{self.ground.terrain_height(x,y)}}
+ fn cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{self.ground.cell_at(x,y,level,z)}
+ fn fences_block(&self,x:f64,y:f64,r:f64,up:f64)->bool{sop_world::models::boats::WaterView{world:|x,y|self.ground.boat_world(x,y)}.fences_block(x,y,r,up)}
 }

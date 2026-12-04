@@ -16,7 +16,9 @@ use std::{collections::BTreeMap, mem::size_of, sync::Arc};
 pub struct WaterView<F> {
     pub world: F,
 }
-impl<'a, F: Fn(f64, f64) -> Option<&'a crate::bounded::World>> sop_core::boats::Waters for WaterView<F> {
+impl<'a, F: Fn(f64, f64) -> Option<&'a crate::bounded::World>> sop_core::boats::Waters
+    for WaterView<F>
+{
     fn water_at(&self, x: f64, y: f64) -> Option<bool> {
         (self.world)(x, y).and_then(|w| w.water_at(x, y))
     }
@@ -272,7 +274,10 @@ impl Prepared {
                     && v.position.into_iter().all(|x| x.abs() < 100.)
                     && v.colour.into_iter().all(|x| (0. ..=1.).contains(&x))
                     && (0. ..=2.).contains(&v.glow)
-                    && {let n=v.normal.iter().map(|v|v*v).sum::<f32>();n==0. || (n-1.).abs()<0.04}),
+                    && {
+                        let n = v.normal.iter().map(|v| v * v).sum::<f32>();
+                        n == 0. || (n - 1.).abs() < 0.04
+                    }),
                 "boat finite colours/normals"
             );
             ensure!(
@@ -302,10 +307,14 @@ impl Prepared {
             // Source normals. Preserve those exact vertices only when every
             // incident triangle is geometrically degenerate (no shaded pixel).
             for tri in indices[istart..].as_chunks::<3>().0 {
-                let points=tri.map(|i|&vertices[vstart+i as usize]);
-                if points.iter().any(|v|v.normal==[0.;3]) {
-                    let [a,b,c]=points.map(|v|glam::DVec3::from_array(v.position.map(f64::from)));
-                    ensure!((b-a).cross(c-a).length_squared()==0.,"boat zero normal on a visible triangle");
+                let points = tri.map(|i| &vertices[vstart + i as usize]);
+                if points.iter().any(|v| v.normal == [0.; 3]) {
+                    let [a, b, c] =
+                        points.map(|v| glam::DVec3::from_array(v.position.map(f64::from)));
+                    ensure!(
+                        (b - a).cross(c - a).length_squared() == 0.,
+                        "boat zero normal on a visible triangle"
+                    );
                 }
             }
             ranges.push(Ranges {
@@ -366,4 +375,3 @@ impl Prepared {
             + self.metadata.map.area.capacity()
     }
 }
-

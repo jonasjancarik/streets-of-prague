@@ -1033,7 +1033,7 @@ impl Renderer {
             + self.retained_stop_sign_buffer_bytes()
             + self.retained_metro_marker_buffer_bytes()
             + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()
-            + self.funicular_status().map_or(0,|f|f.bytes)+self.retained_ferry_buffer_bytes()
+            + self.funicular_status().map_or(0,|f|f.bytes)+self.retained_ferry_buffer_bytes()+self.retained_boat_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
             + self.retained_furniture_bin_buffer_bytes()
             + self.retained_furniture_bench_buffer_bytes()

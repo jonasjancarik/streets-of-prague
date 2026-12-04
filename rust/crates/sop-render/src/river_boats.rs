@@ -28,10 +28,26 @@ pub struct Instance {
 }
 impl Instance {
     fn page(&self, s: &Prepared) -> Result<usize> {
-        let boat = s.metadata.boats.get(self.boat).context("actual boat identity")?;
+        let boat = s
+            .metadata
+            .boats
+            .get(self.boat)
+            .context("actual boat identity")?;
         Ok(match self.part {
-            Part::Body { close } => if close {boat.street} else {boat.far},
-            Part::Occupants => {ensure!(boat.kind==sop_core::boats::Kind::Cruise,"only actual cruiser crew");s.metadata.occupants},
+            Part::Body { close } => {
+                if close {
+                    boat.street
+                } else {
+                    boat.far
+                }
+            }
+            Part::Occupants => {
+                ensure!(
+                    boat.kind == sop_core::boats::Kind::Cruise,
+                    "only actual cruiser crew"
+                );
+                s.metadata.occupants
+            }
             Part::Wake => boat.wake.context("only actual cruise wake")?,
         })
     }
@@ -43,6 +59,7 @@ struct Packed {
     normal: [[f32; 4]; 4],
     control: [f32; 4],
 }
+const _: [();144]=[();size_of::<Packed>()];
 struct Draw {
     indices: Range<u32>,
     base: i32,
@@ -127,7 +144,12 @@ impl Ready {
         stats.boat_parts += self.status.parts as u64;
     }
 }
-pub fn shader(prepared:&Prepared)->Result<String>{crate::ferry_service::shader_material(&prepared.metadata.source_material,include_str!("river_boats.wgsl"))}
+pub fn shader(prepared: &Prepared) -> Result<String> {
+    crate::ferry_service::shader_material(
+        &prepared.metadata.source_material,
+        include_str!("river_boats.wgsl"),
+    )
+}
 
 fn pipeline(
     r: &Renderer,
@@ -181,6 +203,27 @@ fn pipeline(
             cache: None,
         })
 }
+fn capacities(s:&Prepared)->(usize,usize){
+    let capacity = s.metadata.boats.len() * 3;
+    let rows = |page: usize| s.metadata.models[page].groups.len().max(1);
+    let row_capacity = s
+        .metadata
+        .boats
+        .iter()
+        .map(|b| {
+        rows(b.far).max(rows(b.street))
+            + b.wake.map_or(0, rows)
+            + if b.kind == sop_core::boats::Kind::Cruise {
+            rows(s.metadata.occupants)
+            } else {
+            0
+            }
+        })
+        .sum::<usize>();
+    (capacity,row_capacity)
+}
+/// Exact production Vec payloads allocated by prepare/update, before allocation.
+pub fn cpu_preparation_bytes(s:&Prepared)->usize{let(capacity,rows)=capacities(s);size_of::<Ready>()+capacity*size_of::<Instance>()+rows*(size_of::<Packed>()+size_of::<Draw>())}
 impl Renderer {
     pub async fn prepare_river_boats(&self, s: &Prepared) -> Result<Ready> {
         self.device_loss
@@ -194,9 +237,7 @@ impl Renderer {
             scene.profile() == SourceProfile::BaseLightingAtmosphereNoPost,
             "river_boats coherent source atmosphere"
         );
-        let capacity=s.metadata.boats.len()*3;
-        let rows=|page:usize|s.metadata.models[page].groups.len().max(1);
-        let row_capacity=s.metadata.boats.iter().map(|b|rows(b.far).max(rows(b.street))+b.wake.map_or(0,rows)+if b.kind==sop_core::boats::Kind::Cruise{rows(s.metadata.occupants)}else{0}).sum::<usize>();
+        let (capacity,row_capacity)=capacities(s);
         let bytes = (s.vertices.len() * size_of::<Vertex>()
             + s.indices.len() * 4
             + row_capacity * size_of::<Packed>()) as u64;
@@ -418,7 +459,7 @@ impl Renderer {
                     control: [
                         if matches!(i.part, Part::Wake) {
                             2.
-                        } else if matches!(i.part,Part::Occupants) {
+                        } else if matches!(i.part, Part::Occupants) {
                             3.
                         } else if glass {
                             1.
