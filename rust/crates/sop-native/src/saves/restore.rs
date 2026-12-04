@@ -32,7 +32,8 @@ pub struct Resume {
     mission_seed: Result<super::mission::Seed, super::mission::Unavailable>,
 }
 impl Resume {
-    fn weather_admitted(&self)->bool{self.weather_fixed&&matches!(self.weather_kind,sop_core::weather::Kind::Clear|sop_core::weather::Kind::Cloudy|sop_core::weather::Kind::Rain|sop_core::weather::Kind::Snow)}
+    /// Changing clear can become precipitation and needs the actual full kit.
+    pub fn weather_requires_picture(&self)->bool{!self.weather_fixed||self.weather_kind!=sop_core::weather::Kind::Clear}
     /// Prepared on the worker. Failure leaves this source save restorable;
     /// this getter does no JSON work on the event thread.
     #[allow(dead_code, reason = "Live mission seed preparation is host wiring")]
@@ -158,10 +159,6 @@ impl Resume {
     pub fn qualify(&self, paint: &str) -> Result<()> {
         let d = &self.data;
         ensure!(
-            self.weather_admitted(),
-            "saved weather is not implemented by native presentation; original retained"
-        );
-        ensure!(
             self.plan.vitals.heat == 0. || self.police_admitted&&(0. ..if self.police_r2{sop_core::police::THREE_STAR_HEAT_LIMIT}else{sop_core::police::TWO_STAR_HEAT_LIMIT}).contains(&self.plan.vitals.heat),
             "saved heat requires the actual supported police backend; original retained"
         );
@@ -194,7 +191,6 @@ impl Resume {
         foot: [f64; 2],
         ground: &impl sop_core::play::Ground,
     ) -> Result<Arc<SaveData>> {
-        ensure!(self.weather_admitted(),"saved weather kind/mode is not admitted; original retained");
         ensure!(
             self.cycle.is_none() && self.four_wheel.is_none()&&self.constructor.is_none(),
             "owned vehicle restore requires actual city ownership adoption; original retained"
@@ -213,8 +209,9 @@ impl Resume {
         game.paused = false;
         progress.clock.t = self.plan.clock_t;
         // Source load begins/settles at the loaded weekly clock, then restores fixed.
-        // Fixed supported weather never reads wall-clock expiry or lightning RNG.
-        progress.weather.begin(self.weather_kind,self.plan.clock_t,false,0.)?;
+        // Source resumes automatic mist as cloudy; only kind/fixed are persisted.
+        let kind=if self.weather_fixed{self.weather_kind}else{self.weather_kind.automatic()};
+        progress.weather.begin(kind,self.plan.clock_t,false,0.)?;
         progress.weather.fixed=self.weather_fixed;
         progress.wallet.balance = self.plan.vitals.money;
         progress.wallet.set_held(self.plan.held_ticket);

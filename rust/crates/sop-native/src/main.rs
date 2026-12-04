@@ -1542,7 +1542,7 @@ impl App {
                 }
                 Action::Difficulty => {self.audio_preferences.cycle_difficulty();self.pause_menu.report_difficulty(self.audio_preferences.difficulty());},
                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
-                Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind());}},
+                Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind(),self.progress.weather.fixed);}},
                 Action::Language => {
                     use native_pause_menu::language::{Lang, Receipt, next};
                     let language = next(self.pause_menu.status().language);
@@ -1740,7 +1740,7 @@ impl App {
         mut resume: saves::restore::Resume,
         foot: [f64; 2],
     ) -> Result<()> {
-        if resume.weather_kind!=sop_core::weather::Kind::Clear {self.require_weather_picture()?;}
+        if resume.weather_requires_picture() {self.require_weather_picture()?;}
         // Reserve the fresh non-persisted book before candidate body adoption
         // and exact auto write. Refusal preserves the complete live rental scene.
         let fresh_shared_bikes=self.fresh_shared_book()?;
@@ -2819,9 +2819,7 @@ impl App {
         }}
         if !self.police_arrest_ready(){return Ok(false);}
         anyhow::ensure!(
-            native_weather::supported(self.progress.weather.kind())
-                && self.progress.weather.fixed
-                && !self.progress.weather.live,
+            !self.progress.weather.live,
             "native weather presentation/ambient randomness profile is not ready"
         );
         let dt = if self.game.paused{0.}else{dt.min(0.05)};
@@ -3002,17 +3000,8 @@ impl App {
                 .footfall(contact, footing, self.sound.as_mut());
         }
         if !self.tram_service.world_step{
-        // Source updates weather after simulation. Fixed clear never asks for
-        // lightning randomness or Date.now (live following short-circuits).
-        self.progress.weather.update(
-            dt,
-            self.progress.clock.t,
-            dt,
-            0.,
-            sop_core::season::Season::at(self.progress.season_day)
-                .context("native season invalid")?,
-            || f64::NAN,
-        )?;
+        // Same weather tail for ordinary and shared transit credits.
+        self.update_weather_conditions(dt)?;
         self.weather.borrow_mut().advance(dt)?;
         // Wallet's real-frame clock stays distinct from the simulation prefix.
         // This host currently admits one unscaled step per frame/explicit step.
@@ -7015,7 +7004,7 @@ impl App {
                 .rows(saved_snapshot, self.launched.elapsed());
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.weather.borrow().open {
-            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind());gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
@@ -7131,7 +7120,7 @@ impl App {
                 rental:self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).and_then(|(book,(motion,_))|book.hint(motion,&self.player_vehicle,g)).map(|h|native_game_hud::Rental{name:h.name,seconds:h.seconds,paid:h.paid,parked:h.parked}),
                 notice,
             });
-            let rows=self.pad_hints.rows(rows,self.pad.using_pad());let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language);let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+            let rows=self.pad_hints.rows(rows,self.pad.using_pad());let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language,self.progress.weather.conditions());let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         }
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_detail();
         if let Err(error)=native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),self.camera,0.,inspector_life_size,inspector_detail){self.cycle_error=Some(format!("inspector presentation: {error:#}"));}
@@ -9677,7 +9666,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                 let resume=resume.map(|r|r.with_original_paint(&mvp.car_paint)).transpose()?;
                 if let Some(resume) = &resume {
                     resume.qualify(&mvp.car_paint)?;
-                    anyhow::ensure!(resume.weather_kind==sop_core::weather::Kind::Clear||source_atmosphere,"saved weather requires actual Source atmosphere profile");
+                    anyhow::ensure!(!resume.weather_requires_picture()||source_atmosphere,"saved weather requires actual Source atmosphere profile");
                 }
                 loader_trace.span("world_models_prepare", begin, None);
                 let begin = Instant::now();

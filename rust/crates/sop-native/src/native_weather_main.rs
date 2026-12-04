@@ -72,27 +72,24 @@ impl App {
             "weather selector is not open"
         );
         self.require_weather_picture()?;
-        if let Some(kind) = self.weather.borrow_mut().input(action) {
-            self.progress.weather.set(kind, false);
+        if let Some(choice) = self.weather.borrow_mut().input(action) {
+            match choice {
+                native_weather::Choice::Fixed(kind) => self.progress.weather.set(kind, false),
+                native_weather::Choice::Automatic => self.progress.weather.fixed = false,
+            }
         }
         self.sync_audio_state();
         Ok(())
     }
     pub(super) fn update_weather_conditions(&mut self, dt: f64) -> Result<()> {
-        ensure!(
-            native_weather::supported(self.progress.weather.kind())
-                && self.progress.weather.fixed
-                && !self.progress.weather.live,
-            "unsupported weather producer"
-        );
-        self.progress.weather.update(
-            dt,
+        ensure!(!self.progress.weather.live, "unsupported weather producer");
+        self.weather.borrow_mut().update_conditions(
+            &mut self.progress.weather,
             self.progress.clock.t,
             dt,
-            0.,
+            dt,
             sop_core::season::Season::at(self.progress.season_day)
                 .context("weather actual season")?,
-            || f64::NAN,
         )?;
         Ok(())
     }

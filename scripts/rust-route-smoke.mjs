@@ -1,6 +1,6 @@
 import{auditMappedFences,checkMappedFences,waitFences,fenceCapture}from'./rust-mapped-fences-check.mjs';
 import{auditStaticTram,checkStaticTram,staticTramCapture,waitStaticTram}from'./rust-static-tram-check.mjs';
-import{checkWeather,weatherStatus,weatherCapture,waitWeather}from'./rust-weather-check.mjs';
+import{checkWeather,checkRemainingWeather,weatherStatus,weatherCapture,waitWeather}from'./rust-weather-check.mjs';
 import{auditLandUse,landUseStatus,landUseCapture,waitLandUse,groundLandEye}from'./rust-land-use-check.mjs';
 // Playable native integration, not a performance or audible-loudness qualification.
 // Build the current release first, then: node scripts/rust-route-smoke.mjs
@@ -58,7 +58,8 @@ const fast = process.argv.includes('--fast')||rapierCheck;
 const gamepadCheck=process.argv.includes('--gamepad-check');
 assert(!gamepadCheck||fast,'controller practical check requires --fast silent fixed-step mode');
 let gamepadReceipt;
-const weatherCheck=process.argv.includes('--weather-check');let weatherReceipt=null;const weatherEvidence=()=>weatherCheck?{receipt:weatherReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-weather-check.mjs',import.meta.url))).digest('hex')}:undefined;
+const weatherMore=process.argv.includes('--weather-more');const weatherExpected=weatherMore?'storm':'snow';
+const weatherCheck=process.argv.includes('--weather-check')||weatherMore;let weatherReceipt=null;const weatherEvidence=()=>weatherCheck?{receipt:weatherReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-weather-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const photoCheck=process.argv.includes('--photo-check');let photoReceipt;
 assert(!photoCheck||fast,'Photo correctness requires --fast silent fixed-step mode');
 const fastControlBatch = controlBatchOption(process.argv.slice(2));
@@ -955,7 +956,7 @@ try {
     s=checked.state;firstPersonReceipt=checked.receipt;
   }
 
-  if(weatherCheck){weatherReceipt=await checkWeather({call,step:steps,shot:capture,mark:record,recreate:deviceLoss?()=>ready('weather-recreated-pages'):null});s=await call({op:'status'});}
+  if(weatherCheck){weatherReceipt=await (weatherMore?checkRemainingWeather:checkWeather)({call,step:steps,shot:capture,mark:record,recreate:deviceLoss?()=>ready('weather-recreated-pages'):null});s=await call({op:'status'});}
   const engineBefore = s.audio_preferences.volumes[0];
   assert(engineBefore >= .05, 'fresh default engine setting cannot decrease by five percent');
   s = await call({op: 'audio_settings', action: 'toggle'}); // Same action as F10, not an independent settings path.
@@ -991,7 +992,7 @@ try {
   let progress = s.progress;
   const savePath = join(profile, `kv-${Buffer.from('save:hand:1').toString('hex')}.json`);
   const savedData = JSON.parse(readFileSync(savePath, 'utf8'));
-  assert.equal(savedData.v, 2); assert.equal(savedData.car, null);if(weatherCheck){assert.equal(savedData.weather.kind,'snow');assert.equal(savedData.weather.fixed,true);}
+  assert.equal(savedData.v, 2); assert.equal(savedData.car, null);if(weatherCheck){assert.equal(savedData.weather.kind,weatherExpected);assert.equal(savedData.weather.fixed,true);}
   if(binsCheck||firstPersonCheck||weatherCheck) {
     const resources=binsCheck?binResources(s):null,generation=s.graphics.generation;
     s=await menuReload('bin-world-retained-menu-load');
@@ -999,7 +1000,7 @@ try {
     assert.equal(s.graphics.generation,generation,'menu load recreated the GPU');
     assert.equal(s.progress.clock,savedData.clock,'menu load advanced the source saved clock');
     assert(Math.hypot(s.game.walker.x-foot[0],s.game.walker.y-foot[1])<.001,'menu load changed saved on-foot geography');
-    if(weatherCheck){await call({op:'view',view:'eye'});s=await waitWeather({call},'snow');const p=await capture('weather-snow-menu-loaded-eye','eye');weatherReceipt.menu=weatherCapture(p,'snow','eye');}
+    if(weatherCheck){await call({op:'view',view:'eye'});s=await waitWeather({call},weatherExpected);const p=await capture('weather-'+weatherExpected+'-menu-loaded-eye','eye');weatherReceipt.menu=weatherCapture(p,weatherExpected,'eye');}
     if(firstPersonCheck) {
       retainedFirstPerson(s,firstPersonReceipt,profile);
       progress=s.progress; // The manual slot retains this exact restored Source clock.
@@ -1013,7 +1014,7 @@ try {
   await stop();
 
   s = await start(['--resume', 'hand:1']);
-  if(weatherCheck){weatherStatus(s,'snow');assert.equal(s.progress.weather.conditions.cover,1);assert.equal(s.audio_preferences.volumes[6],weatherReceipt.weather_gain_after);}
+  if(weatherCheck){weatherStatus(s,weatherExpected);if(!weatherMore)assert.equal(s.progress.weather.conditions.cover,1);assert.equal(s.audio_preferences.volumes[6],weatherReceipt.weather_gain_after);}
   assert(!s.game.driving && !s.game.paused);
   assert(Math.hypot(s.game.walker.x - foot[0], s.game.walker.y - foot[1]) < .001, 'resume changed saved geographic position');
   // Source on-foot resume intentionally ignores saved heading.
@@ -1040,7 +1041,7 @@ try {
   if(fencesCheck)s=await waitFences({call,step:steps});if(standingCheck)s=await waitStanding({call,step:steps});if(landUseCheck)s=await waitLandUse({call,step:steps});
     if(pavedGroundCheck)s=await waitForPavedGround({call,step:steps});
   if(footShadeCheck)s=await waitForFootShade({call,step:steps});
-  if(weatherCheck){await call({op:'view',view:'eye'});s=await waitWeather({call},'snow');const p=await capture('weather-snow-fresh-eye','eye');weatherReceipt.fresh=weatherCapture(p,'snow','eye');}
+  if(weatherCheck){await call({op:'view',view:'eye'});s=await waitWeather({call},weatherExpected);const p=await capture('weather-'+weatherExpected+'-fresh-eye','eye');weatherReceipt.fresh=weatherCapture(p,weatherExpected,'eye');}
   if(staticTramCheck)s=await waitStaticTram({call,step:steps});
   const resumedThird=await capture('resumed-third', 'third');if(staticTramCheck)staticTramCapture(resumedThird,{draw:false});if(fencesCheck)fenceCapture(resumedThird,{draw:false});if(footShadeCheck)checkFootShadeCapture(resumedThird,'third');if(asphaltCheck)checkAsphaltCapture(resumedThird);if(pavementCheck)checkPavementCapture(resumedThird);if(pavedGroundCheck)checkPavedGroundCapture(resumedThird);if(standingCheck)standingCapture(resumedThird,'third');if(landUseCheck)landUseCapture(resumedThird);record('resumed-foot-and-settings',s);
   await stop();
