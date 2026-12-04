@@ -54,8 +54,9 @@ impl Bike {
     }
     fn insert_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64,npc:bool,source_loose:bool)->Result<Self,Error>{
         let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind() else{return Err(Error::ForeignSource);};
-        if car.courier.is_some() && !npc
-            || car.external_motion.is_some()
+        // Source courier boxes are visual attachments, with the SAME cycle
+        // specification/mass/circles/wheels already used by admitted NPCs.
+        if car.external_motion.is_some()
             || car.physical.is_some()
             || car
                 .two_wheel()

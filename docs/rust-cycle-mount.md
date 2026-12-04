@@ -24,3 +24,47 @@ For a source-compatible no-box restored candidate, `adopt_restored(game, transfe
 The original source wheels/settled state survives source leaveCar. Only the next actual scheduled null-control Car update clears the cycle controller. No renderer creates Physics. The owner exposes actual driven presentation cadence separately; root must use the existing SELF detailed model0/real Look and same city frame ID once. `refresh_poses_owned_with_cycles` also preserves the existing real dropped-bag pose refresh.
 
 Validation: 16 transitions execute actual AST main.ts takeSeat/leaveCar/fallOut/throwOff/tipBike and its original seat appearance branch, real Car helpers, Walker.blocked/sync/knock and Anim. Both types, tip reset, side walls/deck fallback, exact moving threshold and all fall causes match. Static analytic inputs are recorded and are not full native-world/fence qualification. Seven focused owner/seat checks include bag refusal, unready atomic exit, same-ID dismount/remount and source settled lifetime. Original cycle-contact5/native-control3/Physical golden1/play2 and strict native checks pass. Live native admission still requires root rendering/save/main integration and actual route smoke.
+
+
+## Three-colour boxed owner, 4 December
+
+The existing owned Bike/Moto path now admits Pink, Green and Blue Courier boxes
+through the same real City lease, Source SELF and two-ray Rapier controller.
+The already-prepared sixteen body/detail keys include all six boxed bodies;
+there is no new model, body, collider, allocation or capacity. Source selection,
+real surface/SELF/bag readiness and the existing sealed-input hold precede the
+transfer. A parked box becomes the carried bag when nothing is carried;
+otherwise the real carried Courier colour becomes the selected cycle's box.
+Ordinary E, falling and self-throw clear that cycle's box through the existing
+Source leave-seat path while retaining the carried bag. NPC ejection still uses
+the existing real ground-bag birth and exact-ID retirement path.
+
+Source restore qualifies the actual coloured body at both detail levels before
+publishing, then uses Source resume -> enterOrExit semantics to establish the
+carried owner. Box colour is ordinary Source `car.box`; there are no new save
+fields, RNG draws or animation/movement clocks. GPU recovery retains both real
+owners; semantic restore starts a fresh Bags owner after candidate publication.
+Orange mission Parcel remains a required immediate follow-on; it is refused
+before transfer rather than remapped into a traffic colour. Occupied NPC cycle
+eviction/rental and full population qualification remain distinct required gates.
+
+Focused evidence in the owning worktree: production strict metadata; the
+existing Source immediate-seat/exit/self-throw fixture; all eight actual prepared
+restore combinations (Bike/Moto x bare/Pink/Green/Blue) preserving the selected
+opaque auto; and existing missing-bag/ground/lease refusal assertions. The
+existing real Home R2 Bike/Moto tests now retain Pink/Blue respectively through
+their unchanged same-body/wheel/contact assertions. Native test declarations and
+the existing observer CPU self-test are checked without a game or GPU run.
+
+For the integration device batch, extend the existing ordinary cycle scenario:
+
+```powershell
+node scripts/rust-cycle-mount-smoke.mjs --rapier-r2-check --courier=pink --seed-profile=ACTUAL_FOOT_PROFILE --near-traffic-cache=ACTUAL_BANK --binary=FROZEN_NATIVE
+```
+
+The existing Moto profile accepts the same `--courier=green|blue` option. The
+scenario checks actual coloured fitted/overhead keys, short ordinary driving,
+same-ID E clear/remount, carried ownership, F5/menu/fresh Source reload and
+paused/recreated GPU ownership. No device appearance or performance acceptance
+is claimed by the CPU receipts alone. Menu autosave may update its legitimate
+capture timestamp; all other Source fields and both manual documents stay exact.
