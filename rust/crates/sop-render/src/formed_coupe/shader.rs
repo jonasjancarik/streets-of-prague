@@ -48,5 +48,6 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
         },
     );
     s.push_str(&fragment);
+    s.push_str(crate::city_cars::near::dents::WGSL);
     Ok(s)
 }

@@ -67,23 +67,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
         "owned four-wheel class is not prepared"
     );
     let p = vehicle::profile(class, name).context("saved four-wheel variant is not prepared")?;
-    ensure!(
-        p.body_style == BodyStyle::Default
-            && match class {
-                FourWheelClass::Sedan | FourWheelClass::Hatch => true,
-                FourWheelClass::Van | FourWheelClass::Bus | FourWheelClass::Minibus | FourWheelClass::Ambulance | FourWheelClass::Fire => p.variant.is_none(),
-                FourWheelClass::Suv => p.variant.as_ref().is_some_and(|v| v.id == "suv"),
-                FourWheelClass::Estate => p.variant.as_ref().is_some_and(|v| v.id == "estate"),
-                FourWheelClass::Coupe => p.variant.as_ref().is_some_and(|v| v.id == "flat6"),
-                FourWheelClass::Pickup => p.variant.as_ref().is_some_and(|v| v.id == "v8"),
-                FourWheelClass::Taxi => p
-                    .variant
-                    .as_ref()
-                    .is_some_and(|v| v.id == "taxi" && v.name == CityVehicle::PLAYER_TAXI_NAME),
-                _ => false,
-            },
-        "saved four-wheel engine/body is not prepared"
-    );
+    ensure!(p.body_style==BodyStyle::Default && ((class.ordinary()&&(p.variant.is_some()||matches!(class,FourWheelClass::Hatch|FourWheelClass::Sedan|FourWheelClass::Van))) || (!class.ordinary()&&p.variant.is_none())),"saved four-wheel engine/body is not prepared");
     Ok(p)
 }
 pub fn qualify(car: &Car, paint: &str) -> Result<()> {
@@ -234,13 +218,13 @@ pub(super) fn taxi_capture_baseline(
     ensure!(
         descriptor.type_key == "taxi"
             && descriptor.paint == CityVehicle::PLAYER_TAXI_PAINT
-            && descriptor.model == Some(CityVehicle::PLAYER_TAXI_NAME),
+            && descriptor.model.is_some() && profile(FourWheelClass::Taxi,descriptor.model).is_ok(),
         "actual Taxi descriptor is not qualified"
     );
     ensure!(
         data.field_value(&["car", "type"])? == Some(serde_json::json!("taxi"))
             && data.field_value(&["car", "variant"])?
-                == Some(serde_json::json!(CityVehicle::PLAYER_TAXI_NAME)),
+                == Some(serde_json::json!(descriptor.model)),
         "Taxi normalization cannot repair a foreign baseline descriptor"
     );
     Ok(data.patched([SavePatch::set(

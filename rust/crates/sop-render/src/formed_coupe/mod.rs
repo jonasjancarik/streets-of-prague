@@ -213,14 +213,9 @@ impl ReadyFormedCoupe {
         p.set_bind_group(2, &self.material_bind, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-        p.draw_indexed(range.clone(), 0, instances.clone());
-        DrawCounts {
-            draws: 1,
-            instances: u64::from(instances.end - instances.start),
-            triangles: u64::from(range.end - range.start)
-                * u64::from(instances.end - instances.start)
-                / 3,
-        }
+        let own=glass.then(||near.cockpit_row(sop_core::vehicle::FourWheelClass::Coupe)).flatten().filter(|n|instances.contains(n));
+        let spans=crate::city_cars::near::glazing_spans(instances.clone(),own);
+        let mut counts=DrawCounts::default();for span in spans{if span.is_empty(){continue;}p.draw_indexed(range.clone(),0,span.clone());counts.draws+=1;counts.instances+=u64::from(span.end-span.start);counts.triangles+=u64::from(range.end-range.start)*u64::from(span.end-span.start)/3;}counts
     }
 }
 pub fn validate_source(s: &PreparedFormedCoupe, l: &wgpu::Limits) -> Result<()> {
