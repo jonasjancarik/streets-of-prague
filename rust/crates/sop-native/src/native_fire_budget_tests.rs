@@ -53,7 +53,9 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     // that exact old credit alongside today's typed owner, then release ONLY
     // that paid owner when replacing the whole actual configuration below.
     let police_legacy=budget.reserve_memory(16*1024*1024-native_police::State::owner_capacity_bytes()).unwrap();
-    let usage=budget.usage().bytes;
+    // The historical R30 context did not pay this new transactional seal bank.
+    // Keep that unrelated credit in full while charging the actual new owner.
+    let usage=budget.usage().bytes-native_traffic::NativeTraffic::r2_mover_reservation_bytes();
     const OBSERVED:usize=83_362_059;
     assert!(usage<=OBSERVED,"actual district/Traffic/Crowd must fit observed retained-owner context: {usage}");
     let _observed=budget.reserve_memory(OBSERVED-usage).unwrap();

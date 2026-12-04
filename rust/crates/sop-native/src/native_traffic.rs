@@ -557,8 +557,73 @@ fn cell(x: f64, y: f64) -> Result<[i32; 2], NetworkError> {
     Ok([(x / 10.).floor() as i32, (y / 10.).floor() as i32])
 }
 
+// Same primary City-car union, independent of the pedestrian namespace.
+const R2_MOVER_CARS: usize = 1024;
+struct R2Movers {
+    keys: Box<[Option<CityActorId>]>,
+    staging: Box<[Option<CityActorId>]>,
+    frame: Option<(u64, u64)>,
+    _memory: sop_core::network::GraphMemory,
+}
+impl R2Movers {
+    const fn bytes() -> usize {
+        std::mem::size_of::<Self>()
+            + 2 * R2_MOVER_CARS * std::mem::size_of::<Option<CityActorId>>()
+            + 4 * std::mem::size_of::<usize>()
+    }
+    fn new(graph: &DriveGraph) -> Result<Self, NetworkError> {
+        let memory = graph.budget().reserve_memory(Self::bytes())?;
+        let table = || -> Result<Box<[Option<CityActorId>]>, NetworkError> {
+            let mut values = Vec::new();
+            values
+                .try_reserve_exact(R2_MOVER_CARS)
+                .map_err(|_| NetworkError::Limit("R2 Traffic seal allocation"))?;
+            if values.capacity() != R2_MOVER_CARS {
+                return Err(NetworkError::Limit("R2 Traffic seal capacity"));
+            }
+            values.resize(R2_MOVER_CARS, None);
+            Ok(values.into_boxed_slice())
+        };
+        Ok(Self {
+            keys: table()?,
+            staging: table()?,
+            frame: None,
+            _memory: memory,
+        })
+    }
+    fn install(
+        &mut self,
+        epoch: u64,
+        sequence: u64,
+        ids: impl IntoIterator<Item = CityActorId>,
+        mut owner: impl FnMut(CityActorId) -> Result<bool, NetworkError>,
+    ) -> Result<(), NetworkError> {
+        if epoch == 0 || sequence == 0 {
+            return Err(NetworkError::Invalid("external Traffic frame"));
+        }
+        self.staging.fill(None);
+        let mut len = 0;
+        for id in ids {
+            if !owner(id)? {
+                continue;
+            }
+            if len == self.staging.len() {
+                return Err(NetworkError::Limit("external Traffic bodies"));
+            }
+            if self.staging[..len].contains(&Some(id)) {
+                return Err(NetworkError::Invalid("duplicate external Traffic ID"));
+            }
+            self.staging[len] = Some(id);
+            len += 1;
+        }
+        std::mem::swap(&mut self.keys, &mut self.staging);
+        self.frame = Some((epoch, sequence));
+        Ok(())
+    }
+}
+
 pub struct NativeTraffic {
-    r2_movers:Option<(u64,u64,[Option<CityActorId>;41])>,
+    r2_movers:R2Movers,
     bus_navigation:Option<bus::Guard>,
     bus_refill_pending:bool,
     traffic: Traffic,
@@ -628,6 +693,7 @@ impl NativeTraffic {
         {
             return Err(NetworkError::Limit("native traffic limits"));
         }
+        let r2_movers=R2Movers::new(graph)?;
         // Full CPU people are independent of the primary car-slot tables.
         let people_capacity = ids.namespace_capacity();
         let people_memory = graph.budget().reserve_memory(
@@ -652,7 +718,7 @@ impl NativeTraffic {
             },
         )?;
         Ok(Self {
-            r2_movers:None,
+            r2_movers,
             bus_navigation:None,
             bus_refill_pending:false,
             traffic,
@@ -719,18 +785,14 @@ impl NativeTraffic {
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="Actual R2 borrowed movement authority; legacy default wrappers stay unchanged"))]
     pub fn install_r2_movers(&mut self,epoch:u64,sequence:u64,ids:impl IntoIterator<Item=CityActorId>)->Result<(),NetworkError>{
         if epoch==0||sequence==0||self.fault.is_some(){return Err(NetworkError::Invalid("external Traffic frame"));}
-        let mut keys=[None;41];
-        let mut len=0;
-        for id in ids {
-            // The one Scene roster also contains loose/chase police bodies.
-            // Only the actual Traffic owner suppresses its own Source mover.
-            let Some(v)=self.vehicle(id) else {continue;};
-            if len==keys.len(){return Err(NetworkError::Limit("external Traffic bodies"));}
-            if keys[..len].contains(&Some(id)){return Err(NetworkError::Invalid("duplicate external Traffic ID"));}
+        let traffic=&self.traffic;
+        self.r2_movers.install(epoch,sequence,ids,|id|{
+            let Some(v)=traffic.agents().iter().find(|a|a.vehicle().id()==id).map(|a|a.vehicle())else{return Ok(false);};
             if v.car.external_motion.is_none_or(|m|m.owner!=epoch||m.sequence!=sequence||!m.valid_wheels()){return Err(NetworkError::Invalid("external Traffic readback"));}
-            keys[len]=Some(id);len+=1;
-        }self.r2_movers=Some((epoch,sequence,keys));Ok(())
+            Ok(true)
+        })
     }
+
     /// Optional Source rail snapshot storage is reserved before service RNG/admission.
     /// It shares the existing circle/query caps; tram identities are never City IDs.
     pub fn prepare_trams(&mut self, budget:&sop_core::network::GraphBudget)->Result<(),NetworkError>{
@@ -1605,8 +1667,8 @@ impl NativeTraffic {
                 }
             }
         }
-        let movers=self.r2_movers.as_ref();
-        let mut external=|a:&traffic::Agent|movers.is_some_and(|(epoch,sequence,keys)|keys.contains(&Some(a.vehicle().id()))&&a.vehicle().car.external_motion.is_some_and(|m|m.owner==*epoch&&m.sequence==*sequence));
+        let movers=&self.r2_movers;
+        let mut external=|a:&traffic::Agent|movers.frame.is_some_and(|(epoch,sequence)|movers.keys.contains(&Some(a.vehicle().id()))&&a.vehicle().car.external_motion.is_some_and(|m|m.owner==epoch&&m.sequence==sequence));
         for event in
             self.traffic
                 .update_guarded_with_external(graph, frame.dt, &mut inputs, random, &mut admitted,&mut external)?
@@ -1924,8 +1986,9 @@ impl NativeTraffic {
         })();
         self.latch(result)
     }
+    pub(crate) const fn r2_mover_reservation_bytes()->usize{R2Movers::bytes()}
     pub fn scratch_bytes(&self) -> usize {
-        self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+std::mem::size_of_val(&self.r2_movers)+(self.tram_obstacles.capacity()+self.funicular_obstacles.capacity())*std::mem::size_of::<Obstacle>()
+        self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+Self::r2_mover_reservation_bytes()+(self.tram_obstacles.capacity()+self.funicular_obstacles.capacity())*std::mem::size_of::<Obstacle>()
             + self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
             + self.events.capacity() * std::mem::size_of::<Event>()
@@ -2022,4 +2085,33 @@ pub(crate) fn paint(s: &str) -> Result<[f32; 4], NetworkError> {
         .map_err(|_| NetworkError::Invalid("native traffic paint"))?
         .linear;
     Ok([color[0], color[1], color[2], 1.])
+}
+
+#[cfg(test)]
+mod r2_mover_tests {
+    use super::*;
+    #[test]
+    fn source_car_seal_bank_is_heap_paid_and_transactional_on_one_mib_stack(){
+        std::thread::Builder::new().name("Traffic-seal-1MiB".into()).stack_size(1024*1024).spawn(||{
+            let graph=DriveGraph::default();let budget=graph.budget().clone();let before=budget.usage().bytes;
+            let mut bank=R2Movers::new(&graph).unwrap();assert_eq!(budget.usage().bytes-before,R2Movers::bytes());
+            assert_eq!((bank.keys.len(),bank.staging.len()),(1024,1024));
+            let ids=CityIds::new(&budget,1024).unwrap();let leases=(0..1024).map(|_|ids.allocate().unwrap()).collect::<Vec<_>>();
+            let keys=leases.iter().map(|l|l.id()).collect::<Vec<_>>();bank.install(1,7,keys.iter().copied(),|id|Ok(ids.is_live(id))).unwrap();
+            assert_eq!(bank.frame,Some((1,7)));assert!(keys.iter().all(|id|bank.keys.contains(&Some(*id))));let saved=bank.keys.to_vec();
+            assert_eq!(bank.install(1,8,[keys[0],keys[0]],|_|Ok(true)),Err(NetworkError::Invalid("duplicate external Traffic ID")));
+            assert_eq!(bank.frame,Some((1,7)));assert_eq!(&*bank.keys,saved.as_slice());
+            assert_eq!(bank.install(1,8,keys.iter().copied(),|id|if id==keys[500]{Err(NetworkError::Invalid("external Traffic readback"))}else{Ok(true)}),Err(NetworkError::Invalid("external Traffic readback")));
+            assert_eq!(bank.frame,Some((1,7)));assert_eq!(&*bank.keys,saved.as_slice());
+            assert_eq!(bank.install(1,8,keys.iter().copied().chain([keys[0]]),|_|Ok(true)),Err(NetworkError::Limit("external Traffic bodies")));
+            assert_eq!(bank.frame,Some((1,7)));assert_eq!(&*bank.keys,saved.as_slice());
+            drop((saved,keys,leases,ids));drop(bank);assert_eq!(budget.usage().bytes,before);
+            let ids=CityIds::new_with_crowd_pool(&budget,1024,2416).unwrap();
+            let traffic=NativeTraffic::new(&graph,ids.clone(),Limits::default()).unwrap();
+            assert_eq!(traffic.r2_movers.keys.len(),1024);assert_eq!(traffic.ids.namespace_capacity(),3440);
+            eprintln!("actual default Source NativeTraffic header={}B namespace={} constructor Graph={}B",std::mem::size_of::<NativeTraffic>(),traffic.ids.namespace_capacity(),budget.usage().bytes);
+            drop((traffic,ids));assert_eq!(budget.usage().bytes,before);
+            eprintln!("Traffic seal banks=1024+1024 actual Graph charge={}B header={}B; 1MiB constructor/drop PASS",R2Movers::bytes(),std::mem::size_of::<R2Movers>());
+        }).unwrap().join().unwrap();
+    }
 }

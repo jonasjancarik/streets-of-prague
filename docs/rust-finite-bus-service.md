@@ -16,6 +16,12 @@ the per-step 0.02 m/s request almost to idle and hold the stop brake. Genuine ze
 requests keep the handbrake. Post-contact overspeed receives brake input, without
 changing velocity or inserting another solve.
 
+The obsolete NativeTraffic41-key movement seal is replaced by cold active/staging
+1,024-key tables. Both are GraphMemory-paid before allocation; failed validation
+keeps the previous full-ID seal and frame. Their gross reservation is24,704 bytes
+(header96 bytes); NativeTraffic itself shrinks to2,288 bytes. The actual default
+3,440-ID constructor and bank transaction/drop check pass on a1MiB thread.
+
 No actor, controller, contact, skin, body-arena, shape or Scene record capacity is
 increased. Bus/Minibus consume existing City-car slots. Record capacity remains
 18,787,449 bytes and the shared helicopter-era joint invoice is unchanged at
@@ -36,3 +42,10 @@ handle before its existing cab, door, drive, exit and save checks. Device execut
 ordinary scheduled contact/arrival qualification, all-map routes and performance
 remain open until Root runs the combined candidate. Generic finite Traffic's
 from-rest soft-cap/handbrake adapter is the explicit next follow-on.
+
+The existing all-services Source2400/1200 budget case retains the historical
+83,362,059-byte unrelated context in full, then materializes the new owner. Its
+second real metadata worker plus learned query and held birth peaks at130,685,171
+of134,217,728 bytes, leaving3,532,557 bytes. This allocation-only check uses the
+coherent R51 Source library graph; the bus motion checks use their own changed
+Core/World pair. Neither result claims final Main/device execution.
