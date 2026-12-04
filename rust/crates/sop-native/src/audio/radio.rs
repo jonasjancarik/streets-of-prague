@@ -29,7 +29,7 @@ mod tests;
 mod transport;
 #[cfg(windows)]
 #[path = "radio/windows_dns.rs"]
-mod windows_dns;
+pub(super) mod windows_dns;
 use sop_app::sound::radio as source;
 const RATE: f64 = 44100.;
 const STATIC_SLOTS: usize = 8;

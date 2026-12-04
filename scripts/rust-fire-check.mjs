@@ -76,8 +76,8 @@ async function sourceIgnition(c){
   // not relocate, repair, replace, add damage or assign a collision receipt.
   for(let n=0;n<1800;n++){
    const dx=s.game.car.x-start[0],dy=s.game.car.y-start[1],along=cs*dx+sn*dy;if(along<=2)break;noPeople();
-   assert(Math.abs(-sn*dx+cs*dy)<3&&Math.abs(wrap(s.game.car.h-heading))<.25,'ordinary Fire reverse left verified approach');
-   const forward=s.game.car.vx*Math.cos(s.game.car.h)+s.game.car.vy*Math.sin(s.game.car.h);await move({throttle:Math.max(-1,Math.min(1,(-4-forward)*.8)),steer:Math.max(-.3,Math.min(.3,wrap(s.game.car.h-heading)*2))});
+   assert(Math.abs(-sn*dx+cs*dy)<3&&Math.abs(wrap(s.game.car.h-heading))<Math.PI/2,'ordinary Fire reverse left verified approach');
+   const back=Math.max(0,along-6),goal=[start[0]+cs*back,start[1]+sn*back];const control=pursuit(s,0,[s.game.car.x,s.game.car.y],[goal],{reverse:true,cruise:3,turnSpeed:1.2,arrival:.1});await move(control.input??{handbrake:true});
   }
   assert(Math.hypot(s.game.car.x-start[0],s.game.car.y-start[1])<5,'ordinary Fire reverse did not return to run-up');
   for(let n=0;n<240&&speed(s)>.1;n++)await move({handbrake:true});

@@ -23,6 +23,7 @@ pub struct Loaded {
     pub lit_error: Option<String>,
     pub survey_lit_peak_bytes: usize,
     pub models: Arc<Prepared>,
+    pub banners:Arc<sop_world::models::lamp_banners::Prepared>,
 }
 impl Loaded {
     pub async fn prepare(
@@ -67,12 +68,15 @@ impl Loaded {
             }
             let survey_lit_peak_bytes = survey_peak
                 .max(survey.retained_bytes() + lit.as_ref().map_or(0, |l| l.preparation_bytes()));
+            let models=Arc::new(Prepared::prepare()?);
+            ensure!(models.retained_bytes()+sop_world::models::lamp_banners::Prepared::preparation_bytes()<=8*1024*1024,"whole lamp/banner model assets cold envelope");
+            let banners=Arc::new(sop_world::models::lamp_banners::Prepared::prepare()?);
             Ok(Arc::new(Self {
                 survey,
                 lit,
                 lit_error,
                 survey_lit_peak_bytes,
-                models: Arc::new(Prepared::prepare()?),
+                models,banners,
             }))
         })
         .await?
@@ -82,6 +86,7 @@ impl Loaded {
             + 32
             + self.survey.retained_bytes()
             + self.models.retained_bytes()
+            + self.banners.retained_bytes()
             + self.lit.as_ref().map_or(0, |l| l.retained_bytes())
             + self.lit_error.as_ref().map_or(0, String::capacity)
     }
@@ -181,6 +186,7 @@ pub struct Sample {
     pub high: bool,
     pub distance: f64,
     pub down:bool,
+    pub banner_design:Option<u8>,
 }
 #[derive(Clone, Copy)]
 struct Placed {
@@ -242,6 +248,7 @@ pub struct State {
     pub pools: Vec<Pool>,
     pub glows: Vec<Glow>,
     pub counts: [u32; 11],
+    pub banners:Vec<sop_world::models::lamp_banners::Banner>,
     pub input: Option<Input>,
     pub status: Status,
     pub error: Option<String>,
@@ -350,6 +357,7 @@ impl State {
             pools: Vec::new(),
             glows: Vec::new(),
             counts: [0; 11],
+            banners:Vec::new(),
             input: None,
             status: Status::default(),
             error: None,
@@ -387,6 +395,7 @@ impl State {
             pools: reserve(6000)?,
             glows: reserve(8000)?,
             counts: [0; 11],
+            banners:reserve(sop_world::models::lamp_banners::CAPACITY)?,
             input: None,
             status: Status::default(),
             error: None,
@@ -406,6 +415,7 @@ impl State {
             - size_of::<crate::native_vehicle_lights::State>()
             + s.trams.status.cpu_bytes
             - size_of::<crate::native_tram_lights::State>()
+            + s.banners.capacity()*size_of::<sop_world::models::lamp_banners::Banner>()
             + s.near.capacity() * size_of::<Row>()
             + s.positions.capacity() * size_of::<Position>()
             + s.rail_heights.capacity() * size_of::<(u32, Option<Option<f64>>)>()
@@ -434,6 +444,7 @@ impl State {
                     known: p.known,
                     high: p.high,
                     distance,
+                    banner_design:if p.row.kind==0{#[cfg(feature="rapier-physics")]{if self.post_is_down(p.row){None}else{sop_world::models::lamp_banners::at(p.row.point[0],p.row.point[1])}}#[cfg(not(feature="rapier-physics"))]{sop_world::models::lamp_banners::at(p.row.point[0],p.row.point[1])}}else{None},
                     down:{#[cfg(feature="rapier-physics")]{self.post_is_down(p.row)}#[cfg(not(feature="rapier-physics"))]{false}},
                 };
                 if let Some(i) = out
@@ -583,6 +594,7 @@ impl State {
                 p.clear();
             }
             self.models.clear();
+            self.banners.clear();
             self.glows.clear();
             self.input = None;
             self.last = None;
@@ -749,7 +761,9 @@ impl State {
                         self.parts[part].len() < if detailed { 20 } else { 4000 },
                         "lamp Source model cap"
                     );
+                    let local=self.parts[part].len()as u32;
                     self.parts[part].push(matrix(placed));
+                    if m==0&&let Some(design)=sop_world::models::lamp_banners::at(row.point[0],row.point[1]){ensure!(self.banners.len()<sop_world::models::lamp_banners::CAPACITY,"complete Source banner capacity");self.banners.push(sop_world::models::lamp_banners::Banner{matrix:local,design,part:part as u8});}
                     close += usize::from(detailed);
                     let c = colour(&source.models, *row);
                     let (si, co) = placed.angle.sin_cos();
@@ -773,6 +787,7 @@ impl State {
                     }
                 }
             }
+            let mut offsets=[0u32;11];let mut first=0;for(i,part)in self.parts.iter().enumerate(){offsets[i]=first;first+=part.len()as u32;}for row in &mut self.banners{row.matrix+=offsets[row.part as usize];}
             for (p, n) in self.parts.iter().zip(&mut self.counts) {
                 *n = p.len() as u32;
                 self.models.extend_from_slice(p);

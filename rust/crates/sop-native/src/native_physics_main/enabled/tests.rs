@@ -1229,3 +1229,31 @@ fn actual_full_restore_world_includes_structures_without_claiming_their_physics_
     assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
     assert_eq!(game.elapsed, 0.);
 }
+#[test]
+fn empty_host_state_keeps_cold_scene_off_the_one_mib_event_stack() {
+    std::thread::Builder::new()
+        .name("cold-host-state-1MiB".into())
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let state = State::new_mode(true, true).unwrap();
+            eprintln!(
+                "Cold CPU owner State={} Scene={} BoxScene={} reservedSceneRecords={}",
+                std::mem::size_of::<State>(),
+                std::mem::size_of::<Scene>(),
+                std::mem::size_of::<Option<Box<Scene>>>(),
+                scene_inline_bytes()
+            );
+            assert!(
+                std::mem::size_of::<State>() < 64 * 1024,
+                "host contains a cold Scene-sized payload"
+            );
+            assert!(state.scene.is_none());
+            assert!(
+                scene_inline_bytes() >= std::mem::size_of::<Scene>() + SCENE_BOX_BYTES,
+                "heap payload/header lost from the reservation"
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

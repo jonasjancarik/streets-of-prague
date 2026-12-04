@@ -127,6 +127,7 @@ mod native_near_traffic;
 mod native_pause_menu;
 mod native_weather;
 mod native_weather_main;
+mod native_live_weather;
 mod native_person_contacts;
 mod native_police;
 #[allow(dead_code,reason="Whole ambulance host wiring is assembled in this feature lane")]
@@ -439,6 +440,7 @@ fn startup_position(at: &[f64], saved: Option<[f64; 2]>) -> Option<[f64; 2]> {
     saved.or_else(|| at.try_into().ok())
 }
 enum Event {
+    LiveWeather(native_live_weather::Completed),
     MedicalPrepared(Box<native_medical_main::Completed>),
     FirePrepared(Box<native_fire_main::Completed>),
     PoliceTracksReady(Box<native_police_main::TrackCompleted>),
@@ -730,6 +732,7 @@ struct App {
     first_person_receipt: Option<native_audio_preferences::Persistence>,
     pause_menu: native_pause_menu::Menu,
     weather:std::cell::RefCell<native_weather::State>,
+    live_weather:native_live_weather::State,
     game_hud: native_game_hud::State,
     saved_games: native_saved_games::Panel,
     transfer: native_save_transfer_host::State,
@@ -1560,7 +1563,7 @@ impl App {
                 }
                 Action::Difficulty => {self.audio_preferences.cycle_difficulty();self.pause_menu.report_difficulty(self.audio_preferences.difficulty());},
                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
-                Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind(),self.progress.weather.fixed);}},
+                Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);}},
                 Action::Language => {
                     use native_pause_menu::language::{Lang, Receipt, next};
                     let language = next(self.pause_menu.status().language);
@@ -4697,7 +4700,7 @@ impl App {
                             )
                             .await?;
                         renderer.install_atmosphere(ready)?;
-                        if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),4).await?;}
+                        if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),Arc::clone(&source.banners),4).await?;}
                         if prepare_stone {
                             let stone = async {
                                 let encoded = assets::Assets::new(&material_assets)?
@@ -6430,6 +6433,7 @@ impl App {
             "bank":self.stop_bank.status(self.gpu.as_ref().map(|g|&g.renderer))})
     }
     fn refresh(&mut self, dt: f64) {
+        self.poll_live_weather();
         // A normal support hold may return after computing a new camera but
         // before refreshing all retained draw packets. Keep the last presented
         // surface until this complete extraction reaches its publication point.
@@ -7046,7 +7050,7 @@ impl App {
                 .rows(saved_snapshot, self.launched.elapsed());
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.weather.borrow().open {
-            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
@@ -8125,6 +8129,8 @@ impl ApplicationHandler<Event> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         self.recover_observed_device_loss();
         match event {
+            Event::LiveWeather(result)=>{if let Some(kind)=self.live_weather.complete(result,self.scene_epoch){let _=self.progress.weather.follow(kind,native_weather::wall_ms());}
+                if let Some(window)=&self.window{window.request_redraw();}},
             Event::SaveCatalog(serial, catalog) => {
                 if self.saved_io == Some((serial, native_saved_games::Operation::Reading)) {
                     self.saved_io = None;
@@ -9911,6 +9917,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         first_person_receipt: None,
         pause_menu: native_pause_menu::Menu::default(),
         weather:std::cell::RefCell::new(native_weather::State::default()),
+        live_weather:native_live_weather::State::default(),
         game_hud: Default::default(),
         saved_games: Default::default(),
         transfer: Default::default(),
