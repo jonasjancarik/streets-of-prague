@@ -12,7 +12,7 @@ impl CityVehicle {
     pub fn has_empty_cabin(&self) -> bool {
         matches!(
             self.cabin,
-            CabinProvenance::RestoredPlayer | CabinProvenance::SourceContactReleased
+            CabinProvenance::RestoredPlayer | CabinProvenance::SourceContactReleased | CabinProvenance::SourcePoliceTaken
         ) && self.car.four_wheel().is_some()
     }
     /// Every canonical named ordinary Source profile; base Hatch/Sedan/Van keep
@@ -36,7 +36,7 @@ impl CityVehicle {
         support: &Support,
         paint: &str,
     ) -> Result<(), NetworkError> {
-        if !(Self::supported_player_four_wheel(car)||Self::supported_bus_body(car)||Self::supported_ambulance_body(car)||Self::supported_fire_body(car))
+        if !(Self::supported_player_four_wheel(car)||Self::supported_bus_body(car)||Self::supported_ambulance_body(car)||Self::supported_fire_body(car)||Self::supported_police_body(car))
             || crate::driving::body_contact::validate(car).is_err()
             || car.physical.is_some()
             || car.tree_escape.is_some()
@@ -54,11 +54,11 @@ impl CityVehicle {
                 .damage_state()
                 // Canonical service cabins retain validated Source saved dents.
                 // Their private released-crew owner remains the vacancy proof.
-                .is_none_or(|d| d.ram() || (!d.blows().is_empty()
+                .is_none_or(|d| (d.ram()&&!Self::supported_police_body(car)) || (!d.blows().is_empty()
                     && !car.four_wheel().is_some_and(|c|c.class.ordinary())
                     && !Self::supported_bus_body(car)
                     && !Self::supported_ambulance_body(car)
-                    && !Self::supported_fire_body(car)))
+                    && !Self::supported_fire_body(car)&&!Self::supported_police_body(car)))
             || [
                 car.vx,
                 car.vy,
@@ -88,6 +88,7 @@ impl CityVehicle {
             || (Self::supported_bus_body(car)&&paint!=Self::SOURCE_BUS_PAINT)
             || (Self::supported_ambulance_body(car)&&paint!=Self::SOURCE_AMBULANCE_PAINT)
             || (Self::supported_fire_body(car)&&paint!=Self::SOURCE_FIRE_PAINT)
+            || (Self::supported_police_body(car)&&Self::police_body_key_for(car,paint).is_none())
         {
             return Err(NetworkError::Invalid(
                 "unsupported restored four-wheel paint",
@@ -117,7 +118,7 @@ impl CityVehicle {
         let identity = ids.allocate()?;
         Ok(Self {
             identity,
-            cabin: if Self::supported_bus_body(&car){CabinProvenance::SourceBusDriverReleased}else if Self::supported_ambulance_body(&car){CabinProvenance::SourceAmbulanceCrewReleased}else{CabinProvenance::RestoredPlayer},
+            cabin: if Self::supported_police_body(&car){CabinProvenance::SourcePoliceTaken}else if Self::supported_bus_body(&car){CabinProvenance::SourceBusDriverReleased}else if Self::supported_ambulance_body(&car){CabinProvenance::SourceAmbulanceCrewReleased}else{CabinProvenance::RestoredPlayer},
             car,support,paint:Cow::Owned(owned_paint),
             _allocation: allocation,
         })

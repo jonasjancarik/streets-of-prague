@@ -684,6 +684,7 @@ impl App {
             owner,
             traffic,
             motion,
+            self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)).map(|id|(id,&self.game.car,&self.game.car_support,self.game.driving,self.game.view==View::Eye&&self.game.driving&&!self.game.boarding.active())),
             &world,
             &mut gpu.renderer,
             camera,
@@ -691,6 +692,7 @@ impl App {
             dt,
             life_size,
             night,
+            self.progress.clock.t,
         )?;
         if let Some(air)=owner.air_mut(){
             if !gpu.renderer.police_air_ready(&assets.air,air.entries().len()){return Ok(());}
@@ -791,7 +793,7 @@ impl App {
         if !self.police.cpu_compact
             && let Some(permit) = self.police.cpu.as_mut()
         {
-            let bytes = assets.retained_bytes()
+            let bytes = assets.retained_bytes()+sop_render::police_cars::cpu_preparation_bytes(&assets.bodies)
                 + assets
                     .roles()
                     .iter()
@@ -991,6 +993,7 @@ impl App {
             for r in fire.rigs().iter().filter(|r|!r.policy.wrecked&&r.policy.phase==sop_core::brigade::Phase::Go){let c=&r.vehicle.car;sources[len]=audio::SirenInput{key:r.vehicle.id().encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
         }
         if self.game.driving&&sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Fire,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
+        if self.game.driving&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)&&self.game.car.beacon==Some(sop_core::driving::Beacon::Siren)&&let Some(id)=self.player_vehicle.city_id(){let c=&self.game.car;sources[len]=audio::SirenInput{key:id.encoded(),kind:audio::SirenKind::Police,x:c.x,y:c.y,vx:c.vx,vy:c.vy};len+=1;}
         sound.sirens(audio::SirenFrame {
             sources: &sources[..len],
             listener: audio::SirenListener {
@@ -1044,7 +1047,7 @@ pub fn target(
         in_car: game.driving,
         air: game.walker.flight.is_some() || level == sop_core::support::ROOFTOP,
         riding: false,
-        duty: game.driving && (sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&game.car)),
+        duty: game.driving && (sop_core::traffic::CityVehicle::supported_police_body(&game.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)||sop_core::traffic::CityVehicle::supported_fire_body(&game.car)),
     };
     result.validate()?;
     Ok(result)

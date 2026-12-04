@@ -18,21 +18,22 @@ impl Clone for Choice{fn clone(&self)->Self{Self(self.0.clone())}}
 impl Pending {
  pub fn read(data:&SaveData,plan:&RestorePlan)->Result<Option<Self>>{
   let Some(car)=&plan.car else{return Ok(None)};
-  if data.field_value(&["car","variant"])?.is_some_and(|v|!v.is_null()){return Ok(None);}
+  let police=data.field_raw(&["car","type"])?.is_some_and(|v|serde_json::from_str::<String>(v.get()).is_ok_and(|v|v=="police"));
+  if !police&&data.field_value(&["car","variant"])?.is_some_and(|v|!v.is_null()){return Ok(None);}
   let kind=data.field_value(&["car","type"])?;
-  let class=match kind.as_ref().and_then(|v|v.as_str()){Some("suv")=>FourWheelClass::Suv,Some("estate")=>FourWheelClass::Estate,Some("taxi")=>FourWheelClass::Taxi,Some("coupe")=>FourWheelClass::Coupe,Some("pickup")=>FourWheelClass::Pickup,_=>return Ok(None)};
+  let class=match kind.as_ref().and_then(|v|v.as_str()){Some("police")=>FourWheelClass::Police,Some("suv")=>FourWheelClass::Suv,Some("estate")=>FourWheelClass::Estate,Some("taxi")=>FourWheelClass::Taxi,Some("coupe")=>FourWheelClass::Coupe,Some("pickup")=>FourWheelClass::Pickup,_=>return Ok(None)};
   ensure!(data.field_raw(&["car","box"])?.is_none(),"saved constructor box is not prepared; original retained");
-  let paint=if class==FourWheelClass::Taxi{sop_core::traffic::CityVehicle::PLAYER_TAXI_PAINT.to_owned()}else{car.descriptor.as_ref().context("saved constructor descriptor is not UTF8")?.paint.clone()};
+  let paint=if class==FourWheelClass::Police{if data.field_raw(&["car","paint"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v==sop_core::police::Livery::City.paint())){sop_core::police::Livery::City.paint().to_owned()}else{sop_core::police::Livery::Silver.paint().to_owned()}}else if class==FourWheelClass::Taxi{sop_core::traffic::CityVehicle::PLAYER_TAXI_PAINT.to_owned()}else{car.descriptor.as_ref().context("saved constructor descriptor is not UTF8")?.paint.clone()};
   ensure!(super::cycle::supported_paint(&paint),"saved constructor paint is not prepared");
-  let dents=super::damage::read(data)?;ensure!(!dents.ram(),"saved constructor ram is not prepared");
+  let dents=super::damage::read(data)?;ensure!(class==FourWheelClass::Police||!dents.ram(),"saved constructor ram is not prepared");
   Ok(Some(Self{class,paint,damage:car.damage,dents}))
  }
  pub fn resolve(self,source:&Arc<SaveData>,target:[f64;2],heading:f64,random:&mut SessionRandom,budget:&GraphBudget)->Result<(super::four_wheel::Restored,Choice)>{
   let memory=budget.reserve_memory(CHOICE_BYTES)?;
-  let (profile,_)=sop_core::traffic::source_constructor_profile(self.class,&mut||random.draw())?;
-  let name=&profile.variant.as_ref().context("Source constructor did not choose a named variant")?.name;
+  let profile=if self.class==FourWheelClass::Police{sop_core::traffic::source_police_profile(Some(&self.paint),&mut||random.draw())?.0}else{sop_core::traffic::source_constructor_profile(self.class,&mut||random.draw())?.0};
+  let name=if self.class==FourWheelClass::Police{""}else{profile.variant.as_ref().context("Source constructor did not choose a named variant")?.name.as_str()};
   ensure!(name.len()<=128,"Source constructor choice name bound");
-  let receipt=Choice(Arc::new(Receipt{source:Arc::downgrade(source),class:self.class,name:name.clone(),paint:self.paint.clone(),_memory:memory}));
+  let receipt=Choice(Arc::new(Receipt{source:Arc::downgrade(source),class:self.class,name:name.to_owned(),paint:self.paint.clone(),_memory:memory}));
   let mut car=sop_core::driving::Car::from_profile(profile,target[0],target[1],heading).context("saved constructor pose")?;
   car.damage=self.damage;car.restore_dents(self.dents).map_err(|e|anyhow::anyhow!("saved constructor dents: {e:?}"))?;
   super::four_wheel::qualify(&car,&self.paint)?;
@@ -41,7 +42,7 @@ impl Pending {
 }
 impl Choice {
  pub fn owns(&self,data:&Arc<SaveData>)->bool{self.0.source.ptr_eq(&Arc::downgrade(data))}
- pub(super) fn matches(&self,data:&Arc<SaveData>,car:&super::NativeCar)->bool{self.owns(data)&&car.type_key==self.0.class.body_key()&&car.variant_name.as_deref()==Some(self.0.name.as_str())&&car.paint==self.0.paint}
+ pub(super) fn matches(&self,data:&Arc<SaveData>,car:&super::NativeCar)->bool{self.owns(data)&&car.type_key==self.0.class.body_key()&&car.variant_name.as_deref()==(if self.0.class==FourWheelClass::Police{None}else{Some(self.0.name.as_str())})&&car.paint==self.0.paint}
 }
 /// Merge only actual qualified car fields; imported opaque siblings survive the
 /// first capture. capture_new_vehicle still authenticates descriptor and damage.

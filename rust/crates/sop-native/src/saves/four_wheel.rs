@@ -36,10 +36,11 @@ pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
             data.field_value(&["car", "type"])?
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .as_deref(),
-            Some("hatch" | "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire")
+            Some("hatch" | "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire" | "police")
         ),
         "captured ordinary type mismatch"
     );
+    if data.field_value(&["car","type"])?.as_ref().and_then(|v|v.as_str())==Some("police")&&car.get("ram").is_some_and(|r|r.get()=="true"){return Ok(data);}
     ensure!(
         car.get("ram").is_none_or(|v| v.get() == "false"),
         "captured ordinary ram is unsupported"
@@ -76,7 +77,7 @@ pub fn qualify(car: &Car, paint: &str) -> Result<()> {
         "saved four-wheel paint is not prepared"
     );
     ensure!(
-        (sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||CityVehicle::supported_ambulance_body(car)||CityVehicle::supported_fire_body(car)),
+        (sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||CityVehicle::supported_ambulance_body(car)||CityVehicle::supported_fire_body(car)||CityVehicle::police_body_key_for(car,paint).is_some()),
         "actual four-wheel profile differs from source catalogue"
     );
     ensure!(
@@ -93,7 +94,7 @@ pub fn qualify(car: &Car, paint: &str) -> Result<()> {
         "owned four-wheel box is not prepared"
     );
     ensure!(
-        car.damage_state().is_some_and(|d| !d.ram()),
+        car.damage_state().is_some_and(|d| !d.ram()||CityVehicle::supported_police_body(car)),
         "owned four-wheel ram is not prepared"
     );
     ensure!(

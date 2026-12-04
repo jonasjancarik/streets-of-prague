@@ -2,6 +2,35 @@ use super::*;
 use super::super::{Session,load,restore,tests::{index,progress,root,capture,game}};
 use sop_app::persistence::{self,Storage};
 use sop_core::play::{Game,Ground};
+#[test]
+fn police_source_restore_uses_one_draw_real_livery_ram_and_lossless_selected_auto(){
+ for (paint,city,ram) in [(r##""#e9ebe7""##,true,true),(r##""#E9EBE7""##,false,false),(r#""\ud800""#,false,true)]{
+  let mut old=game();old.car.knock_dent(old.car.x+0.8,old.car.y+0.5,12.,None).unwrap();
+  let data=Arc::new(capture(&old).patched([
+   SavePatch::set(&["car","type"],serde_json::json!("police")),SavePatch::from_raw(&["car","paint"],paint),
+   SavePatch::from_raw(&["car","variant"],r#""\ud800""#),SavePatch::set(&["car","ram"],serde_json::json!(ram)),
+   SavePatch::from_raw(&["car","future"],r#"{"n":1e300,"text":"\ud800"}"#),
+  ]).unwrap());
+  let raw=persistence::encode(&data).unwrap();let path=root();let budget=GraphBudget::new(Default::default());
+  let mut live=SessionRandom::default();for _ in 0..17{live.draw();}let mut candidate=live;
+  let mut resume=restore::Resume::from_data(data.clone(),&index()).unwrap();assert_eq!(resume.owned_four_wheel_class(),Some(FourWheelClass::Police));
+  resume.resolve_constructor(&mut candidate,&budget).unwrap();assert_eq!(live.draws(),17);assert_eq!(candidate.draws(),18);
+  let prepared=load::prepare_owned_four_wheel(resume,Game::default(),progress(),[old.car.x,old.car.y],&Floor).unwrap();
+  assert_eq!(prepared.vehicle.car.four_wheel().unwrap().body_style,if city{sop_core::vehicle::BodyStyle::PoliceCity}else{sop_core::vehicle::BodyStyle::Default});
+  assert_eq!(prepared.vehicle.car.damage_state().unwrap().ram(),ram);assert!(prepared.vehicle.car.four_wheel().unwrap().variant.is_none());
+  let source_paint=if city{sop_core::police::Livery::City.paint()}else{sop_core::police::Livery::Silver.paint()};assert_eq!(prepared.vehicle.paint,source_paint);
+  prepared.prepared.auto_job(path.clone()).run().unwrap();assert_eq!(persistence::FileStorage::open(&path).unwrap().get_item("save:auto").unwrap().unwrap(),raw);
+  let mut game=prepared.prepared.game;game.car=prepared.vehicle.car;game.driving=true;let mut session=Session::new(Some(path));
+  session.install_restored_choice(data.clone(),Some(91),prepared.prepared.constructor_choice).unwrap();
+  let snapshot=Session::snapshot_owned_four_wheel(123.,&game,&progress(),super::super::four_wheel::Descriptor{key:91,class:FourWheelClass::Police,paint:source_paint}).unwrap();
+  let job=session.begin(index(),snapshot,Some("hand:2".into())).unwrap();let done=job.run();assert!(done.result.is_ok(),"{:?}",done.result.as_ref().err());assert!(session.finish(done).0);
+  let captured=session.source_data().unwrap();assert_eq!(captured.field_value(&["car","variant"]).unwrap(),Some(serde_json::Value::Null));
+  assert_eq!(captured.field_value(&["car","paint"]).unwrap(),Some(serde_json::json!(source_paint)));assert_eq!(captured.field_value(&["car","ram"]).unwrap(),ram.then_some(serde_json::json!(true)));
+  assert_eq!(captured.field_raw(&["car","future"]).unwrap().unwrap().get(),data.field_raw(&["car","future"]).unwrap().unwrap().get());
+  assert_eq!(super::super::damage::read(captured).unwrap().blows(),game.car.damage_state().unwrap().blows());
+  assert_eq!(persistence::encode(&data).unwrap(),raw);assert_eq!(budget.usage().bytes,0);
+ }
+}
 struct Floor;
 impl Ground for Floor{fn height(&self,_:f64,_:f64)->f64{4.}fn solid(&self,_:f64,_:f64)->bool{false}}
 #[test]

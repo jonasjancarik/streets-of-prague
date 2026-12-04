@@ -269,6 +269,9 @@ enum CabinProvenance {
     SourceAmbulanceCrewReleased,
     FireCrewAboard,
     SourceFireCrewReleased,
+    /// Police.take has released this actual crew and recorded its first theft.
+    /// Kept with the linear car owner through entry/cancel/return, never saved.
+    SourcePoliceTaken,
 }
 #[path = "traffic/bus_takeover.rs"]
 mod bus_takeover;
@@ -290,7 +293,7 @@ mod startup_bike_factory;
 pub use startup_bike_factory::StartupBike;
 #[path = "traffic/police_factory.rs"]
 mod police_factory;
-pub use police_factory::{PoliceConstructor,PoliceReturnError,RoadblockConstructors};
+pub use police_factory::{PoliceConstructor,PoliceReturnError,RoadblockConstructors,source_police_profile};
 pub use shared_bike_factory::StockAdoptionError;
 
 /// One body and one lease. Host release/loose transfer moves this value intact.
@@ -315,6 +318,7 @@ pub struct CityVehicleOwner {
     allocation: OwnedAllocation,
 }
 impl CityVehicleOwner {
+    pub fn source_police_taken(&self)->bool{matches!(self.cabin,CabinProvenance::SourcePoliceTaken)}
     pub fn id(&self) -> CityActorId {
         self.identity.id()
     }
@@ -339,19 +343,33 @@ impl CityVehicleOwner {
 impl CityVehicle {
     pub fn has_city_owner(&self,ids:&CityIds)->bool{ids.owns(&self.identity)}
     pub fn police_body_key(&self) -> Option<crate::police::BodyKey> {
-        let c = self.car.four_wheel()?;
+        Self::police_body_key_for(&self.car,self.paint())
+    }
+    pub fn supported_police_body(car:&Car)->bool{
+        car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Police&&c.variant.is_none())&&crate::vehicle::matches_car(car)&&car.courier.is_none()
+    }
+    pub fn police_body_key_for(car:&Car,paint:&str)->Option<crate::police::BodyKey>{
+        if !Self::supported_police_body(car){return None;}
+        let c = car.four_wheel()?;
         if c.class != FourWheelClass::Police || c.variant.is_some() {
             return None;
         }
-        let livery = match (c.body_style, self.paint()) {
+        let livery = match (c.body_style, paint) {
             (crate::vehicle::BodyStyle::Default, "#c9ced2") => crate::police::Livery::Silver,
             (crate::vehicle::BodyStyle::PoliceCity, "#e9ebe7") => crate::police::Livery::City,
             _ => return None,
         };
         Some(crate::police::BodyKey {
             livery,
-            ram: self.car.damage_state()?.ram(),
+            ram: car.damage_state()?.ram(),
         })
+    }
+    pub fn source_police_taken(&self)->bool{matches!(self.cabin,CabinProvenance::SourcePoliceTaken)}
+    /// Called only after the actual Police owner has published getOut. No
+    /// generic detach/unknown cabin can manufacture this Source transition.
+    pub fn finish_source_police_take(&mut self)->Result<bool,NetworkError>{
+        if self.police_body_key().is_none(){return Err(NetworkError::Invalid("Source police take body"));}
+        let first=!self.source_police_taken();self.cabin=CabinProvenance::SourcePoliceTaken;Ok(first)
     }
     /// Cold restore adoption, not traffic spawning or a readiness receipt.
     /// Decode/qualify the complete source descriptor and real resources first;

@@ -367,7 +367,7 @@ impl State {
     }
     pub fn status(&self, traffic: &NativeTraffic) -> serde_json::Value {
         #[allow(unused_mut,reason="Actual R2 diagnostics are appended only in the opt-in build")]
-        let mut status=serde_json::json!({"profile":if self.response_stars==3{"native_known_three_star_police"}else{"native_known_two_star_police"},"max_supported_stars":self.response_stars,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit,"block":c.block,"cut":c.cut,"effective_mass":c.vehicle.car.mass()})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"post":o.state.post(),"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["four_plus_star_response","police_car_theft","car_shooting","developer_pistol_compatibility","R2_external_police"]});
+        let mut status=serde_json::json!({"profile":if self.response_stars==3{"native_known_three_star_police"}else{"native_known_two_star_police"},"max_supported_stars":self.response_stars,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit,"block":c.block,"cut":c.cut,"effective_mass":c.vehicle.car.mass(),"entry_geometry":c.vehicle.car.interaction_geometry})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"post":o.state.post(),"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["four_plus_star_response","car_shooting","developer_pistol_compatibility","R2_external_police"]});
         if self.response_stars<3{status["missing"].as_array_mut().unwrap().extend(["three_plus_star_response","armed_police","helicopters","roadblocks","cutoff_multi_car"].map(serde_json::Value::from));}
         status["response_setup"]=serde_json::json!({"pending":self.response_credit.is_some(),"wait":self.response_wait,"demand":self.response_demand,"block_in":self.block_t,"cutoff_in":self.cut_t,"block":self.block.as_ref().map(|b|serde_json::json!({"key":b.key(),"spot":b.spot,"elapsed":b.elapsed,"cars":b.ids().collect::<Vec<_>>()}))});
         status["tracers"]=serde_json::json!({"active":self.tracers.len(),"pictures":self.tracers.pictures().collect::<Vec<_>>()});
@@ -526,6 +526,22 @@ impl State {
             .find(|c| c.vehicle.id() == id)
             .map(|c| &mut c.vehicle)
     }
+    /// Source Police.take removes only this chase authority. The City lease,
+    /// current finite body and transient roadblock mass remain the same object.
+    pub fn take_player_chase(&mut self,id:CityActorId,traffic:&NativeTraffic,environment:&impl Environment)->Result<Option<CityVehicle>,NetworkError>{
+        let Some(index)=self.cars.iter().position(|c|c.vehicle.id()==id) else{return Ok(None)};
+        self.preflight_player_take(&self.cars[index].vehicle,environment)?;
+        let mut chase=self.cars.remove(index);
+        if let Err(error)=self.get_out_mode(&mut chase.vehicle,traffic,environment,None,true){self.cars.insert(index,chase);return Err(error);}
+        Ok(Some(chase.vehicle))
+    }
+    /// Completes the genuine crew callback before sealing first-theft identity.
+    /// No retirement notification is emitted for an ownership transfer.
+    pub fn finish_player_take(&mut self,vehicle:&mut CityVehicle,traffic:&NativeTraffic,environment:&impl Environment)->Result<bool,NetworkError>{
+        if !vehicle.has_city_owner(&self.ids)||vehicle.police_body_key().is_none(){return Err(NetworkError::Invalid("actual Police.take body"));}
+        self.get_out_mode(vehicle,traffic,environment,None,true)?;
+        vehicle.finish_source_police_take()
+    }
     fn capacity(
         &self,
         pictures: &impl Pictures,
@@ -617,13 +633,23 @@ impl State {
         environment: &impl Environment,
         away: Option<Point>,
     ) -> Result<(), NetworkError> {
+        self.get_out_mode(car,traffic,environment,away,false)
+    }
+    fn get_out_mode(
+        &mut self,
+        car: &mut CityVehicle,
+        traffic: &NativeTraffic,
+        environment: &impl Environment,
+        away: Option<Point>,
+        source_take:bool,
+    ) -> Result<(), NetworkError> {
         if !car.has_city_owner(&self.ids) {
             return Err(NetworkError::Invalid("foreign police car actor namespace"));
         }
         let Some(at) = self.crew.iter().position(|c| c.car == car.id()) else {
             return Ok(());
         };
-        if car.car.rollover().is_some()||car.car.overturned() {
+        if !source_take&&(car.car.rollover().is_some()||car.car.overturned()) {
             return Ok(());
         }
         if self.officers.len() == MAX_OFFICERS
@@ -1736,16 +1762,30 @@ impl State {
     }
     /// Pure preflight before an actual pair mutates either body. It certifies
     /// both real doorway points and the privately reserved future person.
+    pub fn preflight_player_take(&self,vehicle:&CityVehicle,environment:&impl Environment)->Result<(),NetworkError>{
+        if !vehicle.has_city_owner(&self.ids)||vehicle.police_body_key().is_none(){return Err(NetworkError::Invalid("actual Police.take body"));}
+        self.preflight_crew_exit(vehicle.id(),&vehicle.car,environment,true)
+    }
     pub fn preflight_hit_cop(
         &self,
         id: CityActorId,
         car: &Car,
         environment: &impl Environment,
     ) -> Result<(), NetworkError> {
-        if !self.crew.iter().any(|c| c.car == id) || car.rollover().is_some() || car.overturned() {
+        self.preflight_crew_exit(id,car,environment,false)
+    }
+    fn preflight_crew_exit(
+        &self,
+        id: CityActorId,
+        car: &Car,
+        environment: &impl Environment,
+        source_take:bool,
+    ) -> Result<(), NetworkError> {
+        if !self.crew.iter().any(|c| c.car == id) || (!source_take&&(car.rollover().is_some() || car.overturned())) {
             return Ok(());
         }
         if self.officers.len() == MAX_OFFICERS
+            || self.controllers[(self.ordinal%2)as usize].is_empty()
             || self.events.len() + 2 > self.events.capacity()
             || self.ordinal == u64::MAX
         {

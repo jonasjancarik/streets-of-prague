@@ -95,6 +95,14 @@ pub struct RoadblockConstructors {
     credits: [Option<OwnedAllocation>; 4],
     next: usize,
 }
+/// Source Car constructor always draws paintRoll, including an explicit colour.
+/// Only exact CITY_WHITE selects the City body; all other explicit strings use Silver.
+pub fn source_police_profile(colour:Option<&str>,random:&mut dyn FnMut()->f64)->Result<(crate::vehicle::Profile,crate::police::Livery),NetworkError>{
+ let roll=sample(random)?;let city=colour.map_or(roll>=0.65,|v|v==crate::police::Livery::City.paint());
+ let livery=if city{crate::police::Livery::City}else{crate::police::Livery::Silver};
+ let profile=crate::vehicle::profile_with_style(FourWheelClass::Police,livery.style(),None).ok_or(NetworkError::Invalid("Source police profile"))?;
+ Ok((profile,livery))
+}
 impl RoadblockConstructors {
     pub fn reserve(g: &DriveGraph, count: usize) -> Result<Self, NetworkError> {
         if count == 0 || count > 4 { return Err(NetworkError::Invalid("Source roadblock constructor count")); }
@@ -106,8 +114,7 @@ impl RoadblockConstructors {
         if !g.owns_identity(&self.owner) || !placed.point.into_iter().chain([placed.heading]).all(f64::is_finite) { return Err(NetworkError::Invalid("Source roadblock constructor owner/position")); }
         let allocation=self.credits.get_mut(self.next).and_then(Option::take).ok_or(NetworkError::Invalid("Source roadblock constructor exhausted"))?;
         self.next+=1;
-        let livery=if sample(random)?<0.65{crate::police::Livery::Silver}else{crate::police::Livery::City};
-        let profile=crate::vehicle::profile_with_style(FourWheelClass::Police,livery.style(),None).ok_or(NetworkError::Invalid("Source police profile"))?;
+        let (profile,livery)=source_police_profile(None,random)?;
         let car=Car::from_profile(profile,placed.point[0],placed.point[1],placed.heading).ok_or(NetworkError::Invalid("Source police constructor"))?;
         Ok(PoliceConstructor {car,paint:livery.paint(),owner:g.identity(),_allocation:allocation})
     }
@@ -116,8 +123,7 @@ impl PoliceConstructor {
     pub fn at_roadblock(g:&DriveGraph,placed:crate::police::roadblock::Placed,random:&mut dyn FnMut()->f64)->Result<Self,NetworkError>{
         if !placed.point.into_iter().chain([placed.heading]).all(f64::is_finite){return Err(NetworkError::Invalid("Source roadblock constructor position"));}
         let allocation=g.budget().reserve_owned(0,8192)?;
-        let livery=if sample(random)?<0.65{crate::police::Livery::Silver}else{crate::police::Livery::City};
-        let profile=crate::vehicle::profile_with_style(FourWheelClass::Police,livery.style(),None).ok_or(NetworkError::Invalid("Source police profile"))?;
+        let (profile,livery)=source_police_profile(None,random)?;
         let car=Car::from_profile(profile,placed.point[0],placed.point[1],placed.heading).ok_or(NetworkError::Invalid("Source police constructor"))?;
         Ok(Self{car,paint:livery.paint(),owner:g.identity(),_allocation:allocation})
     }
@@ -143,14 +149,7 @@ impl PoliceConstructor {
             return Err(NetworkError::Invalid("police source spawn edge"));
         }
         let allocation = g.budget().reserve_owned(0, 8192)?;
-        let livery = if sample(random)? < 0.65 {
-            crate::police::Livery::Silver
-        } else {
-            crate::police::Livery::City
-        };
-        let profile =
-            crate::vehicle::profile_with_style(FourWheelClass::Police, livery.style(), None)
-                .ok_or(NetworkError::Invalid("source police profile"))?;
+        let (profile,livery)=source_police_profile(None,random)?;
         let p = edge.path().at(station);
         let car = Car::from_profile(profile, p.x, p.y, p.ang)
             .ok_or(NetworkError::Invalid("source police constructor"))?;
@@ -184,5 +183,39 @@ impl PoliceConstructor {
             cabin: CabinProvenance::Unknown,
             _allocation: self._allocation,
         })
+    }
+}
+
+#[cfg(test)]
+mod player_tests {
+    use super::*;
+    #[test]
+    fn police_source_colour_draw_and_same_taken_identity_survive_owner_split() {
+        let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),4).unwrap();
+        let staged=PoliceConstructor::at_roadblock(&graph,crate::police::roadblock::Placed{point:[2.,3.],heading:0.},&mut||0.2).unwrap();
+        let mut support=Support::default();assert!(support.restore_surface(2.,3.,0,4.));
+        let mut actual=staged.adopt(&graph,&ids,support).unwrap();let id=actual.id();
+        actual.car.armour_police().unwrap();let mass=actual.car.mass();
+        assert!(!actual.has_empty_cabin());assert!(actual.finish_source_police_take().unwrap());
+        let (car,support,owner)=actual.into_parts();let mut actual=owner.join(car,support);
+        assert_eq!(actual.id(),id);assert_eq!(actual.car.mass(),mass);assert!(actual.police_body_key().unwrap().ram);
+        assert!(!actual.finish_source_police_take().unwrap(),"cancel/remount cannot steal the same object twice");drop(actual);assert!(!ids.is_live(id));
+        for colour in [None,Some("#e9ebe7"),Some("#E9EBE7"),Some("#123456")] {
+            let mut draws=0;
+            let (profile,livery)=source_police_profile(colour,&mut||{draws+=1;0.9}).unwrap();
+            assert_eq!(draws,1,"explicit colour still consumes the actual Source paintRoll");
+            assert_eq!(livery,if colour.is_none()||colour==Some("#e9ebe7"){crate::police::Livery::City}else{crate::police::Livery::Silver});
+            let budget=crate::network::GraphBudget::new(Default::default());
+            let ids=CityIds::new(&budget,4).unwrap();
+            let mut car=Car::from_profile(profile,0.,0.,0.).unwrap();
+            car.restore_dents(crate::damage::DentState::from_saved(None,0,true).unwrap()).unwrap();
+            let mut vehicle=CityVehicle::from_restored_four_wheel(&budget,&ids,car,Support::default(),livery.paint()).unwrap();
+            let id=vehicle.id();assert!(vehicle.source_police_taken());
+            assert!(!vehicle.finish_source_police_take().unwrap(),"Source restored owned car has no new theft on remount");
+            assert!(vehicle.police_body_key().unwrap().ram);
+            let (car,support,owner)=vehicle.into_parts();let mut vehicle=owner.join(car,support);
+            assert_eq!(vehicle.id(),id);assert!(vehicle.has_empty_cabin());
+            assert!(!vehicle.finish_source_police_take().unwrap());
+        }
     }
 }
