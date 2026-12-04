@@ -7,12 +7,13 @@ use crate::{
     source_shaders::{self, Family},
 };
 use anyhow::{Context, Result, ensure};
-use sop_core::{city_identity::CityActorId, driving::CourierColour, two_wheel::Kind};
+use sop_core::{city_identity::CityActorId, two_wheel::Kind};
 use sop_world::models::cycles::{Detail, Key, PreparedCycles, PreparedParts, RiddenWheels, SOURCE_SCALE};
 use std::{mem::size_of, ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 1024;
-const DRAW_KEYS:usize=64;
+const BODY_KEYS:usize=20;
+const DRAW_KEYS:usize=BODY_KEYS*4;
 const RIDDEN_CAPACITY:usize=41;
 const PACKED_CAPACITY:usize=MAX_INSTANCES+2;
 #[derive(Clone, Copy)]
@@ -97,7 +98,7 @@ mod tests {
         }
         let gpu = source
             .meshes()
-            .iter()
+            .iter().chain(source.parcel_meshes())
             .map(|m| m.vertices().len() * 40 + m.indices().len() * 4)
             .sum::<usize>()
             + 24 * 40
@@ -114,7 +115,7 @@ mod tests {
         let mut i=instance(lease.id(),Key{kind:Kind::Bike,courier:None,detail:Detail::Fitted});
         i.wheels=Some(sop_core::driving::CycleWheels{rotation:[0.;2],steering:[0.;2],travel:[0.;2]});
         let mut f=Frame::new(&parts);let(s,r)=f.prepare(&[i]).unwrap();assert_eq!((s.frames,s.wheel_parts),(1,2));
-        assert!(r[..16].iter().all(Range::is_empty));assert_eq!(r[19],0..1);assert_eq!(r[20],1..2);assert_eq!(r[21],2..3);
+        assert!(r[..BODY_KEYS].iter().all(Range::is_empty));assert_eq!(r[BODY_KEYS+3],0..1);assert_eq!(r[BODY_KEYS+4],1..2);assert_eq!(r[BODY_KEYS+5],2..3);
         let base=glam::Mat4::from_cols_array_2d(&f.packed[0].model);
         for p in &f.packed[1..3]{let m=glam::Mat4::from_cols_array_2d(&p.model);assert!(m.abs_diff_eq(base,1e-6));}
         let before=f.packed[0].model;let w=i.wheels.as_mut().unwrap();w.rotation=[1.2,0.8];w.steering=[0.2,0.];w.travel=[0.01,-0.01];
@@ -129,16 +130,17 @@ mod tests {
         let source=PreparedCycles::prepare().unwrap();let parts=PreparedParts::prepare().unwrap();
         let wheels=RiddenWheels::prepare(&source).unwrap();assert!(wheels.owns(&source));
         let foreign=PreparedCycles::prepare().unwrap();assert!(!wheels.owns(&foreign));
-        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),16).unwrap();let leases:Vec<_>=(0..16).map(|_|ids.allocate().unwrap()).collect();
-        let mut packets:Vec<_>=source.meshes().iter().take(16).zip(&leases).map(|(m,l)|{let mut p=instance(l.id(),m.key());p.wheels=Some(sop_core::driving::CycleWheels{rotation:[1.2,0.8],steering:[0.2,0.],travel:[0.01,-0.01]});p}).collect();
+        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),BODY_KEYS).unwrap();let leases:Vec<_>=(0..BODY_KEYS).map(|_|ids.allocate().unwrap()).collect();
+        let mut packets:Vec<_>=source.meshes().iter().chain(source.parcel_meshes()).zip(&leases).map(|(m,l)|{let mut p=instance(l.id(),m.key());p.wheels=Some(sop_core::driving::CycleWheels{rotation:[1.2,0.8],steering:[0.2,0.],travel:[0.01,-0.01]});p}).collect();
         for p in &packets{let mesh=source.mesh(p.key);assert_eq!((0..3).map(|i|wheels.indices(p.key,i).unwrap().len()).sum::<usize>(),mesh.indices().len());}
         let mut frame=Frame::new_ridden(&parts,true);let capacity=frame.cpu_bytes();
         crate::city_cars::tests::ALLOCS.set(Some(0));
-        for _ in 0..16{packets.rotate_left(1);let(status,ranges)=frame.prepare(&packets).unwrap();assert_eq!((status.frames,status.wheel_parts),(16,32));for p in &packets{let k=16+slot(p.key)*3;assert_eq!(ranges[k].len(),1);assert_eq!(ranges[k+1].len(),1);assert_eq!(ranges[k+2].len(),1);}}
+        for _ in 0..BODY_KEYS{packets.rotate_left(1);let(status,ranges)=frame.prepare(&packets).unwrap();assert_eq!((status.frames,status.wheel_parts),(BODY_KEYS,2*BODY_KEYS));for p in &packets{let k=BODY_KEYS+slot(p.key)*3;assert_eq!(ranges[k].len(),1);assert_eq!(ranges[k+1].len(),1);assert_eq!(ranges[k+2].len(),1);}}
         assert_eq!(crate::city_cars::tests::ALLOCS.replace(None),Some(0));assert_eq!(frame.cpu_bytes(),capacity);
-        let baseline=source.meshes().iter().map(|m|m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+24*40+36*4+MAX_INSTANCES*5*80;
-        let split=source.meshes().iter().take(16).map(|m|3*m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+2*RIDDEN_CAPACITY*80;
-        eprintln!("actual ridden complete cycle GPU payload={} partition CPU={}",baseline+split,wheels.retained_bytes());assert!(baseline+split<16*1024*1024);
+        let baseline=source.meshes().iter().chain(source.parcel_meshes()).map(|m|m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+24*40+36*4+MAX_INSTANCES*5*80;
+        let split=source.meshes().iter().chain(source.parcel_meshes()).map(|m|3*m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+2*RIDDEN_CAPACITY*80;
+        let upload=source.meshes().iter().chain(source.parcel_meshes()).map(|m|(m.vertices().len()*40).max(m.indices().len()*4)).max().unwrap();
+        eprintln!("actual20page ridden GPU current={} upload={} total={} partitionCPU={} frameCPU={}",baseline+split,upload,baseline+split+upload,wheels.retained_bytes(),frame.cpu_bytes());assert!(baseline+split+upload<16*1024*1024);
         assert!(Frame::new(&parts).prepare(&packets).is_err());
     }
     #[test]
@@ -227,7 +229,7 @@ pub struct Status {
     pub fitted: usize,
     pub crank_parts: usize,
     pub wheel_parts:usize,
-    pub key_counts: [usize; 16],
+    pub key_counts: [usize; BODY_KEYS],
 }
 struct Frame {
     wheel_capacity:usize,
@@ -239,16 +241,7 @@ struct Frame {
     ranges: [Range<u32>; DRAW_KEYS],
     status: Status,
 }
-fn slot(key: Key) -> usize {
-    let k = usize::from(key.kind == Kind::Moto);
-    let c = match key.courier {
-        None => 0,
-        Some(CourierColour::Pink) => 1,
-        Some(CourierColour::Green) => 2,
-        Some(CourierColour::Blue) => 3,
-    };
-    k * 8 + c * 2 + usize::from(key.detail == Detail::Fitted)
-}
+fn slot(key:Key)->usize{key.picture_slot()}
 pub(crate) fn affine(matrix: [[f32; 4]; 4]) -> Result<glam::Mat4> {
     let m = glam::Mat4::from_cols_array_2d(&matrix);
     ensure!(
@@ -347,7 +340,7 @@ impl Frame {
             .to_cols_array_2d();
             let paint=[i.paint[0],i.paint[1],i.paint[2],i.lamps as f32];
             if let Some(w)=i.wheels{
-                let base=16+slot(i.key)*3;
+                let base=BODY_KEYS+slot(i.key)*3;
                 self.tagged.push(Tagged{key:base,pose:Packed{model,paint}});
                 let frame=glam::DMat4::from_cols_array_2d(&i.frame.map(|c|c.map(f64::from)));
                 for n in 0..2{
@@ -763,7 +756,7 @@ impl Renderer {
                 }
             })
             .transpose()?;
-        for m in source.meshes() {
+        for m in source.meshes().iter().chain(source.parcel_meshes()) {
             ensure!(
                 m.vertices().len() * 40 <= l.max_buffer_size as usize
                     && m.indices().len() * 4 <= l.max_buffer_size as usize,
@@ -782,14 +775,18 @@ impl Renderer {
             });
         let payload = source
             .meshes()
-            .iter()
+            .iter().chain(source.parcel_meshes())
             .map(|m| m.vertices().len() * 40 + m.indices().len() * 4)
             .sum::<usize>()
             + box_vertices.len() * 40
             + parts.crank_indices().len() * 4
             + MAX_INSTANCES * 5 * 80;
-        let extra=if external_bike{source.meshes().iter().take(if ridden.is_some(){16}else{2}).map(|m|3*m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+2*if ridden.is_some(){RIDDEN_CAPACITY}else{1}*80}else{0};
-        ensure!(payload+extra <= 16 * 1024 * 1024, "cycle GPU bank budget");
+        let extra=if external_bike{source.meshes().iter().chain(source.parcel_meshes()).take(if ridden.is_some(){BODY_KEYS}else{2}).map(|m|3*m.vertices().len()*40+m.indices().len()*4).sum::<usize>()+2*if ridden.is_some(){RIDDEN_CAPACITY}else{1}*80}else{0};
+        // The current bank and the largest mapped/upload resource coexist.
+        // Budget that overlap before creating any new GPU buffer.
+        let upload=source.meshes().iter().chain(source.parcel_meshes()).map(|m|(m.vertices().len()*40).max(m.indices().len()*4)).max().unwrap_or(0);
+        let current=self.retained_city_cycle_buffer_bytes() as usize;
+        ensure!(current+payload+extra+upload <= 16 * 1024 * 1024, "cycle current/replacement/upload budget");
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mesh = |vertices: &[sop_world::models::cycles::Vertex], indices: &[u32]| Mesh {
@@ -810,8 +807,8 @@ impl Renderer {
             count: indices.len() as u32,
         };
         let mut meshes=Vec::with_capacity(DRAW_KEYS);
-        for m in source.meshes(){meshes.push(mesh(m.vertices(),m.indices()));}
-        if external_bike{for index in 0..if ridden.is_some(){16}else{2}{let key=Key{kind:if index<8{Kind::Bike}else{Kind::Moto},courier:match index%8/2{0=>None,1=>Some(CourierColour::Pink),2=>Some(CourierColour::Green),_=>Some(CourierColour::Blue)},detail:if index%2==0{Detail::Overhead}else{Detail::Fitted}};let m=source.mesh(key);for p in 0..3{let indices=if let Some(r)=ridden{r.indices(key,p).context("actual Bike variant partition absent")?}else{source.bike_part_indices(key.detail,p)};meshes.push(mesh(m.vertices(),indices));}}}
+        for m in source.meshes().iter().chain(source.parcel_meshes()){meshes.push(mesh(m.vertices(),m.indices()));}
+        if external_bike{for m in source.meshes().iter().chain(source.parcel_meshes()).take(if ridden.is_some(){BODY_KEYS}else{2}){let key=m.key();for p in 0..3{let indices=if let Some(r)=ridden{r.indices(key,p).context("actual Bike variant partition absent")?}else{source.bike_part_indices(key.detail,p)};meshes.push(mesh(m.vertices(),indices));}}}
         let crank = mesh(&box_vertices, parts.crank_indices());
         let buffer = |count, label| {
             self.device.create_buffer(&wgpu::BufferDescriptor {

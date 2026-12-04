@@ -308,7 +308,7 @@ pub struct MountedSelf {
     pub frame: Transform,
     pub ride: Ride,
     phase: f64,
-    courier: Option<sop_core::driving::CourierColour>,
+    courier: Option<sop_core::driving::cycle::bags::BagColour>,
     appearance: ControlledAppearance,
     braking: bool,
     wheels:Option<sop_core::driving::CycleWheels>,

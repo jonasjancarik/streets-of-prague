@@ -31,7 +31,7 @@ use sop_app::{
 };
 use sop_core::{
     city_identity::CityIds,
-    driving::{Car, CourierColour, VehicleKind},
+    driving::{Car, CourierColour, cycle::bags::BagColour, VehicleKind},
     network::{GraphBudget, GraphLimits},
     play::{Game, Ground},
     two_wheel::Kind,
@@ -108,7 +108,7 @@ fn progress() -> Progress {
     p.weather.set(sop_core::weather::Kind::Clear, true);
     p
 }
-fn data(kind: Kind, courier: Option<CourierColour>) -> (PathBuf, Arc<persistence::SaveData>, String) {
+fn data(kind: Kind, courier: Option<BagColour>) -> (PathBuf, Arc<persistence::SaveData>, String) {
     let r = resources();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../.codex-attachments")
@@ -213,7 +213,7 @@ fn startup_omission_restores_actual_cycle_without_retired_pose_or_original_queri
 #[test]
 fn both_source_cycles_prepare_one_reserved_owned_candidate_before_exact_auto_write() {
     let r = resources();
-    for (kind,courier) in [Kind::Bike,Kind::Moto].into_iter().flat_map(|k|[None,Some(CourierColour::Pink),Some(CourierColour::Green),Some(CourierColour::Blue)].map(move|c|(k,c))){
+    for (kind,courier) in [Kind::Bike,Kind::Moto].into_iter().flat_map(|k|[None,Some(CourierColour::Pink.into()),Some(CourierColour::Green.into()),Some(CourierColour::Blue.into()),Some(BagColour::Parcel)].map(move|c|(k,c))){
         let (root, raw, old_auto) = data(kind, courier);
         let store = FileStorage::open(&root).unwrap();
         let budget = GraphBudget::new(GraphLimits::default());
@@ -315,7 +315,7 @@ fn absent_renderer_bag_ground_and_identity_capacity_refuse_without_auto_or_old_o
         }
     }
     for case in 0..4 {
-        let (root, raw, old_auto) = data(Kind::Bike, (case == 1).then_some(CourierColour::Pink));
+        let (root, raw, old_auto) = data(Kind::Bike, (case == 1).then_some(BagColour::Parcel));
         let store = FileStorage::open(&root).unwrap();
         let budget = GraphBudget::new(GraphLimits::default());
         let ids = CityIds::new(&budget, 1).unwrap();
