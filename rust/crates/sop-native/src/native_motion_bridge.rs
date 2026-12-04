@@ -668,7 +668,7 @@ impl NativeMotionBridge {
                 host.controls(key),
             )
             .map_err(Error::Traffic)?
-            .with_emergency(host.controls(key)&&matches!(key,Key::City(_))&&(sop_core::traffic::CityVehicle::supported_ambulance_body(b.car)||sop_core::traffic::CityVehicle::supported_fire_body(b.car))&&b.car.beacon==Some(sop_core::driving::Beacon::Siren));
+            .with_emergency(host.controls(key)&&matches!(key,Key::City(_))&&(sop_core::traffic::CityVehicle::supported_police_body(b.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(b.car)||sop_core::traffic::CityVehicle::supported_fire_body(b.car))&&b.car.beacon==Some(sop_core::driving::Beacon::Siren));
             if let Some(position) = host.borrowed_loose_index(key) {
                 if borrowed.is_some() || host.controls(key) {
                     return Err(Error::Ownership);

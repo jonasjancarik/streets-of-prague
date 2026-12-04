@@ -164,6 +164,7 @@ mod native_fire_cannon;
 mod native_fire_r2;
 mod native_city_continuation;
 mod native_medical_restore;
+mod native_police_restore;
 mod native_fire_restore;
 #[allow(dead_code,reason="Whole Fire Source phases are being wired in the owned feature tree")]
 mod native_fire_sources;
@@ -174,6 +175,7 @@ mod native_medical_r2;
 mod native_police_assets;
 mod native_police_routes;
 mod native_police_view;
+mod native_police_interact;
 mod native_police_main;
 mod native_inspector_main;
 mod native_police_metadata;
@@ -542,6 +544,7 @@ struct MenuCandidate {
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 enum CockpitBody {
+    Police(sop_core::city_identity::CityActorId),
     OriginalHatch,
     City(sop_core::city_identity::CityActorId),
     Medical(sop_core::city_identity::CityActorId),
@@ -1052,6 +1055,7 @@ impl App {
                 })
     }
     fn restore_resources_pending(&self) -> bool {
+        if self.pending_restore.as_ref().is_some_and(|r|r.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Police)){return self.police.assets.as_ref().is_none_or(|a|self.gpu.as_ref().is_none_or(|g|!g.renderer.police_cars_ready(&a.bodies)));}
         if self.pending_restore.as_ref().is_some_and(|r|r.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Fire)){return self.fire.assets.as_ref().is_none_or(|a|self.gpu.as_ref().is_none_or(|g|!g.renderer.fire_engines_ready(&a.body)));}
         if self.pending_restore.as_ref().is_some_and(|r|r.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Ambulance)){return self.medical.assets.as_ref().is_none_or(|a|self.gpu.as_ref().is_none_or(|g|!g.renderer.ambulances_ready(&a.body)));}
         if self.pending_restore.as_ref().is_some_and(|r|r.owned_four_wheel_class().is_some_and(|c|matches!(c,sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus))){return self.bus_service.restore_bank().is_none_or(|b|self.gpu.as_ref().is_none_or(|g|!g.renderer.buses_ready(&b.models)));}
@@ -1105,7 +1109,7 @@ impl App {
             return Ok(true);
         }
         if self.try_metro_entry()? { return Ok(true); }
-        if self.medical_interact()?||self.fire_interact()?{return Ok(true);}
+        if self.police_interact()?||self.medical_interact()?||self.fire_interact()?{return Ok(true);}
         if self.player_vehicle.city_id().is_some() && self.game.car.four_wheel().is_some() {
             let mvp = self.mvp.as_ref().context("world is preparing")?;
             let world = GroundView::new(&mvp.world, self.streaming.as_ref());
@@ -1394,6 +1398,15 @@ impl App {
             held,
         )?
         .extract(ground, self.progress.clock.night())?;
+        if self.game.driving&&self.player_vehicle.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_police_body(&self.game.car){
+            let paint=self.player_vehicle.city_paint().context("actual Police paint")?;
+            let key=sop_core::traffic::CityVehicle::police_body_key_for(&self.game.car,paint).context("actual Police body key")?;
+            let layout=&self.police.assets.as_ref().context("actual Police cabin bank")?.bodies.get(key).cabin_layout;
+            let pose=sop_core::presentation::car_transform(&self.game.car,&self.game.car_support,ground).map_err(|e|anyhow::anyhow!("actual Police SELF pose: {e:?}"))?;
+            let dent=sop_render::near_city_cars::dents::Dents::from_car(&self.game.car);
+            let fitted=self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).context("actual Police SELF donor bounds")?.put_at([layout[9]-0.14,layout[3]+0.205,-layout[10],layout[5]],0,false,pose.render_matrix_f64(),Some(dent.seat(layout[9]-0.14,layout[3]+0.205,-layout[10],layout[5])?))?;
+            body.bus_seat=Some(sop_world::models::avatar::AvatarSeat{seat:fitted,door:[0.;2],elapsed:0.,duration:0.62});
+        }
         if self.game.driving && self.player_vehicle.city_id().is_some() && sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car){
             let bus=self.bus_service.owner.as_ref().context("actual controlled bus bank")?;
             let kind=usize::from(self.game.car.body_key()=="minibus");
@@ -1408,6 +1421,8 @@ impl App {
     fn player_vehicle_status(&self) -> serde_json::Value {
         serde_json::json!({"kind":self.game.car.logical_key(),
             "controlled":self.game.driving&&self.player_vehicle.city_id().is_some(),
+            "source_police_taken":self.player_vehicle.source_police_taken(),
+            "legacy_solver":self.game.car.physical.is_some(),
             "phase":self.player_vehicle.phase(),
             "presentation":self.controlled_view.status(),
             "restored_radio":self.radio_remembered.as_ref().map(|(key,station,_)|serde_json::json!({"key":key,"station":station})),
@@ -1812,6 +1827,14 @@ impl App {
             c.traffic.prepare_buses(graph)?;
             let mut owner=Box::new(native_buses::State::new(bank.clone(),epoch,graph)?);owner.restored=c.player.city_id();bus_candidate=Some(owner);
             (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
+        }else if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Police){
+            anyhow::ensure!(self.options.police&&self.options.rapier_r2,"Police saves require actual Police assets and Rapier R2");
+            let assets=self.police.assets.as_ref().context("saved Police bank preparing")?;
+            anyhow::ensure!(self.gpu.as_ref().is_some_and(|g|g.renderer.police_cars_ready(&assets.bodies)),"saved Police GPU preparing");
+            let graph=&self.streaming.as_ref().context("saved Police actual map")?.navigation.drive;
+            let ids=match &self.city_ids{Some(ids)=>ids.clone(),None=>sop_core::city_identity::CityIds::new(graph.budget(),1024)?};self.city_ids=Some(ids.clone());
+            let c=native_police_restore::prepare(resume,game,progress,foot,mvp,&world,graph,&ids,startup_player,&assets.bodies)?;
+            (c.prepared,c.poses,c.player,Some((c.motion,c.bridge)),Some(c.appearance),Some(c.bodies),c.original_transform,Some(c.key),None,Some(c.traffic))
         }else if resume.owned_four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Fire){
             anyhow::ensure!(self.options.fire_brigade&&self.options.rapier_r2,"fire saves require actual fire assets and Rapier R2");
             let assets=self.fire.assets.as_ref().context("saved fire bank preparing")?;
@@ -2039,7 +2062,10 @@ impl App {
         {
             return Ok(());
         }
-        if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_fire_body(&c.prepared.game.car)){
+        if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_police_body(&c.prepared.game.car)){
+            let renderer=&self.gpu.as_ref().context("loaded Police renderer absent")?.renderer;
+            if !self.police.assets.as_ref().is_some_and(|a|renderer.police_cars_ready(&a.bodies))||!renderer.hatch_active()||!renderer.detailed_avatar_active(){return Ok(());}
+        }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_fire_body(&c.prepared.game.car)){
             let renderer=&self.gpu.as_ref().context("loaded fire renderer absent")?.renderer;
             if !self.fire.assets.as_ref().is_some_and(|a|renderer.fire_engines_ready(&a.body))||!renderer.hatch_active()||!renderer.detailed_avatar_active(){return Ok(());}
         }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_ambulance_body(&c.prepared.game.car)){
@@ -3303,7 +3329,7 @@ impl App {
                 let environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()};
                 let mut target=if let Some(target)=police.air_frame_target(){target}else{native_police_main::target(&base_bodies,&world)?};target.riding=self.tram_service.active()||self.bus_service.active();
                 let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
-                let pictures=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)};
+                let pictures=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)+usize::from(matches!(base_bodies.controlled_key(),native_motion::Key::City(_))&&base_bodies.body(base_bodies.controlled_key()).is_some_and(|b|sop_core::traffic::CityVehicle::supported_police_body(b.car)))};
                 let retirement=std::cell::RefCell::new(|vehicle:sop_core::traffic::CityVehicle,driven:bool|{
                     if let(Some(sources),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
                 });
@@ -5601,6 +5627,14 @@ impl App {
         let bodies = self
             .foreground_body_frame(ground)
             .map_err(|_| Error::InvalidTransform)?;
+        if sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)&&let Some(id)=self.player_vehicle.city_id(){
+            let assets=self.police.assets.as_ref().filter(|a|gpu.renderer.police_cars_ready(&a.bodies)).ok_or(Error::Unready)?;
+            let paint=self.player_vehicle.city_paint().ok_or(Error::InvalidCabin)?;
+            let key=sop_core::traffic::CityVehicle::police_body_key_for(&self.game.car,paint).ok_or(Error::InvalidCabin)?;
+            let transform=sop_core::presentation::car_transform(&self.game.car,&self.game.car_support,ground).map_err(|_|Error::InvalidTransform)?;
+            let frame=native_vehicle_eye::frame(&self.game,Cabin::Police(assets.bodies.get(key)),transform)?;
+            return Ok(Some(Cockpit{frame,body:CockpitBody::Police(id)}));
+        }
         if sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)&&let Some(id)=self.player_vehicle.city_id(){
             let assets=self.medical.assets.as_ref().filter(|a|gpu.renderer.ambulances_ready(&a.body)).ok_or(Error::Unready)?;
             let transform=sop_core::presentation::car_transform(&self.game.car,&self.game.car_support,ground).map_err(|_|Error::InvalidTransform)?;
@@ -6113,7 +6147,7 @@ impl App {
             match self.ferry_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"ferry input unavailable");return},Ok(false)=>{}}
             match self.funicular_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"funicular input unavailable");return},Ok(false)=>{}}
             if (self.city_continuation.is_some()||self.tram_service.takeover.is_some())&&matches!(key,KeyCode::KeyE|KeyCode::KeyF|KeyCode::KeyR){return;}
-            if self.medical_key(key)||self.fire_key(key){return;}
+            if self.police_key(key)||self.medical_key(key)||self.fire_key(key){return;}
             match self.bus_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"bus input unavailable");return},Ok(false)=>{}}
             match self.tram_key(key){Ok(true)=>return,Err(error)=>{tracing::warn!(%error,"tram input unavailable");return},Ok(false)=>{}}
             match key {
@@ -7120,7 +7154,7 @@ impl App {
                 flight: g.walker.flight.map(|f| f.open),
                 speed_kmh: c.speed() * 3.6,
                 lane_assist: self.lane_assist.hint(),
-                beacon:(g.driving&&(sop_core::traffic::CityVehicle::supported_ambulance_body(&g.car)||sop_core::traffic::CityVehicle::supported_fire_body(&g.car))).then(||g.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights)),
+                beacon:(g.driving&&(sop_core::traffic::CityVehicle::supported_police_body(&g.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&g.car)||sop_core::traffic::CityVehicle::supported_fire_body(&g.car))).then(||g.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights)),
                 enter_vehicle: self.options.cycles,
                 streaming: self.streaming.is_some(),
                 view: g.view,

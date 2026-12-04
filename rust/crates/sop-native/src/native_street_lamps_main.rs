@@ -419,6 +419,11 @@ impl App {
                     } else {
                         lights.pending()
                     }
+                } else if sop_core::traffic::CityVehicle::supported_police_body(c){
+                    if gpu.renderer.police_light_picture(id)?{
+                        let pose=sop_core::presentation::car_transform(c,&self.game.car_support,&crate::GroundView::new(&mvp.world,self.streaming.as_ref())).map_err(|e|anyhow::anyhow!("actual owned Police lights pose: {e:?}"))?;
+                        light_body(&env,lights,Key::City(id),c,&self.game.car_support,if self.game.driving{Mode::Driven}else{Mode::Loose},pose,models.headlamp_body(c.body_key()),false)?;
+                    }else{lights.pending();}
                 } else if let Some(body) = b.city_four_wheel.filter(|b| b.id == id) {
                     let picture = if crate::native_medical::source_body(id,c) {
                         gpu.renderer.ambulance_light_picture(id)?.then_some((false,
