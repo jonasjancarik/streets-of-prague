@@ -43,6 +43,7 @@ pub struct Status {
     pub fetch_done: Option<f64>,
     pub wreck_done: Option<f64>,
     pub getaway_done: Option<f64>,
+    pub ambulance_done:Option<f64>,
     pub taxis: f64,
     pub couriers: f64,
     pub pubs: f64,
@@ -58,6 +59,7 @@ pub struct State {
     fetch_done: Option<f64>,
     wreck_done: Option<f64>,
     getaway_done: Option<f64>,
+    ambulance_done:Option<f64>,
 }
 /// A checked mutable projection borrow prevents changes between validation and
 /// the same synchronous runtime rotation. Dropping it refuses without mutation.
@@ -84,6 +86,7 @@ impl State {
             fetch_done: None,
             wreck_done: None,
             getaway_done: None,
+            ambulance_done:None,
         }
     }
     pub fn new_with_courier(seed: Seed, scope: Scope) -> Result<Self, Error> {
@@ -107,8 +110,10 @@ impl State {
         let mut state = Self::new_with_work(seed, scope);
         state.wreck_done = seed.wreck_done().ok();
         state.getaway_done=seed.getaway_done().ok();
+
         state
     }
+    pub fn new_with_service_work(seed:Seed,scope:Scope)->Self{let mut state=Self::new_with_pub_work(seed,scope);state.ambulance_done=seed.ambulance_done().ok();state}
     pub fn fetch_done(&self) -> Option<f64> {
         self.fetch_done
     }
@@ -136,6 +141,7 @@ impl State {
             fetch_done: self.fetch_done,
             wreck_done: self.wreck_done,
             getaway_done: self.getaway_done,
+            ambulance_done:self.ambulance_done,
             taxis: self.standing.of(Faction::Taxis),
             couriers: self.standing.of(Faction::Couriers),
             pubs: self.standing.of(Faction::Pubs),
@@ -151,7 +157,7 @@ impl State {
             self.courier_done,
             self.tour_done,
             self.fetch_done,
-        ).map(|capture| capture.with_wreck(self.wreck_done).with_getaway(self.getaway_done))
+        ).map(|capture| capture.with_wreck(self.wreck_done).with_getaway(self.getaway_done).with_ambulance(self.ambulance_done))
     }
     pub(crate) fn prepare_rebind(
         &mut self,
@@ -172,6 +178,7 @@ impl State {
             || self.fetch_done != runtime.fetch_done()
             || self.wreck_done != runtime.wreck_done()
             || self.getaway_done != runtime.getaway_done()
+            || self.ambulance_done!=runtime.ambulance_done()
         {
             return Err(Error::Invalid);
         }
@@ -197,6 +204,7 @@ impl State {
             Some(receipt.fetch_done()),
             Some(receipt.wreck_done()),
             Some(receipt.getaway_done()),
+            Some(receipt.ambulance_done()),
             receipt.core_events(),
         )
     }
@@ -226,7 +234,7 @@ impl State {
         after_tour: Option<Option<f64>>,
         events: impl IntoIterator<Item = &'a Event<K>>,
     ) -> Result<Observed, Error> {
-        self.observe_work(sequence, after, after_courier, after_tour, None, None, None, events)
+        self.observe_work(sequence, after, after_courier, after_tour, None, None, None, None, events)
     }
     #[allow(clippy::too_many_arguments, reason = "One scoped receipt carries the owned Source family counters")]
     fn observe_work<'a, K: 'a>(
@@ -238,6 +246,7 @@ impl State {
         after_fetch: Option<Option<f64>>,
         after_wreck: Option<Option<f64>>,
         after_getaway: Option<Option<f64>>,
+        after_ambulance:Option<Option<f64>>,
         events: impl IntoIterator<Item = &'a Event<K>>,
     ) -> Result<Observed, Error> {
         if sequence == 0 {
@@ -260,6 +269,7 @@ impl State {
         let mut fetch_done = self.fetch_done;
         let mut wreck_done = self.wreck_done;
         let mut getaway_done=self.getaway_done;
+        let mut ambulance_done=self.ambulance_done;
         for (i, event) in events.into_iter().enumerate() {
             if i >= 32 {
                 return Err(Error::Limit);
@@ -303,6 +313,10 @@ impl State {
                     changed.earned = true;
                     changed.standing = true;
                 }
+                Event::AmbulanceDone{paid}=>{
+                    if !paid.is_finite()||paid<0.{return Err(Error::Invalid);}
+                    *ambulance_done.as_mut().ok_or(Error::Invalid)?+=1.;progress.earned+=paid;changed.ambulance_done=true;changed.earned=true;
+                }
                 Event::GetawayDone{paid,pubs_rep}=>{
                     if !paid.is_finite()||paid<0.||pubs_rep!=8.{return Err(Error::Invalid);}
                     *getaway_done.as_mut().ok_or(Error::Invalid)?+=1.;progress.earned+=paid;standing.fetch_done(pubs_rep);changed.getaway_done=true;changed.earned=true;changed.pubs=true;
@@ -343,6 +357,7 @@ impl State {
             || after_fetch.is_some_and(|expected| expected != fetch_done)
             || after_wreck.is_some_and(|expected| expected != wreck_done)
             || after_getaway.is_some_and(|expected|expected!=getaway_done)
+            || after_ambulance.is_some_and(|expected|expected!=ambulance_done)
         {
             return Err(Error::Invalid);
         }
@@ -354,6 +369,7 @@ impl State {
         self.fetch_done = fetch_done;
         self.wreck_done = wreck_done;
         self.getaway_done=getaway_done;
+        self.ambulance_done=ambulance_done;
         self.sequence = sequence;
         Ok(Observed::Applied)
     }

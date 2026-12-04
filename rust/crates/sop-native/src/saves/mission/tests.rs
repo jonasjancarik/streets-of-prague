@@ -223,6 +223,7 @@ fn dirty_owned_paths_preserve_unknowns_and_in_flight_retry_keeps_last_good_slot(
             fetch_done: false,
             wreck_done: false,
             getaway_done: false,
+            ambulance_done: false,
             pubs: false,
             done: true,
             courier_done: false,

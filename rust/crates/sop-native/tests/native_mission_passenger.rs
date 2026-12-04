@@ -79,6 +79,7 @@ impl RenderReady for Ready {
 struct PlanHost(Arc<Places>, Option<sop_core::foot_courier::Walk>);
 impl Host<Key> for PlanHost {
     type Dialog = ();
+    fn hospitals(&mut self)->Result<Arc<Places>,Error>{Places::new(Vec::new())}
     fn places(&mut self) -> Result<Arc<Places>, Error> {
         Ok(self.0.clone())
     }
@@ -988,4 +989,27 @@ fn appearance_pending_not_ambient_cancel_epoch_and_foreign_owner() {
     assert_eq!(ids.available(), 30);
     drop(crowd);
     assert_eq!(ids.available(), 32);
+}
+
+#[test]
+fn ambulance_patient_dropoff_uses_same_actual_city_body_and_source_thirty_metre_radius(){
+    let (g,_batch)=graph();let ids=CityIds::new(g.budget(),32).unwrap();
+    let mut crowd=NativeCrowd::new_with_capacity(&g,ids.clone(),0,8).unwrap();crowd.sync_graph(&g,1).unwrap();
+    let world=World{missing:Cell::new(false),blocked:Cell::new(false)};let mut ready=Ready{accept:true,person:true};
+    let mut support=sop_core::support::Support::default();support.place(&world,625.,0.,0);
+    let vehicle=sop_core::traffic::CityVehicle::from_restored_four_wheel(g.budget(),&ids,Car::from_profile(vehicle::profile(FourWheelClass::Ambulance,None).unwrap(),625.,0.,0.).unwrap(),support,sop_core::traffic::CityVehicle::SOURCE_AMBULANCE_PAINT).unwrap();
+    assert!(vehicle.empty_source_ambulance());let key=Key::City(vehicle.id());let other=ids.allocate().unwrap();
+    let mut provider=NativeMissionPassenger::new();provider.reserve(&mut crowd,&g,0,&mut ready).unwrap();
+    let points=Places::new(vec![Place{name:"patient".into(),x:0.,y:0.},Place{name:"fallback hospital".into(),x:600.,y:0.}]).unwrap();
+    let mut host=PlanHost(points,None);let mut scheduler=TaxiMission::new(Progress::default()).unwrap();scheduler.replace_ambulance_after_stop(Some(1.)).unwrap();
+    scheduler.key(JobKey::J,Input{me:[-100.,0.],vehicle:Some(Vehicle::Ambulance),car:Some(tm::Car{key}),busy:false,allowed:true},&mut host).unwrap();
+    let plan=scheduler.plan().unwrap();assert_eq!(plan.to().x,600.);assert_eq!(plan.dropoff_radius(),30.);
+    let mut rng=||0.5;
+    let mut context=Context{graph:&g,ground:&world,crowd:&mut crowd,me:[625.,0.],car:Some(ActualCar{key,car:&vehicle.car}),wardrobe:Wardrobe::default(),random:&mut rng,render:&mut ready};
+    assert_eq!(provider.tick(1,PassengerStep::Dropoff,plan,Some(Key::City(other.id())),0.1,&mut context).unwrap(),Outcome::Pending,"a nearby different full ID cannot deliver");
+    assert_eq!(provider.tick_at(1,PassengerStep::Dropoff,[600.,0.],Some(key),0.1,&mut context).unwrap(),Outcome::Pending,"legacy Taxi/tour radius stays14m");
+    assert_eq!(provider.tick(1,PassengerStep::Dropoff,plan,Some(key),0.1,&mut context).unwrap(),Outcome::Done{cargo:None});
+    assert_eq!(context.crowd.poses().len(),1);assert!(ids.is_live(vehicle.id()));
+    assert_eq!(context.crowd.poses()[0].state,sop_core::crowd::State::Flee);
+    provider.release(context.crowd).unwrap();assert!(ids.is_live(vehicle.id()),"passenger cleanup cannot retire the actual ambulance");
 }
