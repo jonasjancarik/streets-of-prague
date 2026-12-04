@@ -126,7 +126,7 @@ fn tile(index: Arc<MapIndex>, id: TileId, connected: bool) -> PreparedTile {
         close:Arc::new(Vec::new()),
         shell: Ok(None),
         shell_requested: false,
-        land_use:Ok(None),mapped_fences:Ok(None),static_tram:Ok(None),lamp_rails:Ok(None),
+        land_use:Ok(None),mapped_fences:Ok(None),static_tram:Ok(None),lamp_rails:Ok(None),chimney_smoke:None,
         world: Arc::new(world),
         world_pin,
         bins: Ok(None),
