@@ -27,18 +27,16 @@ fn error(e: Error) -> anyhow::Error {
 }
 #[inline(never)]
 fn boxed_scene(epoch: u64, index: Arc<MapIndex>, assets: Arc<bins::Assets>) -> Result<Box<Scene>> {
-    Ok(Box::new(
-        Scene::new(
-            epoch,
-            index,
-            assets,
-            Limits {
-                shape_bytes: sop_physics::R2_SHAPE_BYTES,
-                ..Default::default()
-            },
-        )
-        .map_err(error)?,
-    ))
+    Scene::new_boxed(
+        epoch,
+        index,
+        assets,
+        Limits {
+            shape_bytes: sop_physics::R2_SHAPE_BYTES,
+            ..Default::default()
+        },
+    )
+    .map_err(error)
 }
 impl State {
     pub fn new(cache: &Cache<PreparedTile>, index: Arc<MapIndex>, epoch: u64) -> Result<Self> {
