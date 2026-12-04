@@ -176,7 +176,7 @@ pub fn prepare_with_original<G: Ground, H: Ground>(
         vehicle
             .car
             .damage_state()
-            .is_some_and(|d| !d.ram() && (class==FourWheelClass::Hatch || d.blows().is_empty())),
+            .is_some_and(|d| !d.ram() && (class.ordinary() || d.blows().is_empty())),
         "saved four-wheel dent fitting/deformation is not prepared; original retained"
     );
     sop_render::near_city_cars::dents::Dents::from_car(&vehicle.car).validate()?;
