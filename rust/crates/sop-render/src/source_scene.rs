@@ -267,6 +267,7 @@ impl SourceFramePacket {
         self.native_shop_signs = false;
         Ok(self)
     }
+    pub fn with_native_roof_snow(mut self,snow:f64)->Result<Self>{if let Some(w)=&mut self.native_windows{w.set_roof_snow(snow)?;}Ok(self)}
     pub fn with_native_windows(mut self, room_detail: bool) -> Result<Self> {
         self.native_windows = Some(crate::native_windows::NativeWindowFrame::new(
             self.native_display
@@ -1499,6 +1500,7 @@ impl Renderer {
                     "BaseLightingNoPost frame"
                 }),
             });
+        {let(bytes,calls)=self.flush_chimney_smoke(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_spray(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_umbrellas();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
@@ -1675,7 +1677,7 @@ impl Renderer {
                         let typed = match chunk.family {
                             sop_world::facade_route::FacadeFamily::Stone => stone.is_some(),
                             sop_world::facade_route::FacadeFamily::Display => display.is_some(),
-                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter=> windows.is_some(),
+                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter|sop_world::facade_route::FacadeFamily::RoofClutter=> windows.is_some(),
                             sop_world::facade_route::FacadeFamily::Masonry => masonry.is_some(),
                             sop_world::facade_route::FacadeFamily::Metal => metals.is_some(),
                             sop_world::facade_route::FacadeFamily::Finish => finish.is_some(),
@@ -1693,6 +1695,7 @@ impl Renderer {
                                     kit.bind(&mut pass, stone);
                                 }
                                 sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter if typed => {let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
+                                sop_world::facade_route::FacadeFamily::RoofClutter if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
                                 sop_world::facade_route::FacadeFamily::Atlas if typed => {
                                     let (kit, _, stone) = windows.unwrap();
                                     kit.bind(&mut pass, stone);
@@ -1751,6 +1754,8 @@ impl Renderer {
                             stats.world_paint_fallback_draws += u64::from(!typed);
                         } else if chunk.family==sop_world::facade_route::FacadeFamily::Shell {
                             stats.world_shell_draws+=1;stats.world_shell_fallback_draws+=u64::from(!typed);
+                        } else if chunk.family==sop_world::facade_route::FacadeFamily::RoofClutter {
+                            stats.roof_clutter_draws+=1;stats.roof_clutter_triangles+=u64::from(chunk.count)/3;
                         } else if chunk.family==sop_world::facade_route::FacadeFamily::Shelter {
                             stats.stop_shelter_draws+=1;stats.stop_shelter_fallback_draws+=u64::from(!typed);
                         } else {
@@ -1953,6 +1958,7 @@ impl Renderer {
             }
             if let Some(chips)=&self.shelter_chips&&chips.count>0{pass.set_pipeline(&source.chip_pipeline);pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);pass.set_vertex_buffer(0,source.chip_vertices.slice(..));pass.draw(0..chips.count,0..1);stats.shelter_crumb_draws+=1;stats.shelter_crumbs+=u64::from(chips.count)/18;stats.triangles+=u64::from(chips.count)/3;}
             if let Some(particles)=&self.fire_particles{pass.set_bind_group(0,&self.bind,&[]);particles.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
+            if let Some(chimney)=&self.chimney_smoke{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);chimney.draw(&mut pass,&self.pages,&mut stats);}
             if let Some(spray)=&self.spray{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);spray.draw(&mut pass,&mut stats);}
             if let Some(input)=packet.precipitation.filter(|p|p.volume.is_none()) {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
         }

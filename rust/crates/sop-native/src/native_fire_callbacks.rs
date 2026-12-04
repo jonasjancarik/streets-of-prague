@@ -39,6 +39,7 @@ impl Birth {
 }
 pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
     pub cannon: Option<sop_core::cannon::Jet>,
+    pub player_air:Option<&'a mut crate::native_player_air::State>,
     pub epoch: u32,
     pub stamp: u64,
     pub bodies: &'a mut native_police::Bodies<'b, H>,
@@ -382,10 +383,14 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             .body(key)
             .ok_or(NetworkError::Invalid("Fire blast body missing"))?;
         let origin = body.point;
+        if let Some(air)=self.player_air.as_deref_mut(){
+            for i in 0..air.entries().len(){let entry=&air.entries()[i];let a=entry.aircraft.snapshot();let points=120.*(1.-(a.point[0]-origin[0]).hypot(a.point[1]-origin[1]).hypot(a.z-body.ground)/fire::BLAST).max(0.);let key=entry.key;air.hit(key,points).map_err(invalid)?;}
+        }
+        let air_point=self.player_air.as_deref().and_then(|a|a.occupied().and_then(|k|a.vehicle(k))).map(|e|e.aircraft.snapshot().point);
         let player = self.bodies.game();
         let occupied = player.driving || player.boarding.active();
         let controlled = self.bodies.controlled_key();
-        let p = if occupied {
+        let p = if let Some(point)=air_point{point}else if occupied {
             [player.car.x, player.car.y]
         } else {
             [player.walker.x, player.walker.y]

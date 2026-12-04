@@ -12,9 +12,13 @@ use std::{sync::Arc, time::Duration};
 use wgpu::util::DeviceExt;
 pub const WGSL: &str = include_str!("../../../shaders/native_windows.wgsl");
 pub fn sun_shader()->String{crate::sun_shadows::material_shader(WGSL)}
-pub const FRAME_UPLOAD_BYTES: u64 = 32;
+pub const FRAME_UPLOAD_BYTES: u64 = 48;
+pub const ROOF_GPU_ALLOWANCE_BYTES:u64=32;
+pub const ROOF_CPU_ALLOWANCE_BYTES:usize=256*1024+std::mem::size_of::<wgpu::RenderPipeline>()+std::mem::size_of::<wgpu::BindGroup>()+std::mem::size_of::<wgpu::Buffer>()+16;
+pub fn roof_shader()->Result<String>{let s=sun_shader();let tail=include_str!("../../../shaders/native_roof_clutter.wgsl");ensure!(s.len()+tail.len()<128*1024,"roof clutter material assembly allowance");Ok(format!("{s}\n{tail}"))}
 #[derive(Clone, Copy, Debug)]
 pub struct NativeWindowFrame {
+    roof_weather:[f32;4],
     stone: NativeStoneFrame,
     uniform: WindowUniform,
 }
@@ -29,6 +33,7 @@ impl NativeWindowFrame {
         let stone = display.stone();
         let p: &[f32] = bytemuck::cast_slice(display.uniform_bytes());
         Self {
+            roof_weather:[0.;4],
             uniform: WindowUniform {
                 cut: stone.material().cut(),
                 parameters: [p[4], p[5], f32::from(room_detail), 0.],
@@ -36,6 +41,7 @@ impl NativeWindowFrame {
             stone,
         }
     }
+    pub(crate) fn set_roof_snow(&mut self,snow:f64)->Result<()>{ensure!((0. ..=1.).contains(&snow),"actual Source roof snow");self.roof_weather[0]=snow as f32;Ok(())}
     pub(crate) fn with_bare(mut self, input: crate::native_paint::NativePaintInput) -> Self {
         self.uniform.parameters[3] = input.bare();
         self
@@ -63,10 +69,11 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     crate::native_display::validate_limits(l)?;
     ensure!(
         l.max_texture_array_layers >= 144
-            && l.max_bindings_per_bind_group >= 11
+            && l.max_bindings_per_bind_group >= 12
+            &&l.max_uniform_buffers_per_shader_stage>=9
             && l.max_samplers_per_shader_stage >= 8
             && l.max_sampled_textures_per_shader_stage >= 10
-            && l.max_non_sampler_bindings >= 17
+            && l.max_non_sampler_bindings >= 18
             && l.max_buffer_size >= crate::facade_atlas::BASE_BYTES as u64
             && l.max_uniform_buffer_binding_size >= crate::facade_tables::TABLE_BYTES,
         "source windows aggregate limits"
@@ -128,6 +135,9 @@ pub(crate) struct ReadyNativeWindow {
     material_layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     shell_pipeline:wgpu::RenderPipeline,
+    roof_pipeline:wgpu::RenderPipeline,
+    roof_material:wgpu::BindGroup,
+    roof_weather:wgpu::Buffer,
     _texture: wgpu::Texture,
     _tables: wgpu::Buffer,
 }
@@ -156,6 +166,7 @@ impl ReadyNativeWindow {
             features,
             adapter.get_downlevel_capabilities().flags,
         )?;
+        let roof_source=roof_shader()?;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let atlas = prepare_image(device, queue, assets.rgba_layers(), 256, 512);
@@ -236,6 +247,61 @@ impl ReadyNativeWindow {
                 },
             ],
         });
+        let roof_weather=device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source roof snow16"),contents:bytemuck::cast_slice(&initial.roof_weather),usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST});
+        let mut roof_entries=entries();roof_entries.push(wgpu::BindGroupLayoutEntry{binding:11,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(16)},count:None});
+        let roof_material_layout=device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source roof existing materials plus snow"),entries:&roof_entries});
+        let roof_material = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("source window prepared textures"),
+            layout: &roof_material_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&plaster),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&samplers[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&samplers[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&shop_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&samplers[2]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&strip_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::Sampler(&samplers[3]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&atlas_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::Sampler(&atlas_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: tables.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry{binding:11,resource:roof_weather.as_entire_binding()},
+            ],
+        });
+        let roof_layout=device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("Source roof owner layout"),bind_group_layouts:&[Some(camera),Some(&roof_material_layout),Some(&stone.transform_layout),Some(shared_layout)],immediate_size:0});
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("display unchanged camera/stone/atmosphere groups"),
             bind_group_layouts: &[
@@ -250,6 +316,7 @@ impl ReadyNativeWindow {
             label: Some("source opaque display Lambert emissive"),
             source: wgpu::ShaderSource::Wgsl(sun_shader().into()),
         });
+        let roof_shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source roof clutter coverings"),source:wgpu::ShaderSource::Wgsl(roof_source.into())});
         let shell_source=format!("{}\n{}",sun_shader(),include_str!("../../../shaders/native_shell.wgsl"));
         let shell_shader=device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("Source shell using Window owner"),source:wgpu::ShaderSource::Wgsl(shell_source.into())});
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
@@ -352,6 +419,55 @@ impl ReadyNativeWindow {
             multiview_mask: None,
             cache: None,
         });
+        let roof_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("native source shell HDR/depth32"),
+            layout: Some(&roof_layout),
+            vertex: wgpu::VertexState {
+                module: &roof_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 44,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &a0,
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 36,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &a1,
+                    }),
+                ],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &roof_shader,
+                entry_point: Some("fs_roof_clutter"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: stone.sample_count(),
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
         let submission = queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -378,7 +494,7 @@ impl ReadyNativeWindow {
             frame,
             material,
             material_layout,
-            pipeline,shell_pipeline,
+            pipeline,shell_pipeline,roof_pipeline,roof_material,roof_weather,
             _texture: atlas,
             _tables: tables,
         })
@@ -402,6 +518,7 @@ impl ReadyNativeWindow {
     }
     pub(crate) fn upload(&self, queue: &wgpu::Queue, frame: &NativeWindowFrame) {
         queue.write_buffer(&self.frame, 0, frame.uniform_bytes());
+        queue.write_buffer(&self.roof_weather,0,bytemuck::cast_slice(&frame.roof_weather));
     }
     pub(crate) fn masonry_atlas(&self) -> wgpu::TextureView {
         self._texture.create_view(&wgpu::TextureViewDescriptor {
@@ -426,6 +543,7 @@ impl ReadyNativeWindow {
         pass.set_bind_group(1, &self.material, &[]);
         stone.bind_transform(pass);
     }
+    pub(crate) fn bind_roof<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone){pass.set_pipeline(&self.roof_pipeline);pass.set_bind_group(1,&self.roof_material,&[]);stone.bind_transform(pass);}
     pub(crate) fn bind_shell<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stone:&'a ReadyNativeStone){pass.set_pipeline(&self.shell_pipeline);self.bind_material(pass,stone);}
     pub(crate) fn bind<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stone: &'a ReadyNativeStone) {
         pass.set_pipeline(&self.pipeline);
@@ -638,7 +756,7 @@ impl crate::Renderer {
     }
     pub fn retained_native_window_buffer_bytes(&self) -> u64 {
         if self.native_windows.is_some() {
-            32 + crate::facade_tables::TABLE_BYTES
+            48 + crate::facade_tables::TABLE_BYTES
         } else {
             0
         }

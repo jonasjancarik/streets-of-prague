@@ -33,7 +33,7 @@ pub(super) fn walker_anchor(game:&Game,ground:&impl Ground)->Result<Option<[[f64
     let w=&game.walker;
     if !ground.ready(w.x,w.y){return Ok(None);}
     let mut support=game.walker_support.clone();support.track(ground,w.x,w.y);
-    let Some(z)=support.height else{return Ok(None);};
+    let Some(z)=w.flight.map(|f|f.height-w.z).or(support.height) else{return Ok(None);};
     anyhow::ensure!([w.x,w.y,w.h,w.z,z].into_iter().all(f64::is_finite),"R2 actual Walker anchor");
     Ok(Some(glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(w.h),glam::DVec3::new(w.x,z+w.z,-w.y)).to_cols_array_2d()))
 }
@@ -164,7 +164,8 @@ impl App {
         let ground = GroundView::new(&mvp.world, Some(stream));
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2&&self.player_vehicle.body(&self.game,Key::Foreground).is_none(){
-            let Some(matrix)=without_original_anchor(&self.player_vehicle,&self.game,&ground)? else{self.physics.hold_support();return Ok(());};
+            let anchor=if let Some(matrix)=self.player_air_anchor(){Some(matrix)}else{without_original_anchor(&self.player_vehicle,&self.game,&ground)?};
+            let Some(matrix)=anchor else{self.physics.hold_support();return Ok(());};
             self.physics.configure_without_original(u64::from(self.scene_epoch),stream.physics_map_scope().context("R2 actual map scope absent")?.clone(),assets.model.clone(),[matrix[3][0],-matrix[3][2]],&stream.cache)?;
             self.physics.refresh_demands(matrix)?;return self.physics.synchronize(&stream.cache);
         }
@@ -229,7 +230,8 @@ impl App {
         let ground = GroundView::new(&mvp.world, Some(stream));
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2&&self.player_vehicle.body(&self.game,Key::Foreground).is_none(){
-            let Some(matrix)=without_original_anchor(&self.player_vehicle,&self.game,&ground)? else{self.physics.hold_support();return Ok(false);};
+            let anchor=if let Some(matrix)=self.player_air_anchor(){Some(matrix)}else{without_original_anchor(&self.player_vehicle,&self.game,&ground)?};
+            let Some(matrix)=anchor else{self.physics.hold_support();return Ok(false);};
             return self.physics.begin_r2_anchor(u64::from(self.scene_epoch),dt,matrix,&stream.cache);
         }
         let controlled = self.player_vehicle.controls(&self.game, Key::Foreground);

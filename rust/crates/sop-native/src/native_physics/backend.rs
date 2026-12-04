@@ -25,6 +25,7 @@ pub(super) struct Body {
 }
 pub(super) struct Backend {
     pub(super) world: PhysicsWorld,
+    pub(super) source_revision:u64,
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Contact {
@@ -36,18 +37,22 @@ impl Backend {
     pub fn new() -> Self {
         let mut world = PhysicsWorld::new();
         world.integration_parameters.dt = DT;
-        Self { world }
+        Self { world,source_revision:0 }
     }
+    pub(super) fn source_changed(&mut self){self.source_revision=self.source_revision.checked_add(1).expect("Scene geometry revision exhausted");}
     pub fn insert_static(&mut self, collider: Collider) -> ColliderHandle {
+        self.source_changed();
         self.world.insert_collider(collider, None)
     }
     pub fn remove_static(&mut self, collider: ColliderHandle) {
+        self.source_changed();
         self.world.remove_collider(collider);
     }
     pub fn insert_bin(&mut self, half: [f64; 3], centre: [f64; 3], rotation: [f64; 4]) -> Body {
         self.insert_prop(half, centre, rotation, super::bins::MASS)
     }
     pub fn insert_prop(&mut self, half: [f64; 3], centre: [f64; 3], rotation: [f64; 4], mass:f64) -> Body {
+        self.source_changed();
         let (body, collider) = self.world.insert(
             RigidBodyBuilder::fixed().pose(pose(centre, rotation)),
             ColliderBuilder::cuboid(half[0], half[1], half[2])
@@ -121,9 +126,11 @@ impl Backend {
         })
     }
     pub fn detach(&mut self, prop: Body) {
+        self.source_changed();
         self.world.bodies[prop.body].set_body_type(RigidBodyType::Dynamic, true);
     }
     pub fn step(&mut self) {
+        self.source_changed();
         self.world.step_with_events(&super::trunks::root_proxy::Hooks,&());
     }
     pub fn pose(&self, prop: Body) -> ([f64; 3], [f64; 4]) {
@@ -140,6 +147,7 @@ impl Backend {
         self.world.bodies[prop.body].is_sleeping()
     }
     pub fn remove(&mut self, prop: Body) {
+        if self.world.bodies[prop.body].is_fixed(){self.source_changed();}
         self.world.remove_body(prop.body);
     }
     pub fn finite(&self) -> bool {

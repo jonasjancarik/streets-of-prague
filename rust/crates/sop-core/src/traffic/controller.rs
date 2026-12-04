@@ -1090,7 +1090,7 @@ fn step(
     if let Some(w)=&a.refuse{if w.active{target=target.min(crate::refuse::CRAWL);}
         if let Some((edge,s))=&w.stop{target=target.min((6.*(a.route.to(edge,*s)-0.3).max(0.)).sqrt());}}
     if let Some(run)=&mut a.bus{
-        let stop=run.stop_control(c.x,c.y,length,a.speed,dt,r)?;
+        let stop=run.stop_control(c.x,c.y,length,if migrated{c.speed()}else{a.speed},dt,r)?;
         if let Some(max)=stop.target{target=target.min(max);}
         if let Some(open)=stop.doors{a.vehicle.car.passenger_doors(open);}
     }
@@ -1264,7 +1264,7 @@ fn step(
         y -= p.ang.cos() * a.off;
         ang -= v.atan2(a.speed.max(1.5));
     }
-    if migrated{let ahead=a.route.lookahead(2.+a.speed*0.4).p;
+    if migrated{let ahead=a.route.lookahead(2.+a.speed*0.4+if heavy{external_motion::BUS_ROUTE_OFFSET}else{0.}).p;
     a.controller.motion_intent=Some(MotionIntent{target:[ahead.x+ahead.ang.sin()*a.off,ahead.y-ahead.ang.cos()*a.off],heading:ang,speed:a.speed,braking});}
     if !migrated{c.x=x;c.y=y;c.h += turn_of(c.h, ang) * (dt * 10.).min(1.);
     c.vx = (c.x - prev_x) / dt.max(1e-4);

@@ -2,11 +2,28 @@
 
 ## Current critical path, 4 December
 
-1. Integration: R48 now moves the full Source scene past constructor/readiness and the actual funded crowd guard. Station stock exposed a placeholder-vs-published identity pool mismatch; Root62d3027a repairs untouched-book publication, with actual identity and rental checks passing. Collect compatible completed slices into the next build, then finish the Source crowd/Police/boxed-cycle routes. Preserve the failed R48 city receipt.
-2. Presentation: optional Source mist volumes are integrated; the real Theatre public-footway/Mist/TPV/Eye/top/paused-recovery route passes on frozen21dfb872. Full appearance/performance remain open. Owner now finishes real serial/rig/shelter umbrellas end-to-end, then Source spray; simple vs held Source caster layers are preserved.
-3. Vehicles: complete service dents/cab/restore and RGB/Orange cycle carry are integrated. Owner finishes one runnable Truck/Artic/Garbage body/driver/Traffic/loose/owned/restore slice, including Source lorry route policy. Refuse rounds/crew follow; all admitted classes still require finite R2 completion.
-4. Physics: owner finishes actual18-pad player helicopter controls, one Scene query/sensor authority, exact postmovement car effects, exit/bailout and Source save refusal. Same-owner pre-contact mutable callback is available to aircraft and mission births; no parallel movement owner.
-5. Root: finish actual Source mission-car provider, then Wreck and Getaway in normal activity rotation; shared constructor/search and prepaid empty-car ownership are WIP in rust-getaway-mission, not completed gameplay. Continue all world/audio/UI/services/Stage9–10/full secondary browser/platform scope; no feature cuts or partial-stage completion. Claude remains public-only Opus high; no current quota-reset handoff trigger.
+1. Integration owner: R51 runs the real Source2400 city, moving civilians, ordinary exit/walk and reviewed TPV/Eye/top. Whole menu reload still fails. Exact chosen-world pins7d2 and partial-scatter contact publication278 are integrated; collect complete gameplay/visual slices with the sealed post-solve placement query before one R52 build and affected shared route batch. Preserve all failed receipts and reuse unchanged evidence.
+2. Refuse owner: finish same Traffic/Garbage constructor/lease, real two-Dustman rounds/bins, working/binRound traffic flags, E carjack/take/return and amber lights. First return the authenticated read-only sealed Scene placement seam for both mission and Refuse births; no extra solve or fabricated readback. One-tick first physical displacement is documented modernization; Source birth/RNG/events remain owned once.
+3. Physics owner: finite Bus/Minibus is integrated; actual176 stop/doors/passengers/same-body and1024 transactional seals pass focused checks. Next whole blocker is real generic finite Traffic from-rest pedal mapping (old <=.05 brake plus redundant softcap); preserve genuine Source intents, stop/vmax/RNG and one solver. Coordinate Refuse's retained birth interface.
+4. World/browser owner: complete roof clutter975eb23e is integrated after chimney643e47a, pending shared actual views/recovery. Preflight the latest existing browser work/evidence, then own a substantial missing shared Rust playable-content slice. Preserve all full secondary browser goals and remaining HVAC/flat-roof/IPR-material/world queues; no native scope cut or new movement owner.
+5. Root gameplay and additional owners: Wreck/Getaway runtime/UI/real owners/Source counters are integrated with focused12 scheduler/5 save checks; actual completions and remaining jobs stay required. PRIVATE Claude CLI Opus high workers now implement postprocessing and UI/accessibility in separate prepared branches, with bounded module ownership and application wiring. Main retains shared-contract/integration/serialized GPU checks. All Stages4–10/platform/audio/service work remains; no current quota-reset handoff trigger.
+
+### Two additional private Claude owners, 4 December
+
+The four-Codex allowance includes Main and the three original workers. The user
+subsequently explicitly authorized PRIVATE Claude work. Both additional Opus-high
+CLI owners are now running outside that Codex-slot limit, rather than queued:
+codex/rust-postprocessing-native and codex/rust-ui-accessibility-native, each in
+its own same-named .claude/worktrees tree, launched from integrationd75dd661.
+Exact PID/launch/model/source/tool/log records and task ownership live in the
+local queued-feature-owners-20261204 handoff and private-worker folders. This
+supersedes earlier public-only assignment notes for these explicitly authorized
+private tasks without changing stored access settings. Git/integration stays
+with Main; their source edits and focused outputs stay in their assigned trees.
+Postprocessing owns final HDR/output and real render inputs; UI owns native
+command/view-model/controls/persistence and agrees shared settings before edits.
+Main batches returns with the original physics/streaming/responders lanes and
+retains all GPU/device/performance runs. All features remain required.
 
 ### Earlier integration snapshots
 

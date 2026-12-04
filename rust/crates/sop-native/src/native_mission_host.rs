@@ -42,7 +42,7 @@ pub struct Frame<'a, G, B> {
     pub ground: &'a G,
     pub graph: &'a WalkGraph,
     pub crowd: &'a mut NativeCrowd,
-    pub bodies: &'a B,
+    pub bodies: &'a mut B,
     pub traffic: &'a NativeTraffic,
     pub motion: &'a mut NativeMotion,
     pub placement: Option<&'a dyn native_mission_fetch::PlacementQueries>,
@@ -77,11 +77,19 @@ struct Cargo<'a, G, B> {
     queries: Option<&'a dyn native_mission_fetch::PlacementQueries>,
     pictures: bool,
     fetch_enabled: bool,
+    pending_wanted: Option<u8>,
     bodies: &'a B,
     traffic: &'a NativeTraffic,
     motion: &'a mut NativeMotion,
 }
 impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_, G, B> {
+    fn wanted_ready(&self)->bool{self.bodies.mission_stars().is_some()}
+    fn police_lost(&self)->Result<bool,mission::Error>{self.bodies.mission_stars().map(|s|s==0).ok_or(mission::Error::Unready("actual wanted owner"))}
+    fn request_wanted(&mut self,stars:u8)->Result<(),mission::Error>{
+        if !self.wanted_ready(){return Err(mission::Error::Unready("actual wanted owner"));}
+        if stars!=2||self.pending_wanted.is_some(){return Err(mission::Error::Invalid("Getaway wanted commit phase"));}
+        self.pending_wanted=Some(stars); Ok(())
+    }
     fn fetch_ready(&self) -> bool {
         self.fetch_enabled
     }
@@ -112,7 +120,7 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_, G, B> {
             };
             if let Some(found) = native_mission_fetch::place_car(
                 at,
-                FourWheelClass::Sedan,
+                if plan.family() == mission::Family::Wreck { FourWheelClass::Suv } else { FourWheelClass::Sedan },
                 None,
                 self.ground,
                 self.bodies,
@@ -359,12 +367,14 @@ fn run_impl<G: Ground, B: HostBodies>(
     }
     let fetch_cars = existing_fetch.then_some(());
     let game = frame.bodies.game();
+    let air=frame.bodies.player_air();
+    if air.is_some_and(|(key,p)|u64::from(key.epoch())!=frame.epoch||!p.into_iter().all(f64::is_finite)||game.driving||game.boarding.active()){return Err(Error::Mission(mission::Error::Invalid("foreign actual aircraft mission context")));}
     let foot = navigation.map(|n| runtime::Foot {
         navigation: n.navigation,
         coverage: n.coverage,
         game,
     });
-    let me = if game.driving {
+    let me = if let Some((_,point))=air{point}else if game.driving {
         [game.car.x, game.car.y]
     } else {
         [game.walker.x, game.walker.y]
@@ -390,7 +400,7 @@ fn run_impl<G: Ground, B: HostBodies>(
     } else {
         Err(mission::Error::Unready("actual mounted NPC owners"))
     };
-    let busy = frame.busy || runtime.dialog_active();
+    let busy = frame.busy || runtime.dialog_active() || air.is_some();
     let mut pictures = Pictures {
         renderer: frame.renderer,
         model: frame.model,
@@ -405,6 +415,7 @@ fn run_impl<G: Ground, B: HostBodies>(
             r.near_city_cars_ready() && r.formed_sedan_ready() && r.formed_coupe_ready()
         }),
         fetch_enabled: existing_fetch,
+        pending_wanted: None,
         bodies: frame.bodies,
         traffic: frame.traffic,
         motion: frame.motion,
@@ -490,6 +501,9 @@ fn run_impl<G: Ground, B: HostBodies>(
             }
         },
     };
+    // Commit the authenticated begin() effect after the immutable actual-car
+    // frame borrow ends, still before this host returns to body contacts.
+    if let Some(stars)=cargo.pending_wanted { frame.bodies.mission_wanted(stars).map_err(|_|Error::Mission(mission::Error::Invalid("actual Getaway wanted commit")))?; }
     observe(runtime, progress)?;
     result.map_err(Error::Mission)
 }

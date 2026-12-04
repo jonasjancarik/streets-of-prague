@@ -4,8 +4,7 @@
 
 The native R2 host now connects Source's real fallback constructor to the same
 loose ownership, render, ordinary E and save paths as existing cars. This is
-implementation, not a new whole-device acceptance receipt. Wreck/Getaway and
-other remaining job definitions are still required and are not enabled by it.
+implementation, not a new whole-device acceptance receipt. Wreck is connected below; Getaway and other remaining definitions remain required.
 
 Shared Rust mission_car keeps all60 ring attempts, free/parked predicates and
 heading→paint→weighted-variant constructor draws, including explicit-paint
@@ -32,6 +31,76 @@ candidate and fixed-paint draws, and the complete60-constructor failed search.
 Actual R2 spawn/entry/delivery/save/recovery remains an integration check; the old
 read-only/non-R2 existing-Hatch receipt is bounded historical evidence, not proof
 of spawning. No full job, stage, performance or platform completion is claimed.
+
+## Source Wreck job, 4 December
+
+The shared scheduler now offers Settle a debt in its genuine no-needs fourth
+rotation slot when actual pubs standing is at least4. It uses one Source place
+250–900m away, base600/bonus250 and the actual distance/time limit. Existing
+higher-priority Taxi/vehicle requirements are unchanged. J/K and first-completion
+EN/CS Jarka briefing, target HUD, failure/decline/interruption and stop cleanup
+consume the same normal runtime and counters as the other activities.
+
+The native host reuses the actual loose-car nearest filter and same mission-car
+placement owner, requesting a real Source SUV only when fallback is needed.
+First mark still returns false; later real burnt or damage>=90 completes. No
+passenger, second car mover, forced damage, invented actor or target deletion is
+introduced. The existing mark protection remains until normal cleanup.
+
+Wallet pays once under wreck, jobs.done.wreck increments, earnings update and
+pubs gains5. Import reads the individual optional counter; unsupported raw values
+disable only this family and stay opaque. Scope/receipt validation folds the
+same counter before Source-owned dirty-path save patches; repeat acknowledgments
+do not pay or add standing again. Unknown sibling bytes remain intact.
+
+Focused actual shared scheduler rotation/award/cleanup and affected eleven
+scheduler cases pass. The actual coherent Core/World/App/Render carrier passes
+five progress/save cases, including imported Wreck count and duplicate receipt.
+Production/default and all-unit Native metadata checks pass. These are CPU/source
+checks, not a live Wreck completion receipt. Fire appearance consumes the shared
+Fires/Sources/Particles owner from the aircraft integration; no fake brigade is
+required. Full runtime Wreck/Fetch, Getaway and remaining jobs stay open.
+
+Ordinary integration demo: load a Source save with genuinely earned pubs>=4;
+J/K/K/K to the actual Wreck offer, J and the real first-job dialog, approach its
+actual marked car by normal route/controls, damage that same body until it burns,
+then F5/menu/fresh reload. Check the same money/earned/wreck/pub values and that
+the target persists as a normal world car. Use the existing mission route/save
+scenario helpers and fixed1/60 controls, without adding a separate lifecycle
+framework or changing clock, damage, identities or movement in the test API.
+
+## Source Getaway job, 4 December
+
+The fifth no-needs offer requires actual pubs>=8 and uses the existing normal
+passenger owner, not a bespoke Venca actor. Source pickup150–500m/drop600–2000m,
+pay800/bonus200, both distance/6+60 deadlines and pubs+8 are retained. The middle
+lose-police step is untimed, keeps the SAME cargo/car, and permits drop-off only
+when the real Wanted owner reports zero stars. Pickup raises that owner's heat
+to max(current,4.5), preserving reports/tracking/decay; no crime or RNG is invented.
+
+Main's existing composite body borrow authenticates the live Police owner.
+During the immutable passenger/car host frame, the sole two-star begin request
+is checked and retained in one stack scalar. After those borrows end it commits
+to the same owner synchronously, before returning to ordinary body contacts.
+Missing police readiness refuses before changing the offer turn. No heat copy,
+second Police owner, synthetic chase or additional physics step is introduced.
+Actual aboard-aircraft position/busy handling from the helicopter slice remains.
+
+The EN/CS Venca offer/briefing and pickup/chase/drop HUD, first-completion dialog,
+normal decline/fail/interruption/cleanup, Wallet award, optional imported
+jobs.done.getaway and dirty Source save paths use the shared scheduler/receipt
+flow. Unsupported counter bytes disable only that family; opaque siblings remain
+intact. Shared CPU checks prove genuine Wanted heat/step gating and exactly-once
+award, plus the same coherent progress/save carrier verifies both pub jobs.
+They do not qualify natural driving escape or the complete runtime job.
+
+Ordinary integration demo: enable the existing real Police/gameplay consumers,
+load a compatible genuinely earned pubs>=8 profile, J then K four times, accept
+and meet the actual picked-up passenger. Drive away on real routes until normal
+Police loss reaches zero, then stop at the offered drop-off, F5/menu/fresh reload.
+Reuse normal mission route/save helpers and accelerated fixed steps. Do not set
+heat, passenger ownership, damage, clocks or poses through the test API. Actual
+Wreck/Getaway/Fetch device completion remains open until those routes pass.
 
 ## Earlier existing-car checkpoint
 

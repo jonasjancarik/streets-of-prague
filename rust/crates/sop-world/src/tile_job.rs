@@ -58,6 +58,7 @@ impl WorldPin {
     }
 }
 pub struct PreparedTile {
+    pub chimney_smoke:Option<Arc<crate::chimney_smoke::Prepared>>,
     /// Optional cold complete close clusters. The immutable bank is a source
     /// stamp for contact-shade jobs; visual/physics publication is host-owned.
     pub close:Arc<Vec<Arc<crate::building_close::Complete>>>,
@@ -961,6 +962,34 @@ impl TileBytes {
             facade_chunks.capacity() * std::mem::size_of::<crate::facade_route::FacadeChunk>(),
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
+        // The actual row recipe runs after clip/partition/standing scratch has
+        // gone. Keep immutable rows charged through later wire/bin/land phases.
+        let smoke_metadata=&world.tiles[0].metadata;
+        let chimney_smoke=if let Some(counts)=&smoke_metadata.ipr {
+            // Earlier clip/partition raw scratch was deliberately released.
+            // Decode again only for this small cold phase, with the overlap
+            // below paid before constructing any retained puff rows.
+            let triangles=counts.triangles as usize;
+            let positions=triangles.checked_mul(18).and_then(|n|n.checked_add(11)).context("chimney authenticated input envelope")?&!3;
+            let raw_limit=positions.checked_add(triangles.checked_mul(4).context("chimney material envelope")?).context("chimney decoded envelope")?;
+            ensure!(raw_limit<=crate::MAX_ASSET_BYTES,"chimney authenticated decoded input limit");
+            let parent_count=world.landmarks.replacements.iter().try_fold(0usize,|n,p|n.checked_add(p.parents.len()).context("chimney hidden parent envelope"))?;
+            let capture_bytes=capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes);
+            // Same48MiB input category covers decoder state. Pay conservative
+            // Vec growth for the already-authenticated IPR length and hidden
+            // parent copy BEFORE either allocation; actual capacities follow.
+            let envelope=checked_bytes([physics_budget::INPUT_BYTES,cpu_budget_bytes,capture_bytes,raw_limit.max(64).checked_mul(2).context("chimney decode growth")?,parent_count.max(4).checked_mul(8).context("chimney hidden growth")?])?;
+            ensure!(envelope<=worker_bytes,"chimney cold decode exceeds actual remaining worker");
+            let raw=unpack(self.ipr.as_ref().context("chimney actual IPR absent")?)?;
+            let hidden=world.landmarks.parents();
+            ensure!(raw.capacity()<=raw_limit.max(64)*2&&hidden.capacity()<=parent_count.max(4)*2,"chimney actual cold allocation envelope");
+            let live=checked_bytes([physics_budget::INPUT_BYTES,cpu_budget_bytes,raw.capacity(),hidden.capacity()*std::mem::size_of::<u32>(),capture_bytes])?;
+            let mut available=worker_bytes.checked_sub(live).context("chimney remaining actual worker")?;
+            if capture_physics {available=available.min(physics_budget::RETAINED_BYTES.checked_sub(checked_bytes([cpu_budget_bytes,capture_bytes])?).context("chimney remaining actual R1 packet")?);}
+            Some(Arc::new(crate::chimney_smoke::Prepared::prepare(&raw,[smoke_metadata.r#box[0],smoke_metadata.r#box[1]],counts,&hidden,available)?))
+        }else{None};
+        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,chimney_smoke.as_ref().map_or(0,|p|p.retained_bytes())])?;
+        ensure!(!cancelled(),"tile preparation cancelled");
         let world_pin = WorldPin::prepare(&world, decoded_metadata.len())?;
         let world = Arc::new(world);
         let physics = match capture {
@@ -1098,6 +1127,7 @@ impl TileBytes {
             facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),
             physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget,world.mesh.vertices.capacity());}
         Ok(PreparedTile {
+            chimney_smoke,
             close:Arc::new(Vec::new()),
             shell,shell_requested:self.shell_requested,
             world,land_use,mapped_fences,static_tram,lamp_rails,

@@ -8,6 +8,7 @@ use sop_core::{
 };
 
 pub struct Bodies<'a> {
+    air:Option<(sop_core::helicopter::Key,[f64;2])>,
     pub(super) player: &'a mut NativePlayerVehicle,
     pub(super) game: &'a mut Game,
 }
@@ -81,7 +82,7 @@ fn advance_body(
 }
 impl NativePlayerVehicle {
     pub fn bodies<'a>(&'a mut self, game: &'a mut Game) -> Bodies<'a> {
-        Bodies { player: self, game }
+        Bodies { player: self, game, air:None }
     }
     pub fn fault(&self) -> Option<Error> {
         self.fault
@@ -239,7 +240,12 @@ impl Bodies<'_> {
         }
     }
 }
+impl Bodies<'_>{
+    pub fn with_player_air(mut self,air:Option<(sop_core::helicopter::Key,[f64;2])>)->Self{self.air=air;self}
+    pub fn set_player_air(&mut self,air:Option<(sop_core::helicopter::Key,[f64;2])>){self.air=air;}
+}
 impl HostBodies for Bodies<'_> {
+    fn player_air(&self)->Option<(sop_core::helicopter::Key,[f64;2])>{self.air}
     fn game_mut(&mut self) -> &mut Game {
         self.game
     }

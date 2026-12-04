@@ -157,6 +157,10 @@ pub struct State {
     step_required:[Option<TileId>;16],
     lamp_required:[Option<TileId>;9],
     landmark_required:[Option<TileId>;sop_world::landmarks::COUPLED_HOMES],
+    // Actual chosen aircraft casts can cross several Source tiles before the
+    // complete immutable frame is ready. Keep accepted demands through that
+    // one frame, then hand support to the installed query footprints.
+    air_required:[Option<TileId>;64],
     step_wait:Option<&'static str>,
 }
 impl Drop for State {
@@ -171,6 +175,80 @@ mod wire_poles;
 #[path="lamp_posts.rs"]
 mod lamp_posts;
 impl State {
+    pub fn plan_player_air_source(&mut self,epoch:u64,bounds:[[f64;2];2])->Result<()> {
+        ensure!(epoch==self.epoch&&self.r2_requested,"aircraft actual Source demand epoch");
+        ensure!(bounds.iter().flatten().all(|v|v.is_finite())&&(0..2).all(|a|bounds[0][a]<=bounds[1][a]),"aircraft actual Source demand bounds");
+        let coverage=self.coverage.as_ref().context("aircraft Source coverage absent")?;
+        let lo=coverage.at(bounds[0]).context("aircraft Source demand outside map")?;
+        let hi=coverage.at(bounds[1]).context("aircraft Source demand outside map")?;
+        ensure!(hi.0>=lo.0&&hi.1>=lo.1&&u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=9,"aircraft chosen query Source envelope");
+        let mut wanted=self.air_required;
+        for x in lo.0..=hi.0 {for y in lo.1..=hi.1 {
+            let tile=TileId(x,y);
+            if !wanted.contains(&Some(tile)){*wanted.iter_mut().find(|t|t.is_none()).context("aircraft complete Source demand capacity")?=Some(tile);}
+        }}
+        let added=wanted.iter().flatten().filter(|&&tile|!self.required.iter().any(|d|d.tile==tile)).count();
+        ensure!(self.required.len()+added<=64,"complete aircraft Source demand capacity");
+        self.air_required=wanted;
+        for tile in wanted.into_iter().flatten(){self.add_demand(tile)?;}
+        self.ready=false;
+        Ok(())
+    }
+    pub fn finish_player_air_sources(&mut self){self.air_required.fill(None);}
+    pub fn player_air_car_contact(&self,epoch:u64,key:sop_core::helicopter::Key,source:Option<sop_core::city_identity::CityActorId>,air:sop_core::helicopter::Snapshot,car:&Car,matrix:[[f64;4];4])->Result<Option<crate::native_physics::PlayerAirCarContact>>{
+        self.scene.as_deref().context("aircraft contact Scene absent")?.player_air_car_contact(epoch,key,source,air,car,matrix).map_err(|e|anyhow::anyhow!("same-Scene aircraft/car query: {e:?}"))
+    }
+    pub fn apply_player_air_car_contact(&mut self,proof:crate::native_physics::PlayerAirCarContact,car:&mut Car,touch:bool)->Result<()>{
+        self.scene.as_deref_mut().context("aircraft effect Scene absent")?.apply_player_air_car_contact(proof,car,touch).map_err(|e|anyhow::anyhow!("same-Scene aircraft/car effect: {e:?}"))
+    }
+    pub fn player_air_geometry_revision(&self)->Option<u64>{self.scene.as_deref().map(Scene::player_air_geometry_revision)}
+    pub fn retire_player_air(&mut self,key:sop_core::helicopter::Key)->Result<bool>{
+        let Some(scene)=self.scene.as_deref_mut()else{return Ok(true);};
+        scene.retire_player_air(self.epoch,key).map_err(|e|anyhow::anyhow!("actual aircraft Source retirement: {e:?}"))
+    }
+    pub fn prepare_player_air_body(&mut self,cache:&Cache<PreparedTile>,
+        source:&sop_world::models::police_air::PreparedPoliceAir,
+        body:&sop_world::models::police_air::BodySource)->Result<bool>{
+        ensure!(self.r2_requested,"player aircraft requires the actual R2 Scene");
+        let Some(scene)=self.scene.as_deref_mut()else{return Ok(false);};
+        if scene.player_air_body_ready(self.epoch,source,body){return Ok(true);}
+        if scene.r2_pending_contacts(){return Ok(false);}
+        ensure!(self._charge.as_ref().is_some_and(|p|cache.owns_temporary_cpu(p)),"player aircraft same-cache prepaid Scene");
+        let Some(_staging)=cache.reserve_temporary_cpu(Scene::player_air_cook_bytes())else{return Ok(false);};
+        scene.prepare_player_air_body(self.epoch,source,body).map_err(|e|anyhow::anyhow!("actual aircraft body hull: {e:?}"))?;
+        Ok(true)
+    }
+    pub fn player_air_relevant(&self,key:sop_core::helicopter::Key,point:[f64;2])->Result<bool>{
+        let scene=self.scene.as_deref().context("aircraft query Scene absent")?;
+        scene.player_air_relevant(self.epoch,self.r2_next_sequence()?,key,point)
+            .map_err(|e|anyhow::anyhow!("aircraft real query union: {e:?}"))
+    }
+    pub fn cast_player_air(&self,key:sop_core::helicopter::Key,
+        from:sop_core::helicopter::BodyPose,to:sop_core::helicopter::BodyPose)
+        ->Result<Option<sop_core::helicopter::Sweep>,sop_core::helicopter::Error>{
+        use crate::native_physics::Error as PhysicsError;
+        use sop_core::helicopter::Error as AirError;
+        let Some(scene)=self.scene.as_deref()else{return Err(AirError::Waiting([from.point[0],from.point[1]]));};
+        scene.cast_player_air(self.epoch,key,from,to).map_err(|error|match error{
+            PhysicsError::Support(tile)=>{
+                let map=self.map.as_ref().expect("Scene owns its map");
+                AirError::Waiting([(f64::from(tile.0)+0.5)*map.tile-map.origin[0],(f64::from(tile.1)+0.5)*map.tile-map.origin[1]])
+            }
+            _=>AirError::Invalid,
+        })
+    }
+    pub fn cast_flight_person(&self,from:&crate::native_physics::actors::Snapshot,to:&crate::native_physics::actors::Snapshot,support:Option<f64>)->Result<Option<sop_core::helicopter::Sweep>,sop_core::helicopter::Error>{
+        use sop_core::helicopter::Error as AirError;
+        let Some(scene)=self.scene.as_deref()else{return Err(AirError::Waiting([from.matrix[3][0],-from.matrix[3][2]]));};
+        scene.cast_flight_person(self.epoch,from,to,support).map_err(|error|match error{
+            crate::native_physics::Error::Support(tile)=>{let map=self.map.as_ref().expect("Scene owns its map");AirError::Waiting([(f64::from(tile.0)+0.5)*map.tile-map.origin[0],(f64::from(tile.1)+0.5)*map.tile-map.origin[1]])},
+            _=>AirError::Invalid,
+        })
+    }
+    pub fn flight_person_readback(&self,expected:&crate::native_physics::actors::Snapshot)->bool{self.scene.as_deref().is_some_and(|s|s.flight_person_readback(self.epoch,s.steps(),expected))}
+    pub fn player_air_readback(&self,key:sop_core::helicopter::Key,expected:sop_core::helicopter::Snapshot)->bool{
+        self.scene.as_deref().is_some_and(|s|s.player_air_readback(self.epoch,s.steps(),key,expected))
+    }
     fn reclaim_scene_credit(&mut self)->Result<()>{
         if self.scene.is_some()&&let(Some(scope),Some(current))=(&self.map_scope,&self._charge)&&let Some(reserved)=scope.reclaim_scene_credit(current)?{self._charge=Some(reserved);}
         Ok(())
@@ -352,6 +430,7 @@ impl State {
             step_required:[None;16],
             lamp_required:[None;9],
             landmark_required:[None;sop_world::landmarks::COUPLED_HOMES],
+            air_required:[None;64],
             bin_support:None,
             step_wait:None,
         }
@@ -846,6 +925,7 @@ impl State {
         self.home_rows = home_rows;
         self.bin_support = None;
         self.landmark_required.fill(None);
+        self.air_required.fill(None);
         self.lamp_required.fill(None);self.lamp_wait=false;
         self.scene = Some(scene);
         self.assets = Some(assets);
@@ -902,6 +982,7 @@ impl State {
         let steps=self.step_required;
         for tile in steps.into_iter().flatten(){self.add_demand(tile)?;}
         for tile in self.landmark_required.into_iter().flatten(){self.add_demand(tile)?;}
+        for tile in self.air_required.into_iter().flatten(){self.add_demand(tile)?;}
         if let Some(tile)=self.bin_support {self.add_demand(tile)?;}
         self.coverage
             .as_ref()

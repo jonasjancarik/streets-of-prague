@@ -22,6 +22,93 @@ pub struct Instance {
     pub state: sop_core::police::air::Snapshot,
     pub street: bool,
 }
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+enum Domain {
+    Police,
+    Player,
+}
+/// No high-bit partition: both complete epoch/serial words survive in each
+/// independent aircraft domain, even when those words happen to be equal.
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Key {
+    domain: Domain,
+    epoch: u32,
+    serial: u32,
+}
+impl Key {
+    fn police(key: u64) -> Self {
+        Self {
+            domain: Domain::Police,
+            epoch: (key >> 32) as u32,
+            serial: key as u32,
+        }
+    }
+    pub fn player(key: sop_core::helicopter::Key) -> Self {
+        Self {
+            domain: Domain::Player,
+            epoch: key.epoch(),
+            serial: key.serial(),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub struct Pose {
+    pub point: [f64; 2],
+    pub z: f64,
+    pub heading: f64,
+    pub blades: f64,
+    pub fan: f64,
+    pub pitch: f64,
+    pub roll: f64,
+    pub spin: f64,
+    pub wrecked: bool,
+    gone: bool,
+}
+impl Pose {
+    pub fn player(h: sop_core::helicopter::Snapshot) -> Self {
+        Self {
+            point: h.point,
+            z: h.z,
+            heading: h.heading,
+            blades: h.blades,
+            fan: h.fan,
+            pitch: h.pitch,
+            roll: h.roll,
+            spin: h.spin,
+            wrecked: h.wrecked,
+            gone: false,
+        }
+    }
+    fn police(h: sop_core::police::air::Snapshot) -> Self {
+        Self {
+            point: h.point,
+            z: h.z,
+            heading: h.heading,
+            blades: h.blades,
+            fan: h.fan,
+            pitch: h.pitch,
+            roll: h.roll,
+            spin: 1.,
+            wrecked: false,
+            gone: h.gone,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub struct AircraftInstance {
+    pub key: Key,
+    pub pose: Pose,
+    pub street: bool,
+}
+impl From<Instance> for AircraftInstance {
+    fn from(i: Instance) -> Self {
+        Self {
+            key: Key::police(i.key),
+            pose: Pose::police(i.state),
+            street: i.street,
+        }
+    }
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Packed {
@@ -30,6 +117,7 @@ struct Packed {
     wear: [f32; 4],
     material: [f32; 4],
     specular: [f32; 4],
+    paint: [f32; 4],
 }
 struct Draw {
     vertices: Range<u32>,
@@ -51,13 +139,13 @@ pub struct Ready {
     capacity: usize,
     rows: Vec<Packed>,
     draws: Vec<Draw>,
-    ids: Vec<u64>,
+    ids: Vec<Key>,
     sequence: u64,
     bytes: u64,
 }
 #[derive(serde::Serialize)]
 pub struct Status<'a> {
-    pub keys: &'a [u64],
+    pub keys: &'a [Key],
     pub capacity: usize,
     pub draws: usize,
     pub gpu_bytes: u64,
@@ -102,7 +190,7 @@ pub fn coordinator_bytes(source: &PreparedPoliceAir, capacity: usize) -> Result<
         .checked_mul(groups(source))
         .and_then(|n| n.checked_mul(size_of::<Packed>() + size_of::<Draw>()))
         .and_then(|n| {
-            n.checked_add(capacity * size_of::<u64>() + size_of::<Ready>() + fx::cpu_bytes())
+            n.checked_add(capacity * size_of::<Key>() + size_of::<Ready>() + fx::cpu_bytes())
         })
         .context("police air CPU coordinator arithmetic")
 }
@@ -154,14 +242,15 @@ impl Ready {
         for transparent in [false, true] {
             for draw in &self.draws {
                 if (draw.pipeline & 1 != 0) == transparent {
-                    pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[draw.pipeline]));
+                    pass.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(
+                        &self.pipelines[draw.pipeline],
+                    ));
                     pass.draw(draw.vertices.clone(), draw.row..draw.row + 1);
                     stats.actor_draws += 1;
                     stats.triangles += u64::from(draw.vertices.end - draw.vertices.start) / 3;
                 }
             }
         }
-
     }
     pub fn status(&self) -> Status<'_> {
         Status {
@@ -172,7 +261,7 @@ impl Ready {
             cpu_bytes: size_of::<Self>()
                 + self.rows.capacity() * size_of::<Packed>()
                 + self.draws.capacity() * size_of::<Draw>()
-                + self.ids.capacity() * size_of::<u64>()
+                + self.ids.capacity() * size_of::<Key>()
                 + fx::cpu_bytes(),
             sequence: self.sequence,
         }
@@ -280,7 +369,9 @@ impl Renderer {
             });
         const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32,4=>Float32,5=>Float32];
         let pipelines = std::array::from_fn(|flags| {
-            crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
+            crate::sun_shadows::Pipeline::new(
+                &self.device,
+                &wgpu::RenderPipelineDescriptor {
                     label: Some("Source helicopter material flags"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
@@ -328,7 +419,8 @@ impl Renderer {
                     },
                     multiview_mask: None,
                     cache: None,
-                })
+                },
+            )
         });
         let effects = fx::Effects::prepare(self, shared, scene.sample_count())?;
         // pop() removes the scope immediately, before its future is awaited.
@@ -409,26 +501,42 @@ impl Renderer {
         source: &PreparedPoliceAir,
         input: &[Instance],
     ) -> Result<()> {
+        self.update_aircraft_iter(source, input.iter().copied().map(AircraftInstance::from))
+    }
+    /// One actual draw owner for police and player aircraft. The host combines
+    /// already-owned packets before upload, so neither family clears the other.
+    pub fn update_aircraft(
+        &mut self,
+        source: &PreparedPoliceAir,
+        input: &[AircraftInstance],
+    ) -> Result<()> {
+        self.update_aircraft_iter(source, input.iter().copied())
+    }
+    fn update_aircraft_iter(
+        &mut self,
+        source: &PreparedPoliceAir,
+        input: impl ExactSizeIterator<Item = AircraftInstance> + Clone,
+    ) -> Result<()> {
         ensure!(
             self.police_air_ready(source, input.len()),
             "police air complete current owner/capacity"
         );
         let ready = self.police_air.as_mut().unwrap();
-        for (n, instance) in input.iter().enumerate() {
-            let h = instance.state;
+        for (n, instance) in input.clone().enumerate() {
+            let h = instance.pose;
             ensure!(
-                instance.key >> 32 != 0
-                    && instance.key as u32 != 0
-                    && !input[..n].iter().any(|old| old.key == instance.key)
+                instance.key.epoch != 0
+                    && instance.key.serial != 0
+                    && !input.clone().take(n).any(|old| old.key == instance.key)
                     && !h.gone,
                 "police air full identity"
             );
             ensure!(
                 h.point
                     .into_iter()
-                    .chain(h.velocity)
-                    .chain([h.z, h.heading, h.pitch, h.roll, h.blades, h.fan])
-                    .all(f64::is_finite),
+                    .chain([h.z, h.heading, h.pitch, h.roll, h.blades, h.fan, h.spin])
+                    .all(f64::is_finite)
+                    && (0. ..=1.).contains(&h.spin),
                 "police air finite current pose"
             );
         }
@@ -436,8 +544,8 @@ impl Renderer {
         ready.draws.clear();
         ready.ids.clear();
         for instance in input {
-            let h = instance.state;
-            let page = source.page(instance.street);
+            let h = instance.pose;
+            let page = source.page(instance.street && !h.wrecked);
             let body =
                 glam::DMat4::from_translation(glam::DVec3::new(h.point[0], h.z, -h.point[1]))
                     * glam::DMat4::from_quat(glam::DQuat::from_euler(
@@ -447,6 +555,10 @@ impl Renderer {
                         h.roll,
                     ));
             for group in &page.groups {
+                let disc = group.part == 0 && group.transparent && group.basic;
+                if h.wrecked && (group.part != 0 || disc) {
+                    continue;
+                }
                 let (hub, rotation) = match group.part {
                     1 => (page.rotor_hub, glam::DMat4::from_rotation_y(h.blades)),
                     2 => (page.tail_hub, glam::DMat4::from_rotation_z(h.fan)),
@@ -465,13 +577,28 @@ impl Renderer {
                     model: model.as_mat4().to_cols_array_2d(),
                     normal: model.inverse().transpose().as_mat4().to_cols_array_2d(),
                     wear,
-                    material: [f32::from(group.basic), has, mottle, 0.],
+                    material: [
+                        f32::from(group.basic),
+                        has,
+                        mottle,
+                        if disc || group.part == 1 && group.transparent {
+                            h.spin as f32
+                        } else {
+                            1.
+                        },
+                    ],
                     specular: [
                         group.specular[0],
                         group.specular[1],
                         group.specular[2],
                         if group.phong { group.shininess } else { 0. },
                     ],
+                    paint: paint(
+                        instance.key.domain,
+                        h.wrecked,
+                        group.painted,
+                        group.transparent,
+                    ),
                 });
                 let first = page.offset / size_of::<Vertex>() + group.start;
                 ready.draws.push(Draw {
@@ -496,8 +623,35 @@ impl Renderer {
     }
 }
 
+fn paint(domain: Domain, wrecked: bool, painted: u8, transparent: bool) -> [f32; 4] {
+    // Source's four immutable sRGB colours converted once to the draw bank's
+    // linear f32 space. No per-frame colour decode/texture/model duplication.
+    let colour = if wrecked && !transparent {
+        Some([0.02121901, 0.01850022, 0.016807375]) // #282523
+    } else if domain == Domain::Player {
+        match painted {
+            1 => Some([0.57758045, 0.030713445, 0.024157632]), // #c8312b
+            2 => Some([0.8879231, 0.8631572, 0.80695224]), // #f2efe8
+            3 => Some([0.023153367, 0.026241222, 0.030713445]), // #2a2d31
+            _ => None,
+        }
+    } else {
+        None
+    };
+    colour.map_or([0.; 4], |c| {
+        [c[0], c[1], c[2], 1.]
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn full_aircraft_keys_keep_both_words_and_domains() {
+        let police = super::Key::police(u64::MAX);
+        let player = super::Key::player(sop_core::helicopter::Key::new(u32::MAX, u32::MAX).unwrap());
+        assert!(police != player);
+        assert!(police.epoch == player.epoch && police.serial == player.serial);
+    }
     #[test]
     fn authentic_air_material_and_source_gun_search_shaders_validate() {
         for code in [super::shader().unwrap(), super::effect_shader().unwrap()] {

@@ -3,7 +3,9 @@ use crate::Renderer;
 use sop_world::{chunks::Chunk, streaming::Ticket};
 mod replacement;
 pub use replacement::PreparedTileReplacement;
+#[derive(Default)]
 pub(super) struct Page {
+    pub chimney:Option<crate::chimney_smoke::Page>,
     pub landmarks:Vec<crate::native_landmarks::GpuModel>,
     pub landmark_expected:Option<usize>,
     pub landmark_world:Option<std::sync::Weak<sop_world::bounded::World>>,
@@ -49,6 +51,7 @@ impl GpuChunk {
     }
 }
 impl Page {
+    pub(crate) fn empty()->Self{Self::default()}
     pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
  if !self.ready{return;}
  for c in &self.chunks {if matches!(c.role,sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay)||!c.visible(matrix){continue;}p.set_pipeline(kit.world(c.double_sided));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_world_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
@@ -67,6 +70,7 @@ impl Page {
             + self.trams.iter().map(crate::static_tram::GpuPart::bytes).sum::<u64>()
             + self.tram_masks.iter().map(crate::static_tram::Mask::bytes).sum::<u64>()
             + self.landmarks.iter().map(crate::native_landmarks::GpuModel::bytes).sum::<u64>()
+            + self.chimney.as_ref().map_or(0,crate::chimney_smoke::Page::bytes)
     }
     pub(crate) fn buffer_bytes(&self)->u64{self.bytes()-self.tram_masks.iter().map(|m|m.bytes()-16).sum::<u64>()-self.landmarks.iter().map(crate::native_landmarks::GpuModel::texture_bytes).sum::<u64>()}
     fn commit(&mut self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
@@ -75,6 +79,7 @@ impl Page {
         Ok(())
     }
     fn check_commit(&self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
+        if let Some(chimney)=&self.chimney{chimney.check()?;}
         anyhow::ensure!(self.landmark_expected.is_none_or(|n|self.landmarks.len()==n),"incomplete authored landmark page");
         for model in &self.landmarks{model.check()?;}
         anyhow::ensure!(self.tram_expected.is_none_or(|n|self.trams.len()==n),"incomplete Source tram page");
@@ -267,7 +272,7 @@ impl Renderer {
         let page = self.pages.entry(ticket).or_insert(Page {
             chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,
+            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         });
         page.chunks.push(GpuChunk {
             vertices,
@@ -376,6 +381,7 @@ impl Renderer {
         if family==sop_world::facade_route::FacadeFamily::Shell {
             anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail[0]==-1.&&a.detail[1]==1.&&a.detail[2]==1.&&matches!(a.detail[3],-1.|0.)&&a.facade[2]>0.&&(0.0..5.0).contains(&a.facade[3])&&a.sky.is_finite()),"shell Source attributes/exclusions");
         }
+        if family==sop_world::facade_route::FacadeFamily::RoofClutter{anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade[2]==0.&&matches!(a.facade[3],0.|1.|2.|3.|4.|5.)&&a.sky.is_finite()),"roof clutter complete Source material attributes");}
         if family==sop_world::facade_route::FacadeFamily::Shelter {
             anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade[2]==0.&&(a.facade[3]==0.||(a.facade[3]==5.&&a.facade[0]==0.))&&a.sky.is_finite()),"shelter actual Source BLANK/roof attributes");
         }
@@ -398,7 +404,7 @@ impl Renderer {
             .or_insert(Page {
                 chunks: Vec::new(),
                 stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,
+                ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
             })
             .stone
             .push(ready);
@@ -421,7 +427,7 @@ impl Renderer {
             self.pages.entry(ticket).or_insert(Page {
                 chunks: Vec::new(),
                 stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,
+                ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
             });
         }
         let page = self
@@ -447,7 +453,7 @@ mod tests {
         let mut p = Page {
             chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,
+            ready: false,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         };
         assert!(p.commit(1, 0).is_err());
         assert!(!p.ready);

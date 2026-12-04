@@ -7,12 +7,11 @@ use crate::{
     source_shaders::{self, Family},
 };
 use anyhow::{Context, Result, ensure};
-use sop_world::models::{ModelIdentity, fire_service::PreparedFire};
+use sop_world::models::fire_service::PreparedFire;
 use std::{ops::Range, sync::Arc};
 pub const CAPACITY: usize = 700 + 400 + 700 + 900 + 1536;
 pub type Packet = [[f32; 4]; 4];
 pub struct ReadyParticles {
-    asset: ModelIdentity,
     renderer: Arc<()>,
     generation: u64,
     scene: Arc<()>,
@@ -83,7 +82,10 @@ impl ReadyParticles {
     }
 }
 impl Renderer {
-    pub async fn prepare_fire_particles(&self, source: &PreparedFire) -> Result<ReadyParticles> {
+    pub async fn prepare_fire_particles(&self, _source:&PreparedFire)->Result<ReadyParticles>{self.prepare_source_particles().await}
+    /// Procedural Source effects depend on the actual Source scene/shader
+    /// owner, not on unrelated engine, crew or aircraft geometry.
+    pub async fn prepare_source_particles(&self)->Result<ReadyParticles>{
         let scene = self
             .source_scene
             .as_ref()
@@ -233,7 +235,6 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         Ok(ReadyParticles {
-            asset: source.identity(),
             renderer: self.hatch_owner.clone(),
             generation: self.source_generation,
             scene: scene.city_token().clone(),
@@ -247,26 +248,20 @@ impl Renderer {
             sequence: 0,
         })
     }
-    pub fn install_fire_particles(
-        &mut self,
-        ready: ReadyParticles,
-        source: &PreparedFire,
-    ) -> Result<()> {
-        ready.check(self)?;
-        ensure!(source.owns(&ready.asset), "fire puff actual model owner");
-        self.fire_particles = Some(ready);
-        Ok(())
-    }
-    pub fn fire_particles_ready(&self, source: &PreparedFire) -> bool {
-        self.fire_particles
-            .as_ref()
-            .is_some_and(|p| p.check(self).is_ok() && source.owns(&p.asset))
-    }
+    pub fn install_source_particles(&mut self,ready:ReadyParticles)->Result<()>{ready.check(self)?;self.fire_particles=Some(ready);Ok(())}
+    pub fn source_particles_ready(&self)->bool{self.fire_particles.as_ref().is_some_and(|p|p.check(self).is_ok())}
+    pub fn update_source_particles(&mut self,input:&[Packet])->Result<()>{ensure!(self.source_particles_ready(),"actual Source puff owner");self.update_particle_rows(input)}
+    pub fn install_fire_particles(&mut self,ready:ReadyParticles,_source:&PreparedFire)->Result<()>{self.install_source_particles(ready)}
+    pub fn fire_particles_ready(&self,_source:&PreparedFire)->bool{self.source_particles_ready()}
     pub fn update_fire_particles(&mut self, source: &PreparedFire, input: &[Packet]) -> Result<()> {
         ensure!(
             self.fire_particles_ready(source) && input.len() <= CAPACITY,
             "fire puff actual owner/capacity"
         );
+        self.update_particle_rows(input)
+    }
+    fn update_particle_rows(&mut self,input:&[Packet])->Result<()>{
+        ensure!(input.len()<=CAPACITY,"Source puff actual capacity");
         for p in input {
             ensure!(
                 p.iter().flatten().all(|v| v.is_finite())

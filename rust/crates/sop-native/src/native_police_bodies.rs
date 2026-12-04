@@ -66,6 +66,9 @@ impl<'a, H: HostBodies> Bodies<'a, H> {
     }
 }
 impl<H: HostBodies> HostBodies for Bodies<'_, H> {
+    fn mission_stars(&self)->Option<u8>{self.police.as_deref().map(|p|p.wanted.stars())}
+    fn mission_wanted(&mut self,stars:u8)->Result<(),Error>{self.police.as_deref_mut().ok_or(Error::Unready)?.wanted.want_at_least(stars).map_err(|_|Error::Invalid)}
+    fn player_air(&self)->Option<(sop_core::helicopter::Key,[f64;2])>{self.base.player_air()}
     fn retired_original_storage(&self)->Option<(&Car,&Support)>{self.base.retired_original_storage()}
     fn retired_original_storage_mut(&mut self)->Option<&mut Car>{self.base.retired_original_storage_mut()}
     fn source_storage(&self,key:Key)->Option<(&Car,&Support)>{
