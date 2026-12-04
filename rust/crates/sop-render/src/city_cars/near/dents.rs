@@ -18,7 +18,7 @@ impl Dents {
         let mut out = Self::default();
         if car
             .four_wheel()
-            .is_some_and(|c| c.class.ordinary()||c.class==sop_core::vehicle::FourWheelClass::Police)
+            .is_some_and(|c| c.class.ordinary()||matches!(c.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance|sop_core::vehicle::FourWheelClass::Fire))
             && let Some(state) = car.damage_state()
         {
             for (row, b) in out.rows.iter_mut().zip(state.blows()) {

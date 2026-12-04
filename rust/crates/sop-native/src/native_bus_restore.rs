@@ -53,6 +53,8 @@ pub(crate) fn prepare(
         mut prepared,
         vehicle,
     } = saves::load::prepare_owned_four_wheel(resume, game, progress, foot, world)?;
+    let dents=sop_render::near_city_cars::dents::Dents::from_car(&vehicle.car);
+    dents.validate()?;
     let kind = usize::from(vehicle.car.body_key() == "minibus");
     let seat = bank.metadata.bodies[kind].pages[1]
         .driver_seat
@@ -62,7 +64,7 @@ pub(crate) fn prepare(
     mvp.driver_seats
         .as_ref()
         .context("Bus actual donor bounds")?
-        .put_at(seat, 0, false, root.render_matrix_f64(), None)?;
+        .put_at(seat, 0, false, root.render_matrix_f64(), Some(dents.seat(seat[0],seat[1],seat[2],seat[3])?))?;
     let poses = presentation::ForegroundPoses::new(
         mvp,
         presentation::HatchInput::from_game(&prepared.game, prepared.progress.clock.night()),

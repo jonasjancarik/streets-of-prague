@@ -1225,6 +1225,7 @@ impl App {
                 let near = self.near_traffic_source.as_ref();
                 let seats = mvp.driver_seats.as_ref();
                 let mut cabin_ready = |vehicle: &sop_core::traffic::CityVehicle| -> bool {
+                    if sop_render::near_city_cars::dents::Dents::from_car(&vehicle.car).validate().is_err(){return false}
                     if vehicle.car.two_wheel().is_some(){
                         return ready.basic()&&ready.detailed&&gpu.renderer.detailed_avatar_active()
                             && (vehicle.car.courier.is_none()&&self.carried_bag.carried().is_none()||gpu.renderer.ground_bags_ready())
@@ -1241,7 +1242,7 @@ impl App {
                             vehicle
                                 .car
                                 .damage_state()
-                                .is_none_or(|d| vehicle.car.four_wheel().is_some_and(|c|c.class==sop_core::vehicle::FourWheelClass::Hatch) || d.blows().is_empty()),
+                                .is_none_or(|d| vehicle.car.four_wheel().is_some_and(|c|c.class.ordinary()) || d.blows().is_empty()),
                             "Four-wheel dent fitting is not prepared"
                         );
                         let class = vehicle
@@ -1439,7 +1440,7 @@ impl App {
             let kind=usize::from(self.game.car.body_key()=="minibus");
             let seat=bus.assets.models.metadata.bodies[kind].pages[1].driver_seat.context("actual Source bus driver anchor")?;
             let pose=sop_core::presentation::car_transform(&self.game.car,&self.game.car_support,ground).map_err(|e|anyhow::anyhow!("actual Bus SELF pose: {e:?}"))?;
-            let fitted=self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).context("actual commercial donor bounds")?.put_at(seat,0,false,pose.render_matrix_f64(),None)?;
+            let fitted=self.mvp.as_ref().and_then(|m|m.driver_seats.as_ref()).context("actual commercial donor bounds")?.put_at(seat,0,false,pose.render_matrix_f64(),Some(sop_render::near_city_cars::dents::Dents::from_car(&self.game.car).seat(seat[0],seat[1],seat[2],seat[3])?))?;
             body.bus_seat=Some(sop_world::models::avatar::AvatarSeat{seat:fitted,door:[0.;2],elapsed:0.,duration:0.62});
         }
         if self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()||self.boats.active())||self.police.arrest.as_ref().is_some_and(|a|!a.visible){body.frame.actors[0].visible=false;}

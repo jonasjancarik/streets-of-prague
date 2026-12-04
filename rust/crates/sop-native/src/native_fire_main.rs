@@ -286,7 +286,7 @@ impl App {
     pub(crate) fn fire_status(&self) -> serde_json::Value {
         let mut status = self.fire.status(self.gpu.as_ref().map(|g| &g.renderer));
         status["requested"] = self.options.fire_brigade.into();
-        status["owned"]=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car)).map(|id|serde_json::json!({"id":id,"driving":self.game.driving,"beacon":self.game.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights)})).unwrap_or(serde_json::Value::Null);
+        status["owned"]=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car)).map(|id|serde_json::json!({"id":id,"driving":self.game.driving,"beacon":self.game.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights),"draw_dents":self.gpu.as_ref().and_then(|g|g.renderer.fire_engine_draw_dents(id.encoded()))})).unwrap_or(serde_json::Value::Null);
         status
     }
     pub(crate) fn fire_key(&mut self, key: KeyCode) -> bool {

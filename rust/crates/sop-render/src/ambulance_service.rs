@@ -33,6 +33,7 @@ pub struct Instance {
     pub street: bool,
     pub hide_glass: bool,
     pub flash: [f32; 2],
+    pub dents: crate::city_cars::near::dents::Dents,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -44,8 +45,9 @@ struct Packed {
     shift: [f32; 4],
     wheels: [[f32; 4]; 4],
     control: [f32; 4],
+    blows:crate::city_cars::near::dents::Dents,
 }
-const _: () = assert!(size_of::<Packed>() == 208);
+const _: () = assert!(size_of::<Packed>() == 464);
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Mounts {
@@ -199,6 +201,7 @@ impl ReadyAmbulances {
         self.identity_scratch.clear();
         for i in input {
             i.pose.validate()?;
+            i.dents.validate()?;
             ensure!(
                 i.flash.into_iter().all(|v| v == 0. || v == 1.),
                 "medical actual Source flash"
@@ -233,6 +236,7 @@ impl ReadyAmbulances {
                 {
                     let p = i.pose;
                     self.rows.push(Packed {
+                        blows:i.dents,
                         model: p.model,
                         paint: p.paint,
                         roll: p.roll,
@@ -266,11 +270,12 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("medical Source shader seam")?;
     Ok(format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
+        crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","medical_poses[instance].blows.rows"),
         include_str!("ambulance_service.wgsl")
     ))
 }
@@ -373,12 +378,15 @@ impl Renderer {
             + source.vertices(true).len()
             + CAPACITY * 2 * size_of::<Packed>()
             + size_of::<Mounts>()) as u64;
+        let retained = self.ambulance_service.as_ref().map_or(0, |p| p.buffers + p.textures);
+        let upload = (u64::from(w) * u64::from(h) * 4).max(source.vertices(false).len().max(source.vertices(true).len()) as u64);
         ensure!(
-            buffers + textures <= GPU_BYTES
+            retained + buffers + textures + upload <= GPU_BYTES
                 && (CAPACITY * 2 * size_of::<Packed>()) as u64
                     <= self.device.limits().max_storage_buffer_binding_size,
             "ambulance retained GPU invoice"
         );
+        let source_shader = shader()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let vertices = [false, true]
@@ -569,7 +577,7 @@ impl Renderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("actual Source ambulance materials/wheels"),
-                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+                source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });
         let opaque = pipeline(self, &shader, &layout, scene.sample_count(), 0);
         let glass = pipeline(self, &shader, &layout, scene.sample_count(), 1);
@@ -663,6 +671,12 @@ impl Renderer {
             p.ids.clear();
             p.ranges.fill(0..0);
         }
+    }
+    /// Last successfully published opaque body rows for this exact City ID.
+    pub fn ambulance_draw_dents(&self, id: u64) -> Option<crate::city_cars::near::dents::Dents> {
+        let p = self.ambulance_service.as_ref()?;
+        p.ids.iter().zip(p.rows.iter().filter(|row| row.control[1] < 0.5))
+            .find_map(|(&key, row)| (key == id).then_some(row.blows))
     }
     pub fn ambulance_status(&self) -> Option<Status<'_>> {
         self.ambulance_service.as_ref().map(|p| Status {

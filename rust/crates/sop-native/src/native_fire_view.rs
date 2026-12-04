@@ -323,6 +323,7 @@ impl View {
             wheels,
         )?;
         self.input.push(Instance {
+            dents:sop_render::city_cars::near::dents::Dents::from_car(car),
             id,
             pose,
             external,

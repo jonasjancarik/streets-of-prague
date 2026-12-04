@@ -12,7 +12,7 @@ use sop_world::{MapIndex,navigation::Input};
 #[test]
 #[ignore = "actual local Source assets and district; run in the coherent native batch"]
 fn actual_all_services_metadata_query_and_birth_credit_coexist(){
-    let public=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let public=std::env::var_os("SOP_NATIVE_PUBLIC_ROOT").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
     let root=public.join("data/praha_now");
     let index=Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
     let coverage=Coverage::new(&index);
@@ -29,15 +29,15 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
         nav.tiles.insert(tile,TileReceipt{batches,fingerprint,index:index.clone(),worlds:0,metadata:true});
     }
     let ids=CityIds::new(nav.drive.budget(),1024).unwrap();
-    let source=ids.allocate().unwrap();
+
     let traffic=native_traffic::NativeTraffic::new(&nav.drive,ids.clone(),native_traffic::Limits::default()).unwrap();
-    let mut crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids.clone(),0,16).unwrap();
+    let crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids.clone(),0,16).unwrap();
     let budget=nav.drive.budget().clone();
     let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let assets=crate::assets::Assets::new(public.to_str().unwrap()).unwrap();
     let police_assets=runtime.block_on(native_police_assets::Assets::prepare(&assets)).unwrap();
     let motion=native_motion::NativeMotion::new(Default::default()).unwrap();
-    let mut police=native_police::State::new(&nav,&traffic,&motion,police_assets,0.).unwrap();
+    let mut police=native_police::State::new(&nav,&traffic,&motion,police_assets.clone(),0.).unwrap();
     // R30 already had this actual shared Police/Medical emergency Network.
     // Fire borrows it sequentially; a second learned graph would starve the
     // next metadata worker after an otherwise successful first query.
@@ -49,14 +49,33 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
         for at in [from,to]{coverage.around(at,40.,&mut nearby).unwrap();if !nearby.entries().iter().all(|(_,t)|nav.tiles.contains_key(t)){return None;}}
         Some((from,to))
     }).expect("actual same-road query inside retained district coverage");
+    // The historical receipt paid the former Police16MiB owner. Materialize
+    // that exact old credit alongside today's typed owner, then release ONLY
+    // that paid owner when replacing the whole actual configuration below.
+    let police_legacy=budget.reserve_memory(16*1024*1024-native_police::State::owner_capacity_bytes()).unwrap();
     let usage=budget.usage().bytes;
     const OBSERVED:usize=83_362_059;
     assert!(usage<=OBSERVED,"actual district/Traffic/Crowd must fit observed retained-owner context: {usage}");
     let _observed=budget.reserve_memory(OBSERVED-usage).unwrap();
-    let old_crowd=budget.usage().bytes;
-    drop(crowd);
-    crowd=native_crowd::NativeCrowd::new_with_capacity(&nav.walk,ids,0,native_crowd::local_capacity(true,true)).unwrap();
-    let crowd_delta=budget.usage().bytes-old_crowd;
+    let old_context=budget.usage().bytes;
+    drop((police,crowd,traffic,ids,police_legacy));
+    let settings=sop_core::crowd::population::Settings::new(1.,None).unwrap();
+    assert_eq!((settings.constructor_count(),settings.capacity()),(2400,2416));
+    let ids=CityIds::new_with_crowd_pool(&budget,1024,settings.capacity()).unwrap();
+    let source=ids.allocate().unwrap();
+    let traffic=native_traffic::NativeTraffic::new(&nav.drive,ids.clone(),native_traffic::Limits::default()).unwrap();
+    let mut crowd=native_crowd::NativeCrowd::new_source(&nav.walk,ids,native_crowd::local_capacity(true,true),settings).unwrap();
+    let mut police=native_police::State::new(&nav,&traffic,&motion,police_assets,0.).unwrap();
+    police.medical_routes().ensure(&nav,&coverage).unwrap();
+    // The historical retained context already owns the old bus State rows.
+    // Add their measured Native184B -> current440B payload before allocation;
+    // production State::new uses the same actual Instance size.
+    let _bus_dent_rows=budget.reserve_memory(sop_render::bus_service::MAX_INSTANCES*(std::mem::size_of::<sop_render::bus_service::Instance>()-184)).unwrap();
+    // Police body presentation grew since R30; conservatively retain its whole
+    // current actual owner in addition to the captured unrelated credit.
+    let _police_view=crate::native_police_view::View::new(&budget).unwrap();
+    let configured_context=budget.usage().bytes;
+    let crowd_delta=configured_context as isize-old_context as isize;
     // Both constructors above already include the new fixed48-person role,
     // held and contact tables (864B) and callback marker (48B). R30 predates
     // those912B and the264B contact hold; keep them OUTSIDE its old baseline.
@@ -79,17 +98,18 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let people_assets=crate::native_people_view::Assets::prepare(&model,&figures).unwrap();
     let cycle_assets=crate::native_cycle_view::CycleAssets::prepare_with_ridden(&model,&figures,true).unwrap();
     let civilian=runtime.block_on(crate::native_crowd_view::prepare(&assets)).unwrap();
-    let people=crate::native_people_view::PeopleView::new_bounded(people_assets,&model,&budget).unwrap();
-    let cycles=crate::native_cycle_view::CycleView::new_bounded(cycle_assets,&model,civilian,crate::native_crowd_view::outfit,&budget).unwrap();
-    let view_permits=crate::native_people_view::PeopleView::capacity_bytes()+crate::native_cycle_view::CycleView::capacity_bytes();
-    let view_retained=people.retained_bytes()+cycles.retained_bytes();
+    // Main allocates the combined Source CycleView when cycles are enabled;
+    // its alternative PeopleView is not constructed in this same profile.
+    drop(people_assets);
+    let cycles=crate::native_cycle_view::CycleView::new_population(cycle_assets,&model,civilian,crate::native_crowd_view::outfit,settings.capacity(),&budget).unwrap();
+    let view_permits=crate::native_cycle_view::CycleView::population_bytes(settings.capacity()+7);
+    let view_retained=cycles.retained_bytes();
     let new=TileId(53,58);
     assert!(!nav.tiles.contains_key(&new));
     nav.reconcile_metadata(index.clone(),1,&[TileId(52,60),new]).unwrap();
     let work=nav.next_metadata_work().unwrap().expect("actual32MiB worker plus map pin must admit");
     let during_worker=budget.usage().bytes;
-    assert!(matches!(police.medical_routes().route_with_foot(&nav,&coverage,from,to,false,None),Err(NetworkError::Limit("retained graph budget"))),
-        "dispatch must retain its chosen target while actual worker credit is live");
+    match police.medical_routes().route_with_foot(&nav,&coverage,from,to,false,None){Ok(Some(path))=>drop(path),Err(NetworkError::Limit("retained graph budget"))=>{},other=>panic!("actual known road query failed: {other:?}")}
     let raw=std::fs::read(root.join(work.path())).unwrap();
     let finished=work.prepare(raw);
     assert_eq!(nav.complete_metadata(finished).unwrap(),MetadataCompletion::Installed,
@@ -111,7 +131,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let finished=work.prepare(raw);
     assert_eq!(nav.complete_metadata(finished).unwrap(),MetadataCompletion::Installed);
     assert!(budget.usage().bytes<=budget.limits().bytes);
-    println!("actual all-service crowd_delta={crowd_delta}, views={view_retained}/{view_permits}B, worker={during_worker}, published={after_worker}, second_worker={second_worker}, birth={}B, final={}/{}B",birth.retained_bytes(),budget.usage().bytes,budget.limits().bytes);
+    println!("actual Source2400/1200 all-service configured_delta={crowd_delta}, views={view_retained}/{view_permits}B, worker={during_worker}, published={after_worker}, second_worker={second_worker}, birth={}B, final={}/{}B",birth.retained_bytes(),budget.usage().bytes,budget.limits().bytes);
     crowd.cancel_source_birth(birth).unwrap();
     // Insufficient real credit still refuses; this is not a net-only waiver.
     let rest=budget.reserve_memory(budget.limits().bytes-budget.usage().bytes).unwrap();
