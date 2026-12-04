@@ -34,7 +34,7 @@ impl native_police::Pictures for Ready<'_> {
             || additional_people > native_police::MAX_OFFICERS
             || self.renderer.is_none_or(|r| {
                 !r.police_cars_ready(&assets.bodies)
-                    || !r.police_people_ready_for(&assets.officer.source)
+                    || !assets.roles().iter().all(|role|r.police_people_ready_for(&role.source))
                     || !r.near_city_drivers_ready()
             })
         {
@@ -52,13 +52,22 @@ struct Wheel {
 pub struct View {
     wheels: Vec<Wheel>,
     input: Vec<police_cars::Instance>,
-    people: Vec<(CityActorId, AvatarDrawPacket)>,
+    people: Vec<(usize, CityActorId, AvatarDrawPacket)>,
     idle: SessionRandom,
     _memory: GraphMemory,
 }
 impl View {
     pub fn new(budget: &GraphBudget) -> Result<Self> {
         let memory = budget.reserve_memory(256 * 1024)?;
+        ensure!(
+            std::mem::size_of::<Self>()
+                + native_police::MAX_CARS
+                    * (std::mem::size_of::<Wheel>() + std::mem::size_of::<police_cars::Instance>())
+                + native_police::MAX_OFFICERS
+                    * std::mem::size_of::<(usize, CityActorId, AvatarDrawPacket)>()
+                <= 256 * 1024,
+            "actual police role-view preallocation invoice"
+        );
         Ok(Self {
             wheels: Vec::with_capacity(native_police::MAX_CARS),
             input: Vec::with_capacity(native_police::MAX_CARS),
@@ -232,6 +241,8 @@ impl View {
             if o.state.out > 0.4 {
                 continue;
             }
+            let member=o.role();
+            let prepared=assets.role(member);
             let a = o.actor.animation;
             let h = o.actor.heading;
             let (c, s) = (h.cos(), h.sin());
@@ -249,8 +260,8 @@ impl View {
                 }
             };
             o.controller.update_with_idle_choice(
-                &assets.officer.source,
-                &assets.officer.clips,
+                &prepared.source,
+                &prepared.clips,
                 AvatarVisualInput {
                     target: transform.render_matrix_f64(),
                     action: AvatarAction {
@@ -275,20 +286,34 @@ impl View {
                 &mut || AvatarIdleDraw::new(self.idle.draw()).expect("independent visual random"),
             )?;
             self.people.push((
+                member,
                 o.id(),
-                assets
-                    .officer
-                    .pose_with_figure_size(&o.controller, if life_size { 1. } else { 1.35 })?,
+                prepared.pose_with_figure_size(&o.controller, if life_size { 1. } else { 1.35 })?,
             ));
         }
-        if self.people.is_empty() {
-            return renderer.update_police_people(&assets.officer.source, &[]);
+        renderer.clear_police_people();
+        for member in 0..2 {
+            let prepared = assets.role(member);
+            let mut indices = [0usize; native_police::MAX_OFFICERS];
+            let mut count = 0;
+            for (i, (role, _, _)) in self.people.iter().enumerate() {
+                if *role == member {
+                    indices[count] = i;
+                    count += 1;
+                }
+            }
+            if count == 0 {
+                renderer.update_police_people(&prepared.source, &[])?;
+                continue;
+            }
+            let inputs: [sop_render::city_avatars::Instance<'_>; native_police::MAX_OFFICERS] =
+                std::array::from_fn(|i| {
+                    let (_, id, packet) = &self.people[indices[i.min(count - 1)]];
+                    sop_render::city_avatars::Instance { id: *id, packet }
+                });
+            renderer.update_police_people(&prepared.source, &inputs[..count])?;
         }
-        let inputs: [sop_render::city_avatars::Instance<'_>; native_police::MAX_OFFICERS] =
-            std::array::from_fn(|i| {
-                let (id, packet) = &self.people[i.min(self.people.len() - 1)];
-                sop_render::city_avatars::Instance { id: *id, packet }
-            });
-        renderer.update_police_people(&assets.officer.source, &inputs[..self.people.len()])
+        Ok(())
+
     }
 }

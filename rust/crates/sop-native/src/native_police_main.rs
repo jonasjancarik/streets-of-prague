@@ -617,9 +617,7 @@ impl App {
             return Ok(());
         };
         if !gpu.renderer.police_cars_ready(&owner.assets().bodies)
-            || !gpu
-                .renderer
-                .police_people_ready_for(&owner.assets().officer.source)
+            || !owner.assets().roles().iter().all(|role|gpu.renderer.police_people_ready_for(&role.source))
         {
             return Ok(());
         }
@@ -682,14 +680,28 @@ impl App {
             return;
         };
         if !self.police.cpu_compact
-            && let Some(permit) = stream.cache.reserve_temporary_cpu(assets.retained_bytes())
+            && let Some(permit) = self.police.cpu.as_mut()
         {
-            self.police.cpu = Some(permit);
+            let bytes = assets.retained_bytes()
+                + assets
+                    .roles()
+                    .iter()
+                    .map(|role| sop_render::city_avatars::police_people_cpu_capacity_bytes(role))
+                    .sum::<usize>();
+            if let Err(error) = permit.shrink_to(bytes) {
+                self.police.error = Some(format!(
+                    "actual police retained/GPU-coordinator credit: {error}"
+                ));
+                return;
+            }
             self.police.cpu_compact = true;
         }
         if let Some(gpu) = &mut self.gpu {
             let ready = gpu.renderer.police_cars_ready(&assets.bodies)
-                && gpu.renderer.police_people_ready_for(&assets.officer.source);
+                && assets
+                    .roles()
+                    .iter()
+                    .all(|role| gpu.renderer.police_people_ready_for(&role.source));
             if !ready
                 && !self
                     .police
@@ -699,11 +711,25 @@ impl App {
             {
                 self.police.gpu_attempt = Some(gpu.renderer.owner_stamp());
                 let result = self.runtime.block_on(async {
-                    let cars = gpu.renderer.prepare_police_cars(&assets.bodies).await?;
-                    let people = gpu.renderer.prepare_police_people(&assets.officer).await?;
-                    gpu.renderer.install_police_cars(cars, &assets.bodies)?;
-                    gpu.renderer
-                        .install_police_people(people, &assets.officer.source)
+                    gpu.renderer.police_people_budget(assets.roles())?;
+                    if !gpu.renderer.police_cars_ready(&assets.bodies) {
+                        let cars = gpu.renderer.prepare_police_cars(&assets.bodies).await?;
+                        gpu.renderer.install_police_cars(cars, &assets.bodies)?;
+                    }
+                    for role in assets.roles() {
+                        if !gpu.renderer.police_people_ready_for(&role.source) {
+                            let people = gpu.renderer.prepare_police_people(role).await?;
+                            anyhow::ensure!(
+                                people.retained_cpu_bytes()
+                                    <= sop_render::city_avatars::police_people_cpu_capacity_bytes(
+                                        role
+                                    ),
+                                "actual police GPU coordinator CPU invoice"
+                            );
+                            gpu.renderer.install_police_people(people, &role.source)?;
+                        }
+                    }
+                    Ok::<(), anyhow::Error>(())
                 });
                 self.police.gpu_error = result.err().map(|e| format!("{e:#}"));
             }
@@ -717,15 +743,20 @@ impl App {
                 return;
             };
             let result = (|| -> Result<_> {
-                let snapshot_capacity = if self.options.ambulances||self.options.fire_brigade {
+                let snapshot_capacity = if self.options.ambulances || self.options.fire_brigade {
                     traffic.police_ids().capacity()
-                } else { crate::native_people_view::MAX_PEOPLE+9 };
+                } else {
+                    crate::native_people_view::MAX_PEOPLE + 9
+                };
                 let snapshot_memory = stream.navigation.drive.budget().reserve_memory(
-                    snapshot_capacity * std::mem::size_of::<native_traffic::PersonObstacle>()
+                    snapshot_capacity * std::mem::size_of::<native_traffic::PersonObstacle>(),
                 )?;
                 let mut people_snapshot = Vec::new();
                 people_snapshot.try_reserve_exact(snapshot_capacity)?;
-                anyhow::ensure!(people_snapshot.capacity()==snapshot_capacity,"actual City person snapshot allocation");
+                anyhow::ensure!(
+                    people_snapshot.capacity() == snapshot_capacity,
+                    "actual City person snapshot allocation"
+                );
                 let owner = native_police::State::new(
                     &stream.navigation,
                     traffic,
@@ -758,7 +789,15 @@ impl App {
                 ))
             })();
             match result {
-                Ok((owner, arrest, view, metadata, inspector, people_snapshot, snapshot_memory)) => {
+                Ok((
+                    owner,
+                    arrest,
+                    view,
+                    metadata,
+                    inspector,
+                    people_snapshot,
+                    snapshot_memory,
+                )) => {
                     self.police.inspector = Some(inspector);
                     self.police.owner = Some(owner);
                     self.police.wasted_seen = Some(self.recovery.wasted);
@@ -835,7 +874,7 @@ impl App {
         });
     }
     pub(super) fn police_status(&self) -> serde_json::Value {
-        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&g.renderer.police_people_ready_for(&a.officer.source)&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
+        serde_json::json!({"requested":self.options.police,"initialized":self.police.owner.is_some(),"sight_target":self.police.sight_target,"heat":self.police.owner.as_ref().map_or(self.police.heat,|p|p.wanted.heat()),"inspector":self.police.inspector.as_ref().map(|i|i.status()),"body_presence":{"original":self.player_vehicle.original_present(),"current":self.player_vehicle.current_present()},"metadata":self.police.metadata.as_ref().map(|m|m.status()),"metadata_error":self.police.metadata_error,"assets_ready":self.police.assets.is_some(),"gpu_ready":self.police.assets.as_ref().zip(self.gpu.as_ref()).is_some_and(|(a,g)|g.renderer.police_cars_ready(&a.bodies)&&a.roles().iter().all(|role|g.renderer.police_people_ready_for(&role.source))&&g.renderer.near_city_drivers_ready()),"loading":self.police.loading,"error":self.police.error,"gpu_error":self.police.gpu_error,"cpu_bytes":self.police.assets.as_ref().map(|a|a.retained_bytes()),"runtime":self.police.owner.as_ref().zip(self.city_traffic.as_ref()).map(|(p,t)|p.status(t)),"arrest":self.police.arrest.as_ref().map(|a|a.status()),"render":self.gpu.as_ref().map(|g|serde_json::json!({"cars":g.renderer.police_car_status(),"officers":g.renderer.police_person_status(),"officer_roles":g.renderer.police_person_roles(),"cpu_bytes":g.renderer.retained_police_car_cpu_bytes()+g.renderer.retained_police_person_cpu_bytes(),"gpu_buffer_bytes":g.renderer.retained_police_car_buffer_bytes()+g.renderer.retained_police_person_buffer_bytes(),"gpu_texture_bytes":g.renderer.retained_police_car_texture_bytes()+g.renderer.retained_police_person_texture_bytes()}))})
     }
 }
 

@@ -90,19 +90,69 @@ fn inspector_canonical_picture_keeps_full_identity_look_and_retained_owner(){
 
 #[cfg(feature="rapier-physics")]
 #[test]
-fn actual_officer_skin_bounds_reuse_the_same_source_pose(){
- let runtime=tokio::runtime::Runtime::new().unwrap();
- let input=assets::Assets::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public").to_str().unwrap()).unwrap();
- let prepared=runtime.block_on(native_police_assets::Assets::prepare(&input)).unwrap();
- let controller=prepared.officer.civilian_controller(1,0).unwrap();
- let mut cache=None;
- let bounds=native_police::r2_bounds::bounds(&mut cache,&prepared.officer,&controller).unwrap();
- assert_eq!(cache.as_ref().unwrap().vertices,2285,"actual Source uniform geometry changed");
- assert!(bounds[1][1]-bounds[0][1]>1.&&bounds[1][1]-bounds[0][1]<3.);
- assert_eq!(native_police::r2_bounds::bounds(&mut cache,&prepared.officer,&controller).unwrap(),bounds);
- assert_eq!(cache.as_ref().unwrap().scans,1,"unchanged retained palette must not reskin");
+fn actual_officer_skin_bounds_reuse_the_same_source_pose() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let input = assets::Assets::new(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../public")
+            .to_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let prepared = runtime
+        .block_on(native_police_assets::Assets::prepare(&input))
+        .unwrap();
+    let gpu = sop_render::city_avatars::police_people_pair_gpu_bytes(
+        prepared.roles(),
+        &wgpu::Limits::default(),
+    )
+    .unwrap();
+    let coordinators = prepared
+        .roles()
+        .iter()
+        .map(|role| sop_render::city_avatars::police_people_cpu_capacity_bytes(role))
+        .sum::<usize>();
+    assert!(
+        prepared.retained_bytes() + coordinators <= native_police_assets::Assets::staging_bound()
+    );
+    eprintln!(
+        "complete actual police donors CPU={} GPU-coordinator-bound={coordinators} GPU-buffers={} GPU-textures={} sequential-upload-overlap={}",
+        prepared.retained_bytes(),
+        gpu.buffers,
+        gpu.textures,
+        std::mem::size_of::<sop_world::models::avatar::AvatarUniform>()
+    );
+    for (member, vertices) in [2285, 3295].into_iter().enumerate() {
+        let role = prepared.role(member);
+        let controller = role.civilian_controller(1, 0).unwrap();
+        assert!(
+            prepared.role(1 - member).pose(&controller).is_err(),
+            "foreign role controller accepted"
+        );
+        let mut cache = None;
+        let bounds = native_police::r2_bounds::bounds(&mut cache, role, &controller).unwrap();
+        assert_eq!(
+            cache.as_ref().unwrap().vertices,
+            vertices,
+            "actual Source uniform geometry changed"
+        );
+        assert!(bounds[1][1] - bounds[0][1] > 1. && bounds[1][1] - bounds[0][1] < 3.);
+        assert_eq!(
+            native_police::r2_bounds::bounds(&mut cache, role, &controller).unwrap(),
+            bounds
+        );
+        assert_eq!(
+            cache.as_ref().unwrap().scans,
+            1,
+            "unchanged retained palette must not reskin"
+        );
+        eprintln!(
+            "actual police ordinal donor{member}: choice={} retained={} vertices={vertices}",
+            role.source.choice.id(),
+            role.retained_bytes()
+        );
+    }
 }
-
 #[allow(dead_code)]
 #[path="../src/native_medical_assets.rs"]
 mod native_medical_assets;

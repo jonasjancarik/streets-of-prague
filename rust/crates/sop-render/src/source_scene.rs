@@ -1826,7 +1826,7 @@ impl Renderer {
                 // empty material slot, unlike the civilian texture material.
                 pass.set_bind_group(2, &source.empty, &[]);
             }
-            if let Some(people) = &self.police_people {
+            for people in self.police_people.iter().flatten() {
                 people.draw(&mut pass, &mut stats, true);
                 // The next canopy/simple actor family keeps an explicitly
                 // empty material slot, unlike the civilian texture material.
