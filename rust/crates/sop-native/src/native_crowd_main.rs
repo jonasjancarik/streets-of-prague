@@ -45,10 +45,11 @@ impl State {
             .or_else(|| pins.published().then_some(epoch));
         anyhow::ensure!(expected.is_some_and(|e| pins.matches(e, stream.index())),
             "Source bootstrap support scene/map lifetime");
-        // Completed queries are optional cache warmth, not body support.
-        // The unfinished chosen region is independently required by SourceCrowd.
+        // Constructor membership stays fixed if Graph credit suspends it.
+        // Its missing queries are solid; initial scatter requests real support.
         if constructing {
-            pins.retain_current(&stream.cache);
+            if let Some(replacement)=stream.crowd_constructor_replacement(){pins.follow_published(&stream.cache,replacement)?;}
+            pins.capture(&stream.cache,&stream.coverage,None)?;
             return Ok(pins.tickets());
         }
         if let Some(replacement) = stream.crowd_constructor_replacement() {
@@ -160,10 +161,10 @@ impl App {
             let memory = stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<Cold>() + 2 * std::mem::size_of::<usize>())?;
             let count = stream.navigation.world_walk_edges().count();
             if count == 0 {return Ok(false);}
-            // Only worlds actually accepted by this constructor may pin residency.
-            // Bulk pinning the prior scene can prevent the next chosen GPU page
-            // from ever fitting while the candidate is held.
-            let support=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;
+            // Source constructs synchronously against this accepted cohort.
+            // Missing neighbors are solid, not new asynchronous tile requests.
+            let mut support=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;
+            support.capture_cohort(&stream.cache)?;
             let ids = self.fresh_city_ids(stream.navigation.drive.budget())?;
             let mut random = self.random;
             let before = random.draws();
@@ -185,19 +186,17 @@ impl App {
         }
         let cold = self.source_crowd.cold.as_mut().unwrap();
         anyhow::ensure!(cold.before == self.random.draws(), "Source constructor stream changed while held");
-        let world = GroundView::new(&mvp.world, Some(stream));
+        let world = streaming::ConstructorGrid(stream);
         let season = sop_core::season::Season::at(cold.progress.season_day).context("Source Crowd season")?;
         let wardrobe = sop_core::crowd::Wardrobe { cold: season.cold, warm: season.shares()[1] };
         let was_constructing = !cold.crowd.source_constructors_complete();
-        let pins = self.source_crowd.support.as_mut().context("Source constructor warm owner")?;
-        let mut support_error = None;
-        let ready = cold.crowd.construct_source_roster(&stream.navigation.walk, &world, wardrobe,
-            &mut || cold.random.draw(), &mut |bounds| {
-                if support_error.is_some() || !world.source_crowd_region_ready(bounds) { return false; }
-                if let Err(e) = pins.capture_warm(&stream.cache, &stream.coverage, bounds) { support_error = Some(e); return false; }
-                true
-            }, &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
-        if let Some(e) = support_error { return Err(e); }
+        let pins = self.source_crowd.support.as_mut().context("Source constructor cohort owner")?;
+        let constructor_world=pins.constructor_ground(&stream.cache,&stream.coverage,&world)?;
+        // people.ts constructs against the current grid: absence is solid, not
+        // an instruction to load the randomly chosen neighbor's whole page.
+        let ready = cold.crowd.construct_source_roster(&stream.navigation.walk, &constructor_world, wardrobe,
+            &mut || cold.random.draw(), &mut |_| true,
+            &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
         // Initial scatter starts a different, strict support lifetime. Never
         // clear it on later calls through the already-complete constructor.
         if ready && was_constructing { pins.clear(); }
