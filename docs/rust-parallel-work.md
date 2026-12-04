@@ -2,28 +2,17 @@
 
 ## Current critical path, 4 December
 
-1. Integration owner: R51 runs the real Source2400 city, moving civilians, ordinary exit/walk and reviewed TPV/Eye/top. Whole menu reload still fails. Exact chosen-world pins7d2 and partial-scatter contact publication278 are integrated; collect complete gameplay/visual slices with the sealed post-solve placement query before one R52 build and affected shared route batch. Preserve all failed receipts and reuse unchanged evidence.
-2. Refuse owner: finish same Traffic/Garbage constructor/lease, real two-Dustman rounds/bins, working/binRound traffic flags, E carjack/take/return and amber lights. First return the authenticated read-only sealed Scene placement seam for both mission and Refuse births; no extra solve or fabricated readback. One-tick first physical displacement is documented modernization; Source birth/RNG/events remain owned once.
-3. Physics owner: finite Bus/Minibus is integrated; actual176 stop/doors/passengers/same-body and1024 transactional seals pass focused checks. Next whole blocker is real generic finite Traffic from-rest pedal mapping (old <=.05 brake plus redundant softcap); preserve genuine Source intents, stop/vmax/RNG and one solver. Coordinate Refuse's retained birth interface.
-4. World/browser owner: complete roof clutter975eb23e is integrated after chimney643e47a, pending shared actual views/recovery. Preflight the latest existing browser work/evidence, then own a substantial missing shared Rust playable-content slice. Preserve all full secondary browser goals and remaining HVAC/flat-roof/IPR-material/world queues; no native scope cut or new movement owner.
-5. Root gameplay and additional owners: Wreck/Getaway runtime/UI/real owners/Source counters are integrated with focused12 scheduler/5 save checks; actual completions and remaining jobs stay required. PRIVATE Claude CLI Opus high workers now implement postprocessing and UI/accessibility in separate prepared branches, with bounded module ownership and application wiring. Main retains shared-contract/integration/serialized GPU checks. All Stages4–10/platform/audio/service work remains; no current quota-reset handoff trigger.
+1. Integration: R52 at3dabbe5f collects finite buses/Traffic controls, Wreck/Getaway, support/contact/placement repairs, roof/vapour and HDR post in one strict/default/release/Wasm build. Both strict gates pass. First observable finish is actual Source city walk/save/menu reload on the corrected candidate, then affected compatible weather/service/aircraft checks. R51 whole reload/umbrella failures stay recorded; unchanged evidence is reused.
+2. Refuse owner (bus_recovery, codex/rust-refuse-service): finish authentic retained Garbage constructor/lease, two-Dustman rounds/bins, working/binRound traffic flags, E carjack/take/return, amber lights and Main wiring. Shared sealed-placement seam is integrated. Preserve Source brain/RNG/events on birth frame with no extra solve or fabricated readback; only first physical displacement waits one tick.
+3. Physics owner (sedan_recovery, codex/rust-finite-traffic-retreat): actual finite forward Hatch/Bike/Moto controls and Bus/Minibus are integrated. Next complete behavior is Source rear-clearance veto -> actual bounded reverse -> stop/forward on the same body through canonical reverse gear. Coordinate Refuse's Traffic birth owner; no caps/layout growth.
+4. World/browser owner (lighting_recovery, codex/rust-browser-source-world): native roof/vapour returned. Implement opt-in actual Source3tile browser walk/entry/drive using shared CacheGround/Mvp, same-cache prepaid cold publication, owned cancellation and retained-page recovery. Actual three-tile preflight passes. Complete browser/native world, HVAC/flat-roof/IPR/material/content and R2 scope remains required.
+5. Private Claude Opus high: postprocessing first returnb9220f2b is integrated; the owner now completes real moving-car post inputs then Source GTAO/denoise with native wiring. UI/accessibility owner resumes its preserved private edits after launcher disk-full interruption and delivers complete shared controls/preferences/Main/scenario. Main reviews Git/integration; no lane GPU/shared Cargo. All remaining Stages4–10/audio/platform/browser features remain required.
 
-### Two additional private Claude owners, 4 December
+### Additional private owners and agent setting
 
-The four-Codex allowance includes Main and the three original workers. The user
-subsequently explicitly authorized PRIVATE Claude work. Both additional Opus-high
-CLI owners are now running outside that Codex-slot limit, rather than queued:
-codex/rust-postprocessing-native and codex/rust-ui-accessibility-native, each in
-its own same-named .claude/worktrees tree, launched from integrationd75dd661.
-Exact PID/launch/model/source/tool/log records and task ownership live in the
-local queued-feature-owners-20261204 handoff and private-worker folders. This
-supersedes earlier public-only assignment notes for these explicitly authorized
-private tasks without changing stored access settings. Git/integration stays
-with Main; their source edits and focused outputs stay in their assigned trees.
-Postprocessing owns final HDR/output and real render inputs; UI owns native
-command/view-model/controls/persistence and agrees shared settings before edits.
-Main batches returns with the original physics/streaming/responders lanes and
-retains all GPU/device/performance runs. All features remain required.
+The user explicitly authorized private Claude repository tasks, superseding historical public-only assignment notes for these tasks. Both Opus-high owners use separate existing feature trees and isolated outputs; Root retains Git, shared contracts and serialized device/performance checks. Postprocessing codex/rust-postprocessing-native is based on integrated3dabbe5f for its AO follow-on. UI codex/rust-ui-accessibility-native preserves its d75dd661 WIP, resumed after launcher ENOSPC. Exact task/PID/log/status records live in ignored queued-feature-owners-20261204 and private-worker folders. No stored sharing/permission settings were broadened.
+
+The user-requested future Codex spawned-agent setting is8, validated with the installed CLI's strict config parser. The existing session still reports4 total slots (Main plus three original workers); do not claim hot-reloaded capacity or interrupt productive work merely to restart. Claude workers are separate actual processes. Keep the tracker distinction between feature cards, recorded workstreams and live workers.
 
 ### Earlier integration snapshots
 
