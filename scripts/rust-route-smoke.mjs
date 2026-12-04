@@ -30,6 +30,7 @@ import {auditAsphalt,checkAsphalt,checkAsphaltCapture} from './rust-asphalt-chec
 import {auditFootShade,checkFootShade,checkFootShadeCapture,waitForFootShade} from './rust-foot-shade-check.mjs';
 import {checkRadio} from './rust-smoke-radio.mjs';
 import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mjs';
+import {checkStartScreen} from './rust-start-screen-check.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {pursuit as drivePursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {observePhoto,selfTest as selfTestPhoto} from './rust-photo-check.mjs';
@@ -125,6 +126,9 @@ const masonryObserverSha=masonryCheck?createHash('sha256').update(readFileSync(n
 let masonryReceipt=null;
 const masonryEvidence=()=>masonryCheck?{source:masonrySource,observer_sha256:masonryObserverSha,receipt:masonryReceipt}:undefined;
 const firstPersonCheck = process.argv.includes('--first-person-check');
+// Opt-in Source start screen after the final exit save: Continue, then a new game.
+const startScreenCheck = process.argv.includes('--start-screen-check');
+let startScreenReceipt;
 let firstPersonReceipt;
 const occupiedRestoreCheck = process.argv.includes('--occupied-restore-check');
 const wireCheck = process.argv.includes('--wire-check');
@@ -376,6 +380,8 @@ async function start(extra = []) {
     await sleep(30);
   }
   assert(a.confirmed, 'owned child did not confirm its dynamic API port');
+  // The start screen holds startup; rust-start-screen-check.mjs drives its readiness.
+  if(extra.includes('--start-screen'))return call({op:'status'});
   let s = await ready(extra.length ? 'reload-ready' : 'cold-ready');
   if(menuLang&&s.pause_menu.state.language!==menuLang) {
     const before={clock:s.progress.clock,elapsed:s.game.elapsed};
@@ -1047,13 +1053,16 @@ try {
   if(weatherCheck){await call({op:'view',view:'eye'});s=await waitWeather({call},weatherExpected);const p=await capture('weather-'+weatherExpected+'-fresh-eye','eye');weatherReceipt.fresh=weatherCapture(p,weatherExpected,'eye');}
   if(staticTramCheck)s=await waitStaticTram({call,step:steps});
   const resumedThird=await capture('resumed-third', 'third');if(staticTramCheck)staticTramCapture(resumedThird,{draw:false});if(fencesCheck)fenceCapture(resumedThird,{draw:false});if(footShadeCheck)checkFootShadeCapture(resumedThird,'third');if(asphaltCheck)checkAsphaltCapture(resumedThird);if(pavementCheck)checkPavementCapture(resumedThird);if(pavedGroundCheck)checkPavedGroundCapture(resumedThird);if(standingCheck)standingCapture(resumedThird,'third');if(landUseCheck)landUseCapture(resumedThird);record('resumed-foot-and-settings',s);
+  const exited=startScreenCheck?await call({op:'status'}):null;
   await stop();
+  if(startScreenCheck)startScreenReceipt=await checkStartScreen({call,start,stop,out,profile,exited});
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     photo_check:photoCheck?{...photoReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-photo-check.mjs',import.meta.url))).digest('hex')}:undefined,
     first_person_check:firstPersonReceipt,
+    start_screen_check:startScreenReceipt,
     gamepad_check:gamepadCheck?{...gamepadReceipt,fixed_steps:padFixed.stats,zoom_observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-overhead-zoom-check.mjs',import.meta.url))).digest('hex'),observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-gamepad-check.mjs',import.meta.url))).digest('hex')}:undefined,
     bins_check:binsCheck?{source:binReference,captures:binCaptures,inspected:binsInspected,visual_review_required:true}:undefined,
     tiles: [...tiles], peak_speed: peakSpeed,
