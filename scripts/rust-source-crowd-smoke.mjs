@@ -56,9 +56,11 @@ async function observe({call,step,shot,mark,recordWalkRoute,saved,menuReload,pro
  return{before,settings:settingsReceipt,moving_same_ids:moving.length,actual_subject:chosen,walking_route:walking,route_queries:queries,interaction_gap:chosen?null:"no currently reachable actual local civilian; no placement or fallback was invented",after:{epoch:s.physics.epoch,wanted:s.crowd.state.source.wanted,logical:s.crowd.state.active},scope:'Source logical roster/ordinary walking and figures;48 genuinely query-relevant rigid civilians; full density device review remains required'};
 }
 export async function main(argv){
+ // Preparation polls must not be throttled to5Hz: physics still advances only
+ // through the existing accelerated fixed1/60 commands, never redraw wall time.
  const settings=argv.includes('--settings');let receipt=null,store=null;
  const arg=argv.find(a=>a.startsWith('--near-traffic-cache='));assert(arg,'--near-traffic-cache=FILE required');
- return ownedMain(argv.filter(a=>a!==arg&&a!=='--settings'),{profile:'r2',flags:['--rapier-r2','--traffic','--crowd','--cycles','--near-traffic-cache',resolve(arg.slice('--near-traffic-cache='.length))],
+ return ownedMain(argv.filter(a=>a!==arg&&a!=='--settings'),{profile:'r2',renderHz:30,flags:['--rapier-r2','--traffic','--crowd','--cycles','--near-traffic-cache',resolve(arg.slice('--near-traffic-cache='.length))],
   source_paths:['scripts/rust-first-person-check.mjs','scripts/rust-source-crowd-smoke.mjs','scripts/rust-courier-walk.mjs','src/main.ts','rust/crates/sop-core/src/city_identity.rs','rust/crates/sop-core/src/crowd/population.rs','rust/crates/sop-native/src/native_crowd_main.rs','rust/crates/sop-native/src/native_crowd/population.rs','rust/crates/sop-native/src/native_physics/person_queries.rs'],
   validate:s=>{population(s);if(receipt&&!s.restoring)retainedFirstPerson(s,receipt,store);},
   check:s=>{population(s,{ready:true});return s.physics;},
