@@ -4680,8 +4680,9 @@ impl App {
                     if let Some(source) = &mvp.formed_hatch {
                         let ready = renderer.prepare_hatch(source).await?;
                         if let Some((input, frame)) = initial_hatch {
-                            let pose = presentation::initial_hatch_pose(mvp, input, frame)?;
+                            let (pose,external) = presentation::initial_hatch_picture(mvp, input, frame)?;
                             renderer.install_hatch(ready, &source.model, &pose)?;
+                            renderer.hatch_pose_with_damage(&source.model,&pose,external,input.damage_picture())?;
                         } else {
                             renderer.install_hatch_unposed(ready, &source.model)?;
                         }

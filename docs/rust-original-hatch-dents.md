@@ -1,0 +1,19 @@
+# Original Hatch Source blow pictures
+
+The existing formed Original uses the same eight Source blow rows and body/normal/wheel-centre deformation functions as the qualified near-car renderer. The narrow adapter binds one 256-byte uniform in the existing Hatch material group. Deformation precedes the existing door hinges and uses the actual external wheel transform. No model bank, car, collision solver, animation clock or object manager is added.
+
+Legacy, Source and Atmosphere assembly use this adapter. The Source sun caster introduced in `ea936569` consumes the exact same assembled vertex code, pose and rows. Actual lamp/paint/glass/registration and char-body policies remain. The existing public `hatch_pose` and `hatch_pose_with_external` methods retain zero-dent behavior; Native supplies the actual rows through the additive damage-aware method.
+
+HatchInput copies the actual Original damage state, including when another car occupies Game and the Original is parked. Retained HatchState reports those actual published rows. Initial publication and GPU recovery derive pose, independent actual wheel rotations and dents from one input/motion history; live refresh uses the same provider. A changed row table is uploaded once, while unchanged frames reuse it. All input validation precedes writes. Semantic zero-dent wrappers clear prior rows; model/device ownership checks remain unchanged.
+
+The existing Source detailed-driver seat receives the same inward/roof clearance adjustment already used by near-car passengers. Native Eye keeps its real Source VR seat convention and own-glazing policy; no camera offset, support substitution or save change is introduced. Logical damage, money, identity and stored Source blow values remain Core/Session owned.
+
+## Bounds and focused evidence
+
+The new GPU buffer adds exactly 256 bytes to actual retained Hatch buffer reporting and to its existing 64 MiB preparation guard. Device checks require four vertex uniform buffers, five material bindings and a 256-byte uniform binding. Shared texture bytes are unchanged. The existing same-Cache 3 MiB body-picture credit remains: 2,097,152-byte payload + 524,288-byte upload overlap + 65,536-byte fixed allowance = 2,686,976 bytes. The compile-time production layout assertion now includes both ReadyHatch owners and eight additional dent-row copies inside that same fixed allowance. No cap is raised.
+
+All five production crates pass strict metadata checks; all three actual complete shader variants validate with LF and CRLF, including the Atmosphere/sun-caster vertex path. Exact evidence is in ignored `.codex-attachments/{metadata,cpu}/`, with `original-shader-{build,run}.log`. Source strings are assembled from the actual current production helpers and WGSL, not a copied approximation. No worker GPU/release/performance run occurred.
+
+The existing actual prepared-scene fixture `actual_named_taxi_owns_source_yellow_lease_cabin_and_exact_selected_auto` now also retains real Original knock rows separately from its controlled taxi. Its null Hatch/Sedan sibling uses the copied constructor cursor required by the preceding Source startup change, preserving immutable selected/autosave bytes. Root runs the affected fixture in its combined warm carrier.
+
+The existing `--take-police` ordinary route compares actual captured Original rows to its genuine Core blows before takeover. Its existing third/top captures show the collision state; one Eye capture is composed when actual nonempty blows are present. No damage is injected and no additional route is created. If that encounter has no natural blows, the receipt reports zero rather than claiming visible dent acceptance. Live damaged appearance, sun-shadow appearance and performance remain pending Root's compatible device checkpoint; prior evidence stays unchanged.

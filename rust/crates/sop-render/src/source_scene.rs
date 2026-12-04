@@ -731,7 +731,7 @@ impl Renderer {
                 } else {
                     source_shaders::shader(f)
                 }?;
-                if matches!(f,Family::Hatch){crate::hatch::external_wheel_shader(&source)}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
+                if matches!(f,Family::Hatch){crate::hatch::original_body_shader(&source)}else if matches!(f,Family::Avatar){Ok(format!("{source}\n@fragment fn fs_shadow(in:Output){{let texel=textureSample(color_map,map_sampler,in.uv);let vertex=select(vec4(1.),in.color,material.flags.z>.5);if((material.base*texel*vertex).a<material.surface.z){{discard;}}}}"))}else{Ok(source)}
             })
             .collect::<Result<Vec<_>>>()?;
         let chip_shader=crate::shelter_chips::shader(atmosphere.is_some())?;
