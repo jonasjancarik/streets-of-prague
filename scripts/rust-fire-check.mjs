@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
-import {observePolice} from './rust-police-check.mjs';
+import {alignOrdinary} from './rust-metro-check.mjs';
 import {medicalDriveTargets} from './rust-medical-check.mjs';
 import {pursuit} from './rust-driving-controls.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
@@ -25,23 +25,64 @@ function owned(s,id){const f=resources(s);assert(same(s.player_vehicle.id,id)&&s
  const w=body.readback?.motion;assert(w?.owner===s.physics.epoch&&w.sequence===s.physics.scene.steps&&w.wheel_count===4);
  assert.equal(s.game.car.physical_spec.mass,14000);assert.equal(s.game.car.physical,null);return f;}
 async function sourceIgnition(c){
- let s=await c.call({op:'status'});resources(s);const baseline=s.fire.fires.ignitions;
- // Reuse the already maintained ordinary moving-patrol/PIT route. The Fire
- // checkpoint stops at actual Source ignition; it makes no police-pass claim.
- // No car/person, damage, fuse, clock, lease, RNG or save data is assigned.
- for(let n=0;n<600&&speed(s)>.1;n++)s=await c.step({handbrake:true},1);
- s=await c.call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await c.step({},1);
- assert(!s.game.driving&&!s.game.boarding.play,'ordinary pre-approach exit failed');
- const stop=new Error('actual ordinary Source fire checkpoint'),receipt={};
- try{await observePolice({...c,recordRoute:way=>structuredClone(way),recover:async()=>{assert.fail('player arrested before real Fire setup completed');},
-  step:async(input,count)=>{const p=await c.step(input,count);fire(p);
-   const blaze=p.fire.fires.blazes.find(b=>b.key==='Original'&&b.blaze.fuse>=0);
-   if(blaze&&p.fire.fires.ignitions>baseline){assert(p.game.car.damage>=90&&p.game.collisions>0,'Source ignition lacks genuine accumulated collision damage');
-    Object.assign(receipt,{epoch:p.physics.epoch,step:p.physics.scene.steps,point:[p.game.car.x,p.game.car.y],damage:p.game.car.damage,collisions:p.game.collisions,fuse:blaze.blaze.fuse});throw stop;}return p;
-  },mark:(label,p)=>c.mark('fire-setup-'+label,p)},{twoStars:true,trafficBackoff:true});
- }catch(error){if(error!==stop)throw error;}
- assert(receipt.step,'ordinary route did not produce Source ignition');c.mark('fire-real-source-ignition',await c.call({op:'status'}));return receipt;
+ let s=await c.call({op:'status'});resources(s);const baseline=s.fire.fires.ignitions,epoch=s.physics.epoch;
+ // A real fixed-world contact avoids the stochastic moving-patrol chase. This
+ // is Mělnická's actual public road and the opposite building's solid segment.
+ const tile=JSON.parse(readFileSync(join(c.data,'tiles/52_61.json')));
+ const road=tile.drive.find(e=>e.id==='25674673>2100509954>0');
+ assert(road?.name==='Mělnická'&&road.pts.some(p=>p[0]===-4196.3&&p[1]===2276.8),'actual Fire run-up road changed');
+ const edge=[[-4184.88,2221.96],[-4189.92,2345.69]];
+ assert(tile.solid.some(p=>p.some(r=>r.some((v,i)=>samePoint(v,edge[0])&&samePoint(r[(i+1)%r.length],edge[1])))),'actual Fire wall changed');
+ const start=[-4230,2274.3],end=[-4185,2277.65],heading=Math.atan2(end[1]-start[1],end[0]-start[0]);
+ const cs=Math.cos(heading),sn=Math.sin(heading),wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+ let ticks=0;const impacts=[];
+ const move=async(input,count=1)=>{s=await c.step(input,count);ticks+=count;fire(s);assert(ticks<18000&&s.physics.epoch===epoch&&s.game.driving&&!s.player_vehicle.id&&!s.police.arrest.active,'ordinary Fire run-up lost Original ownership');return s;};
+ for(let n=0;n<300&&speed(s)>.1;n++)await move({handbrake:true});
+ let way;for(let n=0;n<600;n++){const q=await c.call({op:'drive_route',x:start[0],y:start[1]});if(q.drive_route.state==='ready'){way=usableWay(q,start,3);break;}await move({handbrake:true},3);}
+ assert(way,'actual Mělnická run-up route unavailable');
+ let segment=1;const first=way.points[1],h=Math.atan2(first[1]-s.game.car.y,first[0]-s.game.car.x);
+ if(Math.abs(wrap(h-s.game.car.h))>Math.PI/2)({s}=await alignOrdinary(s,h,first,{advance:move,mark:c.mark,ordinal:'fire-run-up'}));
+ while(segment<way.points.length){const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:4,turnSpeed:1.5,arrival:1.5,earlyCornerBrake:true});if(control.reached){segment++;continue;}await move(control.input);}
+ for(let n=0;n<240&&speed(s)>.1;n++)await move({handbrake:true});
+ if(Math.abs(wrap(heading-s.game.car.h))>Math.PI/2)({s}=await alignOrdinary(s,heading,start,{advance:move,mark:c.mark,ordinal:'fire-east'}));
+ // Authenticate actual ground across the straight body corridor up to the
+ // building facade. The intentional terminal wall stays solid and is hit by R2.
+ let queries=0;const corridor=[];
+ for(let at=0;at<=39;at+=1.5)for(const side of[-1.2,0,1.2]){
+  const point=[start[0]+cs*at-sn*side,start[1]+sn*at+cs*side];
+  const p=await c.call({op:'surface',x:point[0],y:point[1],level:0});queries++;
+  assert(p.ready&&p.level===0&&p.cell===0&&p.water===false&&Number.isFinite(p.height),'actual Fire run-up corridor unavailable');corridor.push(point);
+ }
+ const noPeople=()=>assert(!s.crowd.state.poses.some(p=>corridor.some(q=>Math.hypot(p.x-q[0],p.y-q[1])<2)),'ordinary Fire run-up awaits a clear public corridor');
+ const originalCollisions=s.game.collisions;
+ for(let attempt=0;attempt<8&&s.game.car.damage<90;attempt++){
+  noPeople();const before={damage:s.game.car.damage,collisions:s.game.collisions};let hit=false;
+  for(let n=0;n<1800;n++){
+   noPeople();const dx=s.game.car.x-start[0],dy=s.game.car.y-start[1];assert(Math.abs(-sn*dx+cs*dy)<3,'ordinary Fire contact left its real corridor');
+   const control=pursuit(s,0,[s.game.car.x,s.game.car.y],[end],{cruise:20,turnSpeed:2,arrival:.05});assert(!control.reached,'actual terminal building produced no contact');await move(control.input);
+   if(s.game.collisions>before.collisions&&s.game.car.damage>before.damage&&speed(s)<1){hit=true;break;}
+  }
+  assert(hit&&s.game.car.x>-4193,'actual R2 building contact absent');
+  impacts.push({attempt,step:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],damage:s.game.car.damage,collisions:s.game.collisions});c.mark('fire-source-wall-contact-'+attempt,s);
+  if(s.game.car.damage>=90)break;
+  // S reverses the same authentic chassis along its verified approach; it does
+  // not relocate, repair, replace, add damage or assign a collision receipt.
+  for(let n=0;n<1800;n++){
+   const dx=s.game.car.x-start[0],dy=s.game.car.y-start[1],along=cs*dx+sn*dy;if(along<=2)break;noPeople();
+   assert(Math.abs(-sn*dx+cs*dy)<3&&Math.abs(wrap(s.game.car.h-heading))<.25,'ordinary Fire reverse left verified approach');
+   const forward=s.game.car.vx*Math.cos(s.game.car.h)+s.game.car.vy*Math.sin(s.game.car.h);await move({throttle:Math.max(-1,Math.min(1,(-4-forward)*.8)),steer:Math.max(-.3,Math.min(.3,wrap(s.game.car.h-heading)*2))});
+  }
+  assert(Math.hypot(s.game.car.x-start[0],s.game.car.y-start[1])<5,'ordinary Fire reverse did not return to run-up');
+  for(let n=0;n<240&&speed(s)>.1;n++)await move({handbrake:true});
+ }
+ assert(s.game.car.damage>=90&&s.game.collisions>originalCollisions,'Source Fire needs genuine accumulated collision damage');
+ for(let n=0;n<600&&s.fire.fires.ignitions===baseline;n++)await move({handbrake:true});
+ const blaze=s.fire.fires.blazes.find(b=>b.key==='Original'&&b.blaze.fuse>=0);assert(blaze&&s.fire.fires.ignitions>baseline,'actual Source ignition absent');
+ const receipt={epoch,step:s.physics.scene.steps,point:[s.game.car.x,s.game.car.y],damage:s.game.car.damage,collisions:s.game.collisions,fuse:blaze.blaze.fuse,road:road.id,wall:edge,queries,impacts,steps:ticks};
+ c.mark('fire-real-source-ignition',s);return receipt;
 }
+function samePoint(a,b){return a?.length===2&&a[0]===b[0]&&a[1]===b[1];}
+
 export async function observeFire(c,validator){
  const{call,step,shot,mark,walkTo,profile,data:mapData,index}=c;const ignition=await sourceIgnition(c);let s=await call({op:'status'});
  s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
