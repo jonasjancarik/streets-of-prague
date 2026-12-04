@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R45 Source population publication and lamp frame repair, 4 December
+
+Frozen a591e361/source3d4ecd1a passes feature/default strict all-target checks (26.38/40.73s), native release (196.75s) and shared Wasm (11.77s). Actual PE prepare_app is651,928B under the unchanged1MiB reserve. Earlier external RGB fixture type/import failures remain preserved; only those fixtures were corrected. Actual Parcel candidate/selected-auto/refusal, carried mount/exit/self-throw and Home Bike/Moto sole-authority/two-wheel checks pass against the complete release graph. Unchanged R43/R44 checks are reused.
+
+The full Source crowd now completes all2400 constructors, scatters once and publishes the real saved-foot scene: no constructor or restore hold remains in1796387753036-28788. Its whole route still fails source-ready because the new mixed lamp uniform validates trailing i32 -1 slot markers as floats (NaN bits). Root30f59e5a checks only the actual float prefix and preserves integer-domain checks; a focused real Input constructor/Ultra-empty-slot/invalid-ordinal/float-overflow regression passes. No same-binary replay or full device acceptance follows. Source cohort and actual current-support publication progress are proven; moving play, appearance and performance remain open.
+
+Whole Ultra fixed3 posed lamp maps/cameras/receivers and lossless full-family admission are integrated. The complete lamp runtime/current/candidate/cold invoice fits8,382,800/8,388,608B without dropping content or raising caps. Collect the float repair with compatible rain/snow lamp lighting and service dents before the next release. Frozen failure receipts and accepted earlier play remain unchanged. Old inactive mutable Cargo debug test/example outputs were owner/hash/path verified before reclaiming690,465,792B for build space; source, worktrees, dependency libraries, evidence and immutable games were preserved.
+
+Browser transport32408524 passes actual Chrome158 real Újezd2_1 read, chunked-oversize cancellation, interrupted download refusal and successful reread without page errors. The64MiB decoded payload is checked before Rust allocation/copy; this is transport acceptance with GPU disabled, not wider browser gameplay or total-memory/performance qualification. Required browser/platform/full-content scope remains open.
+
 ## R44 integrated cycles and exact readiness repairs, 4 December
 
 Frozen46aba416/source5dc43a00 passes feature/default strict all-target checks (47.82/38.17s), native release (133.07s) and shared Wasm (4.75s). It includes retained constructor support, frame-polled restore publication, RGB boxed cycles and Source lamp/open/near shadow maps. Focused actual-map support ownership and real Home Bike/Moto same-lease/sole-step/two-wheel checks pass; unchanged R43 Source/query/save/shader checks are reused.
