@@ -145,3 +145,18 @@ fn invalid_weather_and_budget_refusals_preserve_state() {
     );
     assert_eq!(snapshot(&w, 0, Value::Null), before);
 }
+
+#[test]
+fn pending_live_report_keeps_forecast_and_only_genuine_report_owns_freshness() {
+    let season=Season::at(180.).unwrap();
+    let mut w=Weather::new(Some(Kind::Rain),43200.,season,19).unwrap();
+    let picture=serde_json::to_value(w.conditions()).unwrap();let next=w.next_at();
+    w.request_live();
+    assert!(w.live&&!w.fixed);assert_eq!(w.live_until(),0.);
+    assert_eq!(w.next_at(),next);assert_eq!(serde_json::to_value(w.conditions()).unwrap(),picture);
+    assert!(w.follow(Kind::Mist,5000.).unwrap());assert_eq!(w.kind(),Kind::Cloudy);
+    let until=w.live_until();
+    w.update(0.,next+1.,0.,6000.,season,||0.5).unwrap();assert_eq!(w.next_at(),next);
+    w.update(0.,next+1.,0.,until+1.,season,||0.5).unwrap();assert!(w.next_at()>next+1.);
+    w.set(Kind::Rain,false);assert!(!w.follow(Kind::Snow,until+2.).unwrap());assert_eq!(w.kind(),Kind::Rain);
+}

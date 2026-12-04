@@ -39,9 +39,26 @@ export async function checkWeather({call,step,shot,mark,recreate}){
 
 // Reuses the accepted ordinary selector/capture/lifecycle. Rain and Snow receipts
 // remain separate; this adds only the previously unavailable modes.
-export async function checkRemainingWeather({call,step,shot,mark,recreate}){
+export async function checkRemainingWeather({call,step,shot,mark,recreate,live=false}){
+ let liveReport=null;
+ if(live){
+  let selected=await call({op:"pause_menu",action:"toggle"});assert(selected.game.paused);
+  for(let n=0;n<6&&selected.pause_menu.state.selected!==4;n++)selected=await call({op:"pause_menu",action:"down"});
+  selected=await call({op:"pause_menu",action:"activate"});
+  for(let n=0;n<8&&selected.weather_fx.selection!==7;n++)selected=await call({op:"weather_settings",action:"down"});
+  assert.equal(selected.weather_fx.selection,7);
+  const held={game:selected.game,clock:selected.progress.clock,time:selected.weather_fx.time};
+  selected=await call({op:"weather_settings",action:"activate"});assert(selected.weather_fx.live&&!selected.weather_fx.fixed);
+  const deadline=Date.now()+12000;
+  while(selected.weather_fx.live_http.pending&&Date.now()<deadline){await sleep(50);selected=await call({op:"status"});}
+  assert(!selected.weather_fx.live_http.pending,"live report worker did not finish within existing request limits");
+  assert.deepEqual({game:selected.game,clock:selected.progress.clock,time:selected.weather_fx.time},held,"HTTP changed paused game/clock/picture");
+  liveReport={...selected.weather_fx.live_http,kind:selected.weather_fx.kind,service_response_qualified:!selected.weather_fx.live_http.failed&&!!selected.weather_fx.live_http.provider};
+  mark("actual-live-weather-request",selected);await shot("weather-live-selector");
+  await call({op:"weather_settings",action:"close"});await call({op:"pause_menu",action:"close"});
+ }
  let s=await call({op:'status'});assert(!s.game.driving&&!s.game.paused);const pictures=[];
- s=await selectWeather({call,step,shot},'mist');
+ s=await selectWeather({call,step,shot},'mist');if(live){assert(!s.weather_fx.live&&!s.weather_fx.live_http.pending,'manual choice retained live request');}
  for(let n=0;n<75;n++)s=await step({},60);assert(s.progress.weather.conditions.mist>.9);
  for(const view of ['third','eye','overhead']){const p=await shot('weather-mist-'+view,view);pictures.push(weatherCapture(p,'mist',view));}
  s=await selectWeather({call,step,shot},'auto');s=await step({},1);weatherStatus(s,'auto');
@@ -53,5 +70,5 @@ export async function checkRemainingWeather({call,step,shot,mark,recreate}){
  for(const view of ['third','eye','overhead']){const p=await shot('weather-storm-'+view,view);pictures.push(weatherCapture(p,'storm',view));}
  if(recreate){s=await call({op:'status'});const held=frozen(s),generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await recreate();assert.equal(s.graphics.generation,generation+1);assert.deepEqual(frozen(s),held,'recovery changed actual weather');pictures.push(weatherCapture(await shot('weather-storm-recreated','third'),'storm','third'));}
  s=await call({op:'status'});mark('actual-storm-mist-automatic',s);
- return{pictures,weather_gain_after:s.audio_preferences.volumes[6],source_only_kind_fixed_persisted:true,source_load_settles_conditions:true,storm_strikes_observed:strikes,lightning_picture_qualified:false,audio_output_measured:false,visual_review_required:true,performance_qualified:false};
+ return{pictures,live_report:liveReport,weather_gain_after:s.audio_preferences.volumes[6],source_only_kind_fixed_persisted:true,source_load_settles_conditions:true,storm_strikes_observed:strikes,lightning_picture_qualified:false,audio_output_measured:false,visual_review_required:true,performance_qualified:false};
 }

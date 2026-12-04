@@ -58,7 +58,7 @@ const fast = process.argv.includes('--fast')||rapierCheck;
 const gamepadCheck=process.argv.includes('--gamepad-check');
 assert(!gamepadCheck||fast,'controller practical check requires --fast silent fixed-step mode');
 let gamepadReceipt;
-const weatherMore=process.argv.includes('--weather-more');const weatherExpected=weatherMore?'storm':'snow';
+const weatherLive=process.argv.includes('--weather-live');const weatherMore=process.argv.includes('--weather-more');assert(!weatherLive||weatherMore,'live check reuses --weather-more');const weatherExpected=weatherMore?'storm':'snow';
 const weatherCheck=process.argv.includes('--weather-check')||weatherMore;let weatherReceipt=null;const weatherEvidence=()=>weatherCheck?{receipt:weatherReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-weather-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const photoCheck=process.argv.includes('--photo-check');let photoReceipt;
 assert(!photoCheck||fast,'Photo correctness requires --fast silent fixed-step mode');
@@ -956,7 +956,7 @@ try {
     s=checked.state;firstPersonReceipt=checked.receipt;
   }
 
-  if(weatherCheck){weatherReceipt=await (weatherMore?checkRemainingWeather:checkWeather)({call,step:steps,shot:capture,mark:record,recreate:deviceLoss?()=>ready('weather-recreated-pages'):null});s=await call({op:'status'});}
+  if(weatherCheck){weatherReceipt=await (weatherMore?checkRemainingWeather:checkWeather)({call,step:steps,shot:capture,mark:record,live:weatherLive,recreate:deviceLoss?()=>ready('weather-recreated-pages'):null});s=await call({op:'status'});}
   const engineBefore = s.audio_preferences.volumes[0];
   assert(engineBefore >= .05, 'fresh default engine setting cannot decrease by five percent');
   s = await call({op: 'audio_settings', action: 'toggle'}); // Same action as F10, not an independent settings path.
