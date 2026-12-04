@@ -45,21 +45,28 @@ export async function observePatientRun(context,validator){
  }
  // Keep the existing driver's batched readiness calls, observing each real
  // fixed credit so the Source bonus uses the actual completion boundary.
- const drive={...context,mission:patientJob,recordRoute:()=>{},step:async(input,count)=>{
+ const drive={...context,mission:patientJob,step:async(input,count)=>{
   let current=await call({op:'status'});
-  for(let n=0;n<count;n++){const before=current;current=await step(input,1);boundary(before,current,1);}
+  let remaining=count;
+  while(remaining>0){
+   const state=patientJob(current),person=state.passenger.pickup_person;
+   const actual=current.crowd.state.poses.find(p=>same(p.id,person));
+   const target=state.cargo?to:actual?[actual.x,actual.y]:from;
+   const n=Math.hypot(current.game.car.x-target[0],current.game.car.y-target[1])<64?1:remaining;
+   const before=current;current=await step(input,n);boundary(before,current,n);remaining-=n;
+  }
   return current;
  }};
- const spawn=await driveApproach(drive,{goal:from,stage:1,stopDistance:100,maxEndpointGap:90,arrivalRange:110,cruise:8,turnSpeed:3,batchLimit:1,label:'patient-spawn'});
+ const spawn=await driveApproach(drive,{goal:from,stage:1,stopDistance:100,maxEndpointGap:90,arrivalRange:110,cruise:8,turnSpeed:3,batchLimit:6,label:'patient-spawn'});
  s=await call({op:'status'});m=patientJob(s);
  for(let n=0;n<600&&!m.passenger.pickup_person;n++){const old=s;s=await step({handbrake:true},1);boundary(old,s,1);m=patientJob(s);assert.equal(m.state,'on','Source pickup ended before actual patient');}
  assert(m.passenger.pickup_person,'actual patient constructor did not publish');patient=structuredClone(m.passenger.pickup_person);
  const p=s.crowd.state.poses.find(p=>same(p.id,patient));assert(p&&p.state!=='down','job passenger was fabricated as an injured service patient');
- const pickup=await driveApproach(drive,{goal:[p.x,p.y],stage:1,stopDistance:5,maxEndpointGap:3,arrivalRange:10,cruise:5,turnSpeed:2,batchLimit:1,label:'patient-pickup',completed:q=>!!patientJob(q).cargo});
+ const pickup=await driveApproach(drive,{goal:[p.x,p.y],stage:1,stopDistance:5,maxEndpointGap:3,arrivalRange:10,cruise:5,turnSpeed:2,batchLimit:6,label:'patient-pickup',completed:q=>!!patientJob(q).cargo});
  s=await call({op:'status'});m=patientJob(s);
  for(let n=0;n<600&&!m.cargo;n++){const old=s;s=await step({handbrake:true},1);boundary(old,s,1);m=patientJob(s);assert.equal(m.state,'on');}
  assert(same(m.cargo.City,id));assert(!s.crowd.state.poses.some(p=>same(p.id,patient)),'boarded patient was not retired exactly once');
- const delivery=await driveApproach(drive,{goal:to,stage:2,stopDistance:25,maxEndpointGap:24,arrivalRange:30,cruise:8,turnSpeed:3,batchLimit:1,label:'patient-hospital',completed:q=>patientJob(q).progress.ambulance_done===1});
+ const delivery=await driveApproach(drive,{goal:to,stage:2,stopDistance:25,maxEndpointGap:24,arrivalRange:30,cruise:8,turnSpeed:3,batchLimit:6,label:'patient-hospital',completed:q=>patientJob(q).progress.ambulance_done===1});
  s=await call({op:'status'});
  for(let n=0;n<600&&completed===null;n++){const old=s;s=await step({handbrake:true},1);boundary(old,s,1);assert(patientJob(s).state==='on'||completed);}
  assert(completed&&ratios.length===2,'same-car Source hospital dropoff did not complete');m=patientJob(completed);

@@ -44,7 +44,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<u64>() /* warm/strict mode plus alignment */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -748,12 +748,6 @@ impl Streaming {
                 wanted.insert(neighbor.tile);
                 demand.push(neighbor);
             }
-            if !self.constructor_required {
-                let worker_paid = self.worker_pool.idle_bytes()+self.worker_pool.lent_bytes()>0 || !self.physics_jobs.is_empty() || self.upgrades.active();
-                let worker = if self.map_scope.is_some() && !worker_paid { self.r1_worker_budget().bytes() } else { 0 };
-                let packet = sop_world::tile_job::physics_budget::RETAINED_BYTES;
-                crate::native_crowd_main::support::append_warm(&self.cache, self.constructor_tickets.iter().flatten().copied(), &mut demand, worker+packet, packet);
-            }
             for ticket in self.cache.reconcile(demand)? {
                 if let Some(p)=physics.as_deref_mut(){p.retire(ticket)?;}
                 if let Some(cancel)=self.physics_jobs.get(&ticket){cancel.store(true,std::sync::atomic::Ordering::Release);}
@@ -1355,6 +1349,20 @@ fn actor_demands_with_current_support(
         }
     }
     Ok(demand)
+}
+
+/// CPU-only Source constructor grid. GPU reupload cannot change its choices;
+/// absent/unprepared Source cells stay solid. It supplies no playable support.
+pub(crate) struct ConstructorGrid<'a>(pub(crate) &'a Streaming);
+impl Ground for ConstructorGrid<'_> {
+    fn ready(&self,x:f64,y:f64)->bool {self.0.world(x,y).is_some()&&!matches!(self.0.landmark_base_cell(x,y),landmarks::BaseCell::Unready)}
+    fn height(&self,_x:f64,_y:f64)->f64 {f64::NAN}
+    fn solid(&self,x:f64,y:f64)->bool {self.base_cell(x,y)!=0}
+    fn base_cell(&self,x:f64,y:f64)->u8 {
+        let base=match self.0.landmark_base_cell(x,y){landmarks::BaseCell::Unready=>return 255,landmarks::BaseCell::Unchanged=>None,landmarks::BaseCell::Authored(blocked)=>Some(blocked)};
+        let cell=if self.0.world(x,y).is_none_or(|w|w.blocked_with_base(x,y,base)){255}else{0};
+        self.0.benches.overlay_cell(&self.0.cache,self.0.close.overlay_cell(cell,x,y,0),x,y,0)
+    }
 }
 
 /// Read-only CPU collision/support for presentation bootstrap before GPU pages

@@ -56,6 +56,29 @@ export function mirrorPicture(s, label) {
     cycle_instances: d.mirror_cycle_instances ?? 0, family_binds_made: m.renderer.family_binds_made ?? 0,
     triangles: d.mirror_triangles ?? 0, ground_binds: d.ground_mirror_binds ?? 0, target_bytes: m.target_bytes};
 }
+// Source streaks.ts ("Lights reflect", the default reflections): STREAKS_ON = look &&
+// reflections === 'lights'; update() makes none while WET < .03 || LAMP_ON < .03, else
+// a quad a lit light near the view, staged for exactly the camera drawn.
+export const STREAK_BYTES = 4096 * 48 + 16;
+export function streakPicture(s, label, mirror = false) {
+  const st = s.shared_lighting?.streaks, d = s.capture_draw;
+  assert(st && d, `capture lacks streak status/draw receipt at ${label}`);
+  assert.equal(st.lights_on, !mirror, `Lights reflect follows the reflections setting at ${label}`);
+  assert(st.renderer_ready && st.renderer, `streak bank at ${label}`);
+  assert.equal(st.renderer.gpu_bytes, STREAK_BYTES, 'retained streak bank bytes');
+  assert.equal(st.error ?? null, null, `streak staging error at ${label}: ${st.error}`);
+  const due = st.lights_on && st.wet >= 0.03 && st.lamp_on >= 0.03;
+  assert.equal(st.gated, due, `Source streak gate at ${label}`);
+  const g = st.renderer.gather;
+  assert.equal(g.offered, g.drawn + g.unlit + g.far + g.low + g.pending + g.capped, `every offered light accounted at ${label}`);
+  assert.equal(st.renderer.staged, g.drawn);
+  if (due) {
+    assert(g.offered > 0, `no lit lights offered on the wet night at ${label}`);
+    assert.equal(d.streaks ?? 0, g.drawn, `the staged streaks drawn for this camera at ${label}`);
+    assert(g.drawn > 0 && (d.streak_draws ?? 0) === 1, `wet night streaks drawn at ${label}`);
+  } else assert.equal(d.streaks ?? 0, 0, `streaks drawn outside Source's gate at ${label}`);
+  return {label, wet: st.wet, lamp_on: st.lamp_on, gated: st.gated, drawn: d.streaks ?? 0, gather: g, stale: st.renderer.stale};
+}
 // Source post.ts ?ao: on -> medium (2), 1|2|3 as given.
 export const aoLevelOf = (ao) => (ao == null ? 0 : ao === 'on' ? 2 : Number(ao));
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -106,15 +129,16 @@ export async function chooseRain({call, step, shot}) {
 
 // Wraps the scenario's capture so every picture is checked through the post chain.
 export function postShots(shot, {ao = null, mirror = false} = {}) {
-  const receipts = [], mirrors = [];
+  const receipts = [], mirrors = [], streaks = [];
   const wrapped = async (label, view) => {
     const s = await shot(label, view);
     receipts.push(postPicture(s, label, ao));
     if (mirror) mirrors.push(mirrorPicture(s, label));
     else assert.equal(s.capture_draw?.mirror_passes ?? 0, 0, 'mirror drawn without the Full mirror setting');
+    streaks.push(streakPicture(s, label, mirror));
     return s;
   };
-  return {shot: wrapped, receipts, mirrors};
+  return {shot: wrapped, receipts, mirrors, streaks};
 }
 
 export function selfTest() {
@@ -166,5 +190,18 @@ export function selfTest() {
   const dry = {...wet, progress: {weather: {conditions: {wet: 0.02}}}, capture_draw: {...draw, mirror_passes: 0, ground_mirror_binds: 0}};
   mirrorPicture(dry, 'self-dry');
   assert.throws(() => mirrorPicture({...dry, capture_draw: {...dry.capture_draw, mirror_passes: 1}}, 'dry mirror'));
-  return {bloom_960x640: bloomBytes(960, 640), ao_960x640: aoBytes(960, 640), mirror_960x640: mirrorBytes(960, 640)};
+  const gather = {offered: 40, drawn: 22, unlit: 2, far: 10, low: 5, pending: 1, capped: 0};
+  const lit = {...s, shared_lighting: {...s.shared_lighting, streaks: {lights_on: true, wet: 0.6, lamp_on: 1, gated: true, renderer_ready: true, error: null,
+    renderer: {gpu_bytes: STREAK_BYTES, staged: 22, gather, stale: 0}}}, capture_draw: {...draw, streaks: 22, streak_draws: 1}};
+  assert.equal(streakPicture(lit, 'self-streaks').drawn, 22);
+  assert.throws(() => streakPicture({...lit, capture_draw: {...draw, streaks: 0}}, 'missing streaks'));
+  assert.throws(() => streakPicture(lit, 'mirror chosen', true));
+  assert.throws(() => streakPicture({...lit, shared_lighting: {...lit.shared_lighting, streaks: {...lit.shared_lighting.streaks, renderer: {...lit.shared_lighting.streaks.renderer, gather: {...gather, far: 9}}}}}, 'unaccounted'));
+  const day = {...lit, shared_lighting: {...lit.shared_lighting, streaks: {...lit.shared_lighting.streaks, lamp_on: 0, gated: false,
+    renderer: {gpu_bytes: STREAK_BYTES, staged: 0, gather: {offered: 0, drawn: 0, unlit: 0, far: 0, low: 0, pending: 0, capped: 0}, stale: 0}}}, capture_draw: draw};
+  streakPicture(day, 'self-day');
+  assert.throws(() => streakPicture({...day, capture_draw: {...draw, streaks: 3}}, 'day streaks'));
+  const off = {...day, shared_lighting: {...day.shared_lighting, streaks: {...day.shared_lighting.streaks, lights_on: false, lamp_on: 1}}};
+  streakPicture(off, 'self-mirror-chosen', true);
+  return {bloom_960x640: bloomBytes(960, 640), ao_960x640: aoBytes(960, 640), mirror_960x640: mirrorBytes(960, 640), streak_bank: STREAK_BYTES};
 }

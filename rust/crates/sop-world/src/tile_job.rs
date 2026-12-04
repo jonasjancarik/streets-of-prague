@@ -537,10 +537,13 @@ impl TileBytes {
                 .context("effective source context is not ready")?;
             let mut sound_tile = crate::sound_surface::SoundTile::decode(&decoded_metadata)?;
             let available=physics_budget::INPUT_BYTES.checked_sub(metadata_budget).context("effective patches remaining input category")?;
-            let patches=crate::sound_surface::effective_areas::Receipt::apply(&mut sound_tile,&mut tile,&index,&decoded_metadata,available)?;
+            let patches=crate::sound_surface::effective_areas::Receipt::apply(&mut sound_tile,&mut tile,&index,&decoded_metadata,available,source)?;
             Ok((source, sound_tile, patches))
         })()
         .map_err(|e| format!("{e:#}"));
+        if sources.as_ref().is_some_and(|s|s.requires_memorial(self.id)){
+            fields.as_ref().map_err(|e|anyhow::anyhow!("required effective memorial source: {e}"))?;
+        }
         let (sound, carriageway, effective_patches) = match fields {
             Ok((source, tile, patches)) => {
                 // Current native profile disables bridge preview. The source

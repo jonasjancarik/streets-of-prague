@@ -1,8 +1,5 @@
-//! Completed constructor queries are an evictable warm set; initial-scatter
-//! Worlds remain strict until live support owners take over.
-//! This is not a speculative catchment: only an actual chosen query can append
-//! a payload. The same full tickets stay required until live fixed-step owners
-//! have taken over after publication.
+//! Cold constructors read the already accepted Source World cohort.
+//! Initial-scatter Worlds separately stay strict until live support takes over.
 use anyhow::{Result, ensure};
 use sop_core::network::{GraphBudget, GraphMemory};
 use sop_world::{
@@ -40,21 +37,39 @@ impl SupportPins {
             _memory: memory,
         })
     }
-    pub(super) fn retain_current<T>(&mut self, cache: &Cache<T>) {
-        self.tickets.retain(|t| cache.resident(t.tile).is_some_and(|r| r.ticket == *t && r.payload.is_some()));
-    }
-    pub(super) fn clear(&mut self) { self.tickets.clear(); }
-    pub(super) fn capture_warm<T>(&mut self, cache: &Cache<T>, coverage: &Coverage, bounds: [[f64;2];2]) -> Result<()> {
-        self.retain_current(cache);
-        for id in coverage.source_support(bounds)? {
-            if let Some(r) = cache.resident(id).filter(|r| r.payload.is_some()) {
-                if let Some(at) = self.tickets.iter().position(|t| t.tile == id) { self.tickets.remove(at); }
-                if self.tickets.len() == CAPACITY { self.tickets.remove(0); }
-                self.tickets.push(r.ticket);
-            }
+    /// Accepted CPU owners only, no new tile demand or speculative catchment.
+    /// Membership uses the existing prepaid 49-ticket vector.
+    pub(super) fn capture_cohort<T>(&mut self, cache: &Cache<T>) -> Result<()> {
+        ensure!(
+            self.tickets.is_empty() && !self.published,
+            "Source constructor cohort already captured"
+        );
+        for resident in cache.residents().filter(|r| r.payload.is_some()) {
+            self.add(resident.ticket)?;
         }
         Ok(())
     }
+    pub(super) fn constructor_ground<'a, G: sop_core::play::Ground, T>(
+        &'a self,
+        cache: &Cache<T>,
+        coverage: &'a Coverage,
+        ground: &'a G,
+    ) -> Result<ConstructorGround<'a, G>> {
+        for ticket in &self.tickets {
+            ensure!(
+                cache
+                    .resident(ticket.tile)
+                    .is_some_and(|r| r.ticket == *ticket && r.payload.is_some()),
+                "Source constructor cohort owner retired"
+            );
+        }
+        Ok(ConstructorGround {
+            ground,
+            coverage,
+            tickets: &self.tickets,
+        })
+    }
+    pub(super) fn clear(&mut self) { self.tickets.clear(); }
     pub(super) fn tickets(&self) -> &[Ticket] {
         &self.tickets
     }
@@ -135,20 +150,31 @@ impl SupportPins {
     }
 }
 
-/// Reuse only already-current completed queries. Never load a warm-only page,
-/// displace required support, or spend the next cooker's measured reserve.
-pub(crate) fn append_warm<T>(cache: &Cache<T>, tickets: impl DoubleEndedIterator<Item=Ticket>, demand: &mut Vec<sop_world::streaming::Demand>, cpu_reserve: usize, gpu_reserve: usize) {
-    let kept = |tile| demand.iter().any(|d| d.tile == tile);
-    let dropped_cpu = cache.residents().filter(|r| !kept(r.ticket.tile)).map(|r| r.cpu_bytes).sum::<usize>();
-    let kept_gpu = cache.residents().filter(|r| kept(r.ticket.tile)).map(|r| r.gpu_bytes).sum::<usize>();
-    let mut cpu = cache.cpu_headroom().saturating_add(dropped_cpu).saturating_sub(cpu_reserve);
-    let mut gpu = cache.gpu_limit().saturating_sub(kept_gpu).saturating_sub(gpu_reserve);
-    for (age, ticket) in tickets.rev().enumerate() {
-        if demand.len() >= CAPACITY { break; }
-        if demand.iter().any(|d| d.tile == ticket.tile) { continue; }
-        let Some(r) = cache.resident(ticket.tile).filter(|r| r.ticket == ticket && r.payload.is_some()) else { continue; };
-        if r.cpu_bytes > cpu || r.gpu_bytes > gpu { continue; }
-        cpu -= r.cpu_bytes; gpu -= r.gpu_bytes;
-        demand.push(sop_world::streaming::Demand {tile: ticket.tile, required: false, priority: 1_000_000 + age as u64});
+/// Only the constructor's loaded grid, never playable actor support. Source
+/// missing membership is solid255; the road callback is attached afterwards.
+pub(super) struct ConstructorGround<'a, G> {
+    ground: &'a G,
+    coverage: &'a Coverage,
+    tickets: &'a [Ticket],
+}
+impl<G: sop_core::play::Ground> sop_core::play::Ground for ConstructorGround<'_, G> {
+    fn ready(&self, x: f64, y: f64) -> bool {
+        self.coverage
+            .at([x, y])
+            .is_some_and(|tile| self.tickets.iter().any(|t| t.tile == tile))
+            && self.ground.ready(x, y)
+    }
+    fn height(&self, _x: f64, _y: f64) -> f64 {
+        f64::NAN
+    }
+    fn solid(&self, x: f64, y: f64) -> bool {
+        self.base_cell(x, y) != 0
+    }
+    fn base_cell(&self, x: f64, y: f64) -> u8 {
+        if self.ready(x, y) {
+            self.ground.base_cell(x, y)
+        } else {
+            255
+        }
     }
 }

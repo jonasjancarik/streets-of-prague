@@ -61,7 +61,7 @@ export async function main(argv){
  const settings=argv.includes('--settings');let receipt=null,store=null;
  const arg=argv.find(a=>a.startsWith('--near-traffic-cache='));assert(arg,'--near-traffic-cache=FILE required');
  return ownedMain(argv.filter(a=>a!==arg&&a!=='--settings'),{profile:'r2',renderHz:30,flags:['--rapier-r2','--traffic','--crowd','--cycles','--near-traffic-cache',resolve(arg.slice('--near-traffic-cache='.length))],
-  source_paths:['scripts/rust-first-person-check.mjs','scripts/rust-source-crowd-smoke.mjs','scripts/rust-courier-walk.mjs','src/main.ts','rust/crates/sop-core/src/city_identity.rs','rust/crates/sop-core/src/crowd/population.rs','rust/crates/sop-native/src/native_crowd_main.rs','rust/crates/sop-native/src/native_crowd/population.rs','rust/crates/sop-native/src/native_physics/person_queries.rs'],
+  source_paths:['scripts/rust-first-person-check.mjs','scripts/rust-source-crowd-smoke.mjs','scripts/rust-courier-walk.mjs','src/main.ts','src/people.ts','src/tiles.ts','rust/crates/sop-native/src/native_crowd_support.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-core/src/city_identity.rs','rust/crates/sop-core/src/crowd/population.rs','rust/crates/sop-native/src/native_crowd_main.rs','rust/crates/sop-native/src/native_crowd/population.rs','rust/crates/sop-physics/src/engine/person_queries.rs'],
   validate:s=>{population(s);if(receipt&&!s.restoring)retainedFirstPerson(s,receipt,store);},
   check:s=>{population(s,{ready:true});return s.physics;},
   observe:async ctx=>{const result=await observe({...ctx,settings});receipt=result.settings;store=ctx.profile;return result;}});

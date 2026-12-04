@@ -1,6 +1,6 @@
-//! Map-wide evidence for effective source tile inputs. Bridge preview is
-//! explicitly disabled by this native profile; affected Hus geometry remains a
-//! named gate until the actual polygon difference builder is ported.
+//! Map-wide evidence for effective source tile inputs. Bridge preview remains
+//! explicitly disabled; actual Hus polygons use authenticated Source output.
+pub(crate) mod memorial;
 use crate::{
     AssetSource,
     bounded::{Polygon, in_ring},
@@ -14,6 +14,7 @@ use serde::Deserialize;
 pub struct TileSources {
     shelters:std::sync::Arc<crate::stop_shelters::Runtime>,
     known: bool,
+    manifest_digest: [u8;32],
     hus: Vec<Hus>,
     solid: Vec<LandmarkEntry>,
 }
@@ -55,6 +56,7 @@ impl TileSources {
             return Ok(Self {
                 shelters:Default::default(),
                 known: true,
+                manifest_digest: [0;32],
                 hus: Vec::new(),
                 solid: Vec::new(),
             });
@@ -168,11 +170,12 @@ impl TileSources {
         let result = Self {
             shelters:Default::default(),
             known: true,
+            manifest_digest: crate::asset_hash::sha256(bytes),
             hus,
             solid,
         };
         ensure!(
-            result.retained_bytes() <= 16 * bytes.len() + std::mem::size_of::<Self>()+crate::stop_shelters::Runtime::reservation_bytes(),
+            result.retained_bytes() <= 16 * bytes.len() + std::mem::size_of::<Self>()+crate::stop_shelters::Runtime::reservation_bytes()+memorial::source_bytes(!result.hus.is_empty()),
             "landmark retained capacity budget"
         );
         Ok(result)
@@ -203,8 +206,12 @@ impl TileSources {
     }
     pub(crate) fn shelter_porch(&self,id:TileId)->bool{self.solid.iter().any(|s|s.divadlo&&s.tiles.contains(&id))}
     pub(crate) fn shelter_runtime(&self)->&std::sync::Arc<crate::stop_shelters::Runtime>{&self.shelters}
+    pub(crate) fn requires_memorial(&self,id:TileId)->bool{self.hus.iter().any(|h|h.tiles.contains(&id))}
+    pub(crate) fn memorial_center(&self,id:TileId)->Option<[f64;2]>{self.hus.iter().find(|h|h.tiles.contains(&id)).map(|h|h.center)}
+    pub(crate) fn manifest_digest(&self)->[u8;32]{self.manifest_digest}
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            +memorial::source_bytes(!self.hus.is_empty())
             +self.shelters.retained_bytes()
             + self.solid.capacity() * std::mem::size_of::<LandmarkEntry>()
             + self

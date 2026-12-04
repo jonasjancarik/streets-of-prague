@@ -21,6 +21,8 @@ pub struct DrawStats {
     pub mirror_typed_facade_draws:u64,pub mirror_signal_heads:u64,pub mirror_lamp_glows:u64,pub mirror_cycle_instances:u64,
     pub chimney_draws:u64,pub chimney_puffs:u64,
     pub spray_draws:u64,pub spray_drops:u64,
+    /// Source "Lights reflect" (streaks.ts): draws and streak quads drawn.
+    pub streak_draws:u64,pub streaks:u64,
     pub sun_shadow_passes:u64,pub sun_shadow_world_draws:u64,pub sun_shadow_close_draws:u64,pub sun_shadow_landmark_draws:u64,pub sun_shadow_actor_draws:u64,pub sun_shadow_vegetation_draws:u64,pub sun_shadow_triangles:u64,
     pub landmark_draws:u64,pub landmark_triangles:u64,pub landmark_culled:u64,
     pub stop_shelter_draws:u64,pub stop_shelter_fallback_draws:u64,pub shelter_crumb_draws:u64,pub shelter_crumbs:u64,

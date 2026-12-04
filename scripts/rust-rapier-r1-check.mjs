@@ -10,8 +10,8 @@ import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 export function audit(root,facadeDirectory=null) {
   const paths=['rust/Cargo.lock','rust/Cargo.toml','rust/crates/sop-native/Cargo.toml',
-    'rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-native/src/native_physics/backend.rs',
-    'rust/crates/sop-native/src/native_physics/cook.rs','rust/crates/sop-native/src/native_physics/bins.rs',
+    'rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-physics/src/engine/mod.rs','rust/crates/sop-physics/src/engine/backend.rs',
+    'rust/crates/sop-physics/src/engine/cook.rs','rust/crates/sop-physics/src/engine/bins.rs',
     'rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/clock.rs',
     'rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/native_physics_io.rs',
     'rust/crates/sop-world/src/bounded/physics.rs','rust/crates/sop-world/src/tile_job/physics_budget.rs',

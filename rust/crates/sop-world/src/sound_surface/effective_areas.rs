@@ -20,18 +20,19 @@ pub(crate) struct Receipt {
     pub(crate) preparation_peak:usize,
 }
 impl Receipt {
-    pub(crate) fn apply(sound:&mut SoundTile,tile:&mut TileMetadata,index:&Arc<crate::MapIndex>,raw:&[u8],budget:usize)->Result<Self>{
+    pub(crate) fn apply(sound:&mut SoundTile,tile:&mut TileMetadata,index:&Arc<crate::MapIndex>,raw:&[u8],budget:usize,sources:&crate::tile_sources::TileSources)->Result<Self>{
         ensure!(sound.r#box==tile.r#box,"effective patches Source box differs");
         sound.validate()?;
+        let memorial=crate::tile_sources::memorial::apply(sources.memorial_center(TileId(tile.i,tile.j)),sources.manifest_digest(),sound,tile,index,raw,budget)?;
         let groups=checked_bytes(KEYS.iter().filter_map(|key|sound.areas.get(*key)).map(group_bytes).collect::<Result<Vec<_>>>()?)?;
         let patches=checked_bytes([sound.patches.paving.as_ref(),sound.patches.bed.as_ref(),sound.patches.pool.as_ref()].into_iter().flatten().map(group_bytes).collect::<Result<Vec<_>>>()?)?;
         // Preflight Vec growth, plot-ring copies, all possible authored patios,
         // and the existing Source building-id lookup BEFORE generating them.
         let plots=checked_bytes([sound.plots.iter().map(|p|p.ring.capacity()*16).sum(),sound.plots.len()*512])?;
-        let peak=checked_bytes([checked_bytes([groups,patches,plots,512])?.checked_mul(4).ok_or_else(||anyhow::anyhow!("effective patches growth overflow"))?,sound.buildings.len()*96,size_of::<Self>()])?;
+        let peak=checked_bytes([memorial.peak,checked_bytes([groups,patches,plots,512])?.checked_mul(4).ok_or_else(||anyhow::anyhow!("effective patches growth overflow"))?,sound.buildings.len()*96,size_of::<Self>()])?;
         ensure!(peak<=budget,"effective patches actual remaining input phase");
         let changed=sound.apply_patches()?;
-        let mut added_bytes=size_of::<Self>();
+        let mut added_bytes=checked_bytes([size_of::<Self>(),memorial.retained])?;
         for (i,key) in KEYS.iter().enumerate(){
             if !changed[i]{continue;}
             let polys=sound.areas.get(*key).expect("Source changed group exists");

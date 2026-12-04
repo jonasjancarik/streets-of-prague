@@ -214,8 +214,6 @@ layer at a quarter of the pixels; Source calls this setting demanding. Native
 timings are not claimed.
 
 **Not covered by this:**
-- Source's default `lights` (streaks.ts, the lights' streaks in wet streets) and
-  the ground's lamp-mirror term.
 - The river's model mirror (`RIVER_MODEL_LAYER`: boats, ferries, bridge
   fixtures).
 - The paved river banks and the static tram deck, whose group 2 is already in
@@ -224,10 +222,77 @@ timings are not claimed.
 
 These remain separate capabilities.
 
+## Lights reflect (Settings "Wet streets: Lights", the default)
+
+Source `src/streaks.ts` with the WebGPU material in `src/webgpu/glows.ts`
+(`setStreakShade`), and the ground's `LAMP_MIRROR` term in `src/webgpu.ts`
+(`groundGraph`, shading.ts `LAMP_MIRROR = [0.8, 1.5]`).
+
+**What players see.** On a wet night, each lit lamp head, car and tram light,
+traffic-light flare and lit crossing light leaves a soft streak on the ground,
+where its mirror image falls. The streak starts a little towards the camera
+from the light's foot and is smeared out towards the camera; higher lights give
+longer streaks. It is brightest in the puddles (the ground's own puddle
+pattern) and flickers while it rains. Separately, on every wet ground, where
+the lamps' light is bright the wet shine now also mirrors the lamps themselves.
+This applies with every reflections setting, as in Source.
+
+**Rules (as Source).**
+- Streaks are drawn only with `lights` chosen (the default; `--reflections
+  lights` or `tier`), never with `none` or `mirror`. They are drawn only while
+  `wet >= 0.03` and the lamps' `on >= 0.03`. Day, dry streets and Full mirror
+  draw none.
+- Inputs are exactly what this frame drew, in Source order:
+  1. the lamp bank's glows (lamp heads, then the cars', then the trams'
+     lights, as appended);
+  2. the car signal heads' flares (the lowest lit lamp; red and amber together
+     flare from the amber), from the placed pole root;
+  3. the crossings' glows (green man or red man).
+- Each light within the lamps' own view radius (Source `viewRadius() + 10`) and
+  at least 0.2 m over its ground gets a quad, with the camera at least 1 m over
+  that ground. The quad is at `k = up / (high + up)` of the way towards the
+  camera, `0.3 + 0.1 up` wide and `0.9 + 0.5 up + 0.05 far` long. At most 4096
+  quads are drawn.
+- Ground height is `world.heightAt` (deck-aware `GroundView`). Natively, a
+  light over ground that isn't ready yet is skipped and counted as `pending`.
+- The streaks are drawn additively without depth writes, after the opaque
+  scene and before the lamps' panes and glows (renderOrder 3). The lamps'
+  actual `on` is read from their frame uniform, as the glows read it.
+- The streaks are staged for the camera that is drawn: the live frame and every
+  Photo capture stage their own. A draw whose camera isn't the staged one draws
+  none and counts `stale`; it never shows another view's streaks.
+- The ground term: every Source ground (asphalt, setts, pavement, land, the
+  static tram deck and the paved river banks) lights through
+  `source_ground_lit`. It is derived from the assembled `source_lambert`
+  itself, reads the lamps' light `l` once, and adds
+  `l * smoothstep(0.8, 1.5, luma(l)) * 0.85 * shine`.
+- Open water (webgpu/water.ts `waterShine`) reads the lamps' light once, at its
+  wave-offset point (`world + slope * 6`). It lights the water's colour with it
+  and adds `l * smoothstep(0.05, 0.2, |slope|) * 0.45`, after the mirror and
+  before the sun glints. Only facets that lean catch a lamp: broken streaks on
+  the river, not a lit sheet.
+
+**Resources.**
+
+| Resource | Lifetime | Size |
+| --- | --- | --- |
+| Streak instances (storage, 4096 × 48 B) | retained with the renderer (startup, GPU recovery) | 196,608 B |
+| Streak frame uniform (wet, rain, time, gain) | retained | 16 B |
+| CPU list the streaks are built into | retained, reserved once | 196,608 B |
+| Per drawn frame | | `48 n + 16` B written, 2 calls (only when the list changed) |
+
+No per-frame allocation and no new texture. The ground term adds no binding and
+no texture read beyond the lamp lookup it already did (now read once).
+
+Status reports `shared_lighting.streaks`: the setting, wet, lamps' `on`, the
+gate, readiness, the gather (`offered`, `drawn`, `unlit`, `far`, `low`,
+`pending`, `capped`), `stale` and bytes. Draw statistics are
+`capture_draw.streak_draws` and `capture_draw.streaks`.
+
 ## Checks
 
 - `node .codex-attachments/check-post.cjs all` (lane-local) runs rustc metadata
-  type checks of all five crates and a linked CPU carrier. The carrier runs naga
+  type checks of all six crates (with sop-physics) and a linked CPU carrier. The carrier runs naga
   validation of every assembled module at 1× and 4× and checks that the WGSL
   and Rust uniform layouts agree. It also checks bloom geometry and bytes,
   Three's Gaussian kernels, day/night/wet bloom, blur gating, nearest-vehicle
@@ -260,7 +325,16 @@ These remain separate capabilities.
   fresh restore. Add `--mirror` to run the same wet night drive with Full mirror.
   Every wet picture must then have drawn the reflected pass into its own
   half-size target, and the ground must have read it. A dry picture must draw
-  neither.
+  neither. Every picture also checks Lights reflect: under Source's gate the
+  staged streaks are drawn for the captured camera, and every light offered is
+  accounted for. Outside the gate, and always with Full mirror, none are drawn.
+- The carrier also validates the assembled streak shader (records 48/16 B as in
+  Rust). It checks the streak geometry against `streaks.ts` (mirror point,
+  width, length, way, skips, cap, and the quad equal to three's instance matrix
+  × PlaneGeometry), the gates, and signal flares and crossing glows with their
+  linear colours. It checks that `source_ground_lit` is the assembled lambert
+  with one lamp read and the `LAMP_MIRROR` term, and that every ground still
+  validates.
 
 This does not include device, performance or browser acceptance. The browser host
 still uses the legacy direct draw, which has no Source HDR scene, so browser post

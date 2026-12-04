@@ -1,5 +1,6 @@
 // Bounded external test-driver feedback, not runtime autopilot or actor movement.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 const key=id=>`${id?.slot}:${id?.generation}`;
 const gap=(s,point)=>Math.hypot(s.game.car.x-point[0],s.game.car.y-point[1]);
@@ -63,7 +64,7 @@ function progress(s,way,segment){
   const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((c.x-a[0])*dx+(c.y-a[1])*dy)/(dx*dx+dy*dy)));
   return way.stations[segment-1]+t*(way.stations[segment]-way.stations[segment-1]);
 }
-export async function driveApproach({call,step,mark,mission,recordRoute,onStep=()=>{}},options={}){
+export async function driveApproach({call,step,mark,mission,recordRoute=way=>{const raw=Buffer.from(JSON.stringify(way));assert(raw.length<=2*1024*1024,'actual directions evidence not bounded');return{bytes:raw.length,sha256:createHash('sha256').update(raw).digest('hex')};},onStep=()=>{}},options={}){
   let s=await call({op:'status'}),m=mission(s);
   const {goal=[m.plan.from.x,m.plan.from.y],stage=1,stopDistance=100,maxEndpointGap=90,arrivalRange=110,cruise=6,turnSpeed=2,earlyCornerBrake=false,arrival=2,batchLimit=6,maxSteps=12000,label='pickup',completed=()=>false}=options;
   assert(goal.length===2&&goal.every(Number.isFinite)&&[1,2].includes(stage));

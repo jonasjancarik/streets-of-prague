@@ -1,4 +1,4 @@
-//! Main-ready source Taxi scheduler/passenger/dialog owner. Native admission is
+//! Main-ready Source jobs scheduler/passenger/dialog owner. Native admission is
 //! still separate. No runtime fallback invents a car, passenger or cargo state.
 use crate::{
     native_crowd::NativeCrowd,
@@ -110,6 +110,7 @@ pub struct Receipt<'a> {
     wreck_done: Option<f64>,
     getaway_done: Option<f64>,
     ambulance_done:Option<f64>,
+    fire_done:Option<f64>,
 }
 impl<'a> Receipt<'a> {
     pub fn scope(&self) -> &Scope {
@@ -145,6 +146,7 @@ impl<'a> Receipt<'a> {
     pub fn wreck_done(&self) -> Option<f64> { self.wreck_done }
     pub fn getaway_done(&self)->Option<f64>{self.getaway_done}
     pub fn ambulance_done(&self)->Option<f64>{self.ambulance_done}
+    pub fn fire_done(&self)->Option<f64>{self.fire_done}
 }
 /// Must resolve the actual SAME live car body, even when it is no longer driven.
 /// Unknown/missing body is a typed error, never a false burnt shortcut.
@@ -153,6 +155,9 @@ pub trait CargoLookup {
     fn request_wanted(&mut self,_stars:u8)->Result<(),Error>{Err(Error::Unready("actual wanted owner"))}
     fn police_lost(&self)->Result<bool,Error>{Err(Error::Unready("actual wanted owner"))}
     fn burnt(&mut self, key: Key) -> Result<bool, Error>;
+    fn fire_ready(&self)->bool{false}
+    fn fire_tick(&mut self,_fire:&mut crate::native_mission_fire::NativeMissionFire,_run:u64,_plan:&Plan,_me:[f64;2],_random:&mut dyn FnMut()->f64)->Result<core::FireOutcome,Error>{Err(Error::Unready("actual Fire call provider"))}
+    fn fire_end(&mut self,_fire:&mut crate::native_mission_fire::NativeMissionFire,_run:u64)->Result<(),Error>{Err(Error::Unready("actual Fire call cleanup"))}
     fn fetch_ready(&self)->bool{false}
     fn fetch_tick(&mut self,_fetch:&mut NativeMissionFetch,_run:u64,_step:core::FetchStep,_plan:&Plan,_me:[f64;2],_random:&mut dyn FnMut()->f64)->Result<core::FetchOutcome<Key>,Error>{Err(Error::Unready("actual mission car owner"))}
 
@@ -233,6 +238,7 @@ pub struct NativeMissionRuntime {
     handoff: NativeMissionHandoff,
     tour: NativeMissionTour,
     fetch: NativeMissionFetch,
+    fire_job:crate::native_mission_fire::NativeMissionFire,
     dialog: dialog::State,
     hud: hud::State,
     prepared: Option<dialog::Prepared>,
@@ -262,7 +268,7 @@ fn prompt(availability: Option<Availability>) -> Option<hud::Handoff> {
     })
 }
 impl NativeMissionRuntime {
-    pub fn car_placement_target(&self)->Option<[f64;2]>{self.fetch.spawn_target()}
+    pub fn car_placement_target(&self)->Option<[f64;2]>{if self.scheduler.active_step()==Some(core::MissionStep::PutOut)&&self.fire_job.mark.is_none(){self.plan().map(|p|[p.from().x,p.from().y])}else{self.fetch.spawn_target()}}
     pub fn new_with_activities(
         epoch: u64,
         progress: Progress,
@@ -432,6 +438,7 @@ impl NativeMissionRuntime {
             handoff: NativeMissionHandoff::new(),
             tour: NativeMissionTour::default(),
             fetch: NativeMissionFetch::default(),
+            fire_job:Default::default(),
             dialog: Default::default(),
             hud: Default::default(),
             prepared: None,
@@ -475,13 +482,22 @@ impl NativeMissionRuntime {
         if self.sequence!=0||self.awaiting||done.is_some()&&hospitals.is_none(){return Err(Error::Invalid("Ambulance seed requires fresh stopped actual catalogue"));}
         self.scheduler.replace_ambulance_after_stop(done)?;self.hospitals=hospitals;Ok(())
     }
+    /// Initial App progress exists before the async live map. This records the
+    /// owned counter only; every actual Ambulance call still requires hospitals.
+    pub(crate) fn stage_ambulance_counter_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{
+        if self.sequence!=0||self.awaiting||self.hospitals.is_some(){return Err(Error::Invalid("counter-only Ambulance seed requires unbound fresh scope"));}
+        self.scheduler.replace_ambulance_after_stop(done)
+    }
     pub fn ambulance_done(&self)->Option<f64>{self.scheduler.ambulance_done()}
+    pub fn fire_done(&self)->Option<f64>{self.scheduler.fire_done()}
+    pub(crate) fn stage_fire_counter_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{if self.sequence!=0||self.awaiting||self.fire_job.credit.is_some(){return Err(Error::Invalid("counter-only Fire seed requires unbound fresh scope"));}self.scheduler.replace_fire_after_stop(done)}
+    pub fn replace_fire_after_stop(&mut self,done:Option<f64>,credit:Option<Arc<crate::native_mission_fire::Credit>>)->Result<(),Error>{if self.sequence!=0||self.awaiting||self.fire_job.mark.is_some()||done.is_some()&&credit.is_none(){return Err(Error::Invalid("Fire seed needs fresh stopped paid scope"));}self.scheduler.replace_fire_after_stop(done)?;self.fire_job.credit=credit;Ok(())}
     pub fn replace_wreck_after_stop(&mut self, done: Option<f64>) -> Result<(), Error> {
         if self.sequence != 0 || self.awaiting { return Err(Error::Invalid("Wreck seed requires fresh stopped scope")); }
         self.scheduler.replace_wreck_after_stop(done)
     }
     pub fn owns_fetch_car(&self, key: Key) -> bool {
-        self.fetch.owns(key)
+        self.fetch.owns(key)||self.fire_job.owns(key)
     }
     pub fn snapshot(&self) -> Snapshot<Key> {
         self.scheduler.snapshot()
@@ -544,7 +560,8 @@ impl NativeMissionRuntime {
         self.dialog.current_line()
     }
     fn fetch_target(&self) -> Option<[f64; 2]> {
-        let plan = self.plan().filter(|p| matches!(p.family(), core::Family::Fetch | core::Family::Wreck))?;
+        let plan = self.plan().filter(|p| matches!(p.family(), core::Family::Fetch | core::Family::Wreck | core::Family::Fire))?;
+        if plan.family()==core::Family::Fire{return Some([plan.from().x,plan.from().y]);}
         match self.scheduler.active_step() {
             Some(core::MissionStep::Fetch(core::FetchStep::Take) | core::MissionStep::Wreck) => {
                 self.fetch.at().or(Some([plan.from().x, plan.from().y]))
@@ -573,9 +590,10 @@ impl NativeMissionRuntime {
                     Some(core::MissionStep::Passenger(step)) => {
                         self.passenger.demand_at(step, self.tour.at(p.from()))
                     }
-                    Some(core::MissionStep::Fetch(_) | core::MissionStep::Wreck | core::MissionStep::Lose) | None => [p.from().x, p.from().y],
+                    Some(core::MissionStep::Fetch(_) | core::MissionStep::Wreck | core::MissionStep::PutOut | core::MissionStep::Lose) | None => [p.from().x, p.from().y],
                 };
             }
+            if p.family()==core::Family::Fire{return self.fire_job.target().unwrap_or([p.from().x,p.from().y]);}
             if matches!(p.family(), core::Family::Fetch | core::Family::Wreck) {
                 return self.fetch_target().unwrap_or([p.from().x, p.from().y]);
             }
@@ -603,6 +621,7 @@ impl NativeMissionRuntime {
             wreck_done: self.wreck_done(),
             getaway_done: self.getaway_done(),
             ambulance_done:self.ambulance_done(),
+            fire_done:self.fire_done(),
         })
     }
     pub fn acknowledge(&mut self, scope: &Scope, sequence: u64) -> Result<(), Error> {
@@ -655,6 +674,7 @@ impl NativeMissionRuntime {
             if self.scheduler.ambulance_done().is_some()&&self.hospitals.as_ref().is_none_or(|h|h.map.upgrade().is_none()){return Err(Error::Unready("ambulance job Source counter/catalogue"));}
             if c.car.as_ref().is_none_or(|a|!matches!(a.key,Key::City(_))||!sop_core::traffic::CityVehicle::supported_ambulance_body(a.car)){return Err(Error::Invalid("Ambulance job needs actual occupied canonical ambulance"));}
         }
+        if c.vehicle==Some(Vehicle::Fire)&&c.car.as_ref().is_none_or(|a|!matches!(a.key,Key::City(_))||!sop_core::traffic::CityVehicle::supported_fire_body(a.car)){return Err(Error::Invalid("Fire job needs actual occupied canonical engine"));}
         self.sequence += 1;
         self.awaiting = true;
         self.last_error = None;
@@ -739,6 +759,7 @@ impl NativeMissionRuntime {
                 tour: &mut self.tour,
                 tour_resources,
                 fetch: &mut self.fetch,
+            fire_job:&mut self.fire_job,
                 fetch_cars,
                 dialog: &mut self.dialog,
                 prepared: &mut self.prepared,
@@ -798,7 +819,8 @@ impl NativeMissionRuntime {
                 .game;
             self.handoff.preflight_end(&mut c.handoff(game))?;
         }
-        if c.vehicle==Some(Vehicle::Ambulance)&&self.scheduler.ambulance_done().is_none(){self.last_error=Some(Error::Unready("saved Ambulance job counter unavailable"));return Err(self.last_error.unwrap());}
+        if key==core::Key::J&&self.plan().is_none()&&c.vehicle==Some(Vehicle::Ambulance)&&self.scheduler.ambulance_done().is_none(){self.last_error=Some(Error::Unready("saved Ambulance job counter unavailable"));return Err(self.last_error.unwrap());}
+        if key==core::Key::J&&self.plan().is_none()&&c.vehicle==Some(Vehicle::Fire)&&self.scheduler.fire_done().is_none(){self.last_error=Some(Error::Unready("saved Fire job counter unavailable"));return Err(self.last_error.unwrap());}
         self.begin(c)?;
         if self.dialog.active() {
             self.dialog.handle(dialog::Key::Other);
@@ -818,6 +840,7 @@ impl NativeMissionRuntime {
                 tour: &mut self.tour,
                 tour_resources,
                 fetch: &mut self.fetch,
+            fire_job:&mut self.fire_job,
                 fetch_cars,
                 dialog: &mut self.dialog,
                 prepared: &mut self.prepared,
@@ -958,6 +981,7 @@ impl NativeMissionRuntime {
                 tour: &mut self.tour,
                 tour_resources,
                 fetch: &mut self.fetch,
+            fire_job:&mut self.fire_job,
                 fetch_cars,
                 dialog: &mut self.dialog,
                 prepared: &mut self.prepared,
@@ -1045,7 +1069,7 @@ impl NativeMissionRuntime {
         c: &Context<'_, G>,
         foot: Option<Foot<'_>>,
     ) -> Result<(), Error> {
-        let target = if self
+        let target = if self.plan().is_some_and(|p|p.family()==core::Family::Fire){self.fire_job.target().or_else(||self.plan().map(|p|[p.from().x,p.from().y]))}else if self
             .plan()
             .is_some_and(|p| matches!(p.family(), core::Family::Fetch | core::Family::Wreck))
         {
@@ -1058,7 +1082,7 @@ impl NativeMissionRuntime {
                     self.passenger
                         .step_at_point(step, self.tour.at(plan.from()), c.crowd)?
                 }
-                Some(core::MissionStep::Fetch(_) | core::MissionStep::Wreck | core::MissionStep::Lose) | None => None,
+                Some(core::MissionStep::Fetch(_) | core::MissionStep::Wreck | core::MissionStep::PutOut | core::MissionStep::Lose) | None => None,
             }
         } else if let (Some(step), Some(plan)) = (self.passenger_step(), self.plan()) {
             if plan.family() == core::Family::Courier {
@@ -1104,7 +1128,7 @@ impl NativeMissionRuntime {
                 busy: c.busy,
                 note: self.note,
                 handoff: prompt(self.view.and_then(|v| v.handoff)),
-                fetch_marked: self.fetch.mark().is_some(),
+                fetch_marked: self.fetch.mark().is_some()||self.fire_job.mark.is_some(),
             })
             .map_err(ui)?;
         Ok(())
@@ -1124,7 +1148,7 @@ impl NativeMissionRuntime {
                 busy: v.busy,
                 note: self.note,
                 handoff: prompt(v.handoff),
-                fetch_marked: self.fetch.mark().is_some(),
+                fetch_marked: self.fetch.mark().is_some()||self.fire_job.mark.is_some(),
             })
             .map_err(ui)
     }
@@ -1341,7 +1365,7 @@ impl NativeMissionRuntime {
         let current_line = self
             .current_line()
             .map(|v| serde_json::json!({"who":v.who,"name":v.name,"text":v.text}));
-        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done(),"tour_done":self.tour_done(),"fetch_done":self.fetch_done(),"wreck_done":self.wreck_done(),"getaway_done":self.getaway_done(),"ambulance_done":self.ambulance_done()},"plan":plan,"ambulance_hospitals":self.hospitals.as_ref().map(|h|serde_json::json!({"count":h.items().len(),"bytes":h.retained_bytes(),"reserved":HOSPITAL_BYTES})),"target":self.target(),"demand":self.demand(),"me":self.view.map(|v|v.me),"car_speed":self.view.and_then(|v|v.car_speed),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"tour":self.tour.status(),"fetch":self.fetch.status(),"pass_ordinal":match self.scheduler.active_step(){Some(core::MissionStep::Pass(n))=>Some(n),_=>None},"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
+        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done(),"tour_done":self.tour_done(),"fetch_done":self.fetch_done(),"wreck_done":self.wreck_done(),"getaway_done":self.getaway_done(),"ambulance_done":self.ambulance_done(),"fire_done":self.fire_done()},"plan":plan,"ambulance_hospitals":self.hospitals.as_ref().map(|h|serde_json::json!({"count":h.items().len(),"bytes":h.retained_bytes(),"reserved":HOSPITAL_BYTES})),"target":self.target(),"demand":self.demand(),"me":self.view.map(|v|v.me),"car_speed":self.view.and_then(|v|v.car_speed),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"tour":self.tour.status(),"fetch":self.fetch.status(),"fire_job":self.fire_job.status(),"pass_ordinal":match self.scheduler.active_step(){Some(core::MissionStep::Pass(n))=>Some(n),_=>None},"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
     }
 }
 fn error_status(e: Error) -> serde_json::Value {
@@ -1363,6 +1387,7 @@ struct Adapter<'a, 'b, 'c, G> {
     tour: &'a mut NativeMissionTour,
     tour_resources: Option<TourResources<'a>>,
     fetch: &'a mut NativeMissionFetch,
+    fire_job:&'a mut crate::native_mission_fire::NativeMissionFire,
     fetch_cars: Option<&'a dyn fetch::Cars>,
     dialog: &'a mut dialog::State,
     prepared: &'a mut Option<dialog::Prepared>,
@@ -1588,6 +1613,7 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
             *self.prepared = briefing.then_some(prepared);
             return Ok(());
         }
+        if plan.family()==core::Family::Fire{self.fire_preflight()?;*self.prepared=briefing.then_some(prepared);return Ok(());}
         if matches!(plan.family(), core::Family::Fetch | core::Family::Wreck) {
             self.fetch_preflight()?;
             *self.prepared = briefing.then_some(prepared);
@@ -1604,6 +1630,9 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
             self.context.render,
         )
     }
+    fn fire_preflight(&mut self)->Result<(),Error>{if self.fire_job.credit.is_some()&&self.context.cargo.fire_ready(){Ok(())}else{Err(Error::Unready("actual Fire call effects/resources"))}}
+    fn fire_tick(&mut self,run:u64,plan:&Plan,_dt:f64)->Result<core::FireOutcome,Error>{self.context.cargo.fire_tick(self.fire_job,run,plan,self.context.me,self.context.random)}
+    fn fire_end(&mut self,run:u64)->Result<(),Error>{self.context.cargo.fire_end(self.fire_job,run)}
     fn cargo_burnt(&mut self, key: Key) -> Result<bool, Error> {
         self.context.cargo.burnt(key)
     }

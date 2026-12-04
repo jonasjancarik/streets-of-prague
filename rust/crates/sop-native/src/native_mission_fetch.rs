@@ -12,6 +12,7 @@ use sop_core::{
 pub trait Cars {
     fn current(&self) -> Option<Key>;
     fn body(&self, key: Key) -> Option<&Car>;
+    fn existing_fire(&self,_me:[f64;2],_spot:[f64;2],_blazing:&mut dyn FnMut(Key)->bool)->Result<Option<Found<Key>>,Error>{Err(Error::Unready("actual Fire parked membership"))}
     fn existing(&self, me: [f64; 2], spot: [f64; 2]) -> Result<Option<Found<Key>>, Error>;
 }
 pub struct Actual<'a, B> {
@@ -36,7 +37,13 @@ impl<B: HostBodies> Cars for Actual<'_, B> {
             Key::Foreground => None,
         })
     }
+    fn existing_fire(&self,me:[f64;2],spot:[f64;2],blazing:&mut dyn FnMut(Key)->bool)->Result<Option<Found<Key>>,Error>{self.select(|ordered|sop_core::fire_mission::existing(me,self.current(),spot,blazing,ordered))}
     fn existing(&self, me: [f64; 2], spot: [f64; 2]) -> Result<Option<Found<Key>>, Error> {
+        self.select(|ordered|fetch_mission::existing(me,self.current(),spot,ordered))
+    }
+}
+impl<B:HostBodies> Actual<'_,B>{
+    fn select<R>(&self,choose:impl FnOnce(&mut dyn Iterator<Item=Existing<'_,Key>>)->Result<R,Error>)->Result<R,Error>{
         if self.motion.fatal().is_some() {
             return Err(Error::Unready("actual Fetch loose owner fault"));
         }
@@ -83,12 +90,8 @@ impl<B: HostBodies> Cars for Actual<'_, B> {
                 }
             }
         });
-        fetch_mission::existing(
-            me,
-            self.current(),
-            spot,
-            hosts.into_iter().flatten().chain(loose),
-        )
+        let mut ordered=hosts.into_iter().flatten().chain(loose);
+        choose(&mut ordered)
     }
 }
 /// Borrows the existing Rapier Scene; implementations cannot move/allocate a car.
