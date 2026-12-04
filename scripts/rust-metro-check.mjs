@@ -68,12 +68,12 @@ export function incomingDirection(s,way,cursor){let left=6,point=cursor.point;
   assert(Math.hypot(point[0]-cursor.point[0],point[1]-cursor.point[1])>1e-8,'actual route has no forward local tangent');
   return{direction:routeDirection(s,[cursor.point,point]),heading:Math.atan2(point[1]-cursor.point[1],point[0]-cursor.point[0])};
 }
-export async function alignOrdinary(s,heading,first,{advance,mark,ordinal}){
+export async function alignOrdinary(s,heading,first,{advance,mark,ordinal,shortestTurn=false}){
   originalHatch(s);const initial={x:s.game.car.x,y:s.game.car.y,h:s.game.car.h},dx=first[0]-initial.x,dy=first[1]-initial.y;
   // Turn toward the actual lane, rather than into the opposite roadside. This
   // reuses the already-qualified playable-route three-point feedback: ordinary
   // throttle/steer/brake only, with each real1/60 body state observed.
-  const side=Math.cos(initial.h)*dy-Math.sin(initial.h)*dx,sign=Math.abs(side)>.2?Math.sign(side):Math.sign(wrap(heading-initial.h))||1;
+  const side=Math.cos(initial.h)*dy-Math.sin(initial.h)*dx,sign=shortestTurn?Math.sign(wrap(heading-initial.h))||1:Math.abs(side)>.2?Math.sign(side):Math.sign(wrap(heading-initial.h))||1;
   const total=(sign*wrap(heading-initial.h)+Math.PI*2)%(Math.PI*2);assert(total>Math.PI/2&&total<Math.PI*1.25,'bounded initial lane-alignment angle');
   let turned=0,last=initial.h,steps=0;const rows=[];
   async function move(input){const before=s;s=await advance(input,1);steps++;originalHatch(s);assert(!s.game.paused&&s.ground_ready&&!s.blocked);assert(Math.hypot(s.game.car.x-initial.x,s.game.car.y-initial.y)<12,'ordinary alignment left its bounded initial support area');turned+=sign*wrap(s.game.car.h-last);last=s.game.car.h;assert(turned>-.2,'ordinary alignment turned against actual lane');if(rows.length<96&&(steps%30===0||s.game.collisions!==before.game.collisions))rows.push({steps,input,point:[s.game.car.x,s.game.car.y],heading:s.game.car.h,turned,speed:speed(s),collisions:s.game.collisions});}
@@ -87,7 +87,7 @@ export async function alignOrdinary(s,heading,first,{advance,mark,ordinal}){
     for(let n=0;n<180;n++)await move({handbrake:true});assert(speed(s)<.1,'ordinary lane-alignment stop incomplete');
   }
   assert(Math.abs(wrap(s.game.car.h-heading))<.15,'ordinary lane alignment did not face the genuine native tangent');
-  const result={initial,heading,first,sign,total,turned,steps,rows,finish:{x:s.game.car.x,y:s.game.car.y,h:s.game.car.h}};mark(`metro-road-${ordinal}-ordinary-alignment`,{...s,metro_approach:result});return{s,result};
+  const result={initial,heading,first,shortestTurn,sign,total,turned,steps,rows,finish:{x:s.game.car.x,y:s.game.car.y,h:s.game.car.h}};mark(`metro-road-${ordinal}-ordinary-alignment`,{...s,metro_approach:result});return{s,result};
 }
 async function drive(c,goal,ordinal){const {call,step,mark,recordRoute}=c;let s=await call({op:'status'}),way,segment=1,cursor,best=0,stalled=0,steps=0,queries=0,direction=0,stop=false;const began=Date.now(),records=[],controls=[],alignments=[];
   const advance=async(input,count)=>{s=await step(input,count);steps+=count;return s;};

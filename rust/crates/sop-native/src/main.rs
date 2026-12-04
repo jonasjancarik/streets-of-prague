@@ -16,6 +16,10 @@ mod native_first_person_settings;
 mod native_bin_assets;
 mod native_benches;
 #[cfg(feature="rapier-physics")]
+mod native_lamp_post_source;
+#[cfg(feature="rapier-physics")]
+mod native_lamp_posts;
+#[cfg(feature="rapier-physics")]
 mod native_wire_poles;
 mod native_shelter_effects;
 #[cfg(feature="rapier-physics")]
@@ -1542,7 +1546,7 @@ impl App {
                 }
                 Action::Difficulty => {self.audio_preferences.cycle_difficulty();self.pause_menu.report_difficulty(self.audio_preferences.difficulty());},
                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
-                Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind());}},
+                Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind(),self.progress.weather.fixed);}},
                 Action::Language => {
                     use native_pause_menu::language::{Lang, Receipt, next};
                     let language = next(self.pause_menu.status().language);
@@ -1737,10 +1741,10 @@ impl App {
     }
     fn prepare_menu_candidate(
         &mut self,
-        resume: saves::restore::Resume,
+        mut resume: saves::restore::Resume,
         foot: [f64; 2],
     ) -> Result<()> {
-        if resume.weather_kind!=sop_core::weather::Kind::Clear {self.require_weather_picture()?;}
+        if resume.weather_requires_picture() {self.require_weather_picture()?;}
         // Reserve the fresh non-persisted book before candidate body adoption
         // and exact auto write. Refusal preserves the complete live rental scene.
         let fresh_shared_bikes=self.fresh_shared_book()?;
@@ -1772,6 +1776,11 @@ impl App {
             self.city_ids=Some(ids.clone());
             native_startup_stock_main::prepare_starter(self.startup_stock.as_mut().context("startup selection absent")?,&stream.navigation,&ids,&world,random)?
         }else{None};
+        if resume.needs_constructor(){
+            let (_,random)=startup_random.as_mut().context("Source constructor choice requires actual streamed startup order")?;
+            let budget=self.streaming.as_ref().context("Source constructor graph absent")?.navigation.drive.budget();
+            resume.resolve_constructor(random,budget)?;
+        }
         let epoch = self
             .scene_epoch
             .checked_add(1)
@@ -2092,7 +2101,7 @@ impl App {
         let follow = native_follow::NativeFollow::new(u64::from(epoch))
             .map_err(|e| anyhow::anyhow!("loaded camera: {e:?}"))?;
         let radio_data = prepared.data.clone();
-        self.saves.install_restored(prepared.data, car_key)?;
+        self.saves.install_restored_choice(prepared.data, car_key,prepared.constructor_choice)?;
         let retired = (
             std::mem::replace(&mut self.game, prepared.game),
             std::mem::replace(&mut self.player_vehicle, player),
@@ -2814,9 +2823,7 @@ impl App {
         }}
         if !self.police_arrest_ready(){return Ok(false);}
         anyhow::ensure!(
-            native_weather::supported(self.progress.weather.kind())
-                && self.progress.weather.fixed
-                && !self.progress.weather.live,
+            !self.progress.weather.live,
             "native weather presentation/ambient randomness profile is not ready"
         );
         let dt = if self.game.paused{0.}else{dt.min(0.05)};
@@ -2997,17 +3004,8 @@ impl App {
                 .footfall(contact, footing, self.sound.as_mut());
         }
         if !self.tram_service.world_step{
-        // Source updates weather after simulation. Fixed clear never asks for
-        // lightning randomness or Date.now (live following short-circuits).
-        self.progress.weather.update(
-            dt,
-            self.progress.clock.t,
-            dt,
-            0.,
-            sop_core::season::Season::at(self.progress.season_day)
-                .context("native season invalid")?,
-            || f64::NAN,
-        )?;
+        // Same weather tail for ordinary and shared transit credits.
+        self.update_weather_conditions(dt)?;
         self.weather.borrow_mut().advance(dt)?;
         // Wallet's real-frame clock stays distinct from the simulation prefix.
         // This host currently admits one unscaled step per frame/explicit step.
@@ -3033,6 +3031,11 @@ impl App {
         let board_listener=traffic_listener(&self.game,self.camera,self.car_key());
         let events=&mut self.audio_events;let mut board_sound=self.sound.as_mut();
         self.physics.with_board_knocks(u64::from(self.scene_epoch),|sequence,source,speed,mass,point,_by|events.board_knock(sequence,source,speed,mass,point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg))?;
+        #[cfg(feature="rapier-physics")]
+        self.physics.with_lamp_post_knocks(u64::from(self.scene_epoch),|_,hit|{
+            // Initial/car Post is already the maximum same-step world notice.
+            if hit.kind==native_physics::lamp_posts::Kind::Landing{let lamp=hit.source().context("actual lamp audio descriptor lifetime")?;events.lamp_post_knock(audio::crash::LampKey{epoch:self.scene_epoch,recipe:lamp.key().recipe},hit.speed,hit.point,board_listener,board_sound.as_deref_mut()).map_err(anyhow::Error::msg)?;}Ok(())
+        })?;
         #[cfg(feature="rapier-physics")]
         self.physics.with_wire_pole_knocks(u64::from(self.scene_epoch),|_,hit|{
             // Initial/car contacts already flow through the maximum Post
@@ -7010,7 +7013,7 @@ impl App {
                 .rows(saved_snapshot, self.launched.elapsed());
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.weather.borrow().open {
-            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind());gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
+            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
@@ -7126,7 +7129,7 @@ impl App {
                 rental:self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).and_then(|(book,(motion,_))|book.hint(motion,&self.player_vehicle,g)).map(|h|native_game_hud::Rental{name:h.name,seconds:h.seconds,paid:h.paid,parked:h.parked}),
                 notice,
             });
-            let rows=self.pad_hints.rows(rows,self.pad.using_pad());let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language);let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+            let rows=self.pad_hints.rows(rows,self.pad.using_pad());let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language,self.progress.weather.conditions());let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         }
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_detail();
         if let Err(error)=native_inspector_main::picture(self.crowd_visuals.as_mut(),self.police.inspector.as_ref(),self.camera,0.,inspector_life_size,inspector_detail){self.cycle_error=Some(format!("inspector presentation: {error:#}"));}
@@ -7632,6 +7635,17 @@ impl App {
             let error=self.metro_action(key,repeat).err().map(|e|e.to_string());
             let mut value=self.execute_command(Command::Status,event_loop);if let Some(e)=error{value["error"]=e.into();}return value;
         }
+        if let Command::BoatApproach{id,epoch}=command{
+            if epoch!=self.scene_epoch{return serde_json::json!({"error":"boat approach epoch changed"});}
+            let Some(id)=id else{self.boats.cancel_approach();return self.execute_command(Command::Status,event_loop);};
+            if self.game.driving||self.game.boarding.active()||self.game.walker.flight.is_some(){return serde_json::json!({"error":"boat approach requires ordinary on-foot controls"});}
+            let (Some(stream),Some(mvp))=(&self.streaming,&self.mvp)else{return serde_json::json!({"error":"boat approach requires streamed ground"});};
+            let world=GroundView::new(&mvp.world,Some(stream));
+            let reply=self.boats.query_approach(id,epoch,&stream.navigation.walk,&stream.coverage,&world,stream.navigation.revision());
+            let mut status=self.execute_command(Command::Status,event_loop);
+            match reply{Ok(reply)=>{status["boat_approach"]=serde_json::json!({"epoch":epoch,"id":id,"query":reply});},Err(e)=>{status["error"]=format!("boat approach: {e:#}").into();}}
+            return status;
+        }
         if let Command::WalkRoute { x, y, level } = command {
             if self.game.driving || self.game.boarding.active() || self.game.walker.flight.is_some() {
                 return serde_json::json!({"error":"walking directions require an on-foot walker"});
@@ -7989,6 +8003,7 @@ impl App {
             | Command::Mission { .. }
             | Command::DriveRoute { .. }
             | Command::WalkRoute { .. }
+            | Command::BoatApproach { .. }
             | Command::GpuDestroy => {}
         }
         if let Some(error) = error {
@@ -9004,7 +9019,7 @@ impl ApplicationHandler<Event> for App {
                     let tram_region=self.tram_service.takeover.as_ref().and_then(|t|t.support_region()).or_else(||self.tram_service.takeover_requested.and_then(|t|t.region)).or_else(||self.city_crowd.as_ref().and_then(|c|c.tram_support_region()));
                     #[cfg(feature="rapier-physics")]
                     let tram_region=self.cycle_contacts.as_ref().and_then(|c|c.support_region()).or_else(||self.r2_prefix.filter(|p|p.epoch==self.scene_epoch).and_then(|p|p.support).map(|p|p.region)).or(tram_region);
-                    stream.set_rider_support(tram_region.or(self.ferries.needed).or(self.boats.needed));
+                    stream.set_rider_support(tram_region.or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region()));
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,
                         StreamView {
@@ -9672,7 +9687,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                 let resume=resume.map(|r|r.with_original_paint(&mvp.car_paint)).transpose()?;
                 if let Some(resume) = &resume {
                     resume.qualify(&mvp.car_paint)?;
-                    anyhow::ensure!(resume.weather_kind==sop_core::weather::Kind::Clear||source_atmosphere,"saved weather requires actual Source atmosphere profile");
+                    anyhow::ensure!(!resume.weather_requires_picture()||source_atmosphere,"saved weather requires actual Source atmosphere profile");
                 }
                 loader_trace.span("world_models_prepare", begin, None);
                 let begin = Instant::now();

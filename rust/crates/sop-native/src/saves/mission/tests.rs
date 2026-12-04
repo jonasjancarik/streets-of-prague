@@ -239,6 +239,7 @@ fn dirty_owned_paths_preserve_unknowns_and_in_flight_retry_keeps_last_good_slot(
         index: index(),
         base: Some(Arc::clone(&data)),
         base_car_key: Some(7),
+        constructor_choice:None,
         snapshot,
         slot: "hand:1".into(),
     };

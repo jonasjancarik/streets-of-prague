@@ -163,4 +163,4 @@ impl Maps {
 pub const WGSL: &str = include_str!("street_lamps/lookup.wgsl");
 mod bank;
 pub(crate) use bank::Ready;
-pub use bank::{Glow, Model, Pool, Status,MAX_CABLE_VERTICES};
+pub use bank::{Glow, Model, Pool, Status,MAX_CABLE_VERTICES,Post,POST_CPU_BYTES,POST_GPU_BYTES,POST_PEAK_BYTES,POST_UPLOAD_BYTES};

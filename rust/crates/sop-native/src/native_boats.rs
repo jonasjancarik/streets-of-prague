@@ -34,12 +34,15 @@ pub struct State {
     pub hold: Option<&'static str>,
     pub epoch: u32,
     pub needed: Option<[[f64; 2]; 2]>,
+    approach:Option<ApproachDemand>,
     attached: bool,
     close: [bool; 13],
     instances: Vec<sop_render::river_boats::Instance>,
     rows: [String; 4],
     pub last_landing: Option<[f64; 2]>,
 }
+#[derive(Clone,Copy)]
+struct ApproachDemand{id:usize,bank:[f64;2],bounds:[[f64;2];2]}
 impl Default for State {
     fn default() -> Self {
         Self {
@@ -55,6 +58,7 @@ impl Default for State {
             hold: None,
             epoch: 0,
             needed: None,
+            approach:None,
             attached: false,
             close: [false; 13],
             instances: Vec::new(),
@@ -124,6 +128,7 @@ impl State {
         }
         self.epoch = epoch;
         self.needed = None;
+        self.approach=None;
         self.attached = false;
         self.last_landing = None;
         self.instances.clear();
@@ -135,6 +140,29 @@ impl State {
     }
     pub fn interests(&self) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
         self.needed.into_iter().map(|b| (b[0], b[1]))
+    }
+    pub fn approach_region(&self)->Option<[[f64;2];2]>{self.approach.map(|a|a.bounds)}
+    pub fn cancel_approach(&mut self){self.approach=None;}
+    pub fn query_approach(&mut self,id:usize,epoch:u32,graph:&sop_core::network::WalkGraph,coverage:&sop_world::streaming::Coverage,world:&GroundView<'_>,revision:u64)->Result<crate::native_mission_walk::boat::Approach>{
+        ensure!(epoch==self.epoch&&!self.active(),"boat approach scene/active owner changed");
+        let map=match world{GroundView::Bounded(w)=>&w.index,GroundView::Stream(s)=>s.index()};
+        ensure!(self.map.ptr_eq(&Arc::downgrade(map)),"boat approach map owner changed");
+        let owner=self.owner.as_ref().context("actual boat owner absent")?;let row=owner.list.get(id).context("actual boat row absent")?;
+        ensure!(row.live&&row.moored&&row.kind!=boats::Kind::Cruise,"actual moored passenger boat required");
+        let bank=owner.landing(boats::Id(id),&world.boat_waters()).context("actual boat landing unready")?;
+        let reply=crate::native_mission_walk::boat::query(graph,coverage,world,&|p|world.water_at(p[0],p[1]),bank,revision);
+        if let Some(point)=reply.missing(){
+            let mut bounds=self.approach.filter(|a|a.id==id&&a.bank==bank).map_or([bank,bank],|a|a.bounds);
+            for axis in 0..2{bounds[0][axis]=bounds[0][axis].min(point[axis]-1.);bounds[1][axis]=bounds[1][axis].max(point[axis]+1.);}
+            let lo=coverage.at(bounds[0]).context("boat approach support outside map")?;let hi=coverage.at(bounds[1]).context("boat approach support outside map")?;
+            ensure!(u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=16,"actual boat approach residency envelope");
+            self.approach=Some(ApproachDemand{id,bank,bounds});
+        }else if let crate::native_mission_walk::boat::Approach::Ready{points,..}=&reply{
+            let mut bounds=[bank,bank];for point in points{for axis in 0..2{bounds[0][axis]=bounds[0][axis].min(point[axis]-1.);bounds[1][axis]=bounds[1][axis].max(point[axis]+1.);}}
+            let lo=coverage.at(bounds[0]).context("boat approach support outside map")?;let hi=coverage.at(bounds[1]).context("boat approach support outside map")?;
+            ensure!(u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=16,"actual boat approach residency envelope");self.approach=Some(ApproachDemand{id,bank,bounds});
+        }else{self.approach=None;}
+        Ok(reply)
     }
     pub fn ride_ready(&mut self, dt: f64, world: &GroundView<'_>) -> Result<bool> {
         ensure!(
@@ -179,6 +207,7 @@ impl State {
             &waters,
         )
         .map_err(|e| anyhow::anyhow!("Source boats: {e:?}"))?;
+        if self.approach.is_some_and(|a|o.me.is_some()||o.list.get(a.id).is_none_or(|b|!b.live||!b.moored)||o.landing(boats::Id(a.id),&waters)!=Some(a.bank)){self.approach=None;}
         let Some(id) = o.me else {
             self.attached = false;
             return Ok(false);

@@ -17,3 +17,8 @@ fn r1_without_compiled_engine_is_explicitly_refused() {
         cfg!(feature = "rapier-physics")
     );
 }
+
+#[cfg(feature="rapier-physics")]
+#[allow(dead_code)]
+#[path="../src/native_lamp_post_source.rs"]
+mod native_lamp_post_source;

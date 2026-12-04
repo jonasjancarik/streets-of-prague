@@ -2,8 +2,8 @@
 import assert from'node:assert/strict';
 import{setTimeout as sleep}from'node:timers/promises';
 const frozen=s=>({game:s.game,progress:s.progress,time:s.weather_fx.time});
-const indices={clear:1,cloudy:2,rain:3,snow:6};
-export function weatherStatus(s,kind,{capture=false}={}){const w=s.weather_fx;assert(w?.ready&&w.fixed&&w.kind===kind,'actual fixed weather owner unavailable');if(!capture){assert.equal(s.progress.weather.kind,kind);assert.equal(s.progress.weather.fixed,true);}assert(Number.isFinite(w.time)&&w.time>=0);assert.equal(w.gpu_buffer_bytes,368192);assert.equal(w.gpu_texture_bytes,5184);return w;}
+const indices={auto:0,clear:1,cloudy:2,rain:3,storm:4,mist:5,snow:6};
+export function weatherStatus(s,kind,{capture=false}={}){const w=s.weather_fx;assert(w?.ready&&(kind==='auto'?!w.fixed:w.fixed&&w.kind===kind),'actual weather owner unavailable');if(!capture){if(kind!=='auto')assert.equal(s.progress.weather.kind,kind);assert.equal(s.progress.weather.fixed,kind!=='auto');}assert(Number.isFinite(w.time)&&w.time>=0);assert.equal(w.gpu_buffer_bytes,368192);assert.equal(w.gpu_texture_bytes,5184);return w;}
 export function weatherCapture(s,kind,view){const w=weatherStatus(s,kind,{capture:true}),d=s.capture_draw;const rain=w.conditions.rain>.01,snow=w.conditions.snow>.01;if(view!=='overhead'&&(rain||snow)){assert(!w.pending&&w.cover[3]===1,'complete actual street exposure unavailable');}assert.equal(d.rain_instances,rain?(view==='overhead'?13000:3500):0);assert.equal(d.snow_instances,snow?(view==='overhead'?10000:2500):0);assert.equal(d.rain_draws,Number(rain));assert.equal(d.snow_draws,Number(snow));return{weather:w,draw:d,camera:s.camera};}
 export async function waitWeather({call},kind){const until=Date.now()+15000;while(Date.now()<until){const s=await call({op:'status'});const w=weatherStatus(s,kind);if((w.conditions.rain<=.01&&w.conditions.snow<=.01)||(!w.pending&&w.cover[3]===1))return s;await sleep(50);}assert.fail('complete actual precipitation exposure timed out');}
 export async function selectWeather({call,step,shot},kind){
@@ -35,4 +35,23 @@ export async function checkWeather({call,step,shot,mark,recreate}){
  if(recreate){s=await call({op:'status'});const before=frozen(s),generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await recreate();assert.equal(s.graphics.generation,generation+1);assert.deepEqual(frozen(s),before,'GPU recreation changed actual weather/game/time');const p=await shot('weather-snow-recreated','third');pictures.push(weatherCapture(p,'snow','third'));}
  await call({op:'view',view:'eye'});s=await call({op:'status'});const yaw=Math.atan2(Math.sin(initialHeading-s.game.walker.h),Math.cos(initialHeading-s.game.walker.h));await call({op:'orbit',yaw,pitch:0});await call({op:'view',view:'third'});s=await step({},12);assert(Math.abs(Math.atan2(Math.sin(s.game.walker.h-initialHeading),Math.cos(s.game.walker.h-initialHeading)))<1e-8);
  mark('actual-fixed-rain-snow',s);return{pictures,weather_gain_before:gainBefore,weather_gain_after:weatherGain,source_clock_mutated_by_controls:false,source_only_kind_fixed_persisted:true,source_load_settles_conditions:true,audio_output_measured:false,visual_review_required:true,precision_parity_claim:false,performance_qualified:false};
+}
+
+// Reuses the accepted ordinary selector/capture/lifecycle. Rain and Snow receipts
+// remain separate; this adds only the previously unavailable modes.
+export async function checkRemainingWeather({call,step,shot,mark,recreate}){
+ let s=await call({op:'status'});assert(!s.game.driving&&!s.game.paused);const pictures=[];
+ s=await selectWeather({call,step,shot},'mist');
+ for(let n=0;n<75;n++)s=await step({},60);assert(s.progress.weather.conditions.mist>.9);
+ for(const view of ['third','eye','overhead']){const p=await shot('weather-mist-'+view,view);pictures.push(weatherCapture(p,'mist',view));}
+ s=await selectWeather({call,step,shot},'auto');s=await step({},1);weatherStatus(s,'auto');
+ assert.equal(s.progress.weather.kind,'cloudy','Source automatic mist becomes cloudy');mark('actual-automatic-weather',s);
+ s=await selectWeather({call,step,shot},'storm');
+ for(let n=0;n<120;n++)s=await step({},60);assert(s.progress.weather.conditions.storm>.9&&s.progress.weather.conditions.rain>.9);
+ const strikes=s.progress.weather.conditions.strikes;
+ await call({op:'view',view:'eye'});await waitWeather({call},'storm');
+ for(const view of ['third','eye','overhead']){const p=await shot('weather-storm-'+view,view);pictures.push(weatherCapture(p,'storm',view));}
+ if(recreate){s=await call({op:'status'});const held=frozen(s),generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await recreate();assert.equal(s.graphics.generation,generation+1);assert.deepEqual(frozen(s),held,'recovery changed actual weather');pictures.push(weatherCapture(await shot('weather-storm-recreated','third'),'storm','third'));}
+ s=await call({op:'status'});mark('actual-storm-mist-automatic',s);
+ return{pictures,weather_gain_after:s.audio_preferences.volumes[6],source_only_kind_fixed_persisted:true,source_load_settles_conditions:true,storm_strikes_observed:strikes,lightning_picture_qualified:false,audio_output_measured:false,visual_review_required:true,performance_qualified:false};
 }

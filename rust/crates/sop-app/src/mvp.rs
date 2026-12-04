@@ -370,6 +370,8 @@ pub enum Command {
         #[serde(default)]
         level: Option<i32>,
     },
+    /// Read-only current mooring access; publishes no graph edge or movement.
+    BoatApproach {id:Option<usize>,epoch:u32},
     /// Read-only layer/height/collision probe; never repositions the player.
     Surface {
         x: f64,

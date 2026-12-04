@@ -38,10 +38,10 @@ fn cpu_budget(r2:bool)->usize{
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}
 // Added fixed typed retry metadata and the bounded two worker envelopes.
 #[cfg(feature="rapier-physics")]
-const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>();
+const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=sop_render::tram_wires::ACTOR_METADATA_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -65,6 +65,7 @@ pub struct Streaming {
     pub(super) benches:crate::native_benches::State,
     #[cfg(feature="rapier-physics")]
     pub(super) wire_poles:crate::native_wire_poles::State,
+    #[cfg(feature="rapier-physics")] pub(super) lamp_posts:crate::native_lamp_posts::State,
     pub(crate) shelter_effects:crate::native_shelter_effects::State,
     pub cache: Cache<PreparedTile>,
     pub coverage: Arc<Coverage>,
@@ -127,7 +128,7 @@ impl Drop for Streaming {
 }
 impl Streaming {
     fn poles_cpu_wait(&self)->bool{
-        #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()}
+        #[cfg(feature="rapier-physics")] {self.wire_poles.preparation_cpu_bytes().is_some()||self.wire_poles.waiting_source()||self.lamp_posts.preparation_cpu_bytes().is_some()||self.lamp_posts.waiting_source()}
         #[cfg(not(feature="rapier-physics"))] {false}
     }
     pub fn enable_landmarks(&mut self,location:&str,trace:Arc<Trace>)->Result<()> {
@@ -482,6 +483,7 @@ impl Streaming {
             wire_revision: 1,
             shades:crate::native_foot_shade::State::new()?,close:Default::default(),benches:Default::default(),
             #[cfg(feature="rapier-physics")] wire_poles:Default::default(),
+            #[cfg(feature="rapier-physics")] lamp_posts:Default::default(),
             _tram_coordinators_charge:tram_coordinators_charge,
             water:crate::native_water_jobs::State::new()?,_water_charge:water_charge,
             tram_rails:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Rail)?,

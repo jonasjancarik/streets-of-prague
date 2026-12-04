@@ -25,6 +25,7 @@ pub use cook::{CookError, CookLimits, CookStats};
 pub mod bins;
 pub mod boards;
 pub mod wire_poles;
+pub mod lamp_posts;
 pub mod benches;
 pub mod shelters;
 pub mod pins;
@@ -122,6 +123,7 @@ enum PropSource {
     Board(std::sync::Weak<sop_world::building_close::Board>),
     Bench(std::sync::Weak<sop_world::native_benches::Bench>),
     Pole(std::sync::Weak<sop_world::native_wire_poles::Pole>,Option<rapier3d_f64::prelude::SharedShape>),
+    Lamp(std::sync::Weak<crate::native_lamp_post_source::Lamp>,Option<rapier3d_f64::prelude::SharedShape>),
 }
 struct Prop {
     row: Option<u32>,
@@ -135,11 +137,11 @@ struct Prop {
     source: PropSource,
 }
 impl Prop {
-    fn tough(&self)->f64 {match self.source{PropSource::Bin(_)=>bins::TOUGH,PropSource::Board(_)=>boards::TOUGH,PropSource::Bench(_)=>benches::TOUGH,PropSource::Pole(..)=>wire_poles::TOUGH}}
-    fn mass(&self)->f64{match self.source{PropSource::Bin(_)=>bins::MASS,PropSource::Board(_)=>boards::MASS,PropSource::Bench(_)=>benches::MASS,PropSource::Pole(..)=>wire_poles::MASS}}
-    fn give(&self)->f64{match self.source{PropSource::Bin(_)=>bins::GIVE,PropSource::Board(_)=>boards::GIVE,PropSource::Bench(_)=>benches::GIVE,PropSource::Pole(..)=>wire_poles::GIVE}}
+    fn tough(&self)->f64 {match self.source{PropSource::Bin(_)=>bins::TOUGH,PropSource::Board(_)=>boards::TOUGH,PropSource::Bench(_)=>benches::TOUGH,PropSource::Pole(..)=>wire_poles::TOUGH,PropSource::Lamp(..)=>lamp_posts::TOUGH}}
+    fn mass(&self)->f64{match self.source{PropSource::Bin(_)=>bins::MASS,PropSource::Board(_)=>boards::MASS,PropSource::Bench(_)=>benches::MASS,PropSource::Pole(..)=>wire_poles::MASS,PropSource::Lamp(..)=>lamp_posts::MASS}}
+    fn give(&self)->f64{match self.source{PropSource::Bin(_)=>bins::GIVE,PropSource::Board(_)=>boards::GIVE,PropSource::Bench(_)=>benches::GIVE,PropSource::Pole(..)=>wire_poles::GIVE,PropSource::Lamp(..)=>lamp_posts::GIVE}}
     fn is_bench(&self)->bool{matches!(self.source,PropSource::Bench(_))}
-    fn bin(&self)->Option<&sop_world::native_bins::RigidSource> {match &self.source {PropSource::Bin(b)=>Some(b),PropSource::Board(_)|PropSource::Bench(_)|PropSource::Pole(..)=>None}}
+    fn bin(&self)->Option<&sop_world::native_bins::RigidSource> {match &self.source {PropSource::Bin(b)=>Some(b),PropSource::Board(_)|PropSource::Bench(_)|PropSource::Pole(..)|PropSource::Lamp(..)=>None}}
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Pose {
@@ -329,6 +331,7 @@ pub struct Scene {
     knocks: Vec<Knock>,
     board_events: boards::Batch,
     pole_events: wire_poles::Batch,
+    lamp_events:lamp_posts::Batch,
     shelter_events:shelters::Batch,
     steps: u64,
     fault: bool,
@@ -383,6 +386,7 @@ impl Scene {
             knocks: Vec::with_capacity(limits.props),
             board_events: Default::default(),
             pole_events: Default::default(),
+            lamp_events:Default::default(),
             shelter_events:Default::default(),
             steps: 0,
             fault: false,
@@ -773,7 +777,7 @@ impl Scene {
         let props = self.props.iter().map(|p| {
             let (c, _) = self.backend.pose(p.body);
             let v = self.backend.velocity(p.body);
-            let radius=p.bin().map_or_else(||match &p.source {PropSource::Board(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Bench(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Pole(w,_)=>w.upgrade().map_or(radius,|b|if p.detached{DVec3::from_array(b.half()).length()+1.}else{sop_world::tram_wires::POLE_R+1.}),_=>radius},|_|radius);
+            let radius=p.bin().map_or_else(||match &p.source {PropSource::Board(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Bench(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Pole(w,_)=>w.upgrade().map_or(radius,|b|if p.detached{DVec3::from_array(b.half()).length()+1.}else{sop_world::tram_wires::POLE_R+1.}),PropSource::Lamp(w,_)=>w.upgrade().map_or(radius,|b|if p.detached{DVec3::from_array(b.half()).length()+1.}else{crate::native_lamp_post_source::RADIUS+1.}),_=>radius},|_|radius);
             let x = c[0];
             let y = -c[2];
             pins::Footprint {
@@ -881,6 +885,7 @@ impl Scene {
             + std::mem::size_of::<boards::Batch>() // escaping drained receipt table; live table is in Self
             + std::mem::size_of::<shelters::Batch>()
             + std::mem::size_of::<wire_poles::Batch>()
+            + std::mem::size_of::<lamp_posts::Batch>()
             + self.trunks.as_ref().map_or(0,|_|trunks::Trunks::records_bytes())
             + self.doorsteps.as_ref().map_or(0,|_|steps::Steps::records_bytes())
             + self.benches.as_ref().map_or(0,|b|b.records_bytes())

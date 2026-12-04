@@ -1,0 +1,254 @@
+use super::*;
+use sop_world::{
+    AssetSource,
+    streaming::{Budget, Cache, Demand, TileId},
+    tile_job::TileBytes,
+};
+use std::{
+    future::Future,
+    path::PathBuf,
+    task::{Context as TaskContext, Poll, Waker},
+};
+struct Files(PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, p: &str) -> Result<Vec<u8>> {
+        let p = self.0.join(p);
+        ensure!(
+            std::fs::metadata(&p)?.len() <= 16 * 1024 * 1024,
+            "bounded actual lamp input"
+        );
+        Ok(std::fs::read(p)?)
+    }
+    async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+        if self.0.join(p).exists() {
+            self.read(p).await.map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+}
+fn ready<F: Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        _ => panic!("immediate real Source input"),
+    }
+}
+struct Env<'a> {
+    cache: &'a Cache<sop_world::tile_job::PreparedTile>,
+}
+impl Environment for Env<'_> {
+    fn terrain(&self, p: [f64; 2]) -> Option<f64> {
+        self.cache
+            .residents()
+            .filter_map(|r| r.payload.as_ref())
+            .find_map(|r| r.world.lamp_terrain(p[0], p[1]))
+    }
+    fn deck(&self, p: [f64; 2]) -> Result<Option<f64>> {
+        for r in self.cache.residents().filter_map(|r| r.payload.as_ref()) {
+            if r.world.lamp_terrain(p[0], p[1]).is_some() {
+                return r.world.lamp_deck(p[0], p[1]);
+            }
+        }
+        anyhow::bail!("actual neighbor terrain pending")
+    }
+    fn facing(&self, p: [f64; 2], work: &mut u64) -> Result<Option<f64>> {
+        let (mut best, mut angle) = (30., None);
+        for r in self.cache.residents().filter_map(|r| r.payload.as_ref()) {
+            for road in &r.world.tiles[0].metadata.drive {
+                if road.tunnel {
+                    continue;
+                }
+                for line in road.pts.windows(2) {
+                    charge(work)?;
+                    let ex = line[1][0] - line[0][0];
+                    let ey = line[1][1] - line[0][1];
+                    let d = ex * ex + ey * ey;
+                    let t = (((p[0] - line[0][0]) * ex + (p[1] - line[0][1]) * ey)
+                        / if d == 0. { 1. } else { d })
+                    .clamp(0., 1.);
+                    let dx = line[0][0] + ex * t - p[0];
+                    let dy = line[0][1] + ey * t - p[1];
+                    let distance = dx.hypot(dy);
+                    if distance < best {
+                        best = distance;
+                        angle = Some(dy.atan2(dx));
+                    }
+                }
+            }
+        }
+        Ok(angle)
+    }
+    fn post_owner(
+        &self,
+        p: [f64; 2],
+    ) -> Result<(
+        sop_world::streaming::Ticket,
+        Arc<sop_world::bounded::World>,
+        [u8; 32],
+    )> {
+        for r in self.cache.residents() {
+            if let Some(tile) = &r.payload
+                && tile.world.lamp_terrain(p[0], p[1]).is_some()
+            {
+                return Ok((r.ticket, tile.world.clone(), tile.source_digest));
+            }
+        }
+        anyhow::bail!("actual Source owner pending")
+    }
+}
+#[test]
+fn actual_ujezd_lamp1085_complete_static_outage_and_fixed_invoice() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let mut cache = Cache::new(Budget {
+        cpu_bytes: 768 * 1024 * 1024,
+        ..Default::default()
+    })
+    .unwrap();
+    cache
+        .reconcile([Demand {
+            tile: TileId(2, 1),
+            priority: 0,
+            required: true,
+        }])
+        .unwrap();
+    let ticket = cache.requests()[0];
+    let tile = ready(TileBytes::fetch(&files, &index, ticket.tile))
+        .unwrap()
+        .with_source_ground()
+        .build_r1(index.clone(), Some(context), None, || false)
+        .unwrap();
+    let bytes = tile.cpu_budget_bytes;
+    assert!(cache.finish(ticket, Ok((tile, bytes))));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let loaded = runtime
+        .block_on(Loaded::prepare(
+            ready(files.read("lamps.bin.gz")).unwrap(),
+            Ok(Some(ready(files.read("lit.bin.gz")).unwrap())),
+            index,
+        ))
+        .unwrap();
+    let mut state = State::new().unwrap();
+    let world = &cache
+        .resident(ticket.tile)
+        .unwrap()
+        .payload
+        .as_ref()
+        .unwrap()
+        .world;
+    let env = Env { cache: &cache };
+    let row = *loaded.survey.rows().iter().find(|r| r.id == 1085).unwrap();
+    let actor = Actor {
+        point: [2.7, -184.],
+        velocity: [0.; 2],
+        height: 100.,
+        lead: 0.3,
+    };
+    let view = state
+        .view(
+            1,
+            actor,
+            1.,
+            None,
+            true,
+            std::f64::consts::FRAC_PI_3,
+            1.5,
+            0.,
+        )
+        .unwrap();
+    let owners = state.sync_owners(Some(std::iter::once(world))).unwrap();
+    state
+        .prepare(&loaded, &env, view, 1, owners, 0., true, 1., 79200.)
+        .unwrap();
+    let sample = state
+        .samples()
+        .into_iter()
+        .flatten()
+        .find(|s| s.id == 1085)
+        .unwrap();
+    assert!(!sample.down && sample.known);
+    let before = (state.models.len(), state.pools.len(), state.glows.len());
+    assert!(before.0 > 0 && before.1 > 0 && before.2 > 0);
+    let offers = state
+        .post_offers(
+            &loaded,
+            &env,
+            32,
+            |visit| {
+                visit(
+                    [
+                        row.point[0] - 0.2,
+                        row.point[1] - 0.2,
+                        row.point[0] + 0.2,
+                        row.point[1] + 0.2,
+                    ],
+                    sample.z,
+                )
+            },
+            &[],
+        )
+        .unwrap();
+    assert_eq!(offers.len(), 1);
+    let lamp = &offers[0];
+    let reused = state
+        .post_offers(
+            &loaded,
+            &env,
+            32,
+            |visit| {
+                visit(
+                    [
+                        row.point[0] - 0.2,
+                        row.point[1] - 0.2,
+                        row.point[0] + 0.2,
+                        row.point[1] + 0.2,
+                    ],
+                    sample.z,
+                )
+            },
+            &offers,
+        )
+        .unwrap();
+    assert!(
+        Arc::ptr_eq(lamp, &reused[0]),
+        "unchanged source retains actual descriptor, no per-frame style rebuild"
+    );
+    let placed = state.placed.iter().find(|p| p.row.id == 1085).unwrap();
+    assert_eq!(
+        lamp.rest(),
+        matrix(*placed).matrix,
+        "same Source model/ground/facing before authority handoff"
+    );
+    let mut down = [None; 32];
+    down[0] = Some(lamp.key().origin);
+    state.set_post_down(down);
+    state
+        .prepare(&loaded, &env, view, 1, owners, 0., true, 1., 79200.)
+        .unwrap();
+    let after = (state.models.len(), state.pools.len(), state.glows.len());
+    assert_eq!(
+        after,
+        (before.0 - 1, before.1 - 1, before.2 - 1),
+        "remove exactly this model, glow and pool; preserve every unrelated lamp"
+    );
+    assert!(
+        state
+            .samples()
+            .into_iter()
+            .flatten()
+            .find(|s| s.id == 1085)
+            .unwrap()
+            .down
+    );
+    assert!(state.models.iter().all(|m| m.matrix != lamp.rest()));
+    assert!(state.status.cpu_bytes <= 8 * 1024 * 1024);
+    eprintln!(
+        "actual lamp full runtime={}B generated={}B, before={before:?} after={after:?}",
+        state.status.cpu_bytes, state.generated.status.bytes
+    );
+}

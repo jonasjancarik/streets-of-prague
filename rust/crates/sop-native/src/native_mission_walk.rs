@@ -156,6 +156,8 @@ struct Foot<'a, G> {
     coverage: &'a Coverage,
     revision: u64,
     queries: Cell<usize>,
+    limit:usize,
+    dry:Option<&'a dyn Fn(Point)->Option<bool>>,
 }
 impl<G: Ground> Foot<'_, G> {
     #[expect(clippy::result_large_err, reason = "bounded synchronous command reply")]
@@ -164,7 +166,7 @@ impl<G: Ground> Foot<'_, G> {
             .queries
             .get()
             .checked_add(n)
-            .filter(|n| *n <= MAX_WORLD_CALLS)
+            .filter(|n| *n <= self.limit)
             .ok_or_else(|| error(self.revision, NetworkError::Limit("walking world queries")))?;
         self.queries.set(used);
         Ok(())
@@ -245,6 +247,10 @@ impl<G: Ground> Foot<'_, G> {
                 let p = [x + ox, y + oy];
                 self.ready(p)?;
                 self.charge(1)?;
+                if let Some(water)=self.dry{
+                    self.charge(1)?;
+                    match water(p){Some(false)=>{},Some(true)=>return Ok(false),None=>return Err(Reply::Unready{revision:self.revision,point:p,reason:"boat approach water readiness"})}
+                }
                 if self.world.cell_at(p[0], p[1], level, z) != 0 {
                     return Ok(false);
                 }
@@ -319,6 +325,7 @@ pub fn query(
         coverage,
         revision,
         queries: Cell::new(0),
+        limit:MAX_WORLD_CALLS,dry:None,
     };
     let height = match foot.level(p, level) {
         Ok(z) => z,
@@ -459,3 +466,5 @@ pub fn query(
     }
     reply
 }
+#[path="native_mission_walk/boat.rs"]
+pub mod boat;

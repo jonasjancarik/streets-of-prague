@@ -81,3 +81,36 @@ Device appearance, full ordinary lifecycle, crew close views, long cruise course
 broader river/bridge/lock streaming and performance remain unqualified until
 their real integrated checks. The failed isolated-provider and unsuitable-bank
 preflights are retained as diagnostics, not relabeled passing results.
+
+The ordinary observer now asks `boat_approach` for the current live moored row
+and scene epoch. The read-only query uses installed authentic WalkGraph paths
+and the same GroundView/Foot access predicate as WalkingWay, with explicit dry
+water checks. Its bounded local connector search creates no graph edge, actor,
+boat pose, clock step or RNG draw. It replaces the former fixed bank list.
+The returned entry is on the real walking network; existing ordinary walking
+directions reach it, then normal controls follow the checked local legs.
+
+The existing 4 MiB navigation scratch bounds all temporary arrays and the reply;
+the limits are 60,000 local samples, 8,192 path samples/output points and
+2,000,000 charged World queries. Missing support has an explicit residency
+request; the current proved corridor stays required through traversal, with at
+most 16 real tiles. This requests CPU/render residency, not a physics cook or
+another World publisher. Explicit cancellation, retirement/replacement of the
+mooring, boarding or semantic scene reset releases the request. GPU recovery
+retains its CPU owner. The added 64-byte demand fits the existing charged boat
+coordinator allowance and is included in its actual retained size.
+
+The latest captured bank in tile53_61 resolves to an authentic footway with
+three points: 26,841 visited samples and 1,381,031 charged queries. The actual
+Source World includes its requested terrain/fences/land-use/static-tram and
+41 standing trees; the returned legs also pass its 11 real bench receipts.
+The one CPU case took 242.8 ms with the query at opt1 and dependency leaves at
+opt0. This is a correctness timing diagnostic, not native release performance
+qualification. Each live reply exposes `query_wall_ms`; the existing 15-second
+server/20-second client deadlines are unchanged, and live event-loop cost still
+needs the combined device check.
+
+`--swan-only --seed-slot=auto --seed-profile=DIR` continues from the exact
+accepted pedal document without changing geography, season, clock or bytes.
+It copies that document into a private manual launch slot, lets Source reset and
+place boats naturally, and performs only the swan/save/menu/fresh lifecycle.
