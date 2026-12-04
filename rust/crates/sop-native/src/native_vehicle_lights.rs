@@ -208,6 +208,7 @@ impl State {
         Ok(())
     }
     pub fn pool_owner(&self,index:usize)->Result<Key>{ensure!(self.status.frame>0&&self.pool_owners.len()==self.pools.len(),"Source pool owner current finished frame");let ordinal=*self.pool_owners.get(index).context("Source pool ordinal absent")?;Ok(self.bodies.get(usize::from(ordinal)).context("Source pool actual body absent")?.key)}
+    pub fn spray_bodies(&self,mut visit:impl FnMut(Key,f64,bool)){for b in &self.bodies{visit(b.key,b.ground,b.loose);}}
     pub fn shadow_bodies(&self,mut visit:impl FnMut(Key,[f64;2],f64,[f64;2],f64,f64,bool)){for b in &self.bodies{let halves=if b.two{[-0.38*b.length,-0.1*b.width]}else{[b.length*0.5*if b.shaped{-1.}else{1.},b.width*0.5]};visit(b.key,b.point,b.heading,halves,b.ground,if b.two{1.1f64.min(b.height*0.7)}else{b.height},b.two&&!b.loose);}}
     pub fn samples(&self) -> [Option<Sample>; 8] {
         let mut out = [None; 8];

@@ -98,6 +98,7 @@ pub mod static_tram;
 pub mod mapped_water;
 pub mod precipitation;
 pub mod umbrellas;
+pub mod spray;
 mod mist_sheets;
 pub mod local_mist;
 mod renderer_owner;
@@ -182,6 +183,7 @@ pub struct Renderer {
     mapped_water:Option<mapped_water::Ready>,
     precipitation:Option<precipitation::Ready>,
     umbrellas:Option<umbrellas::Ready>,
+    spray:Option<spray::Ready>,
     native_paint: Option<native_paint::ReadyNativePaint>,
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
@@ -446,7 +448,7 @@ impl Renderer {
             native_passages:None,
             native_landmarks:None,
             native_setts:None,
-            standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,
+            standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,
             native_paint: None,
             native_shop_signs: None,
             city_cars: None,
@@ -1030,6 +1032,7 @@ impl Renderer {
             + self.land_use_bytes()+ self.static_tram_buffer_bytes()+self.mapped_water_buffer_bytes()
             + self.mapped_fence_uniform_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_BUFFER_BYTES)
+            + self.spray_status().map_or(0,|s|s.gpu_retained)
             + self.umbrella_status().map_or(0,|s|s.gpu_retained)
             + if self.local_mist_ready(){(sop_world::local_mist::VERTICES*52*2+sop_world::local_mist::INDICES*2+128)as u64}else{0}
             + self.retained_city_car_buffer_bytes()

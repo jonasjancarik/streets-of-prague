@@ -1,0 +1,173 @@
+//! Actual picture/full-Car readers feed src/spray.ts; no second vehicle mover.
+use crate::{App, native_vehicle_lights::Key};
+use anyhow::{Context, Result, ensure};
+use sop_world::{
+    MapIndex,
+    spray::{self, Emitter},
+    streaming::{Cache, TemporaryCpu},
+};
+use std::{
+    mem::size_of,
+    sync::{Arc, Weak},
+};
+const CARS: usize = crate::native_vehicle_lights::MAX_BODIES;
+pub struct State {
+    _memory: TemporaryCpu,
+    ring: spray::State<Key>,
+    cars: Vec<Emitter<Key>>,
+    map: Weak<MapIndex>,
+    epoch: u32,
+    pub error: Option<String>,
+}
+impl State {
+    fn new<T>(cache: &Cache<T>) -> Result<Self> {
+        let bytes = size_of::<Self>()
+            + spray::DROPS * spray::DROP_BYTES
+            + CARS * (size_of::<Emitter<Key>>() + size_of::<(Key, f64)>())
+            + size_of::<MapIndex>()
+            + 16
+            + 1024;
+        let memory = cache
+            .reserve_temporary_cpu(bytes)
+            .context("Source spray retained CPU credit")?;
+        let mut cars = Vec::new();
+        cars.try_reserve_exact(CARS)?;
+        ensure!(cars.capacity() == CARS, "spray exact emitter capacity");
+        Ok(Self {
+            _memory: memory,
+            ring: spray::State::new(CARS, 0x53505259)?,
+            cars,
+            map: Weak::new(),
+            epoch: 0,
+            error: None,
+        })
+    }
+    pub fn status(&self, epoch: u32, map: &Arc<MapIndex>) -> serde_json::Value {
+        serde_json::json!({"epoch":self.epoch,"current_owner":epoch==self.epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"time":self.ring.time,"emitted":self.ring.emitted,"live":self.ring.live(),"next":self.ring.next,"sequence":self.ring.sequence,"rows_hash":format!("{:016x}",self.ring.hash()),"emitters":self.cars.len(),"live_car_owed":self.ring.owners(),"cpu_credit":self._memory.bytes(),"cpu_bytes":size_of::<Self>()+self.ring.bytes()-size_of::<spray::State<Key>>()+self.cars.capacity()*size_of::<Emitter<Key>>()+size_of::<MapIndex>()+16+1024,"audio":"Source has no spray-specific cue","error":self.error})
+    }
+}
+impl App {
+    fn spray_car(&self, key: Key) -> Option<&sop_core::driving::Car> {
+        match key {
+            Key::Original => self
+                .player_vehicle
+                .body(&self.game, crate::native_motion::Key::Foreground)
+                .map(|p| p.0),
+            Key::City(id) => {
+                if self.player_vehicle.city_id() == Some(id) {
+                    return Some(&self.game.car);
+                }
+                self.city_motion
+                    .as_ref()
+                    .and_then(|(m, _)| m.vehicle(id))
+                    .or_else(|| self.city_traffic.as_ref().and_then(|t| t.vehicle(id)))
+                    .or_else(|| self.police.owner.as_ref().and_then(|p| p.vehicle(id)))
+                    .or_else(|| self.fire.owner.as_ref().and_then(|p| p.vehicle(id)))
+                    .or_else(|| self.medical.owner.as_ref().and_then(|p| p.vehicle(id)))
+                    .map(|v| &v.car)
+            }
+        }
+    }
+    pub(super) fn refresh_spray_picture(&mut self) -> Result<()> {
+        if !self.options.stream
+            || !self.options.source_atmosphere
+            || self.street_lamps.input.is_none()
+            || self.street_lamps.error.is_some()
+        {
+            if let Some(g) = &self.gpu {
+                g.renderer.clear_spray();
+            }
+            return Ok(());
+        }
+        let (Some(stream), Some(gpu), Some(camera), Some(view)) = (
+            &mut self.streaming,
+            &self.gpu,
+            self.camera,
+            self.street_lamps.view,
+        ) else {
+            return Ok(());
+        };
+        if stream.spray.is_none() {
+            stream.spray = Some(State::new(&stream.cache)?);
+        }
+        let map = Arc::clone(stream.index());
+        let mut state = stream.spray.take().unwrap();
+        let result = (|| -> Result<()> {
+            let now = self.weather.borrow().time;
+            if state.epoch != self.scene_epoch || !state.map.ptr_eq(&Arc::downgrade(&map)) {
+                state.ring.reset(now);
+                state.epoch = self.scene_epoch;
+                state.map = Arc::downgrade(&map);
+            }
+            state.ring.retain(|key| self.spray_car(key).is_some());
+            state.cars.clear();
+            let cut = self.standing_tree_cut()?;
+            // Source order: controlled, loose, traffic, police, fire, medical. Within a
+            // family use the current actual picture order; never add an Original alias.
+            for family in 0..6 {
+                let mut failure = None;
+                self.street_lamps.vehicles.spray_bodies(|key, ground, loose| {
+                    if failure.is_some() { return; }
+                    let controlled = self.game.driving && match key {
+                        Key::Original => self.player_vehicle.city_id().is_none(),
+                        Key::City(id) => self.player_vehicle.city_id() == Some(id),
+                    };
+                    let rank = if controlled { 0 } else if loose { 1 }
+                    else if matches!(key, Key::City(id) if self.police.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some())) { 3 }
+                    else if matches!(key, Key::City(id) if self.fire.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some())) { 4 }
+                    else if matches!(key, Key::City(id) if self.medical.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some())) { 5 }
+                    else { 2 };
+                    if rank != family { return; }
+                    let Some(car) = self.spray_car(key) else {
+                        failure = Some(anyhow::anyhow!("spray actual picture Car absent")); return;
+                    };
+                    // Source viewRadius adds15, the lamp view adds25. Thus
+                    // lamp radius+2 is exactly Source viewRadius+12.
+                    if (car.x-view.point[0]).abs() >= view.radius+2.
+                        || (car.y-view.point[1]).abs() >= view.radius+2. { return; }
+                    if cut.is_some_and(|c| (car.x-f64::from(c[0])).hypot(car.y+f64::from(c[2])) < f64::from(c[3]) && ground > f64::from(c[1])) { return; }
+                    if state.cars.len() == CARS {
+                        failure = Some(anyhow::anyhow!("spray actual visible Car capacity")); return;
+                    }
+                    let d = car.dimensions();
+                    state.cars.push(Emitter {
+                        key, point: [car.x,car.y], heading: car.h, ground,
+                        velocity: [car.vx,car.vy], dimensions: [d.length,d.width],
+                        two: car.two_wheel().is_some(),
+                        bike: matches!(car.kind(), sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)),
+                    });
+                });
+                if let Some(e) = failure {
+                    return Err(e);
+                }
+            }
+            let conditions = self.progress.weather.conditions();
+            state
+                .ring
+                .update(now, conditions.wet, conditions.rain, &state.cars)?;
+            let sky = self
+                .sky_state
+                .as_ref()
+                .context("same-frame spray Source tint")?;
+            let (frame, witness) = sop_render::spray::Frame::new(
+                camera,
+                [gpu.config.width, gpu.config.height],
+                now,
+                sky,
+            )?;
+            gpu.renderer.stage_spray(
+                &map,
+                self.scene_epoch,
+                &state.ring.drops,
+                state.ring.sequence,
+                conditions.wet * (0.5 + 0.5 * conditions.rain) > 0.05
+                    || now - state.ring.last < spray::LIFE,
+                frame,
+                witness,
+            )
+        })();
+        state.error = result.as_ref().err().map(|e| format!("{e:#}"));
+        self.streaming.as_mut().unwrap().spray = Some(state);
+        result
+    }
+}
