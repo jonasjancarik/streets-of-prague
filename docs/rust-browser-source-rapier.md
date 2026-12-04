@@ -54,3 +54,23 @@ It uses ordinary walk/E/drive across2_1→2_2/exit, Source save/reload and pause
 ## Required follow-ons
 
 This opt-in Original road profile does not close browser Rapier/gameplay parity. All other admitted road classes, genuine city/people/transit/service participants, Source interactions and their presentation/audio consumers, full density, detailed character looks, mobile/XR/device/performance and full content remain required. Native scheduling and accepted previous evidence remain unchanged. No omitted family is declared ready by this profile.
+
+### R57 browser Scene construction
+
+The first linked browser Rapier run (`1796422772558-16968`, Wasm SHA256
+`a3fbe896925939b692c78cc863873623031727b19c8fc81b99dcadb5c37b51a5`)
+failed before initialization at the first stack store in `rapier::boxed_scene`.
+The artifact reserves 399,584 stack bytes in that function, in addition to
+426,624 in its enclosing preparation and 160 in `State::new`. Its initial
+stack pointer is 1,048,576. The failed receipt remains failed.
+
+Browser preparation now calls shared `Scene::new_boxed`: the same validated
+Scene fields and complete footprint arrays are initialized directly in its
+already prepaid heap allocation. Field guards clean up partial initialization
+on unwind; an exhaustive Scene pattern makes omitted/new fields a compile
+error. Footprint elements are written individually without a whole-array
+stack temporary. Native `Scene::new`, field layout, all capacities, source
+ownership, retained charges and solver behavior remain unchanged. No stack
+size or budget increase is used. Linked Wasm stack inspection and the ordinary
+browser route remain the integration/device gate; metadata alone is not that
+gate. Focused constructor ownership/unwind cases are `heap::tests`.

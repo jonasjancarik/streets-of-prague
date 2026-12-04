@@ -3,6 +3,7 @@
 //! Logical saves and GPU/device recovery do not serialize/recreate this owner.
 pub mod actors;
 mod backend;
+mod heap;
 mod cook;
 pub mod hatch;
 mod bike;
@@ -350,24 +351,7 @@ impl Scene {
         assets: Arc<bins::Assets>,
         limits: Limits,
     ) -> Result<Self, Error> {
-        if epoch == 0 {
-            return Err(Error::Epoch);
-        }
-        if limits.chunks == 0
-            || limits.chunks > 64
-            || limits.props == 0
-            || limits.props > 32
-            || limits.colliders == 0
-            || limits.colliders > 64
-            || limits.shape_bytes == 0
-            || limits.shape_bytes > R2_SHAPE_BYTES
-        {
-            return Err(Error::Limit);
-        }
-        // Local actors, props and explicit support owners share the named
-        // footprint envelope; distinct resident tile pins remain capped at64.
-        let pins = pins::Pins::new(map.clone(), limits.chunks, limits.props + 5 + actors::PROXY_CAPACITY)
-            .map_err(|_| Error::Limit)?;
+        let pins = Self::new_pins(epoch, &map, limits)?;
         Ok(Self {
             epoch,
             map,
@@ -399,6 +383,26 @@ impl Scene {
             steps: 0,
             fault: false,
         })
+    }
+    fn new_pins(epoch: u64, map: &Arc<MapIndex>, limits: Limits) -> Result<pins::Pins, Error> {
+        if epoch == 0 {
+            return Err(Error::Epoch);
+        }
+        if limits.chunks == 0
+            || limits.chunks > 64
+            || limits.props == 0
+            || limits.props > 32
+            || limits.colliders == 0
+            || limits.colliders > 64
+            || limits.shape_bytes == 0
+            || limits.shape_bytes > R2_SHAPE_BYTES
+        {
+            return Err(Error::Limit);
+        }
+        // Local actors, props and explicit support owners share the named
+        // footprint envelope; distinct resident tile pins remain capped at64.
+        pins::Pins::new(map.clone(), limits.chunks, limits.props + 5 + actors::PROXY_CAPACITY)
+            .map_err(|_| Error::Limit)
     }
     /// Called from the host's actual bounded collision-job request, before work.
     pub fn expect(&mut self, epoch: u64, ticket: Ticket) -> Result<(), Error> {
