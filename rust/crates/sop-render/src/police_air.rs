@@ -311,8 +311,11 @@ impl Renderer {
                 })
         });
         let effects = fx::Effects::prepare(self, shared, scene.sample_count())?;
-        let validation = validation.pop();
+        // pop() removes the scope immediately, before its future is awaited.
+        // OOM was pushed last; early Err/cancellation also drops these guards
+        // in this reverse declaration order, with no await while they are live.
         let oom = oom.pop();
+        let validation = validation.pop();
         let submit = self.queue.submit([]);
         self.device.poll(wgpu::PollType::Wait {
             submission_index: Some(submit),
