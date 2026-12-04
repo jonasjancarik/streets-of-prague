@@ -824,7 +824,7 @@ impl Traffic {
                 *v = sample(r)?;
             }
             let mut look = crate::crowd::look_from_samples(draws, wardrobe.unwrap());
-            car.courier = candidate.courier.and_then(CourierColour::parse);
+            car.courier = candidate.courier.and_then(CourierColour::parse).map(Into::into);
             if let Some(colour) = car.courier {
                 look.hex[0] = colour.hex();
                 look.hex[1] = 0x23272e;

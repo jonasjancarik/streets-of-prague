@@ -2187,7 +2187,7 @@ impl App {
         // Source load creates a new Bags owner; saves do not persist a carried
         // bag. Clear only after the qualified candidate and writes commit.
         self.carried_bag = Default::default();
-        if self.game.driving&&self.game.car.two_wheel().is_some()&&self.player_vehicle.city_id().is_some(){self.carried_bag.carry(self.game.car.courier.map(Into::into));}
+        if self.game.driving&&self.game.car.two_wheel().is_some()&&self.player_vehicle.city_id().is_some(){self.carried_bag.carry(self.game.car.courier);}
         self.shared_bikes_ui.reset();
         self.shared_bikes_budget_attempt=None;
         if let Some(people) = &mut self.people_visuals {

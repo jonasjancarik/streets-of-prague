@@ -108,6 +108,23 @@ pub(super) fn prepare(
     Ok(pictures)
 }
 
+// The bank is static and authenticated in full before reading the Orange Foot
+// colours. Source boxGeometry changes only its anchor/lean between these poses;
+// the canonical Pink cycle page already supplies those exact fitted positions.
+pub(super) fn parcel_colours(cancel:&mut impl FnMut()->bool)->Result<[[f32;3];48],Error>{
+    if cancel(){return Err(Error::Cancelled)}
+    let bytes=ENCODED;
+    if bytes.len()!=BYTES||sha256(bytes)!=descriptor::HASH{return Err(Error::Provenance)}
+    if bytes.get(..8)!=Some(b"SOPBAG01")||u32_at(bytes,8)?!=1||u32_at(bytes,12)?!=8||u32_at(bytes,16)?!=SOURCES as u32{return Err(Error::Invalid("parcel bank"))}
+    for (i,source) in descriptor::SOURCES.iter().enumerate(){if bytes.get(20+i*32..52+i*32)!=Some(source.as_slice()){return Err(Error::Provenance)}}
+    if sha256(&bytes[..bytes.len()-32])!=bytes[bytes.len()-32..]{return Err(Error::Provenance)}
+    let at=20+SOURCES*32+7*(16+48*40+72*4);
+    if [u32_at(bytes,at)?,u32_at(bytes,at+4)?,u32_at(bytes,at+8)?,u32_at(bytes,at+12)?]!=[7,48,72,40]{return Err(Error::Invalid("parcel picture"))}
+    let mut colours=[[0.;3];48];
+    for (i,colour) in colours.iter_mut().enumerate(){for (j,value) in colour.iter_mut().enumerate(){*value=f32::from_bits(u32_at(bytes,at+16+i*40+24+j*4)?);if !value.is_finite()||!(0. ..=1.).contains(value){return Err(Error::Invalid("parcel colour"))}}}
+    if cancel(){return Err(Error::Cancelled)}Ok(colours)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

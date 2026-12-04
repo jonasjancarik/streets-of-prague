@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R44 integrated cycles and exact readiness repairs, 4 December
+
+Frozen46aba416/source5dc43a00 passes feature/default strict all-target checks (47.82/38.17s), native release (133.07s) and shared Wasm (4.75s). It includes retained constructor support, frame-polled restore publication, RGB boxed cycles and Source lamp/open/near shadow maps. Focused actual-map support ownership and real Home Bike/Moto same-lease/sole-step/two-wheel checks pass; unchanged R43 Source/query/save/shader checks are reused.
+
+The ordinary batch remains failed. The saved-foot candidate now publishes (restoringfalse), fixing the previous deadlock. Full-crowd and Police runs expose a narrower checked-R1-upgrade handoff: a retained constructor ticket is not transferred when the same supported tile is legitimately replaced. Physics owns the exact publication transfer. The daytime scene reaches a real Scene but lamp-post preparation refuses its complete8MiB family invoice; presentation owns a lossless same-frame body-ordinal reduction. No timeout or cap increase is authorized by these failures, and no new whole gameplay/visual/performance acceptance is claimed. Preserve native-r44-practical-20261204.
+
+Orange Parcel20ee25cf is integrated as ecaaaa66 after the RGB slice: real Source box strings, carried/mounted/exit/ejection/save ownership and four appended authentic geometry/Orange-colour pages, preserving the original16 keys. Lane metadata, actual-bank integrity and resource checks pass; combined runtime acceptance is pending. Ultra close lamp shadows, player aircraft and remaining service dents/Truck/Artic continue in independent feature worktrees. Collect these compatible slices and both readiness repairs before the next release build. All remaining stages, browser and platform gates remain required.
+
 ## R43 complete candidate and real startup blockers, 4 December
 
 Frozen3937c5c6/source0a207f8e integrates Source-sized civilian constructors/Footfall/namespace/support/figures, Police take/cab/beacons/Source saves, seeded default Hatch/Sedan and Original dents, directional sun/moon shadows/caster streaming, default mist sheets, authentic banners and Help credits/source actions. R43d passes feature/default strict all-target checks (40.86/48.82s), native release (211.53s) and shared Wasm (20.63s). Actual PE prepare_app is648,440B under the unchanged1MiB reserve. Earlier allocator-test/example API failures and disk-full attempt remain preserved; only historical owner-verified mutable Cargo debug executables were removed, with immutable binaries/source/worktrees/failed receipts retained.

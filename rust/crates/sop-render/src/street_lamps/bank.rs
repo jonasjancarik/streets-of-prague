@@ -463,7 +463,7 @@ impl Renderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Source authored pool occlusion0..3"),
-                source: wgpu::ShaderSource::Wgsl(format!("{}\n{}",include_str!("pools.wgsl"),include_str!("shadow_cover.wgsl")).into()),
+                source: wgpu::ShaderSource::Wgsl(pool_shader().into()),
             });
         let pool = self
             .device
@@ -840,25 +840,7 @@ impl Renderer {
         })
     }
 }
-#[cfg(test)]
-mod tests {
-    use wgpu::naga;
-    #[test]
-    fn source_lamp_shaders_validate() {
-        for s in [
-            super::shader().unwrap(),
-            include_str!("pools.wgsl").to_owned(),
-        ] {
-            let m = naga::front::wgsl::parse_str(&s).unwrap();
-            naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::all(),
-            )
-            .validate(&m)
-            .unwrap();
-        }
-    }
-}
+
 
 impl Renderer{
  #[allow(clippy::too_many_arguments,reason="Current pool-frame plus real map/epoch ownership witness")]
@@ -871,3 +853,25 @@ impl Renderer{
 }
 
 pub fn police_searchlight_pool(spot:crate::police_air::Spot)->Result<Pool>{ensure!(spot.origin.into_iter().chain(spot.target).all(f64::is_finite),"Source searchlight actual pose");fn linear(v:f64)->f32{if v<=0.04045{(v/12.92)as f32}else{((v+0.055)/1.055).powf(2.4)as f32}}let out=Pool{at:[spot.target[0]as f32,-spot.target[1]as f32,spot.target[2]as f32,4.],shape:[(spot.origin[0]-spot.target[0])as f32,-(spot.origin[1]-spot.target[1])as f32,9.,9.],colour:[2.4,linear(243./255.)*2.4,linear(214./255.)*2.4,(spot.origin[2]-spot.target[2])as f32]};ensure!(out.at.into_iter().chain(out.shape).chain(out.colour).all(f32::is_finite),"Source searchlight f32");Ok(out)}
+
+fn pool_shader() -> String { format!("{}\n{}",include_str!("pools.wgsl"),include_str!("shadow_cover.wgsl")) }
+
+#[cfg(test)]
+mod tests {
+    use wgpu::naga;
+    #[test]
+    fn source_lamp_shaders_validate() {
+        for s in [
+            super::shader().unwrap(),
+            super::pool_shader(),
+        ] {
+            let m = naga::front::wgsl::parse_str(&s).unwrap();
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&m)
+            .unwrap();
+        }
+    }
+}

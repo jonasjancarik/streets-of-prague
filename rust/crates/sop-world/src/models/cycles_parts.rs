@@ -8,6 +8,7 @@ mod descriptor;
 #[path = "cycles_bags.rs"]
 mod pictures;
 pub use pictures::BagPose;
+pub(super) const PARCEL_COLOUR_ENCODED_BYTES:usize=pictures::ENCODED.len();
 const ENCODED: &[u8] = include_bytes!("../../../../assets/cycle-parts-v1.bin");
 pub struct BagMesh {
     vertices: [Vertex; 48],
@@ -78,6 +79,7 @@ impl PreparedParts {
         std::mem::size_of::<Parts>() + 64
     }
 }
+pub(super) fn parcel_colours(cancel:&mut impl FnMut()->bool)->Result<[[f32;3];48],Error>{pictures::parcel_colours(cancel)}
 fn prepare(
     bytes: &[u8],
     limits: Limits,

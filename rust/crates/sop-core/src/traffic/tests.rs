@@ -518,7 +518,7 @@ fn actual_two_wheel_constructor_retained_gate_rider_and_route_rng() {
         assert!(car.two_wheel().is_some());
         assert_eq!(a.vehicle.paint(), c["paint"].as_str().unwrap());
         assert_eq!(
-            car.courier.map(CourierColour::as_str),
+            car.courier.map(crate::driving::cycle::bags::BagColour::as_str),
             c["courier"].as_str()
         );
         let look = car.rider.unwrap();
@@ -555,6 +555,12 @@ fn actual_two_wheel_constructor_retained_gate_rider_and_route_rng() {
         assert_eq!(ids.available(), 7);
         drop(loose);
         assert_eq!(ids.available(), 8);
+    }
+    for kind in [crate::two_wheel::Kind::Bike,crate::two_wheel::Kind::Moto]{
+        let mut car=Car::from_two_wheel(kind,1.,2.,0.3).unwrap();
+        car.courier=Some(crate::driving::cycle::bags::BagColour::Parcel);
+        let wire=serde_json::to_value(&car).unwrap();assert_eq!(wire["courier"],json!("#f2a51a"));
+        let restored:Car=serde_json::from_value(wire).unwrap();assert_eq!(restored.courier,car.courier);assert_eq!(restored.kind(),car.kind());
     }
     let c = Car::new(0., 0., 0.);
     let mut wire = serde_json::to_value(c).unwrap();
