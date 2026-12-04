@@ -86,9 +86,6 @@ impl Host {
     pub fn begin(&mut self) {
         self.applies = true;
     }
-    pub fn applies(&self) -> bool {
-        self.applies
-    }
     pub fn chosen(&self) -> Character {
         self.chosen
     }
@@ -105,6 +102,8 @@ impl Host {
     pub fn wanted(&self) -> u8 {
         character::body(self.chosen, self.anyone)
     }
+    /// Tests only: production reads the dressed body from Mvp and status.
+    #[cfg(test)]
     pub fn dressed(&self) -> u8 {
         self.dressed
     }

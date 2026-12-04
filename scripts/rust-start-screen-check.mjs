@@ -5,7 +5,10 @@
 // wrote, then a new game with Source Time/Weather/View choices. Character
 // (src/characters.ts): the picker's Esc/pick/take, the stored exact AVATARS
 // name, the actual body prepared and installed on the player before play,
-// kept for the next launch, then Random (key removed).
+// kept for the next launch, then Random (key removed). Picker pictures: the
+// fourteen authored heads and the focused one's large portrait on the native
+// HUD within the exact 6,362,496 B GPU invoice, latest preview wins, released
+// with the screen, never allocated when the picker stays closed.
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -70,6 +73,32 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
     await call({op: 'capture', path: join(out, `${name}.png`)});
     return JSON.parse(readFileSync(join(out, `${name}.json`)));
   }
+  // The open picker's authored pictures (Source headOf / bigOf): all fourteen
+  // heads and the one in view on the renderer, within the agreed invoice,
+  // while the screen keeps the pause. `?` (someone new) needs no large one.
+  async function pictures(label) {
+    const until = Date.now() + 30000;
+    for (;;) {
+      const s = await call({op: 'status'});
+      const v = s.start_screen.screen.picker, p = s.start_screen.portraits;
+      assert(v, `${label}: picker closed`);
+      assert(s.start_screen.holds && s.game.paused, `${label}: the start screen lost the pause`);
+      assert.equal(p.unavailable, null, `${label}: ${p.unavailable}`);
+      assert.equal(p.error, null, `${label}: ${p.error}`);
+      assert.deepEqual(p.heads_failed, [], label);
+      const shown = v.tiles.find(t => t.character === v.shown)?.id ?? null;
+      if (p.ready && p.heads_resident === 14 && p.renderer?.heads === 0x3fff
+        && (shown === null || (p.large === shown && p.renderer.large === v.shown))) {
+        assert.equal(p.renderer.texture_bytes + p.renderer.buffer_bytes, 6362496, `${label}: GPU invoice`);
+        assert.equal(p.invoice.gpu_bytes, 6362496);
+        assert(p.tile >= 40, `${label}: heads ${p.tile}px are not readable`);
+        assert(p.quads > 14 && p.quads <= 128 && p.renderer.quads === p.quads, `${label}: quads ${p.quads}`);
+        return {s, shown};
+      }
+      assert(Date.now() < until, `${label}: portraits timeout ${JSON.stringify(p)}`);
+      await sleep(50);
+    }
+  }
 
   // 1. Continue.
   await start(['--start-screen', 'on']);
@@ -114,20 +143,40 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   const target = s.start_screen.character.dressed === 'male-adult-04' ? 'female-adult-08' : 'male-adult-04';
   const storedBefore = stored(characterPath(profile));
   s = await select(s, 'character');
+  // Nothing is allocated for pictures until the picker opens (Source builds
+  // the dialog on first use).
+  assert.equal(s.start_screen.portraits.prepared, false, 'portraits prepared before the picker opened');
+  assert.equal(s.start_screen.portraits.renderer, null);
   s = await act('activate');
   let picker = s.start_screen.screen.picker;
   assert(picker, 'Character did not open the picker');
   assert.equal(picker.title, PICKER[lang].title);
   assert.equal(picker.tiles.length, 15);
   assert.equal(picker.tiles[9].id, 'male-adult-04');
+  ({s} = await pictures('picker-open'));
+  const generation = s.start_screen.portraits.generation;
   // Esc/B closes it without a change, and without leaving the saved game.
   s = await act('down');
   s = await act('back');
   assert(!s.start_screen.screen.picker && s.start_screen.resuming);
   assert.equal(stored(characterPath(profile)), storedBefore, 'closing the picker wrote a character');
   s = await act('activate');
+  // Reopened: the heads stayed with the screen (no reload, same generation).
+  assert.equal(s.start_screen.portraits.generation, generation, 'reopening reloaded the pictures');
+  const uploadsBefore = s.start_screen.portraits.renderer.uploads;
   for (let i = 0; i < 16 && s.start_screen.screen.picker.tiles.find(t => t.focused)?.id !== target; i++)
     s = await act('down');
+  // Focus previews: after passing several tiles the latest one's large
+  // portrait is the one resident (stale decodes are dropped unseen).
+  let view;
+  ({s, shown: view} = await pictures('picker-preview'));
+  assert.equal(view, target, 'the large portrait is not the focused tile');
+  const p = s.start_screen.portraits;
+  assert(p.renderer.uploads - uploadsBefore <= 16, `re-uploaded heads: ${p.renderer.uploads - uploadsBefore}`);
+  receipt.portraits = {tile: p.tile, quads: p.quads, gpu_bytes: p.invoice.gpu_bytes,
+    uploads: p.renderer.uploads, upload_bytes: p.renderer.upload_bytes,
+    max_frame_upload_bytes: p.invoice.max_frame_upload_bytes,
+    capture_samples: (await shot('start-screen-picker')).capture_samples ?? null};
   s = await act('activate');
   assert.equal(s.start_screen.screen.picker.tiles.find(t => t.checked)?.id, target, 'first Enter picks');
   s = await act('activate');
@@ -162,6 +211,21 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   for (const field of ['clock', 'money', 'health', 'season'])
     assert.equal(s.progress[field], exited.progress[field], `Continue ${field}`);
   assert.equal(s.detailed_avatar.body, target, 'the continued game is not in the chosen body');
+  // The screen closed: its pictures were released (GPU set dropped, nothing
+  // held for upload); any late worker's credit returns when its result drops.
+  {
+    const p = s.start_screen.portraits;
+    assert.equal(p.prepared, false, 'portraits kept after the start screen closed');
+    assert.equal(p.renderer, null, 'the renderer kept the portrait textures');
+    assert.equal(p.invoice.gpu_bytes, 0);
+    assert.equal(p.invoice.held_credit_bytes, 0);
+    assert.equal(p.quads, 0);
+    const until = Date.now() + 10000;
+    while ((await call({op: 'status'})).start_screen.portraits.invoice.worker_credit_bytes !== 0) {
+      assert(Date.now() < until, 'a portrait worker kept its CPU credit');
+      await sleep(50);
+    }
+  }
   receipt.continued = {clock: s.progress.clock, walker: [s.game.walker.x, s.game.walker.y]};
   await stop();
 
@@ -169,6 +233,15 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   await start(['--start-screen', 'on']);
   s = await held('new-held');
   assert(s.start_screen.resuming, 'the continued game was not saved for the next start');
+  // The picker stays closed on this screen: no picture is read or allocated.
+  const pictureless = () => {
+    const p = s.start_screen.portraits;
+    assert.equal(p.prepared, false, 'portraits prepared without the picker');
+    assert.equal(p.renderer, null);
+    assert.equal(p.invoice.workers, 0);
+    return true;
+  };
+  pictureless();
   // The pick was kept for this launch: shown on its row, then dressed at launch.
   assert.equal(s.start_screen.character.chosen, target);
   assert.equal(s.start_screen.screen.items.find(i => i.item === 'character').value, LOOKS[target][lang]);
@@ -193,6 +266,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited}
   s = await act('left');
   assert.equal(s.start_screen.view, 'overhead');
   s = await select(s, 'go');
+  receipt.new_game_picker_unopened = pictureless();
   const autoHeld = readFileSync(autoPath(profile), 'utf8');
   s = await act('activate');
   assert.equal(s.start_screen.phase, 'starting');
