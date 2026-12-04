@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R42 working weather, Source choice and lamp interaction, 4 December
+
+Frozen889bb298/source99d6b10e passes feature/default all-target strict checking, native release and shared Wasm. Its real application-construction frame is655,016B under the unchanged1MiB Windows reserve; cold boot works. Source-null SUV completes the ordinary cab/ownership/Physical drive/Source/menu/fresh/GPU lifecycle1796371667035-26032 (24.51s). Lamp150kg contact, own-light outage, retained pose and paused recovery pass1796372469205-24560 (46.14s). Lamp Eye is obscured by the occupied default car and night/TPV framing limits pole appearance; pedestrian views are included in the next banner scenario. Audio/performance/global acceptance remains open.
+
+Expanded weather route1796373291783-28976 now passes TPV walking, timed entry/exit, streamed Physical traversal, genuine Open-Meteo report, fixed Mist/Changing/Storm, rain/fog pictures, GPU recovery, Source/menu/fresh restore and persisted settings. The previous terminal heading assertion was obsolete: Source main.ts standAtStart selects the street heading and on-foot teleport retains it; saved heading is ignored. The repaired observer matches that contract. Earlier failed receipts stay failed. Exact report/capture data and lightning/output/performance limitations remain in the receipt. The new pending-report/freshness Core case passes1.56s; six host/HTTP cases and earlier Source twelve-mode/five-class cases are reused.
+
+Fire reaches repeated real wall contacts beyond the former finite32 hold, but its pedestrian-clear corridor guard still refuses. Swan navigation reaches actual trees but exhausts the existing local-detour budget. Tier3 setup still cannot finish boarding the moving Original Hatch. These remain unqualified; no blind whole reruns or successful-service claim. The coherent failure receipts are native-r42-practical-20261204 and native-r42-observer-repaired-20261204.
+
+Complete authentic street banners0c7903fe and native credits/source Help actions45c8348b are integrated for the next combined build; their final runtime/platform acceptance is pending. Physics implements Source-sized civilian population with one shared namespace and separate pools; Vehicles completes Police-car ownership/beacons/save; Presentation now owns complete sun/moon caster/receiver shadows. All Stages4–10, secondary browser, performance/audio/platform and source/notices publication gates remain required.
+
 ## R41 combined candidate and startup repair, 4 December
 
 Complete lamp outage/knockdown and sparse actual-contact car ownership are integrated. R41b e7790902/source a6cbcc36 passes feature/default all-target strict checking, native release and shared Wasm compilation. The first combined check found only private carrier import/input adaptations; those are repaired and their failed receipt remains preserved. Actual dented Taxi adoption, both Source constructor cases covering all five classes, and the twelve kind/fixed weather combinations now execute successfully. A zero-test constructor filter is recorded separately and corrected using the same compiled carrier.
