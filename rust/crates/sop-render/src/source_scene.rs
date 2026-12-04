@@ -1664,7 +1664,7 @@ impl Renderer {
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
         if let (Some((m, mt, frame, _)), Some(families)) = (mirror, mirror_families.as_ref()) {
-            self.encode_mirror(&mut encoder, source, m, mt, frame, families, packet, MirrorFacades { stone, display, windows, masonry, metals, finish, paint, shop_signs }, &mut stats);
+            self.encode_mirror(&mut encoder, source, m, mt, frame, families, packet, MirrorFacades { stone, display, windows, masonry, metals, finish, paint, shop_signs }, &mut stats)?;
         }
         {
             let bg = packet.background;
@@ -2319,8 +2319,8 @@ impl Renderer {
  /// project through their own uniforms (facade StoneTransforms, signal View)
  /// read the reflected copies the mirror owner wrote, never the scene's.
  #[allow(clippy::too_many_arguments, reason = "the scene pass's resolved owners, passed through unchanged")]
- fn encode_mirror(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,mt:&crate::source_mirror::MirrorTarget,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats){
-  let Some(shared)=self.shared_atmosphere.as_ref().map(|a|&a.bind) else{return;};
+ fn encode_mirror(&self,encoder:&mut wgpu::CommandEncoder,source:&ReadySourceScene,m:&crate::source_mirror::ReadyMirror,mt:&crate::source_mirror::MirrorTarget,frame:&crate::source_mirror::MirrorFrame,families:&crate::source_mirror::FamilyUploads,packet:&SourceFramePacket,kits:MirrorFacades<'_>,stats:&mut DrawStats)->Result<()>{
+  let shared=self.shared_atmosphere.as_ref().map(|a|&a.bind).context("mirror shared atmosphere owner absent")?;
   let vp=frame.view_projection;let mut d=DrawStats::default();let(mut facades,mut culled,mut typed_draws)=(0u64,0u64,0u64);
   let MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs}=kits;
   let binds=m.binds();
@@ -2396,6 +2396,7 @@ impl Renderer {
   }
   stats.mirror_passes=1;stats.mirror_facade_draws=facades;stats.mirror_culled=culled;stats.mirror_triangles=d.triangles;
   stats.mirror_typed_facade_draws=typed_draws;stats.mirror_lamp_glows=d.street_lamp_glows;stats.mirror_cycle_instances=d.city_cycle_instances;
+  Ok(())
  }
  /// Same two independent Hatch owners and cockpit masks as the main pass.
  fn draw_mirror_hatch<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,source:&'a ReadySourceScene,glass:bool,d:&mut DrawStats)->Result<bool>{
