@@ -27,7 +27,9 @@ pub struct Input {
     rain: u32,
     snow: u32,
     mist: crate::mist_sheets::Input,
+    pub(crate) volume:Option<crate::local_mist::Input>,
 }
+#[derive(Clone,Copy)]
 pub struct View {
     pub camera: sop_core::Camera,
     pub extent: [u32; 2],
@@ -38,13 +40,17 @@ pub struct View {
     pub cover: [f64; 4],
 }
 impl Input {
+    pub fn with_local_mist(mut self,v:&View,amount:f64,sky:&crate::atmosphere::SourceSkyFrame,epoch:u32,bank:Option<(u64,u32)>)->Result<Self>{
+        let camera=crate::CameraUniform::new(v.camera,v.extent[0]as f32/v.extent[1]as f32);
+        ensure!(self.view_projection==camera.view_projection&&self.eye==camera.eye&&self.extent==v.extent&&self.values[5][3]==v.time as f32,"local mist same weather camera/extent/time");self.volume=bank.map(|(token,count)|crate::local_mist::Input::new(v,amount,sky,epoch,token,count)).transpose()?;Ok(self)}
     pub fn with_mist_origin(mut self, origin: Option<([f64; 3], f64)>) -> Result<Self> {
         self.mist.origin(origin)?;
         Ok(self)
     }
     pub fn mist_sheets(&self) -> u32 {
-        self.mist.sheets
+        if self.volume.is_some(){0}else{self.mist.sheets}
     }
+    pub fn local_mist_banks(&self)->Option<u32>{self.volume.map(|v|v.count)}
     pub fn counts(&self) -> [u32; 2] {
         [self.rain, self.snow]
     }
@@ -162,6 +168,7 @@ impl Input {
         let exposed = !v.street || v.cover[3] > 0.;
         let camera = crate::CameraUniform::new(v.camera, v.extent[0] as f32 / v.extent[1] as f32);
         Ok(Self {
+            volume:None,
             view_projection: camera.view_projection,
             eye: camera.eye,
             extent: v.extent,
@@ -185,6 +192,7 @@ pub(crate) struct Ready {
     samples: u32,
     pipelines: [wgpu::RenderPipeline; 2],
     mist: crate::mist_sheets::Ready,
+    pub(crate) volume:Option<crate::local_mist::Ready>,
     bind: wgpu::BindGroup,
     uniform: wgpu::Buffer,
     _seeds: wgpu::Buffer,
@@ -214,7 +222,7 @@ impl Ready {
         atmosphere: &'a wgpu::BindGroup,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
-        self.mist.draw(p, input.mist, atmosphere, stats);
+        if input.volume.is_none(){self.mist.draw(p, input.mist, atmosphere, stats);}
         self.mist.bind_shared(p,atmosphere);
         p.set_bind_group(1, &self.bind, &[]);
         if input.rain > 0 {
@@ -373,7 +381,7 @@ impl crate::Renderer {
                 },
             ],
         });
-        let shader=shader()?;let mist=crate::mist_sheets::Ready::new(self,samples)?;
+        let shader=shader()?;let mist=crate::mist_sheets::Ready::new(self,samples)?;let volume=crate::local_mist::Ready::new(self,samples)?;
         let atmosphere=self.shared_atmosphere.as_ref().context("weather lamp atmosphere absent")?;
         let pipeline_layout = self
             .device
@@ -456,7 +464,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             samples,
             pipelines,
-            mist,
+            mist,volume,
             bind,
             uniform,
             _seeds: seeds,

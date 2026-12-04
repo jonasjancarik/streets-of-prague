@@ -4,6 +4,8 @@ fn source_particle_shader_and_complete_street_admission() -> Result<()> {
     for code in [
         sop_render::precipitation::shader()?,
         sop_render::precipitation::MIST_WGSL.to_owned(),
+        sop_render::local_mist::shader(1)?,
+        sop_render::local_mist::shader(4)?,
     ] {
         let module = wgpu::naga::front::wgsl::parse_str(&code)
             .map_err(|e| anyhow::anyhow!(e.emit_to_string(&code)))?;
@@ -77,6 +79,11 @@ fn actual_source_weather_and_shelter_control_particle_counts() -> Result<()> {
             time: 30.,
             cover: [-36., -36., 72., ready],
         };
+        let actual=view(true,1.);let base=Input::from_source(actual,w,&sky)?;
+        let volume=base.with_local_mist(&actual,w.mist,&sky,7,Some((1,49)))?;
+        assert_eq!(volume.mist_sheets(),0);assert_eq!(volume.local_mist_banks(),Some(49));
+        let mut stale=actual;stale.camera.eye[0]+=1.;assert!(base.with_local_mist(&stale,w.mist,&sky,7,Some((1,49))).is_err());
+        assert!(base.with_local_mist(&actual,w.mist,&sky,7,Some((1,170))).is_err());
         assert_eq!(
             Input::from_source(view(true, 0.), w, &sky)?.mist_sheets(),
             match kind {

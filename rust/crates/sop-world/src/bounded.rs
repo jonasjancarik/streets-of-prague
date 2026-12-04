@@ -1130,6 +1130,11 @@ impl World {
         }) { return None; }
         let h=self.base_ground_on(x,y,None); h.is_finite().then_some(h)
     }
+    /// WeatherFx mistGround/mistWater: actual Source pre-kerb terrain, with
+    /// the authenticated water side selected at a quay. Missing is explicit.
+    pub fn weather_terrain(&self,x:f64,y:f64,on_water:bool)->Option<f64>{
+        self.lamp_terrain(x,y)?;let h=self.base_ground_on(x,y,on_water.then_some(1));h.is_finite().then_some(h)
+    }
     /// Source lowestBridge: smallest positive level ID among actual masked
     /// bridge samplers. A missing declared grid is pending, not NoDeck.
     pub fn lamp_deck(&self, x:f64,y:f64)->Result<Option<f64>> {
