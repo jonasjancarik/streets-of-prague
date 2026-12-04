@@ -63,6 +63,8 @@ mod native_four_wheel_scene;
 mod native_bus_restore;
 mod native_startup_stock;
 mod native_startup_stock_main;
+mod native_start_screen;
+mod native_start_screen_main;
 mod native_game_hud;
 mod native_minimap;
 mod native_masonry_main;
@@ -455,6 +457,11 @@ struct Options {
     #[arg(long, default_value_t = 30.)]
     seconds: f64,
     /// FIFO is gameplay pacing; immediate measures throughput and must be supported.
+    /// Source start/continue/new-game screen: `auto` shows it on ordinary
+    /// interactive launches (not scripted/test API/capture/benchmark/--resume);
+    /// `on` opts a scenario in to the same keys; `off` keeps the direct start.
+    #[arg(long,default_value="auto",value_parser=["auto","on","off"])]
+    start_screen: String,
     #[arg(long,default_value="fifo",value_parser=["fifo","immediate"])]
     present: String,
     /// Timer calibration only; repeats identical world draws without changing gameplay.
@@ -554,6 +561,10 @@ enum Event {
     BoatsPrepared(Box<native_boats::Completed>),
     BusCaptionPrepared(Box<native_bus_captions::Completed>),
     MenuLoadRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
+    /// Start screen: Source `auto` slot card (read-only worker).
+    StartSaveRead(sop_app::start::Saved),
+    /// Start screen Continue: the same worker read/admission as the in-game Load.
+    StartContinueRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
     MenuLoadWritten(
         u64,
         Result<Arc<sop_app::persistence::SaveData>, saves::load::Error>,
@@ -796,6 +807,7 @@ struct App {
     first_person_receipt: Option<native_audio_preferences::Persistence>,
     /// Pause-menu Settings (shared sop_app view-model), nested under the menu.
     settings_panel: sop_app::settings::Panel,
+    start: native_start_screen::Flow,
     settings_receipt: Option<native_audio_preferences::Persistence>,
     /// Source motionBlurOn() as applied to the driving motion-blur owner; None
     /// while no such owner exists this run (the Settings row is then a gate).
@@ -1677,41 +1689,7 @@ impl App {
                 Action::Difficulty => {self.audio_preferences.cycle_difficulty();self.pause_menu.report_difficulty(self.audio_preferences.difficulty());},
                 Action::AudioSettings => self.settings_action(AudioSettingsAction::Toggle)?,
                 Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);}},
-                Action::Language => {
-                    use native_pause_menu::language::{Lang, Receipt, next};
-                    let language = next(self.pause_menu.status().language);
-                    self.pause_menu.set_language(language);
-                    self.saved_games.set_language(language);
-                    self.audio_settings.set_language(language);
-                    self.first_person_settings.set_language(language);
-                    self.settings_panel.set_language(language);
-                    self.transfer.set_language(language);
-                    if let Some(runtime)=&mut self.missions
-                        && let Err(error)=runtime.set_language(u64::from(self.scene_epoch),language) {
-                        tracing::warn!(%error,"phone language update unavailable");
-                    }
-                    // Source language selection applies in memory even when
-                    // its independent canonical preference cannot be written.
-                    let receipt = match self.audio_preferences.profile_mode() {
-                        native_audio_preferences::ProfileMode::Disabled => Receipt::SessionOnly,
-                        native_audio_preferences::ProfileMode::Unavailable => Receipt::WriteFailed,
-                        native_audio_preferences::ProfileMode::Ready => {
-                            let value = match language {
-                                Lang::En => "en",
-                                Lang::Cs => "cs",
-                            };
-                            match sop_app::persistence::Storage::set_item(
-                                self.audio_preferences.radio_store(),
-                                "lang",
-                                value,
-                            ) {
-                                Ok(()) => Receipt::Stored,
-                                Err(_) => Receipt::WriteFailed,
-                            }
-                        }
-                    };
-                    self.pause_menu.report_language(receipt);
-                }
+                Action::Language => self.switch_language(),
                 Action::Settings => self.settings_panel.open(),
                 Action::Quit => self.request_exit(event_loop),
                 Action::Ignored | Action::Consumed => {}
@@ -4420,6 +4398,8 @@ impl App {
             "cannot save during death or hospital placement"
         );
         let mvp = self.mvp.as_ref().context("game is not ready")?;
+        // An unplayed scene under the start screen never replaces the auto slot.
+        anyhow::ensure!(!self.start.holds(), "the start screen holds an unplayed scene");
         anyhow::ensure!(
             self.started.is_some() && !(self.pending_restore.is_some() || self.cold_startup.is_some()),
             "game is preparing or restoring"
@@ -4546,6 +4526,7 @@ impl App {
             || self.options.foundation
             || self.started.is_none()
             || (self.pending_restore.is_some() || self.cold_startup.is_some())
+            || self.start.holds()
         {
             event_loop.exit();
             return;
@@ -4573,6 +4554,8 @@ impl App {
             && self.recovery.pending.is_none()
     }
     fn maybe_prepare_restore(&mut self) {
+        // The start screen holds the unpublished startup scene until its choice.
+        if self.start.holds() {return;}
         if self.cold_startup.is_some(){if let Err(error)=self.maybe_commit_cold_startup(){self.failure=Some(format!("Source startup: {error:#}"));}return;}
         // Candidate construction may finish after Ready. Its retained Source
         // population must finish before the single auto-write can start; only
@@ -5869,6 +5852,7 @@ impl App {
         record["audio_preferences"] = self.audio_preferences_status();
         record["first_person_settings"] = self.first_person_status();
         record["settings"] = self.settings_status();
+        record["start_screen"] = self.start_screen_status();
         record["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
         record["vehicle_damage"] = self.vehicle_damage_status();
         record["adapter"] = format!("{:?}", r.adapter.get_info()).into();
@@ -6394,6 +6378,37 @@ impl App {
         if self.exit_requested {
             return;
         }
+        // Source start screen: the keyboard and controller panel keys reach it
+        // first; nothing else (play, F1/F10/F11, pause) acts underneath.
+        if self.start.screen.is_open() {
+            if state == ElementState::Pressed && !repeat {
+                use sop_app::mvp::StartScreenAction as A;
+                if key == KeyCode::Escape && self.start.screen.phase() == sop_app::start::Phase::Starting {
+                    // As before the screen: Escape while the game prepares quits.
+                    self.request_exit(event_loop);
+                    return;
+                }
+                let action = match key {
+                    KeyCode::ArrowUp => Some(A::Up),
+                    KeyCode::ArrowDown => Some(A::Down),
+                    KeyCode::ArrowLeft => Some(A::Left),
+                    KeyCode::ArrowRight => Some(A::Right),
+                    KeyCode::Enter | KeyCode::Space => Some(A::Activate),
+                    KeyCode::Escape | KeyCode::Backspace => Some(A::Back),
+                    KeyCode::KeyL => Some(A::Language),
+                    _ => None,
+                };
+                if let Some(action) = action
+                    && let Err(error) = self.start_screen_action(action)
+                {
+                    tracing::warn!(%error, "start screen input unavailable");
+                }
+            }
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+            return;
+        }
         if self.menu_loading {
             return;
         }
@@ -6725,7 +6740,8 @@ impl App {
         focused: bool,
         dt: f64,
     ) {
-        let panel = self.navigation_map.active() || self.metro_trip.active() || self.pause_menu.is_open()
+        let start = self.start.screen.is_open();
+        let panel = start || self.navigation_map.active() || self.metro_trip.active() || self.pause_menu.is_open()
             || self.controls_help.is_open()
             || self.audio_settings.is_open()
             || self.first_person_settings.is_open()
@@ -6734,10 +6750,11 @@ impl App {
         let frame = self.pad.poll(
             raw,
             focused
-                && self.mvp.is_some()
                 && !self.exit_requested
-                && !self.menu_loading
-                && !(self.pending_restore.is_some() || self.cold_startup.is_some()),
+                && (start
+                    || (self.mvp.is_some()
+                        && !self.menu_loading
+                        && !(self.pending_restore.is_some() || self.cold_startup.is_some()))),
             panel,
             self.game.view != View::Overhead,
             dt,
@@ -7500,7 +7517,11 @@ impl App {
         if self.options.boats&&let Err(e)=self.boats.picture(&mut gpu.renderer,self.camera.unwrap(),render_detail){self.boats.gpu_error=Some(format!("{e:#}"));}
         if self.options.funiculars&&let Err(e)=self.funicular.picture(&mut gpu.renderer,&world,self.progress.clock.t,self.camera.unwrap(),render_detail){self.funicular.gpu_error=Some(format!("{e:#}"));}
         let c = &g.car;
-        if self.controls_help.is_open() {
+        if self.start.screen.is_open() {
+            let ready = self.mvp.is_some() && self.started.is_some();
+            let rows = self.start.screen.rows(ready);
+            gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+        } else if self.controls_help.is_open() {
             gpu.renderer.hud(self.controls_help.rows(),gpu.config.width,gpu.config.height);
         } else if self.navigation_map.active() {
             let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);
@@ -7898,6 +7919,7 @@ impl App {
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["first_person_settings"] = self.first_person_status();
             value["settings"] = self.settings_status();
+            value["start_screen"] = self.start_screen_status();
             value["controls_help"] = self.controls_help.status();
             value["source_links"]=self.source_links.status();
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
@@ -8358,6 +8380,11 @@ impl App {
                     error = Some(e.to_string());
                 }
             }
+            Command::StartScreen { action } => {
+                if let Err(e) = self.start_screen_action(action) {
+                    error = Some(format!("{e:#}"));
+                }
+            }
             Command::Settings { action } => {
                 if let Err(e) = self.settings_panel_action(action) {
                     error = Some(format!("{e:#}"));
@@ -8445,7 +8472,13 @@ impl App {
                 Ok(false) => error = Some("interaction blocked, too far away or moving".into()),
                 Err(e) => error = Some(format!("{e:#}")),
             },
-            Command::Pause { value } => self.game.paused = value.unwrap_or(!self.game.paused),
+            Command::Pause { value } => {
+                if self.start.holds() {
+                    error = Some("the start screen holds the pause".into());
+                } else {
+                    self.game.paused = value.unwrap_or(!self.game.paused);
+                }
+            }
             Command::Place{..} if self.player_air.active()||self.player_air.pending()||self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()||self.boats.active())=>{error=Some("Leave the vehicle before replacing the player".into());},
             Command::Reset if self.player_air.active()||self.player_air.pending()||self.tram_service.active()||self.bus_service.active()||(self.funicular.active()||self.ferries.active()||self.boats.active())=>{error=Some("Leave the vehicle before resetting".into());},
             Command::Reset => {
@@ -8752,6 +8785,11 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("resume failed: {error:#}"));
                 }
             }
+            Event::StartSaveRead(saved) => {
+                self.start.screen.saved_read(saved);
+                if let Some(window) = &self.window { window.request_redraw(); }
+            }
+            Event::StartContinueRead(serial, result) => self.start_continue_read(serial, result),
             Event::MenuLoadRead(serial, result) => {
                 if !self.menu_loading || serial != self.menu_load_serial {
                     return;
@@ -9646,6 +9684,7 @@ impl ApplicationHandler<Event> for App {
                 if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
+                self.start_screen_frame();
                 self.maybe_prepare_hospital();
                 let sim_at = Instant::now();
                 let sim_clock = self.profiler.clock();
@@ -10449,6 +10488,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         first_person_settings: Default::default(),
         first_person_receipt: None,
         settings_panel: Default::default(),
+        start: Default::default(),
         settings_receipt: None,
         settings_motion_blur: None,
         reduced_motion: native_reduced_motion::read(),
@@ -10627,6 +10667,22 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     }
     // Source post.ts reads motionBlur once at start; the owner gets it before play.
     app.apply_motion_blur();
+    // Source start screen on ordinary interactive launches; harnesses keep
+    // their direct start unless they opt in with --start-screen on.
+    let launch = native_start_screen::Launch {
+        scripted: app.options.scripted,
+        test_api: app.options.test_port.is_some(),
+        frames: app.options.frames > 0,
+        capture: app.options.capture.is_some(),
+        benchmark: app.options.benchmark.is_some(),
+        metrics: app.options.metrics_out.is_some(),
+        lifecycle: app.options.lifecycle_smoke,
+        foundation: app.options.foundation,
+        resume: app.options.resume.is_some(),
+    };
+    if native_start_screen::wanted(&app.options.start_screen, launch).map_err(anyhow::Error::msg)? {
+        app.open_start_screen().context("start screen")?;
+    }
     if app.options.stream && app.options.traffic && app.options.crowd {
         app.install_mission_seed(Ok(saves::mission::Seed::fresh()),u64::from(app.scene_epoch))
             .context("mission startup")?;
