@@ -60,6 +60,7 @@ pub enum SpawnOutcome {
 }
 #[derive(Debug)]
 pub struct SpawnSampler {
+    identity: std::sync::Arc<()>,
     edges: Vec<Arc<DriveEdge>>,
     weights: Vec<f64>,
     total: f64,
@@ -108,6 +109,7 @@ impl SpawnSampler {
             return Err(NetworkError::Invalid("traffic spawn weight"));
         }
         Ok(Self {
+            identity: std::sync::Arc::new(()),
             edges,
             weights,
             total,
@@ -227,6 +229,16 @@ pub fn lorry_road(e: &DriveEdge) -> bool {
     let p = e.path().at(e.path().length() / 2.);
     crate::interaction::distance(p.x + 3205., p.y - 3097.) > 6500.
 }
+/// One actual Source spawn attempt; no constructor or city lease is cloned.
+pub struct SpawnCursor {
+    owner: crate::network::DriveGraphIdentity,
+    sampler: std::sync::Arc<()>,
+    attempts:u8,
+    pending:Option<(Arc<DriveEdge>,f64,&'static str,bool)>,
+    finished:bool,
+}
+impl SpawnCursor {pub fn new(g:&DriveGraph,sampler:&SpawnSampler)->Self{Self{owner:g.identity(),sampler:sampler.identity.clone(),attempts:0,pending:None,finished:false}}}
+pub enum SpawnProgress {Ready(SpawnCandidate),Waiting(Point),Empty}
 #[derive(Debug)]
 pub struct SpawnCandidate {
     edge: Arc<DriveEdge>,
@@ -275,7 +287,14 @@ enum CabinProvenance {
     /// Police.take has released this actual crew and recorded its first theft.
     /// Kept with the linear car owner through entry/cancel/return, never saved.
     SourcePoliceTaken,
+    RefuseDriverPending,
+    SourceRefuseDriverReleased,
 }
+#[path="traffic/refuse.rs"]
+mod refuse;
+mod refuse_constructor;
+pub use refuse_constructor::{RefuseConstruction,RefusePublishError,StagedRefuse};
+pub use refuse::{RefuseCart,RefuseDriver,RefuseFrame};
 #[path = "traffic/bus_takeover.rs"]
 mod bus_takeover;
 #[path = "traffic/ambulance_factory.rs"]
@@ -499,6 +518,7 @@ pub struct Agent {
     kerb:Option<Kerb>,
     bus:Option<crate::buses::Run>,
     hired:bool,
+    refuse:Option<refuse::Collection>,
 }
 impl Agent {
     pub fn bus(&self)->Option<&crate::buses::Run>{self.bus.as_ref()}
@@ -594,14 +614,19 @@ impl Traffic {
         agent.vehicle.cabin = CabinProvenance::Unknown;
         Some(agent.vehicle)
     }
-    /// Pure source spawn phase through the last expression before new Car().
-    pub fn prepare_candidate(
-        &self,
-        g: &DriveGraph,
-        sampler: &SpawnSampler,
-        r: &mut dyn FnMut() -> f64,
-        avoid: &mut impl FnMut(Point, &DriveEdge, f64) -> bool,
-    ) -> Result<Option<SpawnCandidate>, NetworkError> {
+    /// Existing synchronous Source callers use the same retained selection loop.
+    pub fn prepare_candidate(&self,g:&DriveGraph,sampler:&SpawnSampler,r:&mut dyn FnMut()->f64,avoid:&mut impl FnMut(Point,&DriveEdge,f64)->bool)->Result<Option<SpawnCandidate>,NetworkError>{
+        let mut cursor=SpawnCursor::new(g,sampler);
+        match self.advance_candidate(g,sampler,&mut cursor,r,&mut |p,e,s|Ok(Some(avoid(p,e,s))))? {
+            SpawnProgress::Ready(candidate)=>Ok(Some(candidate)),
+            SpawnProgress::Empty=>Ok(None),
+            SpawnProgress::Waiting(_)=>Err(NetworkError::Invalid("synchronous Source spawn unexpectedly held")),
+        }
+    }
+    /// Pause exactly before Source avoid classification. The selected edge,
+    /// station and consumed RNG prefix remain opaque until actual Ground is ready.
+    pub fn advance_candidate(&self,g:&DriveGraph,sampler:&SpawnSampler,cursor:&mut SpawnCursor,r:&mut dyn FnMut()->f64,avoid:&mut impl FnMut(Point,&DriveEdge,f64)->Result<Option<bool>,NetworkError>)->Result<SpawnProgress,NetworkError>{
+        if cursor.finished||!g.owns_identity(&cursor.owner)||!std::sync::Arc::ptr_eq(&sampler.identity,&cursor.sampler){return Err(NetworkError::Invalid("retained Source spawn cursor owner"));}
         // Both sealed collections were admitted atomically under one owner.
         // Their first handle proves that owner without rescanning each pass.
         if sampler.edges.first().is_some_and(|e| !g.owns_edge(e))
@@ -612,15 +637,20 @@ impl Traffic {
         {
             return Err(NetworkError::Invalid("foreign traffic graph"));
         }
-        for _ in 0..40 {
+        while cursor.attempts < 40 || cursor.pending.is_some() {
+            let (edge, station, kind, ordinary) = if let Some(probe) = cursor.pending.take() {
+                probe
+            } else {
+            cursor.attempts += 1;
             let Some(edge) = sampler.pick(r)? else {
-                return Ok(None);
+                cursor.finished = true;
+                return Ok(SpawnProgress::Empty);
             };
             if edge.path().length() < 12. {
                 continue;
             }
             let ordinary = sampler.kind == SpawnKind::Ordinary;
-            let bus = matches!(&sampler.kind,SpawnKind::Explicit(k) if k=="bus"||k=="minibus");
+
             let mut kind = match &sampler.kind {
                 SpawnKind::Ordinary => random_type(r)?,
                 SpawnKind::Explicit(k) => BODIES.iter().find(|b| b.kind == k).unwrap().kind,
@@ -636,10 +666,17 @@ impl Traffic {
             {
                 kind = if sample(r)? < 0.6 { "artic" } else { "truck" };
             }
-            let lorry = matches!(kind, "truck" | "artic");
             let station = 4. + sample(r)? * (edge.path().length() - 8.);
+            (edge, station, kind, ordinary)
+            };
+            let bus = matches!(kind,"bus"|"minibus");
+            let lorry = matches!(kind,"truck"|"artic");
             let p = edge.path().at(station);
-            if !avoid([p.x, p.y], &edge, station) {
+            let Some(allowed) = avoid([p.x,p.y], &edge, station)? else {
+                cursor.pending = Some((edge,station,kind,ordinary));
+                return Ok(SpawnProgress::Waiting([p.x,p.y]));
+            };
+            if !allowed {
                 continue;
             }
             if self.agents.iter().any(|a| {
@@ -667,7 +704,8 @@ impl Traffic {
                 None
             };
             let allocation = g.budget().reserve_owned(0, 512)?;
-            return Ok(Some(SpawnCandidate {
+            cursor.finished = true;
+            return Ok(SpawnProgress::Ready(SpawnCandidate {
                 edge,
                 station,
                 kind,
@@ -676,7 +714,8 @@ impl Traffic {
                 _allocation: allocation,
             }));
         }
-        Ok(None)
+        cursor.finished = true;
+        Ok(SpawnProgress::Empty)
     }
     /// Admission resumes exactly before source Car's paint/refit draws. Failed
     /// readiness/capacity consumes neither constructor RNG nor an identity slot.
@@ -874,7 +913,7 @@ impl Traffic {
             notice: None,
             controller: Default::default(),
             kerb:None,
-            bus:None,hired:false,
+            bus:None,hired:false,refuse:None,
         });
         Ok(SpawnOutcome::Spawned(id))
     }
@@ -919,3 +958,5 @@ pub fn traffic_wanted(t: f64) -> Option<u32> {
 }
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod refuse_tests;

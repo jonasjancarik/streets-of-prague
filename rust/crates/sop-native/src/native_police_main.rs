@@ -7,6 +7,7 @@ use sop_world::streaming::{NearbyTiles, TemporaryCpu};
 use std::cell::RefCell;
 #[path="native_police_tracks.rs"]mod tracks;
 pub use tracks::Completed as TrackCompleted;
+pub(crate) use tracks::Source as TrackSource;
 
 #[derive(Default)]
 struct Fade {

@@ -60,70 +60,9 @@ impl AssetSource for Data {
             .await
     }
 }
-#[wasm_bindgen]
-pub struct SourceJob {
-    ticket: Ticket,
-    index: Arc<MapIndex>,
-    sources: Arc<TileSources>,
-    scene: Weak<()>,
-    flag: Arc<AtomicBool>,
-    data: Data,
-    permit: TemporaryCpu,
-    materials:bool,
-}
-#[wasm_bindgen]
-pub struct SourceResult {
-    ticket: Ticket,
-    scene: Weak<()>,
-    permit: TemporaryCpu,
-    result: Result<(PreparedTile, usize)>,
-}
-#[wasm_bindgen]
-impl SourceJob {
-    pub async fn run(self) -> SourceResult {
-        let Self {
-            ticket,
-            index,
-            sources,
-            scene,
-            flag,
-            data,
-            permit,
-            materials,
-        } = self;
-        let cancelled = || flag.load(Ordering::Acquire) || scene.strong_count() == 0;
-        let result = async {
-            ensure!(!cancelled(), "Source job cancelled");
-            let mut bytes = TileBytes::fetch(&data, &index, ticket.tile).await?;
-            if materials {bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;}
-            ensure!(!cancelled(), "Source job cancelled");
-            let tile = bytes
-                .with_source_ground()
-                .with_worker_budget(sop_world::tile_job::physics_budget::WorkerBudget::Maximum)
-                .build_with_sources_and_coverage_and_bins(
-                    index,
-                    Some(sources),
-                    &[],
-                    None,
-                    cancelled,
-                )?;
-            ensure!(!cancelled(), "Source job cancelled");
-            if materials {check_shell(&tile,&tile.world.index)?;}
-            let bytes = tile
-                .cpu_budget_bytes
-                .checked_add(sop_render::Renderer::streamed_page_cpu_bytes(&tile)?)
-                .context("Source retained page accounting")?;
-            Ok((tile, bytes))
-        }
-        .await;
-        SourceResult {
-            ticket,
-            scene,
-            permit,
-            result,
-        }
-    }
-}
+mod job;
+pub use job::{SourceJob,SourceResult};
+use job::{Work,Finished};
 fn check_shell(tile:&PreparedTile,index:&Arc<MapIndex>)->Result<()>{
     let receipt=tile.shell.as_ref().map_err(|e|anyhow::anyhow!("Source material Shell: {e}"))?.as_ref().context("requested Source Shell producer absent")?;ensure!(receipt.owns(index),"Source material Shell owner");Ok(())
 }
@@ -142,7 +81,9 @@ pub(crate) struct State {
     base: String,
     active: Option<(Ticket, Cancel)>,
     upload: Option<Upload>,
-    _retained: TemporaryCpu,
+    _retained: Arc<TemporaryCpu>,
+    pub physics:Option<crate::rapier::State>,
+    cold_wait:bool,
     pub actor_gpu: usize,
     pub holds: u64,
     restore_target: Option<[f64; 2]>,
@@ -153,9 +94,9 @@ pub(crate) struct State {
 }
 impl Drop for State {
     fn drop(&mut self) {
-        if let Some((_, c)) = &self.active {
-            c.stop();
-        }
+        if let Some((_, c)) = &self.active { c.stop(); }
+        // Scene owns real World Arcs; withdraw those before Cache charges drop.
+        self.physics.take();
     }
 }
 impl State {
@@ -164,6 +105,7 @@ impl State {
         assets: &impl AssetSource,
         materials:bool,
         foreground:sop_app::mvp::ForegroundRequest,
+        physics_requested:bool,
     ) -> Result<(Self, sop_app::mvp::Mvp)> {
         ensure!(base.len()<=2048,"Source data URL exceeds bounded host metadata");
         let mut cache = Cache::new(Budget {
@@ -189,6 +131,7 @@ impl State {
             .at([2.7, -184.])
             .context("actual initial Source home")?;
         let sources = Arc::new(TileSources::fetch(&data).await?);
+        let mut physics=if physics_requested{Some(crate::rapier::State::new(&cache,index.clone(),1)?)}else{None};
         cache.reconcile([Demand {
             tile: id,
             priority: 0,
@@ -197,7 +140,7 @@ impl State {
         let ticket = cache.requests()[0];
         let mut tile_bytes=TileBytes::fetch(&data,&index,id).await?.with_source_ground().with_worker_budget(sop_world::tile_job::physics_budget::WorkerBudget::Maximum);
         if materials{tile_bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;}
-        let tile=tile_bytes.build_with_sources(index.clone(),Some(sources.clone()))?;
+        let tile=tile_bytes.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,physics_requested,||false)?;
         if materials{check_shell(&tile,&index)?;}
         let (mvp, tile) = sop_app::mvp::finish_prepared_home_with_foreground(assets, tile,foreground).await?;
         let (foreground_cpu, portable_gpu) =
@@ -231,10 +174,13 @@ impl State {
             .cpu_budget_bytes
             .checked_add(sop_render::Renderer::streamed_page_cpu_bytes(&tile)?)
             .context("Source retained page accounting")?;
-        ensure!(
-            cache.finish_prepared(ticket, Ok((tile, bytes)), cold),
-            "Source initial ticket publication"
-        );
+        ensure!(bytes<=cold.bytes(),"Source initial packet exceeds cold credit");
+        if let Some(state)=physics.as_mut(){
+            let cooked=crate::rapier::cook(&tile,||false)?;
+            state.scene.expect(state.epoch,ticket).map_err(|e|anyhow::anyhow!("Source initial Scene ticket: {e:?}"))?;
+            let token=state.scene.prepare_install(state.epoch,ticket,cooked).map_err(|e|anyhow::anyhow!("Source initial Scene admission: {e:?}"))?;
+            cache.finish_prepared_then(ticket,Ok((tile,bytes)),cold,|admitted|{if admitted{token.publish();}else{drop(token);}});
+        }else{cache.finish_prepared(ticket,Ok((tile,bytes)),cold);}
         ensure!(
             cache
                 .resident(id)
@@ -251,7 +197,8 @@ impl State {
                 base,
                 active: None,
                 upload: None,
-                _retained: shared,
+                _retained: Arc::new(shared),
+                physics,cold_wait:false,
                 actor_gpu,
                 holds: 0,
                 restore_target: None,
@@ -348,6 +295,16 @@ impl State {
             d.priority += 100;
             demand.push(d);
         }
+        if let Some(physics)=self.physics.as_mut(){
+            physics.plan(&self.coverage,game)?;
+            demand.extend(physics.demands());
+            if self.cold_wait{demand.retain(|d|d.required);}
+            // Physics retains only actual body/swept/support Source, independent of
+            // optional camera pages that Cache may truncate. Withdraw Scene
+            // World Arcs before reconcile can release their resident charge.
+            let retiring=self.cache.residents().filter(|r|!physics.demands().any(|d|d.tile==r.ticket.tile)).map(|r|r.ticket).collect::<Vec<_>>();
+            for ticket in retiring {physics.retire(ticket)?;}
+        }
         let retired = self.cache.reconcile(demand)?;
         for t in retired {
             renderer.retire_tile(t);
@@ -363,62 +320,83 @@ impl State {
         Ok(())
     }
     pub fn job(&mut self) -> Result<Option<SourceJob>> {
-        if self.active.is_some() {
-            return Ok(None);
+        if self.active.is_some() {return Ok(None);}
+        let window=web_sys::window().context("Source browser window")?;
+        let constructor=js_sys::Reflect::get(&window,&JsValue::from_str("AbortController")).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
+        let controller=js_sys::Reflect::construct(&constructor.unchecked_into::<js_sys::Function>(),&js_sys::Array::new()).map_err(|e|anyhow::anyhow!("Source AbortController: {e:?}"))?;
+        let signal=js_sys::Reflect::get(&controller,&JsValue::from_str("signal")).map_err(|e|anyhow::anyhow!("Source abort signal: {e:?}"))?;
+        let mut selected=None;
+        self.cold_wait=false;
+        if let Some(physics)=self.physics.as_ref(){
+            // A camera page may already contain the genuine IR. Cook it in the
+            // SAME exclusive job slot before requesting unrelated optional IO.
+            if let Some(r)=self.cache.residents().find(|r|r.payload.as_ref().is_some_and(|p|physics.needs(r.ticket,p))){
+                let tile=r.payload.as_ref().context("Source cook page")?;
+                let source=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("Source physics IR: {e}"))?.as_ref().context("requested Source IR absent")?;
+                let bytes=crate::rapier::cold_bytes(source,tile.cpu_budget_bytes)?;
+                if let Some(permit)=self.cache.reserve_temporary_cpu(bytes){
+                    selected=Some((r.ticket,permit,Work::Cook{source:source.clone(),world_bytes:tile.cpu_budget_bytes}));
+                }else{self.cold_wait=true;return Ok(None);}
+            }
         }
-        let window = web_sys::window().context("Source browser window")?;
-        let constructor = js_sys::Reflect::get(&window, &JsValue::from_str("AbortController"))
-            .map_err(|e| anyhow::anyhow!("Source AbortController: {e:?}"))?;
-        let controller = js_sys::Reflect::construct(
-            &constructor.unchecked_into::<js_sys::Function>(),
-            &js_sys::Array::new(),
-        )
-        .map_err(|e| anyhow::anyhow!("Source AbortController: {e:?}"))?;
-        let signal = js_sys::Reflect::get(&controller, &JsValue::from_str("signal"))
-            .map_err(|e| anyhow::anyhow!("Source abort signal: {e:?}"))?;
-        let mut permit = None;
-        let tickets = self.cache.requests_admitted(0, |cache, _| {
-            permit = cache.reserve_temporary_cpu(COLD);
-            permit.is_some()
-        });
-        let Some(ticket) = tickets.first().copied() else {
-            return Ok(None);
-        };
-        let flag = Arc::new(AtomicBool::new(false));
-        let data = Data {
-            base: crate::browser::FetchAssets(self.base.clone()),
-            signal: Some(signal),
-        };
-        self.active = Some((
-            ticket,
-            Cancel {
-                flag: flag.clone(),
-                controller,
-            },
-        ));
-        Ok(Some(SourceJob {
-            ticket,
-            index: self.index.clone(),
-            sources: self.sources.clone(),
-            scene: Arc::downgrade(&self.scene),
-            flag,
-            data,
-            permit: permit.context("Source admitted loan")?,
-            materials:self.materials_requested,
-        }))
+        if selected.is_none(){
+            let mut permit=None;
+            let mut refused_required=false;
+            let tickets=self.cache.requests_admitted(0,|cache,ticket|{
+                permit=cache.reserve_temporary_cpu(COLD);
+                refused_required|=permit.is_none()&&cache.resident(ticket.tile).is_some_and(|r|r.required());
+                permit.is_some()
+            });
+            let Some(ticket)=tickets.first().copied() else{self.cold_wait=refused_required;return Ok(None);};
+            let install=self.physics.as_ref().is_some_and(|p|p.demands().any(|d|d.tile==ticket.tile));
+            selected=Some((ticket,permit.context("Source admitted loan")?,Work::Build{physics:self.physics.is_some(),install}));
+        }
+        let (ticket,permit,work)=selected.context("Source selected job")?;
+        let flag=Arc::new(AtomicBool::new(false));
+        self.active=Some((ticket,Cancel{flag:flag.clone(),controller}));
+        Ok(Some(SourceJob{ticket,index:self.index.clone(),sources:self.sources.clone(),scene:Arc::downgrade(&self.scene),flag,
+            data:Data{base:crate::browser::FetchAssets(self.base.clone()),signal:Some(signal)},
+            materials:self.materials_requested,epoch:self.physics.as_ref().map(|p|p.epoch),work,scope:self._retained.clone(),permit}))
     }
-    pub fn finish(&mut self, r: SourceResult) -> Result<()> {
-        ensure!(
-            r.scene.ptr_eq(&Arc::downgrade(&self.scene)),
-            "foreign Source scene result"
-        );
-        ensure!(
-            self.active.as_ref().is_some_and(|(t, _)| *t == r.ticket),
-            "foreign Source worker ticket"
-        );
-        self.cache.finish_prepared(r.ticket, r.result, r.permit);
-        self.active = None;
-        Ok(())
+    pub fn finish(&mut self,r:SourceResult)->Result<()> {
+        ensure!(r.scene.ptr_eq(&Arc::downgrade(&self.scene)),"foreign Source scene result");
+        ensure!(self.active.as_ref().is_some_and(|(t,_)|*t==r.ticket),"foreign Source worker ticket");
+        // Declare the guards first: reverse local-drop order also protects all
+        // early `?` paths below, not only the ordinary successful publication.
+        let epoch=r.epoch;let permit=r.permit;let scope=r.scope;let ticket=r.ticket;let build=r.build;let result=r.result;
+        let cancelled=self.active.as_ref().is_some_and(|(_,c)|c.flag.load(Ordering::Acquire))
+            ||epoch!=self.physics.as_ref().map(|p|p.epoch);
+        self.active=None;
+        // The result and any prepared token always die before its actual cold
+        // loan. A cancelled/current build is acknowledged then requeued once.
+        let current=self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket);
+        if cancelled||!current {
+            drop(result);
+            if build {self.cache.finish_prepared(ticket,Err(anyhow::anyhow!("Source job cancelled")),permit);if current{self.cache.retry(ticket.tile);}}
+            else {drop(permit);}
+            drop(scope);return Ok(());
+        }
+        match result {
+            Ok(Finished::Build{tile,bytes,cooked:Some(cooked)})=>{
+                let physics=self.physics.as_mut().context("Source Scene owner absent")?;
+                physics.scene.expect(physics.epoch,ticket).map_err(|e|anyhow::anyhow!("Source Scene ticket: {e:?}"))?;
+                let token=physics.scene.prepare_install(physics.epoch,ticket,cooked).map_err(|e|anyhow::anyhow!("Source Scene admission: {e:?}"))?;
+                let mut installed=false;
+                self.cache.finish_prepared_then(ticket,Ok((tile,bytes)),permit,|admitted|{if admitted{token.publish();installed=true;}else{drop(token);}});
+                if !installed {physics.scene.cancel_expected(physics.epoch,ticket).map_err(|e|anyhow::anyhow!("Source Scene cancelled admission: {e:?}"))?;}
+            },
+            Ok(Finished::Build{tile,bytes,cooked:None})=>{self.cache.finish_prepared(ticket,Ok((tile,bytes)),permit);},
+            Ok(Finished::Cook{source,cooked})=>{
+                let actual=self.cache.resident(ticket.tile).and_then(|r|r.payload.as_ref()).and_then(|p|p.physics.as_ref().ok()).and_then(Option::as_ref).context("Source cook current IR")?;
+                ensure!(Arc::ptr_eq(actual,&source),"Source cook current World/IR owner changed");
+                let physics=self.physics.as_mut().context("Source Scene owner absent")?;
+                physics.scene.expect(physics.epoch,ticket).map_err(|e|anyhow::anyhow!("Source Scene cook ticket: {e:?}"))?;
+                physics.scene.prepare_install(physics.epoch,ticket,cooked).map_err(|e|anyhow::anyhow!("Source Scene cook admission: {e:?}"))?.publish();
+                drop(source);drop(permit);
+            },
+            Err(e)=>{if build{self.cache.finish_prepared(ticket,Err(e),permit);}else{drop(permit);return Err(e);}}
+        }
+        drop(scope);Ok(())
     }
     pub fn cancel(&mut self) {
         if let Some((_, c)) = &self.active {
@@ -545,7 +523,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_ground_streaming","counts":self.cache.counts(),"cold_bytes":COLD,"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu_charge,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"page_upload_pending":self.upload.is_some(),"holds":self.holds,"resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
+        serde_json::json!({"profile":"source_ground_streaming","physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":COLD,"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu_charge,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"page_upload_pending":self.upload.is_some(),"holds":self.holds,"resident_tickets":self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"error":r.error})).collect::<Vec<_>>(),"remaining_native_parity":true})
     }
 }
 

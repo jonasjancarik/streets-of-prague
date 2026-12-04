@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+sop-physics = { path = "crates/sop-physics" }
 sop-core = { path = "crates/sop-core" }
 sop-world = { path = "crates/sop-world" }
 sop-render = { path = "crates/sop-render" }

@@ -627,3 +627,5 @@ pub mod ambulance_service;
 pub mod lamp_banners;
 
 pub mod umbrellas;
+
+pub mod refuse_bins;

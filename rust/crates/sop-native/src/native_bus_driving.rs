@@ -110,7 +110,7 @@ impl App {
         Ok(true)
     }
     pub(crate) fn prepare_bus_eviction(&mut self, dt: f64, cancel: bool) -> Result<bool> {
-        let Some((_, driver)) = &mut self.bus_service.driver else {
+        let Some(driver) = native_refuse_main::driver(&mut self.bus_service,&mut self.refuse) else {
             return Ok(true);
         };
         let pulled = if cancel {
@@ -172,12 +172,11 @@ impl App {
             .map_err(Into::into)
     }
     pub(crate) fn finish_bus_eviction(&mut self) -> Result<()> {
-        let Some((authority, _)) = self.bus_service.driver.take() else {
-            anyhow::bail!("actual bus eviction authority absent")
-        };
-        self.player_vehicle
-            .bus_driver_released(authority)
-            .map_err(|e| anyhow::anyhow!("bus driver owner: {e:?}"))?;
+        if let Some((authority,_))=self.bus_service.driver.take(){
+            self.player_vehicle.bus_driver_released(authority).map_err(|e|anyhow::anyhow!("bus driver owner: {e:?}"))?;
+        }else if let Some((authority,_))=self.refuse.driver.take(){
+            self.player_vehicle.refuse_driver_released(authority).map_err(|e|anyhow::anyhow!("Refuse driver owner: {e:?}"))?;
+        }else{anyhow::bail!("actual Source cab eviction authority absent");}
         let stream = self
             .streaming
             .as_ref()
@@ -224,7 +223,7 @@ impl App {
         let world = GroundView::new(&self.mvp.as_ref().unwrap().world, self.streaming.as_ref());
         let mut published = None;
         self.game.cancel_boarding_with_driver(|_| {
-            let d = &mut self.bus_service.driver.as_mut().unwrap().1;
+            let d = native_refuse_main::driver(&mut self.bus_service,&mut self.refuse).expect("actual Source cab driver");
             match self
                 .city_crowd
                 .as_mut()
@@ -242,7 +241,7 @@ impl App {
             }
         });
         if let Some(id) = published {
-            self.bus_service.last_driver = Some(id?);
+            let id=id?;if self.refuse.driver.is_some(){self.refuse.last_driver=Some(id);}else{self.bus_service.last_driver=Some(id);}
             self.finish_bus_eviction()?;
         }
         self.player_vehicle

@@ -63,6 +63,7 @@ pub mod metro_ride;
 pub mod tram_service;
 pub mod bus_service;
 pub mod heavy_road;
+pub mod refuse_bins;
 pub mod ambulance_service;
 pub mod fire_service;
 pub mod fire_gear;
@@ -204,6 +205,7 @@ pub struct Renderer {
     police_people: [Option<city_avatars::ReadyCityAvatars>; 2],
     fire_people:[Option<city_avatars::ReadyCityAvatars>;2],
     medical_people: [Option<city_avatars::ReadyCityAvatars>;2],
+    refuse_people: [Option<city_avatars::ReadyCityAvatars>;2],
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
     police_cars: Option<police_cars::ReadyPoliceCars>,
     formed_sedan: Option<native_formed_sedan::Installed>,
@@ -222,6 +224,7 @@ pub struct Renderer {
     river_boats:Option<river_boats::Ready>,
     bus_service:Option<bus_service::ReadyBuses>,
     heavy_road:Option<heavy_road::ReadyHeavyRoad>,
+    refuse_bins:Option<refuse_bins::ReadyBins>,
     fire_service:Option<fire_service::ReadyFireEngines>,
     fire_gear:Option<fire_gear::ReadyGear>,
     fire_particles:Option<fire_particles::ReadyParticles>,
@@ -419,6 +422,7 @@ impl Renderer {
             city_avatars: None,
             police_people: [None, None],
             medical_people: [None,None],
+            refuse_people: [None,None],
             fire_people:[None,None],
             near_city_cars: None,
             police_cars: None,
@@ -438,6 +442,7 @@ impl Renderer {
             river_boats:None,
             bus_service:None,
             heavy_road:None,
+            refuse_bins:None,
             ambulance_service:None,
             fire_service:None,
             fire_gear:None,
@@ -1067,7 +1072,7 @@ impl Renderer {
             + self.retained_ground_bag_buffer_bytes()
             + self.retained_stop_sign_buffer_bytes()
             + self.retained_metro_marker_buffer_bytes()
-            + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()+self.retained_heavy_road_buffer_bytes()
+            + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()+self.retained_heavy_road_buffer_bytes()+self.retained_refuse_bin_buffer_bytes()
             + self.funicular_status().map_or(0,|f|f.bytes)+self.retained_ferry_buffer_bytes()+self.retained_boat_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
             + self.retained_furniture_bin_buffer_bytes()

@@ -16,6 +16,13 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
+    // The common Source coordinator compiles in both profiles. An uncompiled
+    // provider never issues a sealed capability, geometry proof or fake receipt.
+    pub fn sealed_placement_stamp(&self,_epoch:u64)->Result<(u64,u64)>{anyhow::bail!("sealed placement requires compiled Rapier R2")}
+    pub fn sealed_car_placement_region_ready(&self,_stamp:(u64,u64),_bounds:[[f64;2];2])->Result<bool>{anyhow::bail!("sealed placement requires compiled Rapier R2")}
+    pub fn sealed_car_placement_clear(&self,_stamp:(u64,u64),_car:&Car,_matrix:[[f64;4];4])->Result<bool>{anyhow::bail!("sealed placement requires compiled Rapier R2")}
+    pub fn prepare_sealed_car_placement(&mut self,_stamp:(u64,u64),_bounds:[[f64;2];2])->Result<bool>{anyhow::bail!("sealed placement requires compiled Rapier R2")}
+
     pub fn retire_player_air(&mut self,_key:sop_core::helicopter::Key)->Result<bool>{Ok(true)}
     pub fn prepare_player_air_body(&mut self,_cache:&Cache<PreparedTile>,_source:&sop_world::models::police_air::PreparedPoliceAir,_body:&sop_world::models::police_air::BodySource)->Result<bool>{Ok(false)}
     pub fn prepare_car_placement(&mut self,_epoch:u64,_bounds:[[f64;2];2])->Result<bool>{Ok(false)}

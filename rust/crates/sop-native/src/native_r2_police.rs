@@ -197,6 +197,7 @@ pub(super) fn begin(
     police: &mut native_police_main::State,
     medical: Option<&mut crate::native_medical::State>,
     fire: Option<&mut crate::native_fire::State>,
+    refuse: Option<&mut dyn crate::native_person_contacts::ExternalPeople>,
     input: &Inputs,
     stamp: (u64, u64),
 ) -> Result<()> {
@@ -205,7 +206,7 @@ pub(super) fn begin(
     let mut n = 0;
     for s in input.iter() {
         if let Key::ExternalPerson(id) = s.key {
-            if medical.as_deref().is_some_and(|m|m.crew().iter().any(|m|m.id()==id))||fire.as_deref().is_some_and(|f|f.crew().iter().any(|f|f.id()==id)){continue;}
+            if refuse.as_deref().is_some_and(|r|r.person(crate::native_person_contacts::ExternalKey{id,owner:crate::native_person_contacts::ExternalOwner::Dustman}).is_some())||medical.as_deref().is_some_and(|m|m.crew().iter().any(|m|m.id()==id))||fire.as_deref().is_some_and(|f|f.crew().iter().any(|f|f.id()==id)){continue;}
             if police
                 .inspector
                 .as_ref()
@@ -235,6 +236,7 @@ pub(super) fn begin(
     }
     if let Some(m)=medical{m.begin_r2_people(input,stamp)?;}
     if let Some(f)=fire{f.begin_r2_people(input,stamp)?;}
+    if let Some(r)=refuse{r.prepare_rigid(stamp,&|id|input.iter().any(|s|s.key==Key::ExternalPerson(id)))?;}
     Ok(())
 }
 #[allow(

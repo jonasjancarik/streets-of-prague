@@ -119,6 +119,7 @@ export async function selfTest(){oldTest();readinessSelfTest();await treeWalkTes
 }
 export async function main(argv,scenario=null){
   assert(scenario===null||scenario.profile==='r2'&&typeof scenario.check==='function'&&typeof scenario.observe==='function','invalid owned observer extension');
+  const renderHz=scenario?.renderHz??5;assert(Number.isInteger(renderHz)&&renderHz>=1&&renderHz<=60,'bounded correctness redraw cadence');
   const observerProfile=scenario?.profile??'r1',checkPhysics=scenario?.check??checkR1;
   const helpCheck=argv.includes('--controls-help-check');
   assert(argv.every(a=>a==='--western-check'||a==='--controls-help-check'||/^--(binary|seed-profile|seed-slot|facade-cache)=.+$/.test(a)),'unsupported R1 observer option');
@@ -151,7 +152,7 @@ export async function main(argv,scenario=null){
   // Semantic refusals are not pending IO: surface them on a held step too.
   // Keep the generic fixed stepper's real ground/preparation retry policy.
   const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true}),step=fixed.step;
-  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,player_air:s.player_air,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach});}
+  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);
       let expected=sceneHomes.get(s.physics.epoch);
@@ -172,7 +173,7 @@ export async function main(argv,scenario=null){
       assert.deepEqual(s.physics.home,expected.home);assert.deepEqual(s.physics.home_rows,expected.rows);mark(label,s);return s;}await sleep(30);
   }throw Error('real source readiness timeout: '+label);}
   async function start(slot){assert(!active);sceneHomes.clear();assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise(r=>server.close(r));
-    const args=['--stream','--rapier-r1',...(scenario?.flags??[]),'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[])];
+    const args=['--stream','--rapier-r1',...(scenario?.flags??[]),'--source-atmosphere','--scripted','--mute','--test-render-hz',String(renderHz),'--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[])];
     const child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}}),a=active={child,args,port,log:'',confirmed:false,exited:false};runs.push(a);
     a.done=new Promise(r=>{child.once('error',e=>{a.exited=true;r({error:String(e)});});child.once('exit',(code,signal)=>{a.exited=true;a.exit={code,signal};r(a.exit);});});
     for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{if(Buffer.byteLength(a.log)+b.length>4*1024*1024){a.overflow=true;child.kill();}else a.log+=b;});a.timer=setTimeout(()=>child.kill(),600000);

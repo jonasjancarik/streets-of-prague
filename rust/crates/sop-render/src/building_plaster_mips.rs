@@ -44,7 +44,7 @@ pub fn validate_limits(l: &wgpu::Limits) -> Result<PreparationPlan> {
             && l.max_sampled_textures_per_shader_stage >= 1
             && l.max_samplers_per_shader_stage >= 1
             && l.max_uniform_buffers_per_shader_stage >= 1
-            && u64::from(l.max_uniform_buffer_binding_size) >= NO_FLIP_BYTES
+            && l.max_uniform_buffer_binding_size >= NO_FLIP_BYTES
             && l.max_buffer_size >= NO_FLIP_BYTES
             && l.max_non_sampler_bindings >= 2
             && l.max_buffers_and_acceleration_structures_per_shader_stage >= 1
