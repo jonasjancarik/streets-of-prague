@@ -4953,7 +4953,7 @@ impl App {
                     renderer.install_source_scene(ready)?;
                     // Spray authenticates the actual installed Source scene.
                     // This same preparation order is reused for GPU recovery.
-                    if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?; }
+                    if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?;renderer.prepare_chimney_smoke(4).await.context("required Source chimney vapour bank")?; }
                     let view_format = config.format.remove_srgb_suffix();
                     anyhow::ensure!(
                         matches!(

@@ -159,6 +159,7 @@ impl App {
             .terrain_height(camera.target[0], -camera.target[2])
             .is_finite()
         {
+            gpu.renderer.clear_chimney_smoke();
             state.pending = true;
             return Ok(packet);
         }
@@ -193,6 +194,7 @@ impl App {
         });
         let view=sop_render::precipitation::View{camera,extent:[extent.width(),extent.height()],street,ground,radius,time:state.time,cover:state.cover};
         let sky=self.sky_state.as_ref().context("weather actual sky")?;
+        if let Some(stream)=&self.streaming{let cold=sop_core::season::Season::at(self.progress.season_day).context("chimney actual season")?.cold;gpu.renderer.stage_chimney_smoke(stream.index(),self.scene_epoch,&view,cold.max(conditions.cover),conditions.storm,sky)?;}
         let volume=if self.options.mist_mode==sop_render::local_mist::Mode::Volume&&conditions.mist>0.01&&gpu.renderer.local_mist_ready(){
             if let (Some(stream),Some((point,radius)))=(&self.streaming,mist_origin){stream.local_mist_packet(self.scene_epoch,[point[0],point[2]],radius,state.time,&gpu.renderer)?}else{None}
         }else{if let Some(stream)=&self.streaming{stream.clear_local_mist();}None};
@@ -222,6 +224,7 @@ impl App {
             .weather
             .borrow()
             .status(self.progress.weather.conditions());
+        status["chimney_smoke"]=serde_json::json!(self.gpu.as_ref().map(|g|g.renderer.chimney_smoke_status()));
         status["spray"]=self.streaming.as_ref().and_then(|s|s.spray.as_ref().map(|p|p.status(self.scene_epoch,s.index()))).unwrap_or(serde_json::Value::Null);
         status["spray_gpu"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.spray_status()));
         status["kind"] = serde_json::json!(self.progress.weather.kind());
