@@ -14,6 +14,8 @@ import {confirmsPort} from './rust-portable-smoke.mjs';
 import {nearestFrontDoor} from './rust-courier-smoke.mjs';
 import {pursuit} from './rust-driving-controls.mjs';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
+import {seedNoonSave} from './rust-smoke-noon.mjs';
+import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms)),hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const read=(p,max=8*1024*1024)=>{assert(statSync(p).size<=max);return readFileSync(p);};
 const json=(p,v)=>{const s=JSON.stringify(v,null,2);assert(Buffer.byteLength(s)<=16*1024*1024);writeFileSync(p,s);};
@@ -28,7 +30,7 @@ export function audit(){
 export async function main(args=process.argv.slice(2)){
  assert(args.every(a=>a.startsWith('--binary=')));const source=audit(),binary=resolve(root,args.find(a=>a.startsWith('--binary='))?.slice(9)??'rust/target/release/sop-native.exe'),binaryHash=hash(read(binary,512*1024*1024));
  const out=join(root,'docs/evidence/rust-lamp-posts',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);const lease=await checkIn('bench','Actual Source lamp post and current-pose recovery');
- let child,done,port,confirmed=false,exited=false,log='',last,error,passed=false,deadline;const trace=[],pictures=[];let driving=null;
+ let child,done,port,confirmed=false,exited=false,log='',last,error,passed=false,deadline;const trace=[],pictures=[];let driving=null,nightSeed=null;
  const body=s=>s.physics.lamp_posts?.active?.find(t=>t.source.origin?.survey?.row===source.id);
  const hit=s=>body(s)?.detached?body(s):null;
  const valid=s=>{assert.equal(s.handling,'physical');assert(!s.error&&!s.failure&&!s.physics.error&&!s.physics.scene?.fault);assert(s.ground_ready&&!s.blocked&&!s.camera_blocked&&s.presentation_error===null&&!s.tile_errors?.length);assert(!s.street_lamps?.source_error&&!s.street_lamps?.view_error,JSON.stringify(s.street_lamps));last=s;return s;};
@@ -42,11 +44,20 @@ export async function main(args=process.argv.slice(2)){
  async function walk(point,tolerance=.2){assert(walkLeg<2);await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:point,goalLevel:0,label:'standing-'+walkLeg++,endpointGap:.25,arrived:s=>Math.hypot(s.game.walker.x-point[0],s.game.walker.y-point[1])<tolerance,guard:valid});return call({op:'status'});}
  async function shot(label,view,target){await call({op:'view',view});let s=await step({handbrake:last.game.driving},12);if(view!=='overhead'){const p=s.game.driving?s.game.car:s.game.walker;await call({op:'orbit',yaw:wrap(Math.atan2(-target[2]-p.y,target[0]-p.x)-p.h),pitch:Math.atan2(target[1]-s.camera.eye[1],Math.hypot(target[0]-s.camera.eye[0],target[2]-s.camera.eye[2]))});await step({handbrake:s.game.driving},12);}const path=join(out,label+'.png');valid(await call({op:'capture',path}));const raw=JSON.parse(read(join(out,label+'.json')));assert(raw.capture_draw.street_lamp_draws>0,'actual Source lamp draw missing');if(label.startsWith('lamp-fallen')||label.includes('recovered'))assert(raw.capture_draw.street_lamp_post_actors>0,'actual retained lamp actor draw missing');assert(read(path).length>1000);pictures.push({label,camera:raw.camera,draw:raw.capture_draw,body:body(raw),lamps:raw.street_lamps});return raw;}
  try{
-  await lease.take();deadline=Date.now()+300000;const server=createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));port=server.address().port;await new Promise(r=>server.close(r));
-  const launch=['--stream','--source-atmosphere','--rapier-r1','--rapier-r2','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--tile','2_1','--at='+source.cold.join(','),'--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,'--test-port',String(port),'--width','960','--height','640'];
+  await lease.take();deadline=Date.now()+300000;
+  async function stop(){await call({op:'shutdown'});await Promise.race([done,sleep(15000).then(()=>{throw Error('owned shutdown timeout');})]);assert(exited&&!error);}
+  async function launchChild(resume){confirmed=false;exited=false;const server=createServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));port=server.address().port;await new Promise(r=>server.close(r));
+  const launch=['--stream','--source-atmosphere','--rapier-r1','--rapier-r2','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--tile','2_1',...(resume?['--resume',resume]:['--at='+source.cold.join(',')]),'--data',join(root,'public/data/ujezd_now'),'--assets',join(root,'public'),'--save-dir',profile,'--test-port',String(port),'--width','960','--height','640'];
   child=spawn(binary,launch,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}});done=new Promise(r=>{child.once('error',e=>{error=e;exited=true;r();});child.once('close',(code,signal)=>{exited=true;if(code!==0&&!error)error=Error('native exit '+code+'/'+signal);r();});});for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{if(Buffer.byteLength(log)+b.length>4*1024*1024){error=Error('owned log bound');child.kill();}else log+=b;});
   const end=Date.now()+20000;while(Date.now()<end&&!confirmed){assert(!exited,log);confirmed=confirmsPort(log,port);if(!confirmed)await sleep(30);}assert(confirmed,'owned native port');
-  let s=await waitFor(s=>s.ready&&s.graphics.ready&&!s.graphics.initializing&&s.ground_ready&&s.physics.ready&&s.physics.r2_ready&&s.street_lamps?.gpu_ready&&s.street_lamps?.frame_input_ready,'cold Source/Scene/draw');assert(!s.game.driving);mark('actual-cold-lamp-source',s);
+  let s=await waitFor(s=>s.ready&&s.graphics.ready&&!s.graphics.initializing&&s.ground_ready&&s.physics.ready&&s.physics.r2_ready&&s.street_lamps?.gpu_ready&&s.street_lamps?.frame_input_ready,'cold Source/Scene/draw');assert(!s.game.driving);return s;}
+  let s=await launchChild();
+  if(!(s.street_lamps.render.on>.5)){
+    const validator=await sourceValidator();nightSeed=await seedNoonSave({out,profile,call,stop});
+    const file=join(profile,'kv-'+Buffer.from('save:hand:1').toString('hex')+'.json'),before=read(file),data=JSON.parse(before),old=structuredClone(data);data.clock=79200;const other=structuredClone(data);delete other.clock;delete old.clock;assert.deepEqual(other,old);assert(validator.upgrade(data),'Source rejects clock-only night input');const after=Buffer.from(JSON.stringify(data));writeFileSync(file,after);nightSeed={...nightSeed,clock:79200,patched_fields:['clock'],noon_sha256:hash(before),after_sha256:hash(after),source_validator_sha256:validator.sha256};json(join(out,'night-source-save-seed.json'),nightSeed);
+    s=await launchChild('hand:1');assert(Math.abs(s.progress.clock-79200)<2);assert(Math.hypot(s.game.walker.x-nightSeed.actor_position[0],s.game.walker.y-nightSeed.actor_position[1])<.001);
+  }
+  assert(s.street_lamps.render.on>.5,'actual Source night input');mark('actual-cold-lamp-source',s);
   await walk(source.road);s=await waitFor(s=>s.street_lamps?.nearest?.some(p=>p?.id===source.id&&!p.down)&&s.street_lamps?.render?.on>.005,'actual Source lamp row/night draw owner');const sample=s.street_lamps.nearest.find(p=>p?.id===source.id);const target=[source.point[0],sample.z+source.head/2,-source.point[1]];
   for(const view of ['third','eye','overhead'])await shot('lamp-standing-'+view,view,target);
   await call({op:'view',view:'eye'});s=await walk(nearestFrontDoor(await call({op:'status'})));s=await call({op:'interact'});for(let n=0;n<360&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);assert(s.game.driving&&!s.game.boarding.play,'ordinary actual Hatch entry');
@@ -67,7 +78,7 @@ export async function main(args=process.argv.slice(2)){
   await call({op:'shutdown'});await Promise.race([done,sleep(15000).then(()=>{throw Error('owned shutdown timeout');})]);assert(!error&&!/panicked|uncaptured GPU error/i.test(log));passed=true;
  }catch(e){error=e;}finally{
   if(child&&!exited){if(confirmed)try{await send({op:'shutdown'},port);}catch{}await Promise.race([done,sleep(3000)]);if(!exited){child.kill();await Promise.race([done,sleep(3000)]);}}
-  assert.equal(hash(read(binary,512*1024*1024)),binaryHash);writeFileSync(join(out,'native.log'),log);if(last)json(join(out,'last.json'),last);json(join(out,'result.json'),{passed:passed&&!error,source,binary,binary_sha256:binaryHash,trace,pictures,driving,fixed_steps:fixed.stats,cleanup_observed:exited,visual_review_required:true,performance_qualified:false,audio_device_qualified:false,audio_output:{qualified:false,reason:'Muted accelerated run: real typed Post mapping/Source contact retained; actual audio output remains a separate checkpoint'},error:error?.stack??null});lease.out();
+  assert.equal(hash(read(binary,512*1024*1024)),binaryHash);writeFileSync(join(out,'native.log'),log);if(last)json(join(out,'last.json'),last);json(join(out,'result.json'),{passed:passed&&!error,source,night_source_save_seed:nightSeed,binary,binary_sha256:binaryHash,trace,pictures,driving,fixed_steps:fixed.stats,cleanup_observed:exited,visual_review_required:true,performance_qualified:false,audio_device_qualified:false,audio_output:{qualified:false,reason:'Muted accelerated run: real typed Post mapping/Source contact retained; actual audio output remains a separate checkpoint'},error:error?.stack??null});lease.out();
  }if(error)throw error;console.log('Passed ordinary Source lamp post; review '+out);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test'))console.log(JSON.stringify(audit()));else await main();}

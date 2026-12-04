@@ -92,7 +92,10 @@ all-device performance claim.
 
 Ignored lane evidence is under `.codex-attachments/` in
 `rust-lamp-post-contact`; source/dependency graphs and prior failed receipts
-are preserved. The real Source CPU cases cover:
+are preserved. After privately merging integration6aa81b32, all five crates'
+strict metadata and the default Native strict metadata pass; both standalone
+physics carriers also passed. No Native release/dependency graph was built.
+The real Source CPU cases cover:
 
 - `actual_ujezd_lamp150_one_body_outage_pose_and_birth_retirement`: actual2_1
   and1_1 source/cook, threshold/damage, same150kg body, root support exclusion,
@@ -110,5 +113,8 @@ The normal scenario starts at`[1.24,-244.6]`, walks to the actual western
 footway`8916155336>8916155339>0`, views lamp1085, returns to its real door,
 boards and drives the real Zborovská approach. It then requires actual
 detachment/outage, same body, TPV/Eye/overhead captures and paused current-pose
-GPU recreation. Main owns its serialized Native run and appearance review;
+GPU recreation. If the real civil clock is daylight, it reuses the established
+owned Source-save clock-only22:00 input and validates that all other fields
+are unchanged before an ordinary resume; it never injects a runtime pose.
+Main owns its serialized Native run and appearance review;
 this lane has made no new device, audio-output or performance acceptance claim.
