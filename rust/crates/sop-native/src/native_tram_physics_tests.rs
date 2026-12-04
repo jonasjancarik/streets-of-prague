@@ -38,7 +38,7 @@ fn actual_source_body(){
     let assets=Arc::new(crate::native_physics::bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
     let mut scene=crate::native_physics::Scene::new(7,owner.prepared.index.clone(),assets,crate::native_physics::Limits{shape_bytes:crate::native_physics::R2_SHAPE_BYTES,..Default::default()}).unwrap();
     scene.configure_r2_budget().unwrap();scene.prepare_r2_original(7,None,&input).unwrap();
-    let mut riders=std::array::from_fn(|_|None);scene.run_r2_without_original(7,None,&input,Default::default(),&mut riders).unwrap();assert_eq!(scene.steps(),1);assert!(scene.status().owned_bytes<=crate::native_physics::R2_OWNER_RECORD_BYTES);
+    let mut riders=Vec::new();scene.run_r2_without_original(7,None,&input,Default::default(),&mut riders).unwrap();assert_eq!(scene.steps(),1);assert!(scene.status().owned_bytes<=crate::native_physics::R2_OWNER_RECORD_BYTES);
     let _=scene.take_r2_prop_impacts(7).unwrap();scene.acknowledge_r2(7).unwrap();drop(scene);
     let sealed=owner.physics.status();let count=input.len();owner.freeze_bodies(at,430.).unwrap();
     for row in input.iter(){let crate::native_physics::actors::Key::Tram(key)=row.key else{panic!("only actual rail groups")};assert_eq!(key.epoch(),7);assert!(owner.bodies.iter().any(|b|b.key.id()==key.id()));}
