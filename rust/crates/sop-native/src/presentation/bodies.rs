@@ -248,6 +248,7 @@ impl<'a> BodyContext<'a> {
                 cycle: None,
                 bus_seat:None,no_source_driver:false,
                 city_four_wheel: Some(ControlledFourWheel {
+                    dents:sop_render::near_city_cars::dents::Dents::from_car(c),
                     external:c.external_motion,
                     id,
                     class: c.four_wheel().unwrap().class,
@@ -404,7 +405,7 @@ fn supported_four_wheel(c: &Car) -> bool {
     c.four_wheel().is_some_and(|p| {
         p.body_style == sop_core::vehicle::BodyStyle::Default
             && match p.class {
-                sop_core::vehicle::FourWheelClass::Sedan => {
+                sop_core::vehicle::FourWheelClass::Sedan | sop_core::vehicle::FourWheelClass::Hatch => {
                     sop_core::traffic::CityVehicle::supported_player_four_wheel(c)
                 }
                 // TYPES.van has no VARIANTS entry: its genuine source identity is None.
@@ -437,6 +438,7 @@ pub enum ControlledRole {
 }
 #[derive(Clone, Copy)]
 pub struct ControlledFourWheel {
+    pub dents:sop_render::near_city_cars::dents::Dents,
     pub external:Option<sop_core::driving::ExternalMotion>,
     pub id: CityActorId,
     pub class: sop_core::vehicle::FourWheelClass,
@@ -455,7 +457,7 @@ pub struct ControlledFourWheel {
 impl ControlledFourWheel {
     pub fn driven_input(self) -> sop_render::near_city_cars::player::DrivenInput {
         sop_render::near_city_cars::player::DrivenInput {
-            external:self.external,
+            dents:self.dents,            external:self.external,
             occupied: self.occupied,
             seated: matches!(self.role, ControlledRole::Seated),
             forward_speed: self.forward_speed,

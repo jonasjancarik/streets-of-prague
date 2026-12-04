@@ -36,6 +36,7 @@ fn pose_layout_entries(capacity: usize) -> [wgpu::BindGroupLayoutEntry; 2] {
         count: None,
     })
 }
+pub mod dents;
 pub mod drivers;
 pub mod player;
 pub mod police;
@@ -60,6 +61,7 @@ impl NearView {
 }
 #[derive(Clone, Copy)]
 pub struct WheelPicture {
+    pub dents:dents::Dents,
     pub external:Option<sop_core::driving::ExternalMotion>,
     pub steering: f64,
     pub travel: [f64; 4],
@@ -68,6 +70,7 @@ pub struct WheelPicture {
 }
 impl WheelPicture {
     fn validate(self) -> Result<()> {
+        self.dents.validate()?;
         ensure!(
             self.steering.is_finite() && self.travel.iter().all(|v| v.is_finite()),
             "nonfinite actual wheel picture"
@@ -115,6 +118,7 @@ struct Tagged {
     class: usize,
     pose: HatchPose,
     external:crate::hatch::ExternalWheels,
+    dents:dents::Dents,
     occupied: bool,
     forward_speed: f64,
 }
@@ -128,6 +132,7 @@ struct Frame {
     tagged: Vec<Tagged>,
     packed: Vec<HatchPose>,
     external:Vec<crate::hatch::ExternalWheels>,
+    dents:Vec<dents::Dents>,
     formed: Vec<crate::formed_sedan::Instance>,
     formed_active: bool,
     formed_coupe_active: bool,
@@ -154,6 +159,7 @@ impl Frame {
             tagged: Vec::with_capacity(MAX_INSTANCES),
             packed: Vec::with_capacity(MAX_INSTANCES),
             external:Vec::with_capacity(MAX_INSTANCES),
+            dents:Vec::with_capacity(MAX_INSTANCES),
             formed: Vec::new(),
             formed_active: false,
             formed_coupe_active: false,
@@ -292,6 +298,7 @@ impl Frame {
                         class,
                         pose: p.pose.context("controlled close pose missing")?,
                         external:p.external,
+                        dents:p.input.dents,
                         occupied: i.occupied,
                         forward_speed: i.forward_speed,
                     });
@@ -340,6 +347,7 @@ impl Frame {
                             shift: if physical { wheels.shift } else { [0.; 4] },
                         },
                         external,
+                        dents: i.wheel_picture.map_or_default(|p|p.dents),
                         occupied: i.occupied,
                         forward_speed: i.forward_speed,
                     });
@@ -386,12 +394,14 @@ impl Frame {
         self.tagged.sort_unstable_by_key(|i| i.class);
         self.packed.clear();
         self.external.clear();
+        self.dents.clear();
         let ranges = std::array::from_fn(|class| {
             let start = self.packed.len() as u32;
             for t in &self.tagged {
                 if t.class == class {
                     self.packed.push(t.pose);
                     self.external.push(t.external);
+                    self.dents.push(t.dents);
                     if collect_formed && CLASSES[class] == FourWheelClass::Sedan {
                         self.formed.push(crate::formed_sedan::Instance {
                             id: t.id,
@@ -444,6 +454,7 @@ impl Frame {
             + self.tagged.capacity() * size_of::<Tagged>()
             + self.packed.capacity() * INSTANCE_BYTES
             + self.external.capacity()*size_of::<crate::hatch::ExternalWheels>()
+            + self.dents.capacity()*size_of::<dents::Dents>()
             + self.formed.capacity() * size_of::<crate::formed_sedan::Instance>()
     }
 }
@@ -464,6 +475,13 @@ fn replace(s: &mut String, old: &str, new: &str) -> Result<()> {
     Ok(())
 }
 pub fn shader(profile: Option<SourceProfile>) -> Result<String> {
+    let mut s=shader_without_dents(profile)?;
+    s.push_str(dents::WGSL);
+    replace(&mut s,"var p=position;var n=normal;var out:Output;","var p=position;var n=normal;var out:Output;\n if hinge.z>=0. {n=dent_normal(p,n,instance);p+=dent_move(p,instance);}")?;
+    replace(&mut s,"p=axle+roll_wheel", "n=dent_normal(axle,n,instance);let bent=dent_wheel(axle,instance);\n  p=axle+bent+roll_wheel")?;
+    Ok(s)
+}
+fn shader_without_dents(profile: Option<SourceProfile>) -> Result<String> {
     let mut s = match profile {
         None => include_str!("../../../../shaders/hatch.wgsl").to_owned(),
         Some(SourceProfile::BaseLightingNoPost) => source_shaders::shader(Family::Hatch)?,
@@ -539,6 +557,10 @@ pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
         attributes: &ATTR,
     }
 }
+fn validate_dent_limits(l:&wgpu::Limits)->Result<()> {
+    let rows=(MAX_INSTANCES*size_of::<dents::Dents>())as u64;
+    ensure!(l.max_storage_buffers_per_shader_stage>=3 && l.max_storage_buffer_binding_size>=rows && l.max_buffer_size>=rows,"near Hatch Source blow storage limits");Ok(())
+}
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     ensure!(
         l.max_storage_buffers_per_shader_stage >= 2
@@ -577,6 +599,7 @@ pub struct ReadyNearCityCars {
     mounts: [[f64; 16]; 8],
     instances: wgpu::Buffer,
     external:wgpu::Buffer,
+    dents:wgpu::Buffer,
     pose_layout: wgpu::BindGroupLayout,
     bind: wgpu::BindGroup,
     material: wgpu::BindGroup,
@@ -597,10 +620,11 @@ impl ReadyNearCityCars {
     pub(crate) fn cockpit_id(&self) -> Option<CityActorId> {
         self.frame.cockpit
     }
+    pub(crate) fn cockpit_hatch(&self)->bool {self.frame.cockpit.is_some_and(|id|self.frame.tagged.iter().any(|t|t.id==id&&CLASSES[t.class]==FourWheelClass::Hatch))}
     pub(crate) fn cockpit_proven(&self, id: CityActorId) -> bool {
         self.frame.cockpit == Some(id)
             && self.frame.player == Some(id)
-            && self.frame.formed_active
+            && (self.frame.formed_active || self.cockpit_hatch())
             && self.frame.status.near > 0
     }
     pub(crate) fn token(&self) -> &Arc<()> {
@@ -629,7 +653,7 @@ impl ReadyNearCityCars {
         s.owns(&self.owner)
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.instances.size()+self.external.size()
+        self.instances.size()+self.external.size()+self.dents.size()
             + self
                 .bodies
                 .iter()
@@ -703,11 +727,14 @@ impl ReadyNearCityCars {
             };
             p.set_vertex_buffer(0, b.vertices.slice(..));
             p.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
-            p.draw_indexed(range.clone(), 0, instances.clone());
-            s.actor_draws += 1;
-            s.near_city_car_draws += 1;
-            s.triangles +=
-                u64::from(range.end - range.start) * u64::from(instances.end - instances.start) / 3;
+            // Hide only the actual occupied Hatch glazing in Eye; retain the
+            // cabin and every other actor, without another binding or draw bank.
+            let own=glazing.then_some(self.frame.cockpit).flatten().and_then(|id|self.frame.tagged.iter().position(|t|t.id==id&&CLASSES[t.class]==FourWheelClass::Hatch)).map(|n|n as u32).filter(|n|instances.contains(n));
+            let spans=own.map_or([instances.clone(),0..0],|n|[instances.start..n,n+1..instances.end]);
+            for span in spans {if span.is_empty(){continue;}
+                p.draw_indexed(range.clone(),0,span.clone());s.actor_draws+=1;s.near_city_car_draws+=1;
+                s.triangles+=u64::from(range.end-range.start)*u64::from(span.end-span.start)/3;
+            }
         }
         if !glazing {
             s.near_city_car_instances += self.frame.status.near as u64;
@@ -790,12 +817,13 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         validate_limits(&self.device.limits())?;
+        validate_dent_limits(&self.device.limits())?;
         ensure!(
             self.city_cars.is_some() && s.bodies().len() == 8,
             "near car original far bank/all classes required"
         );
         ensure!(
-            (s.bytes() + MAX_INSTANCES * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>())) as u64 <= MAX_GPU_BYTES,
+            (s.bytes() + MAX_INSTANCES * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>())) as u64 <= MAX_GPU_BYTES,
             "near car GPU byte budget"
         );
         for b in s.bodies() {
@@ -849,7 +877,7 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("near traffic shared source pose storage"),
-                entries: &pose_layout_entries(MAX_INSTANCES),
+                entries: &{let mut entries=pose_layout_entries(MAX_INSTANCES).to_vec();entries.push(wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((MAX_INSTANCES*size_of::<dents::Dents>())as u64)},count:None});entries},
             });
         let material_layout =
             self.device
@@ -881,13 +909,14 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let external=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("near actual four-wheel readback"),size:(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+        let dents=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("near actual Hatch Source blow rows"),size:(MAX_INSTANCES*size_of::<dents::Dents>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one near traffic pose binding"),
             layout: &pose_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: instances.as_entire_binding(),
-            },wgpu::BindGroupEntry{binding:1,resource:external.as_entire_binding()}],
+            },wgpu::BindGroupEntry{binding:1,resource:external.as_entire_binding()},wgpu::BindGroupEntry{binding:2,resource:dents.as_entire_binding()}],
         });
         let view = texture.create_view(&Default::default());
         let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -974,6 +1003,7 @@ impl Renderer {
             mounts: std::array::from_fn(|i| s.get(CLASSES[i]).unwrap().wheel_mounts),
             instances,
             external,
+            dents,
             pose_layout,
             bind,
             material,
@@ -1129,7 +1159,7 @@ impl Renderer {
                 "simultaneous original/city cockpit selection"
             );
             ensure!(
-                self.formed_sedan.is_some(),
+                self.formed_sedan.is_some() || player.is_some_and(|p|p.input.class==FourWheelClass::Hatch),
                 "city cockpit requires genuine formed Sedan family, not Phong fallback"
             );
             player
@@ -1196,7 +1226,7 @@ impl Renderer {
         if let Some(installed) = &mut self.formed_sedan {
             installed
                 .ready
-                .stage_instances_with_cockpit(&near.frame.formed, view.cockpit)?;
+                .stage_instances_with_cockpit(&near.frame.formed, view.cockpit.filter(|_|player.is_some_and(|p|p.input.class==FourWheelClass::Sedan)))?;
         }
         self.device_loss.check_owner(&self.lighting_owner)?;
         // Every old/far/new cohort is complete before the first GPU write.
@@ -1204,6 +1234,7 @@ impl Renderer {
             self.queue
                 .write_buffer(&near.instances, 0, bytemuck::cast_slice(&near.frame.packed));
             self.queue.write_buffer(&near.external,0,bytemuck::cast_slice(&near.frame.external));
+            self.queue.write_buffer(&near.dents,0,bytemuck::cast_slice(&near.frame.dents));
         }
         if !far.frame.packed.is_empty() {
             self.queue
@@ -1220,10 +1251,10 @@ impl Renderer {
             };
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
-            u.0 += (near.frame.packed.len() * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>())
+            u.0 += (near.frame.packed.len() * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>())
                 + far.frame.packed.len() * super::INSTANCE_BYTES) as u64;
             u.1 +=
-                2*u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
+                3*u64::from(!near.frame.packed.is_empty()) + u64::from(!far.frame.packed.is_empty());
             if formed_frame.is_some() {
                 u.0 += (near.frame.formed.len() * crate::formed_sedan::POSE_BYTES) as u64 + 16;
                 u.1 += 1 + u64::from(!near.frame.formed.is_empty());
@@ -1504,7 +1535,7 @@ mod tests {
         let mut actual = Frame::new();
         commit(&mut old, &[car], view);
         let mut picture = WheelPicture {
-            external:None,
+            dents:Default::default(),external:None,
             steering: -0.3,
             travel: [0.03, 0., 0.01, -0.01],
             doors: [0.; 4],
@@ -1551,7 +1582,7 @@ mod tests {
         let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),1).unwrap();let lease=ids.allocate().unwrap();
         let mut car=instance(lease.id(),FourWheelClass::Van,1.);
         let external=sop_core::driving::ExternalMotion {wheel_count:4,owner:2,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[1.,2.,3.,4.],wheel_steering:[0.1,0.2,0.,0.],wheel_contact:[true;4],suspension_length:[0.2;4],up:1.,sleeping:false};
-        car.wheel_picture=Some(WheelPicture{external:Some(external),steering:0.1,travel:[0.01,0.02,0.03,0.04],doors:[0.2,0.,0.,0.],physical:false});
+        car.wheel_picture=Some(WheelPicture{dents:Default::default(),external:Some(external),steering:0.1,travel:[0.01,0.02,0.03,0.04],doors:[0.2,0.,0.,0.],physical:false});
         let view=NearView{cockpit:None,street:true,reach:30.};let mut frame=Frame::new();commit(&mut frame,&[car],view);
         let actual=frame.external[0];let registration=frame.packed[0].roll[3];
         assert_eq!(frame.packed[0].level,[0.,0.,0.,1.]);assert_eq!(frame.packed[0].shift,[0.;4]);
@@ -1716,6 +1747,9 @@ mod tests {
             assert!(!code.contains("var<uniform> car:Hatch"));
         }
         validate_limits(&wgpu::Limits::default()).unwrap();
+        validate_dent_limits(&wgpu::Limits::default()).unwrap();
+        assert!(validate_dent_limits(&wgpu::Limits{max_storage_buffers_per_shader_stage:2,..Default::default()}).is_err());
+        assert!(validate_dent_limits(&wgpu::Limits{max_storage_buffer_binding_size:(MAX_INSTANCES*size_of::<dents::Dents>())as u64-1,..Default::default()}).is_err());
         assert!(
             validate_limits(&wgpu::Limits {
                 max_storage_buffers_per_shader_stage: 0,

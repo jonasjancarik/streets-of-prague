@@ -47,6 +47,8 @@ impl Ground for Floor {
     }
 }
 #[test]
+fn all_thirteen_source_named_hatches_capture_and_restore_exact_profiles(){captures(FourWheelClass::Hatch,"hatch",13,"Schade|Vima|1.2");}
+#[test]
 fn all_seven_source_named_suvs_capture_undefined_ram_and_restore_exact_profiles() {
     captures(FourWheelClass::Suv, "suv", 7, NAME);
 }
@@ -74,7 +76,7 @@ fn source_named_pickup_keeps_v8_profile_and_actual_undefined_optionals_on_captur
 }
 fn captures(class: FourWheelClass, id: &str, expected: usize, first: &str) {
     let profiles: Vec<_> = vehicle::profiles()
-        .filter(|p| p.class == class && p.variant.as_ref().is_some_and(|v| v.id == id))
+        .filter(|p| p.class == class && p.variant.as_ref().is_some_and(|v| v.id == id || class==FourWheelClass::Hatch))
         .collect();
     assert_eq!(profiles.len(), expected);
     assert_eq!(profiles[0].variant.as_ref().unwrap().name, first);

@@ -76,7 +76,7 @@ mod tests {
     }
     #[test]
     fn only_completed_supported_source_contact_release_seals_linear_vacancy() {
-        with_agent("van", |traffic, id, ids| {
+        for kind in ["van","hatch"] {with_agent(kind, |traffic, id, ids| {
             assert!(!traffic.agents()[0].vehicle().has_empty_cabin());
             let mut v = traffic.detach_after_body_contact(id).unwrap();
             assert!(!v.has_empty_cabin(), "detach is pending, not completed");
@@ -93,6 +93,7 @@ mod tests {
             drop(v);
             assert_eq!(ids.available(), 1);
         });
+        }
     }
     #[test]
     fn generic_detach_two_wheel_and_other_classes_never_gain_contact_vacancy() {
@@ -103,7 +104,7 @@ mod tests {
             drop(v);
             assert_eq!(ids.available(), 1);
         });
-        for kind in ["bike", "hatch"] {
+        for kind in ["bike", "moto"] {
             with_agent(kind, |traffic, id, ids| {
                 let mut v = traffic.detach_after_body_contact(id).unwrap();
                 assert!(!v.complete_source_contact_release());

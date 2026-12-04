@@ -5,7 +5,7 @@ import {actorKey} from './rust-smoke-cycles.mjs';
 const key=id=>actorKey({id}),same=(a,b)=>a&&b&&key(a)===key(b);
 const namedIds=Object.freeze({suv:'suv',estate:'estate',coupe:'flat6',pickup:'v8',taxi:'taxi'});
 const roadProfiles=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles.filter(p=>p.body_style==='default'&&(
- p.class==='sedan'||p.class==='van'&&p.variant===null||Object.hasOwn(namedIds,p.class)&&namedIds[p.class]===p.variant?.id&&(p.class!=='taxi'||p.variant.name==='Schade|Avanta|1.5 T')));
+ p.class==='hatch'||p.class==='sedan'||p.class==='van'&&p.variant===null||Object.hasOwn(namedIds,p.class)&&namedIds[p.class]===p.variant?.id&&(p.class!=='taxi'||p.variant.name==='Schade|Avanta|1.5 T')));
 const profiles=roadProfiles.filter(p=>p.class==='sedan');
 assert.equal(roadProfiles.filter(p=>p.class==='van').length,1,'actual Source base Van catalogue changed');
 assert.equal(profiles.length,15,'actual Source Sedan catalogue changed');
@@ -34,6 +34,7 @@ export function roadState(s,node,profile,previous=null){
  return structuredClone(node);
 }
 export function sedanCollector(){return roadCollector('sedan');}
+export function hatchCollector(){return roadCollector('hatch');}
 export function vanCollector(){return roadCollector('van');}
 export function namedRoadCollector(){return roadCollector(Object.keys(namedIds));}
 function roadCollector(kind){
@@ -88,7 +89,9 @@ export function selfTest(){
   const named=namedRoadCollector();named.inspect(n);named.inspect(n);assert.equal(named.summary().admissions,1);assert.equal(named.summary().samples[0].class,kind);
   assert.equal(sourceRoadProfile({class:kind,variant:null}),undefined);
  }
- assert.equal(sourceRoadProfile({class:'hatch',variant:null}),undefined);
+ assert(sourceRoadProfile({class:'hatch',variant:null}));
+ assert.equal(roadProfiles.filter(p=>p.class==='hatch').length,14);
+ assert.equal(sourceRoadProfile({class:'hatch',variant:{id:'hatch',name:'invented'}}),undefined);
  assert.equal(sourceRoadProfile({class:'bus',variant:null}),undefined);
  assert.equal(sourceRoadProfile({class:'minibus',variant:null}),undefined);
  assert.equal(sourceRoadProfile({class:'taxi',variant:{id:'taxi',name:'Rivière|X'} }),undefined);

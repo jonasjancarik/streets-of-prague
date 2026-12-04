@@ -57,6 +57,7 @@ pub struct Snapshot {
     police_heat:Option<f64>,
 }
 struct NativeCar {
+    source_owned_hatch:bool,
     key: u64,
     type_key: &'static str,
     paint: String,
@@ -226,6 +227,7 @@ impl Session {
                     heading: game.car.h,
                 },
                 Some(NativeCar {
+                    source_owned_hatch:false,
                     key,
                     type_key: "hatch",
                     paint: paint.to_owned(),
@@ -339,7 +341,7 @@ impl WriteJob {
             matches!(
                 c.type_key,
                 "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire"
-            )
+            ) || c.source_owned_hatch
         }) {
             four_wheel::source_optionals(data)?
         } else {

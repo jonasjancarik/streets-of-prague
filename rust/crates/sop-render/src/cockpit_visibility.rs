@@ -76,6 +76,7 @@ impl Renderer {
                 near.cockpit_proven(id),
                 "city cockpit publication/body proof missing"
             );
+            if near.cockpit_hatch(){ensure!(self.hatch.is_some(),"actual Hatch cabin resource removed");return Ok(());}
             let formed = self
                 .formed_sedan
                 .as_ref()

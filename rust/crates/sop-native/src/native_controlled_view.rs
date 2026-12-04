@@ -251,6 +251,7 @@ mod tests {
         assert!(state.adopt(2, motion()).is_err());
         assert_eq!(state.status(), before);
         let body = ControlledFourWheel {
+            dents:Default::default(),
             external:None,
             id: lease.id(),
             class,
