@@ -250,6 +250,7 @@ impl Effects {
     pub fn pending(&self) -> bool {
         self.pending
     }
+    #[allow(dead_code,reason="Existing lower-level Source contact qualification entry remains supported")]
     pub fn take(&mut self, epoch: u64, sequence: u64) -> Result<Batch, Error> {
         self.take_owned(epoch,sequence,None)
     }
@@ -274,6 +275,7 @@ impl Effects {
         clippy::too_many_arguments,
         reason = "One bounded Scene pair and its two genuine presolve motion snapshots"
     )]
+    #[allow(dead_code,reason="Existing lower-level Source contact qualification entry remains supported")]
     pub fn contact(
         &mut self,
         b: &mut Backend,

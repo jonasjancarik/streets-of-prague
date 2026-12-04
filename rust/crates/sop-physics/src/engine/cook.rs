@@ -99,7 +99,7 @@ pub struct CookStats {
 impl Cooked {
     /// Actual converted arrays, before their ownership is consumed by Parry.
     /// Sealed-source workers reserve this overlap beside the escaping tile pin.
-    pub(crate) fn conversion_bytes(source: &Prepared) -> Result<usize, CookError> {
+    pub fn conversion_bytes(source: &Prepared) -> Result<usize, CookError> {
         let hard = CookLimits::default();
         let (mut vertices, mut triangles) = (0usize, 0usize);
         for l in source.layers().iter().filter(|l| l.role() == Role::Solid) {
@@ -130,7 +130,7 @@ impl Cooked {
     /// Only the host's sealed worker uses this with its actual reserved scratch.
     /// Final shapes stay inside remaining Scene capacity; conversion is backed
     /// by the SAME cache's real temporary permit, not an expanded shape cap.
-    pub(crate) fn prepare_with_conversion(
+    pub fn prepare_with_conversion(
         source: &Prepared,
         limits: CookLimits,
         conversion_bytes: usize,

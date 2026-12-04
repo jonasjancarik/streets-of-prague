@@ -25,6 +25,13 @@ impl<T> Cache<T> {
     pub fn finish_prepared(&mut self, ticket: Ticket, result: Result<(T, usize)>, permit: TemporaryCpu) -> bool {
         self.finish_reserved(ticket, result, RetainedPermit { ticket, permit })
     }
+    /// Atomic CPU/Scene handoff. The infallible host commit runs once while
+    /// this exact cold loan still covers any refused external source owner.
+    /// `admitted` is actual payload admission, not merely worker acknowledgement.
+    pub fn finish_prepared_then(&mut self, ticket:Ticket, result:Result<(T,usize)>, permit:TemporaryCpu,
+        on_admitted:impl FnOnce(bool))->bool {
+        self.finish_reserved_then(ticket,result,RetainedPermit{ticket,permit},on_admitted)
+    }
     pub fn reserve_retained_retry(&self, ticket: Ticket) -> Option<RetainedPermit> {
         let e = self.entries.get(&ticket.tile)?;
         if e.ticket != ticket || e.readiness != Readiness::Queued {
@@ -66,16 +73,22 @@ impl<T> Cache<T> {
         result: Result<(T, usize)>,
         reserved: RetainedPermit,
     ) -> bool {
+        self.finish_reserved_then(ticket,result,reserved,|_|{})
+    }
+    fn finish_reserved_then(&mut self,ticket:Ticket,result:Result<(T,usize)>,reserved:RetainedPermit,
+        on_admitted:impl FnOnce(bool))->bool {
         let RetainedPermit {
             ticket: reserved_ticket,
             mut permit,
         } = reserved;
         if reserved_ticket != ticket || !self.owns_temporary_cpu(&permit) {
+            on_admitted(false);
             drop(result);
             drop(permit);
             return false;
         }
         if !self.in_flight.remove(&ticket) {
+            on_admitted(false);
             drop(result);
             drop(permit);
             return false;
@@ -86,6 +99,7 @@ impl<T> Cache<T> {
             .is_none_or(|e| e.ticket != ticket)
         {
             self.stale_results += 1;
+            on_admitted(false);
             drop(result);
             drop(permit);
             return false;
@@ -94,7 +108,7 @@ impl<T> Cache<T> {
         let used = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>() + temporary;
         let e = self.entries.get_mut(&ticket.tile).unwrap();
         e.cpu_rejection = None;
-        match result {
+        let admitted=match result {
             Ok((payload, bytes))
                 if e.payload.is_none()
                     && bytes <= permit.bytes
@@ -109,6 +123,7 @@ impl<T> Cache<T> {
                 permit.bytes -= bytes;
                 let prior = permit.used.fetch_sub(bytes, Ordering::AcqRel);
                 debug_assert!(prior >= bytes);
+                true
             }
             Ok((payload, needed_bytes)) => {
                 e.readiness = Readiness::Failed;
@@ -120,12 +135,15 @@ impl<T> Cache<T> {
                     limit_bytes: self.budget.cpu_bytes,
                 });
                 drop(payload);
+                false
             }
             Err(error) => {
                 e.readiness = Readiness::Failed;
                 e.error = Some(format!("{error:#}"));
+                false
             }
-        }
+        };
+        on_admitted(admitted);
         drop(permit);
         true
     }

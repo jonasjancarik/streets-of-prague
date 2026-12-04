@@ -1,0 +1,14 @@
+[package]
+name = "sop-physics"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[dependencies]
+sop-core.workspace = true
+sop-world.workspace = true
+rapier3d-f64.workspace = true
+anyhow.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
