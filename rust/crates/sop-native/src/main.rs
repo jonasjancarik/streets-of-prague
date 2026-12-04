@@ -31,6 +31,8 @@ mod native_physics_host;
 #[cfg(feature="rapier-physics")]
 mod native_r2_host;
 #[cfg(feature="rapier-physics")]
+mod native_sealed_placement;
+#[cfg(feature="rapier-physics")]
 mod native_r2_police;
 #[cfg(feature="rapier-physics")]
 mod native_ridden_host;
@@ -3866,7 +3868,11 @@ impl App {
             let contact_physics=std::cell::RefCell::new(&mut self.physics);
             #[cfg(feature="rapier-physics")]
             let tram_rigid_contacts=native_r2_host::TramContactsCell(&contact_physics);
-            #[cfg(feature="rapier-physics")] let contact_placement:&dyn native_mission_fetch::PlacementQueries=&tram_rigid_contacts;
+            #[cfg(feature="rapier-physics")]
+            let sealed_placement=if self.options.rapier_r2 {Some(native_sealed_placement::Queries::new(&contact_physics,u64::from(self.scene_epoch))?)}else{None};
+            #[cfg(feature="rapier-physics")]
+            let contact_placement:&dyn native_mission_fetch::PlacementQueries=sealed_placement.as_ref().map_or(&tram_rigid_contacts as &dyn native_mission_fetch::PlacementQueries,|q|q);
+
             #[cfg(not(feature="rapier-physics"))] let contact_placement:&dyn native_mission_fetch::PlacementQueries=&self.physics;
             let figures = self.people_visuals.as_ref().map(|p|&p.assets.figures)
                 .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures));
