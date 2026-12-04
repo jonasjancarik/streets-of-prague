@@ -228,6 +228,11 @@ impl Wanted {
     pub fn heat(&self) -> f64 {
         self.heat
     }
+    /// Source Missions.wanted: raise heat only; preserve live reports, tracking and decay.
+    pub fn want_at_least(&mut self, stars:u8)->Result<(),NetworkError>{
+        if stars==0||stars>5{return Err(NetworkError::Invalid("mission wanted stars"));}
+        self.heat=self.heat.max(f64::from(stars).powi(2)+0.5); Ok(())
+    }
     pub fn stars(&self) -> u8 {
         STARS.into_iter().filter(|v| self.heat >= *v).count() as u8
     }
