@@ -617,7 +617,12 @@ impl NativeMotion {
 
     pub fn preflight_external_contacts(&self,n:usize)->Result<(),Error>{
         if self.fatal.is_some()||self.has_external_contacts()||self.advanced{return Err(Error::Sequence);}
-        if n>self.external_contacts.capacity()||self.limits.events<n||self.loose.len()+self.reserved_returns()+n.min(contact_capacity::HOST_CAR_BODIES)>self.limits.loose{return Err(Error::Limit);}Ok(())
+        // A pair can release only its other City body. Existing loose bodies
+        // and the controlled City's return loan already occupy that same
+        // Source namespace; Original never needs a City loose destination.
+        let occupied=self.loose.len()+self.reserved_returns();
+        let incoming=n.min(contact_capacity::CARS.saturating_sub(occupied));
+        if n>self.external_contacts.capacity()||self.limits.events<n||occupied+incoming>self.limits.loose{return Err(Error::Limit);}Ok(())
     }
 
     pub fn prepare_external_capacity(&mut self)->Result<(),Error>{
