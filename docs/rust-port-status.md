@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R46 ready city and complete service-dent integration, 4 December
+
+Frozen0ec67e85/source1663fda2 passes feature/default strict checks (25.91/18.92s), native release (133.96s) and shared Wasm (2.55s). Actual2400 constructors, one scatter, Source foot publication, lamp frame and complete8MiB family/Scene readiness now work. The first fixed credit then refuses an uninitialized cold-car query bank (1796389138872-12272,28.52s). Rootdda2ad20 initializes that same prepaid bank before the first R2 car is installed; the existing actual Home Bike/Moto cases now reproduce this first-credit order and pass, including unfunded-owner refusal and no query-induced body/step. Whole device acceptance remains failed until the corrected binary; no repeated dependent routes ran.
+
+Complete service dents01b2df05 are integrated: actual Bus/Minibus/Medical/Fire body normals/wheels, Source bus donor/SELF seat attachment, owned cabin/restore guards and current draw rows. Actual Source rigid captions/VR_CAB stay rigid. The ordinary8-class dented-cabin gate is corrected behind its prepared-body guard. Current configured Source2400/1200/Police/service views, real metadata publication, learned route and retained birth coexist at129,284,123/134,217,728B second-worker peak; no cap or Scene change. Focused metadata, three assembled shaders and affected external declarations pass; the combined device batch remains required. Source geometry/handling/data are preserved. Truck/Artic and remaining road classes continue in the vehicle lane.
+
 ## R45 Source population publication and lamp frame repair, 4 December
 
 Frozen a591e361/source3d4ecd1a passes feature/default strict all-target checks (26.38/40.73s), native release (196.75s) and shared Wasm (11.77s). Actual PE prepare_app is651,928B under the unchanged1MiB reserve. Earlier external RGB fixture type/import failures remain preserved; only those fixtures were corrected. Actual Parcel candidate/selected-auto/refusal, carried mount/exit/self-throw and Home Bike/Moto sole-authority/two-wheel checks pass against the complete release graph. Unchanged R43/R44 checks are reused.
