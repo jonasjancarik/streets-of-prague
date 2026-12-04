@@ -3,7 +3,7 @@
 mod support;
 
 #[test]
-fn actual_ujezd_scatter_hole_requires_only_indexed_source_and_pins_real_tickets() {
+fn actual_ujezd_scatter_support_preserves_indexed_tiles_and_bounds_known_absence() {
     use sop_core::network::{GraphBudget, GraphLimits};
     use sop_world::{
         MapIndex,
@@ -17,13 +17,14 @@ fn actual_ujezd_scatter_hole_requires_only_indexed_source_and_pins_real_tickets(
         });
     let map = Arc::new(MapIndex::decode(&std::fs::read(data.join("index.json")).unwrap()).unwrap());
     let coverage = Coverage::new(&map);
-    // Exact R49 failed next scatter support, not a synthetic edge fixture.
+    // Last observed R49 support box: BOTH cells are actually indexed. This
+    // was not necessarily the later fatal query, whose bounds were not logged.
     let bounds = [[-373.66, -505.39], [-336.62, -363.22]];
-    assert_eq!(coverage.at(bounds[0]), None);
+    assert_eq!(coverage.at(bounds[0]), Some(TileId(0, 0)));
     assert_eq!(coverage.at(bounds[1]), Some(TileId(1, 0)));
     assert_eq!(
         coverage.source_support(bounds).unwrap().collect::<Vec<_>>(),
-        [TileId(1, 0)]
+        [TileId(0, 0),TileId(1, 0)]
     );
     let budget = GraphBudget::new(GraphLimits {
         bytes: 128 * 1024 * 1024,
@@ -53,12 +54,14 @@ fn actual_ujezd_scatter_hole_requires_only_indexed_source_and_pins_real_tickets(
             required: true,
         }))
         .unwrap();
-    let request = cache.requests()[0];
-    assert_eq!(request.tile, TileId(1, 0));
-    assert!(cache.finish(request, Ok((1, 1))));
-    assert!(cache.coarse_ready(request, 1));
+    let requests=cache.requests();
+    assert_eq!(requests.iter().map(|t|t.tile).collect::<Vec<_>>(),[TileId(0,0),TileId(1,0)]);
+    for request in &requests {
+        assert!(cache.finish(*request, Ok((1, 1))));
+        assert!(cache.coarse_ready(*request, 1));
+    }
     pins.capture(&cache, &coverage, Some(bounds)).unwrap();
-    assert_eq!(pins.tickets(), [request]);
+    assert_eq!(pins.tickets(), requests);
     assert!(
         coverage
             .source_support(bounds)
@@ -66,7 +69,13 @@ fn actual_ujezd_scatter_hole_requires_only_indexed_source_and_pins_real_tickets(
             .all(|id| cache.playable(id))
     );
     // Absence never changes indexed membership or certifies a floor/free cell.
-    assert_eq!(coverage.at(bounds[0]), None);
+    assert_eq!(coverage.at(bounds[0]), Some(TileId(0,0)));
+    // True actual western extent is -608.45, inside indexed0_0 only.
+    let boundary=[[-620.,-505.39],[-580.,-363.22]];
+    assert_eq!(coverage.at(boundary[0]),None);
+    assert_eq!(coverage.source_support(boundary).unwrap().collect::<Vec<_>>(),[TileId(0,0)]);
+    pins.capture(&cache,&coverage,Some(boundary)).unwrap();
+    assert_eq!(pins.tickets(),requests);
     assert_eq!(
         coverage
             .source_support([[-10000., -10000.], [-9990., -9990.]])
@@ -76,7 +85,7 @@ fn actual_ujezd_scatter_hole_requires_only_indexed_source_and_pins_real_tickets(
     );
     assert_eq!(
         coverage
-            .source_support([[-600., -550.], [-590., -540.]])
+            .source_support([[-620., -550.], [-615., -540.]])
             .unwrap()
             .count(),
         0
