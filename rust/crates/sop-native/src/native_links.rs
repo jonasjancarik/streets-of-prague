@@ -41,7 +41,7 @@ impl State {
             )
         };
         anyhow::ensure!(
-            (result as usize) > 32,
+            (result as isize) > 32,
             "the system could not open the browser"
         );
         Ok(())
