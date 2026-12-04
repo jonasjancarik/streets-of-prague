@@ -15,6 +15,9 @@ pub const GPU_BUFFER_BYTES: u64 = (RAIN + SNOW) as u64 * 16 + FRAME_UPLOAD_BYTES
 pub const MIST_WGSL: &str = crate::mist_sheets::WGSL;
 pub const GPU_TEXTURE_BYTES: u64 = COVER_BYTES as u64;
 pub const WGSL: &str = include_str!("../../../shaders/precipitation.wgsl");
+/// Additional retained layout handle + one bounded actual shader-source assembly.
+pub const LAMP_CPU_BYTES:usize=std::mem::size_of::<wgpu::BindGroupLayout>()+2*(WGSL.len()+crate::street_lamps::WGSL.len()+1);
+pub fn shader()->Result<String>{let bytes=WGSL.len()+crate::street_lamps::WGSL.len()+1;let mut out=String::new();out.try_reserve_exact(bytes)?;ensure!(out.capacity()<=2*bytes,"weather lamp shader finite assembly");out.push_str(crate::street_lamps::WGSL);out.push('\n');out.push_str(WGSL);Ok(out)}
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     pub(crate) values: [[f32; 4]; 12],
@@ -24,7 +27,9 @@ pub struct Input {
     rain: u32,
     snow: u32,
     mist: crate::mist_sheets::Input,
+    pub(crate) volume:Option<crate::local_mist::Input>,
 }
+#[derive(Clone,Copy)]
 pub struct View {
     pub camera: sop_core::Camera,
     pub extent: [u32; 2],
@@ -35,13 +40,17 @@ pub struct View {
     pub cover: [f64; 4],
 }
 impl Input {
+    pub fn with_local_mist(mut self,v:&View,amount:f64,sky:&crate::atmosphere::SourceSkyFrame,epoch:u32,bank:Option<(u64,u32)>)->Result<Self>{
+        let camera=crate::CameraUniform::new(v.camera,v.extent[0]as f32/v.extent[1]as f32);
+        ensure!(self.view_projection==camera.view_projection&&self.eye==camera.eye&&self.extent==v.extent&&self.values[5][3]==v.time as f32,"local mist same weather camera/extent/time");self.volume=bank.map(|(token,count)|crate::local_mist::Input::new(v,amount,sky,epoch,token,count)).transpose()?;Ok(self)}
     pub fn with_mist_origin(mut self, origin: Option<([f64; 3], f64)>) -> Result<Self> {
         self.mist.origin(origin)?;
         Ok(self)
     }
     pub fn mist_sheets(&self) -> u32 {
-        self.mist.sheets
+        if self.volume.is_some(){0}else{self.mist.sheets}
     }
+    pub fn local_mist_banks(&self)->Option<u32>{self.volume.map(|v|v.count)}
     pub fn counts(&self) -> [u32; 2] {
         [self.rain, self.snow]
     }
@@ -149,6 +158,9 @@ impl Input {
             f32::from(v.street),
         ];
         values[9] = v.cover.map(|n| n as f32);
+        // Previously unused frame192 slot10: Source display tint/exposure before
+        // the per-drop lamplight is added and the display curve is undone.
+        values[10]=[sky.atmosphere.tint[0]as f32,sky.atmosphere.tint[1]as f32,sky.atmosphere.tint[2]as f32,sky.lighting.exposure as f32];
         ensure!(
             values.iter().flatten().all(|v| v.is_finite()),
             "precipitation representable actual frame"
@@ -156,6 +168,7 @@ impl Input {
         let exposed = !v.street || v.cover[3] > 0.;
         let camera = crate::CameraUniform::new(v.camera, v.extent[0] as f32 / v.extent[1] as f32);
         Ok(Self {
+            volume:None,
             view_projection: camera.view_projection,
             eye: camera.eye,
             extent: v.extent,
@@ -179,6 +192,7 @@ pub(crate) struct Ready {
     samples: u32,
     pipelines: [wgpu::RenderPipeline; 2],
     mist: crate::mist_sheets::Ready,
+    pub(crate) volume:Option<crate::local_mist::Ready>,
     bind: wgpu::BindGroup,
     uniform: wgpu::Buffer,
     _seeds: wgpu::Buffer,
@@ -208,7 +222,8 @@ impl Ready {
         atmosphere: &'a wgpu::BindGroup,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
-        self.mist.draw(p, input.mist, atmosphere, stats);
+        if input.volume.is_none(){self.mist.draw(p, input.mist, atmosphere, stats);}
+        self.mist.bind_shared(p,atmosphere);
         p.set_bind_group(1, &self.bind, &[]);
         if input.rain > 0 {
             p.set_pipeline(&self.pipelines[0]);
@@ -366,18 +381,20 @@ impl crate::Renderer {
                 },
             ],
         });
+        let shader=shader()?;let mist=crate::mist_sheets::Ready::new(self,samples)?;let volume=crate::local_mist::Ready::new(self,samples)?;
+        let atmosphere=self.shared_atmosphere.as_ref().context("weather lamp atmosphere absent")?;
         let pipeline_layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Source precipitation"),
-                bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
+                bind_group_layouts: &[Some(&self.camera_layout), Some(&layout),Some(&mist.empty_layout),Some(&atmosphere.layout)],
                 immediate_size: 0,
             });
         let module = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Source rain and snow"),
-                source: wgpu::ShaderSource::Wgsl(WGSL.into()),
+                source: wgpu::ShaderSource::Wgsl(shader.into()),
             });
         let pipelines = std::array::from_fn(|i| {
             self.device
@@ -428,7 +445,6 @@ impl crate::Renderer {
                     cache: None,
                 })
         });
-        let mist = crate::mist_sheets::Ready::new(self, samples)?;
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -448,7 +464,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             samples,
             pipelines,
-            mist,
+            mist,volume,
             bind,
             uniform,
             _seeds: seeds,

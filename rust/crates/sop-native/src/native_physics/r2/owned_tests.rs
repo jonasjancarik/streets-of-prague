@@ -98,6 +98,15 @@ fn real_home_four_wheel_pair(class:FourWheelClass,variant:Option<&str>){
     let mut hatch = Car::new(1., -179., std::f64::consts::FRAC_PI_2);
     let mut hs = Support::default();
     hs.track(&*tile.world, hatch.x, hatch.y);
+    // Real first-credit order: choose full-roster queries before any R2 car is
+    // installed. An unfunded R1-only owner still cannot allocate this bank.
+    let cold_plan = driver::Plan::default();
+    assert!(matches!(scene.begin_r2_person_queries(1, &cold_plan, true, None), Err(Error::ForeignSource)));
+    scene.configure_r2_budget().unwrap();
+    scene.begin_r2_person_queries(1, &cold_plan, true, None).unwrap();
+    scene.r2_person_query_cold_car(1, None, &hatch, hs.height).unwrap();
+    assert!(scene.r2.is_none());
+    assert_eq!(scene.steps(), 0, "query bootstrap must not create/step a body");
     let mut vs = Support::default();
     vs.track(&*tile.world, 2.7, -184.);
     let van = Car::from_profile(

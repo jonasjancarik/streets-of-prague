@@ -182,15 +182,16 @@ impl App {
                 if let Some(error) = failure {
                     return Err(error);
                 }
-                for p in &self.street_lamps.trams.shadows {
-                    state.push(
-                        Key::Tram(p.id, p.part),
-                        p.point,
-                        p.heading,
-                        [sop_core::trams::SECTION / 2., 1.2],
-                        p.ground,
-                        3.2,
-                    )?;
+                if let Some(owner)=&self.tram_service.owner {
+                    use crate::native_street_lamps::Environment;
+                    let env=crate::native_street_lamps_main::Env{world:&mvp.world,stream:self.streaming.as_ref().map(|s|&s.cache),navigation:self.streaming.as_ref().map(|s|&s.navigation)};
+                    for v in owner.service.actors().iter().filter(|v|v.pictured){
+                        for (i,p) in v.parts.iter().enumerate(){
+                            if (p.x-view.point[0]).abs()>=view.radius+30.||(p.y-view.point[1]).abs()>=view.radius+30.{continue;}
+                            let Some(ground)=owner.pictures.height(v.id,i).or_else(||env.terrain([p.x,p.y])) else{state.pending+=1;continue;};
+                            state.push(Key::Tram(v.id,i as u8),[p.x,p.y],p.angle,[sop_core::trams::SECTION/2.,1.2],ground,3.2)?;
+                        }
+                    }
                 }
                 state.pending += self.street_lamps.trams.status.pending;
                 let mut failure = None;
@@ -221,26 +222,12 @@ impl App {
             }
         }
         state.finish_blocks();
-        for (i, pool) in self.street_lamps.pools.iter().enumerate() {
-            let skip = self
-                .street_lamps
-                .pool_rows
-                .get(i)
-                .and_then(|row| state.lamp(*row));
-            state.pool(pool, skip)?;
-        }
-        ensure!(
-            self.street_lamps.vehicles.pool_owners.len() == self.street_lamps.vehicles.pools.len(),
-            "Source lamp vehicle pool identities"
-        );
-        for (pool, owner) in self
-            .street_lamps
-            .vehicles
-            .pools
-            .iter()
-            .zip(&self.street_lamps.vehicles.pool_owners)
-        {
-            state.pool(pool, state.owner(Key::Vehicle(*owner)))?;
+        let mut static_count=0;
+        for (row,_,pool) in self.street_lamps.pool_sources(&source.models)?{state.pool(pool,state.lamp(row.id))?;static_count+=1;}
+        ensure!(static_count==self.street_lamps.pools.len(),"Source whole placed/static pool order");
+        for (i,pool) in self.street_lamps.vehicles.pools.iter().enumerate(){
+            let owner=self.street_lamps.vehicles.pool_owner(i)?;
+            state.pool(pool,state.owner(Key::Vehicle(owner)))?;
         }
         for pool in &self.street_lamps.trams.pools {
             state.pool(pool, None)?;
@@ -271,18 +258,28 @@ impl App {
             state.bank.blocks(),
             &state.picks,
             state.bank.truncated,
-            level,
+            level,self.scene_epoch,&mvp.world.index,
         )?;
         let eye = if !self.photo.active() && self.game.view != sop_core::play::View::Overhead {
             self.camera.map(|c| {
                 let dx = c.target[0] - c.eye[0];
                 let dy = c.eye[2] - c.target[2];
-                (c.eye, [dx, dy])
+                {let length=dx.hypot(dy);(c.eye,if length>0.001{[dx/length,dy/length]}else{[0.;2]})}
             })
         } else {
             None
         };
-        self.street_lamps.input = Some(input.with_shadows(level, eye)?);
+        let roi=eye.filter(|_|active&&level==3&&gpu.renderer.street_lamp_close_available()).map(|(eye,ahead)|[eye[0]+ahead[0]*6.,-eye[2]+ahead[1]*6.]);
+        let now=self.launched.elapsed().as_secs_f64()*1000.;
+        let chosen=state.close.select(now,roi,self.street_lamps.close_candidates(&source.models)?)?;
+        let mut slots=[sop_render::lamp_shadows::close::Slot::default();3];let mut ordinals=[-1;3];let mut rows=[u32::MAX;3];
+        if let Some(roi)=roi {
+            use crate::native_street_lamps::Environment;
+            let env=crate::native_street_lamps_main::Env{world:&mvp.world,stream:self.streaming.as_ref().map(|s|&s.cache),navigation:self.streaming.as_ref().map(|s|&s.navigation)};
+            let Some(ground)=env.terrain(roi) else{state.pending+=1;return Ok(());};
+            for (i,c) in chosen.into_iter().enumerate(){if let Some((c,weight))=c {slots[i]=sop_render::lamp_shadows::close::aim(c,weight,roi,ground)?;ordinals[i]=c.ordinal as i32;rows[i]=c.row;}}
+        }
+        self.street_lamps.input = Some(input.with_shadows(level, eye)?.with_close(slots,roi,ordinals,now,self.scene_epoch,rows)?);
         state.prepared = true;
         ensure!(
             state.current(self.scene_epoch, &mvp.world.index),

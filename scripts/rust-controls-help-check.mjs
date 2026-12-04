@@ -21,9 +21,9 @@ export async function checkControlsHelp({call,step,shot,mark},mode,{languages=fa
   assert(p.controls_help.open&&p.capture_draw.hud_draws>0&&!p.game_hud.visible);
   assert(p.controls_help.rows[0].includes(lang==='cs'?'OVLÁDÁNÍ':'KEYBOARD'));
   assert(p.controls_help.rows.every(x=>x.length===0||[...x].length<=64));
-  assert.deepEqual(frozen(p),held);
+  assert.deepEqual(frozen(await call({op:'status'})),held);
   s=await call({op:'controls_help',action:'credits'});assert(s.controls_help.credits&&s.game.paused);assert.deepEqual(frozen(s),held);
-  const credits=await shot('credits-'+mode+'-'+lang,view);assert(credits.controls_help.rows.some(l=>l.includes('OpenStreetMap')));assert(credits.controls_help.rows.some(l=>l.includes('SOURCE')||l.includes('ZDROJ')));assert.deepEqual(frozen(credits),held);
+  const credits=await shot('credits-'+mode+'-'+lang,view);assert(credits.controls_help.rows.some(l=>l.includes('OpenStreetMap')));assert(credits.controls_help.rows.some(l=>l.includes('SOURCE')||l.includes('ZDROJ')));assert.deepEqual(frozen(await call({op:'status'})),held);
   if(openCredits&&!browserOpened){
    s=await call({op:'controls_help',action:'open_credits'});assert(s.source_links.last_opened==='credits'&&!s.source_links.launch_failed,'actual OS browser request failed');
    assert.equal(s.source_links.destination,'https://github.com/jonasjancarik/streets-of-prague#credits');assert.deepEqual(frozen(s),held);browserOpened=true;

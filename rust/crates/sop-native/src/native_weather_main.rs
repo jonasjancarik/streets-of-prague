@@ -183,22 +183,12 @@ impl App {
                 view.radius - 10.,
             ))
         });
-        packet.with_precipitation(
-            sop_render::precipitation::Input::from_source(
-                sop_render::precipitation::View {
-                    camera,
-                    extent: [extent.width(), extent.height()],
-                    street,
-                    ground,
-                    radius,
-                    time: state.time,
-                    cover: state.cover,
-                },
-                conditions,
-                self.sky_state.as_ref().context("weather actual sky")?,
-            )?
-            .with_mist_origin(mist_origin)?,
-        )
+        let view=sop_render::precipitation::View{camera,extent:[extent.width(),extent.height()],street,ground,radius,time:state.time,cover:state.cover};
+        let sky=self.sky_state.as_ref().context("weather actual sky")?;
+        let volume=if self.options.mist_mode==sop_render::local_mist::Mode::Volume&&conditions.mist>0.01&&gpu.renderer.local_mist_ready(){
+            if let (Some(stream),Some((point,radius)))=(&self.streaming,mist_origin){stream.local_mist_packet(self.scene_epoch,[point[0],point[2]],radius,state.time,&gpu.renderer)?}else{None}
+        }else{if let Some(stream)=&self.streaming{stream.clear_local_mist();}None};
+        packet.with_precipitation(sop_render::precipitation::Input::from_source(view,conditions,sky)?.with_mist_origin(mist_origin)?.with_local_mist(&view,conditions.mist,sky,self.scene_epoch,volume)?)
     }
     pub(super) fn poll_live_weather(&mut self) {
         let enabled = self.progress.weather.live
@@ -233,7 +223,11 @@ impl App {
                 .as_ref()
                 .is_some_and(|g| g.renderer.precipitation_ready())
         );
-        status["mist_mode"] = "sheets".into();
+        status["particle_lamplight"] = true.into();
+        status["particle_lamplight_cpu_bytes"]=sop_render::precipitation::LAMP_CPU_BYTES.into();
+        status["mist_mode"] = self.options.mist_mode.to_string().into();
+        status["local_mist"]=self.streaming.as_ref().map(|s|s.local_mist_status(self.scene_epoch)).into();
+        status["local_mist_gpu"]=serde_json::to_value(self.gpu.as_ref().map(|g|g.renderer.local_mist_status())).unwrap();
         status["mist_source_view_ready"] = self
             .street_lamps
             .view
@@ -244,7 +238,7 @@ impl App {
             })
             .into();
         status["mist_banks_implemented"] = true.into();
-        status["local_mist_volumes_implemented"] = false.into();
+        status["local_mist_volumes_implemented"] = true.into();
         status["gpu_buffer_bytes"] = serde_json::json!(sop_render::precipitation::GPU_BUFFER_BYTES);
         status["gpu_texture_bytes"] =
             serde_json::json!(sop_render::precipitation::GPU_TEXTURE_BYTES);

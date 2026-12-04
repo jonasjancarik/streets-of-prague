@@ -283,7 +283,7 @@ impl State {
     /// Full original owner ceiling, independent of global ID namespace size.
     /// Policy/routes/air own their existing separate Graph permits. Controllers
     /// move between these two pools and the same eight Officer records.
-    fn owner_capacity_bytes() -> usize {
+    pub(crate) fn owner_capacity_bytes() -> usize {
         #[cfg(feature = "rapier-physics")]
         let skin = MAX_OFFICERS * (std::mem::size_of::<r2_bounds::Cache>() + 2 * std::mem::size_of::<usize>());
         #[cfg(not(feature = "rapier-physics"))]

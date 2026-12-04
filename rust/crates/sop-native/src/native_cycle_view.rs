@@ -230,6 +230,8 @@ impl CycleView {
         self.detailed.controller=controller;self.detailed.packet=packet;
         self.slots.fill(None);self.people_slots.fill(None);self.crowd_ids.clear();self.poses.clear();self.people.clear();self.selected.clear();self.ids.clear();self.pending.clear();self.frames.clear();self.simple.clear();self.bags.clear();self.group_count=0;self.claims_finished=true;self.input=None;self.next_ordinal=0;self.first_rider=None;self.ejected_person=None;self.detailed.visible=false;self.detailed.look=None;self.detailed.rebound=None;self.status=Default::default();self.random=Default::default();Ok(())
     }
+    /// Actual funded combined people/rider cohort of this owner.
+    pub fn people_capacity(&self)->usize { self.cohort_limit }
     pub const fn capacity_bytes()->usize { Self::population_bytes(MAX_COHORT) }
     pub const fn population_bytes(cohort: usize)->usize {
         size_of::<Self>()

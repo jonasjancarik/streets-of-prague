@@ -246,7 +246,6 @@ pub struct State {
     parts: [Vec<Model>; 11],
     pub models: Vec<Model>,
     pub pools: Vec<Pool>,
-    pub pool_rows:Vec<u32>,
     pub glows: Vec<Glow>,
     pub counts: [u32; 11],
     pub banners:Vec<sop_world::models::lamp_banners::Banner>,
@@ -355,7 +354,7 @@ impl State {
             placed: Vec::new(),
             parts: std::array::from_fn(|_| Vec::new()),
             models: Vec::new(),
-            pools: Vec::new(),pool_rows:Vec::new(),
+            pools: Vec::new(),
             glows: Vec::new(),
             counts: [0; 11],
             banners:Vec::new(),
@@ -393,7 +392,7 @@ impl State {
             placed: reserve(MAX_NEAR)?,
             parts,
             models: reserve(28080)?,
-            pools: reserve(6000)?,pool_rows:reserve(6000)?,
+            pools: reserve(6000)?,
             glows: reserve(8000)?,
             counts: [0; 11],
             banners:reserve(sop_world::models::lamp_banners::CAPACITY)?,
@@ -422,7 +421,7 @@ impl State {
             + s.rail_heights.capacity() * size_of::<(u32, Option<Option<f64>>)>()
             + s.placed.capacity() * size_of::<Placed>()
             + (s.models.capacity() + s.parts.iter().map(Vec::capacity).sum::<usize>()) * 64
-            + s.pools.capacity() * 48+s.pool_rows.capacity()*4
+            + s.pools.capacity() * 48
             + s.glows.capacity() * 32;
         ensure!(
             s.status.cpu_bytes <= 8 * 1024 * 1024,
@@ -819,7 +818,7 @@ impl State {
             self.status.work = work;
             self.last = Some((view, now_ms, revision, owners, street));
         }
-        self.pools.clear();self.pool_rows.clear();
+        self.pools.clear();
         for p in &self.placed {
             let row = p.row;
             #[cfg(feature="rapier-physics")] if self.post_is_down(row){continue;}
@@ -842,7 +841,7 @@ impl State {
             };
             let c = colour(&source.models, row);
             let strength = k.i as f32;
-            self.pool_rows.push(row.id);self.pools.push(Pool {
+            self.pools.push(Pool {
                 at: [
                     (row.point[0] + dir[0] * arm) as f32,
                     (-row.point[1] + dir[1] * arm) as f32,
@@ -890,6 +889,24 @@ impl State {
 
 
 impl State{
+ fn pool_placed<'a>(&'a self,source:&'a Prepared)->impl Iterator<Item=&'a Placed>+'a{
+  self.placed.iter().filter(move |p|{
+   #[cfg(feature="rapier-physics")] if self.post_is_down(p.row){return false;}
+   let Some(view)=self.view else{return false;};let k=source.metadata().kinds[p.row.kind as usize];
+   (p.row.point[0]-view.point[0]).abs()<=view.radius+k.r&&(p.row.point[1]-view.point[1]).abs()<=view.radius+k.r
+  })
+ }
+ pub(crate) fn pool_sources<'a>(&'a self,source:&'a Prepared)->Result<impl Iterator<Item=(Row,bool,&'a Pool)>+'a>{
+  ensure!(self.pool_placed(source).count()==self.pools.len(),"Source placed/pool exact order and complete count");
+  Ok(self.pool_placed(source).zip(&self.pools).map(|(p,pool)|(p.row,p.high,pool)))
+ }
+ pub(crate) fn close_candidates<'a>(&'a self,source:&'a Prepared)->Result<impl Iterator<Item=sop_render::lamp_shadows::close::Candidate>+'a>{
+  Ok(self.pool_sources(source)?.enumerate().filter_map(move |(ordinal,(row,high,pool))|{
+   let k=source.metadata().kinds[row.kind as usize];
+   if k.head<3.||k.raise!=0.||high{return None;}
+   Some(sop_render::lamp_shadows::close::Candidate{row:row.id,ordinal:ordinal as u32,point:row.point,radius:k.r*1.25,intensity:k.i,pool:*pool})
+  }))
+ }
  pub(crate) fn shadow_origin(row:Row)->crate::native_lamp_shadows::LampOrigin{if row.id<crate::native_generated_lamps::FIRST{crate::native_lamp_shadows::LampOrigin::Survey(row.id)}else{crate::native_lamp_shadows::LampOrigin::Generated(row.point.map(f64::to_bits),row.kind)}}
  pub(crate) fn visit_shadow_posts(&self,mut visit:impl FnMut(u32,crate::native_lamp_shadows::LampOrigin,[f64;2],f64)){for p in &self.placed{if !matches!(p.row.kind,0|2|3){continue;}#[cfg(feature="rapier-physics")]if self.post_is_down(p.row){continue;}visit(p.row.id,Self::shadow_origin(p.row),p.row.point,p.z);}}
 

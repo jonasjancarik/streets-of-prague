@@ -1,4 +1,6 @@
 //! Explicit opt-in coherent base lighting, not default High/Ultra scene parity.
+#[path="lamp_shadows/posed.rs"]
+pub(crate) mod lamp_posed;
 use crate::{
     CameraUniform, Renderer,
     actors::Actor,
@@ -492,6 +494,7 @@ pub struct ReadySourceTarget {
     depth: wgpu::TextureView,
     resolve: Option<wgpu::TextureView>,
     output: wgpu::BindGroup,
+    local_mist_depth:Option<wgpu::BindGroup>,
 }
 impl ReadySourceTarget {
     pub const fn sample_count(&self) -> u32 {
@@ -1106,7 +1109,7 @@ impl Renderer {
         let depth = make(
             "source retained depth",
             wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | if self.local_mist_ready(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
             scene.samples,
         );
         let multisampled = (scene.samples > 1).then(|| {
@@ -1119,6 +1122,7 @@ impl Renderer {
         });
         let color_view = color.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
+        let local_mist_depth=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).map(|v|v.depth_bind(self,&depth_view));
         let render_view = multisampled.as_ref().map_or_else(
             || color_view.clone(),
             |t| t.create_view(&Default::default()),
@@ -1158,7 +1162,7 @@ impl Renderer {
             color: render_view,
             resolve: (scene.samples > 1).then_some(color_view),
             depth: depth_view,
-            output,
+            output,local_mist_depth,
         })
     }
     pub fn draw_source_frame(
@@ -1456,12 +1460,17 @@ impl Renderer {
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&camera));
         self.lighting_uniform(&packet.lighting)?;
         if let Some(kit)=landmark_kit{kit.upload_frame(&self.queue,packet.native_windows.as_ref().unwrap());stats.upload_bytes+=16;stats.upload_calls+=1;}
-        if let Some(shared)=&self.shared_atmosphere{let u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}
+
         if let Some((kit,input))=asphalt{kit.upload(&self.queue,input,camera.eye);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(static_tram,packet.static_tram){kit.upload(&self.queue,input);input.record_view(&mut stats);stats.upload_bytes+=32;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.upload(&self.queue,input);stats.upload_bytes+=64;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(fences,packet.mapped_fences){kit.upload(&self.queue,input);stats.upload_bytes+=48;stats.upload_calls+=1;}
         if let (Some(kit),Some(input))=(land_use,packet.land_use){kit.upload(&self.queue,input);stats.upload_bytes+=144;stats.upload_calls+=1;}
+        let mut volume_upload=(0u64,0u64);
+        if let Some(input)=packet.precipitation.and_then(|p|p.volume){
+            ensure!(target.local_mist_depth.is_some(),"mist sampled-depth target unavailable");
+            volume_upload=self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).context("mist depth capability absent")?.flush(self,input)?;
+        }
         if let Some(input)=packet.precipitation {self.precipitation.as_ref().unwrap().upload(&self.queue,input);stats.upload_bytes+=crate::precipitation::FRAME_UPLOAD_BYTES;stats.upload_calls+=2;}
         self.queue
             .write_buffer(&source.grade, 0, packet.grade.bytes());
@@ -1491,6 +1500,7 @@ impl Renderer {
                 }),
             });
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
+        {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
         {
@@ -1938,7 +1948,31 @@ impl Renderer {
             }
             if let Some(chips)=&self.shelter_chips&&chips.count>0{pass.set_pipeline(&source.chip_pipeline);pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);pass.set_vertex_buffer(0,source.chip_vertices.slice(..));pass.draw(0..chips.count,0..1);stats.shelter_crumb_draws+=1;stats.shelter_crumbs+=u64::from(chips.count)/18;stats.triangles+=u64::from(chips.count)/3;}
             if let Some(particles)=&self.fire_particles{pass.set_bind_group(0,&self.bind,&[]);particles.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
-            if let Some(input)=packet.precipitation {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
+            if let Some(input)=packet.precipitation.filter(|p|p.volume.is_none()) {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
+        }
+        // The main pass STORED both MSAA color and original depth. The optional
+        // volume pass LOADS color, samples stored depth with NO depth attachment,
+        // resolves the same color target, then weather LOADS color + original
+        // depth. No sampled/attachment alias and no clear or discarded MSAA data.
+        if let Some(input)=packet.precipitation.filter(|p|p.volume.is_some()){
+            let weather=self.precipitation.as_ref().unwrap();let volume=weather.volume.as_ref().unwrap();
+            {
+                let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{
+                    label:Some("Source local volumes, detached stored depth"),
+                    color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&target.color,depth_slice:None,resolve_target:target.resolve.as_ref(),ops:wgpu::Operations{load:wgpu::LoadOp::Load,store:wgpu::StoreOp::Store}})],
+                    depth_stencil_attachment:None,timestamp_writes:None,occlusion_query_set:None,multiview_mask:None,
+                });
+                pass.set_bind_group(0,&self.bind,&[]);
+                volume.draw(&mut pass,input.volume.unwrap(),target.local_mist_depth.as_ref().unwrap(),&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
+            }
+            {
+                let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{
+                    label:Some("Source precipitation after volumes, preserved opaque depth"),
+                    color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&target.color,depth_slice:None,resolve_target:target.resolve.as_ref(),ops:wgpu::Operations{load:wgpu::LoadOp::Load,store:wgpu::StoreOp::Store}})],
+                    depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&target.depth,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Load,store:wgpu::StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None,multiview_mask:None,
+                });
+                pass.set_bind_group(0,&self.bind,&[]);weather.draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
+            }
         }
         let display_start = self.profiling.then(Instant::now);
         {
@@ -2014,7 +2048,7 @@ impl Renderer {
                 } else {
                     0
                 }
-                + if packet.precipitation.is_some(){crate::precipitation::FRAME_UPLOAD_BYTES}else{0}
+                + volume_upload.0 + if packet.precipitation.is_some(){crate::precipitation::FRAME_UPLOAD_BYTES}else{0}
                 + if packet.atmospheric().is_some(){32}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
@@ -2025,7 +2059,7 @@ impl Renderer {
             stats.upload_calls = uploads.1
                 + u64::from(windows.is_some())
                 + u64::from(display.is_some())
-                + 2*u64::from(packet.precipitation.is_some())
+                + volume_upload.1 + 2*u64::from(packet.precipitation.is_some())
                 + u64::from(packet.atmospheric().is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())

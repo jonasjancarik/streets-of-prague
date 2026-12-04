@@ -76,7 +76,7 @@ fn car(d: &Value) -> Car {
         sleeves: true,
     });
     c.rider_seed = d["seed"].as_u64();
-    c.courier = (d["box"] == true).then_some(CourierColour::Pink);
+    c.courier = (d["box"] == true).then_some(CourierColour::Pink.into());
     c
 }
 #[test]

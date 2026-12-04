@@ -1261,7 +1261,7 @@ fn actual_cycle_candidate_resumes_only_with_real_kind_and_reserved_rider_slot() 
         assert_eq!(t.cycle_poses().len(), 1);
         let p = t.cycle_poses()[0];
         assert!(matches!(need.unwrap().kind,VehicleKind::TwoWheel(k)if k==p.kind));
-        assert_eq!(p.courier, need.unwrap().courier);
+        assert_eq!(p.courier, need.unwrap().courier.map(Into::into));
         assert!(p.rider.is_some() && p.ride.is_some());
         assert_eq!(ids.available(), 1023);
         let id = p.id;

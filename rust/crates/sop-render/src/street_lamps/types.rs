@@ -26,12 +26,29 @@ pub struct Uniform {
     pub control: [f32; 4],
     pub shadow: [f32; 4],
     pub near: [f32; 4],
+    pub close: [crate::lamp_shadows::close::Slot;3],
+    pub roi: [f32;4],
+    pub selected: [i32;4],
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     pub(crate) uniform: Uniform,
+    pub(crate) close_ms:f64,
+    pub(crate) close_epoch:u32,
+    pub(crate) close_rows:[u32;3],
 }
 impl Input {
+    #[allow(clippy::too_many_arguments,reason="Source three posed slots and same-map frame authority")]
+    pub fn with_close(mut self, slots:[crate::lamp_shadows::close::Slot;3], roi:Option<[f64;2]>, ordinals:[i32;3],now_ms:f64,epoch:u32,rows:[u32;3])->Result<Self>{
+        ensure!(ordinals.into_iter().all(|i|i==-1||(0..6000).contains(&i)),"Source CLOSE actual pool ordinals");
+        ensure!(bytemuck::cast_slice::<crate::lamp_shadows::close::Slot,f32>(&slots).iter().all(|v|v.is_finite())&&roi.is_none_or(|p|p.into_iter().all(f64::is_finite)),"Source CLOSE finite complete frame");
+        ensure!((0..3).all(|i|(ordinals[i]>=0)==(rows[i]!=u32::MAX)&&(0. ..=1.).contains(&slots[i].dir[3])),"Source CLOSE row/pool/weight coherence");
+        self.uniform.close=slots;
+        self.uniform.selected=[ordinals[0],ordinals[1],ordinals[2],-1];
+        self.uniform.roi=roi.map_or([0.;4],|p|[p[0]as f32,-p[1]as f32,8.,1.]);
+        ensure!(now_ms.is_finite(),"Source CLOSE current wall time");self.close_ms=now_ms;self.close_epoch=epoch;self.close_rows=rows;
+        Ok(self)
+    }
     pub fn with_shadows(mut self, level: u8, eye: Option<([f64; 3], [f64; 2])>) -> Result<Self> {
         ensure!(level <= 3, "Source lamplight tier");
         let texel = 2. / self.uniform.box_xz[2].min(self.uniform.box_xz[3]) / SIZE as f32;
@@ -110,13 +127,33 @@ impl Input {
             ],
             shadow: [0.; 4],
             near: [0.; 4],
+            close: [crate::lamp_shadows::close::Slot::default();3],
+            roi:[0.;4],selected:[-1;4],
         };
         ensure!(
-            bytemuck::cast_slice::<Uniform, f32>(std::slice::from_ref(&uniform))
+            // The trailing selected slots are i32 ordinals; -1 is a valid
+            // unused slot, whose bits must never be interpreted as a float.
+            bytemuck::cast_slice::<u8, f32>(
+                &bytemuck::bytes_of(&uniform)[..std::mem::offset_of!(Uniform, selected)],
+            )
                 .iter()
                 .all(|v| v.is_finite()),
             "lamp frame f32"
         );
-        Ok(Self { uniform })
+        Ok(Self { uniform,close_ms:0.,close_epoch:0,close_rows:[u32::MAX;3] })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn current_frame_keeps_integer_empty_slots_and_rejects_float_overflow() {
+        let input = Input::from_source([-4191.708683119387, 2248.0276864637276], 118.85, None, 100., 0., 43200., true).unwrap();
+        assert_eq!(input.uniform.selected, [-1; 4]);
+        let slots = [crate::lamp_shadows::close::Slot::default(); 3];
+        assert!(input.with_shadows(3, None).unwrap().with_close(slots, None, [-1; 3], 0., 2, [u32::MAX; 3]).is_ok());
+        assert!(input.with_close(slots, None, [6000, -1, -1], 0., 2, [1, u32::MAX, u32::MAX]).is_err());
+        assert!(Input::from_source([0.; 2], 100., None, f64::MAX, 1., 0., false).is_err());
     }
 }

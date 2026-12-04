@@ -2,17 +2,11 @@
 
 ## Current critical path, 4 December
 
-1. Physics: transfer accepted Source constructor support only through the actual checked R1 old→new publication. R44 fixed saved-foot candidate publication; full-crowd/Police now expose this exact generation handoff. Preserve full tickets, source/map/epoch guards and one constructor cursor.
-2. Presentation: remove duplicated per-pool actor keys through checked same-frame body ordinals so the complete lamp-post runtime fits its unchanged8MiB family guard. Return whole Ultra close-depth maps/casters/receivers alongside this correction. Next observable behavior: actual1150 noon/night walking and lamp contact with current shadows and recovery.
-3. Vehicles: RGB boxed Bike/Moto and Orange Parcel are integrated. Complete remaining service dents and then real Truck/Artic classes, preserving Source saves, driver attachments and one Rapier authority per body. Next observable behavior: carry an Orange parcel on a real cycle through ordinary mount/ride/exit/reload.
-4. Physics follow-on: preserve and finish whole player helicopter18-pad controls, one Rapier sensor/sweep authority, actual car shunts, exit/bailout and Source save refusal after the readiness repair. The logical Source aircraft list stays growable; only genuinely query-relevant bodies use the funded local envelope.
-5. Root: collect compatible fixes, Parcel and whole Ultra into one candidate; batch affected crowd/Police, one day banner/sun/mist/Help route, night lamps and owned boxed cycles. Reuse unchanged CPU and earlier accepted lifecycles. All native performance/audio/full appearance, country/services/activities/Truck/Artic, browser/platform/CI/cutover scope remains required.
-
-Owners return complete runnable slices and focused checks. Main batches builds
-and affected practical checks, preserves failed receipts and immutable binaries,
-uses fixed-step acceleration and serializes GPU/performance runs. Physical only,
-RapierR1/R2 and compatible Source saves remain mandatory. Claude Opus high stays
-public-only under the existing restriction; no current quota-reset trigger.
+1. Integration: R48 now moves the full Source scene past constructor/readiness and the actual funded crowd guard. Station stock exposed a placeholder-vs-published identity pool mismatch; Root62d3027a repairs untouched-book publication, with actual identity and rental checks passing. Collect compatible completed slices into the next build, then finish the Source crowd/Police/boxed-cycle routes. Preserve the failed R48 city receipt.
+2. Presentation: optional Source mist volumes are integrated; the real Theatre public-footway/Mist/TPV/Eye/top/paused-recovery route passes on frozen21dfb872. Full appearance/performance remain open. Owner now finishes real serial/rig/shelter umbrellas end-to-end, then Source spray; simple vs held Source caster layers are preserved.
+3. Vehicles: complete service dents/cab/restore and RGB/Orange cycle carry are integrated. Owner finishes one runnable Truck/Artic/Garbage body/driver/Traffic/loose/owned/restore slice, including Source lorry route policy. Refuse rounds/crew follow; all admitted classes still require finite R2 completion.
+4. Physics: owner finishes actual18-pad player helicopter controls, one Scene query/sensor authority, exact postmovement car effects, exit/bailout and Source save refusal. Same-owner pre-contact mutable callback is available to aircraft and mission births; no parallel movement owner.
+5. Root: finish actual Source mission-car provider, then Wreck and Getaway in normal activity rotation; shared constructor/search and prepaid empty-car ownership are WIP in rust-getaway-mission, not completed gameplay. Continue all world/audio/UI/services/Stage9–10/full secondary browser/platform scope; no feature cuts or partial-stage completion. Claude remains public-only Opus high; no current quota-reset handoff trigger.
 
 ### Earlier integration snapshots
 

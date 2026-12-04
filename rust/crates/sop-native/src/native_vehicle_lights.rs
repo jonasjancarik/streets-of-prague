@@ -12,6 +12,7 @@ use sop_render::street_lamps::{Glow, Pool};
 use sop_world::models::headlights::Mount;
 use std::mem::size_of;
 pub const MAX_BODIES: usize = 2048;
+const _:()=assert!(MAX_BODIES<=u16::MAX as usize);
 const MAX_POOLS: usize = 6000;
 const MAX_GLOWS: usize = 8000;
 #[derive(Clone, Copy, Debug)]
@@ -35,10 +36,13 @@ pub struct Body {
     two: bool,
     broken: u8,
     braking: bool,
-    mount: Option<Mount>,
+    mount: [f64;5],
+    has_mount:bool,
+    has_reach:bool,
     fitted: bool,
 }
 impl Body {
+    fn mount(&self)->Option<Mount>{self.has_mount.then(||Mount{forward:self.mount[0],across:self.mount[1],height:self.mount[2],glow:self.mount[3],street_reach:self.has_reach.then_some(self.mount[4])})}
     /// Actual caller-owned Car/support/model packet only. Source lights use its
     /// planar x/y/h and real ground, not a guessed 3D spotlight on a solver proxy.
     #[allow(clippy::too_many_arguments)]
@@ -103,7 +107,9 @@ impl Body {
                 car.damage_state().map_or(0, |d| d.broken())
             },
             braking: car.braking,
-            mount,
+            mount:mount.map_or([0.;5],|m|[m.forward,m.across,m.height,m.glow,m.street_reach.unwrap_or(0.)]),
+            has_mount:mount.is_some(),
+            has_reach:mount.is_some_and(|m|m.street_reach.is_some()),
             fitted,
         })
     }
@@ -139,10 +145,10 @@ pub struct Sample {
 pub struct State {
     colours: [[f32; 3]; 2],
     bodies: Vec<Body>,
-    ids: Vec<u64>,
+    ids: Vec<u16>,
     pub pools: Vec<Pool>,
     pub glows: Vec<Glow>,
-    pub pool_owners:Vec<Key>,
+    pool_owners:Vec<u16>,
     pub status: Status,
 }
 fn reserve<T>(n: usize) -> Result<Vec<T>> {
@@ -167,9 +173,9 @@ impl State {
         };
         s.status.cpu_bytes = size_of::<Self>()
             + s.bodies.capacity() * size_of::<Body>()
-            + s.ids.capacity() * 8
+            + s.ids.capacity() * size_of::<u16>()
             + s.pools.capacity() * 48
-            + s.glows.capacity() * 32+s.pool_owners.capacity()*size_of::<Key>();
+            + s.glows.capacity() * 32+s.pool_owners.capacity()*size_of::<u16>();
         ensure!(
             s.status.cpu_bytes <= 2 * 1024 * 1024,
             "vehicle light fixed CPU kit"
@@ -197,13 +203,11 @@ impl State {
             self.bodies.len() < MAX_BODIES && self.bodies.len() < self.bodies.capacity(),
             "vehicle light body cap"
         );
-        self.ids.push(match b.key {
-            Key::Original => 2,
-            Key::City(id) => id.encoded(),
-        });
+        self.ids.push(self.bodies.len() as u16);
         self.bodies.push(b);
         Ok(())
     }
+    pub fn pool_owner(&self,index:usize)->Result<Key>{ensure!(self.status.frame>0&&self.pool_owners.len()==self.pools.len(),"Source pool owner current finished frame");let ordinal=*self.pool_owners.get(index).context("Source pool ordinal absent")?;Ok(self.bodies.get(usize::from(ordinal)).context("Source pool actual body absent")?.key)}
     pub fn shadow_bodies(&self,mut visit:impl FnMut(Key,[f64;2],f64,[f64;2],f64,f64,bool)){for b in &self.bodies{let halves=if b.two{[-0.38*b.length,-0.1*b.width]}else{[b.length*0.5*if b.shaped{-1.}else{1.},b.width*0.5]};visit(b.key,b.point,b.heading,halves,b.ground,if b.two{1.1f64.min(b.height*0.7)}else{b.height},b.two&&!b.loose);}}
     pub fn samples(&self) -> [Option<Sample>; 8] {
         let mut out = [None; 8];
@@ -217,7 +221,7 @@ impl State {
                 loose: b.loose,
                 broken: b.broken,
                 braking: b.braking,
-                mount: b.mount,
+                mount: b.mount(),
                 fitted: b.fitted,
             });
         }
@@ -237,9 +241,9 @@ impl State {
                 && static_glows <= MAX_GLOWS,
             "vehicle light whole base frame"
         );
-        self.ids.sort_unstable();
+        self.ids.sort_unstable_by_key(|i|match self.bodies[usize::from(*i)].key{Key::Original=>2,Key::City(id)=>id.encoded()});
         ensure!(
-            self.ids.windows(2).all(|p| p[0] != p[1]),
+            self.ids.windows(2).all(|p| self.bodies[usize::from(p[0])].key != self.bodies[usize::from(p[1])].key),
             "duplicate actual vehicle light owner"
         );
         self.status.bodies = self.bodies.len();
@@ -254,7 +258,7 @@ impl State {
         let [head, tail] = self.colours;
         let pc = MAX_POOLS - static_pools;
         let gc = MAX_GLOWS - static_glows;
-        for b in &self.bodies {
+        for (ordinal,b) in self.bodies.iter().enumerate() {
             if b.loose && b.speed < 0.5 {
                 self.status.parked += 1;
                 continue;
@@ -264,7 +268,7 @@ impl State {
             let fy = b.heading.sin();
             let l = b.length / 2.;
             let w = b.width / 2.;
-            let m = b.mount;
+            let m = b.mount();
             let hh = m.map_or(0.75, |m| m.height);
             let across = m.map_or(w - 0.3, |m| m.across);
             let origin = m.map_or(l, |m| m.forward);
@@ -298,7 +302,7 @@ impl State {
                         up as f32,
                     ],
                 });
-                self.pool_owners.push(b.key);self.status.high += usize::from(high);
+                self.pool_owners.push(ordinal as u16);self.status.high += usize::from(high);
             };
             if heads == 0 {
                 add(
@@ -409,6 +413,20 @@ mod tests {
             fitted,
         )
         .unwrap()
+    }
+    #[test]
+    fn actual_pool_ordinals_resolve_full_identity_and_reset_with_frame() {
+        let (c,m)=source();let budget=sop_core::network::GraphBudget::new(Default::default());
+        let ids=sop_core::city_identity::CityIds::new(&budget,1).unwrap();
+        let lease=ids.allocate().unwrap();let first=lease.id();
+        let mut b=body(&c,m,Mode::Driven,false);b.key=Key::City(first);
+        let mut s=State::new(true).unwrap();s.begin();s.push(b).unwrap();s.finish(1.,false,0,0).unwrap();
+        assert_eq!(s.pools.len(),3);for i in 0..3{assert_eq!(s.pool_owner(i).unwrap(),Key::City(first));}
+        s.pool_owners[0]=u16::MAX;assert!(s.pool_owner(0).is_err());
+        s.begin();assert!(s.pool_owner(0).is_err());drop(lease);
+        let lease=ids.allocate().unwrap();let second=lease.id();assert_eq!(first.slot(),second.slot());assert_ne!(first,second);
+        b.key=Key::City(second);s.push(b).unwrap();s.finish(1.,false,0,0).unwrap();
+        assert_eq!(s.pool_owner(0).unwrap(),Key::City(second));
     }
     #[test]
     fn source_broken_sides_braking_and_real_mount_projection() {

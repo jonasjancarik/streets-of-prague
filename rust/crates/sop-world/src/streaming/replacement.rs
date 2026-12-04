@@ -152,6 +152,21 @@ impl<T> Cache<T> {
                     )
             })
     }
+    /// Proof that this cache published the exact checked replacement. A pending,
+    /// cancelled, foreign-cache or subsequently retired ticket cannot transfer
+    /// an accepted support owner to a different generation.
+    pub fn replacement_published(&self, key: &Replacement) -> bool {
+        key.scope.as_ptr() == Arc::as_ptr(&self.temporary_cpu)
+            && !self.in_flight.contains(&key.next)
+            && self.entries.get(&key.old.tile).is_some_and(|e| {
+                e.ticket == key.next
+                    && e.payload.is_some()
+                    && matches!(
+                        e.readiness,
+                        Readiness::Collision | Readiness::Coarse | Readiness::Fine
+                    )
+            })
+    }
     pub fn cancel_replacement(&mut self, key: &Replacement) -> bool {
         if key.scope.as_ptr() != Arc::as_ptr(&self.temporary_cpu) {
             return false;
