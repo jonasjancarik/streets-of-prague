@@ -77,16 +77,12 @@ fn ready_region(world:&GroundView<'_>,bounds:[[f64;2];2])->bool{
 }
 
 pub(super) fn car_snapshot(key: Key, car: &Car, matrix: [[f64; 4]; 4], held: bool) -> Snapshot {
-    let d = car.dimensions();
     Snapshot {
         key: ActorKey::Car(match key {
             Key::Foreground => None,
             Key::City(id) => Some(id),
         }),
-        primitive: Primitive::Box {
-            half: [d.length / 2., d.height / 2., d.width / 2.],
-            offset: [0., d.height / 2., 0.],
-        },
+        primitive: Primitive::car_chassis(car),
         matrix,
         velocity: if held { [0.; 3] } else { [car.vx, 0., -car.vy] },
         angular_velocity: if held { [0.; 3] } else { [0., car.w, 0.] },

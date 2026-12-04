@@ -81,15 +81,15 @@ impl Scene {
         use rapier3d_f64::{math::{Pose, Rotation}, parry::{bounding_volume::BoundingVolume, shape::Cuboid}};
         self.check_epoch(epoch)?;
         if !self.r2_budget || self.r2.as_ref().is_none_or(|r| r.pending) { return Err(Error::ForeignSource); }
-        let snapshot = crate::native_r2_host::car_snapshot(crate::native_motion::Key::Foreground, car, matrix, true);
-        let bounds = snapshot.query_aabb(0.)?;
-        let super::actors::Primitive::Box { half, offset } = snapshot.primitive else { return Err(Error::Invalid); };
+        super::RigidPose::from_matrix(matrix)?;
+        let super::actors::Primitive::Box { half, offset } = super::actors::Primitive::car_chassis(car) else { return Err(Error::Invalid); };
         let model = glam::DMat4::from_cols_array_2d(&matrix);
         let (scale, rotation, _) = model.to_scale_rotation_translation();
         if (scale - glam::DVec3::ONE).abs().max_element() > 1e-8 { return Err(Error::Invalid); }
         let centre = model.transform_point3(glam::DVec3::from_array(offset));
         let pose = Pose::from_parts(Vector::from_array(centre.to_array()), Rotation::from_array(rotation.to_array()));
         let shape = Cuboid::new(Vector::from_array(half));
+        let bounds = shape.compute_aabb(&pose);
         self.check_car_placement_region(epoch,[[bounds.mins.x,-bounds.maxs.z],[bounds.maxs.x,-bounds.mins.z]])?;
         for (handle, collider) in self.backend.world.colliders.iter() {
             if !collider.is_enabled() || collider.is_sensor() { continue; }
