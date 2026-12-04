@@ -36,6 +36,7 @@ mod population;
 mod bus;
 #[path = "native_traffic_refuse.rs"]
 mod refuse;
+#[allow(unused_imports, reason = "Main owns Refuse; isolated legacy traffic carriers import only their existing consumers")]
 pub(crate) use refuse::{Construction as RefuseConstruction, Staged as RefuseStaged};
 #[path = "native_traffic_arrival.rs"]
 mod arrival;
