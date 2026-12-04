@@ -49,9 +49,9 @@ async function observe({call,step,shot,mark,recordWalkRoute,saved,menuReload,pro
  }
  mark('source-crowd-walking',s);await shot('source-crowd-eye','eye');await shot('source-crowd-pedestrian-third','third');
  let settingsReceipt=null;
- if(settings){const checked=await checkFirstPerson({call,step,shot,mark,profile});s=checked.state;settingsReceipt=checked.receipt;}
  const epoch=s.physics.epoch;await saved('hand:1');s=await menuReload('source-crowd-menu');population(s,{ready:true});
  assert.equal(s.physics.epoch,epoch+1,'candidate namespace did not publish with the new Source epoch');
+ if(settings){const settingsShot=async(label,view)=>shot(label,view??(await call({op:'status'})).game.view);const checked=await checkFirstPerson({call,step,shot:settingsShot,mark,profile});s=checked.state;settingsReceipt=checked.receipt;}
  if(settingsReceipt)retainedFirstPerson(s,settingsReceipt,profile);
  return{before,settings:settingsReceipt,moving_same_ids:moving.length,actual_subject:chosen,walking_route:walking,route_queries:queries,interaction_gap:chosen?null:"no currently reachable actual local civilian; no placement or fallback was invented",after:{epoch:s.physics.epoch,wanted:s.crowd.state.source.wanted,logical:s.crowd.state.active},scope:'Source logical roster/ordinary walking and figures;48 genuinely query-relevant rigid civilians; full density device review remains required'};
 }
