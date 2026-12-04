@@ -157,6 +157,10 @@ pub struct State {
     step_required:[Option<TileId>;16],
     lamp_required:[Option<TileId>;9],
     landmark_required:[Option<TileId>;sop_world::landmarks::COUPLED_HOMES],
+    // Actual chosen aircraft casts can cross several Source tiles before the
+    // complete immutable frame is ready. Keep accepted demands through that
+    // one frame, then hand support to the installed query footprints.
+    air_required:[Option<TileId>;64],
     step_wait:Option<&'static str>,
 }
 impl Drop for State {
@@ -171,6 +175,32 @@ mod wire_poles;
 #[path="lamp_posts.rs"]
 mod lamp_posts;
 impl State {
+    pub fn plan_player_air_source(&mut self,epoch:u64,bounds:[[f64;2];2])->Result<()> {
+        ensure!(epoch==self.epoch&&self.r2_requested,"aircraft actual Source demand epoch");
+        ensure!(bounds.iter().flatten().all(|v|v.is_finite())&&(0..2).all(|a|bounds[0][a]<=bounds[1][a]),"aircraft actual Source demand bounds");
+        let coverage=self.coverage.as_ref().context("aircraft Source coverage absent")?;
+        let lo=coverage.at(bounds[0]).context("aircraft Source demand outside map")?;
+        let hi=coverage.at(bounds[1]).context("aircraft Source demand outside map")?;
+        ensure!(hi.0>=lo.0&&hi.1>=lo.1&&u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=9,"aircraft chosen query Source envelope");
+        let mut wanted=self.air_required;
+        for x in lo.0..=hi.0 {for y in lo.1..=hi.1 {
+            let tile=TileId(x,y);
+            if !wanted.contains(&Some(tile)){*wanted.iter_mut().find(|t|t.is_none()).context("aircraft complete Source demand capacity")?=Some(tile);}
+        }}
+        let added=wanted.iter().flatten().filter(|&&tile|!self.required.iter().any(|d|d.tile==tile)).count();
+        ensure!(self.required.len()+added<=64,"complete aircraft Source demand capacity");
+        self.air_required=wanted;
+        for tile in wanted.into_iter().flatten(){self.add_demand(tile)?;}
+        self.ready=false;
+        Ok(())
+    }
+    pub fn finish_player_air_sources(&mut self){self.air_required.fill(None);}
+    pub fn player_air_car_contact(&self,epoch:u64,key:sop_core::helicopter::Key,source:Option<sop_core::city_identity::CityActorId>,air:sop_core::helicopter::Snapshot,car:&Car,matrix:[[f64;4];4])->Result<Option<crate::native_physics::PlayerAirCarContact>>{
+        self.scene.as_deref().context("aircraft contact Scene absent")?.player_air_car_contact(epoch,key,source,air,car,matrix).map_err(|e|anyhow::anyhow!("same-Scene aircraft/car query: {e:?}"))
+    }
+    pub fn apply_player_air_car_contact(&mut self,proof:crate::native_physics::PlayerAirCarContact,car:&mut Car,touch:bool)->Result<()>{
+        self.scene.as_deref_mut().context("aircraft effect Scene absent")?.apply_player_air_car_contact(proof,car,touch).map_err(|e|anyhow::anyhow!("same-Scene aircraft/car effect: {e:?}"))
+    }
     pub fn player_air_geometry_revision(&self)->Option<u64>{self.scene.as_deref().map(Scene::player_air_geometry_revision)}
     pub fn retire_player_air(&mut self,key:sop_core::helicopter::Key)->Result<bool>{
         let Some(scene)=self.scene.as_deref_mut()else{return Ok(true);};
@@ -376,6 +406,7 @@ impl State {
             step_required:[None;16],
             lamp_required:[None;9],
             landmark_required:[None;sop_world::landmarks::COUPLED_HOMES],
+            air_required:[None;64],
             bin_support:None,
             step_wait:None,
         }
@@ -870,6 +901,7 @@ impl State {
         self.home_rows = home_rows;
         self.bin_support = None;
         self.landmark_required.fill(None);
+        self.air_required.fill(None);
         self.lamp_required.fill(None);self.lamp_wait=false;
         self.scene = Some(scene);
         self.assets = Some(assets);
@@ -926,6 +958,7 @@ impl State {
         let steps=self.step_required;
         for tile in steps.into_iter().flatten(){self.add_demand(tile)?;}
         for tile in self.landmark_required.into_iter().flatten(){self.add_demand(tile)?;}
+        for tile in self.air_required.into_iter().flatten(){self.add_demand(tile)?;}
         if let Some(tile)=self.bin_support {self.add_demand(tile)?;}
         self.coverage
             .as_ref()

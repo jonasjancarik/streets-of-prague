@@ -571,6 +571,9 @@ impl Proxies {
     pub(super) fn player_air_body(&self,key:sop_core::helicopter::Key)->Option<Body>{
         self.slots.iter().flatten().find(|s|s.source.key==Key::PlayerAir(key)).map(|s|s.body)
     }
+    pub(super) fn car_body(&self,id:Option<CityActorId>)->Option<(&Snapshot,Body)>{
+        self.slots.iter().flatten().find(|s|s.source.key==Key::Car(id)).map(|s|(&s.source,s.body))
+    }
     pub(super) fn retire_player_air(&mut self,b:&mut Backend,key:sop_core::helicopter::Key)->Result<bool,Error>{
         if self.pending{return Ok(false);}
         for slot in self.slots.iter_mut(){

@@ -8,7 +8,7 @@ use sop_core::{
     fire::{Burn, Key},
 };
 impl Scene {
-    fn fire_body(&self, epoch: u64, key: Key, car: &Car) -> Result<(Body, Vector), Error> {
+    pub(super) fn fire_body(&self, epoch: u64, key: Key, car: &Car) -> Result<(Body, Vector), Error> {
         self.check_epoch(epoch)?;
         let r = self.r2.as_ref().ok_or(Error::ForeignSource)?;
         // Source fire callbacks are inside the retained post-solve prefix,
@@ -65,7 +65,7 @@ impl Scene {
             }
         }
     }
-    fn refresh_fire_body(&mut self, epoch: u64, key: Key, car: &mut Car) -> Result<(), Error> {
+    pub(super) fn refresh_fire_body(&mut self, epoch: u64, key: Key, car: &mut Car) -> Result<(), Error> {
         let r = self.r2.as_mut().ok_or(Error::ForeignSource)?;
         match key {
             Key::Original => {

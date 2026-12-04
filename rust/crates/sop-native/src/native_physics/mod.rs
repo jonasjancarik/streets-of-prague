@@ -15,6 +15,7 @@ mod proxy_relevance;
 mod sparse_contacts;
 mod person_queries;
 mod player_air;
+pub use r2::PlayerAirCarContact;
 pub mod trunks;
 mod steps;
 pub mod prop_impacts;

@@ -87,7 +87,7 @@ impl Walker {
             ready(world, p[0], p[1]).map_err(Error::Waiting)?;
             let roof = world.rooftop_at(p[0], p[1]);
             let landing = support::landing(world, p[0], p[1], c.z);
-            if !roof.is_finite() || !landing.height.is_finite() {
+            if roof.is_nan() || roof==f64::INFINITY || !landing.height.is_finite() {
                 return Err(Error::Waiting(p));
             }
             if roof >= c.z || landing.height >= c.z {

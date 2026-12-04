@@ -53,8 +53,8 @@ pub struct State {
     cpu: Option<Arc<TemporaryCpu>>,
     cpu_compact: bool,
     air_cpu:Option<TemporaryCpu>,
-    air_inputs:Vec<sop_render::police_air::Instance>,
-    air_capacity:usize,
+    pub(super) air_inputs:Vec<sop_render::police_air::AircraftInstance>,
+    pub(super) air_capacity:usize,
     pub air_spot:Option<sop_render::police_air::Spot>,
     pub(crate) tracks:Option<tracks::Source>,
     tracks_pending:Option<u64>,
@@ -514,7 +514,7 @@ impl App {
         let world = GroundView::new(&mvp.world, Some(stream));
         let bodies = self.player_vehicle.bodies(&mut self.game);
         let game = bodies.game();
-        let point = if game.driving {
+        let point = if let Some((_,s))=self.player_air.current(){s.point}else if game.driving {
             let body = bodies
                 .body(bodies.controlled_key())
                 .context("actual police sight target owner")?;
@@ -642,7 +642,6 @@ impl App {
             self.launched.elapsed().as_secs_f64(),
         );
         let life_size = self.render_life_size();
-        let air_detail=self.render_detail();
         let (
             Some(owner),
             Some(view),
@@ -672,7 +671,6 @@ impl App {
         }
         let world = GroundView::new(&mvp.world, Some(stream));
         let night = self.progress.clock.night();
-        let assets=owner.assets().clone();
         let door_dt = if self.game.paused { 0. } else { dt };
         for c in owner.cars_mut() {
             let n = c.vehicle.car.swing_doors_with_crew(door_dt, c.crew);
@@ -698,21 +696,6 @@ impl App {
             night,
             self.progress.clock.t,
         )?;
-        if let Some(air)=owner.air_mut(){
-            if !gpu.renderer.police_air_ready(&assets.air,air.entries().len()){return Ok(());}
-            anyhow::ensure!(air.entries().len()<=self.police.air_capacity,"charged air picture capacity");
-            self.police.air_inputs.clear();
-            for entry in air.entries_mut(){
-                let state=entry.aircraft.snapshot();
-                // Current Native presentation profile uses Source High (as the
-                // existing metro few-model consumer): 60m *1.25, 1.15 KEEP.
-                let reach=60.*1.25*if entry.detailed{1.15}else{1.};
-                let distance=(camera.eye[0]-state.point[0]).powi(2)+(camera.eye[1]-state.z).powi(2)+(camera.eye[2]+state.point[1]).powi(2);
-                entry.detailed=air_detail&&distance<reach*reach;
-                self.police.air_inputs.push(sop_render::police_air::Instance{key:(u64::from(entry.key.epoch)<<32)|u64::from(entry.key.serial),state,street:entry.detailed});
-            }
-            gpu.renderer.update_police_air(&assets.air,&self.police.air_inputs)?;
-        }
         let mut spot=None;
         if let Some(air)=owner.air()&&let Some(target)=air.target(){
             for entry in air.entries(){if let Some(point)=entry.aircraft.searchlight(target,self.weather.borrow().time)?{
@@ -728,24 +711,27 @@ impl App {
         Ok(())
     }
     pub(super) fn prepare_police_air(&mut self){
-        if self.police.owner.is_none()&&let Some(gpu)=&mut self.gpu{gpu.renderer.clear_police_air();}
-        let (Some(stream),Some(assets),Some(gpu))=(&self.streaming,&self.police.assets,&mut self.gpu)else{return;};
-        let capacity=self.police.owner.as_ref().and_then(|p|p.air()).map_or(1,|a|a.draw_capacity().max(a.entries().len()));
-        if gpu.renderer.police_air_ready(&assets.air,capacity)||self.police.air_gpu_attempt.as_ref().is_some_and(|(owner,n)|*n==capacity&&owner.current(&gpu.renderer)){return;}
-        let result=(||->Result<Option<(TemporaryCpu,Vec<sop_render::police_air::Instance>)>>{
-            let coordinator=sop_render::police_air::coordinator_bytes(&assets.air,capacity)?;
-            let inputs=capacity.checked_mul(std::mem::size_of::<sop_render::police_air::Instance>()).context("air input invoice")?;
+        let source=self.police.assets.as_ref().map(|a|&a.air).or_else(||self.player_air.bank());
+        let Some(source)=source else{if let Some(gpu)=&mut self.gpu{gpu.renderer.clear_police_air();}return;};
+        let (Some(stream),Some(gpu))=(&self.streaming,&mut self.gpu)else{return;};
+        let police=self.police.owner.as_ref().and_then(|p|p.air()).map_or(0,|a|a.draw_capacity().max(a.entries().len()));
+        let player=self.player_air.owner.as_ref().map_or(0,|a|a.draw_capacity());
+        let Some(capacity)=police.checked_add(player).map(|n|n.max(1))else{self.police.gpu_error=Some("shared air draw arithmetic".into());return;};
+        if gpu.renderer.police_air_ready(source,capacity)||self.police.air_gpu_attempt.as_ref().is_some_and(|(owner,n)|*n==capacity&&owner.current(&gpu.renderer)){return;}
+        let result=(||->Result<Option<(TemporaryCpu,Vec<sop_render::police_air::AircraftInstance>)>>{
+            let coordinator=sop_render::police_air::coordinator_bytes(source,capacity)?;
+            let inputs=capacity.checked_mul(std::mem::size_of::<sop_render::police_air::AircraftInstance>()).context("air input invoice")?;
             let retained=coordinator.checked_add(inputs).context("air retained invoice")?;
             // Old CPU/GPU owners stay live until synchronous replacement.
             // Charge the complete upload overlap before allocation.
-            let staging=retained.checked_add(sop_render::police_air::gpu_bytes(&assets.air,capacity)? as usize).context("air staging invoice")?;
+            let staging=retained.checked_add(sop_render::police_air::gpu_bytes(source,capacity)? as usize).context("air staging invoice")?;
             let Some(mut permit)=stream.cache.reserve_temporary_cpu(staging)else{return Ok(None);};
             let mut input=Vec::new();input.try_reserve_exact(capacity)?;
             anyhow::ensure!(input.capacity()==capacity,"actual air input capacity");
             self.police.air_gpu_attempt=Some((gpu.renderer.owner_stamp(),capacity));
-            let ready=self.runtime.block_on(gpu.renderer.prepare_police_air(&assets.air,capacity))?;
+            let ready=self.runtime.block_on(gpu.renderer.prepare_police_air(source,capacity))?;
             anyhow::ensure!(ready.status().cpu_bytes<=coordinator,"actual air coordinator invoice");
-            gpu.renderer.install_police_air(ready,&assets.air)?;
+            gpu.renderer.install_police_air(ready,source)?;
             permit.shrink_to(retained)?;Ok(Some((permit,input)))
         })();
         match result{Ok(Some((permit,input)))=>{self.police.air_cpu=Some(permit);self.police.air_inputs=input;self.police.air_capacity=capacity;self.police.gpu_error=None;},Ok(None)=>{},Err(error)=>self.police.gpu_error=Some(format!("police air: {error:#}"))}
@@ -929,20 +915,29 @@ impl App {
     }
     pub(super) fn police_rotors(&mut self){
         let Some(sound)=&mut self.sound else{return;};
-        let listener=traffic_listener(&self.game,self.camera,self.audio_events.car_key());
+        let mut listener=traffic_listener(&self.game,self.camera,self.audio_events.car_key());
+        let player=self.player_air.current();
+        if let Some((_,s))=player{listener.x=s.point[0];listener.y=s.point[1];listener.occupied=None;}
         let Some(mvp)=&self.mvp else{return;};let world=GroundView::new(&mvp.world,self.streaming.as_ref());
-        let z=if self.game.driving{self.game.car_support.view(&world).height(self.game.car.x,self.game.car.y)}else{self.game.walker.flight.as_ref().map_or_else(||self.game.walker_support.view(&world).height(self.game.walker.x,self.game.walker.y),|f|f.height)};
+        let z=if let Some((_,s))=player{s.z}else if self.game.driving{self.game.car_support.view(&world).height(self.game.car.x,self.game.car.y)}else{self.game.walker.flight.as_ref().map_or_else(||self.game.walker_support.view(&world).height(self.game.walker.x,self.game.walker.y),|f|f.height)};
         let mut selected:[Option<(f64,audio::RotorInput)>;2]=[None,None];
         if let Some(air)=self.police.owner.as_ref().and_then(|p|p.air()){
             // Source selects the nearest two audible rotors from the COMPLETE
             // actual list. This does not cap or retire departing aircraft.
             for entry in air.entries(){let p=entry.aircraft.snapshot();
                 let distance=(p.point[0]-listener.x).hypot(p.point[1]-listener.y).hypot(p.z-z);
-                let input=audio::RotorInput{key:(u64::from(entry.key.epoch)<<32)|u64::from(entry.key.serial),x:p.point[0],y:p.point[1],z:p.z,vx:p.velocity[0],vy:p.velocity[1],spin:1.,mine:false};
+                let input=audio::RotorInput{key:(u128::from(entry.key.epoch)<<32)|u128::from(entry.key.serial),x:p.point[0],y:p.point[1],z:p.z,vx:p.velocity[0],vy:p.velocity[1],spin:1.,mine:false};
                 if selected[0].is_none_or(|(d,_)|distance<d){selected[1]=selected[0];selected[0]=Some((distance,input));}
                 else if selected[1].is_none_or(|(d,_)|distance<d){selected[1]=Some((distance,input));}
             }
         }
+        if let Some(owner)=&self.player_air.owner{for entry in owner.entries(){let p=entry.aircraft.snapshot();
+            if p.spin<=0.01||p.wrecked{continue;}
+            let distance=(p.point[0]-listener.x).hypot(p.point[1]-listener.y).hypot(p.z-z);
+            let input=audio::RotorInput{key:(1u128<<64)|(u128::from(entry.key.epoch())<<32)|u128::from(entry.key.serial()),x:p.point[0],y:p.point[1],z:p.z,vx:p.velocity[0],vy:p.velocity[1],spin:p.spin,mine:player.is_some_and(|(key,_)|key==entry.key)};
+            if selected[0].is_none_or(|(d,_)|distance<d){selected[1]=selected[0];selected[0]=Some((distance,input));}
+            else if selected[1].is_none_or(|(d,_)|distance<d){selected[1]=Some((distance,input));}
+        }}
         let count=selected.iter().flatten().count();
         let input=selected.map(|s|s.map_or(audio::RotorInput{key:0,x:0.,y:0.,z:0.,vx:0.,vy:0.,spin:0.,mine:false},|(_,r)|r));
         sound.rotors(audio::RotorFrame{listener:audio::RotorListener{x:listener.x,y:listener.y,z,occupied_car_velocity:self.game.driving.then_some([self.game.car.vx,self.game.car.vy]),right:listener.right},sources:&input[..count]});

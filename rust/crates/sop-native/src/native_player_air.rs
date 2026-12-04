@@ -17,6 +17,7 @@ pub(crate) struct Entry {
     pub key: Key,
     pub aircraft: Chopper,
     pub exploded: bool,
+    pub detailed: bool,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Credit {
@@ -102,6 +103,24 @@ impl State {
     }
     pub(crate) fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+    pub(crate) fn entries_mut(&mut self) -> &mut [Entry] {
+        &mut self.entries
+    }
+    pub(crate) fn draw_capacity(&self) -> usize {
+        self.entries.capacity().max(1)
+    }
+    /// Source carsNear is queried only within LIFE of the actual player. This
+    /// does not stop far aircraft flight or remove any logical aircraft.
+    pub(crate) fn contact_centres(
+        &self,
+        me: [f64; 2],
+    ) -> impl Iterator<Item = [f64; 2]> + Clone + '_ {
+        self.entries.iter().filter_map(move |e| {
+            let s = e.aircraft.snapshot();
+            (!s.wrecked && (s.point[0] - me[0]).hypot(s.point[1] - me[1]) <= 330.)
+                .then_some(s.point)
+        })
     }
     pub(crate) fn occupied(&self) -> Option<Key> {
         self.occupied
@@ -256,6 +275,7 @@ impl State {
                 key,
                 aircraft,
                 exploded: false,
+                detailed: false,
             });
             self.pads[index].waiting = Some(key);
             self.pads[index].served = true;

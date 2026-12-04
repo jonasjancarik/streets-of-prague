@@ -117,6 +117,9 @@ pub struct PlayOptions {
     /// A genuine Source choreography owner (Arrest) steps this same Walker.
     /// Car motion and world/health clocks retain their ordinary authority.
     pub external_walker_motion: bool,
+    /// Actual player aircraft owner. The hidden Walker remains at boarding
+    /// coordinates; this immutable context supplies no second flight mover.
+    pub player_air: Option<(crate::helicopter::Key,crate::helicopter::Snapshot)>,
     /// A genuine host retirement removed the current stored car from the world.
     /// Its real data may remain inert; driving/boarding with absence is invalid.
     pub car_absent: bool,
@@ -466,6 +469,8 @@ impl Game {
         {
             return false;
         }
+        if options.player_air.is_some_and(|(key,s)|key.epoch()==0||key.serial()==0||!s.validate()||!options.external_walker_motion||self.driving||self.boarding.active()) {return false;}
+        let foot=options.player_air.map_or([self.walker.x,self.walker.y],|(_,s)|s.point);
         let car_ready = if options.car_absent {
             Ok(())
         } else {
@@ -474,7 +479,7 @@ impl Game {
         let actors_ready = if options.car_absent {
             [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
                 .into_iter()
-                .all(|[x, y]| ground.ready(self.walker.x + x, self.walker.y + y))
+                .all(|[x, y]| ground.ready(foot[0] + x, foot[1] + y))
         } else if self.requires_car_support(options) {
             car_ready.is_ok()
         } else {
@@ -482,9 +487,10 @@ impl Game {
                 && self.car_support.height.is_none_or(f64::is_finite)
                 && [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
                     .into_iter()
-                    .all(|[x, y]| ground.ready(self.walker.x + x, self.walker.y + y))
+                    .all(|[x, y]| ground.ready(foot[0] + x, foot[1] + y))
         };
         actors_ready
+            && options.player_air.is_none_or(|(_,s)|[[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]].into_iter().all(|d|ground.ready(s.point[0]+d[0],s.point[1]+d[1])))
             && (!self.boarding.active() || self.walker.down > 0. || self.boarding_ready(ground))
     }
     pub fn tick_with_options(
@@ -524,7 +530,13 @@ impl Game {
         self.elapsed += dt;
         self.orbit_age += dt;
         self.last_impact = 0.;
-        if options.car_absent {
+        if options.player_air.is_some(){
+            // Flight is committed by its actual host. Re-querying the remote
+            // hidden Walker would both pin a false actor and overwrite its
+            // remembered Source boarding support. Genuine cars stay local to
+            // their existing support owner.
+            if !options.car_absent {self.car_support.track(ground,self.car.x,self.car.y);}
+        }else if options.car_absent {
             self.walker_support.track(ground, self.walker.x, self.walker.y);
         } else {
             self.refresh_support(ground);
