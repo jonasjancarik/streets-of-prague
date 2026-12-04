@@ -4934,7 +4934,7 @@ impl App {
                         if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(4).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready()&&let Err(error)=native_water_main::prepare(&mut renderer,&mut water_source,&material_assets,4).await{water_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped water unavailable");}
                         if renderer.native_asphalt_ready()&&renderer.native_pavement_ready()&&let Err(error)=renderer.prepare_static_tram(4).await{static_tram_error=Some(format!("{error:#}"));tracing::warn!(%error,"native static tram surfaces unavailable");}
-                        if prepare_asphalt{renderer.prepare_precipitation(4).await.context("required precipitation picture bank")?;renderer.prepare_spray(4).await.context("required Source tyre spray bank")?;if let Some(capacity)=umbrella_capacity{renderer.prepare_umbrellas(capacity,4).await.context("required Source umbrella picture bank")?;}}
+                        if prepare_asphalt{renderer.prepare_precipitation(4).await.context("required precipitation picture bank")?;if let Some(capacity)=umbrella_capacity{renderer.prepare_umbrellas(capacity,4).await.context("required Source umbrella picture bank")?;}}
                         if prepare_asphalt&&let Err(error)=native_mapped_fences::prepare(&mut renderer,&mut mapped_fences_source,&material_assets,4).await{mapped_fences_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped fences unavailable; retaining Source static panels");}
                         if prepare_asphalt{native_standing_trees::prepare(&mut renderer,&mut standing_source,&mut standing_pixels,&material_assets,4).await.context("required standing tree picture bank")?;}
                         SourceProfile::BaseLightingAtmosphereNoPost
@@ -4951,6 +4951,9 @@ impl App {
                         )
                         .await?;
                     renderer.install_source_scene(ready)?;
+                    // Spray authenticates the actual installed Source scene.
+                    // This same preparation order is reused for GPU recovery.
+                    if prepare_asphalt { renderer.prepare_spray(4).await.context("required Source tyre spray bank")?; }
                     let view_format = config.format.remove_srgb_suffix();
                     anyhow::ensure!(
                         matches!(
