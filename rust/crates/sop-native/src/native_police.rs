@@ -112,11 +112,16 @@ impl Officer {
     pub fn id(&self) -> CityActorId {
         self.lease.id()
     }
+    pub fn avatar_id(&self) -> u64 {
+        self.state.snapshot(&self.actor).ordinal
+    }
+    pub fn role(&self) -> usize {
+        (self.avatar_id() % 2) as usize
+    }
 }
 struct Crew {
     car: CityActorId,
     lease: ActorLease,
-    controller: AvatarController,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -172,7 +177,7 @@ pub struct State {
     #[cfg(feature="rapier-physics")]
     r2_movers:contact_capacity::PoliceMoverStamp,
     crew: Vec<Crew>,
-    controllers: Vec<AvatarController>,
+    controllers: [Vec<AvatarController>; 2],
     pending: Option<SpawnCandidate>,
     pending_chaser: Option<(sop_core::traffic::PoliceConstructor, usize)>,
     spawn_t: f64,
@@ -258,17 +263,27 @@ impl State {
         // are checked too; no per-step heap growth is permitted.
         let ids = traffic.police_ids().clone();
         let memory = nav.drive.budget().reserve_memory(16 * 1024 * 1024)?;
-        let mut controllers = Vec::with_capacity(MAX_OFFICERS);
-        for _ in 0..MAX_OFFICERS {
-            controllers.push(
-                assets
-                    .officer
-                    .civilian_controller(0, 0)
-                    .map_err(|_| NetworkError::Invalid("actual police uniform controller"))?,
-            )
+        let ceiling = std::mem::size_of::<Self>()
+            + 2 * MAX_OFFICERS * sop_world::models::avatar::PreparedAvatar::CONTROLLER_BYTES
+            + MAX_CARS * std::mem::size_of::<Chase>()
+            + MAX_OFFICERS * (std::mem::size_of::<Officer>() + std::mem::size_of::<Crew>())
+            + 1024 * (std::mem::size_of::<Event>()
+                + std::mem::size_of::<crate::native_player_vehicle::Retired>());
+        if ceiling > 16 * 1024 * 1024 {
+            return Err(NetworkError::Limit("police role controller preallocation"));
+        }
+        // Either Source ordinal may be the next actual officer. Reserve both
+        // role pools before any future crew lease; total logical officers stays8.
+        let mut controllers = [Vec::with_capacity(MAX_OFFICERS), Vec::with_capacity(MAX_OFFICERS)];
+        for (role, pool) in controllers.iter_mut().enumerate() {
+            for _ in 0..MAX_OFFICERS {
+                pool.push(assets.role(role).civilian_controller(0, 0)
+                    .map_err(|_| NetworkError::Invalid("actual police uniform controller"))?);
+            }
         }
         let bytes = controllers
             .iter()
+            .flatten()
             .map(AvatarController::retained_bytes)
             .sum::<usize>()
             + std::mem::size_of::<Self>()
@@ -318,7 +333,7 @@ impl State {
     }
     pub fn status(&self, traffic: &NativeTraffic) -> serde_json::Value {
         #[allow(unused_mut,reason="Actual R2 diagnostics are appended only in the opt-in build")]
-        let mut status=serde_json::json!({"profile":"native_known_two_star_police","max_supported_stars":MAX_SUPPORTED_STARS,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}})).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["three_plus_star_response","police_car_theft","armed_police","PIT_above_two_stars","helicopters","roadblocks","car_shooting","cutoff_multi_car","R2_external_police"]});
+        let mut status=serde_json::json!({"profile":"native_known_two_star_police","max_supported_stars":MAX_SUPPORTED_STARS,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["three_plus_star_response","police_car_theft","armed_police","PIT_above_two_stars","helicopters","roadblocks","car_shooting","cutoff_multi_car","R2_external_police"]});
         #[cfg(feature="rapier-physics")]
         {status["r2_motion"]=self.r2_movers.map(|(owner,sequence,ids)|serde_json::json!({"owner":owner,"sequence":sequence,"ids":ids,"next_controls":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"controls":c.r2_controls,"legacy_solver":c.vehicle.car.physical.is_some()})).collect::<Vec<_>>()})).unwrap_or(serde_json::Value::Null);status["r2_contacts"]=serde_json::json!({"witness":self.r2_people.status(),"pending_retirements":self.r2_retired,"skin_source_vertex_limit":16384,"skin_actor_limit":MAX_OFFICERS,"skin":self.officers.iter().filter_map(|o|o.r2_bounds.as_ref().map(|b|serde_json::json!({"id":o.id(),"scans":b.scans,"vertices":b.vertices}))).collect::<Vec<_>>()});if self.r2_people.prepared(){status["missing"].as_array_mut().unwrap().retain(|v|v!="R2_external_police");}}
         status
@@ -422,16 +437,15 @@ impl State {
     }
     pub fn reset_for_arrival(&mut self) -> Result<(), NetworkError> {
         for mut o in self.officers.drain(..) {
+            let role = o.role();
             #[cfg(feature="rapier-physics")]
             self.r2_people.retired(o.id());
             o.controller
-                .release(&self.assets.officer.source)
+                .release(&self.assets.role(role).source)
                 .map_err(|_| NetworkError::Invalid("police reset figure"))?;
-            self.controllers.push(o.controller);
+            self.controllers[role].push(o.controller);
         }
-        for crew in self.crew.drain(..) {
-            self.controllers.push(crew.controller);
-        }
+        self.crew.clear();
         self.cars.clear();
         self.pending = None;
         self.pending_chaser = None;
@@ -459,7 +473,7 @@ impl State {
         car_id: bool,
     ) -> Result<(), NetworkError> {
         if protected > 1024
-            || self.controllers.is_empty()
+            || self.controllers.iter().any(|p|p.len() <= self.crew.len())
             || self.crew.len() + self.officers.len() >= MAX_OFFICERS
             || self.cars.len() >= MAX_CARS
             || self.ids.available() < protected + 1 + usize::from(car_id)
@@ -472,15 +486,10 @@ impl State {
         if self.crew.iter().any(|c| c.car == car) || self.officers.iter().any(|o| o.car == car) {
             return Err(NetworkError::Invalid("duplicate police crew owner"));
         }
-        let controller = self
-            .controllers
-            .pop()
-            .ok_or(NetworkError::Limit("police future figure"))?;
         let lease = self.ids.allocate()?;
         self.crew.push(Crew {
             car,
             lease,
-            controller,
         });
         Ok(())
     }
@@ -596,7 +605,10 @@ impl State {
         if support.height.is_none_or(|h| !h.is_finite()) {
             return Err(NetworkError::Invalid("police officer actual support"));
         }
+        let role = (self.ordinal % 2) as usize;
         let policy = FootState::new(self.ordinal, door)?;
+        let controller = self.controllers[role].pop()
+            .ok_or(NetworkError::Limit("police actual role figure"))?;
         let crew = self.crew.remove(at);
         car.car.open_door(door, true);
         self.ordinal += 1;
@@ -614,7 +626,7 @@ impl State {
             support,
             car: car.id(),
             held: false,
-            controller: crew.controller,
+            controller,
             #[cfg(feature="rapier-physics")]
             r2_bounds: None,
         });
@@ -905,8 +917,7 @@ impl State {
                 && self.vehicle(id).is_none()
                 && motion.vehicle(id).is_none()
             {
-                let c = self.crew.remove(i);
-                self.controllers.push(c.controller);
+                self.crew.remove(i);
             } else {
                 i += 1
             }
@@ -1465,26 +1476,32 @@ impl State {
                     .ok_or(NetworkError::Invalid("officer return chase owner"))?;
                 c.crew = true;
                 c.vehicle.car.open_door(door, false);
-                let officer = self.officers.remove(i);
+                let mut officer = self.officers.remove(i);
+                let role = officer.role();
+                officer
+                    .controller
+                    .release(&self.assets.role(role).source)
+                    .map_err(|_| NetworkError::Invalid("police returning figure"))?;
                 #[cfg(feature="rapier-physics")]
                 self.r2_people.retired(officer.id());
+                self.controllers[role].push(officer.controller);
                 self.crew.push(Crew {
                     car,
                     lease: officer.lease,
-                    controller: officer.controller,
                 });
                 self.emit(Event::OfficerReturned { car, person: id })?;
                 continue;
             }
             if outcome.gone {
                 let mut officer = self.officers.remove(i);
+                let role = officer.role();
                 #[cfg(feature="rapier-physics")]
                 self.r2_people.retired(officer.id());
                 officer
                     .controller
-                    .release(&self.assets.officer.source)
+                    .release(&self.assets.role(role).source)
                     .map_err(|_| NetworkError::Invalid("officer actual figure release"))?;
-                self.controllers.push(officer.controller);
+                self.controllers[role].push(officer.controller);
                 continue;
             }
             i += 1;

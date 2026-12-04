@@ -86,7 +86,7 @@ pub(super) fn append(
             }))
             && renderer.is_none_or(|r| {
                 !r.police_cars_ready(&owner.assets().bodies)
-                    || !r.police_people_ready_for(&owner.assets().officer.source)
+                    || !owner.assets().roles().iter().all(|role|r.police_people_ready_for(&role.source))
                     || !r.near_city_drivers_ready()
             })
         {
@@ -138,9 +138,10 @@ pub(super) fn append(
             {
                 return Ok(Some("actual_officer_support"));
             }
+            let role=o.role();
             let bounds = crate::native_police::r2_bounds::bounds(
                 &mut o.r2_bounds,
-                &assets.officer,
+                assets.role(role),
                 &o.controller,
             )?;
             let half = std::array::from_fn(|a| (bounds[1][a] - bounds[0][a]) / 2.);

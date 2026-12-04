@@ -136,6 +136,48 @@ fn validate_role_limits(limits: &wgpu::Limits, capacity: usize) -> Result<()> {
     );
     Ok(())
 }
+fn police_member(source: &AvatarSource) -> Result<usize> {
+    match source.choice.index() {
+        10 => Ok(0),
+        2 => Ok(1),
+        _ => anyhow::bail!("actual Source police donor required"),
+    }
+}
+/// Held by the native asset permit before these coordinator vectors allocate.
+/// Texture collect+push may double its logical capacity; pixels/GPU stay in
+/// their existing separate owners. No allocator/RSS measurement is claimed.
+pub fn police_people_cpu_capacity_bytes(source: &PreparedAvatar) -> usize {
+    size_of::<ReadyCityAvatars>()
+        + MAX_INSTANCES * (size_of::<Packed>() + 2 * size_of::<u64>())
+        + (source.source.draws.len() + 1) * size_of::<MaterialDraw>()
+        + 2 * (source.textures.len() + 1) * size_of::<wgpu::Texture>()
+}
+/// Both actual roles retain the former single-role64MiB GPU ceiling, including
+/// one sequential preparation's temporary single-pose buffer.
+pub fn police_people_pair_gpu_bytes(
+    roles: [&PreparedAvatar; 2],
+    limits: &wgpu::Limits,
+) -> Result<super::AvatarGpuBytes> {
+    ensure!(
+        police_member(&roles[0].source)? == 0 && police_member(&roles[1].source)? == 1,
+        "actual police donor pair/order"
+    );
+    let mut total = super::AvatarGpuBytes {
+        buffers: 0,
+        textures: 0,
+    };
+    for role in roles {
+        police_member(&role.source)?;
+        let bytes = gpu_bytes(role, limits, MAX_INSTANCES)?;
+        total.buffers += bytes.buffers;
+        total.textures += bytes.textures;
+    }
+    ensure!(
+        total.total() + size_of::<AvatarUniform>() as u64 <= super::MAX_AVATAR_GPU_BYTES as u64,
+        "complete police donor GPU reservation"
+    );
+    Ok(total)
+}
 pub fn gpu_bytes(
     source: &PreparedAvatar,
     limits: &wgpu::Limits,
@@ -701,10 +743,22 @@ impl Renderer {
             .as_ref()
             .map_or(0, ReadyCityAvatars::retained_cpu_bytes)
     }
-    /// Actual single-person Source uniform role; no civilian donor/outfit.
-    pub async fn prepare_police_people(&self,source:&PreparedAvatar)->Result<ReadyCityAvatars>{
-        ensure!(source.source.choice.index()==10 && source.source.images.iter().any(|im|im.name=="police-male-adult-10"),"actual Source police role required");
-        self.prepare_city_avatars(source,MAX_INSTANCES as u8).await
+    pub fn police_people_budget(&self,roles:[&PreparedAvatar;2])->Result<super::AvatarGpuBytes>{
+        police_people_pair_gpu_bytes(roles,&self.device.limits())
+    }
+    /// Actual Source police donors selected by the officer's ordinal.
+    pub async fn prepare_police_people(&self, source: &PreparedAvatar) -> Result<ReadyCityAvatars> {
+        let member = police_member(&source.source)?;
+        let image = if member == 0 {
+            "police-male-adult-10"
+        } else {
+            "uniform-female-adult-05"
+        };
+        ensure!(
+            source.source.images.iter().any(|im| im.name == image),
+            "actual Source police role required"
+        );
+        self.prepare_city_avatars(source, MAX_INSTANCES as u8).await
     }
     pub fn install_police_people(
         &mut self,
@@ -716,7 +770,7 @@ impl Renderer {
             ready.owns(source),
             "police person install model owner mismatch"
         );
-        self.police_people = Some(ready);
+        self.police_people[police_member(source)?] = Some(ready);
         Ok(())
     }
     pub fn update_police_people(
@@ -724,16 +778,23 @@ impl Renderer {
         source: &AvatarSource,
         instances: &[Instance<'_>],
     ) -> Result<()> {
-        let ready = self
-            .police_people
+        let member = police_member(source)?;
+        let other = self.police_people[1 - member]
             .as_ref()
-            .context("police persons not prepared")?;
-        ready.check(self)?;
+            .map_or(0, |p| p.frame.status.visible);
+        ensure!(
+            instances.len() + other <= MAX_INSTANCES,
+            "combined actual police person capacity"
+        );
+        self.police_people[member]
+            .as_ref()
+            .context("police persons not prepared")?
+            .check(self)?;
+        let ready = self.police_people[member].as_mut().unwrap();
         ensure!(
             ready.owns(source),
             "police person update model owner mismatch"
         );
-        let ready = self.police_people.as_mut().unwrap();
         ready.frame.prepare(source, instances)?;
         if !ready.frame.packed.is_empty() {
             let bytes = bytemuck::cast_slice(&ready.frame.packed);
@@ -747,12 +808,12 @@ impl Renderer {
         Ok(())
     }
     pub fn clear_police_people(&mut self) {
-        if let Some(ready) = &mut self.police_people {
+        for ready in self.police_people.iter_mut().flatten() {
             ready.frame.clear();
         }
     }
     pub(crate) fn check_police_people_source(&self) -> Result<()> {
-        if let Some(ready) = &self.police_people {
+        for ready in self.police_people.iter().flatten() {
             ready.check(self)?;
             ensure!(
                 ready.source.is_some(),
@@ -761,36 +822,61 @@ impl Renderer {
         }
         Ok(())
     }
-    pub fn police_people_ready_for(&self, source:&AvatarSource)->bool {
-        self.police_people.as_ref().is_some_and(|r|r.check(self).is_ok()&&r.owns(source))
+    pub fn police_people_ready_for(&self, source: &AvatarSource) -> bool {
+        police_member(source)
+            .ok()
+            .and_then(|member| self.police_people[member].as_ref())
+            .is_some_and(|r| r.check(self).is_ok() && r.owns(source))
     }
     pub fn police_people_ready(&self) -> bool {
         self.police_people
-            .as_ref()
-            .is_some_and(|r| r.check(self).is_ok())
+            .iter()
+            .all(|p| p.as_ref().is_some_and(|r| r.check(self).is_ok()))
+    }
+    pub fn police_person_roles(&self) -> [Status; 2] {
+        std::array::from_fn(|i| {
+            self.police_people[i]
+                .as_ref()
+                .map_or_else(Status::default, ReadyCityAvatars::status)
+        })
     }
     pub fn police_person_status(&self) -> Status {
-        self.police_people
-            .as_ref()
-            .map_or_else(Status::default, ReadyCityAvatars::status)
+        let mut status = Status::default();
+        for role in self.police_person_roles() {
+            status.capacity = status.capacity.max(role.capacity);
+            for id in role.ids.into_iter().take(role.visible) {
+                if status.visible < MAX_INSTANCES {
+                    status.ids[status.visible] = id;
+                }
+                status.visible += 1;
+            }
+            status.phones += role.phones;
+        }
+        status
     }
     pub fn retained_police_person_buffer_bytes(&self) -> u64 {
         self.police_people
-            .as_ref()
-            .map_or(0, ReadyCityAvatars::buffer_bytes)
+            .iter()
+            .flatten()
+            .map(ReadyCityAvatars::buffer_bytes)
+            .sum()
     }
     pub fn retained_police_person_texture_bytes(&self) -> u64 {
         self.police_people
-            .as_ref()
-            .map_or(0, ReadyCityAvatars::texture_bytes)
+            .iter()
+            .flatten()
+            .map(ReadyCityAvatars::texture_bytes)
+            .sum()
     }
     pub fn retained_police_person_bytes(&self) -> u64 {
         self.retained_police_person_buffer_bytes() + self.retained_police_person_texture_bytes()
     }
     pub fn retained_police_person_cpu_bytes(&self) -> usize {
         self.police_people
-            .as_ref()
-            .map_or(0, ReadyCityAvatars::retained_cpu_bytes)
+            .iter()
+            .flatten()
+            .map(ReadyCityAvatars::retained_cpu_bytes)
+            .sum()
     }
     pub async fn prepare_medical_people(&self,source:&PreparedAvatar,city_capacity:usize)->Result<ReadyCityAvatars>{
         ensure!(self.source_scene.is_some(),"medical role requires actual Source scene");

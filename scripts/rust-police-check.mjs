@@ -11,6 +11,31 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const key=id=>`${id?.slot}:${id?.generation}`;
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+// Read the same Source ordinal and full lease used by policy and skin bounds.
+// Draw ownership is checked only on a fresh capture, never a stale UI frame.
+export function policeUniforms(s,draw=false){
+  const p=s.police;if(!p?.initialized||!p.gpu_ready)return[];
+  const officers=p.runtime.officers,roles=p.render.officer_roles;
+  assert.equal(roles.length,2,'both actual police donors must be prepared');
+  const rows=officers.map(o=>{
+    assert(Number.isSafeInteger(o.avatar_id)&&o.avatar_id>=0);
+    assert.equal(o.uniform_role,o.avatar_id%2,'police role must follow Source avatarId, not City parity');
+    return{id:o.id,avatar_id:o.avatar_id,role:o.uniform_role,drawn:false};
+  });
+  if(draw){
+    let total=0;const ids=new Set();
+    for(let role=0;role<2;role++){
+      assert.equal(roles[role].capacity,8);total+=roles[role].visible;
+      for(const id of roles[role].ids.slice(0,roles[role].visible)){
+        assert(!ids.has(id),'officer drawn by duplicate role banks');ids.add(id);
+        const row=rows.find(o=>o.id.generation*2**32+o.id.slot+3===id);
+        assert(row,'drawn police lease is not a current officer');assert.equal(row.role,role);row.drawn=true;
+      }
+    }
+    assert(total<=8,'role banks expanded the logical officer population');
+  }
+  return rows;
+}
 export function police(s){const p=s.police;assert(p?.requested&&p.initialized&&p.assets_ready&&p.gpu_ready,'actual police resources unavailable');
   assert.equal(p.error,null);assert.equal(p.gpu_error,null);assert(['native_known_one_star_police','native_known_two_star_police'].includes(p.runtime?.profile));assert.equal(p.runtime.fault,null);assert.equal(p.arrest.fault,null);
   assert(p.runtime.stars<=(p.runtime.max_supported_stars??1),'unsupported police response tier');return p;}
@@ -169,8 +194,10 @@ async function observeTwoStarPit(c,s){
   assert(phases.some(p=>p.phase==='line')&&phases.some(p=>p.phase==='hit'));return{s,proof:{ticks,phases,contact,routes}};
   }finally{mark('police-two-star-pit-summary',{...s,police_pit:{start,goals,ticks,phases,hit,contact,routes,rows}});}
 }
-export async function observePolice(c,{twoStars=false}={}){const {call,step:advance,mark,shot,recover,recordRoute}=c;let pin=null,trackPin=false;const finite=finitePoliceProof();
-  const step=async(input,count)=>{const value=await advance(input,count);if(trackPin)pin.read(value);finite.read(value);return value;};let s=await call({op:'status'});const money=s.progress.money,requireFinite=!!s.physics?.r2_requested;
+export async function observePolice(c,{twoStars=false}={}){const {call,step:advance,mark,shot:capture,recover,recordRoute}=c;let pin=null,trackPin=false;const finite=finitePoliceProof(),uniforms=new Map();
+  const readUniforms=(s,draw=false)=>{for(const row of policeUniforms(s,draw)){const k=`${s.physics?.epoch}/${row.avatar_id}/${key(row.id)}`,old=uniforms.get(k);assert(uniforms.size<64||old,'bounded actual police uniform receipts');uniforms.set(k,{...row,drawn:row.drawn||!!old?.drawn});}};
+  const shot=async(...args)=>{const value=await capture(...args);readUniforms(value,true);return value;};
+  const step=async(input,count)=>{const value=await advance(input,count);if(trackPin)pin.read(value);finite.read(value);readUniforms(value);return value;};let s=await call({op:'status'});const money=s.progress.money,requireFinite=!!s.physics?.r2_requested;
   const door=nearestFrontDoor(s);await walkSourceRoute(c,{goal:door,label:'police-original-door',endpointGap:1.5,arrived:v=>Math.hypot(v.game.walker.x-door[0],v.game.walker.y-door[1])<.45,guard:v=>assert(!v.game.driving)});
   s=await call({op:'status'});assert(originalCarGap(s)<=1.8);s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);let body=originalHatch(s);const initialBody=body;
   let wait=0;const until=Date.now()+60000;while(!s.police?.initialized||!s.police.gpu_ready||!s.police.runtime.patrols.length){assert(Date.now()<until&&wait<3600,`genuine patrol admission unavailable: ${JSON.stringify(s.police)}`);assert(!s.police.error&&!s.police.gpu_error);s=await step({handbrake:true},6);wait+=6;await sleep(10);}
@@ -219,9 +246,13 @@ export async function observePolice(c,{twoStars=false}={}){const {call,step:adva
   }
   const end=police(s);assert(officer&&recovered,'actual officer/recovery path was not observed');assert.equal(end.arrest.busted,1);assert(end.arrest.last_jump>=10800&&end.arrest.last_jump<28800);assert.equal(end.runtime.heat,0);assert(!s.game.driving&&!s.game.boarding.play);assert.equal(end.body_presence.original,false,'same-lifetime actual kept Original was not retired');assert.equal(end.body_presence.current,false);assert.equal(s.progress.money,money,'unconnected inspector fine was invented');
   assert(Math.hypot(s.game.walker.x-end.arrest.cell[0],s.game.walker.y-end.arrest.cell[1])<150,'arrival did not use the actual supported Source cell');await shot('police-cell-third','third');await shot('police-cell-eye','eye');await shot('police-cell-top','overhead');
-  return{completed:true,expected_money:money,body,initial_body:initialBody,patrol:first,patrol_owner_handoffs:pin.handoffs,police_registration:pin.police_registration,finite_police:finite.finish(requireFinite),two_star_pit:tierTwo,two_star_contact:hitCopNotice,notice,officer,phases,source_time_jump:end.arrest.last_jump,wait,approach_steps:steps,stopped,arrest_steps:elapsed,reposition:reposition&&{steps:reposition.ticks},collisions:s.game.collisions,damage:s.game.car.damage,escape_qualified:false,audio_output_checked:false};
+  const uniformRows=[...uniforms.values()];
+  return{completed:true,expected_money:money,body,initial_body:initialBody,patrol:first,patrol_owner_handoffs:pin.handoffs,police_registration:pin.police_registration,finite_police:finite.finish(requireFinite),uniforms:uniformRows,both_uniform_subjects_drawn:[0,1].every(role=>uniformRows.some(o=>o.role===role&&o.drawn)),two_star_pit:tierTwo,two_star_contact:hitCopNotice,notice,officer,phases,source_time_jump:end.arrest.last_jump,wait,approach_steps:steps,stopped,arrest_steps:elapsed,reposition:reposition&&{steps:reposition.ticks},collisions:s.game.collisions,damage:s.game.car.damage,escape_qualified:false,audio_output_checked:false};
 }
 export function selfTest(){patrolPinSelfTest();finitePoliceSelfTest();
+  const uniform={police:{initialized:true,gpu_ready:true,runtime:{officers:[{id:{slot:2,generation:1},avatar_id:1,uniform_role:1}]},render:{officer_roles:[{capacity:8,visible:0,ids:[]},{capacity:8,visible:1,ids:[2**32+5]}]}}};
+  assert(policeUniforms(uniform,true)[0].drawn);
+  for(const change of [s=>s.police.runtime.officers[0].uniform_role=0,s=>s.police.render.officer_roles[1].ids[0]++,s=>{s.police.render.officer_roles[0].visible=1;s.police.render.officer_roles[0].ids=[2**32+5];}]){const bad=structuredClone(uniform);change(bad);assert.throws(()=>policeUniforms(bad,true));}
   const tier={police:{requested:true,initialized:true,assets_ready:true,gpu_ready:true,error:null,gpu_error:null,runtime:{profile:'native_known_two_star_police',max_supported_stars:2,fault:null,stars:2},arrest:{fault:null}}};assert.equal(police(tier).runtime.stars,2);tier.police.runtime.stars=3;assert.throws(()=>police(tier));
   const trapped={game:{car:{x:-4401.774401925359,y:1408.911441698038,vx:0,vy:0}},police:{arrest:{active:false},runtime:{officers:[{id:{slot:41,generation:1},point:[-4404.172524533875,1406.5229795659939],velocity:[3.7140173418047167,-3.7673614110987295],held:false,down:0,grip:0,out:0}]}}};
   let t=officerTrap(trapped,{slot:41,generation:1},null,6);for(let n=0;n<50;n++)t=officerTrap(trapped,{slot:41,generation:1},t,6);assert.equal(t.ticks,300);assert.equal(officerTrap(trapped,{slot:41,generation:2},t,6),null);

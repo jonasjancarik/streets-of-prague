@@ -39,16 +39,27 @@ impl PreparedAvatar {
     ) -> Result<Self> {
         Self::prepare_inner(choice, glb, motion, actions, appearance, None)
     }
-    /// Source Figures(capacity=1).lifeSize='police' claims person zero: the
-    /// actual male-adult-10 role with its supplied original police KTX2 map.
+    /// Existing male10 donor preparation, retained for the original fixture.
     pub fn prepare_police(
         glb: &[u8],
         uniform: &[u8],
         motion: &[u8],
         actions: &[u8],
     ) -> Result<Self> {
+        Self::prepare_police_member(0, glb, uniform, motion, actions)
+    }
+    /// Source police.render supplies avatarId; uniformKind chooses male10 for
+    /// even ordinals and female05 for odd ordinals, independently of City IDs.
+    pub fn prepare_police_member(
+        member: u8,
+        glb: &[u8],
+        uniform: &[u8],
+        motion: &[u8],
+        actions: &[u8],
+    ) -> Result<Self> {
+        ensure!(member < 2, "actual Source police member");
         Self::prepare_inner(
-            AvatarChoice::new(10)?,
+            AvatarChoice::new(if member == 0 { 10 } else { 2 })?,
             glb,
             motion,
             actions,

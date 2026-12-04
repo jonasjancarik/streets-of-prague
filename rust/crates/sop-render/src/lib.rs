@@ -177,7 +177,7 @@ pub struct Renderer {
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
     city_avatars: Option<city_avatars::ReadyCityAvatars>,
-    police_people: Option<city_avatars::ReadyCityAvatars>,
+    police_people: [Option<city_avatars::ReadyCityAvatars>; 2],
     fire_people:[Option<city_avatars::ReadyCityAvatars>;2],
     medical_people: [Option<city_avatars::ReadyCityAvatars>;2],
     near_city_cars: Option<near_city_cars::ReadyNearCityCars>,
@@ -389,7 +389,7 @@ impl Renderer {
             furniture_benches: None,
             signal_heads: None,
             city_avatars: None,
-            police_people: None,
+            police_people: [None, None],
             medical_people: [None,None],
             fire_people:[None,None],
             near_city_cars: None,
@@ -1298,7 +1298,7 @@ impl Renderer {
             if let Some(people) = &self.city_avatars {
                 people.draw(&mut pass, &mut stats, false);
             }
-            if let Some(people) = &self.police_people {
+            for people in self.police_people.iter().flatten() {
                 people.draw(&mut pass, &mut stats, false);
             }
             if let Some(canopy) = self.canopy.as_ref().filter(|c| c.visible) {
