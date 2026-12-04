@@ -446,3 +446,12 @@ fn ambulance_completion_pays_only_owned_counter_and_preserves_opaque_source_fiel
     let unowned=Seed::read(&unknown).unwrap();assert_eq!(unowned.ambulance_done(),Err(crate::saves::mission::Unavailable::AmbulanceCounter));assert!(unowned.courier_done().is_ok());
     assert!(State::new_with_service_work(unowned,runtime.scope().clone()).capture().is_none());
 }
+#[test]
+fn fire_call_receipt_patches_only_its_source_counter_and_preserves_patient_and_opaque_fields(){
+ let data=source_data().patched([SavePatch::from_raw(&["jobs","done","fire"],"2"),SavePatch::from_raw(&["jobs","done","ambulance"],"3")]).unwrap();let seed=Seed::read(&data).unwrap();let runtime=NativeMissionRuntime::new(1,seed.progress(),Lang::En).unwrap();let mut state=State::new_with_service_work(seed,runtime.scope().clone());
+ let before=state.progress();let after=Progress{earned:before.earned+697.,..before};let events=[Event::<Key>::FireDone{paid:697.}];
+ assert_eq!(state.observe_work(1,after,None,None,None,None,None,None,Some(Some(3.)),events.iter()),Ok(Observed::Applied));assert_eq!(state.observe_work(1,after,None,None,None,None,None,None,Some(Some(3.)),events.iter()),Ok(Observed::Duplicate));
+ let saved=state.capture().unwrap().patch(data.clone()).unwrap();let read=Seed::read(&saved).unwrap();assert_eq!(read.fire_done(),Ok(3.));assert_eq!(read.ambulance_done(),Ok(3.));assert_eq!(read.progress().earned,after.earned);
+ for path in [&["jobs","done","ambulance"][..],&["jobs","done","other"][..],&["jobs","opaque"][..],&["rep"][..]]{assert_eq!(saved.field_raw(path).unwrap().map(|v|v.get().to_owned()),data.field_raw(path).unwrap().map(|v|v.get().to_owned()));}
+ let unknown=data.patched([SavePatch::from_raw(&["jobs","done","fire"],r#"{"future":"\ud800"}"#)]).unwrap();assert_eq!(Seed::read(&unknown).unwrap().fire_done(),Err(crate::saves::mission::Unavailable::FireCounter));
+}

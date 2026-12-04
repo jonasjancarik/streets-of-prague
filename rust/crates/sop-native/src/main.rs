@@ -1572,7 +1572,7 @@ impl App {
             "parked":self.player_vehicle.parked().map(|p|serde_json::json!({"car":p.car,"support":p.support})),
             "loose_cabins":self.city_motion.as_ref().map(|(motion,_)|motion.loose().iter()
                 .filter(|loose|loose.vehicle().car.four_wheel().is_some())
-                .map(|loose|serde_json::json!({"id":loose.vehicle().id(),"empty":loose.vehicle().has_empty_cabin()||loose.vehicle().empty_source_bus()||loose.vehicle().empty_source_ambulance()||loose.vehicle().empty_source_ambulance(),"car":loose.vehicle().car}))
+                .map(|loose|serde_json::json!({"id":loose.vehicle().id(),"empty":loose.vehicle().has_empty_cabin()||loose.vehicle().empty_source_bus()||loose.vehicle().empty_source_ambulance()||loose.vehicle().empty_source_fire(),"car":loose.vehicle().car}))
                 .collect::<Vec<_>>()),
             "rider":self.game.car.cycle_rider(),"animation":self.game.car.cycle_animation()})
     }
@@ -6983,7 +6983,7 @@ impl App {
         let getaway_done=seed.getaway_done().ok();
         let ambulance_done=seed.ambulance_done().ok();
         let fire_done=seed.fire_done().ok();
-        let fire_credit=if fire_done.is_some(){Some(native_mission_fire::Credit::prepare(self.streaming.as_ref().context("mission Fire credit navigation")?.navigation.drive.budget())?)}else{None};
+        let fire_credit=if fire_done.is_some()&&self.streaming.is_some(){Some(native_mission_fire::Credit::prepare(self.streaming.as_ref().context("mission Fire credit navigation")?.navigation.drive.budget())?)}else{None};
         // Complete immutable Source hospital catalogue, prepaid before any
         // scheduler/seed publication. This does not start an AI medical call.
         let hospitals=if ambulance_done.is_some()&&self.streaming.is_some(){
@@ -6997,7 +6997,7 @@ impl App {
             runtime.replace_wreck_after_stop(wreck_done)?;
             runtime.replace_getaway_after_stop(getaway_done)?;
             if self.streaming.is_some(){runtime.replace_ambulance_after_stop(ambulance_done,hospitals)?;}else{runtime.stage_ambulance_counter_after_stop(ambulance_done)?;}
-            runtime.replace_fire_after_stop(fire_done,fire_credit)?;
+            if self.streaming.is_some(){runtime.replace_fire_after_stop(fire_done,fire_credit)?;}else{runtime.stage_fire_counter_after_stop(fire_done)?;}
             runtime.set_language(epoch,lang)?;
             self.mission_progress=Some(native_mission_progress::State::new_with_service_work(seed,runtime.scope().clone()));
         } else {
@@ -7005,7 +7005,7 @@ impl App {
             runtime.replace_wreck_after_stop(wreck_done)?;
             runtime.replace_getaway_after_stop(getaway_done)?;
             if self.streaming.is_some(){runtime.replace_ambulance_after_stop(ambulance_done,hospitals)?;}else{runtime.stage_ambulance_counter_after_stop(ambulance_done)?;}
-            runtime.replace_fire_after_stop(fire_done,fire_credit)?;
+            if self.streaming.is_some(){runtime.replace_fire_after_stop(fire_done,fire_credit)?;}else{runtime.stage_fire_counter_after_stop(fire_done)?;}
             self.mission_progress=Some(native_mission_progress::State::new_with_service_work(seed,runtime.scope().clone()));
             self.missions=Some(runtime);
         }
@@ -9215,6 +9215,12 @@ impl ApplicationHandler<Event> for App {
                         runtime.replace_ambulance_after_stop(Some(done),Some(owner))?;Ok(())
                     })();
                     if let Err(error)=result{self.fail(event_loop,format!("mission hospital startup: {error:#}"));return;}
+                }
+                if let Some(runtime)=self.missions.as_mut()&&let Some(done)=runtime.fire_done(){
+                    let result=(||->Result<()>{let stream=self.streaming.as_ref().context("mission Fire credit navigation")?;
+                        let credit=native_mission_fire::Credit::prepare(stream.navigation.drive.budget())?;
+                        runtime.replace_fire_after_stop(Some(done),Some(credit))?;Ok(())})();
+                    if let Err(error)=result{self.fail(event_loop,format!("mission Fire startup: {error:#}"));return;}
                 }
                 self.request_shared_bikes();
                 if !self.options.mute {

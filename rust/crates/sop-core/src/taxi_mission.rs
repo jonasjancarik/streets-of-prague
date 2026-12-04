@@ -1,4 +1,4 @@
-//! Source missions.ts + JOBS.taxi scheduler. This is not a passenger/booking
+//! Source missions.ts scheduler over genuine job hosts. This is not a passenger/booking
 //! implementation. A real host must supply dialog and passenger step consumers;
 //! their absence is Unready, never a successful imaginary passenger.
 use crate::{

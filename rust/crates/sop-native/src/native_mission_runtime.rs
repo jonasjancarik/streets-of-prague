@@ -1,4 +1,4 @@
-//! Main-ready source Taxi scheduler/passenger/dialog owner. Native admission is
+//! Main-ready Source jobs scheduler/passenger/dialog owner. Native admission is
 //! still separate. No runtime fallback invents a car, passenger or cargo state.
 use crate::{
     native_crowd::NativeCrowd,
@@ -490,6 +490,7 @@ impl NativeMissionRuntime {
     }
     pub fn ambulance_done(&self)->Option<f64>{self.scheduler.ambulance_done()}
     pub fn fire_done(&self)->Option<f64>{self.scheduler.fire_done()}
+    pub(crate) fn stage_fire_counter_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{if self.sequence!=0||self.awaiting||self.fire_job.credit.is_some(){return Err(Error::Invalid("counter-only Fire seed requires unbound fresh scope"));}self.scheduler.replace_fire_after_stop(done)}
     pub fn replace_fire_after_stop(&mut self,done:Option<f64>,credit:Option<Arc<crate::native_mission_fire::Credit>>)->Result<(),Error>{if self.sequence!=0||self.awaiting||self.fire_job.mark.is_some()||done.is_some()&&credit.is_none(){return Err(Error::Invalid("Fire seed needs fresh stopped paid scope"));}self.scheduler.replace_fire_after_stop(done)?;self.fire_job.credit=credit;Ok(())}
     pub fn replace_wreck_after_stop(&mut self, done: Option<f64>) -> Result<(), Error> {
         if self.sequence != 0 || self.awaiting { return Err(Error::Invalid("Wreck seed requires fresh stopped scope")); }
@@ -818,8 +819,8 @@ impl NativeMissionRuntime {
                 .game;
             self.handoff.preflight_end(&mut c.handoff(game))?;
         }
-        if c.vehicle==Some(Vehicle::Ambulance)&&self.scheduler.ambulance_done().is_none(){self.last_error=Some(Error::Unready("saved Ambulance job counter unavailable"));return Err(self.last_error.unwrap());}
-        if c.vehicle==Some(Vehicle::Fire)&&self.scheduler.fire_done().is_none(){self.last_error=Some(Error::Unready("saved Fire job counter unavailable"));return Err(self.last_error.unwrap());}
+        if key==core::Key::J&&self.plan().is_none()&&c.vehicle==Some(Vehicle::Ambulance)&&self.scheduler.ambulance_done().is_none(){self.last_error=Some(Error::Unready("saved Ambulance job counter unavailable"));return Err(self.last_error.unwrap());}
+        if key==core::Key::J&&self.plan().is_none()&&c.vehicle==Some(Vehicle::Fire)&&self.scheduler.fire_done().is_none(){self.last_error=Some(Error::Unready("saved Fire job counter unavailable"));return Err(self.last_error.unwrap());}
         self.begin(c)?;
         if self.dialog.active() {
             self.dialog.handle(dialog::Key::Other);
