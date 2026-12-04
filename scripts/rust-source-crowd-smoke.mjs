@@ -5,6 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {main as ownedMain} from './rust-rapier-praha-smoke.mjs';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {walkSourceRoute,usableWalk} from './rust-courier-walk.mjs';
+import {checkFirstPerson,retainedFirstPerson} from './rust-first-person-check.mjs';
 const key=id=>`${id.slot}:${id.generation}`;
 export function population(s,{ready=false}={}){
  checkLocalR2(s,{ready:ready&&s.physics?.scene?.steps>0});
@@ -21,7 +22,7 @@ export function population(s,{ready=false}={}){
  assert(s.navigation.budget.bytes<=s.navigation.byte_limit);
  return c;
 }
-async function observe({call,step,shot,mark,recordWalkRoute,saved,menuReload}){
+async function observe({call,step,shot,mark,recordWalkRoute,saved,menuReload,profile,settings=false}){
  let s=await step({handbrake:true},60);population(s,{ready:true});
  const initial=new Map(s.crowd.state.poses.map(p=>[key(p.id),[p.x,p.y]]));
  const before={epoch:s.physics.epoch,steps:s.physics.scene.steps,wanted:s.crowd.state.source.wanted,logical:s.crowd.state.active};
@@ -47,14 +48,20 @@ async function observe({call,step,shot,mark,recordWalkRoute,saved,menuReload}){
   s=await call({op:'status'});population(s,{ready:true});
  }
  mark('source-crowd-walking',s);await shot('source-crowd-eye','eye');await shot('source-crowd-pedestrian-third','third');
+ let settingsReceipt=null;
+ if(settings){const checked=await checkFirstPerson({call,step,shot,mark,profile});s=checked.state;settingsReceipt=checked.receipt;}
  const epoch=s.physics.epoch;await saved('hand:1');s=await menuReload('source-crowd-menu');population(s,{ready:true});
  assert.equal(s.physics.epoch,epoch+1,'candidate namespace did not publish with the new Source epoch');
- return{before,moving_same_ids:moving.length,actual_subject:chosen,walking_route:walking,route_queries:queries,interaction_gap:chosen?null:"no currently reachable actual local civilian; no placement or fallback was invented",after:{epoch:s.physics.epoch,wanted:s.crowd.state.source.wanted,logical:s.crowd.state.active},scope:'Source logical roster/ordinary walking and figures;48 genuinely query-relevant rigid civilians; full density device review remains required'};
+ if(settingsReceipt)retainedFirstPerson(s,settingsReceipt,profile);
+ return{before,settings:settingsReceipt,moving_same_ids:moving.length,actual_subject:chosen,walking_route:walking,route_queries:queries,interaction_gap:chosen?null:"no currently reachable actual local civilian; no placement or fallback was invented",after:{epoch:s.physics.epoch,wanted:s.crowd.state.source.wanted,logical:s.crowd.state.active},scope:'Source logical roster/ordinary walking and figures;48 genuinely query-relevant rigid civilians; full density device review remains required'};
 }
 export async function main(argv){
+ const settings=argv.includes('--settings');let receipt=null,store=null;
  const arg=argv.find(a=>a.startsWith('--near-traffic-cache='));assert(arg,'--near-traffic-cache=FILE required');
- return ownedMain(argv.filter(a=>a!==arg),{profile:'r2',flags:['--rapier-r2','--traffic','--crowd','--cycles','--near-traffic-cache',resolve(arg.slice('--near-traffic-cache='.length))],
-  source_paths:['scripts/rust-source-crowd-smoke.mjs','scripts/rust-courier-walk.mjs','src/main.ts','rust/crates/sop-core/src/city_identity.rs','rust/crates/sop-core/src/crowd/population.rs','rust/crates/sop-native/src/native_crowd_main.rs','rust/crates/sop-native/src/native_crowd/population.rs','rust/crates/sop-native/src/native_physics/person_queries.rs'],
-  validate:population,check:s=>{population(s,{ready:true});return s.physics;},observe});
+ return ownedMain(argv.filter(a=>a!==arg&&a!=='--settings'),{profile:'r2',flags:['--rapier-r2','--traffic','--crowd','--cycles','--near-traffic-cache',resolve(arg.slice('--near-traffic-cache='.length))],
+  source_paths:['scripts/rust-first-person-check.mjs','scripts/rust-source-crowd-smoke.mjs','scripts/rust-courier-walk.mjs','src/main.ts','rust/crates/sop-core/src/city_identity.rs','rust/crates/sop-core/src/crowd/population.rs','rust/crates/sop-native/src/native_crowd_main.rs','rust/crates/sop-native/src/native_crowd/population.rs','rust/crates/sop-native/src/native_physics/person_queries.rs'],
+  validate:s=>{population(s);if(receipt&&!s.restoring)retainedFirstPerson(s,receipt,store);},
+  check:s=>{population(s,{ready:true});return s.physics;},
+  observe:async ctx=>{const result=await observe({...ctx,settings});receipt=result.settings;store=ctx.profile;return result;}});
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)await main(process.argv.slice(2));
