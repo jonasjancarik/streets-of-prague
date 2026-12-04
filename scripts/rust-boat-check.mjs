@@ -2,13 +2,15 @@
 import assert from 'node:assert/strict';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
 import {trafficDetours} from './rust-bus-traffic-walk.mjs';
+import {treeDetours} from './rust-rapier-underpass-tree-walk.mjs';
 export const BOAT_START=[-4011.4125089311196,1735.1710945044194];
 const distance=(s,p)=>Math.hypot(s.game.walker.x-p[0],s.game.walker.y-p[1]);
 export function boat(s){const b=s.boat;assert(b?.requested&&b.ready&&!b.error&&!b.gpu_error,JSON.stringify({error:b?.error,gpu_error:b?.gpu_error,hold:b?.hold}));assert.equal(b.profile,'actual_source_boats');assert.equal(b.epoch,s.pause_menu.scene_epoch);assert.equal(b.boats.length,13);assert.equal(b.boats.filter(b=>b.kind==='cruise').length,4);assert(b.render&&b.render.bytes<=8*1024*1024);assert(!s.game.driving&&!s.game.boarding.play);return b;}
 function seated(s,id){const b=boat(s);assert(b.active&&b.rider===id);const p=b.boats[id];assert(p.live&&p.kind!=='cruise'&&Number.isFinite(p.z));assert.equal(s.game.walker.x,p.x);assert.equal(s.game.walker.y,p.y);assert.equal(s.game.walker.h,p.h);assert.equal(s.game.walker.vx,0);assert.equal(s.game.walker.vy,0);return p;}
 export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,recordWalkRoute,kinds=['pedal','swan']}){
  assert(kinds.length>0&&kinds.length<=2&&new Set(kinds).size===kinds.length&&kinds.every(k=>k==='pedal'||k==='swan'));
- let s=await call({op:'status'});boat(s);const money=s.progress.money,completed=[];let quayRefusal=null;
+ let s=await call({op:'status'});boat(s);const money=s.progress.money,completed=[];let quayRefusal=null;const trafficBypass=trafficDetours({controlBatch:3}),treeBypass=treeDetours();
+ const onObstruction=async context=>(await trafficBypass.onObstruction(context))||(await treeBypass.onObstruction(context));
  // Authenticated existing footway points and dry lower-quay corridors. The
  // nearest graph endpoint is ABOVE a real retaining wall; it is not a landing.
  // SAME live standing trees and bench receipts are included in these paths.
@@ -31,7 +33,7 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
  }
  async function approach(id,bank,label){
   let proof;const epoch=s.pause_menu.scene_epoch,clock=s.progress.clock;for(let attempt=0;attempt<32;attempt++){const before={clock:s.progress.clock,money:s.progress.money,rng:s.boat.rng,boats:structuredClone(s.boat.boats)};s=await call({op:'boat_approach',id,epoch});assert(!s.error,s.error);assert.deepEqual({clock:s.progress.clock,money:s.progress.money,rng:s.boat.rng,boats:s.boat.boats},before,'read-only boat approach advanced Source world/boat/RNG');const receipt=s.boat_approach;assert(receipt&&receipt.epoch===epoch&&receipt.id===id);proof=receipt.query;if(proof.state==='ready')break;assert(['missing','unready'].includes(proof.state),'actual boat approach refused: '+JSON.stringify(proof));mark('boat-current-bank-support',{...s,boat_approach:receipt});s=await step({},1);}assert.equal(proof?.state,'ready','bounded current boat bank support did not settle');assert.equal(proof.revision,s.navigation.revision);const actual=boat(s).moorings.find(m=>m.id===id);assert(actual&&Math.hypot(...proof.bank.map((v,i)=>v-actual.bank[i]))<.05);const points=proof.points,entry=points[0];assert(points.length>=2&&points.length<=8192&&Math.hypot(...points.at(-1).map((v,i)=>v-proof.bank[i]))<1e-8);mark(label+'-actual-access',{...s,boat_approach:{...s.boat_approach,started_clock:clock}});
-  if(distance(s,entry)>.25){await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:entry,goalLevel:0,label:label+'-real-footway',endpointGap:.5,arrived:s=>distance(s,entry)<=.25,guard:s=>{boat(s);assert(!s.boat.active);},onObstruction:trafficDetours({controlBatch:3}).onObstruction,stepAllowance:way=>({profile:'actual_boat_footway_length',max_steps:Math.max(7200,Math.ceil((way.length/3.6*1.5+30)*60))})});s=await call({op:'status'});}
+  if(distance(s,entry)>.25){await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:entry,goalLevel:0,label:label+'-real-footway',endpointGap:.5,arrived:s=>distance(s,entry)<=.25,guard:s=>{boat(s);assert(!s.boat.active);},onObstruction,stepAllowance:way=>({profile:'actual_boat_footway_length',max_steps:Math.max(7200,Math.ceil((way.length/3.6*1.5+30)*60))})});s=await call({op:'status'});}
   await localWalk(points,label,{board:id});assert.equal(s.boat.near,id,'actual clear landing is not boardable');await call({op:'boat_approach',epoch});return points;
  }
  async function returnToFootway(points,label){
