@@ -6,6 +6,41 @@ The embedded bank is produced by `scripts/rust-generate-heavy-road.mjs` from aut
 
 The real body/lease stays in Traffic, Motion or the existing player owner. R2 near admission, private restored vacancy, ordinary E entry/cancel/return, SELF, cab/glazing, actual saved dents and Source menu/fresh restore use those owners. Importing variant:null consumes the same Source constructor's single paint roll through the existing private SessionRandom choice receipt. Garbage forces #e8701e; imported Source data stays opaque until actual capture. No schema or vehicle identity field is added. Ordinary NPC driver eviction remains the shared contact-release policy; no fabricated empty cabin is admitted.
 
+## Source heavy Traffic policy
+
+One canonical `HeavyReference` now supplies Traffic's heavy flag, wheelbase and
+body-centre offset to legacy centre/heading/support sampling, actual finite
+progress and initial/forward/reverse previews. Truck, Artic and Garbage use the
+authenticated Source wheelbases 4.6 m, 9 m and 4.6 m. Bus and Minibus deliberately
+retain Source Traffic's 6 m fallback, rather than their 7.2 m and 4.5 m physical
+axle spans. Fire's canonical 5 m is recognized without changing its separate
+service mover or admission. No body/profile, namespace, Scene record, shape,
+contact or arena capacity changes.
+
+All genuine heavy Traffic requests use Source's 1.2 m/s² acceleration and existing
+9 m/s² deceleration. The same canonical pedal/gear controller and sole Scene step
+produce finite movement. Source's forbidden-lorry-head rule retires Truck/Artic
+through the existing full-ID `Retired` event; Bus/Minibus/Garbage retain their
+explicit exemptions. Route selection, fallback RNG and stop/door rules are
+unchanged. This restores Source policy rather than reducing a population target.
+
+Finite birth keeps the genuine constructor pose. Its first actual rear-reference
+projection adjusts the logical route cursor; it does not reproduce Source's
+instantaneous first-tick body-centre translation. Curves, acceleration and stops
+then follow actual Rapier forces, inertia and readback, without a pose/velocity
+servo or second mover. Artic remains one merged Source body with two logical
+support axles, as before.
+
+Focused actual motorway tile 0_68, edge `320010093>1456002339>0`, uses authenticated
+model metadata and ground/IR. Truck/Artic/Garbage each keep the same full ID/body
+through 960 sole steps, correct cold rear projection, heavy intent, stop and
+restart. Their go/restart distances are 5.963/5.775 m, 6.217/5.979 m and
+6.175/5.931 m. A Core case checks the actual legacy centre transform and one-time
+retirement on a genuine central forbidden road, preserving Garbage's exemption.
+The existing actual route176 dwell/doors/passenger-F and Source retreat cases also
+pass unchanged. These are bounded correctness checks; actual Minibus194 trajectory,
+broader motorway/device coverage and performance remain Root qualifications.
+
 Pictures read the actual current bodies and support. The same dented body transform feeds normal, sun and Ultra posed lamp casters. Existing Source dimension/default-mount descriptors feed headlight/glow/pool/blocker consumers; no new lamp layout or family allowance is needed. Rigid visible wheels are intentional Source content, while physics/readback retains four genuine controller wheels. Source engine lookup has the actual Petrol fallback for these three keys, with no invented diesel sound.
 
 ## Resource bounds and focused evidence

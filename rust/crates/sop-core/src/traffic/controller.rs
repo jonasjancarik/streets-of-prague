@@ -1219,7 +1219,8 @@ fn step(
             target = 0.;
         }
     }
-    let heavy=a.bus.is_some();
+    let heavy_reference = external_motion::heavy_reference(&a.vehicle.car);
+    let heavy = heavy_reference.is_some();
     let acc = if target > a.speed {if heavy{1.2}else{3.}} else { 9. };
     let braking=target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
     if !migrated{a.vehicle.car.braking=braking;}
@@ -1232,7 +1233,16 @@ fn step(
     }else if matches!(a.vehicle.car.kind(),VehicleKind::FourWheel(FourWheelClass::Truck|FourWheelClass::Artic)){
         super::lorry::advance(&mut a.route,g,ds,choice.random)?
     }else{a.route.advance(g,ds,&mut choice)?};
-    if a.route.ended() {
+    if a.route.ended()
+        || heavy
+            && !matches!(
+                a.vehicle.car.kind(),
+                VehicleKind::FourWheel(
+                    FourWheelClass::Bus | FourWheelClass::Minibus | FourWheelClass::Garbage
+                )
+            )
+            && !lorry_road(a.route.head())
+    {
         a.controller.gone = true;
         return Ok(());
     }
@@ -1242,8 +1252,15 @@ fn step(
     let mut x=p.x;let mut y=p.y;
     let mut ang = p.ang;
     let mut centre_s=a.route.station();
-    if heavy{let f=a.route.lookahead(6.).p;if (f.x-p.x).hypot(f.y-p.y)>3.{ang=(f.y-p.y).atan2(f.x-p.x);}
-        x+=ang.cos()*6.*0.42;y+=ang.sin()*6.*0.42;centre_s=(centre_s+6.*0.42).min(a.route.legs()[0].end());}
+    if let Some(reference) = heavy_reference {
+        let f = a.route.lookahead(reference.wheelbase).p;
+        if (f.x - p.x).hypot(f.y - p.y) > reference.wheelbase / 2. {
+            ang = (f.y - p.y).atan2(f.x - p.x);
+        }
+        x += ang.cos() * reference.centre_offset;
+        y += ang.sin() * reference.centre_offset;
+        centre_s = (centre_s + reference.centre_offset).min(a.route.legs()[0].end());
+    }
 
     if let Some(kerb)=&mut a.kerb {
         kerb.left-=if migrated{ds.max(0.)}else{a.speed*dt};let t=clamp(kerb.left/kerb.merge,0.,1.);let f=t*t*(3.-2.*t);
@@ -1269,7 +1286,7 @@ fn step(
             -(a.route.station() - a.route.legs()[0].start()).clamp(0., 2.)
         } else {
             2. + a.speed * 0.4
-        } + if heavy { external_motion::BUS_ROUTE_OFFSET } else { 0. };
+        } + heavy_reference.map_or(0., |r| r.centre_offset);
         let ahead = a.route.lookahead(preview).p;
         a.controller.motion_intent = Some(MotionIntent {
             target: [ahead.x + ahead.ang.sin() * a.off, ahead.y - ahead.ang.cos() * a.off],
@@ -1308,3 +1325,6 @@ fn step(
 }
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "controller/heavy_tests.rs"]
+mod heavy_tests;
