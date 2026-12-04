@@ -33,7 +33,7 @@ export function vehiclePicture(s,{occupied=true,street=false,braking=false}={}){
  if(!occupied){assert(speed(s)<.5&&v.parked>=1,'Source stationary loose light suppression absent');}
  return{sample,frame:v.frame,vehicle_pools:v.pools,vehicle_glows:v.glows,combined_pools:r.pools,combined_glows:r.glows,upload_bytes:r.uploads};
 }
-export async function observeHeadlights({call,step,shot,mark,walk,ready,save,stop,launch},source){
+export async function observeHeadlights({call,step,shot,mark,walk,ready,save,stop,launch,moving=null},source){
  let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play);
  const selected=s.startup_stock?.selected;
  assert(selected?.edge===source.edge.id,'short drive requires genuine audited Source stock edge');
@@ -57,6 +57,8 @@ export async function observeHeadlights({call,step,shot,mark,walk,ready,save,sto
  const start=[s.game.car.x,s.game.car.y],heading=s.game.car.h;
  for(let n=0;n<90;n++){s=await step({throttle:.25});assert(s.game.driving&&!s.game.boarding.play);const c=s.game.car,dx=c.x-start[0],dy=c.y-start[1];assert(Math.hypot(dx,dy)<12&&Math.abs(-Math.sin(heading)*dx+Math.cos(heading)*dy)<.8&&speed(s)<8,'bounded ordinary straight stock-lane drive');}
  const distance=Math.hypot(s.game.car.x-start[0],s.game.car.y-start[1]);assert(distance>.15&&speed(s)>.3,'actual Physical drive did not move');
+ // Optional observer of the moving street-view picture (no extra simulation step).
+ if(moving)await moving(s);
  await step({handbrake:true});await call({op:'view',view:'overhead'});
  s=await shot('vehicle-night-braking-top','overhead');const braking=vehiclePicture(s,{braking:true});
  for(let n=0;n<240&&speed(s)>.03;n++)s=await step({handbrake:true});
