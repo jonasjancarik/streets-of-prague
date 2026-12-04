@@ -499,6 +499,15 @@ impl Owner {
             ran && scene.steps() == scene_steps + 1,
             "saved Van exactly one actual Scene step"
         );
+        // Keep the ordinary source support providers synchronized with the
+        // same solved bodies, including the unoccupied second controller.
+        if controlled {
+            if let Some(parked) = player.parked_mut() {
+                parked.support.track(ground, parked.car.x, parked.car.y);
+            }
+        } else if let Some(van) = motion.vehicles_mut().find(|v| v.id() == id) {
+            van.support.track(ground, van.car.x, van.car.y);
+        }
         let stamp = scene.r2_contacts_stamp().map_err(player_error)?;
         let records = scene.r2_contacts().filter_map(|c| {
             if let sop_physics::actors::Key::Car(Some(other)) = c.key {
@@ -756,7 +765,11 @@ impl Owner {
         game: &mut Game,
         ground: &impl Ground,
     ) -> Result<[Option<people::Event>; 16]> {
-        if game.driving || game.boarding.active() || game.walker.flight.is_some() {
+        if game.driving
+            || game.boarding.active()
+            || game.walker.flight.is_some()
+            || game.walker_support.level == Some(sop_core::support::ROOFTOP)
+        {
             self.carrier = None;
             return Ok([None; 16]);
         }

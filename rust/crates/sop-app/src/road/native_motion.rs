@@ -1602,3 +1602,16 @@ impl NativeMotion {
 #[cfg(test)]
 #[path="native_motion_contact_batch.rs"]
 mod contact_batch_tests;
+
+#[cfg(test)]
+mod preparation_invoice_tests {
+ use super::*;
+ #[test]
+ fn default_initial_banks_fit_their_prepaid_type_invoice(){
+  let limit=Limits::default();let bound=NativeMotion::preparation_bytes(limit).unwrap();
+  let actual=NativeMotion::new(limit).unwrap();
+  assert!(std::mem::size_of::<NativeMotion>()+actual.scratch_bytes()<=bound);
+  assert!(bound-(std::mem::size_of::<NativeMotion>()+actual.scratch_bytes())<=256);
+  assert_eq!(NativeMotion::preparation_bytes(Limits{slots:usize::MAX,..limit}),Err(Error::Limit));
+ }
+}

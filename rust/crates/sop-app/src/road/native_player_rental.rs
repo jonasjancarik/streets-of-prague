@@ -19,7 +19,7 @@ impl NativePlayerVehicle {
         &mut self,
         game: &mut Game,
         motion: &mut NativeMotion,
-        traffic: &impl AsRef<[sop_core::traffic::Agent]>,
+        traffic: &(impl AsRef<[sop_core::traffic::Agent]> + ?Sized),
         world: &impl Ground,
         bags: &[bags::Bag],
         look: Look,
