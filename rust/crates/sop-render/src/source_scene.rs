@@ -535,12 +535,16 @@ impl ReadySourceTarget {
     pub const fn sample_count(&self) -> u32 {
         self.samples
     }
-    /// Post-owned bloom textures, separate from the scene color/depth bytes.
+    /// Post-owned bloom (and GTAO) textures, separate from the scene color/depth bytes.
     pub fn post_texture_bytes(&self) -> u64 {
         self.post.as_ref().map_or(0, |p| p.bytes())
     }
     pub fn post_ready(&self) -> bool {
         self.post.is_some()
+    }
+    /// This target owns a GTAO texture (Source Custom ambient shading).
+    pub fn post_ambient_ready(&self) -> bool {
+        self.post.as_ref().is_some_and(crate::source_post::PostTargets::ambient_ready)
     }
     pub const fn extent(&self) -> SourceExtent {
         self.extent
@@ -1507,6 +1511,7 @@ impl Renderer {
                 ensure!(p.sample_count() == source.samples, "post/scene sample count mismatch");
                 let t = target.post.as_ref().context("Source post requested but this target has no bloom resources")?;
                 p.check_targets(t, [target.extent.width, target.extent.height])?;
+                p.check_frame(t, frame)?;
                 Some((p, t, frame))
             }
             None => None,
@@ -2051,10 +2056,15 @@ impl Renderer {
             }
         }
         // Source post reads the finished linear HDR scene (after weather/volumes)
-        // and its stored depth; bloom completes before the display pass below.
+        // and its stored depth; the GTAO (Custom ambient shading) reads that
+        // final depth, then bloom reads the shaded colour, all before the
+        // display pass below.
         if let Some((p, t, frame)) = post {
+            if frame.ambient.is_some() {
+                p.encode_ambient(&mut encoder, t, &mut stats)?;
+            }
             if frame.settings.glow {
-                p.encode_bloom(&mut encoder, t, &mut stats);
+                p.encode_bloom(&mut encoder, t, frame.ambient.is_some(), &mut stats)?;
             }
             stats.post_output = 1;
             stats.post_motion_blur = u64::from(frame.blurring);
@@ -2078,9 +2088,9 @@ impl Renderer {
                 multiview_mask: None,
             });
             let index = output.format.index();
-            if let Some((p, t, _)) = post {
-                // Blur -> glow -> one grade/OETF -> vignette; HUD stays display-space.
-                p.draw_output(&mut pass, t, index);
+            if let Some((p, t, frame)) = post {
+                // Blur -> [shade] -> glow -> one grade/OETF -> vignette; HUD stays display-space.
+                p.draw_output(&mut pass, t, index, frame.ambient.is_some())?;
             } else {
                 pass.set_pipeline(&source.output[index]);
                 pass.set_bind_group(0, &target.output, &[]);
@@ -2140,6 +2150,7 @@ impl Renderer {
                 }
                 + volume_upload.0 + if packet.precipitation.is_some(){crate::precipitation::FRAME_UPLOAD_BYTES}else{0}
                 + if post.is_some(){crate::source_post::UNIFORM_BYTES}else{0}
+                + if post.is_some_and(|(_,_,f)|f.ambient.is_some()){crate::source_post::AMBIENT_FRAME_BYTES}else{0}
                 + if packet.atmospheric().is_some(){32}else{0}
                 + 128
                 + if packet.atmospheric().is_some() {
@@ -2152,6 +2163,7 @@ impl Renderer {
                 + u64::from(display.is_some())
                 + volume_upload.1 + 2*u64::from(packet.precipitation.is_some())
                 + u64::from(post.is_some())
+                + u64::from(post.is_some_and(|(_,_,f)|f.ambient.is_some()))
                 + u64::from(packet.atmospheric().is_some())
                 + 2
                 + u64::from(packet.atmospheric().is_some())

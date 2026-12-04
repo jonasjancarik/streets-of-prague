@@ -404,6 +404,10 @@ struct Options {
     /// Settings "Motion blur when driving"; `full` is Source `?motionblur=full`.
     #[arg(long,default_value="on",value_parser=["on","off","full"])]
     motion_blur:String,
+    /// Custom ambient shading (Source GTAO + denoise): `tier` follows the Custom
+    /// setting (Source default off), or Source `?ao=off|on|1|2|3` for one run.
+    #[arg(long,default_value="tier",value_parser=["tier","off","on","1","2","3"])]
+    ao:String,
     /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
     #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
     lamp_shadows:u8,
@@ -4755,8 +4759,10 @@ impl App {
         let cached_standing=self.standing_source.clone();let cached_tree_pixels=self.standing_pixels.clone();
         let prepare_asphalt=self.options.stream&&source_atmosphere;
         // Source High/Ultra post is prepared whenever it could be turned on, so a
-        // later settings change never needs a pipeline build mid-play.
-        let prepare_post=source_atmosphere&&self.options.post!="off";
+        // later settings change never needs a pipeline build mid-play. Custom
+        // ambient shading (GTAO) is prepared with it when asked for; recovery
+        // re-reads the current settings through this same path.
+        let (prepare_post,prepare_ambient)=self.post_preparation(source_atmosphere);
         let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
@@ -5082,7 +5088,12 @@ impl App {
                     // Before the target: its bloom chain and sampled depth follow.
                     // Recovery reuses this order; failure keeps the plain grade.
                     if prepare_post {
-                        match renderer.prepare_source_post(ready.sample_count()).await {
+                        let mut post = renderer.prepare_source_post(ready.sample_count(), prepare_ambient).await;
+                        if prepare_ambient && let Err(error) = &post {
+                            tracing::warn!(%error, "Source ambient shading unavailable; retaining post without it");
+                            post = renderer.prepare_source_post(ready.sample_count(), false).await;
+                        }
+                        match post {
                             Ok(post) => renderer.install_source_post(post)?,
                             Err(error) => tracing::warn!(%error, "Source post unavailable; retaining plain grade output"),
                         }
@@ -5564,7 +5575,7 @@ impl App {
             let packet=self.weather_packet(packet,extent)?;
             let packet=self.sun_shadow_packet(packet,extent)?;
             // The Source canvas capture is the post-processed picture.
-            let packet=self.post_packet_for(packet,extent,target.post_ready())?;
+            let packet=self.post_packet_for(packet,extent,Some(&target))?;
             let packet=packet.with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 &target,
@@ -10172,7 +10183,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         "native civil clock ready"
     );
     let pad_device = native_gamepad::Device::new(!options.scripted);
-    let post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur)?;
+    let post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur, &options.ao)?;
     let rapier_r1 = options.rapier_r1;
     let rapier_r2 = options.rapier_r2;
     let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;

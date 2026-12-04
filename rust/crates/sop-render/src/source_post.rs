@@ -1,20 +1,37 @@
 //! Source High/Ultra postprocessing on the retained linear HDR scene:
-//! motion blur -> [ambient shading: separate capability, refused] -> bloom ->
-//! one grade/OETF -> vignette on the encoded picture -> display-space HUD.
-//! Pipelines are prepared once for the scene's sample count; bloom targets are
-//! owned by the scene target, so resize/recovery re-prepare them atomically.
+//! motion blur -> [Custom ambient shading: GTAO at half size + inline denoise]
+//! -> bloom -> one grade/OETF -> vignette on the encoded picture ->
+//! display-space HUD.
+//! Pipelines are prepared once for the scene's sample count; bloom (and, when
+//! the ambient capability is prepared, GTAO) targets are owned by the scene
+//! target, so resize/recovery/capture re-prepare them atomically.
 mod frame;
 pub use frame::*;
 
 use crate::{Renderer, diagnostics::DrawStats};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Three RedFormat + UnsignedByteType (GTAONode's target, the denoise noise's red).
+const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 const OUTPUT_FORMATS: [wgpu::TextureFormat; 2] =
     [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm];
 
+/// Source GTAO + denoise pipelines (Custom ambient shading). Built only when
+/// asked for, as Source rebuilds its pipeline when POST.ao changes; the
+/// default path never carries this code.
+struct ReadyAmbient {
+    colour_layout: wgpu::BindGroupLayout,
+    gtao_layout: wgpu::BindGroupLayout,
+    gtao: wgpu::RenderPipeline,
+    high: wgpu::RenderPipeline,
+    output: [wgpu::RenderPipeline; 2],
+    uniform: wgpu::Buffer,
+    _noise: wgpu::Texture,
+    noise: wgpu::TextureView,
+}
 pub struct ReadyPost {
     owner: Arc<()>,
     token: Arc<()>,
@@ -28,7 +45,15 @@ pub struct ReadyPost {
     composite: wgpu::RenderPipeline,
     output: [wgpu::RenderPipeline; 2],
     uniform: wgpu::Buffer,
+    ambient: Option<ReadyAmbient>,
     settings: std::sync::Mutex<Option<PostSettings>>,
+}
+/// The GTAO target of one scene extent and its two bindings.
+struct AmbientTargets {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    gtao: wgpu::BindGroup,
+    colour: wgpu::BindGroup,
 }
 pub struct PostTargets {
     post: Arc<()>,
@@ -42,14 +67,31 @@ pub struct PostTargets {
     colour: wgpu::BindGroup,
     blur: Vec<wgpu::BindGroup>,
     composite: wgpu::BindGroup,
+    ambient: Option<AmbientTargets>,
 }
 impl PostTargets {
+    /// Bloom chain plus the GTAO target when present (one explicit cap).
     pub const fn bytes(&self) -> u64 {
         self.bytes
     }
     pub const fn extent(&self) -> [u32; 2] {
         self.extent
     }
+    pub const fn ambient_ready(&self) -> bool {
+        self.ambient.is_some()
+    }
+}
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AmbientStatus {
+    pub uniform_bytes: u64,
+    pub frame_upload_bytes: u64,
+    pub noise_texture_bytes: u64,
+    pub resolution_scale: f64,
+    pub radius: f64,
+    pub thickness: f64,
+    pub exponent: f64,
+    pub samples: usize,
+    pub denoise_samples: usize,
 }
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Status {
@@ -58,6 +100,7 @@ pub struct Status {
     pub blur_uniform_bytes: u64,
     pub settings: Option<PostSettings>,
     pub ambient_shading: &'static str,
+    pub ambient: Option<AmbientStatus>,
 }
 
 fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
@@ -68,6 +111,18 @@ fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
             sample_type: wgpu::TextureSampleType::Float { filterable },
             view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: false,
+        },
+        count: None,
+    }
+}
+fn depth_entry(binding: u32, samples: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Depth,
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: samples > 1,
         },
         count: None,
     }
@@ -91,6 +146,17 @@ fn uniform_entry(binding: u32, size: u64) -> wgpu::BindGroupLayoutEntry {
         },
         count: None,
     }
+}
+/// Scene/depth/sampler/frame/glow/grade: the plain colour bindings 0..5.
+fn colour_entries(samples: u32) -> [wgpu::BindGroupLayoutEntry; 6] {
+    [
+        texture_entry(0, true),
+        depth_entry(1, samples),
+        sampler_entry(2),
+        uniform_entry(3, UNIFORM_BYTES),
+        texture_entry(4, true),
+        uniform_entry(5, 48),
+    ]
 }
 fn fullscreen(
     device: &wgpu::Device,
@@ -131,6 +197,7 @@ fn pass<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     label: &str,
     view: &'a wgpu::TextureView,
+    clear: wgpu::Color,
 ) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
@@ -138,7 +205,7 @@ fn pass<'a>(
             view,
             depth_slice: None,
             resolve_target: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
         })],
         depth_stencil_attachment: None,
         timestamp_writes: None,
@@ -146,10 +213,27 @@ fn pass<'a>(
         multiview_mask: None,
     })
 }
+fn ambient_status() -> AmbientStatus {
+    AmbientStatus {
+        uniform_bytes: AMBIENT_BYTES,
+        frame_upload_bytes: AMBIENT_FRAME_BYTES,
+        noise_texture_bytes: DENOISE_NOISE_BYTES,
+        resolution_scale: AO_RESOLUTION_SCALE,
+        radius: AO_RADIUS,
+        thickness: AO_THICKNESS,
+        exponent: AO_EXPONENT,
+        samples: AO_SAMPLES,
+        denoise_samples: DENOISE_SAMPLES,
+    }
+}
 
 impl ReadyPost {
     pub const fn sample_count(&self) -> u32 {
         self.samples
+    }
+    /// Whether Source GTAO + denoise pipelines are prepared (Custom ambient shading).
+    pub const fn ambient_ready(&self) -> bool {
+        self.ambient.is_some()
     }
     pub(crate) fn check(&self, owner: &Arc<()>) -> Result<()> {
         ensure!(Arc::ptr_eq(&self.owner, owner), "post belongs to another renderer");
@@ -158,6 +242,19 @@ impl ReadyPost {
     pub(crate) fn check_targets(&self, t: &PostTargets, extent: [u32; 2]) -> Result<()> {
         ensure!(Arc::ptr_eq(&self.token, &t.post), "post targets belong to another post owner");
         ensure!(t.extent == extent, "post targets/scene extent mismatch");
+        ensure!(
+            t.ambient.is_some() == self.ambient.is_some(),
+            "post targets/ambient capability mismatch"
+        );
+        Ok(())
+    }
+    /// A frame that asks for ambient shading needs the prepared pipelines and
+    /// this target's GTAO texture; it is refused before any GPU work otherwise.
+    pub(crate) fn check_frame(&self, t: &PostTargets, frame: &PostFrame) -> Result<()> {
+        if frame.ambient.is_some() {
+            ensure!(self.ambient.is_some(), "Source ambient shading requested without prepared GTAO pipelines");
+            ensure!(t.ambient.is_some(), "Source ambient shading requested but this target has no GTAO texture");
+        }
         Ok(())
     }
     /// Called inside Renderer::prepare_source_target with the actual resolved
@@ -170,7 +267,7 @@ impl ReadyPost {
         depth: &wgpu::TextureView,
         grade: &wgpu::Buffer,
     ) -> Result<PostTargets> {
-        let bytes = target_bytes(extent)?;
+        let bytes = post_target_bytes(extent, self.ambient.is_some())?;
         let mips = bloom_extents(extent);
         let mut textures = Vec::with_capacity(1 + 2 * BLOOM_MIPS);
         let mut make = |label: &str, [w, h]: [u32; 2]| {
@@ -202,17 +299,20 @@ impl ReadyPost {
             contents: &data,
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let colour = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Source post scene/depth/glow/grade"),
-            layout: &self.colour_layout,
-            entries: &[
+        let plain_entries = || {
+            [
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(scene) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(depth) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 3, resource: self.uniform.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&horizontal[0]) },
                 wgpu::BindGroupEntry { binding: 5, resource: grade.as_entire_binding() },
-            ],
+            ]
+        };
+        let colour = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Source post scene/depth/glow/grade"),
+            layout: &self.colour_layout,
+            entries: &plain_entries(),
         });
         // Pass 2i reads bright (i=0) or the previous mip's vertical result;
         // pass 2i+1 reads this mip's horizontal result.
@@ -256,6 +356,45 @@ impl ReadyPost {
             layout: &self.composite_layout,
             entries: &entries,
         });
+        let ambient = self.ambient.as_ref().map(|a| {
+            let [w, h] = ao_extent(extent);
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Source GTAO (half size)"),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: AO_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let gtao = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Source GTAO depth/frame"),
+                layout: &a.gtao_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth) },
+                    wgpu::BindGroupEntry { binding: 1, resource: a.uniform.as_entire_binding() },
+                ],
+            });
+            let [e0, e1, e2, e3, e4, e5] = plain_entries();
+            let colour = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Source post colour with ambient shading"),
+                layout: &a.colour_layout,
+                entries: &[
+                    e0,
+                    e1,
+                    e2,
+                    e3,
+                    e4,
+                    e5,
+                    wgpu::BindGroupEntry { binding: 6, resource: a.uniform.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&a.noise) },
+                ],
+            });
+            AmbientTargets { _texture: texture, view, gtao, colour }
+        });
         Ok(PostTargets {
             post: Arc::clone(&self.token),
             extent,
@@ -268,49 +407,101 @@ impl ReadyPost {
             colour,
             blur,
             composite,
+            ambient,
         })
     }
     pub(crate) fn upload(&self, queue: &wgpu::Queue, frame: &PostFrame) -> u64 {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame.uniform));
         *self.settings.lock().unwrap() = Some(frame.settings);
-        UNIFORM_BYTES
+        let mut bytes = UNIFORM_BYTES;
+        if let (Some(a), Some(u)) = (&self.ambient, &frame.ambient) {
+            queue.write_buffer(&a.uniform, 0, u.frame_bytes());
+            bytes += AMBIENT_FRAME_BYTES;
+        }
+        bytes
+    }
+    /// Three GTAONode.updateBefore: cleared white (the sky stays unshaded),
+    /// then the half-size pass over the scene's final depth.
+    pub(crate) fn encode_ambient(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        t: &PostTargets,
+        stats: &mut DrawStats,
+    ) -> Result<()> {
+        let a = self.ambient.as_ref().context("ambient shading pipelines absent")?;
+        let at = t.ambient.as_ref().context("ambient shading target absent")?;
+        let mut p = pass(encoder, "Source GTAO (half size, scene depth)", &at.view, wgpu::Color::WHITE);
+        p.set_pipeline(&a.gtao);
+        p.set_bind_group(0, &at.gtao, &[]);
+        p.draw(0..3, 0..1);
+        stats.post_passes += 1;
+        stats.post_ambient = 1;
+        Ok(())
     }
     /// Three BloomNode.updateBefore: high pass, five separable mips, composite.
-    pub(crate) fn encode_bloom(&self, encoder: &mut wgpu::CommandEncoder, t: &PostTargets, stats: &mut DrawStats) {
+    /// `ambient`: the high pass reads the shaded colour, as Source's bloom does.
+    pub(crate) fn encode_bloom(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        t: &PostTargets,
+        ambient: bool,
+        stats: &mut DrawStats,
+    ) -> Result<()> {
         {
-            let mut p = pass(encoder, "Source bloom high pass (motion-blurred HDR)", &t.bright);
-            p.set_pipeline(&self.high);
-            p.set_bind_group(0, &t.colour, &[]);
+            let mut p = pass(encoder, "Source bloom high pass (motion-blurred HDR)", &t.bright, wgpu::Color::TRANSPARENT);
+            if ambient {
+                let a = self.ambient.as_ref().context("ambient shading pipelines absent")?;
+                p.set_pipeline(&a.high);
+                p.set_bind_group(0, &t.ambient.as_ref().context("ambient shading target absent")?.colour, &[]);
+            } else {
+                p.set_pipeline(&self.high);
+                p.set_bind_group(0, &t.colour, &[]);
+            }
             p.draw(0..3, 0..1);
         }
         for i in 0..BLUR_PASSES {
             let target = if i % 2 == 0 { &t.horizontal[i / 2] } else { &t.vertical[i / 2] };
-            let mut p = pass(encoder, "Source bloom separable blur", target);
+            let mut p = pass(encoder, "Source bloom separable blur", target, wgpu::Color::TRANSPARENT);
             p.set_pipeline(&self.blur);
             p.set_bind_group(0, &t.blur[i], &[]);
             p.draw(0..3, 0..1);
         }
         {
-            let mut p = pass(encoder, "Source bloom composite", &t.horizontal[0]);
+            let mut p = pass(encoder, "Source bloom composite", &t.horizontal[0], wgpu::Color::TRANSPARENT);
             p.set_pipeline(&self.composite);
             p.set_bind_group(0, &t.composite, &[]);
             p.draw(0..3, 0..1);
         }
         stats.post_passes += 2 + BLUR_PASSES as u64;
+        Ok(())
     }
     /// Replaces the plain grade draw inside the existing display pass. The
     /// caller then draws minimap/HUD/fade in display space exactly as before.
-    pub(crate) fn draw_output(&self, pass: &mut wgpu::RenderPass<'_>, t: &PostTargets, index: usize) {
-        pass.set_pipeline(&self.output[index]);
-        pass.set_bind_group(0, &t.colour, &[]);
+    pub(crate) fn draw_output(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        t: &PostTargets,
+        index: usize,
+        ambient: bool,
+    ) -> Result<()> {
+        if ambient {
+            let a = self.ambient.as_ref().context("ambient shading pipelines absent")?;
+            pass.set_pipeline(&a.output[index]);
+            pass.set_bind_group(0, &t.ambient.as_ref().context("ambient shading target absent")?.colour, &[]);
+        } else {
+            pass.set_pipeline(&self.output[index]);
+            pass.set_bind_group(0, &t.colour, &[]);
+        }
         pass.draw(0..3, 0..1);
+        Ok(())
     }
 }
 
 impl Renderer {
     /// Prepare before the source target so resize/recovery targets include
-    /// bloom resources. `samples` must equal the actual scene sample count.
-    pub async fn prepare_source_post(&self, samples: u32) -> Result<ReadyPost> {
+    /// bloom (and GTAO) resources. `samples` must equal the actual scene sample
+    /// count. `ambient`: also prepare Source GTAO + denoise (Custom level > 0).
+    pub async fn prepare_source_post(&self, samples: u32, ambient: bool) -> Result<ReadyPost> {
         let d = &self.device;
         if let Some(scene) = &self.source_scene {
             ensure!(scene.sample_count() == samples, "post/scene sample count mismatch");
@@ -319,6 +510,14 @@ impl Renderer {
             .map(|m| module_source(m, samples, crate::grade::WGSL));
         let [high_s, output_s, blur_s, composite_s] = sources;
         let (high_s, output_s, blur_s, composite_s) = (high_s?, output_s?, blur_s?, composite_s?);
+        let ambient_s = if ambient {
+            let [h, o, g] = [Module::HighAmbient, Module::OutputAmbient, Module::Gtao]
+                .map(|m| module_source(m, samples, crate::grade::WGSL));
+            Some((h?, o?, g?))
+        } else {
+            None
+        };
+        let noise = ambient.then(|| denoise_noise(DENOISE_SEED));
         let oom = d.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = d.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = |source: String, label: &str| {
@@ -333,23 +532,7 @@ impl Renderer {
         let composite_m = module(composite_s, "Source bloom composite");
         let colour_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Source post scene/depth/glow/grade"),
-            entries: &[
-                texture_entry(0, true),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: samples > 1,
-                    },
-                    count: None,
-                },
-                sampler_entry(2),
-                uniform_entry(3, UNIFORM_BYTES),
-                texture_entry(4, true),
-                uniform_entry(5, 48),
-            ],
+            entries: &colour_entries(samples),
         });
         let blur_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Source bloom blur"),
@@ -389,6 +572,60 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let ambient = ambient_s.zip(noise).map(|((high_s, output_s, gtao_s), noise)| {
+            let high_m = module(high_s, "Source post high pass with ambient shading");
+            let output_m = module(output_s, "Source post output with ambient shading");
+            let gtao_m = module(gtao_s, "Source GTAO");
+            let mut entries = colour_entries(samples).to_vec();
+            entries.extend([uniform_entry(6, AMBIENT_BYTES), texture_entry(7, true), texture_entry(8, true)]);
+            let colour_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source post colour with ambient shading"),
+                entries: &entries,
+            });
+            let gtao_layout = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source GTAO depth/frame"),
+                entries: &[depth_entry(0, samples), uniform_entry(1, AMBIENT_BYTES)],
+            });
+            let gtao = fullscreen(d, "Source GTAO", &gtao_m, &gtao_layout, "fs_gtao", AO_FORMAT);
+            let high = fullscreen(d, "Source bloom high pass with ambient shading", &high_m, &colour_layout, "fs_high", HDR);
+            let output = OUTPUT_FORMATS.map(|f| {
+                fullscreen(d, "Source post output with ambient shading", &output_m, &colour_layout, "fs_post", f)
+            });
+            // Noise and kernel are constant: written once with the buffer.
+            let uniform = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Source GTAO/denoise frame"),
+                contents: bytemuck::bytes_of(&AmbientUniform::constants()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let size = wgpu::Extent3d { width: DENOISE_NOISE, height: DENOISE_NOISE, depth_or_array_layers: 1 };
+            let texture = d.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Source denoise noise (red)"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: AO_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &noise,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(DENOISE_NOISE),
+                    rows_per_image: Some(DENOISE_NOISE),
+                },
+                size,
+            );
+            let noise = texture.create_view(&Default::default());
+            ReadyAmbient { colour_layout, gtao_layout, gtao, high, output, uniform, _noise: texture, noise }
+        });
         // Pop both (the guards are !Send) before awaiting either.
         let validation = validation.pop();
         let oom = oom.pop();
@@ -408,6 +645,7 @@ impl Renderer {
             composite,
             output,
             uniform,
+            ambient,
             settings: Default::default(),
         })
     }
@@ -421,11 +659,27 @@ impl Renderer {
         self.source_post = Some(ready);
         Ok(())
     }
+    /// As install, returning the previous owner so a caller whose follow-up
+    /// target preparation fails can put it back (see restore_source_post).
+    pub fn replace_source_post(&mut self, ready: ReadyPost) -> Result<Option<ReadyPost>> {
+        ready.check(&self.lighting_owner)?;
+        if let Some(scene) = &self.source_scene {
+            ensure!(scene.sample_count() == ready.samples, "post/scene sample count mismatch");
+        }
+        Ok(self.source_post.replace(ready))
+    }
+    pub fn restore_source_post(&mut self, previous: Option<ReadyPost>) {
+        self.source_post = previous;
+    }
     pub fn deactivate_source_post(&mut self) {
         self.source_post = None;
     }
     pub fn source_post_ready(&self) -> bool {
         self.source_post.is_some()
+    }
+    /// The installed post owner also owns Source GTAO + denoise pipelines.
+    pub fn source_post_ambient_ready(&self) -> bool {
+        self.source_post.as_ref().is_some_and(ReadyPost::ambient_ready)
     }
     pub fn source_post_status(&self) -> Option<Status> {
         self.source_post.as_ref().map(|p| Status {
@@ -433,11 +687,21 @@ impl Renderer {
             uniform_bytes: UNIFORM_BYTES,
             blur_uniform_bytes: BLUR_BUFFER_BYTES,
             settings: *p.settings.lock().unwrap(),
-            ambient_shading: "unavailable: Source GTAO/denoise is a separate required capability",
+            ambient_shading: if p.ambient.is_some() {
+                "prepared: Source GTAO (half size) + denoise, Custom levels 1..3"
+            } else {
+                "not prepared (Source default: off); prepare with ambient for Custom levels"
+            },
+            ambient: p.ambient.as_ref().map(|_| ambient_status()),
         })
     }
     pub(crate) fn retained_source_post_buffer_bytes(&self) -> u64 {
-        // Frame uniform only; per-extent blur kernels are counted with the targets.
-        self.source_post.as_ref().map_or(0, |_| UNIFORM_BYTES)
+        // Frame uniforms only; per-extent blur kernels are counted with the targets.
+        self.source_post
+            .as_ref()
+            .map_or(0, |p| UNIFORM_BYTES + if p.ambient.is_some() { AMBIENT_BYTES } else { 0 })
+    }
+    pub(crate) fn retained_source_post_texture_bytes(&self) -> u64 {
+        if self.source_post_ambient_ready() { DENOISE_NOISE_BYTES } else { 0 }
     }
 }
