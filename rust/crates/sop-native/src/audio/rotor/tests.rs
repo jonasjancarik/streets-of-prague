@@ -93,7 +93,7 @@ fn actual_source_selection_parameters_clock_order_and_source_keys() {
                 o.at = (number(at) * RATE).round() as u64;
             }
             for (i, k) in model.keys.iter().enumerate() {
-                assert_eq!(*k, step["keys"][i].as_u64(), "{}", c["name"]);
+                assert_eq!(*k, step["keys"][i].as_u64().map(u128::from), "{}", c["name"]);
             }
             let mut actual = Vec::new();
             let names = [
@@ -348,7 +348,7 @@ fn source_graphs(real_voice: bool) -> Vec<(String, Vec<f32>)> {
                             assert!(matches!(
                                 passing.submit(passing::Frame {
                                     sources: &[passing::Input {
-                                        key: p["key"].as_u64().unwrap().into(),
+                                        key: p["key"].as_u64().unwrap(),
                                         x: number(&p["x"]),
                                         y: number(&p["y"]),
                                         vx: number(&p["vx"]),
