@@ -980,7 +980,7 @@ impl TileBytes {
             // parent copy BEFORE either allocation; actual capacities follow.
             let envelope=checked_bytes([physics_budget::INPUT_BYTES,cpu_budget_bytes,capture_bytes,raw_limit.max(64).checked_mul(2).context("chimney decode growth")?,parent_count.max(4).checked_mul(8).context("chimney hidden growth")?])?;
             ensure!(envelope<=worker_bytes,"chimney cold decode exceeds actual remaining worker");
-            let raw=unpack(self.ipr.as_ref().context("chimney actual IPR absent")?)?;
+            let raw=crate::chimney_smoke::decode_ipr(self.ipr.as_ref().context("chimney actual IPR absent")?,raw_limit)?;
             let hidden=world.landmarks.parents();
             ensure!(raw.capacity()<=raw_limit.max(64)*2&&hidden.capacity()<=parent_count.max(4)*2,"chimney actual cold allocation envelope");
             let live=checked_bytes([physics_budget::INPUT_BYTES,cpu_budget_bytes,raw.capacity(),hidden.capacity()*std::mem::size_of::<u32>(),capture_bytes])?;
