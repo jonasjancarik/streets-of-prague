@@ -235,6 +235,8 @@ pub struct Inputs {
     cars: usize,
     people: usize,
     air: usize,
+    primary: usize,
+    namespace: Option<sop_core::city_identity::CityIds>,
 }
 impl Default for Inputs {
     fn default() -> Self {
@@ -244,12 +246,33 @@ impl Default for Inputs {
             cars: 0,
             people: 0,
             air: 0,
+            primary: 0,
+            namespace: None,
         }
     }
 }
 impl Inputs {
     pub const fn heap_capacity_bytes()->usize{PROXY_CAPACITY*std::mem::size_of::<Option<Snapshot>>()}
-    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;}
+    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;self.primary=0;self.namespace=None;}
+    /// The actual Scene's primary allocation pool: cars and service people
+    /// compete for these same leases. Secondary civilians stay independently
+    /// bounded. Providers still authenticate actual body/person ownership;
+    /// this borrowed namespace only certifies the simultaneous capacity union.
+    pub fn bind_city_namespace(&mut self, ids: &sop_core::city_identity::CityIds) -> Result<(), Error> {
+        if self.len != 0 || ids.capacity() != contact_capacity::CITY_CAR_BODIES { return Err(Error::ForeignSource); }
+        self.namespace = Some(ids.clone());
+        Ok(())
+    }
+    /// Service owners pass the actual primary pool retained by their leases.
+    /// A foreign scene with coincidentally equal ID bits cannot enlarge this
+    /// Scene's mixed union or publish a stale service-person snapshot.
+    pub fn push_primary(&mut self, snapshot: Snapshot, owner: &sop_core::city_identity::CityIds) -> Result<(), Error> {
+        if self.namespace.as_ref().is_none_or(|ids| !ids.same_pool(owner))
+            || snapshot.key.city_id().is_none_or(|id| !owner.contains(id) || !owner.is_live(id)) {
+            return Err(Error::ForeignSource);
+        }
+        self.push(snapshot)
+    }
     pub fn remaining(&self)->usize{PROXY_CAPACITY-self.len}
     pub fn push_tram_group(&mut self,group:[Snapshot;3])->Result<(),Error>{
         if self.remaining()<3{return Err(Error::Limit);}
@@ -276,7 +299,26 @@ impl Inputs {
         let cars = self.cars + usize::from(matches!(s.key, Key::Car(_)));
         let people = self.people + usize::from(matches!(s.key, Key::Person(_)|Key::ExternalPerson(_)));
         let air = self.air + usize::from(matches!(s.key,Key::PlayerAir(_)));
-        if cars > contact_capacity::CARS || people > contact_capacity::PEOPLE || air>contact_capacity::PLAYER_AIR_QUERIES {
+        let primary = if let Some(ids) = &self.namespace {
+            let is_primary = if let Some(id) = s.key.city_id() {
+                if !ids.is_live(id) { return Err(Error::ForeignSource); }
+                let primary = ids.contains(id);
+                if matches!(s.key, Key::Car(_)) && !primary { return Err(Error::ForeignSource); }
+                primary
+            } else { false };
+            let primary = self.primary + usize::from(is_primary);
+            // Every Car snapshot has Some(actual CityID); Car(None) is rejected
+            // by validate(). Thus the remainder is precisely secondary people.
+            let secondary = cars + people - primary;
+            if primary > contact_capacity::CITY_CAR_BODIES || secondary > contact_capacity::CROWD_PEOPLE {
+                return Err(Error::Limit);
+            }
+            primary
+        } else {
+            if people > contact_capacity::PEOPLE { return Err(Error::Limit); }
+            self.primary
+        };
+        if cars > contact_capacity::CARS || air>contact_capacity::PLAYER_AIR_QUERIES {
             return Err(Error::Limit);
         }
         if matches!(s.key,Key::Funicular(_))&&self.iter().filter(|v|matches!(v.key,Key::Funicular(_))).count()==contact_capacity::FUNICULAR_PARTS{return Err(Error::Limit);}
@@ -285,6 +327,7 @@ impl Inputs {
         self.cars = cars;
         self.people = people;
         self.air = air;
+        self.primary = primary;
         Ok(())
     }
     pub fn iter(&self) -> impl Iterator<Item = &Snapshot> {
@@ -621,6 +664,64 @@ impl Proxies {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actual_primary_pool_keeps_cars_and_dustmen_in_one_unchanged_actor_envelope() {
+        std::thread::Builder::new().name("refuse-primary-union-1MiB".into()).stack_size(1024 * 1024).spawn(|| {
+            use sop_core::{city_identity::CityIds, network::{GraphBudget, GraphLimits}};
+            let budget = GraphBudget::new(GraphLimits::default());
+            let primary = CityIds::new_with_crowd_pool(&budget, 1024, 2416).unwrap();
+            let civilians = primary.crowd_pool().unwrap();
+            let mut leases: Vec<_> = (0..1024).map(|_| primary.allocate().unwrap()).collect();
+            let civilian_leases: Vec<_> = (0..49).map(|_| civilians.allocate().unwrap()).collect();
+            let profile = sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Garbage, None).unwrap();
+            let cart = sop_core::driving::Car::from_profile(profile, 0., 0., 0.).unwrap();
+            let row = |key| Snapshot { key, primitive: Primitive::Capsule { radius: 0.3, half_segment: 0.5, offset: 0.8 },
+                matrix: glam::DMat4::IDENTITY.to_cols_array_2d(), velocity: [0.; 3], angular_velocity: [0.; 3], mass: 0. };
+            let mut input = Inputs::default();
+            input.bind_city_namespace(&primary).unwrap();
+            //341 actual cart places +682 crew places +one other primary person.
+            // The input capacity test constructs no policy/body/movement owner.
+            for (i, lease) in leases.iter().enumerate() {
+                let mut s = row(if i < 341 { Key::Car(Some(lease.id())) } else { Key::ExternalPerson(lease.id()) });
+                if i < 341 { s.primitive = Primitive::car_chassis(&cart); s.mass = cart.mass(); }
+                input.push_primary(s, &primary).unwrap();
+            }
+            for lease in &civilian_leases[..48] { input.push(row(Key::Person(lease.id()))).unwrap(); }
+            assert_eq!(input.primary, 1024);
+            assert_eq!(input.people, 683 + 48);
+            assert_eq!(input.len(), 1072);
+            assert!(input.len() < CAPACITY);
+            assert_eq!(input.push(row(Key::Person(civilian_leases[48].id()))), Err(Error::Limit));
+            assert_eq!(input.push(row(Key::ExternalPerson(leases[0].id()))), Err(Error::ForeignSource));
+            let stale = leases.pop().unwrap().id();
+            input.clear();
+            assert!(input.namespace.is_none());
+            input.bind_city_namespace(&primary).unwrap();
+            assert_eq!(input.push(row(Key::ExternalPerson(stale))), Err(Error::ForeignSource));
+            let replacement = primary.allocate().unwrap();
+            assert_eq!(replacement.id().slot(), stale.slot());
+            assert_ne!(replacement.id().generation(), stale.generation());
+            assert_eq!(input.push(row(Key::ExternalPerson(stale))), Err(Error::ForeignSource));
+            let foreign = CityIds::new(&budget, 1024).unwrap();
+            let foreign_lease = foreign.allocate().unwrap();
+            assert_eq!(foreign_lease.id(), leases[0].id(), "same encoded full ID still belongs to another scene");
+            let before = input.len();
+            assert_eq!(input.push_primary(row(Key::ExternalPerson(foreign_lease.id())), &foreign), Err(Error::ForeignSource));
+            assert_eq!(input.len(), before);
+            input.push_primary(row(Key::ExternalPerson(replacement.id())), &primary).unwrap();
+            drop(leases);
+            drop(replacement);
+            assert_eq!(primary.active(), 0);
+            assert_eq!(primary.available(), 1024);
+            input.clear();
+            assert!(input.namespace.is_none());
+            assert!(std::mem::size_of::<Inputs>() <= 64);
+            eprintln!("Refuse actual mixed primary union: Inputs={} heap={} unchangedActors={} proxies={} records={}",
+                std::mem::size_of::<Inputs>(), Inputs::heap_capacity_bytes(), CAPACITY, PROXY_CAPACITY,
+                super::super::Scene::r2_record_capacity_bytes(super::super::Limits::default()));
+        }).unwrap().join().unwrap();
+    }
+
     #[test]
     fn authentic_tram_three_part_frozen_solve_keeps_velocity_full_id_and_atomic_groups(){
         std::thread::Builder::new().name("actual-tram-solve-1MiB".into()).stack_size(1024*1024).spawn(authentic_tram_three_part_body).unwrap().join().unwrap();
