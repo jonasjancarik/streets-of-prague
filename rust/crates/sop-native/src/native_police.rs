@@ -436,6 +436,14 @@ impl State {
         self.crew.len() + self.officers.len()
     }
     pub fn reset_for_arrival(&mut self) -> Result<(), NetworkError> {
+        // Source teleportTo releases these actual owners outside update(),
+        // before the next finite-body census. Preserve their full-ID retirement
+        // receipts until that census, just as ordinary finish_cars does.
+        if self.cars.len()
+            > self.events.capacity().min(1024).saturating_sub(self.events.len())
+        {
+            return Err(NetworkError::Limit("police arrival retirement events"));
+        }
         for mut o in self.officers.drain(..) {
             let role = o.role();
             #[cfg(feature="rapier-physics")]
@@ -446,6 +454,11 @@ impl State {
             self.controllers[role].push(o.controller);
         }
         self.crew.clear();
+        for i in 0..self.cars.len() {
+            self.emit(Event::Retired {
+                car: self.cars[i].vehicle.id(),
+            })?;
+        }
         self.cars.clear();
         self.pending = None;
         self.pending_chaser = None;
@@ -1957,3 +1970,110 @@ impl<E: Environment> police::Observations for Eyes<'_, E> {
 
 #[path="native_inspector.rs"]
 pub mod inspector;
+
+
+#[cfg(test)]
+mod arrival_retirement_tests {
+    use super::*;
+
+    #[test]
+    fn actual_police_arrival_retires_the_same_full_id_before_releasing_its_lease() {
+        struct Pavement;
+        impl Ground for Pavement {
+            fn height(&self, _: f64, _: f64) -> f64 {
+                0.
+            }
+            fn solid(&self, _: f64, _: f64) -> bool {
+                false
+            }
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let assets = runtime
+            .block_on(Assets::prepare(
+                &crate::assets::Assets::new(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../public")
+                        .to_str()
+                        .unwrap(),
+                )
+                .unwrap(),
+            ))
+            .unwrap();
+        let mut nav = Navigation::default();
+        let fixture: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+        let _roads = nav
+            .drive
+            .add_batch(serde_json::from_value(fixture["raws"].clone()).unwrap())
+            .unwrap();
+        let ids = CityIds::new(nav.drive.budget(), 1024).unwrap();
+        // Match the real failed retained Police1:41; preceding City leases are
+        // kept live, never changed into fake Traffic actors or moved bodies.
+        let preceding: Vec<_> = (0..41).map(|_| ids.allocate().unwrap()).collect();
+        let traffic = NativeTraffic::new(&nav.drive, ids.clone(), Default::default()).unwrap();
+        let motion = native_motion::NativeMotion::new(Default::default()).unwrap();
+        let mut state = State::new(&nav, &traffic, &motion, assets, 1.).unwrap();
+        let edge = nav
+            .drive
+            .edges()
+            .iter()
+            .find(|e| e.path().length() > 12. && !e.raw().bridge && !e.raw().tunnel)
+            .unwrap();
+        let chosen =
+            sop_core::traffic::PoliceConstructor::on_source_edge(&nav.drive, edge, 1., &mut || 0.9)
+                .unwrap();
+        let mut support = Support::default();
+        support.track(&Pavement, chosen.car().x, chosen.car().y);
+        let vehicle = chosen.adopt(&nav.drive, &ids, support).unwrap();
+        let id = vehicle.id();
+        assert_eq!((id.generation(), id.slot()), (1, 41));
+        state.enlist(vehicle, &Pavement).unwrap();
+        assert!(!state.retired_before_contacts(id));
+        // Capacity refusal must not drop a chassis or create a retirement.
+        while state.events.len() < state.events.capacity() {
+            state.events.push(Event::Enlisted { car: id });
+        }
+        assert!(state.reset_for_arrival().is_err());
+        assert!(state.vehicle(id).is_some());
+        assert!(ids.is_live(id));
+        state.events.clear();
+        state.reset_for_arrival().unwrap();
+        assert!(state.vehicle(id).is_none());
+        assert!(!ids.is_live(id));
+        assert!(
+            state.retired_before_contacts(id),
+            "same predicate used by Plan's retained-owner census"
+        );
+        assert_eq!(
+            state
+                .events
+                .iter()
+                .filter(|e| matches!(e,Event::Retired{car}if *car==id))
+                .count(),
+            1
+        );
+        state.reset_for_arrival().unwrap();
+        assert_eq!(
+            state
+                .events
+                .iter()
+                .filter(|e| matches!(e,Event::Retired{car}if *car==id))
+                .count(),
+            1,
+            "arrival retry cannot emit twice"
+        );
+        let reused = ids.allocate().unwrap();
+        assert_eq!(reused.id().slot(), id.slot());
+        assert_ne!(reused.id(), id);
+        assert!(!state.retired_before_contacts(reused.id()));
+        assert!(
+            ids.is_live(preceding[0].id()),
+            "unrelated Bike1:0 owner remains untouched"
+        );
+        eprintln!(
+            "actual Source Police {:?} arrival retirement retained once; reused {:?} refused",
+            id,
+            reused.id()
+        );
+    }
+}
