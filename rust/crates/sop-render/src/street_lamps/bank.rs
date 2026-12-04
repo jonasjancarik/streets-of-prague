@@ -33,6 +33,7 @@ pub struct Status {
     pub tram_pools: usize,
     pub tram_glows: usize,
     pub police_spots:usize,
+    pub ultra_available:bool,pub ultra_active:bool,pub ultra_depth_passes:u64,pub ultra_atlas_width:u32,
 }
 struct Part {
     buffer: wgpu::Buffer,
@@ -53,7 +54,7 @@ pub(crate) struct Ready {
     cables: wgpu::Buffer,
     cable_pipeline: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
-    pool_binds: [wgpu::BindGroup; 4],
+    pool_binds: [wgpu::BindGroup; 5],
     shadows:crate::lamp_shadows::Upload,
     opaque: wgpu::RenderPipeline,
     close: wgpu::RenderPipeline,
@@ -218,6 +219,7 @@ impl Ready {
                 p.set_pipeline(&self.pool);
                 p.set_bind_group(0, &self.pool_binds[layer], &[]);
                 p.draw(0..6, 0..self.status.pools as u32);
+                if layer==3&&self.status.shadow_level==3{p.set_viewport((super::SIZE/2)as f32,0.,(super::SIZE/2)as f32,(super::SIZE/2)as f32,0.,1.);p.set_bind_group(0,&self.pool_binds[4],&[]);p.draw(0..6,0..3);}
             }
         }
     }
@@ -414,7 +416,7 @@ impl Renderer {
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Source pool independent attachments layout"),
                 entries: &[
-                    entry(0, false, 64, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                    entry(0, false, super::UNIFORM_BYTES, wgpu::ShaderStages::VERTEX_FRAGMENT),
                     entry(1, true, 48, wgpu::ShaderStages::VERTEX),
                     entry(2, false, 16, wgpu::ShaderStages::VERTEX_FRAGMENT),
                     entry(3,true,32,wgpu::ShaderStages::FRAGMENT),
@@ -664,7 +666,7 @@ impl Renderer {
         }
         s.banners.update(&self.queue,banners,gather);
         s.status = Status {
-            police_spots:0,
+            police_spots:0,ultra_available:false,ultra_active:false,ultra_depth_passes:0,ultra_atlas_width:1,
             cable_vertices: cables.len(),
             models: models.len(),
             close: source
@@ -815,7 +817,7 @@ impl Renderer {
     }
     pub fn street_banner_status(&self)->Option<BannerStatus>{self.street_lamps.as_ref().map(|s|s.banners.status())}
     pub fn street_lamp_status(&self) -> Option<Status> {
-        self.street_lamps.as_ref().map(|s| {let mut status=s.status;status.shadow_uploaded_sequence=s.shadows.flushed();status})
+        self.street_lamps.as_ref().map(|s| {let mut status=s.status;status.shadow_uploaded_sequence=s.shadows.flushed();if let Some(a)=&self.shared_atmosphere{let c=&a.lamps.close;status.ultra_available=c.available;status.ultra_active=c.active();status.ultra_depth_passes=c.passes.load(std::sync::atomic::Ordering::Relaxed);status.ultra_atlas_width=if c.available{6144}else{1};}status})
     }
     pub fn street_lamp_gpu_bytes(&self) -> u64 {
         self.street_lamps.as_ref().map_or(0, |s| {
@@ -859,8 +861,10 @@ mod tests {
 }
 
 impl Renderer{
- pub fn stage_street_lamp_shadows(&mut self,source:&Prepared,blocks:&[crate::lamp_shadows::Block],picks:&[crate::lamp_shadows::Pick],truncated:usize,level:u8)->Result<()>{
-  ensure!(level<=3,"Source lamplight shadow level");let s=self.street_lamps.as_ref().context("Source lamplight model owner")?;s.check(self)?;ensure!(std::ptr::eq(s.source.as_ref(),source)&&picks.len()==s.status.pools,"Source lamplight same pool/model owner");let s=self.street_lamps.as_mut().unwrap();s.shadows.stage(blocks,picks,[s.status.frame,s.vehicle_frame,s.tram_frame])?;s.status.shadow_blocks=s.shadows.count();s.status.shadow_source_truncated=truncated;s.status.shadow_level=level;Ok(())
+ #[allow(clippy::too_many_arguments,reason="Current pool-frame plus real map/epoch ownership witness")]
+ pub fn stage_street_lamp_shadows(&mut self,source:&Prepared,blocks:&[crate::lamp_shadows::Block],picks:&[crate::lamp_shadows::Pick],truncated:usize,level:u8,epoch:u32,map:&Arc<sop_world::MapIndex>)->Result<()>{
+  self.shared_atmosphere.as_ref().context("Source Ultra atmosphere owner")?.lamps.close.set_owner(epoch,map);
+  ensure!(level<=3,"Source lamplight shadow level");let s=self.street_lamps.as_ref().context("Source lamplight model owner")?;s.check(self)?;ensure!(std::ptr::eq(s.source.as_ref(),source)&&picks.len()==s.status.pools&&s.vehicle_frame==s.status.frame&&s.tram_frame==s.status.frame,"Source lamplight same pool/model owner");let s=self.street_lamps.as_mut().unwrap();s.shadows.stage(blocks,picks,[s.status.frame,s.vehicle_frame,s.tram_frame])?;s.status.shadow_blocks=s.shadows.count();s.status.shadow_source_truncated=truncated;s.status.shadow_level=level;Ok(())
  }
  pub(crate) fn check_street_lamp_shadows(&self,level:f32)->Result<()>{let s=self.street_lamps.as_ref().context("Source lamplight current bank")?;ensure!(level==f32::from(s.status.shadow_level)&&s.shadows.current([s.status.frame,s.vehicle_frame,s.tram_frame],s.status.pools),"Source lamplight current pool/vehicle/tram frame mismatch");Ok(())}
  pub(crate) fn flush_street_lamp_shadows(&self)->(u64,u64){self.street_lamps.as_ref().map_or((0,0),|s|s.shadows.flush(&self.queue,&self.shared_atmosphere.as_ref().unwrap().lamps))}

@@ -7,10 +7,10 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use sop_world::bounded::World;
-struct Env<'a> {
-    world: &'a World,
-    stream: Option<&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>,
-    navigation: Option<&'a Navigation>,
+pub(crate) struct Env<'a> {
+    pub(crate) world: &'a World,
+    pub(crate) stream: Option<&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>,
+    pub(crate) navigation: Option<&'a Navigation>,
 }
 impl Env<'_> {
     fn world(&self, p: [f64; 2]) -> Option<&World> {
