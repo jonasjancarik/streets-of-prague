@@ -157,12 +157,13 @@ impl<'a> BodyContext<'a> {
         })
     }
     pub fn extract(&self, world: &impl Ground, night: bool) -> Result<BodyFrame> {
+        let extract_held=if self.owner.original_paint().is_some()&&sop_core::vehicle::matches_car(self.hatch){presentation::try_extract_with_source_hatch_poses}else{presentation::try_extract_with_body_poses};
         let Some(id) = self.owner.city_id() else {
             let frame = if self.original_omitted {
                 presentation::try_extract_without_hatch(self.game, None, world)
                     .map_err(|e| anyhow::anyhow!("Source omitted original foreground: {e:?}"))?
             } else if !self.original_present {
-                presentation::try_extract_with_retired_hatch(
+                let mut frame=extract_held(
                     self.game,
                     self.hatch,
                     self.support,
@@ -170,16 +171,18 @@ impl<'a> BodyContext<'a> {
                     None,
                     world,
                 )
-                .map_err(|e| anyhow::anyhow!("retired original foreground: {e:?}"))?
+                .map_err(|e| anyhow::anyhow!("retired original foreground: {e:?}"))?;
+                frame.actors[1].visible=false;frame
             } else {
                 match presentation::try_extract(self.game, world) {
                     Ok(frame) => frame,
                     Err(presentation::ExtractError::Unready) if self.held.is_some() => {
-                        presentation::try_extract_with_hatch_pose(
+                        extract_held(
                             self.game,
                             self.hatch,
                             self.support,
                             self.held.unwrap(),
+                            None,
                             world,
                         )
                         .map_err(|e| anyhow::anyhow!("held original hatch after dismount: {e:?}"))?
@@ -210,7 +213,10 @@ impl<'a> BodyContext<'a> {
         };
         let active = presentation::car_transform(&self.game.car, &self.game.car_support, world)
             .map_err(|e| anyhow::anyhow!("actual controlled body pose: {e:?}"))?;
-        let extract = if self.original_present {
+        let source_original=self.owner.original_paint().is_some()&&sop_core::vehicle::matches_car(self.hatch);
+        let extract = if source_original {
+            presentation::try_extract_with_source_hatch_poses
+        } else if self.original_present {
             presentation::try_extract_with_body_poses
         } else {
             presentation::try_extract_with_retired_hatch
@@ -226,6 +232,7 @@ impl<'a> BodyContext<'a> {
             world,
         ) }
         .map_err(|e| anyhow::anyhow!("explicit foreground pose: {e:?}"))?;
+        if !self.original_present{frame.actors[1].visible=false;}
         let c = &self.game.car;
         if sop_core::traffic::CityVehicle::supported_ambulance_body(c)||sop_core::traffic::CityVehicle::supported_fire_body(c) {
             frame.actors[0].visible &= !self.game.driving;

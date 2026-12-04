@@ -96,6 +96,24 @@ impl NativePlayerVehicle {
         self.original_paint=Some(bytes);Ok(())
     }
     pub(crate) fn original_paint(&self)->Option<&str>{self.original_paint.as_ref().map(|p|std::str::from_utf8(p).expect("validated Source Original paint"))}
+    /// Stock is the sole producer of this provenance; a catalogue-shaped body
+    /// alone cannot authorize Source Original capture or adoption.
+    pub(crate) fn source_original<'a>(
+        &'a self,
+        game: &Game,
+        model: &sop_world::models::PreparedHatch,
+    ) -> Option<&'a str> {
+        (self.city.is_none() && self.original_present() && model.supports_car(&game.car))
+            .then(|| self.original_paint())
+            .flatten()
+    }
+    fn original_adoption_body(&self, game: &Game) -> bool {
+        game.car.four_wheel().is_some_and(|c| {
+            c.class == FourWheelClass::Hatch
+                && (c.variant.is_none()
+                    || self.original_paint.is_some() && sop_core::vehicle::matches_car(&game.car))
+        })
+    }
     pub fn original_present(&self) -> bool {
         !self.original_absent
     }
@@ -143,10 +161,7 @@ impl NativePlayerVehicle {
         if self.fault.is_some()
             || self.parked.is_some()
             || self.return_slot.is_some()
-            || !game
-                .car
-                .four_wheel()
-                .is_some_and(|c| c.class == FourWheelClass::Hatch && c.variant.is_none())
+            || !self.original_adoption_body(game)
             || self.city.is_some()
             || game.driving
             || game.boarding.active()
@@ -232,10 +247,7 @@ impl NativePlayerVehicle {
             Some(Error::AlreadyControlled)
         } else if game.driving
             || game.boarding.active()
-            || !game
-                .car
-                .four_wheel()
-                .is_some_and(|c| c.class == FourWheelClass::Hatch && c.variant.is_none())
+            || !self.original_adoption_body(game)
         {
             Some(Error::InvalidGame)
         } else {

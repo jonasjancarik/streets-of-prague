@@ -17,11 +17,14 @@ export function auditHeadlights(){
  return{scope:'Source automatic CoreCar head/tail pools and markers on actual original fitted Hatch; ordinary E, short Physical motion/braking/parked, night TPV/cockpit/top and common pause/recovery/manual-save/fresh lifecycle. No glints/air beams, headlight shadows, tram lamps, audio or performance qualification',edge,base_mount:mount,files:Object.fromEntries(paths.map((p,i)=>[p,{bytes:files[i].length,sha256:createHash('sha256').update(files[i]).digest('hex')}]))};
 }
 export function vehiclePicture(s,{occupied=true,street=false,braking=false}={}){
- const l=s.street_lamps,v=l?.vehicles,r=l?.render,c=s.game.car;
+ const l=s.street_lamps,v=l?.vehicles,r=l?.render,restored=s.source_hatch?.id,c=restored?s.source_hatch.car:s.game.car;
+ assert(c,"actual headlight body is not retained");
  assert(l?.dynamic_headlights===true&&v&&r,'actual CoreCar-light capability absent');
- assert.equal(c.class,'hatch');assert.equal(s.player_vehicle.id,null,'original Hatch substituted by city actor');
+ assert.equal(c.class,'hatch');
+ if(restored){assert.deepEqual(s.source_hatch.picture_id,restored,'restored Hatch actual draw identity');assert.deepEqual(s.player_vehicle.id,occupied?restored:null,'same restored lease/current SELF');}
+ else assert.equal(s.player_vehicle.id,null,'original Hatch substituted by city actor');
  assert.equal(s.game.driving,occupied);assert(!s.game.boarding.play);
- const sample=l.vehicle_samples?.find(p=>p?.key==='Original');assert(sample&&!sample.two&&sample.fitted&&sample.mount,'actual original fitted model/support receipt');
+ const sample=l.vehicle_samples?.find(p=>restored?JSON.stringify(p?.key?.City)===JSON.stringify(restored):p?.key==='Original');assert(sample&&!sample.two&&sample.fitted&&sample.mount,'actual original fitted model/support receipt');
  assert.equal(sample.loose,!occupied);assert.equal(sample.broken,0,'pristine ordinary scenario unexpectedly damaged');
  assert(sample.point.every(Number.isFinite)&&Number.isFinite(sample.ground));
  assert(Math.hypot(sample.point[0]-c.x,sample.point[1]-c.y)<1e-6,'light sample is not same current Car');
@@ -69,7 +72,13 @@ export async function observeHeadlights({call,step,shot,mark,walk,ready,save,sto
  const generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await ready('vehicle-night-GPU-recreated');
  assert(s.graphics.generation>generation&&s.progress.clock===held.progress.clock);await call({op:'pause',value:false});
  s=await shot('vehicle-night-recreated-third','third');const recreated=vehiclePicture(s,{street:true});
- const saved=await save('hand:2');assert(saved.game.driving,'real saved night car missing');await stop();s=await launch('hand:2');
+ const saved=await save('hand:2');assert(saved.game.driving,'real saved night car missing');
+ const savedProfile={variant:s.game.car.variant,paint:saved.source.car.paint};
+ assert.equal(saved.source.car.variant,savedProfile.variant.name,"Source save must retain actual named Hatch model");
+ await stop();s=await launch('hand:2');
+ assert(s.source_hatch?.id&&s.player_vehicle.controlled,'saved Source Hatch must own a genuine City lease');
+ assert.deepEqual(s.game.car.variant,savedProfile.variant,'Source named Hatch identity changed on restore');
+ assert.equal(s.player_vehicle.paint,savedProfile.paint,'Source Hatch paint changed on restore');
  assert(s.game.driving&&!s.game.boarding.play,'Source fresh restore must quick-seat');
  assert(Math.abs(s.progress.clock-saved.clock)<2&&Math.hypot(s.game.car.x-saved.game.car.x,s.game.car.y-saved.game.car.y)<.02);
  await call({op:'view',view:'eye'});await call({op:'orbit',yaw:0,pitch:0});await step({handbrake:true},24);

@@ -436,6 +436,8 @@ impl App {
                     } else if crate::native_fire::source_body(id,c){
                         gpu.renderer.fire_engine_light_picture(id)?.then_some((false,
                             self.fire.assets.as_ref().map(|a|a.body.headlamp())))
+                    } else if gpu.renderer.source_hatch_id()==Some(id) {
+                        Some((true,mvp.formed_hatch.as_ref().map(|h|sop_world::models::headlights::Mount::fitted(h.fittings.headlamp)).transpose()?))
                     } else {
                         gpu.renderer.city_light_picture(id, body.class)?
                     };
@@ -494,6 +496,8 @@ impl App {
                 } else if crate::native_fire::source_body(p.id,c){
                     gpu.renderer.fire_engine_light_picture(p.id)?.then_some((false,
                         self.fire.assets.as_ref().map(|a|a.body.headlamp())))
+                } else if gpu.renderer.source_hatch_id()==Some(p.id) {
+                    Some((true,mvp.formed_hatch.as_ref().map(|h|sop_world::models::headlights::Mount::fitted(h.fittings.headlamp)).transpose()?))
                 } else if gpu.renderer.near_city_cars_ready() {
                     gpu.renderer.city_light_picture(p.id, p.class)?
                 } else {

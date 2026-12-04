@@ -206,6 +206,15 @@ pub fn try_extract_with_body_poses(
     {
         return Err(ExtractError::Unsupported);
     }
+    extract_checked_hatch_poses(game,hatch,support,pose,active,world)
+}
+/// Catalogue-backed Source Hatch geometry, selected only by an authenticated
+/// host stock/model owner. The legacy explicit baseline entry keeps its gate.
+pub fn try_extract_with_source_hatch_poses(game:&Game,hatch:&crate::driving::Car,support:&crate::support::Support,pose:Transform,active:Option<Transform>,world:&impl Ground)->Result<ForegroundFrame,ExtractError>{
+    if !hatch.four_wheel().is_some_and(|c|c.class==crate::vehicle::FourWheelClass::Hatch&&crate::vehicle::matches_car(hatch)){return Err(ExtractError::Unsupported);}
+    extract_checked_hatch_poses(game,hatch,support,pose,active,world)
+}
+fn extract_checked_hatch_poses(game:&Game,hatch:&crate::driving::Car,support:&crate::support::Support,pose:Transform,active:Option<Transform>,world:&impl Ground)->Result<ForegroundFrame,ExtractError>{
     if !pose
         .origin
         .into_iter()
