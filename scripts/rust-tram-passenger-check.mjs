@@ -38,13 +38,16 @@ export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,a
  let s=await call({op:'status'});tram(s);if(allServices){assert.equal(s.trams.profile,'native_known_all_source_tram_services');assert.equal(s.trams.runtime.lines.length,37);assert.equal(s.trams.runtime.population_capacity,442);assert.equal(s.trams.runtime.constructor_draws,37+2*s.trams.runtime.constructor_population);}const initial={clock:s.progress.clock,money:s.progress.money,original:s.police.body_presence.original};assert(!s.game.driving&&initial.original);
  await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:STOP,label:'tram-platform',endpointGap:10,arrived:s=>Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});
  s=await call({op:'status'});let ticks=0;const waiting=[],encounters=new Map(),doorAttempts=[];
+ // Multi-route passenger acceptance is reused by the manual scenario. Its
+ // setup needs one genuine supported arrival, not a second timetable demo.
+ const encountered=()=>manualDriving||encounters.size>=2;
  // R36 actual all-service manual target is still19 Source seconds away after
  // the old7200 fixed input steps. Allow180 commanded seconds, retaining the
  // actual Source timetable/boardability and every per-step readiness guard.
- while(s.trams.boardable===null||(allServices&&(encounters.size<2||(manualDriving?!manualTarget(s.trams.runtime,s.trams.runtime.actors.find(a=>a.id===s.trams.boardable)):s.trams.runtime.lines[s.trams.runtime.actors.find(a=>a.id===s.trams.boardable)?.line]?.ref==='15')))){assert(ticks<10800,'genuine scheduled tram did not become boardable');const r=tram(s).runtime;
+ while(s.trams.boardable===null||(allServices&&(!encountered()||(manualDriving?!manualTarget(s.trams.runtime,s.trams.runtime.actors.find(a=>a.id===s.trams.boardable)):s.trams.runtime.lines[s.trams.runtime.actors.find(a=>a.id===s.trams.boardable)?.line]?.ref==='15')))){assert(ticks<10800,'genuine scheduled tram did not become boardable');const r=tram(s).runtime;
    if(allServices&&r.board?.name==='Újezd'&&r.board.platform==='B')for(const q of r.board.rows.filter(q=>q.mine&&q.here)){const a=r.actors.find(a=>a.id===q.tram);if(a?.pictured&&a.dwell>0){const line=r.lines[a.line];encounters.set(line.ref,{id:a.id,route:a.line,reference:line.ref,from:line.from,to:line.to,kind:a.kind,clock:s.progress.clock});}}
-   if(allServices&&encounters.size>=2&&s.trams.boardable!==null&&(manualDriving?manualTarget(r,r.actors.find(a=>a.id===s.trams.boardable)):r.lines[r.actors.find(a=>a.id===s.trams.boardable).line].ref!=='15'))break;
-   const row=r.board?.name==='Újezd'&&r.board.platform==='B'&&(!allServices||encounters.size>=2)?r.board.rows.find(q=>q.mine&&q.here&&(!allServices||(manualDriving?manualTarget(r,r.actors.find(a=>a.id===q.tram)):r.lines[q.route].ref!=='15'))):null;
+   if(allServices&&encountered()&&s.trams.boardable!==null&&(manualDriving?manualTarget(r,r.actors.find(a=>a.id===s.trams.boardable)):r.lines[r.actors.find(a=>a.id===s.trams.boardable).line].ref!=='15'))break;
+   const row=r.board?.name==='Újezd'&&r.board.platform==='B'&&(!allServices||encountered())?r.board.rows.find(q=>q.mine&&q.here&&(!allServices||(manualDriving?manualTarget(r,r.actors.find(a=>a.id===q.tram)):r.lines[q.route].ref!=='15'))):null;
    const a=row&&r.actors.find(a=>a.id===row.tram);
    if(a?.pictured&&a.dwell>0){
      assert(doorAttempts.length<6,'bounded genuine arrival attempts exhausted');
@@ -57,7 +60,8 @@ export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,a
    if(allServices){s=await step({handbrake:true},6);ticks+=6;}
    if(waiting.length<64&&ticks%120===0)waiting.push({ticks,clock:s.progress.clock,board:s.trams.runtime.board,time:s.trams.time});
  }
- if(allServices){assert(encounters.size>=2);mark('actual-second-service-encounters',{...s,tram_wait:{encounters:[...encounters.values()]}});s=await shot('tram-second-service-platform','eye');}
+ if(manualDriving){const a=s.trams.runtime.actors.find(a=>a.id===s.trams.boardable);assert(manualTarget(s.trams.runtime,a));const line=s.trams.runtime.lines[a.line];encounters.set(line.ref,{id:a.id,route:a.line,reference:line.ref,from:line.from,to:line.to,kind:a.kind,clock:s.progress.clock});}
+ if(allServices){assert(encounters.size>=(manualDriving?1:2));mark(manualDriving?'actual-manual-service-encounter':'actual-second-service-encounters',{...s,tram_wait:{encounters:[...encounters.values()]}});s=await shot('tram-second-service-platform','eye');}
  const id=s.trams.boardable,actor=s.trams.runtime.actors.find(a=>a.id===id);assert(actor&&actor.pictured&&actor.dwell>0);mark('actual-scheduled-tram-pinned',{...s,tram_wait:{ticks,waiting,doorAttempts,id,kind:actor.kind}});
  const before=s.progress.money;s=await call({op:'tram',key:'interact'});assert(tram(s).runtime.active,'new boarding requires genuine inspector/person capacity');s=await step({},1);passenger(s,id);
  s=await call({op:'tram',key:'ticket'});assert.equal(s.progress.money,before-46);assert.equal(s.trams.runtime.pid,null);assert(s.trams.runtime.active);await shot('tram-boarded-third','third');await shot('tram-seated-eye','eye');
