@@ -23,6 +23,7 @@ struct TestHost {
     sights: Option<Arc<Places>>,
     fetch: bool,
     pubs: f64,
+    wanted: Option<crate::police::Wanted>,
     fetch_results: VecDeque<FetchOutcome<u64>>,
 }
 impl TestHost {
@@ -62,6 +63,7 @@ impl TestHost {
             sights: None,
             fetch: false,
             pubs: 0.,
+            wanted: None,
             fetch_results: VecDeque::new(),
         }
     }
@@ -94,6 +96,9 @@ impl Host<u64> for TestHost {
             .map(|_| ())
             .ok_or(Error::Unready("actual Tour catalogue"))
     }
+    fn getaway_preflight(&mut self)->Result<(),Error>{self.wanted.as_ref().map(|_|()).ok_or(Error::Unready("actual wanted owner"))}
+    fn wanted(&mut self,stars:u8)->Result<(),Error>{self.wanted.as_mut().ok_or(Error::Unready("actual wanted owner"))?.want_at_least(stars).map_err(|_|Error::Invalid("wanted stars"))}
+    fn police_lost(&mut self)->Result<bool,Error>{Ok(self.wanted.as_ref().ok_or(Error::Unready("actual wanted owner"))?.stars()==0)}
     fn fetch_preflight(&mut self) -> Result<(), Error> {
         if self.fetch {
             Ok(())
@@ -912,4 +917,33 @@ fn wreck_ordinary_pub_rotation_one_place_exactly_once_award_and_retained_car() {
     assert_eq!(h.log.iter().filter(|s|*s=="fetch.end").count(),1);
     m.update(0.1,i,&mut h,&mut w).unwrap(); assert_eq!(w.balance,balance+paid);
     assert!(m.next.is_none());
+}
+
+#[test]
+fn getaway_keeps_same_passenger_and_waits_for_actual_wanted_before_dropoff() {
+    let mut h=TestHost::new();h.pubs=8.;h.fetch=true;
+    h.sights=Some(Places::new([("first",500.,0.),("tie",200.,300.),("next",800.,0.)].map(|(name,x,y)|Place{name:name.into(),x,y}).to_vec()).unwrap());
+    let budget=crate::network::GraphBudget::new(crate::network::GraphLimits::default());
+    h.wanted=Some(crate::police::Wanted::new(&budget,0.).unwrap());
+    let mut m=controller(0.);m.auto=false;
+    m.enable_classic_courier_after_stop(0.).unwrap();m.replace_tour_after_stop(Some(0.)).unwrap();m.replace_fetch_after_stop(Some(0.)).unwrap();m.replace_wreck_after_stop(Some(0.)).unwrap();m.replace_getaway_after_stop(Some(0.)).unwrap();
+    let mut i=input();i.vehicle=None;
+    m.key(Key::J,i,&mut h).unwrap();for _ in 0..4{m.key(Key::K,i,&mut h).unwrap();}
+    let p=m.plan().unwrap();assert_eq!(p.family(),Family::Getaway);assert_eq!((p.pay,p.bonus,p.step_count()),(800.,200.,3));
+    let pickup=p.pickup_limit;let dropoff=p.dropoff_limit;
+    m.key(Key::J,i,&mut h).unwrap();h.dialog_done=true;
+    let mut w=Wallet::default();let balance=w.balance;
+    m.update(0.1,i,&mut h,&mut w).unwrap();h.results.push_back(Outcome::Done{cargo:Some(2)});
+    m.update(0.1,i,&mut h,&mut w).unwrap();
+    assert_eq!(m.active_step(),Some(MissionStep::Lose));assert_eq!(m.snapshot().cargo,Some(2));assert!(m.snapshot().left.is_none());
+    assert_eq!(h.wanted.as_ref().unwrap().heat(),4.5);assert_eq!(h.wanted.as_ref().unwrap().stars(),2);
+    m.update(0.1,i,&mut h,&mut w).unwrap();assert_eq!(m.active_step(),Some(MissionStep::Lose));assert_eq!(w.balance,balance);
+    // CPU policy seam: a real Wanted owner reaches zero. The ordinary device
+    // scenario must separately qualify natural escape; this is not that claim.
+    h.wanted.as_mut().unwrap().forgive();
+    m.update(0.1,i,&mut h,&mut w).unwrap();assert_eq!(m.active_step(),Some(MissionStep::Passenger(PassengerStep::Dropoff)));assert_eq!(m.snapshot().cargo,Some(2));
+    h.results.push_back(Outcome::Done{cargo:None});m.update(0.1,i,&mut h,&mut w).unwrap();
+    let paid=js_round(800.+200.*((pickup-0.1)/pickup+(dropoff-0.1)/dropoff)/2.);
+    assert_eq!(w.balance,balance+paid);assert_eq!(m.getaway_done(),Some(1.));assert_eq!(m.wreck_done(),Some(0.));assert_eq!(h.earn.len(),1);assert_eq!(h.earn[0]["what"],"getaway");
+    m.update(0.1,i,&mut h,&mut w).unwrap();assert_eq!(w.balance,balance+paid);
 }
