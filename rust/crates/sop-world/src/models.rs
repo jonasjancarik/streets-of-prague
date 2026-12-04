@@ -607,3 +607,5 @@ pub mod bus_service;
 pub mod ambulance_service;
 
 pub mod lamp_banners;
+
+pub mod umbrellas;

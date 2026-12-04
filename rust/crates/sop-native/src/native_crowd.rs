@@ -892,6 +892,9 @@ impl NativeCrowd {
         *slot = Some(Velocity { id, vx, vy });
         Ok(())
     }
+    /// Genuine Core serial, never render slot/City identity used as umbrella seed.
+    pub(crate) fn umbrella_serial(&self,id:CityActorId)->Option<u64>{self.contact_person(id).map(|(p,_)|p.serial)}
+    pub(crate) fn umbrella_capacity(&self)->usize{self.capacity}
     pub(crate) fn contact_people(&self) -> impl Iterator<Item = (CityActorId, &Person, bool)> {
         self.core
             .people()
@@ -1009,7 +1012,7 @@ impl NativeCrowd {
         serde_json::json!({"profile":if self.source_population_enabled(){"source_logical_crowd_local_query_physics"}else{"native_known_ordinary_crowd"},"source":self.source_population_status(),"limit":self.limit,"capacity":self.capacity,"ordinary_capacity":self.base_capacity,"source_birth_reserved":self.source_birth_kind().is_some(),"tram_reserved":self.tram_reserved,"tram_extra_live":self.tram_extra_live(),"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
             "shared_admission":self.shared_admission,"pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
             "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
-            "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"missing":["source_base_grid","complete_fences","tours_passengers","injury_responders","umbrellas"]})
+            "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"missing":["source_base_grid","complete_fences","tours_passengers","injury_responders","tour_guide_umbrellas"]})
     }
 }
 fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkError> {

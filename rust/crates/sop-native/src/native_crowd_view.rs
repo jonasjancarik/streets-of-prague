@@ -57,11 +57,14 @@ impl CivilianView {
         self.actor = None;
         self.inspector=None;
     }
+    pub fn ready_person_for_umbrella(&self,p:&crate::native_crowd::Pose)->bool{p.appearance.choice==9}
     pub fn ready_person(&self, p: &sop_core::crowd::Person) -> bool {
         p.appearance.choice == 9 && p.appearance.group == 1 && p.appearance.person == 0
     }
     /// This is called once per successful logical step, never per GPU draw.
-    pub fn update(&mut self, crowd: &NativeCrowd, camera: Camera, dt: f64) -> Result<()> {
+    #[allow(dead_code,reason="Legacy standalone carrier entry point retains dry default") ]
+    pub fn update(&mut self, crowd: &NativeCrowd, camera: Camera, dt: f64) -> Result<()> {self.update_with_umbrella(crowd,camera,dt,None)}
+    pub fn update_with_umbrella(&mut self,crowd:&NativeCrowd,camera:Camera,dt:f64,umbrella:Option<sop_core::city_identity::CityActorId>)->Result<()>{
         // Full Source population publishes ordinal0 through the same FigureKit
         // stream as everyone else. The old single-person preview cannot double it.
         if crowd.source_population_enabled() { self.actor = None; return Ok(()); }
@@ -102,6 +105,7 @@ impl CivilianView {
         let forward = (glam::DVec3::from_array(camera.target)
             - glam::DVec3::from_array(camera.eye))
         .normalize();
+        actor.controller.set_umbrella(umbrella==Some(actor.id));
         actor.controller.update_with_idle_choice(
             &self.prepared.source,
             &self.prepared.clips,
@@ -177,6 +181,15 @@ impl CivilianView {
                 Ok(())
             }
         }
+    }
+    /// The actual retained picture root and corrected left hand are shared with
+    /// the drawn rig. Source uses logical turn for the canopy, not rig TURN.
+    pub fn umbrella_hand(&self,id:CityActorId)->Result<Option<[f64;3]>>{
+        let Some(actor)=self.actor.as_ref().filter(|a|a.id==id)else{return Ok(None);};
+        let hand=self.prepared.source.rig.nodes.iter().position(|n|n.name=="Bip01_L_Hand").context("actual umbrella left hand absent")?;
+        let root=glam::DMat4::from_cols_array_2d(&actor.packet.uniform().body.model.map(|c|c.map(f64::from)));
+        let point=(root*actor.controller.evaluator().globals()[hand]).transform_point3(glam::DVec3::ZERO);
+        ensure!(point.is_finite(),"actual current umbrella hand nonfinite");Ok(Some(point.to_array()))
     }
     pub fn instance(&self) -> Option<sop_render::city_avatars::Instance<'_>> {
         self.actor

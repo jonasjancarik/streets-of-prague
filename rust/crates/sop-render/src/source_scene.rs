@@ -1499,6 +1499,7 @@ impl Renderer {
                     "BaseLightingNoPost frame"
                 }),
             });
+        {let(bytes,calls)=self.flush_umbrellas();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
@@ -1788,6 +1789,8 @@ impl Renderer {
             }
             stats.world_encode_ms = elapsed(world_start);
             let actor_start = self.profiling.then(Instant::now);
+            if let Some(p)=&self.umbrellas{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);p.draw(&mut pass,&mut stats,false);}
+            pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
             if let Some(markers) = &self.metro_markers {
                 markers.draw(&mut pass, &mut stats, true, false);
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -2101,6 +2104,7 @@ impl Renderer {
   if self.original_hatch_visible{let h=self.hatch.as_ref().unwrap();for glass in [false,true]{h.draw_with(&mut pass,glass,&mut d,&source.shadow_hatch);}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.city_avatars{p.draw_sun_shadow(&mut pass,&mut d,true);}
+  if let Some(p)=&self.umbrellas{pass.set_bind_group(2,&source.empty,&[]);p.draw(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   for p in self.police_people.iter().chain(&self.fire_people).chain(&self.medical_people).flatten(){p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
