@@ -1,0 +1,160 @@
+use super::*;
+fn actual() -> (DriveGraph, DriveBatch, CityIds, Traffic, RefuseCart) {
+    let f: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic.json")).unwrap();
+    let mut graph = DriveGraph::default();
+    let batch = graph
+        .add_batch(serde_json::from_value(f["raws"].clone()).unwrap())
+        .unwrap();
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
+    let sampler = SpawnSampler::new(
+        &graph,
+        vec![graph.edges()[0].clone()],
+        SpawnKind::Explicit("garbage".into()),
+    )
+    .unwrap();
+    let SpawnOutcome::Spawned(id) = traffic
+        .spawn(
+            &graph,
+            &sampler,
+            &mut || 0.5,
+            &mut |_, _, _| true,
+            &mut |_| true,
+        )
+        .unwrap()
+    else {
+        panic!("actual Garbage constructor")
+    };
+    let token = traffic.configure_refuse(id).unwrap();
+    (graph, batch, ids, traffic, token)
+}
+#[test]
+fn actual_garbage_round_flags_cab_proof_and_namespace_survive_same_body_transfer() {
+    let (graph, _batch, ids, mut traffic, token) = actual();
+    let id = token.id();
+    let frame = traffic.refuse_frame(&token).unwrap();
+    let cart = crate::refuse::Cart::from_car(id, &frame.car.car).unwrap();
+    let mut draws = 0;
+    let round = crate::refuse::Round::new(cart, 40, &mut || {
+        draws += 1;
+        0.5
+    })
+    .unwrap();
+    assert_eq!(draws, 3);
+    assert_eq!(round.crew.map(|m| m.logical_id), [40, 41]);
+    assert!(round.lit());
+    let edge = frame.route.legs().front().unwrap().edge().unwrap().clone();
+    let station = frame.route.station();
+    assert!(!frame.car.car.working);
+    assert!(frame.car.car.bin_round);
+    assert!(!frame.car.has_empty_cabin());
+    traffic.stop_refuse(&graph, &token, edge, station).unwrap();
+    traffic.work_refuse(&token).unwrap();
+    assert!(traffic.refuse_frame(&token).unwrap().car.car.working);
+    assert_eq!(traffic.refuse_frame(&token).unwrap().speed, 0.);
+    traffic.resume_refuse(&token).unwrap();
+    assert!(!traffic.refuse_frame(&token).unwrap().car.car.working);
+    let (vehicle, driver) = traffic.take_refuse(&token).unwrap();
+    assert!(traffic.refuse_frame(&token).is_none());
+    assert_eq!(vehicle.id(), id);
+    assert!(vehicle.pending_refuse_driver());
+    assert!(!vehicle.has_empty_cabin());
+    assert!(!vehicle.car.bin_round);
+    assert!(!vehicle.car.working);
+    assert!(ids.is_live(id));
+    let (car, support, mut owner) = vehicle.into_parts();
+    let physical = car.physical.is_some();
+    owner.release_refuse_driver(driver).unwrap();
+    let vehicle = owner.join(car, support);
+    assert!(vehicle.has_empty_cabin());
+    assert!(vehicle.source_refuse_driver_released());
+    assert_eq!(vehicle.id(), id);
+    assert_eq!(vehicle.car.physical.is_some(), physical);
+    drop(vehicle);
+    assert!(!ids.is_live(id));
+    // Equal encoded IDs in another scene cannot release this pending cabin.
+    let (_g1, _b1, _i1, mut a, ta) = actual();
+    let (_g2, _b2, _i2, mut b, tb) = actual();
+    assert_eq!(ta.id(), tb.id());
+    let (_av, foreign) = a.take_refuse(&ta).unwrap();
+    let (bv, _right) = b.take_refuse(&tb).unwrap();
+    let (_c, _s, mut owner) = bv.into_parts();
+    assert!(owner.release_refuse_driver(foreign).is_err());
+}
+
+#[test]
+fn actual_staged_garbage_keeps_constructor_rng_car_scope_and_cancel_credit() {
+    let f: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../../../tests/fixtures/traffic.json")).unwrap();
+    let mut graph = DriveGraph::default();
+    let _batch = graph
+        .add_batch(serde_json::from_value(f["raws"].clone()).unwrap())
+        .unwrap();
+    let ids = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut traffic = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
+    let sampler = SpawnSampler::new(
+        &graph,
+        vec![graph.edges()[0].clone()],
+        SpawnKind::Explicit("garbage".into()),
+    )
+    .unwrap();
+    let candidate = traffic
+        .prepare_candidate(&graph, &sampler, &mut || 0.5, &mut |_, _, _| true)
+        .unwrap()
+        .unwrap();
+    let RefuseConstruction::Blocked { candidate, gate } = traffic
+        .stage_refuse(&graph, candidate, &mut |_| false, &mut || {
+            panic!("Source constructor before readiness")
+        })
+        .unwrap()
+    else {
+        panic!("body gate")
+    };
+    assert_eq!(gate, AdmissionGate::BodyNotReady);
+    assert_eq!(ids.available(), 1024);
+    let RefuseConstruction::Ready(staged) = traffic
+        .stage_refuse(&graph, candidate, &mut |_| true, &mut || 0.5)
+        .unwrap()
+    else {
+        panic!("actual source staged car")
+    };
+    let id = staged.vehicle().id();
+    let pose = [
+        staged.vehicle().car.x,
+        staged.vehicle().car.y,
+        staged.vehicle().car.h,
+    ];
+    assert_eq!(staged.vehicle().paint(), "#e8701e");
+    assert!(staged.vehicle().car.bin_round);
+    assert!(traffic.agents().is_empty());
+    assert_eq!(ids.available(), 1023);
+    let foreign = CityIds::new(graph.budget(), 1024).unwrap();
+    let mut other = Traffic::new(&graph, foreign, TrafficLimits::default()).unwrap();
+    let error = other.publish_refuse(&graph, staged).unwrap_err();
+    assert!(traffic.agents().is_empty());
+    assert!(ids.is_live(id));
+    let token = traffic.publish_refuse(&graph, error.staged).unwrap();
+    assert_eq!(token.id(), id);
+    assert_eq!(traffic.agents().len(), 1);
+    let actual = traffic.refuse_frame(&token).unwrap();
+    assert_eq!([actual.car.car.x, actual.car.car.y, actual.car.car.h], pose);
+    drop(traffic);
+    assert!(!ids.is_live(id));
+    let mut t = Traffic::new(&graph, ids.clone(), TrafficLimits::default()).unwrap();
+    let candidate = t
+        .prepare_candidate(&graph, &sampler, &mut || 0.5, &mut |_, _, _| true)
+        .unwrap()
+        .unwrap();
+    let RefuseConstruction::Ready(staged) = t
+        .stage_refuse(&graph, candidate, &mut |_| true, &mut || 0.5)
+        .unwrap()
+    else {
+        panic!("Source staged reset")
+    };
+    let id = staged.vehicle().id();
+    drop(staged);
+    assert!(!ids.is_live(id));
+    assert!(t.agents().is_empty());
+    assert_eq!(ids.available(), 1024);
+}

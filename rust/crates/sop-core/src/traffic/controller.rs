@@ -467,8 +467,8 @@ impl Others<'_> {
                 mode: CarMode::Traffic,
                 h: a.vehicle.car.h,
                 length: a.vehicle.car.dimensions().length,
-                working: false,
-                bin_round: false,
+                working: a.vehicle.car.working,
+                bin_round: a.vehicle.car.bin_round,
             })
             .or_else(|| self.external.get(&key).copied())
     }
@@ -1087,6 +1087,8 @@ fn step(
         target = target.min(6.);
     }
     if let Some(kerb)=a.kerb{target=target.min(if kerb.left>kerb.merge{2.2}else{4.});}
+    if let Some(w)=&a.refuse{if w.active{target=target.min(crate::refuse::CRAWL);}
+        if let Some((edge,s))=&w.stop{target=target.min((6.*(a.route.to(edge,*s)-0.3).max(0.)).sqrt());}}
     if let Some(run)=&mut a.bus{
         let stop=run.stop_control(c.x,c.y,length,a.speed,dt,r)?;
         if let Some(max)=stop.target{target=target.min(max);}
@@ -1229,6 +1231,7 @@ fn step(
     let p=if let Some(bus)=&mut a.bus{
         let scratch=work.bus_detour.as_mut().ok_or(NetworkError::Invalid("bus route work not prepared"))?;
         a.route.advance_with_checked_pick(g,ds,&mut choice,&mut |e,opts|bus.pick(g,e,opts,scratch))?
+    }else if a.refuse.is_some(){super::refuse::advance(&mut a.route,g,ds,choice.random)?
     }else if matches!(a.vehicle.car.kind(),VehicleKind::FourWheel(FourWheelClass::Truck|FourWheelClass::Artic)){
         super::lorry::advance(&mut a.route,g,ds,choice.random)?
     }else{a.route.advance(g,ds,&mut choice)?};

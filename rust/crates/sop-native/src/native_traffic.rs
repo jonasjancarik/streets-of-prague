@@ -34,6 +34,8 @@ use std::{cell::RefCell, sync::Arc};
 mod population;
 #[path="native_traffic_bus.rs"]
 mod bus;
+#[path = "native_traffic_refuse.rs"]
+mod refuse;
 #[path = "native_traffic_arrival.rs"]
 mod arrival;
 #[path = "native_signals.rs"]
@@ -243,6 +245,8 @@ pub struct ExternalBody {
     standing: bool,
     mounted_rider: bool,
     emergency: bool,
+    working: bool,
+    bin_round: bool,
 }
 impl ExternalBody {
     pub(crate) fn with_emergency(mut self,on:bool)->Self{self.emergency=on;self}
@@ -257,6 +261,8 @@ impl ExternalBody {
             key: BodyKey::City(v.id()),
             player: false,
             emergency: false,
+            working: c.working,
+            bin_round: c.bin_round,
             x: c.x,
             y: c.y,
             h: c.h,
@@ -310,6 +316,8 @@ impl ExternalBody {
             key,
             player,
             emergency: false,
+            working: car.working,
+            bin_round: car.bin_round,
             x: car.x,
             y: car.y,
             h: car.h,
@@ -1533,8 +1541,8 @@ impl NativeTraffic {
                 mode: CarMode::Other,
                 h: g.car.h,
                 length: g.car.dimensions().length,
-                working: false,
-                bin_round: false,
+                working: g.car.working,
+                bin_round: g.car.bin_round,
             });
         }
         for body in &self.external_bodies {
@@ -1546,8 +1554,8 @@ impl NativeTraffic {
                 mode: CarMode::Other,
                 h: body.h,
                 length: body.length,
-                working: false,
-                bin_round: false,
+                working: body.working,
+                bin_round: body.bin_round,
             });
         }
         let snapshot = &self.snapshot;

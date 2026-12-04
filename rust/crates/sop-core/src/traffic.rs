@@ -275,7 +275,14 @@ enum CabinProvenance {
     /// Police.take has released this actual crew and recorded its first theft.
     /// Kept with the linear car owner through entry/cancel/return, never saved.
     SourcePoliceTaken,
+    RefuseDriverPending,
+    SourceRefuseDriverReleased,
 }
+#[path="traffic/refuse.rs"]
+mod refuse;
+mod refuse_constructor;
+pub use refuse_constructor::{RefuseConstruction,RefusePublishError,StagedRefuse};
+pub use refuse::{RefuseCart,RefuseDriver,RefuseFrame};
 #[path = "traffic/bus_takeover.rs"]
 mod bus_takeover;
 #[path = "traffic/ambulance_factory.rs"]
@@ -499,6 +506,7 @@ pub struct Agent {
     kerb:Option<Kerb>,
     bus:Option<crate::buses::Run>,
     hired:bool,
+    refuse:Option<refuse::Collection>,
 }
 impl Agent {
     pub fn bus(&self)->Option<&crate::buses::Run>{self.bus.as_ref()}
@@ -874,7 +882,7 @@ impl Traffic {
             notice: None,
             controller: Default::default(),
             kerb:None,
-            bus:None,hired:false,
+            bus:None,hired:false,refuse:None,
         });
         Ok(SpawnOutcome::Spawned(id))
     }
@@ -919,3 +927,5 @@ pub fn traffic_wanted(t: f64) -> Option<u32> {
 }
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod refuse_tests;
