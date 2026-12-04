@@ -56,6 +56,9 @@ fn actual_source_shell_keeps_complete_parent_area_and_fine_exclusion_transaction
             && made.stats.party_groups > 0
             && made.stats.mapped_groups > 0
     );
+    assert!(made.stats.roof_clutter.aerials>0&&made.stats.roof_clutter.pots>0&&made.stats.roof_clutter.dormers>0&&made.stats.roof_clutter.slope_chimneys>0);
+    assert_eq!(made.roof_chunks.iter().map(|c|c.indices.len()/3).sum::<usize>(),made.stats.roof_clutter.triangles);
+    assert!(made.stats.preparation_bound<=crate::facade_route::MAX_PREPARATION_BYTES);
     let mesh = source();
     let expected = made
         .parents

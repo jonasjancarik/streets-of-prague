@@ -267,6 +267,7 @@ impl SourceFramePacket {
         self.native_shop_signs = false;
         Ok(self)
     }
+    pub fn with_native_roof_snow(mut self,snow:f64)->Result<Self>{if let Some(w)=&mut self.native_windows{w.set_roof_snow(snow)?;}Ok(self)}
     pub fn with_native_windows(mut self, room_detail: bool) -> Result<Self> {
         self.native_windows = Some(crate::native_windows::NativeWindowFrame::new(
             self.native_display
@@ -1676,7 +1677,7 @@ impl Renderer {
                         let typed = match chunk.family {
                             sop_world::facade_route::FacadeFamily::Stone => stone.is_some(),
                             sop_world::facade_route::FacadeFamily::Display => display.is_some(),
-                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter=> windows.is_some(),
+                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter|sop_world::facade_route::FacadeFamily::RoofClutter=> windows.is_some(),
                             sop_world::facade_route::FacadeFamily::Masonry => masonry.is_some(),
                             sop_world::facade_route::FacadeFamily::Metal => metals.is_some(),
                             sop_world::facade_route::FacadeFamily::Finish => finish.is_some(),
@@ -1694,6 +1695,7 @@ impl Renderer {
                                     kit.bind(&mut pass, stone);
                                 }
                                 sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter if typed => {let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
+                                sop_world::facade_route::FacadeFamily::RoofClutter if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
                                 sop_world::facade_route::FacadeFamily::Atlas if typed => {
                                     let (kit, _, stone) = windows.unwrap();
                                     kit.bind(&mut pass, stone);
@@ -1752,6 +1754,8 @@ impl Renderer {
                             stats.world_paint_fallback_draws += u64::from(!typed);
                         } else if chunk.family==sop_world::facade_route::FacadeFamily::Shell {
                             stats.world_shell_draws+=1;stats.world_shell_fallback_draws+=u64::from(!typed);
+                        } else if chunk.family==sop_world::facade_route::FacadeFamily::RoofClutter {
+                            stats.roof_clutter_draws+=1;stats.roof_clutter_triangles+=u64::from(chunk.count)/3;
                         } else if chunk.family==sop_world::facade_route::FacadeFamily::Shelter {
                             stats.stop_shelter_draws+=1;stats.stop_shelter_fallback_draws+=u64::from(!typed);
                         } else {
