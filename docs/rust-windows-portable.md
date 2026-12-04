@@ -1,5 +1,26 @@
 # Portable Windows preview
 
+## Complete bus input support, 4 December
+
+An explicit custom bus launcher can now package the same canonical 13,383,676 B
+bus/minibus geometry and 1,523-caption bank used by the accepted native service:
+pass `--bus-model-cache <bus-service-v1.bin>` with the actual near-traffic bank.
+Its spec row enables `--buses --police` and declares `busService` plus the
+existing police/cycle/crowd closure. The generated launcher supplies both
+package-relative `--bus-model-cache` and `--departures "public\data\praha"`.
+Build and verify authenticate the complete canonical bank, actual commercial
+driver donor and exact 602-direction Praha catalogue. Every timetable shard
+actually declared by that catalogue must exist, fit the Native read bound and
+contain valid JSON; each identity is recorded and rechecked. This source catalogue
+declares no external timetable shards, matching the runtime's existing fallback;
+the packager does not manufacture schedules or reinterpret their semantics.
+
+The finite preparation list expands from eight to nine known kinds. Existing
+preview launchers retain their scope. Native timetable decoding, real bus travel,
+all-stop sign-bank packaging, a full extracted distribution and clean-machine
+release remain separate recorded gates. This change only makes the already
+integrated bus inputs portable; it does not mark those wider gates complete.
+
 Latest checked local artifact: [564d streets preview](#564d-streets-preview-1-december),
 including the current masonry and metalwork materials. Earlier artifacts and
 failed receipts below remain historical evidence.
