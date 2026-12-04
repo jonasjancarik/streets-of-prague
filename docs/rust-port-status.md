@@ -1,5 +1,40 @@
 # Rust engine port: remaining-stage ledger
 
+## R36 playable results and next complete batch, 4 December
+
+Frozen7e798cf1/source22fe7d26 passes all four build gates. Eleven affected
+ordinary scenarios produce five complete runtime passes: Mala1796349650573-8444,
+Rudolf1796349685200-11820, Ludmila1796349735619-25060, Obecni1796349778493-16412
+and Vysehrad1796349814293-2096. Complete4K publication and recovery now work.
+Mala approached Eye and Ludmila standing Eye/top read; Rudolf top reads but its
+street views fill with a near wall/column, so broader appearance stays open.
+Other new pictures still require representative review. No whole-family,
+daylight, performance, audio or global-density acceptance is inferred.
+
+Six receipts remain failed. P2 reaches real boarding/ticket/TPV/Eye; only overhead
+water status rejects it. Police reaches role drawing/recovery and hands/cuff/lead/
+seat, then loses an unreported retired police chassis at cell arrival. Fire
+passes the old frame failure but its real ignition approach jams against two
+proxy-only NPC Hatches. Manual reaches425.15 Source world seconds with no tree/
+readiness hold; its old7200-input-step wait ends19 Source seconds before T15
+arrival. Museum route crosses a genuine donor fence; Vit initial overhead is
+outside normal framing after legitimate cold placement. Failed receipts remain.
+
+Next integrated candidate contains the exact retirement event repair9b44, bounded
+ordinary Fire reverse/replan+retained summariesdb52, real water overhead status
+7fa5, all final material/fence profiles03fb and measured complete-water repair3dc5.
+All19 manifest profiles now have implementations, not whole-family qualification.
+Root water producer14 actual preparations and production R2 record/static2 CPU
+cases pass; aggregate19,523,844/19,922,944B. Whole13 boatsf2d0 is mergedc424: actual pedal/swan controls and cruise crews/wakes,
+Inspector context, hidden Walker, HUD, Source nullCar geography/save/reset and
+GPU ownership. Its authentic3,323,174B bank is published after all12LFSource,
+producer, rawriver/index and crewGLB hashes match. Owner CPU/strict/Naga checks
+pass; the combined device lifecycle remains pending.
+World owns complete shrub/conifer contacts/reactions/presentation; Physics owns
+whole tier3 and keeps its heat gate until ready. NPC Hatch finite authority,
+other required vehicles, global density, native performance/audio, full secondary
+browser and platform/release gates remain required.
+
 ## R35 integrated batch and current blockers, 4 December
 
 Frozen d457fe46/source06e1b94f passes feature/default/release/sharedWasm; the

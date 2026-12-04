@@ -2,24 +2,22 @@
 
 ## Current critical path, 4 December
 
-1. World returned bounded primary/coarse atlas publication6669 and ordinary
-   Mala/Vysehrad approach views; Root batches live qualification with three
-   integrated surveys31ce. World now owns complete Okamura/Dancing and then
-   remaining full19/8 appearance/content. Keep all real geometry and caps.
-2. Transit returned the P2 actual camera/deck repairccdd, awaiting combined
-   live qualification; it now owns all13 Source pedal/swan/cruise boats with
-   actual boarding/landing, presentation, saves and application wiring.
-3. Physics returned the Fire frame receipt repair1da, awaiting combined live
-   qualification; it now owns complete tier3 guns/helicopter/roadblocks behind
-   the existing gate.
-   Both actual police roles pass focused CPU bounds; live upload is blocked by1.
-4. Integration batches these returns with the three survey models into one
-   candidate, then runs affected ordinary scenarios. Reuse accepted ambulance,
-   scheduled tram, Bus/funicular and unchanged evidence. Manual readiness needs
-   the genuine third-tree capacity guard; Root1411 admits16 within existing
-   shape/work/record checks. No unnecessary lifecycle replay.
-5. Remaining activities/vehicles, global density, native performance/audio,
-   full secondary browser, platform and release coverage remain required.
+1. Integration qualifies complete boats with the returned final2 material/fence
+   profiles, water, arrest retirement, overhead and ordinary observer repairs.
+   R36 has five whole landmark runtime passes; unchanged evidence is reused.
+2. Vehicles owns the actual NPC Hatch finite Rapier gap after complete boats
+   returnedc424. Coordinate factory/controller/lease/presentation/save contracts
+   with Physics, which owns sealed roadblock mass synchronization.
+3. World owns complete shrub/conifer collision, grid removal, reactions, flatten/
+   audio and same-owner recovery, then vegetation wind/fall presentation. It
+   coordinates typed Rapier hooks and record seams with Physics. Rudolf public
+   street stance still needs a bounded actual model-ray preflight.
+4. Physics owns complete tier3 guns/helicopter/roadblocks behind its existing
+   gate; narrow real arrest and Fire approach repairs have returned. NPC Hatch
+   finite authority remains an explicit required road-class follow-on.
+5. Remaining activities/vehicles, global density, native performance/audio, full
+   secondary browser, platform and release coverage remain required. All failed
+   receipts and appearance limits stay explicit; no broad helper replay.
 
 Owners return complete runnable slices and focused checks. Main batches builds
 and affected practical checks, preserves failed receipts and immutable binaries,
