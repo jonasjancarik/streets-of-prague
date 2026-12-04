@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use sop_world::{AssetSource, MAX_ASSET_BYTES, validate_path};
 use std::path::PathBuf;
 use tokio::io::AsyncReadExt;
+#[path = "assets/countryside.rs"]
 mod countryside;
 
 #[derive(Clone)]

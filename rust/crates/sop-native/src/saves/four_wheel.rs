@@ -19,8 +19,8 @@ pub struct Descriptor<'a> {
 }
 pub use sop_app::persistence::four_wheel::{Restored,profile,qualify};
 pub(super) use sop_app::persistence::four_wheel::{source_optionals,read_with_hatch_paint};
-#[cfg(test)] use sop_app::persistence::four_wheel::read;
 #[cfg(test)] use sop_core::driving::Car;
+#[cfg(test)] use sop_core::vehicle::{self, BodyStyle};
 /// Called only for a matching actual captured car lifetime. Keep the generic
 /// adapter's descriptor checks intact: normalize ONLY the ignored source Taxi
 /// paint after exact baseline+qualified actual Taxi type/variant checks.

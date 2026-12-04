@@ -32,6 +32,7 @@ pub struct Carrier {
     pub heading: f64,
 }
 #[derive(Clone, Copy)]
+#[allow(clippy::enum_variant_names, reason = "Preserve the existing Source player-contact event names")]
 pub enum Mutation {
     PlayerCarry {
         car: Key,
