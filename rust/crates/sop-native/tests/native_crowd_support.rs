@@ -79,9 +79,40 @@ fn accepted_constructor_support_survives_candidate_until_fixed_handoff() {
         pins.capture(&cache, &coverage, Some(region)).unwrap();
     }
     assert_eq!(pins.tickets().len(), 3);
-    let accepted = pins.tickets().to_vec();
+    let mut accepted = pins.tickets().to_vec();
     assert!(!pins.completed(2));
     // Constructor completion -> candidate initial scatter keeps the same bank.
+    pins.capture(&cache, &coverage, Some(regions[0])).unwrap();
+    assert_eq!(pins.tickets(), accepted);
+    assert!(cache.requests().is_empty());
+    // R44 accepted support was not evicted: a checked same-source R1 upgrade
+    // replaced its full ticket. Only that cache's completed publication can
+    // hand the owner over; readiness alone and equal ticket numbers cannot.
+    let cancelled = cache.begin_replacement(first, 0).unwrap();
+    assert!(pins.follow_published(&cache, &cancelled).is_err());
+    assert!(cache.cancel_replacement(&cancelled));
+    assert!(pins.follow_published(&cache, &cancelled).is_err());
+    assert_eq!(pins.tickets(), accepted);
+    let replacement = cache.begin_replacement(first, 0).unwrap();
+    assert!(pins.follow_published(&cache, &replacement).is_err());
+    assert_eq!(pins.tickets(), accepted);
+    cache
+        .prepare_replacement(&replacement, 1, 1)
+        .unwrap()
+        .publish(2);
+    assert!(pins.capture(&cache, &coverage, None).is_err());
+    let foreign = Cache::<u8>::new(Budget {
+        tiles: 49,
+        jobs: 2,
+        cpu_bytes: 1024,
+        gpu_bytes: 1024,
+    })
+    .unwrap();
+    assert!(pins.follow_published(&foreign, &replacement).is_err());
+    assert_eq!(pins.tickets(), accepted);
+    pins.follow_published(&cache, &replacement).unwrap();
+    pins.follow_published(&cache, &replacement).unwrap(); // idempotent consumption
+    *accepted.iter_mut().find(|t| **t == first).unwrap() = replacement.next();
     pins.capture(&cache, &coverage, Some(regions[0])).unwrap();
     assert_eq!(pins.tickets(), accepted);
     assert!(cache.requests().is_empty());
@@ -99,11 +130,15 @@ fn accepted_constructor_support_survives_candidate_until_fixed_handoff() {
     }
     // The live host releases only after its complete positive fixed credit.
     println!(
-        "support_owner={} charge={} tickets={:?}",
+        "support_owner={} charge={} transfer={} tickets={:?}",
         std::mem::size_of::<support::SupportPins>(),
         budget.usage().bytes - baseline,
+        std::mem::size_of::<Option<sop_world::streaming::Replacement>>(),
         accepted
     );
+    cache.reconcile([]).unwrap();
+    assert!(pins.capture(&cache, &coverage, None).is_err());
+    assert!(pins.follow_published(&cache, &replacement).is_err());
     drop(pins);
     assert_eq!(budget.usage().bytes, baseline);
 }

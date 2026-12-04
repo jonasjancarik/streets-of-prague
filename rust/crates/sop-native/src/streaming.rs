@@ -43,7 +43,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=49*std::mem::size_of::<Option<Ticket>>() + crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() + crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -65,6 +65,7 @@ pub struct Streaming {
     shadow_interest:std::sync::Mutex<Option<sun_shadows::ShadowInterest>>,
     rider_support:Option<[[f64;2];2]>,
     constructor_tickets:[Option<Ticket>;49],
+    constructor_replacement: Option<sop_world::streaming::Replacement>,
     pub(super) close:crate::native_close_facades::State,
     pub(super) benches:crate::native_benches::State,
     #[cfg(feature="rapier-physics")]
@@ -145,7 +146,16 @@ impl Streaming {
         let mut next=[None;49];for (n,ticket) in tickets.iter().enumerate(){
             anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor support owner retired");next[n]=Some(*ticket);
         }
-        if next!=self.constructor_tickets{self.constructor_tickets=next;self.last_demand=None;}Ok(())
+        if next!=self.constructor_tickets{self.constructor_tickets=next;self.last_demand=None;}
+        // sync_support has consumed the opaque transfer, or the real cold
+        // lifetime has ended. A subsequent publication may now hand off again.
+        self.constructor_replacement = None;
+        Ok(())
+    }
+    pub(crate) fn crowd_constructor_replacement(
+        &self,
+    ) -> Option<&sop_world::streaming::Replacement> {
+        self.constructor_replacement.as_ref()
     }
     pub(crate) fn set_rider_support(&mut self, bounds:Option<[[f64;2];2]>) {if self.rider_support!=bounds{self.rider_support=bounds;self.last_demand=None;}}
     pub fn navigation_route_status(&self) -> serde_json::Value {
@@ -456,6 +466,7 @@ impl Streaming {
             shadow_interest:std::sync::Mutex::new(None),
             rider_support:None,
             constructor_tickets:[None;49],
+            constructor_replacement:None,
             shelter_effects,
             shell_request,standing_request,land_use_request,mapped_fences_request,static_tram_request,
             cache,

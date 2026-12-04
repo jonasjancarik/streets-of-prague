@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use sop_core::network::{GraphBudget, GraphMemory};
 use sop_world::{
     MapIndex,
-    streaming::{Cache, Coverage, Ticket, TileId},
+    streaming::{Cache, Coverage, Replacement, Ticket, TileId},
 };
 use std::{
     mem::size_of,
@@ -58,6 +58,23 @@ impl SupportPins {
             "Source bootstrap support residency envelope"
         );
         self.tickets.push(ticket);
+        Ok(())
+    }
+    pub(super) fn follow_published<T>(
+        &mut self,
+        cache: &Cache<T>,
+        replacement: &Replacement,
+    ) -> Result<()> {
+        ensure!(
+            cache.replacement_published(replacement),
+            "Source bootstrap support replacement not published by this cache"
+        );
+        let ticket = self
+            .tickets
+            .iter_mut()
+            .find(|t| **t == replacement.old() || **t == replacement.next())
+            .ok_or_else(|| anyhow::anyhow!("Source bootstrap replacement owner not retained"))?;
+        *ticket = replacement.next();
         Ok(())
     }
     pub(super) fn capture<T>(
