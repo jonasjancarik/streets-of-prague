@@ -333,6 +333,12 @@ impl Screen {
     pub fn picker_open(&self) -> bool {
         self.picker.is_open()
     }
+    /// Source pickCharacter's dialog while it is over the screen, for hosts
+    /// that draw its pictures.
+    pub fn picker(&self) -> Option<&Picker> {
+        (self.open && self.phase == Phase::Choosing && self.picker.is_open())
+            .then_some(&self.picker)
+    }
     pub fn selected(&self) -> Item {
         let (items, n) = self.items_visible();
         items[usize::from(self.selected).min(n - 1)]

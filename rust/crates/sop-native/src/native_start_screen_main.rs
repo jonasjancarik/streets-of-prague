@@ -152,6 +152,7 @@ impl App {
             // The clock stays where it is until the chosen game is live.
             self.game.paused = true;
             self.character_frame();
+            self.portraits_frame();
             if let Some(choice) = self.start.pending
                 && let Err(error) = self.start_begin(choice)
             {
@@ -172,6 +173,7 @@ impl App {
         {
             let resumed = self.start.pending.is_some_and(|c| c.resume);
             self.start.screen.close();
+            self.portraits_release();
             self.start.pending = None;
             self.start.wait = None;
             if !resumed {
@@ -386,6 +388,7 @@ impl App {
             "wait": self.start.wait,
             "screen": s.items(ready),
             "character": self.character_status(),
+            "portraits": self.portraits_status(),
             "revision": s.revision(),
         })
     }

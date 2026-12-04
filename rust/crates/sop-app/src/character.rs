@@ -126,6 +126,10 @@ impl Picker {
     pub fn shown(&self) -> Character {
         self.shown
     }
+    /// The focused tile's character, or None while the Choose button has it.
+    pub fn focused(&self) -> Option<Character> {
+        (self.focus != CHOOSE).then(|| tile_character(self.focus))
+    }
     pub fn input(&mut self, key: Key) -> Outcome {
         if !self.open {
             return Outcome::Consumed;

@@ -104,7 +104,16 @@ impl App {
             Err(error) => (Err(error), None),
         };
         match self.start.character.prepared(serial, outcome) {
-            native_character::Disposition::Commit(_) => self.character_ready = prepared,
+            // The worker must have prepared the body that was asked for.
+            native_character::Disposition::Commit(body) => match prepared {
+                Some(p) if p.avatar.source.choice.index() == usize::from(body) => {
+                    self.character_ready = Some(p)
+                }
+                _ => self
+                    .start
+                    .character
+                    .abandon(serial, Some("prepared body differs from the pick".into())),
+            },
             native_character::Disposition::Drop => {}
         }
         if let Some(window) = &self.window {

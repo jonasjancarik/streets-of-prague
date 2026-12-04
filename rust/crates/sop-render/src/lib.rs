@@ -24,6 +24,8 @@ mod hud;
 pub mod minimap;
 pub mod navigation_map;
 pub mod navigation_route;
+pub mod portraits;
+mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
@@ -144,6 +146,8 @@ pub struct Renderer {
     minimap: Option<minimap::Gpu>,
     navigation_map: Option<navigation_map::Gpu>,
     navigation_route: Option<navigation_route::Gpu>,
+    /// Source picker portraits, only while the native start screen holds.
+    portraits: Option<portraits_gpu::Gpu>,
     profiling: bool,
     timer: Mutex<Option<GpuTimer>>,
     uploads: Mutex<(u64, u64)>,
@@ -489,6 +493,7 @@ impl Renderer {
             hud: None,
             minimap,
             navigation_map: None,
+            portraits: None,
             navigation_route: None,
             profiling: false,
             timer: Mutex::new(None),
@@ -921,6 +926,51 @@ impl Renderer {
     pub fn hud_status(&self) -> Option<HudStatus> {
         self.hud.as_ref().map(|h| h.state.status())
     }
+    /// Source picker portraits (portraits.rs): created once for a start
+    /// screen, released with it. Exact invoice: portraits::GPU_BYTES.
+    pub fn prepare_portraits(&mut self) -> Result<()> {
+        if self.portraits.is_none() {
+            self.portraits = Some(portraits_gpu::Gpu::new(&self.device, self.format)?);
+        }
+        Ok(())
+    }
+    pub fn release_portraits(&mut self) {
+        self.portraits = None;
+    }
+    pub fn upload_portrait_head(&mut self, n: u8, head: &portraits::Rgba) -> Result<()> {
+        let gpu = self.portraits.as_mut().context("portraits are not prepared")?;
+        let bytes = gpu.upload_head(&self.queue, n, head)?;
+        let mut u = self.uploads.lock().unwrap();
+        u.0 += bytes;
+        u.1 += 1;
+        Ok(())
+    }
+    pub fn upload_portrait_large(&mut self, n: u8, large: &portraits::Rgba) -> Result<()> {
+        let gpu = self.portraits.as_mut().context("portraits are not prepared")?;
+        let bytes = gpu.upload_large(&self.queue, n, large)?;
+        let mut u = self.uploads.lock().unwrap();
+        u.0 += bytes;
+        u.1 += 1;
+        Ok(())
+    }
+    /// The host's quads for this frame (empty hides them); unchanged quads
+    /// upload nothing.
+    pub fn portrait_quads(&mut self, quads: &[portraits::Quad], width: u32, height: u32) -> Result<()> {
+        let Some(gpu) = self.portraits.as_mut() else {
+            anyhow::ensure!(quads.is_empty(), "portraits are not prepared");
+            return Ok(());
+        };
+        let bytes = gpu.update(&self.queue, quads, width, height)?;
+        if bytes > 0 {
+            let mut u = self.uploads.lock().unwrap();
+            u.0 += bytes;
+            u.1 += 1;
+        }
+        Ok(())
+    }
+    pub fn portraits_status(&self) -> Option<portraits::Status> {
+        self.portraits.as_ref().map(portraits_gpu::Gpu::status)
+    }
     /// Application-owned CPU picture survives scene/device transitions. Missing
     /// map capability is reported to the host, never converted into empty roads.
     pub fn update_minimap(
@@ -1087,6 +1137,7 @@ impl Renderer {
                 .map(|a| a.vertices.size() + a.indices.size() + a.pose.size())
                 .sum::<u64>()
             + self.hud.as_ref().map(|h| h.vertices.size()).unwrap_or(0)
+            + self.portraits.as_ref().map_or(0, |_| portraits::INSTANCE_BYTES)
     }
     /// Resident actor atlas and detailed avatar textures, separate from buffers.
     pub fn retained_actor_texture_bytes(&self) -> u64 {
@@ -1100,6 +1151,7 @@ impl Renderer {
     pub fn retained_texture_bytes(&self) -> u64 {
         self.retained_actor_texture_bytes()
             + self.minimap_status().map_or(0, |m| m.texture_bytes)
+            + self.portraits.as_ref().map_or(0, portraits_gpu::Gpu::texture_bytes)
             + self.retained_hatch_texture_bytes()
             + self.retained_tunnel_texture_bytes()
             + self.retained_lighting_texture_bytes()
@@ -1413,7 +1465,10 @@ impl Renderer {
                 .unwrap_or(0.);
         }
         let hud_start = profile.then(Instant::now);
-        if self.hud.is_some() || self.minimap_status().is_some_and(|m| m.visible) {
+        if self.hud.is_some()
+            || self.minimap_status().is_some_and(|m| m.visible)
+            || self.portraits.as_ref().is_some_and(portraits_gpu::Gpu::visible)
+        {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HUD"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1432,6 +1487,10 @@ impl Renderer {
             });
             if let Some(map) = &self.minimap {
                 stats.minimap_draws += map.draw(&mut pass, self.format);
+            }
+            // Picker poster under the text panel, which stays on top.
+            if let Some(portraits) = &self.portraits {
+                stats.hud_draws += portraits.draw(&mut pass);
             }
             if let Some(hud) = &self.hud {
                 pass.set_pipeline(&hud.pipeline);

@@ -54,6 +54,12 @@ pub struct Flow {
     pub wait: Option<&'static str>,
     /// Source Character: which actual body dresses SELF (native_character).
     pub character: crate::native_character::Host,
+    /// Source picker pictures (native_character_portraits) and this frame's
+    /// poster quads (retained storage).
+    pub portraits: crate::native_character_portraits::Portraits<
+        crate::native_character_portraits_main::Credit,
+    >,
+    pub portrait_quads: Vec<sop_render::portraits::Quad>,
 }
 impl Flow {
     /// The screen owns the pause and holds the unpublished startup scene.

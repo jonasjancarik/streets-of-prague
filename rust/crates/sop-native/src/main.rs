@@ -67,6 +67,8 @@ mod native_start_screen;
 mod native_start_screen_main;
 mod native_character;
 mod native_character_main;
+mod native_character_portraits;
+mod native_character_portraits_main;
 mod native_game_hud;
 mod native_minimap;
 mod native_masonry_main;
@@ -586,6 +588,8 @@ enum Event {
     StartContinueRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
     /// Start screen Character: one worker-prepared actual body (or its error).
     CharacterPrepared(u64, Result<native_character_main::Prepared, String>),
+    /// Start screen Character picker: decoded Source portraits (or errors).
+    PortraitsDecoded(Box<native_character_portraits::Decoded<native_character_portraits_main::Credit>>),
     MenuLoadWritten(
         u64,
         Result<Arc<sop_app::persistence::SaveData>, saves::load::Error>,
@@ -7645,6 +7649,7 @@ impl App {
             let ready = self.mvp.is_some() && self.started.is_some();
             let rows = self.start.screen.rows(ready);
             gpu.renderer.hud(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
         } else if self.controls_help.is_open() {
             gpu.renderer.hud(self.controls_help.rows(),gpu.config.width,gpu.config.height);
         } else if self.navigation_map.active() {
@@ -8916,6 +8921,7 @@ impl ApplicationHandler<Event> for App {
             }
             Event::StartContinueRead(serial, result) => self.start_continue_read(serial, result),
             Event::CharacterPrepared(serial, result) => self.character_prepared(serial, result),
+            Event::PortraitsDecoded(decoded) => self.portraits_decoded(*decoded),
             Event::MenuLoadRead(serial, result) => {
                 if !self.menu_loading || serial != self.menu_load_serial {
                     return;
