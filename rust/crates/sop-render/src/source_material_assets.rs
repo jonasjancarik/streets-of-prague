@@ -123,6 +123,7 @@ impl Prepared {
             + crate::shelter_chips::BUFFER_BYTES
             + TUNNEL_GPU_BYTES
             + CANOPY_GPU_BYTES
+            + crate::source_mirror::GROUND_RETAINED_BYTES
     }
     pub fn upload_overlap_bound() -> u64 {
         crate::facade_atlas::BASE_BYTES as u64
