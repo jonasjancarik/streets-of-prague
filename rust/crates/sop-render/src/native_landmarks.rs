@@ -453,6 +453,7 @@ impl crate::Renderer {
             landmarks: Vec::new(),
             landmark_expected: None,
             landmark_world: None,
+            chimney:None,
             close: None,
             trams: Vec::new(),
             tram_masks: Vec::new(),
