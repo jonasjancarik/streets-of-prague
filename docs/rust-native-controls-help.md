@@ -37,3 +37,9 @@ gameplay-input refusal pass. The entire receipt remains failed; these completed
 help stages are reused without a separate build or full replay. The shared
 Native/Render strict build, six affected HUD tests, release and shared Wasm pass.
 Hardware-key testing, Bike/Moto pictures and full accessibility remain open.
+
+## Native credits and source access
+
+F1 then C opens the same paused card as an attribution summary in English/Czech. Enter opens the public full credits/licences, S the project source and A the sound-author catalogue in the normal system browser. C returns to controls; closing restores the prior pause state. Destinations are fixed shared sop-app data; no save, map label or user string reaches a shell. Windows uses ShellExecuteW with live terminated UTF-16 buffers; macOS/Linux use direct open/xdg-open arguments with one bounded tracked child, never a shell or a blocking render-thread wait. Requests are rate-limited to one per second. Browser denial is reported in the card with the public address retained.
+
+The existing controls-card observer now checks attribution visibility and unchanged paused gameplay, then returns to controls; it deliberately does not open a tab per repeated mode/language check. Final combined compilation, one actual native card/browser action, macOS/Linux desktop execution and release source/notices publication remain pending. A successful OS request is not a claim that the page or current native release source has been published. No simulation, money, save format, city entity, camera or world resource changes are introduced.

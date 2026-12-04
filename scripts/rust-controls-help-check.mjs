@@ -22,7 +22,10 @@ export async function checkControlsHelp({call,step,shot,mark},mode,{languages=fa
   assert(p.controls_help.rows[0].includes(lang==='cs'?'OVLÁDÁNÍ':'KEYBOARD'));
   assert(p.controls_help.rows.every(x=>x.length===0||[...x].length<=64));
   assert.deepEqual(frozen(p),held);
-  receipts.push({label,view,mode,language:lang,paused_game_retained:true,visual_review_required:true});
+  s=await call({op:'controls_help',action:'credits'});assert(s.controls_help.credits&&s.game.paused);assert.deepEqual(frozen(s),held);
+  const credits=await shot('credits-'+mode+'-'+lang,view);assert(credits.controls_help.rows.some(l=>l.includes('OpenStreetMap')));assert(credits.controls_help.rows.some(l=>l.includes('SOURCE')||l.includes('ZDROJ')));assert.deepEqual(frozen(credits),held);
+  s=await call({op:'controls_help',action:'credits'});assert(!s.controls_help.credits&&s.controls_help.open);assert.deepEqual(frozen(s),held);
+  receipts.push({label,view,mode,language:lang,paused_game_retained:true,credits_connected:true,external_browser_opened:false,visual_review_required:true});
   s=await call({op:'controls_help',action:'close'});assert(!s.controls_help.open);assert.equal(s.game.paused,original.paused);
   assert.deepEqual({...s.game,paused:true},held.game);mark(label,s);
  }

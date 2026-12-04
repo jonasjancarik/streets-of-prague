@@ -27,6 +27,7 @@ pub struct Context {
 pub struct Panel {
     open: bool,
     prior_pause: bool,
+    credits: bool,
     context: Option<Context>,
     lines: [String; ROWS],
 }
@@ -35,6 +36,7 @@ impl Default for Panel {
         Self {
             open: false,
             prior_pause: false,
+            credits: false,
             context: None,
             lines: std::array::from_fn(|_| String::with_capacity(96)),
         }
@@ -46,33 +48,35 @@ impl Panel {
     }
     pub fn open(&mut self, paused: bool, context: Context) {
         self.prior_pause = paused;
+        self.credits = false;
         self.context = Some(context);
         self.open = true;
         let t = |en, cs| if context.lang == Lang::Cs { cs } else { en };
         for line in &mut self.lines {
             line.clear();
         }
+        self.lines[1].push_str(t("C CREDITS AND SOURCE CODE", "C ZDROJE A ZDROJOVÝ KÓD"));
         let mode = match context.mode {
             Mode::Foot => t("ON FOOT", "PĚŠKY"),
-            Mode::Car|Mode::Fire => t("DRIVING", "V AUTĚ"),
+            Mode::Car | Mode::Fire => t("DRIVING", "V AUTĚ"),
             Mode::Bike => t("CYCLING", "NA KOLE"),
             Mode::Moto => t("RIDING", "NA MOTORCE"),
             Mode::Tram => t("TRAM PASSENGER", "CESTUJICI TRAMVAJE"),
-            Mode::Funicular=>t("FUNICULAR PASSENGER","CESTUJICI LANOVKY"),
-            Mode::Boat=>t("PEDAL / SWAN BOAT","ŠLAPADLO / LABUŤ"),
-            Mode::Ferry=>t("FERRY PASSENGER","CESTUJICI PRIVOZU"),
+            Mode::Funicular => t("FUNICULAR PASSENGER", "CESTUJICI LANOVKY"),
+            Mode::Boat => t("PEDAL / SWAN BOAT", "ŠLAPADLO / LABUŤ"),
+            Mode::Ferry => t("FERRY PASSENGER", "CESTUJICI PRIVOZU"),
         };
         self.lines[0].push_str(t("KEYBOARD CONTROLS - ", "OVLÁDÁNÍ KLÁVESNICÍ - "));
         self.lines[0].push_str(mode);
         self.lines[2].push_str(match context.mode {
-            Mode::Boat=>t("W / S PEDAL / REVERSE","W / S ŠLAPAT / COUVAT"),
+            Mode::Boat => t("W / S PEDAL / REVERSE", "W / S ŠLAPAT / COUVAT"),
             Mode::Tram => t("W / S SELECT A DESTINATION", "W / S VYBRAT CIL"),
-            Mode::Funicular|Mode::Ferry=>t("SHIFT SPEED UP THE RIDE","SHIFT ZRYCHLIT JIZDU"),
+            Mode::Funicular | Mode::Ferry => t("SHIFT SPEED UP THE RIDE", "SHIFT ZRYCHLIT JIZDU"),
             Mode::Foot => t(
                 "W / S WALK    A / D MOVE OR TURN",
                 "W / S CHŮZE    A / D POHYB NEBO OTOČENÍ",
             ),
-            Mode::Car|Mode::Fire => t(
+            Mode::Car | Mode::Fire => t(
                 "W ACCELERATE    S BRAKE / HOLD TO REVERSE",
                 "W PLYN    S BRZDIT / DRŽET PRO COUVÁNÍ",
             ),
@@ -100,13 +104,19 @@ impl Panel {
             "E ENTER / EXIT / INTERACT WHEN NEARBY",
             "E NASTOUPIT / VYSTOUPIT / PŘEDAT ZBLÍZKA",
         ));
-        if matches!(context.mode, Mode::Car|Mode::Fire) && context.streaming {
+        if matches!(context.mode, Mode::Car | Mode::Fire) && context.streaming {
             self.lines[5].push_str(t(
                 "HOLD SHIFT: LANE ASSIST; A / D PICK NEXT TURN",
                 "DRŽET SHIFT: ASISTENT; A / D DALŠÍ ODBOČENÍ",
             ));
         }
-        if matches!(context.mode,Mode::Fire){self.lines[5].clear();self.lines[5].push_str(t("HOLD F WATER CANNON    X LIGHTS / SIREN","DRŽET F VODNÍ DĚLO    X MAJÁKY / SIRÉNA"));}
+        if matches!(context.mode, Mode::Fire) {
+            self.lines[5].clear();
+            self.lines[5].push_str(t(
+                "HOLD F WATER CANNON    X LIGHTS / SIREN",
+                "DRŽET F VODNÍ DĚLO    X MAJÁKY / SIRÉNA",
+            ));
+        }
         self.lines[6].push_str(t(
             "1 THIRD PERSON    2 OVERHEAD    3 FIRST PERSON",
             "1 TŘETÍ OSOBA    2 SHORA    3 PRVNÍ OSOBA",
@@ -143,8 +153,27 @@ impl Panel {
                 "J ZAKÁZKY    K DALŠÍ NABÍDKA    ENTER ODPOVĚDĚT",
             ));
         }
-        if matches!(context.mode,Mode::Boat){self.lines[3].clear();self.lines[3].push_str(t("A / D TURN","A / D ZATÁČET"));self.lines[4].clear();self.lines[4].push_str(t("E GET OUT BY A REACHABLE BANK","E VYSTOUPIT U PŘÍSTUPNÉHO BŘEHU"));}
-        if matches!(context.mode,Mode::Funicular|Mode::Ferry){self.lines[3].clear();self.lines[3].push_str(t("E GET OFF AT A STATION / LANDING","E VYSTOUPIT VE STANICI"));self.lines[4].clear();self.lines[4].push_str(t("B TICKET / PAY   1-4 TICKET CHOICES WHEN ASKED","B JIZDENKA / ZAPLATIT   1-4 VOLBA JIZDENKY"));}
+        if matches!(context.mode, Mode::Boat) {
+            self.lines[3].clear();
+            self.lines[3].push_str(t("A / D TURN", "A / D ZATÁČET"));
+            self.lines[4].clear();
+            self.lines[4].push_str(t(
+                "E GET OUT BY A REACHABLE BANK",
+                "E VYSTOUPIT U PŘÍSTUPNÉHO BŘEHU",
+            ));
+        }
+        if matches!(context.mode, Mode::Funicular | Mode::Ferry) {
+            self.lines[3].clear();
+            self.lines[3].push_str(t(
+                "E GET OFF AT A STATION / LANDING",
+                "E VYSTOUPIT VE STANICI",
+            ));
+            self.lines[4].clear();
+            self.lines[4].push_str(t(
+                "B TICKET / PAY   1-4 TICKET CHOICES WHEN ASKED",
+                "B JIZDENKA / ZAPLATIT   1-4 VOLBA JIZDENKY",
+            ));
+        }
         self.lines[10].push_str(if context.streaming {
             t(
                 "Q HORN / BELL WHEN RIDING    M SOUND ON / OFF",
@@ -170,6 +199,37 @@ impl Panel {
         self.lines[14].push_str(t("F1 / ESC / P CLOSE HELP", "F1 / ESC / P ZAVŘÍT NÁPOVĚDU"));
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= 64));
     }
+    pub fn credits_open(&self) -> bool {
+        self.open && self.credits
+    }
+    pub fn toggle_credits(&mut self) {
+        let Some(context) = self.context else {
+            return;
+        };
+        if self.credits {
+            self.open(self.prior_pause, context);
+            return;
+        }
+        self.credits = true;
+        for (line, text) in self
+            .lines
+            .iter_mut()
+            .zip(sop_app::credits::rows(context.lang))
+        {
+            line.clear();
+            line.push_str(text);
+        }
+    }
+    pub fn report_link(&mut self, opened: bool) {
+        let cs = self.context.is_some_and(|c| c.lang == Lang::Cs);
+        self.lines[10].clear();
+        self.lines[10].push_str(match (opened, cs) {
+            (true, true) => "ODKAZ OTEVŘEN V PROHLÍŽEČI",
+            (true, false) => "OPENED IN YOUR BROWSER",
+            (false, true) => "PROHLÍŽEČ NELZE OTEVŘÍT - ADRESA JE NÍŽE",
+            (false, false) => "COULD NOT OPEN BROWSER - ADDRESS BELOW",
+        });
+    }
     pub fn close(&mut self) -> Option<bool> {
         if !self.open {
             return None;
@@ -184,7 +244,7 @@ impl Panel {
         &self.lines
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"open":self.open,"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
+        serde_json::json!({"open":self.open,"credits":self.credits_open(),"context":self.context,"rows":self.lines,"retained_bytes":std::mem::size_of::<Self>()+self.lines.iter().map(String::capacity).sum::<usize>()})
     }
 }
 
@@ -194,6 +254,28 @@ impl crate::App {
         action: sop_app::mvp::ControlsHelpAction,
     ) -> anyhow::Result<()> {
         use sop_app::mvp::ControlsHelpAction;
+        match action {
+            ControlsHelpAction::Credits => {
+                anyhow::ensure!(self.controls_help.is_open(), "open help first");
+                self.controls_help.toggle_credits();
+                self.clear_play_input();
+                return Ok(());
+            }
+            ControlsHelpAction::OpenCredits
+            | ControlsHelpAction::OpenSource
+            | ControlsHelpAction::OpenAudio => {
+                anyhow::ensure!(self.controls_help.credits_open(), "open credits first");
+                let destination = match action {
+                    ControlsHelpAction::OpenSource => sop_app::credits::Destination::Source,
+                    ControlsHelpAction::OpenAudio => sop_app::credits::Destination::Audio,
+                    _ => sop_app::credits::Destination::Credits,
+                };
+                let result = self.source_links.open(destination);
+                self.controls_help.report_link(result.is_ok());
+                return result;
+            }
+            _ => {}
+        }
         if self.controls_help.is_open() {
             if let Some(paused) = self.controls_help.close() {
                 self.game.paused = paused;
@@ -215,7 +297,13 @@ impl crate::App {
                     && !self.metro_trip.active(),
                 "controls help unavailable during another operation"
             );
-            let mode = if self.boats.active(){Mode::Boat}else if self.ferries.active(){Mode::Ferry}else if self.funicular.active(){Mode::Funicular} else if self.tram_service.active() {
+            let mode = if self.boats.active() {
+                Mode::Boat
+            } else if self.ferries.active() {
+                Mode::Ferry
+            } else if self.funicular.active() {
+                Mode::Funicular
+            } else if self.tram_service.active() {
                 Mode::Tram
             } else if !self.game.driving {
                 Mode::Foot
@@ -232,7 +320,8 @@ impl crate::App {
                 lang: self.pause_menu.status().language,
                 streaming: self.options.stream,
                 photo: self.photo_available(),
-                jobs: self.missions.is_some()&&!(self.funicular.active()||self.ferries.active()||self.boats.active()),
+                jobs: self.missions.is_some()
+                    && !(self.funicular.active() || self.ferries.active() || self.boats.active()),
                 radio: self.game.driving
                     && self.game.car.two_wheel().is_none()
                     && self.radio.is_some(),
