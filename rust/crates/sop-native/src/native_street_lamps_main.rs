@@ -651,7 +651,7 @@ impl App {
                 lights.push(body)?;
             }
         }
-        gpu.renderer
-            .append_tram_lights(&source.models, &lights.pools, &lights.glows)
+        gpu.renderer.append_tram_lights(&source.models,&lights.pools,&lights.glows)?;
+        gpu.renderer.append_police_searchlight(&source.models,self.police.air_spot)
     }
 }

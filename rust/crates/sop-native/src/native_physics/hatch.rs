@@ -12,6 +12,7 @@ use sop_core::{
 
 #[path="police_handoff.rs"]
 mod police_handoff;
+#[path="police_mass.rs"]pub(super) mod police_mass;
 pub struct Hatch {
     class: FourWheelClass,
     reference_up: f64,
@@ -21,6 +22,7 @@ pub struct Hatch {
     tires: super::tires::Tires,
     axles: sop_core::vehicle::Axles,
     mass: f64,
+    base_props:rapier3d_f64::prelude::MassProperties,
     neutral: [f64; 4],
     prepared: bool,
     had_ground: bool,
@@ -179,6 +181,7 @@ impl Hatch {
             false,
         );
         body.set_angvel(omega, false);
+        let base_props=backend.world.colliders[vehicle.collider_handle()].mass_properties();
         Ok(Self {
             class,
             reference_up: 0.,
@@ -188,6 +191,7 @@ impl Hatch {
             tires,
             axles,
             mass,
+            base_props,
             neutral,
             prepared: false,
             had_ground: false,

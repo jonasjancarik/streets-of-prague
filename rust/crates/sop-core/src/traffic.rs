@@ -283,7 +283,7 @@ mod startup_bike_factory;
 pub use startup_bike_factory::StartupBike;
 #[path = "traffic/police_factory.rs"]
 mod police_factory;
-pub use police_factory::{PoliceConstructor,PoliceReturnError};
+pub use police_factory::{PoliceConstructor,PoliceReturnError,RoadblockConstructors};
 pub use shared_bike_factory::StockAdoptionError;
 
 /// One body and one lease. Host release/loose transfer moves this value intact.

@@ -128,6 +128,10 @@ impl State {
     pub fn ensure(&mut self, nav: &Navigation, coverage: &Coverage) -> Result<(), NetworkError> {
         self.prepare(nav, coverage).map(|_| ())
     }
+    #[allow(clippy::too_many_arguments)]
+    pub fn ahead(&mut self,nav:&Navigation,coverage:&Coverage,at:[f64;2],velocity:[f64;2],aligned:bool,near:f64,far:f64)->Result<sop_core::police::roadblock::Ahead,NetworkError>{
+        self.prepare(nav,coverage)?;let mut query=Queries{nav,coverage,tiles:&mut self.nearby};self.network.as_ref().unwrap().ahead(&nav.drive,&nav.walk,at,velocity,aligned,near,far,&mut query)
+    }
     pub fn route(
         &mut self,
         nav: &Navigation,

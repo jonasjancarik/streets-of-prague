@@ -9,6 +9,7 @@ use sop_world::{
 };
 use std::sync::Arc;
 pub struct Assets {
+    pub air: sop_world::models::police_air::PreparedPoliceAir,
     pub bodies: PreparedPolice,
     pub officer: PreparedAvatar,
     pub female_officer: PreparedAvatar,
@@ -57,7 +58,12 @@ impl Assets {
             &motion,
             &actions,
         )?;
+        drop(female_glb);drop(female_uniform);drop(motion);drop(actions);
+        let mut air_encoded=1024*1024;
+        let air_glb=input(source,"helicopters.glb",&mut air_encoded).await?;
+        let air=sop_world::models::police_air::PreparedPoliceAir::prepare(&air_glb)?;
         Ok(Arc::new(Self {
+            air,
             bodies,
             officer,
             female_officer,
@@ -77,6 +83,8 @@ impl Assets {
         std::mem::size_of::<Self>()
             - std::mem::size_of::<PreparedPolice>()
             - 2 * std::mem::size_of::<PreparedAvatar>()
+            - std::mem::size_of::<sop_world::models::police_air::PreparedPoliceAir>()
+            + self.air.retained_bytes()
             + self.bodies.retained_bytes()
             + self.officer.retained_bytes()
             + self.female_officer.retained_bytes()
@@ -87,6 +95,10 @@ impl Assets {
         const _: () = assert!(
             2 * MAX_FOREGROUND_AVATAR_CPU_BYTES
                 <= MAX_FOREGROUND_AVATAR_CPU_BYTES + 128 * 1024 * 1024
+        );
+        const _: () = assert!(
+            16*1024*1024+2*MAX_FOREGROUND_AVATAR_CPU_BYTES+sop_world::models::police_air::PREPARATION_BYTES+1024*1024
+                <= 16*1024*1024+MAX_FOREGROUND_AVATAR_CPU_BYTES+128*1024*1024
         );
         PreparedPolice::staging_bound()
             + MAX_FOREGROUND_AVATAR_CPU_BYTES

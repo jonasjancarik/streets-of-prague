@@ -78,6 +78,7 @@ impl Riders {
             if let Some(p) = p {
                 let id = p.vehicle.id();
                 RigidPose::from_matrix(p.matrix)?;
+                super::hatch::police_mass::validate_source_mass(&p.vehicle.car,epoch,id)?;
                 if !admitted_for(&p.vehicle.car,epoch,id)
                     || input[..i].iter().flatten().any(|q| q.vehicle.id() == id)
                 {
@@ -149,6 +150,7 @@ impl Riders {
             }
             self.slots[i] = Some(Rider { id, bike });
         }
+        for p in input.iter().flatten(){let id=p.vehicle.id();let rider=self.slots.iter_mut().flatten().find(|r|r.id==id).ok_or(Error::ForeignSource)?;rider.bike.sync_source_mass(backend,&p.vehicle.car,epoch,id)?;}
         Ok(())
     }
     pub fn update(

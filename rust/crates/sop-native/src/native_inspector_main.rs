@@ -87,6 +87,7 @@ impl App {
                 }),
             )?,
             nearby: Some(nearby),
+        tracks:self.police.tracks.as_ref(),
         };
         let season =
             sop_core::season::Season::at(self.progress.season_day).context("inspector season")?;

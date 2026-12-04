@@ -397,6 +397,8 @@ pub use retirement::{CityRetired, KeptVehicle, OriginalRetired, Retired};
 mod rental;
 #[path = "native_player_seat.rs"]
 mod seat;
+#[allow(unused_imports, reason = "Actual fatal-shot preparation is consumed by Main; leaf owner tests share this re-export")]
+pub(crate) use seat::exit_readiness;
 #[allow(
     unused_imports,
     reason = "Additive source rental hook for the application owner"

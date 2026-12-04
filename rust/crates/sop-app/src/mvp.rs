@@ -462,6 +462,7 @@ pub enum MissionAction {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PauseMenuAction {
+    Difficulty,
     Toggle,
     Close,
     Up,
