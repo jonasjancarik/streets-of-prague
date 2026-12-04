@@ -1,3 +1,5 @@
+// Embeds the complete host API; Main also consumes difficulty controls.
+#[allow(dead_code)]
 #[path = "../src/native_pause_menu.rs"]
 mod native_pause_menu;
 use native_pause_menu::*;

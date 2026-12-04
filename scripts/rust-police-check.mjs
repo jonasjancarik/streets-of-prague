@@ -94,9 +94,10 @@ export function finitePoliceProof(){
     if(!s.physics?.r2_requested)return;
     const r=s.physics.r2;if(!r?.active)return;
     const rows=r.nearby_four_wheel.filter(p=>p.class==='police'),stamp=s.police?.runtime?.r2_motion;
+    for(const id of s.police?.runtime?.response_setup?.block?.cars??[])blocks.add(`${s.physics.epoch}/${key(id)}`);
     assert.equal(new Set(rows.map(p=>key(p.id))).size,rows.length,'duplicate finite police full ID');
     for(const row of rows){
-      const m=row.readback,k=key(row.id),scope=`${m?.owner}/${k}`;assert.equal(m?.kind,'police');assert.equal(m.mass,1500);assert.equal(m.wheel_count,4);
+      const m=row.readback,k=key(row.id),scope=`${m?.owner}/${k}`;assert.equal(m?.kind,'police');assert(m.mass===1500||m.mass===2400&&blocks.has(scope),'police mass lacks same-ID Source block owner');assert.equal(m.wheel_count,4);
       assert.equal(m.owner,s.physics.epoch);assert.equal(m.sequence,s.physics.scene.steps);
       assert([m.model,m.linear_velocity,m.angular_velocity,m.wheel_rotation,m.wheel_steering,m.suspension_length].every(a=>Array.isArray(a)&&a.flat().every(Number.isFinite)));
       assert.equal(m.wheel_rotation.length,4);assert.equal(m.wheel_contact.length,4);assert(!r.proxies.some(p=>key(p.key?.Car)===k),'finite police also has a legacy proxy');

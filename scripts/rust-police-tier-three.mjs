@@ -34,6 +34,7 @@ export async function observeTierThree(c){
  if(c.checkpointWanted){s=await c.checkpointWanted(s);assert.equal(s.police.heat,setup.s.police.runtime.heat);const door=nearestFrontDoor(s);
   await walkSourceRoute({...c,step},{goal:door,label:'tier-three-source-original-door',endpointGap:1.5,arrived:v=>Math.hypot(v.game.walker.x-door[0],v.game.walker.y-door[1])<.45,guard:v=>assert(!v.game.driving)});
   s=await call({op:'interact'});for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)await step({handbrake:true});assert(s.game.driving);}
+ const recoveryStart={wasted:s.recovery.wasted,health:s.progress.health,money:s.progress.money};
  await call({op:'view',view:'eye'});read(s);
  // Real Source edge endpoints, then the live direction validator. Drive until
  // the policy actually publishes its offscreen roadblock and watching aircraft.
@@ -50,9 +51,9 @@ export async function observeTierThree(c){
  for(let n=0;n<300&&speed(s)>.1;n++)await step({handbrake:true});
  assert(Math.hypot(s.game.car.x-block.spot.point[0],s.game.car.y-block.spot.point[1])<28,'actual block officers are outside genuine gun range');
  assert([...mass.values()].some(p=>p.mass===2400),'real parked roadblock was not admitted by the same finite body');
- const uniforms=[];for(const view of['third','eye','overhead']){const p=await shot('police-three-star-response-'+view,view);read(p);uniforms.push(...policeUniforms(p,true));assert(p.police.air_render?.gpu_bytes>0&&p.police.air_render.keys.length>0,'actual prepared aircraft draw owner missing');}
+ const uniforms=[];for(const view of['third','eye','overhead']){const p=await shot('police-three-star-response-'+view,view);s=p;read(p);uniforms.push(...policeUniforms(p,true));assert(p.police.air_render?.gpu_bytes>0&&p.police.air_render.keys.length>0,'actual prepared aircraft draw owner missing');}
  s=await recover(s);read(s);
- const wasted=s.recovery.wasted,health=s.progress.health,money=s.progress.money;let injured=false;
+ const {wasted,health,money}=recoveryStart;let injured=s.progress.health<health;
  while(ticks<22000&&s.recovery.wasted===wasted){await step({handbrake:true});injured||=s.progress.health<health;}
  assert(injured&&shots.size>0&&s.recovery.wasted===wasted+1,'real armed officers did not cause exactly one Source wasted transition');assert.equal(s.police.runtime.heat,0);assert(!s.game.driving);mark('police-three-star-shot-wasted',s);
  // Recovery is the existing Source hospital flow, not a second movement owner.
