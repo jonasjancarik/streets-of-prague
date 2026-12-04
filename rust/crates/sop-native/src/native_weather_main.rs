@@ -193,6 +193,7 @@ impl App {
             ))
         });
         let view=sop_render::precipitation::View{camera,extent:[extent.width(),extent.height()],street,ground,radius,time:state.time,cover:state.cover};
+        let packet=packet.with_native_roof_snow(conditions.snow)?;
         let sky=self.sky_state.as_ref().context("weather actual sky")?;
         if let Some(stream)=&self.streaming{let cold=sop_core::season::Season::at(self.progress.season_day).context("chimney actual season")?.cold;gpu.renderer.stage_chimney_smoke(stream.index(),self.scene_epoch,&view,cold.max(conditions.cover),conditions.storm,sky)?;}
         let volume=if self.options.mist_mode==sop_render::local_mist::Mode::Volume&&conditions.mist>0.01&&gpu.renderer.local_mist_ready(){

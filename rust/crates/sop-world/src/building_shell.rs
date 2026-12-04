@@ -1,6 +1,7 @@
 //! Cold Source facade placement over genuine IPR triangles. No gameplay RNG,
 //! replacement terrain or guessed rectangular buildings enter this producer.
 mod placement;
+mod roof_clutter;
 mod sky;
 #[cfg(test)]
 mod tests;
@@ -180,6 +181,7 @@ impl Inputs {
 }
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct Stats {
+    pub roof_clutter:roof_clutter::Stats,
     pub raw_triangles: usize,
     pub groups: usize,
     pub party_groups: usize,
@@ -196,6 +198,7 @@ pub struct Stats {
     preparation_limit: usize,
 }
 pub struct Prepared {
+    pub roof_chunks:Vec<StoneChunk>,
     pub close:Result<Arc<crate::building_close::Source>,String>,
     pub chunks: Vec<StoneChunk>,
     pub parents: Vec<u32>,
@@ -238,7 +241,7 @@ impl Prepared {
         }
         mesh.visibility.try_reserve_exact(ranges.len())?;
         let mut chunks = Vec::new();
-        chunks.try_reserve_exact(self.chunks.len())?;
+        chunks.try_reserve_exact(self.chunks.len()+self.roof_chunks.len())?;
         chunks.extend(
             self.chunks
                 .into_iter()
@@ -247,6 +250,7 @@ impl Prepared {
                     geometry,
                 }),
         );
+        chunks.extend(self.roof_chunks.into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::RoofClutter,geometry}));
         mesh.visibility
             .extend(ranges.into_iter().map(|vertices| crate::VisibilityRange {
                 vertices,
@@ -343,8 +347,10 @@ pub(crate) fn prepare_limited(
         preparation_limit: limit,
         ..Default::default()
     };
-    let (faces, attrs, parents, mapped,specs) =
+    let (faces, attrs, parents, mapped,specs,roof_chunks,roof_stats) =
         placement::place(world, input, raw, mesh.vertices, &mut stats)?;
+    stats.roof_clutter=roof_stats;
+    stats.work=stats.work.checked_add(roof_stats.work).context("roof clutter shell work")?;
     let sky = sky::prepare(world, input, &faces, &attrs, &mut stats.work)?;
     let mut digest=Vec::from(crate::asset_hash::sha256(raw));digest.extend(input.digest);digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&faces)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&attrs)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&sky)));digest.extend(crate::asset_hash::sha256(include_bytes!("../../../assets/close-facade-data-v1.json")));let digest=crate::asset_hash::sha256(&digest);
     let (mut close,close_owners)=match crate::building_close::gather(&world.index,input.tile,digest,specs,&faces,&attrs,&parents,&sky,excluded,&input.rays){Ok((s,o))=>(Ok(s),o),Err(e)=>(Err(format!("{e:#}")),BTreeMap::new())};
@@ -423,7 +429,7 @@ pub(crate) fn prepare_limited(
     if close.as_ref().is_ok_and(|source|source.bytes>8*1024*1024){close=Err("shell linked close context exceeds 8MiB".into());}
     stats.output_triangles = chunks.iter().map(|c| c.indices.len() / 3).sum();
     stats.eligible_triangles = selected.len();
-    stats.bytes = size_of::<Prepared>()
+    stats.bytes = roof_stats.retained_bytes+size_of::<Prepared>()
         + selected.capacity() * 4
         + chunks.capacity() * size_of::<StoneChunk>()
         + chunks.iter().map(StoneChunk::retained_bytes).sum::<usize>()+close.as_ref().map_or_else(|e|e.capacity(),|s|s.bytes);
@@ -432,6 +438,7 @@ pub(crate) fn prepare_limited(
         "shell existing facade retained envelope"
     );
     Ok(Prepared {
+        roof_chunks,
         close:close.map(Arc::new),
         chunks,
         parents: selected,
