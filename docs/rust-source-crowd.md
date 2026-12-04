@@ -41,3 +41,12 @@ is retained separately. Production Core/World/App/Render/Native Rapier, Native
 default and affected unit declarations pass strict metadata checks. Root's
 unchanged `--weather-lamps --umbrellas` device route remains required. Both R49
 failures stay failed; these CPU checks are not device or density qualification.
+
+
+## Partial live scatter publication, 4 December
+
+R51 Ujezd umbrella receipt `rust-lamp-posts/1796401860282-14620` reached the full real2400 constructors/scatter and live walking, then its actual person pass returned `Invalid("person contact civilian")`. Keep that failed receipt unchanged; device requalification requires the repaired combined binary.
+
+The Source scatter callback can admit/relocate real actors, then suspend on the next chosen support query. Previously the Native full-ID index/held/pose/obstacle caches were only published at `Action::Complete`. The logical Core roster already contained a newly admitted ID, so the real contact snapshot enumerated it while the current index could not resolve it. A completed actual choice now invalidates the existing preparation cache; an otherwise-successful partial scatter return republishes that cache once through the existing `prepare_frame`/`refresh` path after restoring the Source state owner. Source error returns stay errors. Unsupported/known-absent actors still use the same held/no-floor/no-draw rules. Constructor/scatter phase order, choices, count, full identities, RNG and capacities are unchanged; no actor/contact is skipped and no new allocation or clock is added.
+
+Focused regression `native_crowd::population::tests::partial_source_scatter_publishes_full_id_caches_before_next_support_hold` uses actual Core constructors/admission/retirement and a real retained scatter cursor. It constructs the full2400 roster, retires it, admits one actor of a two-person scatter, holds the next support request, then checks current full-ID lookup, support/pose/obstacle publication, unchanged random draws on repeated hold, completion and stale-ID refusal after retirement. With the partial publisher absent it fails at the same newly admitted ID lookup; repaired it passes. Focused standalone declarations and Native Rapier metadata pass with the coherent R51 dependencies. No lane GPU/release or new performance/appearance claim.
