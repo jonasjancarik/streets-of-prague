@@ -38,6 +38,16 @@ pub struct PreparedHatch {
     pub preparation_decoded_bytes: usize,
 }
 impl PreparedHatch {
+    /// The formed Source Hatch uses the common catalogue body and axle recipe.
+    /// Engine/paint variants do not change this immutable geometry.
+    pub fn supports_car(&self, car: &sop_core::driving::Car) -> bool {
+        car.four_wheel().is_some_and(|c| {
+            c.class == sop_core::vehicle::FourWheelClass::Hatch
+                && sop_core::vehicle::matches_car(car)
+                && car.interaction_geometry.length == 3.9
+                && car.interaction_geometry.width == 1.75
+        }) && self.model.door_pivots == Some(self.fittings.pivots.map(Vec3::from_array))
+    }
     /// Owned payload/capacity, including sidecars/fittings; excludes allocator/GPU overhead.
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()

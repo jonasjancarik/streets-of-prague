@@ -45,7 +45,6 @@ impl DecodedGlb {
         self.bin.bytes()
     }
 }
-// Browser preflights the same source metadata before its explicit decoder gate.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct Plan {
     source: Range<usize>,
@@ -394,10 +393,23 @@ fn parts(bytes: &[u8], purpose: Purpose) -> Result<(Value, Bin)> {
     Ok((root, Bin::Aligned(output)))
 }
 #[cfg(target_arch = "wasm32")]
-fn decode_streams(_input: &[u8], _plans: &[Plan], _output_length: usize) -> Result<Vec<u32>> {
-    bail!(
-        "compressed foreground models require the browser meshopt decoder; native-only decoder available"
-    )
+fn decode_streams(input: &[u8], plans: &[Plan], output_length: usize) -> Result<Vec<u32>> {
+    // Validate the codec child BEFORE allocating either output or bridge copies.
+    for plan in plans.iter().filter(|p|p.compressed) {
+        let bound=(plan.count.checked_add(3).context("Source codec count")? & !3)
+            .checked_mul(plan.stride).and_then(|n|n.checked_add(plan.source.len()))
+            .context("Source codec child overflow")?;
+        ensure!(bound<=super::meshopt_browser::CODEC_CALL_BYTES,"Source meshopt codec child exceeds prepaid bound");
+    }
+    let mut output=vec![0u32;output_length/4];
+    for plan in plans {
+        let destination=&mut bytemuck::cast_slice_mut::<u32,u8>(&mut output)[plan.destination.clone()];
+        let source=&input[plan.source.clone()];
+        if !plan.compressed {destination.copy_from_slice(source);continue;}
+        super::meshopt_browser::decode(destination,source,plan.count,plan.stride,plan.attributes,
+            match plan.filter {Filter::None=>"NONE",Filter::Exponential=>"EXPONENTIAL",Filter::Octahedral=>"OCTAHEDRAL"})?;
+    }
+    Ok(output)
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn decode_oct4(bytes: &mut [u8]) -> Result<()> {

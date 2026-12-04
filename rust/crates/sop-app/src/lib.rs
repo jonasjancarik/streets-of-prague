@@ -124,3 +124,5 @@ pub async fn load_scene(source: &impl AssetSource, i: u32, j: u32) -> Result<Sce
         building_triangles,
     })
 }
+
+pub mod player_visual;

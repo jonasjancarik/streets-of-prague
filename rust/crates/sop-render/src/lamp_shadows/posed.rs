@@ -206,7 +206,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
                 pass.set_bind_group(3, &shared.shadow_bind, &[]);
-                self.draw_lamp_casters(&mut pass, &mut d);
+                self.draw_lamp_casters(&mut pass, &mut d)?;
             }
         }
         *last = Some(Last {
@@ -219,7 +219,7 @@ impl Renderer {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
-    fn draw_lamp_casters<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, d: &mut DrawStats) {
+    fn draw_lamp_casters<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, d: &mut DrawStats)->Result<()> {
         let source = self.source_scene.as_ref().unwrap();
         let shared = self.shared_atmosphere.as_ref().unwrap();
         if let (Some(cars), Some(pipeline)) = (&self.city_cars, &source.shadow_traffic) {
@@ -257,15 +257,15 @@ impl Renderer {
             self.detailed_avatar
                 .as_ref()
                 .unwrap()
-                .draw_with(pass, d, &source.shadow_avatar);
+                .draw_with(pass,d,source.shadow_avatar.as_ref().context("Source detailed lamp caster pipeline absent")?);
         }
         pass.set_bind_group(1, &source.empty, &[]);
         pass.set_bind_group(2, &source.empty, &[]);
+        if let Some(h)=&self.hatch{h.draw_secondary_with(pass,false,d,&source.shadow_hatch);}
         if self.original_hatch_visible {
-            self.hatch
-                .as_ref()
-                .unwrap()
-                .draw_with(pass, false, d, &source.shadow_hatch);
+            if source.actors==super::SourceActors::PortableCanonical {
+                let a=&self.actors[1];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;
+            }else{self.hatch.as_ref().context("Source formed lamp caster absent")?.draw_with(pass,false,d,source.shadow_hatch.as_ref().context("Source formed lamp caster pipeline absent")?);}
         }
         pass.set_bind_group(1, &source.empty, &[]);
         pass.set_bind_group(2, &source.empty, &[]);
@@ -330,5 +330,6 @@ impl Renderer {
         if let Some(p) = &self.simple_people {
             p.draw_sun_shadow(pass, d, true);
         }
+        Ok(())
     }
 }

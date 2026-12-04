@@ -41,3 +41,7 @@ rust/crates/sop-world/src/models/street_lamps_descriptor.rs text eol=lf
 
 # Original Source clipDecks production topology; canonical generator --check.
 rust/assets/charles-lamp-boundaries-v1.json text eol=lf
+
+# Pinned browser meshoptimizer1.1.1 bytes and recorded codec/license provenance.
+rust/browser/vendor/meshopt_decoder.mjs text eol=lf
+rust/browser/vendor/meshoptimizer-LICENSE.md text eol=lf

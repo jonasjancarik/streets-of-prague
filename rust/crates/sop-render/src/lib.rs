@@ -40,6 +40,9 @@ pub mod sky_admission;
 pub mod sky_composition;
 pub mod sky_textures;
 pub mod source_scene;
+pub mod source_host;
+pub mod source_material_assets;
+mod gpu_ready;
 pub mod source_post;
 mod shelter_chips;
 mod source_shaders;
@@ -1366,6 +1369,7 @@ impl Renderer {
             {
                 avatar.draw(&mut pass, &mut stats);
             }
+            if let Some(hatch)=&self.hatch{hatch.draw_secondary(&mut pass,false,&mut stats);}
             if let Some(hatch) = &self.hatch && self.original_hatch_visible {
                 // Glazing follows every opaque actor. One double-sided pass,
                 // source depth testing retained, no transparent depth writes.
@@ -1377,6 +1381,7 @@ impl Renderer {
             if let Some(cars) = &self.police_cars {
                 cars.draw(&mut pass, &mut stats, false, true);
             }
+            if let Some(hatch)=&self.hatch{hatch.draw_secondary(&mut pass,true,&mut stats);}
             if let Some(hatch) = &self.hatch
                 && self.original_hatch_visible
                 && !self.original_hatch_cockpit
@@ -1455,5 +1460,17 @@ impl Renderer {
             .map(|t| t.elapsed().as_secs_f64() * 1000.)
             .unwrap_or(0.);
         stats
+    }
+}
+
+impl Renderer {
+    /// Acknowledges all writes from the complete portable Source kit, including
+    /// the final tunnel/canopy resources. Keep cold credit alive through this.
+    pub async fn wait_source_preparation(&self) -> Result<()> {
+        gpu_ready::wait(
+            &self.device, &self.queue, self.queue.submit([]), &self.device_loss,
+            &self.lighting_owner, std::time::Duration::from_secs(30),
+            "Source material kit preparation",
+        ).await
     }
 }

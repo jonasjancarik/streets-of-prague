@@ -318,7 +318,24 @@ use wgpu::util::DeviceExt;
 
 /// Inactive, complete immutable resources. Dropping this leaves the active car
 /// intact. Installation checks both renderer and immutable model ownership.
+/// One additional actual Source Hatch binding; immutable mesh/materials stay shared.
+pub(super) struct HatchInstance {
+    pose: wgpu::Buffer,
+    wheels: wgpu::Buffer,
+    dents: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    pub(super) ready: bool,
+    pub(super) id: Option<sop_core::city_identity::CityActorId>,
+    pub(super) cockpit: bool,
+    _credit: sop_core::network::GraphMemory,
+}
+pub const HATCH_INSTANCE_GPU_BYTES: usize = 144 + 64 + 256;
+/// Whole extra binding header and two upload payloads (including recovery overlap).
+pub const fn hatch_instance_cpu_bytes() -> usize {
+    std::mem::size_of::<HatchInstance>() + 2 * HATCH_INSTANCE_GPU_BYTES
+}
 pub struct ReadyHatch {
+    pub(super) secondary: Option<HatchInstance>,
     owner: ModelIdentity,
     renderer: Arc<()>,
     vertices: wgpu::Buffer,
@@ -347,7 +364,7 @@ impl ReadyHatch {
         (&self._texture, &self._sampler, self.texture_bytes)
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.vertices.size() + self.markers.size() + self.indices.size() + self.pose.size()+self.external_wheels.size()+self.dents.size()
+        self.secondary.as_ref().map_or(0,|_|HATCH_INSTANCE_GPU_BYTES as u64)+self.vertices.size() + self.markers.size() + self.indices.size() + self.pose.size()+self.external_wheels.size()+self.dents.size()
     }
     pub fn texture_bytes(&self) -> u64 {
         self.texture_bytes
@@ -358,6 +375,44 @@ impl ReadyHatch {
     }
     pub fn owns(&self, model: &Model) -> bool {
         model.owns(&self.owner)
+    }
+    pub(super) fn draw_secondary_with<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        glazing: bool,
+        stats: &mut DrawStats,
+        pipeline: &'a wgpu::RenderPipeline,
+    ) {
+        let Some(i) = self
+            .secondary
+            .as_ref()
+            .filter(|i| i.ready)
+        else {
+            return;
+        };
+        let range = if glazing {
+            self.glazing.clone()
+        } else {
+            self.opaque.clone()
+        };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(1, &i.bind, &[]);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_vertex_buffer(1, self.markers.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        stats.triangles += u64::from(range.end - range.start) / 3;
+        stats.actor_draws += 1;
+        pass.draw_indexed(range, 0, 0..1);
+    }
+    pub(super) fn secondary_glazing_visible(&self)->bool{self.secondary.as_ref().is_some_and(|i|i.ready&&!i.cockpit)}
+    pub(super) fn draw_secondary<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        glazing: bool,
+        stats: &mut DrawStats,
+    ) {
+        if glazing && !self.secondary_glazing_visible(){return;}
+        self.draw_secondary_with(pass, glazing, stats, &self.pipelines[usize::from(glazing)]);
     }
     pub(super) fn draw<'a>(
         &'a self,
@@ -426,11 +481,23 @@ pub fn registration_sampler() -> wgpu::SamplerDescriptor<'static> {
         ..Default::default()
     }
 }
+/// Exact retained recipe, before any device allocation. The same registration
+/// mip chain and buffer sizes are used by prepare_hatch below.
+pub fn source_gpu_bytes(source:&PreparedHatch)->Result<u64>{
+    source.validate()?;
+    let buffers=source.model.vertices.len()*68+source.markers.len()*16+source.model.indices.len()*4+144+64+256;
+    Ok(buffers as u64+registration_chain(4096)?.bytes() as u64)
+}
 impl Renderer {
     /// Complete preparation before application readiness/atomic model swap.
     /// No filesystem IO; every first-deploy resource is retained here.
     pub async fn prepare_hatch(&self, source: &PreparedHatch) -> Result<ReadyHatch> {
+        self.prepare_hatch_with_pair(source,None).await
+    }
+    pub async fn prepare_hatch_pair(&self,source:&PreparedHatch,budget:&sop_core::network::GraphBudget)->Result<ReadyHatch>{self.prepare_hatch_with_pair(source,Some(budget)).await}
+    async fn prepare_hatch_with_pair(&self, source:&PreparedHatch,budget:Option<&sop_core::network::GraphBudget>)->Result<ReadyHatch>{
         source.validate()?;
+        let pair_credit=budget.map(|b|b.reserve_memory(hatch_instance_cpu_bytes())).transpose()?;
         ensure!(
             source.draws.len() == 2
                 && source.draws[0].surface == HatchSurface::Opaque
@@ -462,6 +529,7 @@ impl Renderer {
             144,
             64,
             256,
+            if pair_credit.is_some(){HATCH_INSTANCE_GPU_BYTES}else{1},
         ];
         ensure!(
             sizes
@@ -597,6 +665,14 @@ impl Renderer {
                 wgpu::BindGroupEntry{binding:4,resource:dents.as_entire_binding()},
             ],
         });
+        let secondary=pair_credit.map(|credit|{
+            let pose=upload("second actual Source Hatch pose144",&[0u8;144],wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST);
+            let wheels=upload("second actual Source Hatch wheels64",&[0u8;64],wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST);
+            let dents=upload("second actual Source Hatch dents256",bytemuck::bytes_of(&default_dents),wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST);
+            let bind=self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("same formed Hatch second actual binding"),layout:&layout,entries:&[
+                wgpu::BindGroupEntry{binding:0,resource:pose.as_entire_binding()},wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::TextureView(&view)},wgpu::BindGroupEntry{binding:2,resource:wgpu::BindingResource::Sampler(&sampler)},wgpu::BindGroupEntry{binding:3,resource:wheels.as_entire_binding()},wgpu::BindGroupEntry{binding:4,resource:dents.as_entire_binding()}]});
+            HatchInstance{pose,wheels,dents,bind,ready:false,id:None,cockpit:false,_credit:credit}
+        });
         let pipeline_layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -663,6 +739,7 @@ impl Renderer {
             anyhow::bail!("formed hatch GPU preparation: {error}");
         }
         Ok(ReadyHatch {
+            secondary,
             owner: source.model.identity(),
             renderer: self.hatch_owner.clone(),
             vertices,
@@ -745,6 +822,70 @@ impl Renderer {
             upload.0 += std::mem::size_of_val(pose) as u64+if wheel_write{64}else{0}+if dent_write{256}else{0};
             upload.1 += 1+u64::from(wheel_write)+u64::from(dent_write);
         }
+        Ok(())
+    }
+    pub fn clear_source_hatch(&mut self) {
+        if let Some(h) = &mut self.hatch
+            && let Some(i) = &mut h.secondary
+        {
+            i.ready = false;
+            i.id = None;
+            i.cockpit = false;
+        }
+    }
+    pub fn source_hatch_ready(&self) -> bool {
+        self.hatch.as_ref().is_some_and(|h| h.secondary.is_some())
+    }
+    pub fn source_hatch_id(&self) -> Option<sop_core::city_identity::CityActorId> {
+        self.hatch
+            .as_ref()
+            .and_then(|h| h.secondary.as_ref())
+            .filter(|i| i.ready)
+            .and_then(|i| i.id)
+    }
+    pub fn source_hatch_cockpit(
+        &mut self,
+        id: Option<sop_core::city_identity::CityActorId>,
+    ) -> Result<()> {
+        let actual = self.source_hatch_id();
+        ensure!(
+            id.is_none() || id == actual,
+            "Source Hatch cockpit full identity"
+        );
+        if let Some(i) = self.hatch.as_mut().and_then(|h| h.secondary.as_mut()) {
+            i.cockpit = id.is_some();
+        }
+        Ok(())
+    }
+    pub fn source_hatch_pose(
+        &mut self,
+        model: &Model,
+        id: sop_core::city_identity::CityActorId,
+        pose: &HatchPose,
+        wheels: Option<ExternalWheels>,
+        dents: crate::near_city_cars::dents::Dents,
+    ) -> Result<()> {
+        pose.validate()?;
+        dents.validate()?;
+        let wheels = wheels.unwrap_or_default();
+        wheels.validate()?;
+        let h = self
+            .hatch
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("formed Hatch absent"))?;
+        ensure!(h.owns(model), "Source Hatch immutable model identity");
+        let i = h
+            .secondary
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("second Hatch binding not prepaid"))?;
+        self.queue
+            .write_buffer(&i.pose, 0, bytemuck::bytes_of(pose));
+        self.queue
+            .write_buffer(&i.wheels, 0, bytemuck::bytes_of(&wheels));
+        self.queue
+            .write_buffer(&i.dents, 0, bytemuck::bytes_of(&dents));
+        i.id = Some(id);
+        i.ready = true;
         Ok(())
     }
     pub fn hatch_active(&self) -> bool {

@@ -6,10 +6,11 @@ pub(super) struct BrowserGpu {
     pub surface: wgpu::Surface<'static>,
     pub renderer: Renderer,
     pub config: wgpu::SurfaceConfiguration,
-    pub depth: wgpu::TextureView,
+    pub depth: Option<wgpu::TextureView>,
+    pub target:Option<sop_render::source_scene::ReadySourceTarget>,
 }
 impl BrowserGpu {
-    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool)->Result<Self> {
+    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool,materials:bool,detailed:Option<&crate::detailed::State>)->Result<Self> {
         let backends = match backend {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
             "webgl2" => wgpu::Backends::GL,
@@ -23,7 +24,7 @@ impl BrowserGpu {
             &instance,
             Some(&surface),
             &sop_world::Mesh::default(),
-            Profile::Portable,
+            if materials{Profile::PortableSource}else{Profile::Portable},
         )
         .await?;
         // The Stage2 host retains one complete bounded scene, not a streaming
@@ -37,6 +38,7 @@ impl BrowserGpu {
             .prepare_resident_world(&mvp.world.mesh, ticket, 256 * 1024 * 1024)
             .await?; }
         renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
+        if let Some(state)=detailed{state.prepare_gpu(mvp,&mut renderer).await?;}
         let width = canvas.width().clamp(1, 4096);
         let height = canvas.height().clamp(1, 4096);
         let mut config = surface
@@ -56,19 +58,75 @@ impl BrowserGpu {
             config.format = base;
             config.view_formats = vec![renderer.format];
         }
+        if materials {
+            let base=config.format.remove_srgb_suffix();
+            ensure!(matches!(base,wgpu::TextureFormat::Bgra8Unorm|wgpu::TextureFormat::Rgba8Unorm),"Source browser output format");
+            if caps.formats.contains(&base){config.format=base;}
+            if config.format!=base&&!config.view_formats.contains(&base){config.view_formats.push(base);}
+        }
         surface.configure(&renderer.device, &config);
-        let depth = renderer
-            .texture(width, height, true)
-            .create_view(&Default::default());
+        let depth = (!materials).then(||renderer.texture(width,height,true).create_view(&Default::default()));
 
         Ok(Self {
             surface,
             renderer,
             config,
             depth,
+            target:None,
         })
     }
+    pub async fn prepare_materials(&mut self,pixels:&sop_render::source_material_assets::Prepared,mvp:&Mvp,input:sop_render::source_host::Input,camera:sop_core::Camera)->Result<()> {
+        use sop_render::source_scene::{SourceActors,SourceExtent,SourceProfile};
+        sop_render::native_windows::validate_limits(&self.renderer.device.limits())?;
+        let sky=input.sky(camera)?;
+        let extent=SourceExtent::new(self.config.width,self.config.height)?;
+        let packet=sop_render::source_host::facade_frame(&sky,camera,extent,input.weather.wet as f32)?;
+        let lighting=sop_render::shared_lighting::LightingUniform::from_snapshot(&sky.lighting)?;
+        let ready=self.renderer.prepare_lighting(&lighting).await?;self.renderer.install_lighting(ready)?;
+        let ready=self.renderer.prepare_atmosphere(&pixels.sky,&packet).await?;self.renderer.install_atmosphere(ready)?;
+        self.renderer.prepare_native_stone(&pixels.plaster,packet.native_stone_frame().context("Source stone frame")?).await?;
+        self.renderer.prepare_native_displays(&pixels.displays,packet.native_display_frame().context("Source display frame")?).await?;
+        self.renderer.prepare_native_windows(&pixels.atlas,packet.native_window_frame().context("Source window frame")?).await?;
+        self.renderer.prepare_native_asphalt(&pixels.asphalt,1).await?;
+        self.renderer.prepare_native_pavement(&pixels.pavement,1).await?;
+        self.renderer.prepare_native_setts(&pixels.setts,1).await?;
+        let [wall,soffit]=mvp.tunnel_finishes.as_ref().context("Source tunnel inputs absent")?;
+        self.renderer.prepare_tunnel_finishes(wall,soffit).await?;
+        self.renderer.prepare_canopy().await?;
+        let scene=self.renderer.prepare_source_scene_with_actors(SourceProfile::BaseLightingAtmosphereNoPost,&packet,1,if mvp.detailed_avatar.is_some(){SourceActors::NativeDetailed}else{SourceActors::PortableCanonical}).await?;
+        let target=self.renderer.prepare_source_target(&scene,extent).await?;
+        self.renderer.wait_source_preparation().await?;
+        self.renderer.install_source_scene(scene)?;
+        self.target=Some(target);
+        Ok(())
+    }
+    pub fn target_bytes(width:u32,height:u32)->Result<usize>{
+        ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"Source canvas extent");
+        let bytes=width as usize*height as usize*12;
+        ensure!(bytes<=sop_render::source_scene::MAX_TARGET_BYTES as usize,"Source HDR target byte guard");Ok(bytes)
+    }
+    pub async fn resize_materials(&mut self,width:u32,height:u32,canvas:&web_sys::HtmlCanvasElement)->Result<()> {
+        let extent=sop_render::source_scene::SourceExtent::new(width,height)?;
+        let scene=self.renderer.source_scene().context("Source HDR scene absent")?;
+        let target=self.renderer.prepare_source_target(scene,extent).await?;
+        // Candidate complete before changing the actual surface/extent owner.
+        canvas.set_width(width);canvas.set_height(height);
+        self.config.width=width;self.config.height=height;
+        self.surface.configure(&self.renderer.device,&self.config);
+        self.target=Some(target);Ok(())
+    }
+    pub fn material_frame(&self,view:&wgpu::TextureView,camera:sop_core::Camera,input:sop_render::source_host::Input)->Result<sop_render::diagnostics::DrawStats>{
+        let target=self.target.as_ref().context("Source HDR target absent")?;
+        let sky=input.sky(camera)?;
+        let packet=sop_render::source_host::facade_frame(&sky,camera,target.extent(),input.weather.wet as f32)?
+            .with_native_roof_snow(input.weather.snow)?
+            .with_native_asphalt(sop_render::native_asphalt::Input::from_source(input.weather.wet,input.weather.cover,input.weather.cleared,input.weather.rain,input.clock,input.street)?.with_visual_time(input.phase)?)?
+            .with_native_pavement()?.with_native_setts()?;
+        let format=match self.config.format.remove_srgb_suffix(){wgpu::TextureFormat::Rgba8Unorm=>sop_render::source_scene::OutputFormat::Rgba8Unorm,wgpu::TextureFormat::Bgra8Unorm=>sop_render::source_scene::OutputFormat::Bgra8Unorm,_=>bail!("Source output format")};
+        self.renderer.draw_source_frame(target,sop_render::source_scene::OutputAttachment{view,extent:target.extent(),format},camera,&packet)
+    }
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        ensure!(self.target.is_none(),"Source materials resize requires candidate target preparation");
         ensure!(
             (1..=4096).contains(&width) && (1..=4096).contains(&height),
             "canvas extent outside bounded host"
@@ -77,10 +135,7 @@ impl BrowserGpu {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.renderer.device, &self.config);
-            self.depth = self
-                .renderer
-                .texture(width, height, true)
-                .create_view(&Default::default());
+            self.depth = Some(self.renderer.texture(width,height,true).create_view(&Default::default()));
         }
         Ok(())
     }

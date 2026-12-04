@@ -13,8 +13,11 @@ import {observeSettings} from './rust-browser-settings-check.mjs';
 import {observeSourceWorld} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port)=.+$/.test(a)));
+assert(args.every(a=>a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port)=.+$/.test(a)));
 
+assert(!args.includes('--detailed')||args.includes('--materials'),'detailed actors require the connected Source material consumer');
+assert(!args.includes('--materials')||args.includes('--source-world'),'Source materials require the actual streamed Source profile');
+assert(!args.includes('--materials')||!args.includes('--xr'),'off-axis Source material XR remains a required separate consumer');
 assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context-loss check requires WebGL2');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 const assets=resolve(opt('assets')||join(root,'public')),port=Number(opt('port')||8175);
@@ -39,7 +42,7 @@ try{
  const page=await browser.newPage({viewport:{width:960,height:640}});
  if(args.includes('--xr'))await installXRProbe(page);
  page.on('pageerror',e=>result.errors.push(e.stack));page.on('console',m=>{if(m.type()==='error')result.errors.push(m.text());});
- const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':''),{waitUntil:'domcontentloaded'});
+ const started=Date.now();await page.goto(owned+'?backend='+backend+(args.includes('--touch')?'&touch':'')+(args.includes('--source-world')?'&world=source':'')+(args.includes('--materials')?'&materials=source':'')+(args.includes('--detailed')?'&actors=detailed':''),{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>globalThis.__rust||(!document.querySelector('#message').hidden&&!document.querySelector('#message').textContent.includes('Loading')),null,{timeout:120000});
  assert(await page.evaluate(()=>!!globalThis.__rust),await page.locator('#message').textContent());
  await page.waitForFunction(()=>__rust.status().frames>0,null,{timeout:15000});
@@ -47,7 +50,7 @@ try{
  result.adapter=await page.evaluate(async backend=>{if(backend==='webgpu'){const a=await navigator.gpu?.requestAdapter();return a?{vendor:a.info.vendor,architecture:a.info.architecture,device:a.info.device,description:a.info.description,isFallbackAdapter:a.info.isFallbackAdapter}:null;}
   const gl=document.createElement('canvas').getContext('webgl2');if(!gl)return null;const e=gl.getExtension('WEBGL_debug_renderer_info');const info={vendor:gl.getParameter(e?e.UNMASKED_VENDOR_WEBGL:gl.VENDOR),renderer:gl.getParameter(e?e.UNMASKED_RENDERER_WEBGL:gl.RENDERER)};gl.getExtension('WEBGL_lose_context')?.loseContext();return info;},backend);
  const record=(label,state)=>{result.trace.push({label,state});return state;};
- const first=record('cold',await page.evaluate(()=>__rust.step(1)));assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
+ const first=record('cold',await page.evaluate(()=>__rust.step(1)));if(args.includes('--materials')){assert(first.source_materials.requested&&first.source_materials.ready);assert.equal(first.source_materials.actor_contract,args.includes('--detailed')?'detailed':'portable_canonical');if(args.includes('--detailed'))assert(first.source_materials.detailed_gpu_ready&&first.source_materials.detailed.pose_ready);}assert.equal(first.handling,'physical');assert.equal(first.backend,backend);assert(first.frames>0);
  const pad=async(buttons=0,triggers=[0,0])=>page.evaluate(({buttons,triggers})=>{globalThis.__padProbe={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},(_,i)=>({pressed:!!(buttons&(1<<i)),value:i===6?triggers[0]:i===7?triggers[1]:Number(!!(buttons&(1<<i)))}))};},{buttons,triggers});
  if(args.includes('--gamepad')){
   // Substitute only the device's ordinary input readings, never Game/world state.
@@ -157,7 +160,7 @@ try{
   const context=await page.evaluate(()=>__rust.contextStatus());assert.equal(context.losses,held.context.losses+1);assert.equal(context.restores,held.context.restores+1);result.actual_context_recovery=context;
   await page.screenshot({path:join(out,'actual-context-recovered.png')});
  }
- await page.setViewportSize({width:760,height:600});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());assert.equal(resized.width,760);assert.equal(resized.height,600);
+ await page.setViewportSize({width:760,height:600});await page.waitForFunction(()=>!__rust.contextStatus().resizing&&!__rust.contextStatus().recovering,null,{timeout:15000});await page.waitForTimeout(100);const resized=await page.evaluate(()=>__rust.status());assert.equal(resized.width,760);assert.equal(resized.height,600);
  if(args.includes('--touch'))result.touch=await observeTouch(page,out,record);
  if(args.includes('--zoom'))result.zoom=await observeZoom(page,out,record);
  if(args.includes('--settings'))result.settings=await observeSettings(page,out,record);

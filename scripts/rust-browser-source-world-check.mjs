@@ -14,6 +14,12 @@ export async function observeSourceWorld(page,out,record){
   await page.waitForTimeout(1); // Actual fetch/build completions can publish.
  }
  record('source-2_1-to-2_2-ordinary-drive',state);
+ if(state.source_materials.requested){
+  assert(state.source_materials.ready,'Source HDR target not current');
+  assert(state.source_materials.draws.world_draws>0,'actual Source world not drawn through HDR');
+  if(state.source_materials.actor_contract==='detailed'){assert(state.source_materials.detailed_gpu_ready&&state.source_materials.detailed.pose_ready,'actual detailed Source actor bank not ready');assert(state.source_materials.detailed.registration>=100000&&state.source_materials.detailed.registration<=999999,'formed Source registration lost');}
+  assert(state.streaming.material_gpu_charge>0&&state.streaming.material_cpu_bytes>0,'Source material owner missing its prepaid invoice');
+ }
  assert(state.game.distance_driven>first.game.distance_driven+90);
  assert(state.streaming.resident_tickets.some(r=>r.ticket.tile[0]===2&&r.ticket.tile[1]===2&&['coarse','fine'].includes(r.readiness)),'actual destination page never became playable');
  // Full Source adapters keep authoritative pose/clock fields through an actual

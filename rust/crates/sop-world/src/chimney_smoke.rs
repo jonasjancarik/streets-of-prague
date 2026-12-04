@@ -3,6 +3,45 @@
 use crate::IprCounts;
 use anyhow::{Context, Result, ensure};
 use std::mem::size_of;
+/// Decode only the authenticated IPR extent without read_to_end's geometric
+/// spare capacity, which can exceed the tiny tile's already-paid envelope.
+pub(crate) fn decode_ipr(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    ensure!(
+        bytes.len() <= crate::MAX_ASSET_BYTES && limit <= crate::MAX_ASSET_BYTES,
+        "chimney encoded/decoded IPR envelope"
+    );
+    if !bytes.starts_with(&[0x1f, 0x8b, 8]) {
+        ensure!(
+            bytes.len() <= limit,
+            "chimney decoded IPR exceeds declared extent"
+        );
+        return Ok(bytes.to_vec());
+    }
+    let capacity = limit
+        .checked_add(1)
+        .context("chimney IPR decode extent overflow")?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(capacity)?;
+    out.resize(capacity, 0);
+    let mut decoder = flate2::read::GzDecoder::new(bytes);
+    let mut written = 0;
+    loop {
+        let count = decoder
+            .read(&mut out[written..])
+            .context("invalid chimney gzip payload")?;
+        if count == 0 {
+            break;
+        }
+        written += count;
+        ensure!(
+            written <= limit,
+            "chimney decoded IPR exceeds declared extent"
+        );
+    }
+    out.truncate(written);
+    Ok(out)
+}
 pub const PUFFS: usize = 10;
 pub const LIFE: f64 = 5.5;
 pub const RISE: f64 = 0.9;
@@ -255,5 +294,49 @@ impl Prepared {
             .chunks(ROWS_PER_PART)
             .nth(ordinal)
             .context("chimney actual upload part")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the actual Prague tile assets"]
+    fn small_actual_ipr_decode_preserves_recipe_within_paid_capacity() -> Result<()> {
+        let data = std::env::var_os("SOP_CHIMNEY_DATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../public/data/praha_now/tiles")
+            });
+        let meta: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(data.join("49_60.json"))?)?;
+        let counts: IprCounts = serde_json::from_value(meta["ipr"].clone())?;
+        let triangles = counts.triangles as usize;
+        let limit = ((triangles * 18 + 11) & !3) + triangles * 4;
+        let encoded = std::fs::read(data.join("49_60.ipr.bin.gz"))?;
+        let previous = crate::unpack(&encoded)?;
+        let raw = decode_ipr(&encoded, limit)?;
+        assert_eq!(raw, previous);
+        assert!(raw.capacity() <= limit.max(64) * 2);
+        let before = Prepared::prepare(&previous, [0., 0.], &counts, &[], crate::MAX_ASSET_BYTES)?;
+        let after = Prepared::prepare(&raw, [0., 0.], &counts, &[], crate::MAX_ASSET_BYTES)?;
+        assert_eq!(
+            (after.digest, after.raw_digest, after.sites),
+            (before.digest, before.raw_digest, before.sites)
+        );
+        assert!(decode_ipr(&encoded, raw.len() - 1).is_err());
+        let mut corrupt = encoded;
+        let crc = corrupt.len() - 8;
+        corrupt[crc] ^= 1;
+        assert!(decode_ipr(&corrupt, limit).is_err());
+        eprintln!(
+            "actual49_60 decoded={} old_capacity={} bounded_capacity={} limit={limit}",
+            raw.len(),
+            previous.capacity(),
+            raw.capacity()
+        );
+        Ok(())
     }
 }
