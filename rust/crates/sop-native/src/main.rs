@@ -3,6 +3,7 @@ mod native_overhead_zoom;
 mod native_photo;
 mod native_photo_main;
 mod native_post_main;
+mod native_mirror_main;
 mod assets;
 mod audio;
 mod benchmark;
@@ -415,6 +416,10 @@ struct Options {
     /// setting (Source default off), or Source `?ao=off|on|1|2|3` for one run.
     #[arg(long,default_value="tier",value_parser=["tier","off","on","1","2","3"])]
     ao:String,
+    /// What the wet streets reflect (Source `?reflections=`): `tier` follows the
+    /// saved setting (Source default `lights`); `mirror` is the Full mirror.
+    #[arg(long,default_value="tier",value_parser=["tier","none","lights","mirror"])]
+    reflections:String,
     /// Source light blocking: 0 off, 1 soft cars, 2 cars, 3 people/trams/posts too.
     #[arg(long,default_value_t=2,value_parser=clap::value_parser!(u8).range(0..=3))]
     lamp_shadows:u8,
@@ -966,6 +971,10 @@ struct App {
     lighting_state: Option<sop_render::lighting::SourceLightingSnapshot>,
     /// Typed Source post controls (settings/UI owner writes; render reads).
     post: native_post_main::PostState,
+    /// Typed Source wet-street reflections (settings/UI owner writes).
+    reflections: native_mirror_main::ReflectionState,
+    /// Source camGround for the mirror plane (smoothed ground under the view).
+    mirror_ground: native_mirror_main::MirrorGround,
     sky_state: Option<sop_render::atmosphere::SourceSkyFrame>,
     sky_encoded: Option<Arc<[u8]>>,
     sky_source: Option<Arc<sop_render::sky_admission::CanonicalSkyTextures>>,
@@ -4892,6 +4901,9 @@ impl App {
         // ambient shading (GTAO) is prepared with it when asked for; recovery
         // re-reads the current settings through this same path.
         let (prepare_post,prepare_ambient)=self.post_preparation(source_atmosphere);
+        // Source Full mirror (wet streets): its owner is prepared with the scene
+        // when chosen; every target then carries its mirror (same order on recovery).
+        let prepare_mirror=self.mirror_preparation(source_atmosphere);
         let cached_shop_signs = self.shop_signs_source.clone();
         let encoded_sky = self.sky_encoded.clone();
         let source_state = self
@@ -5226,6 +5238,14 @@ impl App {
                         match post {
                             Ok(post) => renderer.install_source_post(post)?,
                             Err(error) => tracing::warn!(%error, "Source post unavailable; retaining plain grade output"),
+                        }
+                    }
+                    // Before the target too: its half-size mirror follows. Failure
+                    // keeps the ground's own mirror of the sky (Source MIRROR = 0).
+                    if prepare_mirror {
+                        match renderer.prepare_source_mirror(ready.sample_count()).await {
+                            Ok(mirror) => renderer.install_source_mirror(mirror)?,
+                            Err(error) => tracing::warn!(%error, "Source wet-street mirror unavailable; retaining the sky reflection"),
                         }
                     }
                     let target = renderer
@@ -5708,6 +5728,7 @@ impl App {
             let packet=self.sun_shadow_packet(packet,extent)?;
             // The Source canvas capture is the post-processed picture.
             let packet=self.post_packet_for(packet,extent,Some(&target))?;
+            let packet=self.mirror_packet_for(packet,extent,Some(&target))?;
             let packet=packet.with_screen_fade(if clean{0.}else{self.police.fade_at(self.launched.elapsed().as_secs_f64())})?.with_overlays(if clean {sop_render::source_scene::SourceOverlays::None}else{self.photo_overlays()}).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active());
             let draw = r.draw_source_frame(
                 &target,
@@ -5974,7 +5995,7 @@ impl App {
         Ok(())
     }
     fn lighting_status(&self) -> serde_json::Value {
-        serde_json::json!({"active":self.gpu.as_ref().is_some_and(|g|g.renderer.source_scene().is_some()),"requested":self.options.source_lighting,"profile":self.gpu.as_ref().and_then(|g|g.renderer.source_scene().map(|s|format!("{:?}",s.profile()))),"gpu_timing_qualified":false,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_lighting_bytes()>0),
+        let mut status=serde_json::json!({"active":self.gpu.as_ref().is_some_and(|g|g.renderer.source_scene().is_some()),"requested":self.options.source_lighting,"profile":self.gpu.as_ref().and_then(|g|g.renderer.source_scene().map(|s|format!("{:?}",s.profile()))),"gpu_timing_qualified":false,"ready":self.gpu.as_ref().is_some_and(|g|g.renderer.retained_lighting_bytes()>0),
             "source_gpu_timing":self.gpu.as_ref().map(|g|g.renderer.source_gpu_status()),
             "buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_buffer_bytes()),
             "texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_lighting_texture_bytes()),
@@ -5992,7 +6013,10 @@ impl App {
  "state":self.sky_state.map(|s|serde_json::json!({"show_dome":s.atmosphere.show_dome,"plain_background":s.atmosphere.plain_background,
  "fog":{"color":s.atmosphere.fog.color,"near":s.atmosphere.fog.near,"far":s.atmosphere.fog.far,"enabled":s.atmosphere.fog.enabled},
  "dome":{"zenith":s.atmosphere.dome.zenith,"horizon":s.atmosphere.dome.horizon,"cloud_lit":s.atmosphere.dome.cloud_lit,"cloud_base":s.atmosphere.dome.cloud_base,"disc":s.atmosphere.dome.disc,"glow":s.atmosphere.dome.glow,"dusk":s.atmosphere.dome.dusk,"sun":s.atmosphere.dome.sun,"shade":s.atmosphere.dome.shade,"air":s.atmosphere.dome.air}}))},
-            "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":(!self.options.source_atmosphere).then_some([0.38,0.55,0.72])}))})
+            "source":self.lighting_state.map(|s|serde_json::json!({"sun_direction":s.sun_direction,"sun_radiance":s.sun_radiance,"hemi_sky":s.hemi_sky,"hemi_ground":s.hemi_ground,"cloud":s.cloud,"exposure":s.exposure,"night":s.night,"dark":s.dark,"windows":s.windows,"look":{"shadow":s.look.shadow,"light":s.look.light,"sat":s.look.sat,"contrast":s.look.contrast},"diagnostic_background_linear":(!self.options.source_atmosphere).then_some([0.38,0.55,0.72])}))});
+        // (Attached after: the object above is at json! macro recursion depth.)
+        status["mirror"]=self.mirror_status();
+        status
     }
     fn detailed_avatar_status(&self) -> serde_json::Value {
         serde_json::json!({
@@ -9824,7 +9848,7 @@ impl ApplicationHandler<Event> for App {
                             .context("source frame absent")
                             .and_then(lighting::frame)
                     };
-                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
+                    match packet.and_then(|packet|packet.with_screen_fade(self.police.fade_at(self.launched.elapsed().as_secs_f64()))).and_then(|packet|self.street_lamp_packet(packet)).and_then(|packet|self.land_use_packet(packet)).and_then(|packet|self.mapped_fence_packet(packet)).and_then(|packet|self.static_tram_packet(packet)).and_then(|packet|self.water_packet(packet)).and_then(|packet|self.weather_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.sun_shadow_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.post_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)).and_then(|packet|self.mirror_packet(packet,SourceExtent::new(self.gpu.as_ref().unwrap().config.width,self.gpu.as_ref().unwrap().config.height)?)) {
                         Ok(packet) => Some(packet.with_overlays(self.photo_overlays()).with_metro_ride(self.metro_trip.trip.is_some()).with_navigation_map(self.navigation_map.active())),
                         Err(error) => {
                             self.fail(event_loop, format!("source frame: {error:#}"));
@@ -10437,6 +10461,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     );
     let pad_device = native_gamepad::Device::new(!options.scripted);
     let post_state = native_post_main::PostState::from_options(&options.post, &options.motion_blur, &options.ao)?;
+    let reflection_state = native_mirror_main::ReflectionState::from_option(&options.reflections)?;
     let rapier_r1 = options.rapier_r1;
     let rapier_r2 = options.rapier_r2;
     let street_lamps=native_street_lamps::State::for_profile(options.stream&&options.source_atmosphere)?;
@@ -10650,6 +10675,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         eye_error: None,
         lighting_state: None,
         post: post_state,
+        reflections: reflection_state,
+        mirror_ground: Default::default(),
         sky_state: None,
         sky_encoded: None,
         sky_source: None,

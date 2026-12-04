@@ -51,7 +51,7 @@ pub fn prepare(r: &Renderer, s: &PreparedSignalHeads, e: &mut wgpu::CommandEncod
     let sampler = d.create_sampler(&mip::mip_sampler());
     let no_flip = d.create_buffer(&wgpu::BufferDescriptor {
         label: Some("source raw optics noFlip"),
-        size: 4,
+        size: crate::building_plaster_mips::NO_FLIP_BYTES,
         usage: wgpu::BufferUsages::UNIFORM,
         mapped_at_creation: false,
     });

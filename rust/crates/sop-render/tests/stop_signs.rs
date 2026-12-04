@@ -27,7 +27,7 @@ fn actual_194_complete_preparation_accounts_for_all_retained_mips_and_fixed_pose
     assert_eq!(p.retained_textures, 3_582_600);
     assert_eq!(p.uploaded_base_bytes, 2_686_976);
     assert_eq!(p.mip_passes, 34);
-    assert_eq!(p.temporary_uniform_bytes, 4);
+    assert_eq!(p.temporary_uniform_bytes, 16);
     for kind in 0..5 {
         let mut bad = limits.clone();
         match kind {

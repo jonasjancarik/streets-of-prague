@@ -191,6 +191,7 @@ impl crate::Renderer {
     }
     pub async fn prepare_land_use(&mut self, samples: u32) -> Result<()> {
         ensure!(self.land_use.is_none(), "land bank already prepared");
+        self.ensure_ground_mirror().await?;
         let shared = self
             .shared_atmosphere
             .as_ref()
@@ -270,12 +271,6 @@ impl crate::Renderer {
                 label: Some("Source ordered land"),
                 entries: &entries,
             });
-        let empty = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("land empty group2"),
-                entries: &[],
-            });
         let pipeline_layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -283,7 +278,7 @@ impl crate::Renderer {
                 bind_group_layouts: &[
                     Some(&self.camera_layout),
                     Some(&layout),
-                    Some(&empty),
+                    Some(self.ground_mirror_layout()?),
                     Some(&shared.layout),
                 ],
                 immediate_size: 0,
@@ -292,7 +287,7 @@ impl crate::Renderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Source land patterns/season/weather"),
-                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+                source: wgpu::ShaderSource::Wgsl(crate::source_mirror::ground_shader(&shader()?)?.into()),
             });
         let season = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("land actual season/cut"),

@@ -184,7 +184,7 @@ fn bounded_mip_plan_native_portable_format_sampling_and_downlevel_requirements()
     assert!(m::validate_format(f, full).is_err());
     assert_eq!(m::PLAN.uploaded_base_bytes, 1_638_400);
     assert_eq!(m::PLAN.retained_texture_bytes, 2_184_520);
-    assert_eq!(m::PLAN.temporary_uniform_bytes, 4);
+    assert_eq!(m::PLAN.temporary_uniform_bytes, 16);
     assert_eq!(m::PLAN.passes, 9);
     assert_eq!(m::PLAN.temporary_views, 18);
     assert_eq!(m::PLAN.temporary_binds, 9);

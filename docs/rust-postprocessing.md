@@ -86,6 +86,144 @@ denoise then runs in the output and the bloom high pass, at 17 positions, each
 reading the GTAO texture and 10 depths. That is Source's own cost profile (about
 3 ms at 2× on an M5 by Source's note). Native timings are not claimed.
 
+## Wet-street mirror (Settings "Wet streets: Full mirror")
+
+Source's `src/mirror.ts` "Full mirror" is drawn natively with the same rules:
+
+- **When.** Only with Full mirror chosen (Source `reflections`, default
+  `lights`; never on Lowest) and only while the ground is wet
+  (`weather.now.wet > 0.02`). Natively the ground under the view must also be
+  ready.
+- **From where.** The mirror uses the scene camera reflected in a plane at the
+  ground under what the camera looks at (Source `camGround`). That height is
+  followed smoothly at `min(1, 3·dt)` per frame, so the plane does not bob over
+  kerbs, and it is read through the car's or walker's support (bridges, decks).
+  The scene's projection is copied, with Lengyel's oblique near plane at the
+  ground, so nothing under the street is drawn.
+- **What.** Only what Source marks `mirrored` (`MIRROR_LAYER`):
+  - building and wall facades with their shop boards, culled by the reflected
+    camera itself, so walls above the top of the screen still show in the
+    puddles;
+  - lamps: the lamp models with their close lanterns and panes, knocked-down
+    posts, and the heads' flat glows. Source's `mirroredGlow` makes the glow
+    DoubleSide, so it is seen from below. That applies to the street view too,
+    so natively the glow quad is no longer back-face culled anywhere;
+  - signals (poles, boxes and lamps);
+  - every road vehicle Source keeps in its `CarPool`: distant traffic (every
+    instance), near and police cars, the Hatch, buses, lorries, ambulances, fire
+    engines, and the bicycles and motorbikes with their pedal cranks
+    (`cycleCranks`);
+  - trams and trees.
+
+  The ground, water, weather, people, furniture, wires, lamp banners and the
+  hung lamps' cables, and landmarks are not on that layer and are left out. The
+  sky is left out too: the target is cleared transparent, so the puddles keep
+  their own mirror of the sky wherever nothing stands.
+- **Whose visibility.** It is the mirror's own, never the scene camera's
+  culled sets:
+  - Facades are culled by the reflected camera.
+  - Distant traffic draws every instance.
+  - Near and police cars, services, trams, two-wheelers, lamps and signals draw
+    every instance they staged. That staging goes by distance or owner, never
+    by the frustum, just as Source frustum-culls each `InstancedMesh` only as a
+    whole.
+  - Trees keep Source `trees.ts`'s own detail selection. It reads only the
+    eye's x and z, the horizontal view direction, its |y| and the field of
+    view, and the reflection changes none of them.
+- **How the ground reads it.** As `webgpu.ts` `mirrorOf` does: through the
+  ripples' wavering, with `MIRROR_K` 0.06. At night, what is brighter than 0.3
+  adds 0.5× more, times the lamps' actual `on` (Source `LAMP_ON`). Asphalt, setts,
+  pavement and the land patterns read it. Their shaders always carry this branch,
+  as Source's ground graphs do. When no mirror is drawn they bind an "off" binding
+  and keep exactly their sky mirror.
+- **Isolation.** The reflected camera has its own uniform buffer and bind group.
+  So do the families that project through their own uniforms:
+  - The facade kits read a reflected copy of their `StoneTransforms` (group 2).
+  - The signal heads read a reflected `View`. Their poses are staged relative to
+    the scene eye, so that view is computed in f64 as reflected projection ×
+    view × translation(scene eye).
+
+  No scene buffer is written between the mirror pass and the scene pass, so
+  neither pass sees the other's camera. The mirror pass's draws are counted
+  apart from the scene's.
+
+| Native | Source |
+| --- | --- |
+| `--reflections tier` (default: the saved setting), `none`, `lights`, `mirror` | `?reflections=none/lights/mirror`, localStorage `reflections` |
+| `native_mirror_main::ReflectionState`, `App::set_reflections` | Settings > Graphics > Wet streets |
+
+`App::set_reflections` is the settings owner's entry point. Choosing Full mirror
+prepares the mirror owner and rebuilds the presented target once. Leaving it
+releases both. If either step fails, the previous owner and target are kept.
+
+**Resources.** Each scene target owns one half-size mirror (`Math.round(0.5 ×
+side)`). The mirror is drawn with the scene's own pipelines, so it has the same
+format and sample count as the scene: a resolved Rgba16Float texture the ground
+samples, plus the 4× Rgba16Float colour and 4× Depth32Float depth it is drawn
+into. Neither of the last two is stored past the pass. That is 56 B per mirror
+texel:
+
+| Window | Mirror bytes |
+| --- | --- |
+| 960×640 | 8.6 MB |
+| 1920×1080 | 29.0 MB |
+
+The cap is 32 MiB, a quarter of the scene target's own 128 MiB budget, because
+the mirror is a quarter of the area. Source's mirror target is not
+multisampled; natively it must match the scene pipelines it reuses.
+
+The mirror textures are prepared with the scene target at startup, on resize,
+after GPU recovery and for each capture target, and are absent unless Full
+mirror is chosen. The mirror owner retains 480 B of buffers: an 80 B
+reflected camera, the 320 B reflected `StoneTransforms` and the 80 B reflected
+signal `View`. It also keeps two bind groups, made on first use for the
+installed facade kit and signal bank and remade only if one is replaced. The
+ground hook retains its 96 B frame uniform, a 96 B "off" uniform and an 8 B off
+texel. A drawn frame uploads 176 B, plus 320 B when a facade kit is installed
+and 80 B when signals are staged.
+
+**Ground group 2, measured on the actual shaders.** The carrier assembles the
+four real ground shaders with Source's real `source_shaders.rs`. It measures
+what each entry point uses, and writes the result to
+`post-metadata/ground-mirror-limits.json`. With the mirror hook every fragment
+stage gains exactly one uniform buffer, one sampled texture, one sampler and
+one bind group (group 2 was empty before). No storage is added, and the vertex
+stages are unchanged.
+
+| Fragment stage | Uniform buffers | Sampled textures | Samplers |
+| --- | --- | --- | --- |
+| asphalt (4 entries), setts (2) | 5 → 6 | 10 → 11 | 5 → 6 |
+| pavement (2) | 5 → 6 | 12 → 13 | 6 → 7 |
+| land | 7 → 8 | 10 → 11 | 5 → 6 |
+
+The ground layouts add the same three FRAGMENT entries at group 2. Browser
+admission must count them together with its own layout totals; no cap is
+raised here.
+
+Status reports `shared_lighting.mirror`: the setting, the gate, owner and
+target readiness, extent, bytes and plane. It includes the renderer's
+`family_uniform_bytes` and `family_binds_made`. Draw statistics are under
+`capture_draw`:
+- `mirror_passes`, `mirror_facade_draws`, `mirror_typed_facade_draws`,
+  `mirror_culled` and `mirror_triangles`;
+- `mirror_signal_heads`, `mirror_lamp_glows` and `mirror_cycle_instances`;
+- `ground_mirror_binds`.
+
+Per frame, the cost is a second render of the mirrored
+layer at a quarter of the pixels; Source calls this setting demanding. Native
+timings are not claimed.
+
+**Not covered by this:**
+- Source's default `lights` (streaks.ts, the lights' streaks in wet streets) and
+  the ground's lamp-mirror term.
+- The river's model mirror (`RIVER_MODEL_LAYER`: boats, ferries, bridge
+  fixtures).
+- The paved river banks and the static tram deck, whose group 2 is already in
+  use, so they keep their sky mirror.
+- The cars' environment atlas (`reflections.ts`) and any vehicle mirror.
+
+These remain separate capabilities.
+
 ## Checks
 
 - `node .codex-attachments/check-post.cjs all` (lane-local) runs rustc metadata
@@ -97,7 +235,20 @@ reading the GTAO texture and 10 depths. That is Source's own cost profile (about
   shading it validates the shading modules at 1× and 4×, checks that the default
   modules contain none of the shading's code, and checks Three's magic-square
   and Simplex noise, the denoise kernel, half-size extents and bytes, and the
-  per-frame and constant uniform split.
+  per-frame and constant uniform split. For the mirror it validates asphalt,
+  setts, pavement and land with the hook, both without the mirror (no group 2)
+  and with it (96 B layout), using the actual ground WGSL. It also checks that a
+  ground point reads exactly the texel where the object above it is drawn,
+  including at eye height, in third person and overhead. The oblique plane keeps
+  objects and clips anything under the street. Half-size extents and bytes, the
+  32 MiB cap, the setting values and the wet gate are covered too. More mirror
+  checks:
+  - The reflected `StoneTransforms` and the camera-relative signal `View` put a
+    point exactly where the reflected camera does. The scene's sun and tail
+    bytes are kept, and poses staged against another eye are refused.
+  - The tree-selection inputs are unchanged by the reflection.
+  - The real `source_shaders.rs` assembles and validates every family shader
+    (its own test), and the ground group-2 per-stage delta is measured on it.
 - The ordinary scenario is
   `node scripts/rust-street-lamp-smoke.mjs --headlights --post`. It selects rain
   through the pause menu on the night route, then drives the original Hatch.
@@ -106,11 +257,15 @@ reading the GTAO texture and 10 depths. That is Source's own cost profile (about
   recreation, save and fresh restore. Add `--ao=on` (or `--ao=1|2|3`) to run the
   same route with Custom ambient shading. Every picture must then also have drawn
   the GTAO pass with its half-size target, through capture, GPU recreation and
-  fresh restore.
+  fresh restore. Add `--mirror` to run the same wet night drive with Full mirror.
+  Every wet picture must then have drawn the reflected pass into its own
+  half-size target, and the ground must have read it. A dry picture must draw
+  neither.
 
 This does not include device, performance or browser acceptance. The browser host
 still uses the legacy direct draw, which has no Source HDR scene, so browser post
 follows once that path exists. The shared CPU contract and WGSL support the
-1× depth variant a WebGL2/WebGPU browser scene would need. Reflections and
-mirrors remain separate required capabilities; ambient shading is no substitute
-for them.
+1× depth variant a WebGL2/WebGPU browser scene would need. The wet-street
+mirror's CPU contract (`source_mirror/frame.rs`) and its ground hook are
+backend-neutral as well. The other reflection families listed above remain
+separate required capabilities.

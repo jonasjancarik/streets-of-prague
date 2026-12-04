@@ -147,8 +147,8 @@ pub(crate) fn upload_mips_levels(r:&Renderer,encoder:&mut wgpu::CommandEncoder,r
         });
     let sampler = r.device.create_sampler(&mips::mip_sampler());
     let flip = r.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("source noFlip4 already uploaded native rows"),
-        size: 4,
+        label: Some("source noFlip16 already uploaded native rows"),
+        size: crate::building_plaster_mips::NO_FLIP_BYTES,
         usage: wgpu::BufferUsages::UNIFORM,
         mapped_at_creation: false,
     });
