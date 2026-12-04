@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R41 combined candidate and startup repair, 4 December
+
+Complete lamp outage/knockdown and sparse actual-contact car ownership are integrated. R41b e7790902/source a6cbcc36 passes feature/default all-target strict checking, native release and shared Wasm compilation. The first combined check found only private carrier import/input adaptations; those are repaired and their failed receipt remains preserved. Actual dented Taxi adoption, both Source constructor cases covering all five classes, and the twelve kind/fixed weather combinations now execute successfully. A zero-test constructor filter is recorded separately and corrected using the same compiled carrier.
+
+All six ordinary R41 launches then fail before the game opens with a real Windows main-thread stack overflow. This candidate is not accepted. Physics owns a narrow cold-heap Scene/startup-layout repair; do not replay broader gameplay until it boots. Prior R39/R40 and earlier accepted lifecycles stay accepted on their own immutable binaries. World now implements authentic street banners with the existing lamp down-state; Vehicles owns actual Police-car take/cancel/theft/cabin/Source behavior. Root implements the Source live-weather adapter in isolated codex/rust-live-weather while integration remains stable. Source-sized crowds, all remaining plan content and complete secondary browser/platform/performance/release gates remain required.
+
 ## R39/R40 integrated play and actual blockers, 4 December
 
 Frozen R39 5b4df1f7/source a4ee554d passes all four build gates. Complete traction-pole contact, same-body400kg handoff, attached-span collapse and paused current-pose recovery pass1796364231458-27864 (64.48s). Complete formed Coupe cab/glazing/Physical drive/Source/menu/fresh/GPU passes1796364203617-24828 (27.97s). Frozen R40 06ce5bfa/source3c69ada3 also passes all gates; actual named electric SUV completes1796365245289-1464 (25.78s). Root reviewed SUV Eye/TPV and Coupe Eye/top; all-family appearance remains open. Pole TPV shows the retained fallen geometry, Eye is obscured by the real car body and normal overhead is small. Audio output and performance are unqualified.
