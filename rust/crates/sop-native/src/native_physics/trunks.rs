@@ -10,7 +10,11 @@ use sop_world::models::standing_trees::PreparedTrees;
 #[cfg(test)]
 mod tests;
 
-pub(super) const CAPACITY: usize = 2;
+// Full local road/rail peers can require more than the original two-tree MVP.
+// R35 manual receipt1796345788225-27060 reaches a genuine third required tree.
+// Records/receipts are charged by their actual layouts; shape, cold-work and
+// static-collider admission remain transactional under the existing Scene caps.
+pub(super) const CAPACITY: usize = 16;
 const VERTICES: usize = 45;
 const TRIANGLES: usize = 64;
 const SOURCE_RADIUS: f64 = 0.086;
@@ -1316,7 +1320,7 @@ impl Scene {
         }
         let bank = self.trunks.as_mut().unwrap();
         bank.wait = None;
-        let mut cooked: [Option<(Candidate, Collider)>; CAPACITY] = [None, None];
+        let mut cooked: [Option<(Candidate, Collider)>; CAPACITY] = std::array::from_fn(|_| None);
         // Cook the COMPLETE replacement before mutating any installed body.
         // No callback/tick can interleave with this bounded cold transaction.
         for (c, output) in selected
