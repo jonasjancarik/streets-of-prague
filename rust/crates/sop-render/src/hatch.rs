@@ -426,6 +426,13 @@ pub fn registration_sampler() -> wgpu::SamplerDescriptor<'static> {
         ..Default::default()
     }
 }
+/// Exact retained recipe, before any device allocation. The same registration
+/// mip chain and buffer sizes are used by prepare_hatch below.
+pub fn source_gpu_bytes(source:&PreparedHatch)->Result<u64>{
+    source.validate()?;
+    let buffers=source.model.vertices.len()*68+source.markers.len()*16+source.model.indices.len()*4+144+64+256;
+    Ok(buffers as u64+registration_chain(4096)?.bytes() as u64)
+}
 impl Renderer {
     /// Complete preparation before application readiness/atomic model swap.
     /// No filesystem IO; every first-deploy resource is retained here.

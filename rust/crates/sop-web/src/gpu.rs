@@ -10,7 +10,7 @@ pub(super) struct BrowserGpu {
     pub target:Option<sop_render::source_scene::ReadySourceTarget>,
 }
 impl BrowserGpu {
-    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool,materials:bool)->Result<Self> {
+    pub async fn prepare_world(canvas:web_sys::HtmlCanvasElement,mvp:&Mvp,backend:&str,streamed:bool,materials:bool,detailed:Option<&crate::detailed::State>)->Result<Self> {
         let backends = match backend {
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
             "webgl2" => wgpu::Backends::GL,
@@ -38,6 +38,7 @@ impl BrowserGpu {
             .prepare_resident_world(&mvp.world.mesh, ticket, 256 * 1024 * 1024)
             .await?; }
         renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
+        if let Some(state)=detailed{state.prepare_gpu(mvp,&mut renderer).await?;}
         let width = canvas.width().clamp(1, 4096);
         let height = canvas.height().clamp(1, 4096);
         let mut config = surface
@@ -92,7 +93,7 @@ impl BrowserGpu {
         let [wall,soffit]=mvp.tunnel_finishes.as_ref().context("Source tunnel inputs absent")?;
         self.renderer.prepare_tunnel_finishes(wall,soffit).await?;
         self.renderer.prepare_canopy().await?;
-        let scene=self.renderer.prepare_source_scene_with_actors(SourceProfile::BaseLightingAtmosphereNoPost,&packet,1,SourceActors::PortableCanonical).await?;
+        let scene=self.renderer.prepare_source_scene_with_actors(SourceProfile::BaseLightingAtmosphereNoPost,&packet,1,if mvp.detailed_avatar.is_some(){SourceActors::NativeDetailed}else{SourceActors::PortableCanonical}).await?;
         let target=self.renderer.prepare_source_target(&scene,extent).await?;
         self.renderer.wait_source_preparation().await?;
         self.renderer.install_source_scene(scene)?;

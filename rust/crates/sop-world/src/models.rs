@@ -10,6 +10,8 @@ pub mod mapped_fences;
 pub mod avatar;
 pub mod cycles;
 mod decoder;
+#[cfg(target_arch="wasm32")]
+pub mod meshopt_browser;
 pub mod figure_parts;
 pub mod formed_coupe;
 pub mod formed_sedan;

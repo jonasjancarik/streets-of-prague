@@ -93,3 +93,9 @@ Rapier, crowd/gameplay/transit/responders, detailed actors, additional world
 families, landmarks, weather/shadows/audio, final Post/AO/reflections, mobile/XR,
 full material appearance and performance/resource qualification remain required.
 Native flat-roof/HVAC/rawIPR material work also remains open.
+
+
+The additive [`actors=detailed` consumer](rust-browser-detailed-actors.md)
+connects the genuine formed/Rocketbox assets and pinned Wasm meshopt bridge.
+Canonical actors remain the explicit default; detailed device acceptance is a
+separate combined-artifact gate.

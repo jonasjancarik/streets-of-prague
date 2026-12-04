@@ -163,6 +163,7 @@ impl State {
         base: String,
         assets: &impl AssetSource,
         materials:bool,
+        foreground:sop_app::mvp::ForegroundRequest,
     ) -> Result<(Self, sop_app::mvp::Mvp)> {
         ensure!(base.len()<=2048,"Source data URL exceeds bounded host metadata");
         let mut cache = Cache::new(Budget {
@@ -198,9 +199,10 @@ impl State {
         if materials{tile_bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;}
         let tile=tile_bytes.build_with_sources(index.clone(),Some(sources.clone()))?;
         if materials{check_shell(&tile,&index)?;}
-        let (mvp, tile) = sop_app::mvp::finish_prepared_home(assets, tile).await?;
-        let (foreground_cpu, actor_gpu) =
+        let (mvp, tile) = sop_app::mvp::finish_prepared_home_with_foreground(assets, tile,foreground).await?;
+        let (foreground_cpu, portable_gpu) =
             sop_render::Renderer::portable_foreground_residency(&mvp.avatar, &mvp.car)?;
+        let actor_gpu=portable_gpu+crate::detailed::gpu_bytes(&mvp)?;
         // Actual actor buffers/textures plus their initial Queue copies, prepaid
         // separately from pages inside this same World-tile GPU admission.
         ensure!(actor_gpu * 2 < GPU, "Source actor GPU allowance");
@@ -220,6 +222,7 @@ impl State {
                 .as_ref()
                 .map_or(0, |a| a.iter().map(Vec::capacity).sum())
             + foreground_cpu
+            + crate::detailed::cpu_bytes(&mvp)
             + METADATA;
         let shared = cache
             .reserve_temporary_cpu(retained)
@@ -268,6 +271,10 @@ impl State {
         self.material=Some(MaterialHold{pixels,_permit:permit});drop(cold);Ok(())
     }
     pub fn materials(&self)->Option<Arc<sop_render::source_material_assets::Prepared>>{self.material.as_ref().map(|m|m.pixels.clone())}
+    pub fn actor_preparation_credit(&self)->Result<TemporaryCpu>{
+        self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES)
+            .context("Source detailed GPU preparation CPU credit")
+    }
     pub fn begin_material_gpu(&mut self,target_bytes:usize)->Result<TemporaryCpu>{
         let charge=usize::try_from(sop_render::source_material_assets::Prepared::gpu_bound()+sop_render::source_material_assets::Prepared::upload_overlap_bound())?.checked_add(target_bytes).context("Source material GPU charge overflow")?;
         ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+charge<=GPU,"Source whole material/target GPU cold admission");

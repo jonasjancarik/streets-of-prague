@@ -3301,11 +3301,13 @@ dependencies = [
  "glam 0.30.9",
  "gltf",
  "image",
+ "js-sys",
  "meshopt",
  "robust",
  "serde",
  "serde_json",
  "sop-core",
+ "wasm-bindgen",
 ]
 
 [[package]]

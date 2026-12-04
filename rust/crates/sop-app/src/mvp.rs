@@ -183,9 +183,19 @@ pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:Asset
     }
     finish_prepared_home(assets, tile).await
 }
+mod foreground;
+pub use foreground::{ForegroundRequest,prepare_character};
 /// Shared foreground preparation for a host which already owns an authenticated
 /// prepared home. This does not fetch another map or eagerly build its neighbours.
 pub async fn finish_prepared_home<A: AssetSource>(assets: &A, tile: sop_world::tile_job::PreparedTile) -> Result<(Mvp, sop_world::tile_job::PreparedTile)> {
+    #[cfg(not(target_arch="wasm32"))]
+    let request=ForegroundRequest::Detailed{character:0};
+    #[cfg(target_arch="wasm32")]
+    let request=ForegroundRequest::PortableCanonical;
+    finish_prepared_home_with_foreground(assets,tile,request).await
+}
+/// Explicit host contract; unsupported detailed assets fail before publication.
+pub async fn finish_prepared_home_with_foreground<A: AssetSource>(assets:&A,tile:sop_world::tile_job::PreparedTile,request:ForegroundRequest)->Result<(Mvp,sop_world::tile_job::PreparedTile)>{
     let mut avatar = Model::decode(&assets.read("figures.glb").await?, true)?;
     avatar
         .prepare_actions()
@@ -196,37 +206,15 @@ pub async fn finish_prepared_home<A: AssetSource>(assets: &A, tile: sop_world::t
     let traffic_bodies = Some(Arc::new(
         sop_world::models::traffic::PreparedTrafficBodies::decode(&car_bytes)?,
     ));
-    #[cfg(not(target_arch = "wasm32"))]
-    let formed_hatch = Some(Model::prepare_formed_hatch(
-        &car_bytes,
-        &assets.read("hatch-street.glb").await?,
-    )?);
-    #[cfg(target_arch = "wasm32")]
-    let formed_hatch = None;
-    #[cfg(not(target_arch = "wasm32"))]
-    let (detailed_avatar, driver_seats) = {
-        use sop_world::models::avatar::{
-            AvatarAppearance, AvatarChoice, AvatarDriverSeats, PreparedAvatar,
-        };
-        let choice = AvatarChoice::new(0)?;
-        let avatar = PreparedAvatar::prepare(
-            choice,
-            &assets
-                .read(&format!("rocketbox/{}.glb", choice.id()))
-                .await?,
-            &assets.read("rocketbox/clips.bin").await?,
-            &assets.read("rocketbox/actions.bin").await?,
-            AvatarAppearance {
-                look: None,
-                outfit: 0,
-            },
-        )
-        .context("native detailed foreground avatar")?;
-        let seats = AvatarDriverSeats::prepare(&assets.read("car-drivers.glb").await?)?;
-        (Some(avatar), Some(seats))
+    let (formed_hatch,detailed_avatar,driver_seats)=match request {
+        ForegroundRequest::PortableCanonical=>(None,None,None),
+        ForegroundRequest::Detailed{character}=>{
+            let formed=Model::prepare_formed_hatch(&car_bytes,&assets.read("hatch-street.glb").await?)?;
+            let detailed=prepare_character(assets,character).await?;
+            let seats=sop_world::models::avatar::AvatarDriverSeats::prepare(&assets.read("car-drivers.glb").await?)?;
+            (Some(formed),Some(detailed),Some(seats))
+        }
     };
-    #[cfg(target_arch = "wasm32")]
-    let (detailed_avatar, driver_seats) = (None, None);
     let mvp = Mvp {
         world: tile.world.clone(),
         avatar,

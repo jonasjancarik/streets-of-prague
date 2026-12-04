@@ -17,6 +17,7 @@ export async function observeSourceWorld(page,out,record){
  if(state.source_materials.requested){
   assert(state.source_materials.ready,'Source HDR target not current');
   assert(state.source_materials.draws.world_draws>0,'actual Source world not drawn through HDR');
+  if(state.source_materials.actor_contract==='detailed'){assert(state.source_materials.detailed_gpu_ready&&state.source_materials.detailed.pose_ready,'actual detailed Source actor bank not ready');assert(state.source_materials.detailed.registration>=100000&&state.source_materials.detailed.registration<=999999,'formed Source registration lost');}
   assert(state.streaming.material_gpu_charge>0&&state.streaming.material_cpu_bytes>0,'Source material owner missing its prepaid invoice');
  }
  assert(state.game.distance_driven>first.game.distance_driven+90);
