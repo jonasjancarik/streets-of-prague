@@ -44,7 +44,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<[[f64;2];2]>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -63,6 +63,7 @@ pub struct StreamView {
     pub support_target: Option<[f64;2]>,
 }
 pub struct Streaming {
+    pub(crate) spray:Option<crate::native_spray::State>,
     pub(crate) umbrellas:Option<crate::native_umbrellas::State>,
     local_mist:std::cell::RefCell<local_mist::State>,
     shadow_interest:std::sync::Mutex<Option<sun_shadows::ShadowInterest>>,
@@ -433,7 +434,7 @@ impl Streaming {
             cpu_bytes: cpu_budget(r2),
             // Prepaid independent post actor buffers; tile GPU budget remains
             // a tile cache envelope, not an all-renderer memory guarantee.
-            gpu_bytes: 512 * 1024 * 1024 - sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize - sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize - sop_render::lamp_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::sun_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize-sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize,
+            gpu_bytes: 512 * 1024 * 1024 - sop_render::spray::GPU_ALLOWANCE_BYTES as usize - sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize - sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize - sop_render::lamp_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::sun_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize-sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize,
         })?;
         let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
         let map_scope=if physics {
@@ -466,7 +467,7 @@ impl Streaming {
         let tram_coordinators_charge=if static_tram_request==sop_world::static_tram::Request::Requested{Some(cache.reserve_temporary_cpu(crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES).ok_or_else(||anyhow::anyhow!("static tram coordinator cache budget"))?)}else{None};
         let shelter_effects=crate::native_shelter_effects::State::new(&cache,&index)?;
         Ok(Self {
-            umbrellas:None,
+            umbrellas:None,spray:None,
             shadow_interest:std::sync::Mutex::new(None),
             local_mist:std::cell::RefCell::new(local_mist::State::new()?),
             rider_support:None,
