@@ -246,6 +246,7 @@ pub struct State {
     parts: [Vec<Model>; 11],
     pub models: Vec<Model>,
     pub pools: Vec<Pool>,
+    pub pool_rows:Vec<u32>,
     pub glows: Vec<Glow>,
     pub counts: [u32; 11],
     pub banners:Vec<sop_world::models::lamp_banners::Banner>,
@@ -354,7 +355,7 @@ impl State {
             placed: Vec::new(),
             parts: std::array::from_fn(|_| Vec::new()),
             models: Vec::new(),
-            pools: Vec::new(),
+            pools: Vec::new(),pool_rows:Vec::new(),
             glows: Vec::new(),
             counts: [0; 11],
             banners:Vec::new(),
@@ -392,7 +393,7 @@ impl State {
             placed: reserve(MAX_NEAR)?,
             parts,
             models: reserve(28080)?,
-            pools: reserve(6000)?,
+            pools: reserve(6000)?,pool_rows:reserve(6000)?,
             glows: reserve(8000)?,
             counts: [0; 11],
             banners:reserve(sop_world::models::lamp_banners::CAPACITY)?,
@@ -421,7 +422,7 @@ impl State {
             + s.rail_heights.capacity() * size_of::<(u32, Option<Option<f64>>)>()
             + s.placed.capacity() * size_of::<Placed>()
             + (s.models.capacity() + s.parts.iter().map(Vec::capacity).sum::<usize>()) * 64
-            + s.pools.capacity() * 48
+            + s.pools.capacity() * 48+s.pool_rows.capacity()*4
             + s.glows.capacity() * 32;
         ensure!(
             s.status.cpu_bytes <= 8 * 1024 * 1024,
@@ -818,7 +819,7 @@ impl State {
             self.status.work = work;
             self.last = Some((view, now_ms, revision, owners, street));
         }
-        self.pools.clear();
+        self.pools.clear();self.pool_rows.clear();
         for p in &self.placed {
             let row = p.row;
             #[cfg(feature="rapier-physics")] if self.post_is_down(row){continue;}
@@ -841,7 +842,7 @@ impl State {
             };
             let c = colour(&source.models, row);
             let strength = k.i as f32;
-            self.pools.push(Pool {
+            self.pool_rows.push(row.id);self.pools.push(Pool {
                 at: [
                     (row.point[0] + dir[0] * arm) as f32,
                     (-row.point[1] + dir[1] * arm) as f32,
@@ -888,6 +889,13 @@ impl State {
 }
 
 
+impl State{
+ pub(crate) fn shadow_origin(row:Row)->crate::native_lamp_shadows::LampOrigin{if row.id<crate::native_generated_lamps::FIRST{crate::native_lamp_shadows::LampOrigin::Survey(row.id)}else{crate::native_lamp_shadows::LampOrigin::Generated(row.point.map(f64::to_bits),row.kind)}}
+ pub(crate) fn visit_shadow_posts(&self,mut visit:impl FnMut(u32,crate::native_lamp_shadows::LampOrigin,[f64;2],f64)){for p in &self.placed{if !matches!(p.row.kind,0|2|3){continue;}#[cfg(feature="rapier-physics")]if self.post_is_down(p.row){continue;}visit(p.row.id,Self::shadow_origin(p.row),p.row.point,p.z);}}
+
+}
+
 #[cfg(all(test,feature="rapier-physics"))]
 #[path="native_street_lamps/posts_tests.rs"]
 mod posts_tests;
+

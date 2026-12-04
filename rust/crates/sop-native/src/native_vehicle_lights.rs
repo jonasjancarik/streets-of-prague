@@ -28,6 +28,8 @@ pub struct Body {
     below: f64,
     length: f64,
     width: f64,
+    height:f64,
+    shaped:bool,
     speed: f64,
     loose: bool,
     two: bool,
@@ -88,6 +90,8 @@ impl Body {
             below,
             length: d.length,
             width: d.width,
+            height:d.height,
+            shaped:!two&&d.height<1.7&&!matches!(car.body_key(),"truck"|"artic"|"bus"|"minibus"|"fire"|"garbage"),
             speed: car.speed(),
             loose: matches!(mode, Mode::Loose),
             two,
@@ -138,6 +142,7 @@ pub struct State {
     ids: Vec<u64>,
     pub pools: Vec<Pool>,
     pub glows: Vec<Glow>,
+    pub pool_owners:Vec<Key>,
     pub status: Status,
 }
 fn reserve<T>(n: usize) -> Result<Vec<T>> {
@@ -157,13 +162,14 @@ impl State {
             ids: reserve(MAX_BODIES)?,
             pools: reserve(MAX_POOLS)?,
             glows: reserve(MAX_GLOWS)?,
+            pool_owners:reserve(MAX_POOLS)?,
             status: Status::default(),
         };
         s.status.cpu_bytes = size_of::<Self>()
             + s.bodies.capacity() * size_of::<Body>()
             + s.ids.capacity() * 8
             + s.pools.capacity() * 48
-            + s.glows.capacity() * 32;
+            + s.glows.capacity() * 32+s.pool_owners.capacity()*size_of::<Key>();
         ensure!(
             s.status.cpu_bytes <= 2 * 1024 * 1024,
             "vehicle light fixed CPU kit"
@@ -173,7 +179,7 @@ impl State {
     pub fn begin(&mut self) {
         self.bodies.clear();
         self.ids.clear();
-        self.pools.clear();
+        self.pools.clear();self.pool_owners.clear();
         self.glows.clear();
         let bytes = self.status.cpu_bytes;
         let frame = self.status.frame;
@@ -198,6 +204,7 @@ impl State {
         self.bodies.push(b);
         Ok(())
     }
+    pub fn shadow_bodies(&self,mut visit:impl FnMut(Key,[f64;2],f64,[f64;2],f64,f64,bool)){for b in &self.bodies{let halves=if b.two{[-0.38*b.length,-0.1*b.width]}else{[b.length*0.5*if b.shaped{-1.}else{1.},b.width*0.5]};visit(b.key,b.point,b.heading,halves,b.ground,if b.two{1.1f64.min(b.height*0.7)}else{b.height},b.two&&!b.loose);}}
     pub fn samples(&self) -> [Option<Sample>; 8] {
         let mut out = [None; 8];
         for (o, b) in out.iter_mut().zip(&self.bodies) {
@@ -291,7 +298,7 @@ impl State {
                         up as f32,
                     ],
                 });
-                self.status.high += usize::from(high);
+                self.pool_owners.push(b.key);self.status.high += usize::from(high);
             };
             if heads == 0 {
                 add(

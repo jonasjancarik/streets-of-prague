@@ -1,0 +1,293 @@
+//! Same actual source actors/support/pool rows as the current Native picture.
+use crate::{
+    App,
+    native_lamp_shadows::{Key, State},
+};
+use anyhow::{Context as _, Result, ensure};
+fn person(
+    state: &mut State,
+    view: crate::native_street_lamps::View,
+    key: Key,
+    point: [f64; 2],
+    heading: f64,
+    ground: Option<f64>,
+    lying: bool,
+) -> Result<()> {
+    if (point[0] - view.point[0]).abs() > view.radius
+        || (point[1] - view.point[1]).abs() > view.radius
+    {
+        return Ok(());
+    }
+    let Some(ground) = ground.filter(|h| h.is_finite()) else {
+        state.pending += 1;
+        return Ok(());
+    };
+    state.push(
+        key,
+        point,
+        heading,
+        if lying { [0.8, -0.25] } else { [0.15, -0.22] },
+        ground,
+        if lying { 0.3 } else { 1.75 },
+    )
+}
+impl App {
+    pub(super) fn update_lamp_shadows(&mut self) -> Result<()> {
+        let Some(state) = self.lamp_shadows.as_mut() else {
+            return Ok(());
+        };
+        state.prepared = false;
+        let (Some(source), Some(view), Some(input), Some(mvp), Some(gpu)) = (
+            self.street_lamp_source.as_ref(),
+            self.street_lamps.view,
+            self.street_lamps.input,
+            self.mvp.as_ref(),
+            self.gpu.as_mut(),
+        ) else {
+            return Ok(());
+        };
+        if !gpu.renderer.street_lamps_ready() || self.street_lamps.error.is_some() {
+            return Ok(());
+        }
+        ensure!(
+            source.survey.owns(&mvp.world.index),
+            "Source lamp blockers current map"
+        );
+        let level = self.options.lamp_shadows;
+        state.begin(self.scene_epoch, &mvp.world.index, level)?;
+        let active = level > 0 && self.lighting_state.is_some_and(|s| s.dark > 0.005);
+        if active {
+            let mut failure = None;
+            self.street_lamps
+                .vehicles
+                .shadow_bodies(|key, p, h, halves, ground, tall, _| {
+                    if failure.is_none() {
+                        failure = state
+                            .push(Key::Vehicle(key), p, h, halves, ground, tall)
+                            .err();
+                    }
+                });
+            if let Some(error) = failure {
+                return Err(error);
+            }
+            state.pending += self.street_lamps.vehicles.status.pending;
+            if level == 3 {
+                if let Some(crowd) = &self.city_crowd {
+                    for p in crowd.poses() {
+                        person(
+                            state,
+                            view,
+                            Key::Person(p.id),
+                            [p.x, p.y],
+                            p.h,
+                            Some(p.height),
+                            matches!(p.state, sop_core::crowd::State::Down),
+                        )?;
+                    }
+                }
+                if let Some(police) = &self.police.owner {
+                    for p in police.contact_officers() {
+                        person(
+                            state,
+                            view,
+                            Key::Person(p.id()),
+                            p.actor.point,
+                            p.actor.heading,
+                            p.support.height,
+                            p.state.down > 0.,
+                        )?;
+                    }
+                }
+                if let Some(fire) = &self.fire.owner {
+                    for p in fire.crew() {
+                        if !p.policy.gone {
+                            person(
+                                state,
+                                view,
+                                Key::Person(p.id()),
+                                p.policy.point,
+                                p.policy.heading,
+                                p.support.height,
+                                p.policy.down > 0.,
+                            )?;
+                        }
+                    }
+                }
+                if let Some(medical) = &self.medical.owner {
+                    for p in medical.crew() {
+                        if !p.policy.gone {
+                            person(
+                                state,
+                                view,
+                                Key::Person(p.id()),
+                                p.policy.point,
+                                p.policy.heading,
+                                p.support.height,
+                                p.policy.down > 0.,
+                            )?;
+                        }
+                    }
+                }
+                if let Some(inspector) = &self.police.inspector
+                    && inspector.core.delay <= 0.
+                    && let (Some(id), Some(p)) = (inspector.id(), inspector.core.person.as_ref())
+                {
+                    person(
+                        state,
+                        view,
+                        Key::Person(id),
+                        p.point,
+                        p.heading,
+                        inspector.support.height,
+                        p.down > 0.,
+                    )?;
+                }
+                if !self.game.driving
+                    && self.game.boarding.play.is_none()
+                    && !self.tram_service.active()
+                    && !self.bus_service.active()
+                    && !self.funicular.active()
+                    && !self.ferries.active()
+                    && !self.boats.active()
+                    && !self.metro_trip.active()
+                {
+                    let w = &self.game.walker;
+                    person(
+                        state,
+                        view,
+                        Key::Walker,
+                        [w.x, w.y],
+                        w.h,
+                        self.game.walker_support.height,
+                        w.down > 0.,
+                    )?;
+                }
+                let mut failure = None;
+                self.street_lamps
+                    .vehicles
+                    .shadow_bodies(|key, p, h, _, ground, _, rider| {
+                        if rider && failure.is_none() {
+                            failure = state
+                                .push(
+                                    Key::Rider(key),
+                                    [p[0] - h.cos() * 0.15, p[1] - h.sin() * 0.15],
+                                    h,
+                                    [0.15 * 1.3, -0.22],
+                                    ground + 0.75,
+                                    0.9,
+                                )
+                                .err();
+                        }
+                    });
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+                for p in &self.street_lamps.trams.shadows {
+                    state.push(
+                        Key::Tram(p.id, p.part),
+                        p.point,
+                        p.heading,
+                        [sop_core::trams::SECTION / 2., 1.2],
+                        p.ground,
+                        3.2,
+                    )?;
+                }
+                state.pending += self.street_lamps.trams.status.pending;
+                let mut failure = None;
+                self.street_lamps.visit_shadow_posts(|row, origin, p, z| {
+                    if failure.is_none() {
+                        failure = state
+                            .push(Key::Lamp { row, origin }, p, 0., [0.15, 0.15], z, 6.)
+                            .err();
+                    }
+                });
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+                if let Some(stream) = &self.streaming {
+                    stream.visit_lamp_shadow_posts(
+                        self.scene_epoch,
+                        &self.physics,
+                        |key, p, z| {
+                            if (p[0] - view.point[0]).hypot(p[1] - view.point[1])
+                                < view.radius + 0.18
+                            {
+                                state.push(key, p, 0., [0.18, 0.18], z, 6.)?;
+                            }
+                            Ok(())
+                        },
+                    )?;
+                }
+            }
+        }
+        state.finish_blocks();
+        for (i, pool) in self.street_lamps.pools.iter().enumerate() {
+            let skip = self
+                .street_lamps
+                .pool_rows
+                .get(i)
+                .and_then(|row| state.lamp(*row));
+            state.pool(pool, skip)?;
+        }
+        ensure!(
+            self.street_lamps.vehicles.pool_owners.len() == self.street_lamps.vehicles.pools.len(),
+            "Source lamp vehicle pool identities"
+        );
+        for (pool, owner) in self
+            .street_lamps
+            .vehicles
+            .pools
+            .iter()
+            .zip(&self.street_lamps.vehicles.pool_owners)
+        {
+            state.pool(pool, state.owner(Key::Vehicle(*owner)))?;
+        }
+        for pool in &self.street_lamps.trams.pools {
+            state.pool(pool, None)?;
+        }
+        let render = gpu
+            .renderer
+            .street_lamp_status()
+            .context("Source lamp shadow current light bank")?;
+        if render.police_spots > 0 {
+            let spot = self
+                .police
+                .air_spot
+                .context("Source lamp shadow actual helicopter spot")?;
+            state.pool(
+                &sop_render::street_lamps::police_searchlight_pool(spot)?,
+                None,
+            )?;
+        }
+        ensure!(
+            state.picks.len() == render.pools,
+            "Source lamp shadow whole current pool order"
+        );
+        if state.pending > 0 {
+            return Ok(());
+        }
+        gpu.renderer.stage_street_lamp_shadows(
+            &source.models,
+            state.bank.blocks(),
+            &state.picks,
+            state.bank.truncated,
+            level,
+        )?;
+        let eye = if !self.photo.active() && self.game.view != sop_core::play::View::Overhead {
+            self.camera.map(|c| {
+                let dx = c.target[0] - c.eye[0];
+                let dy = c.eye[2] - c.target[2];
+                (c.eye, [dx, dy])
+            })
+        } else {
+            None
+        };
+        self.street_lamps.input = Some(input.with_shadows(level, eye)?);
+        state.prepared = true;
+        ensure!(
+            state.current(self.scene_epoch, &mvp.world.index),
+            "Source lamp shadow epoch/map publication"
+        );
+        Ok(())
+    }
+}

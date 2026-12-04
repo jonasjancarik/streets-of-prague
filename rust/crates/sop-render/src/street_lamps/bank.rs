@@ -1,4 +1,4 @@
-use super::Input;
+use super::{Input,Model,Pool,Glow};
 use crate::{Renderer, diagnostics::DrawStats, source_scene::SCENE_FORMAT};
 use anyhow::{Context, Result, ensure};
 use sop_world::models::street_lamps::Prepared;
@@ -14,24 +14,6 @@ pub const MAX_MODELS: usize = 7 * 4000 + 4 * 20;
 pub const MAX_POOLS: usize = 6000;
 pub const MAX_GLOWS: usize = 8000;
 pub const MAX_CABLE_VERTICES: usize = 800 * 2 * 5 * 2;
-#[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct Model {
-    pub matrix: [[f32; 4]; 4],
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct Pool {
-    pub at: [f32; 4],
-    pub shape: [f32; 4],
-    pub colour: [f32; 4],
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct Glow {
-    pub at: [f32; 4],
-    pub colour: [f32; 4],
-}
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
     pub cable_vertices: usize,
@@ -45,6 +27,7 @@ pub struct Status {
     pub gathers: u64,
     pub on: f32,
     pub shadow_level: u8,
+    pub shadow_blocks:usize,pub shadow_source_truncated:usize,pub shadow_uploaded_sequence:u64,
     pub vehicle_pools: usize,
     pub vehicle_glows: usize,
     pub tram_pools: usize,
@@ -70,7 +53,8 @@ pub(crate) struct Ready {
     cables: wgpu::Buffer,
     cable_pipeline: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
-    pool_binds: [wgpu::BindGroup; 2],
+    pool_binds: [wgpu::BindGroup; 4],
+    shadows:crate::lamp_shadows::Upload,
     opaque: wgpu::RenderPipeline,
     close: wgpu::RenderPipeline,
     panes: wgpu::RenderPipeline,
@@ -217,7 +201,7 @@ impl Ready {
         for (layer, t) in maps.textures.iter().enumerate() {
             let view = t.create_view(&Default::default());
             let mut p = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Source low/high additive pools shadow0"),
+                label: Some("Source low/high/open/near additive pools"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     depth_slice: None,
@@ -230,6 +214,7 @@ impl Ready {
                 ..Default::default()
             });
             if self.status.on > 0.005 && self.status.pools > 0 {
+                if layer==3{if !r.street_lamps.as_ref().is_some_and(|s|s.status.shadow_level>=2){continue;}p.set_viewport(0.,0.,(super::SIZE/2)as f32,(super::SIZE/2)as f32,0.,1.);}
                 p.set_pipeline(&self.pool);
                 p.set_bind_group(0, &self.pool_binds[layer], &[]);
                 p.draw(0..6, 0..self.status.pools as u32);
@@ -429,9 +414,11 @@ impl Renderer {
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Source pool independent attachments layout"),
                 entries: &[
-                    entry(0, false, 32, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                    entry(0, false, 64, wgpu::ShaderStages::VERTEX_FRAGMENT),
                     entry(1, true, 48, wgpu::ShaderStages::VERTEX),
-                    entry(2, false, 16, wgpu::ShaderStages::VERTEX),
+                    entry(2, false, 16, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                    entry(3,true,32,wgpu::ShaderStages::FRAGMENT),
+                    entry(4,true,48,wgpu::ShaderStages::VERTEX),
                 ],
             });
         let pool_binds = std::array::from_fn(|layer| {
@@ -458,6 +445,8 @@ impl Renderer {
                         binding: 2,
                         resource: layer.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry{binding:3,resource:shared.lamps.blocks.as_entire_binding()},
+                    wgpu::BindGroupEntry{binding:4,resource:shared.lamps.picks.as_entire_binding()},
                 ],
             })
         });
@@ -471,8 +460,8 @@ impl Renderer {
         let pool_module = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Source pool shadow0"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("pools.wgsl").into()),
+                label: Some("Source authored pool occlusion0..3"),
+                source: wgpu::ShaderSource::Wgsl(format!("{}\n{}",include_str!("pools.wgsl"),include_str!("shadow_cover.wgsl")).into()),
             });
         let pool = self
             .device
@@ -550,7 +539,7 @@ impl Renderer {
             cables,
             cable_pipeline,
             bind,
-            pool_binds,
+            pool_binds,shadows:crate::lamp_shadows::Upload::new()?,
             opaque,
             close,
             panes,
@@ -692,7 +681,7 @@ impl Renderer {
             frame,
             gathers: gather,
             on: input.uniform.control[1],
-            shadow_level: 0,
+            shadow_level: 0,shadow_blocks:0,shadow_source_truncated:0,shadow_uploaded_sequence:0,
             vehicle_pools: 0,
             vehicle_glows: 0,
             tram_pools: 0,
@@ -800,8 +789,7 @@ impl Renderer {
         ensure!(s.source.identity().same(&source.identity())&&s.status.frame>0&&s.tram_frame==s.status.frame&&s.status.police_spots==0,"police searchlight current frame/owner");
         let Some(spot)=spot else{return Ok(());};
         ensure!(spot.origin.into_iter().chain(spot.target).all(f64::is_finite)&&s.status.pools<MAX_POOLS,"actual police searchlight bounds/capacity");
-        fn linear(v:f64)->f32{if v<=0.04045{(v/12.92)as f32}else{((v+0.055)/1.055).powf(2.4)as f32}}
-        let pool=Pool{at:[spot.target[0]as f32,-spot.target[1]as f32,spot.target[2]as f32,4.],shape:[(spot.origin[0]-spot.target[0])as f32,-(spot.origin[1]-spot.target[1])as f32,9.,9.],colour:[2.4,linear(243./255.)*2.4,linear(214./255.)*2.4,0.]};
+        let pool=police_searchlight_pool(spot)?;
         let s=self.street_lamps.as_mut().unwrap();self.queue.write_buffer(&s.pools,(s.status.pools*48)as u64,bytemuck::bytes_of(&pool));s.status.pools+=1;s.status.police_spots=1;s.status.uploads+=48;Ok(())
     }
     pub fn original_hatch_light_mount(
@@ -827,7 +815,7 @@ impl Renderer {
     }
     pub fn street_banner_status(&self)->Option<BannerStatus>{self.street_lamps.as_ref().map(|s|s.banners.status())}
     pub fn street_lamp_status(&self) -> Option<Status> {
-        self.street_lamps.as_ref().map(|s| s.status)
+        self.street_lamps.as_ref().map(|s| {let mut status=s.status;status.shadow_uploaded_sequence=s.shadows.flushed();status})
     }
     pub fn street_lamp_gpu_bytes(&self) -> u64 {
         self.street_lamps.as_ref().map_or(0, |s| {
@@ -869,3 +857,13 @@ mod tests {
         }
     }
 }
+
+impl Renderer{
+ pub fn stage_street_lamp_shadows(&mut self,source:&Prepared,blocks:&[crate::lamp_shadows::Block],picks:&[crate::lamp_shadows::Pick],truncated:usize,level:u8)->Result<()>{
+  ensure!(level<=3,"Source lamplight shadow level");let s=self.street_lamps.as_ref().context("Source lamplight model owner")?;s.check(self)?;ensure!(std::ptr::eq(s.source.as_ref(),source)&&picks.len()==s.status.pools,"Source lamplight same pool/model owner");let s=self.street_lamps.as_mut().unwrap();s.shadows.stage(blocks,picks,[s.status.frame,s.vehicle_frame,s.tram_frame])?;s.status.shadow_blocks=s.shadows.count();s.status.shadow_source_truncated=truncated;s.status.shadow_level=level;Ok(())
+ }
+ pub(crate) fn check_street_lamp_shadows(&self,level:f32)->Result<()>{let s=self.street_lamps.as_ref().context("Source lamplight current bank")?;ensure!(level==f32::from(s.status.shadow_level)&&s.shadows.current([s.status.frame,s.vehicle_frame,s.tram_frame],s.status.pools),"Source lamplight current pool/vehicle/tram frame mismatch");Ok(())}
+ pub(crate) fn flush_street_lamp_shadows(&self)->(u64,u64){self.street_lamps.as_ref().map_or((0,0),|s|s.shadows.flush(&self.queue,&self.shared_atmosphere.as_ref().unwrap().lamps))}
+}
+
+pub fn police_searchlight_pool(spot:crate::police_air::Spot)->Result<Pool>{ensure!(spot.origin.into_iter().chain(spot.target).all(f64::is_finite),"Source searchlight actual pose");fn linear(v:f64)->f32{if v<=0.04045{(v/12.92)as f32}else{((v+0.055)/1.055).powf(2.4)as f32}}let out=Pool{at:[spot.target[0]as f32,-spot.target[1]as f32,spot.target[2]as f32,4.],shape:[(spot.origin[0]-spot.target[0])as f32,-(spot.origin[1]-spot.target[1])as f32,9.,9.],colour:[2.4,linear(243./255.)*2.4,linear(214./255.)*2.4,(spot.origin[2]-spot.target[2])as f32]};ensure!(out.at.into_iter().chain(out.shape).chain(out.colour).all(f32::is_finite),"Source searchlight f32");Ok(out)}
