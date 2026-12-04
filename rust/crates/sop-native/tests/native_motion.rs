@@ -18,6 +18,47 @@ impl Ground for Flat {
         false
     }
 }
+#[test]
+fn actual_source_frame_survives_contacts_but_never_authorizes_zero_or_foreign_steps() {
+    let mut motion = NativeMotion::new(Default::default()).unwrap();
+    assert!(motion.retain_source_frame(1).is_err());
+    assert!(!motion.advance_loose_guarded(&Flat, 0., false).unwrap());
+    assert!(motion.retain_source_frame(1).is_err());
+    let graph = DriveGraph::default();
+    let ids = CityIds::new(graph.budget(), 8).unwrap();
+    let mut traffic = TrafficHost {
+        retired: None,
+        traffic: Traffic::new(&graph, ids, Default::default()).unwrap(),
+        order: Vec::new(),
+        standing: Vec::new(),
+    };
+    let mut game = Game::default();
+    assert!(motion.advance_loose_guarded(&Flat, 1. / 60., false).unwrap());
+    let frame = motion.retain_source_frame(1).unwrap();
+    let stamp = motion.source_frame_stamp().unwrap();
+    assert!(motion.completed_source_frame(&frame, 1).is_err(), "late consumer before real contacts");
+    motion.collide(&mut game, &mut traffic, &Flat).unwrap();
+    assert_eq!(motion.source_frame_stamp(), None, "pre-snapshot accessor is intentionally closed");
+    assert!(motion.completed_source_frame(&frame, 1).is_err(), "standing pass is still pending");
+    motion.collide_standing(&mut game, &mut traffic, &Flat).unwrap();
+    // Same non-Clone token is moved through the held tail; a view/recovery's
+    // zero-dt work cannot fabricate a new Source frame or erase the real one.
+    let mut held = Some(frame);
+    assert!(!motion.advance_loose_guarded(&Flat, 0., false).unwrap());
+    assert!(motion.retain_source_frame(1).is_err());
+    let frame = held.take().unwrap();
+    assert_eq!(motion.completed_source_frame(&frame, 1).unwrap(), stamp);
+    assert!(motion.completed_source_frame(&frame, 2).is_err());
+    let mut foreign = NativeMotion::new(Default::default()).unwrap();
+    foreign.advance_loose_guarded(&Flat, 1. / 60., false).unwrap();
+    foreign.finish_frame_without_contacts().unwrap();
+    assert!(foreign.completed_source_frame(&frame, 1).is_err());
+    assert_eq!(motion.collide(&mut game, &mut traffic, &Flat), Err(Error::Sequence));
+    motion.advance_loose_guarded(&Flat, 1. / 60., false).unwrap();
+    motion.finish_frame_without_contacts().unwrap();
+    assert!(motion.completed_source_frame(&frame, 1).is_err(), "old frame cannot authorize a later Fires tick");
+    eprintln!("actual Source-frame token={}B optional={}B; one real car+standing pass, zero-dt/foreign/stale refusal PASS", std::mem::size_of_val(&frame), std::mem::size_of::<Option<SourceFrame>>());
+}
 struct TrafficHost {
     retired:Option<CityActorId>,
     traffic: Traffic,

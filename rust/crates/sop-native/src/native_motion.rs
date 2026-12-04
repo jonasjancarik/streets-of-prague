@@ -27,6 +27,15 @@ use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
+/// A real advanced Source frame retained beyond the pre-snapshot/contact pass.
+/// Private ownership and generation prevent a zero-step, foreign or later
+/// frame from authorizing late Fires. This is not a second movement credit.
+#[derive(Debug)]
+pub(crate) struct SourceFrame {
+    owner: Arc<AtomicU64>,
+    generation: u64,
+    epoch: u32,
+}
 #[path = "native_motion_reservations.rs"]
 #[allow(
     dead_code,
