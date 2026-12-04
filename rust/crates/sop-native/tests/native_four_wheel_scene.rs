@@ -340,7 +340,8 @@ fn actual_cold_scene(class: FourWheelClass, variant: Option<&str>) {
         variant
     );
     assert_eq!(c.prepared.game.car.damage_state().unwrap().broken(), 7);
-    assert_eq!(Some(serde_json::to_value(c.prepared.game.car.damage_state().unwrap().blows()).unwrap()),raw.field_value(&["car","blows"]).unwrap(),"prepared same leased body retains the genuine Source blows");
+    let expected_blows:Vec<sop_core::damage::Blow>=serde_json::from_str(raw.field_raw(&["car","blows"]).unwrap().unwrap().get()).unwrap();
+    assert_eq!(c.prepared.game.car.damage_state().unwrap().blows(),expected_blows.as_slice(),"prepared same leased body retains the genuine Source numeric blows");
     if class==FourWheelClass::Taxi{assert!(!c.prepared.game.car.damage_state().unwrap().blows().is_empty());}
     assert!(c.traffic.agents().is_empty());
     assert!(Arc::ptr_eq(&c.near_source, &a.near));
