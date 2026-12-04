@@ -25,7 +25,9 @@ fn police_source_restore_uses_one_draw_real_livery_ram_and_lossless_selected_aut
   let snapshot=Session::snapshot_owned_four_wheel(123.,&game,&progress(),super::super::four_wheel::Descriptor{key:91,class:FourWheelClass::Police,paint:source_paint}).unwrap();
   let job=session.begin(index(),snapshot,Some("hand:2".into())).unwrap();let done=job.run();assert!(done.result.is_ok(),"{:?}",done.result.as_ref().err());assert!(session.finish(done).0);
   let captured=session.source_data().unwrap();assert_eq!(captured.field_value(&["car","variant"]).unwrap(),Some(serde_json::Value::Null));
-  assert_eq!(captured.field_value(&["car","paint"]).unwrap(),Some(serde_json::json!(source_paint)));assert_eq!(captured.field_value(&["car","ram"]).unwrap(),ram.then_some(serde_json::json!(true)));
+  assert_eq!(captured.field_value(&["car","paint"]).unwrap(),Some(serde_json::json!(source_paint)));let captured_ram=captured.field_value(&["car","ram"]).unwrap();
+  assert!(captured_ram.as_ref().is_none_or(serde_json::Value::is_boolean),"Source RAM remains an optional boolean");
+  assert_eq!(captured_ram.and_then(|v|v.as_bool()).unwrap_or(false),ram,"compatible explicit false and absence both retain the actual unarmoured body");
   assert_eq!(captured.field_raw(&["car","future"]).unwrap().unwrap().get(),data.field_raw(&["car","future"]).unwrap().unwrap().get());
   assert_eq!(super::super::damage::read(captured).unwrap().blows(),game.car.damage_state().unwrap().blows());
   assert_eq!(persistence::encode(&data).unwrap(),raw);assert_eq!(budget.usage().bytes,0);
