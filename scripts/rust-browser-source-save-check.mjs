@@ -21,8 +21,8 @@ export async function observeSourceSaves(page,carRaw,braked,exited){
  const augmented={...JSON.parse(carRaw),opaque:{label:'Žluťoučký 🦊',keep:[1,null,true]}};
  await page.evaluate(raw=>__rust.importSource(raw),JSON.stringify(augmented));
  assert.deepEqual(JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000004))).opaque,augmented.opaque);
- const rejection=await page.evaluate(({footRaw,bad})=>{const before=JSON.stringify(__rust.status()),errors=[];
-  for(const changed of [{...JSON.parse(footRaw),v:999},{...JSON.parse(footRaw),area:'praha'},{...JSON.parse(footRaw),weather:{kind:'clear',fixed:false}}]){let error;try{__rust.importSource(JSON.stringify(changed));}catch(e){error=String(e);}if(!error)throw Error('unsupported save was accepted');errors.push(error);if(JSON.stringify(__rust.status())!==before)throw Error('failed import changed live state');}
+ const rejection=await page.evaluate(async({footRaw,bad})=>{const before=JSON.stringify(__rust.status()),errors=[];
+  for(const changed of [{...JSON.parse(footRaw),v:999},{...JSON.parse(footRaw),area:'praha'},{...JSON.parse(footRaw),weather:{kind:'clear',fixed:false}}]){let error;try{await __rust.importSource(JSON.stringify(changed));}catch(e){error=String(e);}if(!error)throw Error('unsupported save was accepted');errors.push(error);if(JSON.stringify(__rust.status())!==before)throw Error('failed import changed live state');}
   localStorage.setItem('save:'+bad,'corrupt-original');let protectedError;try{__rust.saveSlot(bad,1700000000005);}catch(e){protectedError=String(e);}if(!protectedError||localStorage.getItem('save:'+bad)!=='corrupt-original')throw Error('unreadable original slot was overwritten');
   return {newer_and_other_area_unchanged:true,corrupt_slot_preserved:true,errors};
  },{footRaw,bad:BAD});
