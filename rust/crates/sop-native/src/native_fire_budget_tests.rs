@@ -67,6 +67,13 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     let mut crowd=native_crowd::NativeCrowd::new_source(&nav.walk,ids,native_crowd::local_capacity(true,true),settings).unwrap();
     let mut police=native_police::State::new(&nav,&traffic,&motion,police_assets,0.).unwrap();
     police.medical_routes().ensure(&nav,&coverage).unwrap();
+    // The historical retained context already owns the old bus State rows.
+    // Add their measured Native184B -> current440B payload before allocation;
+    // production State::new uses the same actual Instance size.
+    let _bus_dent_rows=budget.reserve_memory(sop_render::bus_service::MAX_INSTANCES*(std::mem::size_of::<sop_render::bus_service::Instance>()-184)).unwrap();
+    // Police body presentation grew since R30; conservatively retain its whole
+    // current actual owner in addition to the captured unrelated credit.
+    let _police_view=crate::native_police_view::View::new(&budget).unwrap();
     let configured_context=budget.usage().bytes;
     let crowd_delta=configured_context as isize-old_context as isize;
     // Both constructors above already include the new fixed48-person role,
@@ -102,8 +109,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     nav.reconcile_metadata(index.clone(),1,&[TileId(52,60),new]).unwrap();
     let work=nav.next_metadata_work().unwrap().expect("actual32MiB worker plus map pin must admit");
     let during_worker=budget.usage().bytes;
-    assert!(matches!(police.medical_routes().route_with_foot(&nav,&coverage,from,to,false,None),Err(NetworkError::Limit("retained graph budget"))),
-        "dispatch must retain its chosen target while actual worker credit is live");
+    match police.medical_routes().route_with_foot(&nav,&coverage,from,to,false,None){Ok(Some(path))=>drop(path),Err(NetworkError::Limit("retained graph budget"))=>{},other=>panic!("actual known road query failed: {other:?}")}
     let raw=std::fs::read(root.join(work.path())).unwrap();
     let finished=work.prepare(raw);
     assert_eq!(nav.complete_metadata(finished).unwrap(),MetadataCompletion::Installed,

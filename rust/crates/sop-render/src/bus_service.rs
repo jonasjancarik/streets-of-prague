@@ -475,10 +475,13 @@ impl Renderer {
             + size_of::<Fittings>()) as u64;
         let texture_bytes =
             texture_bytes(512, 64, RESIDENT_SETS * 2) + texture_bytes(256, 128, RESIDENT_SETS);
+        let retained = self.bus_service.as_ref().map_or(0, |b| b.frame.status.buffer_bytes + b.frame.status.texture_bytes);
+        let upload = (vertices.len() * 52).max(indices.len() * 4).max(512 * 64 * 4) as u64;
         ensure!(
-            buffer_bytes + texture_bytes <= GPU_LIMIT,
+            retained + buffer_bytes + texture_bytes + upload <= GPU_LIMIT,
             "bus family actual measured GPU budget"
         );
+        let source_shader = shader()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let vertices = crate::buffer_upload::create(
@@ -636,7 +639,7 @@ impl Renderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Source bus body/doors/captions"),
-                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+                source: wgpu::ShaderSource::Wgsl(source_shader.into()),
             });
         let opaque = pipeline(
             self,
@@ -802,6 +805,11 @@ impl Renderer {
             b.frame.status.actors = 0;
             b.frame.status.cockpit = None;
         }
+    }
+    /// Last successfully published body input for this exact City ID.
+    pub fn bus_draw_dents(&self, id: u64) -> Option<crate::city_cars::near::dents::Dents> {
+        self.bus_service.as_ref()?.frame.input.iter()
+            .find(|row| row.id == id && row.surface < 2).map(|row| row.dents)
     }
     pub fn buses_status(&self) -> Option<Status> {
         self.bus_service

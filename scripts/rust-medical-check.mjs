@@ -1,6 +1,7 @@
 // A real hurt person is supplied by the existing ordinary rider encounter.
 // This observer changes only controls, view, pause, E/X and normal save/menu UI.
 import assert from 'node:assert/strict';
+import {serviceDents} from './rust-service-dents-check.mjs';
 import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -158,7 +159,7 @@ export async function observeMedical(context,patient,validator){
  for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({handbrake:true},1);
  owned(s,id);assert(crewIds.every(id=>s.medical.runtime.crew.some(m=>same(m.id,id)&&m.chase>0)),'same crew did not begin genuine theft chase');
  for(const expected of['siren','off','lights']){s=await call({op:'pad_step',connected:true,focused:true,axes:[0,0,0,0],buttons:1<<11,triggers:[0,0],count:1});s=await call({op:'pad_step',connected:true,focused:true,axes:[0,0,0,0],buttons:0,triggers:[0,0],count:1});owned(s,id);assert.equal(s.medical.owned.beacon,expected,'ordinary pad X beacon cycle changed');}
- await shot('medical-owned-third','third');await shot('medical-owned-eye','eye');await shot('medical-owned-overhead','overhead');
+ await shot('medical-owned-third','third');s=await shot('medical-owned-eye','eye');serviceDents(s,s.medical.owned.draw_dents);await shot('medical-owned-overhead','overhead');
  const continuation=await observeMedicalOwned(context,validator);
  return{...continuation,clinical:outcome,patient,crew:crewIds,source_timers:'one shared Source prefix'};
 }
