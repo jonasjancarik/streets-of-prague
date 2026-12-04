@@ -83,6 +83,7 @@ pub struct Receipt<'a> {
     courier_done: Option<f64>,
     tour_done: Option<f64>,
     fetch_done: Option<f64>,
+    wreck_done: Option<f64>,
 }
 impl<'a> Receipt<'a> {
     pub fn scope(&self) -> &Scope {
@@ -115,6 +116,7 @@ impl<'a> Receipt<'a> {
     pub fn fetch_done(&self) -> Option<f64> {
         self.fetch_done
     }
+    pub fn wreck_done(&self) -> Option<f64> { self.wreck_done }
 }
 /// Must resolve the actual SAME live car body, even when it is no longer driven.
 /// Unknown/missing body is a typed error, never a false burnt shortcut.
@@ -247,7 +249,7 @@ impl NativeMissionRuntime {
         if !present
             && self
                 .plan()
-                .is_some_and(|p| p.family() == core::Family::Fetch)
+                .is_some_and(|p| matches!(p.family(), core::Family::Fetch | core::Family::Wreck))
         {
             Err(Error::Unready("actual existing-car Fetch provider"))
         } else {
@@ -430,6 +432,11 @@ impl NativeMissionRuntime {
     pub fn fetch_done(&self) -> Option<f64> {
         self.scheduler.fetch_done()
     }
+    pub fn wreck_done(&self) -> Option<f64> { self.scheduler.wreck_done() }
+    pub fn replace_wreck_after_stop(&mut self, done: Option<f64>) -> Result<(), Error> {
+        if self.sequence != 0 || self.awaiting { return Err(Error::Invalid("Wreck seed requires fresh stopped scope")); }
+        self.scheduler.replace_wreck_after_stop(done)
+    }
     pub fn owns_fetch_car(&self, key: Key) -> bool {
         self.fetch.owns(key)
     }
@@ -494,9 +501,9 @@ impl NativeMissionRuntime {
         self.dialog.current_line()
     }
     fn fetch_target(&self) -> Option<[f64; 2]> {
-        let plan = self.plan().filter(|p| p.family() == core::Family::Fetch)?;
+        let plan = self.plan().filter(|p| matches!(p.family(), core::Family::Fetch | core::Family::Wreck))?;
         match self.scheduler.active_step() {
-            Some(core::MissionStep::Fetch(core::FetchStep::Take)) => {
+            Some(core::MissionStep::Fetch(core::FetchStep::Take) | core::MissionStep::Wreck) => {
                 self.fetch.at().or(Some([plan.from().x, plan.from().y]))
             }
             Some(core::MissionStep::Fetch(core::FetchStep::Bring)) => {
@@ -522,10 +529,10 @@ impl NativeMissionRuntime {
                     Some(core::MissionStep::Passenger(step)) => {
                         self.passenger.demand_at(step, self.tour.at(p.from()))
                     }
-                    Some(core::MissionStep::Fetch(_)) | None => [p.from().x, p.from().y],
+                    Some(core::MissionStep::Fetch(_) | core::MissionStep::Wreck) | None => [p.from().x, p.from().y],
                 };
             }
-            if p.family() == core::Family::Fetch {
+            if matches!(p.family(), core::Family::Fetch | core::Family::Wreck) {
                 return self.fetch_target().unwrap_or([p.from().x, p.from().y]);
             }
             if p.family() == core::Family::Courier {
@@ -549,6 +556,7 @@ impl NativeMissionRuntime {
             courier_done: self.courier_done(),
             tour_done: self.tour_done(),
             fetch_done: self.fetch_done(),
+            wreck_done: self.wreck_done(),
         })
     }
     pub fn acknowledge(&mut self, scope: &Scope, sequence: u64) -> Result<(), Error> {
@@ -985,7 +993,7 @@ impl NativeMissionRuntime {
     ) -> Result<(), Error> {
         let target = if self
             .plan()
-            .is_some_and(|p| p.family() == core::Family::Fetch)
+            .is_some_and(|p| matches!(p.family(), core::Family::Fetch | core::Family::Wreck))
         {
             self.fetch_target()
         } else if self.plan().is_some_and(|p| p.tour().is_some()) {
@@ -996,7 +1004,7 @@ impl NativeMissionRuntime {
                     self.passenger
                         .step_at_point(step, self.tour.at(plan.from()), c.crowd)?
                 }
-                Some(core::MissionStep::Fetch(_)) | None => None,
+                Some(core::MissionStep::Fetch(_) | core::MissionStep::Wreck) | None => None,
             }
         } else if let (Some(step), Some(plan)) = (self.passenger_step(), self.plan()) {
             if plan.family() == core::Family::Courier {
@@ -1272,14 +1280,14 @@ impl NativeMissionRuntime {
             "from":{"name":v.from().name,"x":v.from().x,"y":v.from().y},
             "to":{"name":v.to().name,"x":v.to().x,"y":v.to().y},
             "pay":v.pay,"bonus":v.bonus,"pickup_limit":v.pickup_limit,"dropoff_limit":v.dropoff_limit,
-            "recipe":if v.family()==core::Family::Fetch{"fetch"}else if v.tour().is_some(){"tour"}else if v.pedestrian().is_some(){"pedestrian"}else{"classic"},
+            "recipe":if v.family()==core::Family::Wreck{"wreck"}else if v.family()==core::Family::Fetch{"fetch"}else if v.tour().is_some(){"tour"}else if v.pedestrian().is_some(){"pedestrian"}else{"classic"},
             "sights":v.tour().map(|t|t.sights().map(|p|serde_json::json!({"name":p.name,"x":p.x,"y":p.y}))),
             "distance":v.pedestrian().map(|walk|walk.distance())
         }));
         let current_line = self
             .current_line()
             .map(|v| serde_json::json!({"who":v.who,"name":v.name,"text":v.text}));
-        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done(),"tour_done":self.tour_done(),"fetch_done":self.fetch_done()},"plan":plan,"target":self.target(),"demand":self.demand(),"me":self.view.map(|v|v.me),"car_speed":self.view.and_then(|v|v.car_speed),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"tour":self.tour.status(),"fetch":self.fetch.status(),"pass_ordinal":match self.scheduler.active_step(){Some(core::MissionStep::Pass(n))=>Some(n),_=>None},"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
+        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done(),"tour_done":self.tour_done(),"fetch_done":self.fetch_done(),"wreck_done":self.wreck_done()},"plan":plan,"target":self.target(),"demand":self.demand(),"me":self.view.map(|v|v.me),"car_speed":self.view.and_then(|v|v.car_speed),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"tour":self.tour.status(),"fetch":self.fetch.status(),"pass_ordinal":match self.scheduler.active_step(){Some(core::MissionStep::Pass(n))=>Some(n),_=>None},"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
     }
 }
 fn error_status(e: Error) -> serde_json::Value {
@@ -1381,6 +1389,14 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
         }else{
             self.context.cargo.fetch_tick(self.fetch,run,step,plan,self.context.me,self.context.random)
         }
+    }
+    fn wreck_tick(&mut self, run: u64, plan: &Plan, dt: f64) -> Result<core::Outcome<Key>, Error> {
+        Ok(match self.fetch_tick(run, core::FetchStep::Take, plan, dt)? {
+            core::FetchOutcome::Pending => core::Outcome::Pending,
+            core::FetchOutcome::Done { cargo: None, pay: None } => core::Outcome::Done { cargo: None },
+            core::FetchOutcome::Done { .. } => return Err(Error::Invalid("Wreck has no cargo or damage-pay override")),
+            core::FetchOutcome::Failed(failure) => core::Outcome::Failed(failure),
+        })
     }
     fn fetch_end(&mut self, run: u64) -> Result<(), Error> {
         self.fetch.end(run)
@@ -1513,7 +1529,7 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
             *self.prepared = briefing.then_some(prepared);
             return Ok(());
         }
-        if plan.family() == core::Family::Fetch {
+        if matches!(plan.family(), core::Family::Fetch | core::Family::Wreck) {
             self.fetch_preflight()?;
             *self.prepared = briefing.then_some(prepared);
             return Ok(());

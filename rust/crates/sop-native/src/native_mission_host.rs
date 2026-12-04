@@ -112,7 +112,7 @@ impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_, G, B> {
             };
             if let Some(found) = native_mission_fetch::place_car(
                 at,
-                FourWheelClass::Sedan,
+                if plan.family() == mission::Family::Wreck { FourWheelClass::Suv } else { FourWheelClass::Sedan },
                 None,
                 self.ground,
                 self.bodies,
