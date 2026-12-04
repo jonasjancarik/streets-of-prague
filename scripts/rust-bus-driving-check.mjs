@@ -1,5 +1,6 @@
 // Root-owned real176 continuation. Ordinary F/E/X/input only; no actors or poses injected.
 import assert from 'node:assert/strict';
+import {serviceDents} from './rust-service-dents-check.mjs';
 import {passenger,bus} from './rust-bus-passenger-check.mjs';
 import {validateOwnedCarR2} from './rust-rapier-r2-van-check.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
@@ -17,6 +18,7 @@ export function busDriverEye(s,id=s.player_vehicle.id){
  const geometry=s.game.car.interaction_geometry,cab=s.game.car.class==='minibus'?[1.05,1.85]:[1.1,1.95];
  assert.deepEqual(s.cockpit.local_eye,[geometry.length/2-cab[0],cab[1],-(geometry.width/2-.6)]);
  assert(s.cockpit.hide_self&&s.cockpit.hide_own_glazing);assert.equal(s.buses.render.cockpit,id.generation*4294967296+id.slot+3,'actual body kit did not publish its owned cab mask');
+ serviceDents(s,s.buses.owned_dents);
  assert.equal(s.cockpit.render.bus,s.buses.render.cockpit);assert(s.cockpit.render.self_hidden);
 }
 export async function observeBusDriving({call,step,mark,shot,recordRoute,onOwnedSave},{id,actor,money}){

@@ -271,7 +271,7 @@ impl App {
     pub(crate) fn medical_status(&self) -> serde_json::Value {
         let mut status = self.medical.status(self.gpu.as_ref().map(|g| &g.renderer));
         status["requested"] = self.options.ambulances.into();
-        status["owned"]=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)).map(|id|serde_json::json!({"id":id,"driving":self.game.driving,"beacon":self.game.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights)})).unwrap_or(serde_json::Value::Null);
+        status["owned"]=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)).map(|id|serde_json::json!({"id":id,"driving":self.game.driving,"beacon":self.game.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights),"draw_dents":self.gpu.as_ref().and_then(|g|g.renderer.ambulance_draw_dents(id.encoded()))})).unwrap_or(serde_json::Value::Null);
         status
     }
     pub(crate) fn medical_key(&mut self, key: KeyCode) -> bool {

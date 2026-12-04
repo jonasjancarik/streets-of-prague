@@ -660,6 +660,7 @@ impl State {
                     u32::from(on) * 32
                 };
             let base = Instance {
+                dents:sop_render::city_cars::near::dents::Dents::from_car(c),
                 id: rec.id.encoded(),
                 kind,
                 surface: if close { 1 } else { 0 },
@@ -689,7 +690,7 @@ impl State {
             if let Some((c,pose,driver))=actual{
                 let close=c.burnt!=Some(true)&&(cockpit==Some(id)||detail&&(c.x-camera.eye[0]).hypot(c.y+camera.eye[2])<reach);
                 let on=c.burnt!=Some(true)&&night&&(owned.is_some_and(|p|p.0==id)||c.speed()>=0.5);
-                let base=Instance{id:id.encoded(),kind:usize::from(c.body_key()=="minibus") as u32,surface:if close{1}else{0},slot:None,route:0,lamps:if c.burnt==Some(true){128}else{0}+u32::from(c.damage_state().map_or(0,|d|d.broken()))+u32::from(on)*16+if c.braking{64}else{u32::from(on)*32},model:pose.render_matrix_f64().to_cols_array_2d(),doors:c.door.map_or([0.;4],|d|d[..4].try_into().unwrap())};
+                let base=Instance{dents:sop_render::city_cars::near::dents::Dents::from_car(c),id:id.encoded(),kind:usize::from(c.body_key()=="minibus") as u32,surface:if close{1}else{0},slot:None,route:0,lamps:if c.burnt==Some(true){128}else{0}+u32::from(c.damage_state().map_or(0,|d|d.broken()))+u32::from(on)*16+if c.braking{64}else{u32::from(on)*32},model:pose.render_matrix_f64().to_cols_array_2d(),doors:c.door.map_or([0.;4],|d|d[..4].try_into().unwrap())};
                 self.rows.push(base);
                 if close{
                     if cockpit!=Some(id){self.rows.push(Instance{surface:2,..base});}

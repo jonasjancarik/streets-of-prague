@@ -55,6 +55,8 @@ pub(crate) fn prepare(
         mut prepared,
         vehicle,
     } = saves::load::prepare_owned_four_wheel(resume, game, progress, foot, world)?;
+    let dents=sop_render::near_city_cars::dents::Dents::from_car(&vehicle.car);
+    dents.validate()?;
     let poses = presentation::ForegroundPoses::new(
         mvp,
         presentation::HatchInput::from_game(&prepared.game, prepared.progress.clock.night()),

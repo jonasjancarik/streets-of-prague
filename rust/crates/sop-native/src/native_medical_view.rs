@@ -229,6 +229,7 @@ impl View {
             wheels,
         )?;
         self.input.push(Instance {
+            dents:sop_render::city_cars::near::dents::Dents::from_car(car),
             id,
             pose,
             external,
@@ -267,6 +268,10 @@ mod tests {
         let lease = ids.allocate().unwrap();
         let profile = sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Ambulance, None).unwrap();
         let mut car = Car::from_profile(profile, 1., -179., 0.).unwrap();
+        let blow = sop_core::damage::Blow { x: 1., y: 1.2, z: 0.7, dx: -1., dy: 0., dz: 0., r: 0.8, depth: 0.2, landed: false };
+        car.restore_dents(sop_core::damage::DentState::from_saved(Some(&[blow]), 0, false).unwrap()).unwrap();
+        let dents = sop_render::city_cars::near::dents::Dents::from_car(&car);
+        assert_ne!(dents, Default::default());
         let mut view = View::new(&budget, 4).unwrap();
         let transform = |car: &Car| Transform {
             origin: [car.x, car.y, 0.],
@@ -284,5 +289,8 @@ mod tests {
         assert_ne!(view.input[0].pose.roll, first);
         assert!(view.input[0].pose.roll.iter().all(|v| v.is_finite()));
         assert_eq!(view.input[0].flash, [0., 1.]);
+        assert_eq!(view.input[0].id, lease.id());
+        assert_eq!(view.input[0].dents, dents, "same real Source blows survive retained wheel/pose updates");
+        assert_eq!(car.damage_state().unwrap().blows(), &[blow]);
     }
 }

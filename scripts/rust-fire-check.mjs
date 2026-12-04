@@ -1,5 +1,6 @@
 // Ordinary Source damage/exit, real brigade response, theft, cannon and save.
 import assert from 'node:assert/strict';
+import {serviceDents} from './rust-service-dents-check.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
@@ -121,7 +122,7 @@ export async function observeFire(c,validator){
  for(const expected of['siren','off','lights']){s=await pad(1<<11);s=await pad(0);assert.equal(owned(s,id).owned.beacon,expected);}
  const tank=s.fire.cannon.tank;for(let n=0;n<30;n++){s=await pad(1<<5);owned(s,id);}s=await pad(0);
  assert(s.fire.cannon.tank<tank&&s.fire.cannon.jet===null,'ordinary held F did not consume and stop real water');
- await shot('fire-owned-third','third');await shot('fire-owned-eye','eye');await shot('fire-owned-overhead','overhead');
+ await shot('fire-owned-third','third');s=await shot('fire-owned-eye','eye');serviceDents(s,s.fire.owned.draw_dents);await shot('fire-owned-overhead','overhead');
  const drivePreflight=medicalDriveTargets(mapData,index,s);drivePreflight.queries=[];let way;
  for(const {point:goal,edge}of drivePreflight.targets){
   let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:goal[0],y:goal[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);owned(s,id);}

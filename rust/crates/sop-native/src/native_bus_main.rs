@@ -1006,6 +1006,8 @@ impl App {
             .zip(self.gpu.as_ref())
             .is_some_and(|(o, g)| o.pictures_ready(&g.renderer))
             .into();
+        status["owned_dents"] = self.player_vehicle.city_id().filter(|_| sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car))
+            .and_then(|id| self.gpu.as_ref().and_then(|g| g.renderer.bus_draw_dents(id.encoded()))).map(serde_json::to_value).transpose().expect("finite validated bus dents").unwrap_or(serde_json::Value::Null);
         status["driver_pending"]=self.bus_service.driver.is_some().into();
         status["last_driver"]=serde_json::json!(self.bus_service.last_driver);
         status["takeovers"]=self.bus_service.takeovers.into();
