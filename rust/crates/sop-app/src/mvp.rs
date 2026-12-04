@@ -329,6 +329,10 @@ pub enum Command {
     FirstPersonSettings {
         action: FirstPersonSettingsAction,
     },
+    /// Pause-menu Settings panel (Source Display/Controls rows), same keys.
+    Settings {
+        action: SettingsAction,
+    },
     /// Same native F1 keyboard controls card; no actor/state injection.
     ControlsHelp { action: ControlsHelpAction },
     InspectorPay,
@@ -447,6 +451,16 @@ pub enum AudioSettingsAction {
 pub enum FirstPersonSettingsAction {
     Toggle,
     Close,
+    Up,
+    Down,
+    Left,
+    Right,
+    Activate,
+}
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsAction {
+    Back,
     Up,
     Down,
     Left,

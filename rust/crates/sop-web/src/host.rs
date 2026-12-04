@@ -43,6 +43,8 @@ pub struct WebGame {
     overhead_zoom: sop_app::overhead_zoom::State,
     last_camera: Option<sop_core::Camera>,
     xr_graphics: Option<Box<xr::Graphics>>,
+    /// Shared Source Settings rows; loaded by `settings_start` after create.
+    settings: Option<crate::settings::Settings<WebStorage>>,
 }
 
 #[wasm_bindgen]
@@ -69,6 +71,10 @@ impl WebGame {
     }
 
     pub fn pause(&mut self, paused: bool) {
+        // Resuming closes Settings; a focus/visibility hold keeps it open.
+        if !paused && let Some(s) = self.settings.as_mut() {
+            s.close();
+        }
         self.game.paused = paused;
         self.accumulator = 0.;
         self.audio.clear();
@@ -174,6 +180,74 @@ impl WebGame {
             _ => return Err(js_error("unknown camera view")),
         };
         Ok(())
+    }
+
+    /// Loads the Source preferences the browser uses (language, camera choice,
+    /// stored Display/Controls values) and applies a stored camera choice.
+    /// Query values are passed by the page; nothing is written at start.
+    pub fn settings_start(
+        &mut self,
+        lang_query: Option<String>,
+        host_language: &str,
+        vr: bool,
+        tps: bool,
+        fps: bool,
+    ) -> Result<String, JsValue> {
+        if self.settings.is_some() {
+            return Err(js_error("settings already started"));
+        }
+        let store = storage().ok();
+        let persistent = store.is_some();
+        let settings = crate::settings::Settings::load(
+            WebStorage(store),
+            persistent,
+            lang_query.as_deref(),
+            host_language,
+            sop_app::persistence::preferences::ViewFlags { vr, tps, fps },
+        );
+        if let Some(view) = settings.startup_view()
+            && self.xr_graphics.is_none()
+        {
+            self.game.view = view;
+        }
+        self.settings = Some(settings);
+        self.settings_state()
+    }
+    /// Source Escape: pause by opening Settings. The page owns the pause call.
+    pub fn settings_open(&mut self) -> Result<String, JsValue> {
+        if !self.game.paused {
+            return Err(js_error("settings open over a paused game"));
+        }
+        self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?.open();
+        self.settings_state()
+    }
+    /// Escape/B inside Settings: close; the page then resumes play.
+    pub fn settings_close(&mut self) -> bool {
+        self.settings.as_mut().is_some_and(|s| s.close())
+    }
+    pub fn settings_input(&mut self, key: &str) -> Result<String, JsValue> {
+        let key = crate::settings::key(key).ok_or_else(|| js_error("unknown settings key"))?;
+        let available = self.settings_view_available();
+        let settings = self.settings.as_mut().ok_or_else(|| js_error("settings not started"))?;
+        if !self.game.paused || !settings.is_open() {
+            return Err(js_error("settings are not open"));
+        }
+        if let Some(view) = settings.input(key, self.game.view, available) {
+            // Same camera change as the page's V key.
+            self.game.view = view;
+        }
+        self.settings_state()
+    }
+    /// Shared localized rows plus the applied camera, for the accessible panel.
+    pub fn settings_state(&self) -> Result<String, JsValue> {
+        let available = self.settings_view_available();
+        let view = self.game.view;
+        let settings = self.settings.as_ref().ok_or_else(|| js_error("settings not started"))?;
+        let mut state = settings.status();
+        state["items"] = serde_json::json!(settings.items(view, available));
+        state["view"] = serde_json::json!(web_view(view));
+        state["view_available"] = serde_json::json!(available);
+        serde_json::to_string(&state).map_err(js_error)
     }
 
     pub fn orbit(&mut self, yaw: f64, pitch: f64) -> Result<(), JsValue> {
@@ -315,6 +389,44 @@ fn storage() -> Result<web_sys::Storage> {
         .map_err(|e| anyhow::anyhow!("browser storage: {e:?}"))?
         .context("browser storage unavailable")
 }
+/// Source localStorage preference access. Every failure is caught by the
+/// shared preference reader/writer exactly as Source's try blocks are.
+pub(crate) struct WebStorage(Option<web_sys::Storage>);
+impl WebStorage {
+    fn get(&self) -> Result<&web_sys::Storage, String> {
+        self.0.as_ref().ok_or_else(|| "browser storage unavailable".into())
+    }
+}
+fn storage_error(e: JsValue) -> String {
+    format!("browser storage: {e:?}")
+}
+impl sop_app::persistence::Storage for WebStorage {
+    type Error = String;
+    fn length(&self) -> Result<usize, String> {
+        Ok(self.get()?.length().map_err(storage_error)? as usize)
+    }
+    fn key(&self, index: usize) -> Result<Option<String>, String> {
+        let index = u32::try_from(index).map_err(|e| e.to_string())?;
+        self.get()?.key(index).map_err(storage_error)
+    }
+    fn get_item(&self, key: &str) -> Result<Option<String>, String> {
+        self.get()?.get_item(key).map_err(storage_error)
+    }
+    fn set_item(&mut self, key: &str, value: &str) -> Result<(), String> {
+        self.get()?.set_item(key, value).map_err(storage_error)
+    }
+    fn remove_item(&mut self, key: &str) -> Result<(), String> {
+        self.get()?.remove_item(key).map_err(storage_error)
+    }
+}
+/// The page's camera names (host.mjs `views`).
+fn web_view(view: View) -> &'static str {
+    match view {
+        View::Third => "third",
+        View::Eye => "eye",
+        View::Overhead => "overhead",
+    }
+}
 
 impl WebGame {
     async fn prepare(
@@ -358,7 +470,13 @@ impl WebGame {
             overhead_zoom: Default::default(),
             last_camera: None,
             xr_graphics: None,
+            settings: None,
         })
+    }
+
+    /// An immersive session owns the eye camera; Settings cannot change it.
+    fn settings_view_available(&self) -> bool {
+        self.xr_graphics.is_none()
     }
 
     fn configure(&mut self, width: u32, height: u32) -> Result<()> {
@@ -525,7 +643,7 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
+            "area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status()),"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
         )?)
     }
 }

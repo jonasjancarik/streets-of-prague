@@ -7,9 +7,9 @@
 )]
 pub mod language;
 use language::{Lang, text};
-const ROWS: usize = 14;
+const ROWS: usize = 15;
 const WIDTH: usize = 48;
-const ITEMS: u8 = 6;
+const ITEMS: u8 = 7;
 #[cfg(test)] // Frozen first-menu API checks; runtime uses source timestamped slots.
 #[allow(dead_code)] // Used by the separately compiled original menu harness.
 pub const MANUAL_SLOT: &str = "hand:1";
@@ -71,6 +71,8 @@ pub enum Action {
     LoadManual,
     AudioSettings,
     WeatherSettings,
+    /// Source Display/Controls rows (sop_app::settings), nested like saved games.
+    Settings,
     Language,
     Quit,
 }
@@ -236,6 +238,7 @@ impl Menu {
                 }
                 3 => Action::AudioSettings,
                 4 => Action::WeatherSettings,
+                5 => Action::Settings,
                 _ => Action::Quit,
             },
         }
@@ -279,6 +282,7 @@ impl Menu {
             "LOAD GAME",
             "SOUND SETTINGS - F10",
             "WEATHER",
+            "SETTINGS",
             "QUIT GAME",
         ]
         .into_iter()
@@ -323,15 +327,15 @@ impl Menu {
                 }
             },
         };
-        self.lines[10].push_str(text(self.lang, message));
-        self.lines[11].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
-        self.lines[12].push_str(text(self.lang, "ESC RESUME - F10 SOUND - F11 CAMERA"));
-        self.lines[12].push_str(if self.lang == Lang::En {
+        self.lines[11].push_str(text(self.lang, message));
+        self.lines[12].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
+        self.lines[13].push_str(text(self.lang, "ESC RESUME - F10 SOUND - F11 CAMERA"));
+        self.lines[13].push_str(if self.lang == Lang::En {
             " | L ČEŠTINA"
         } else {
             " | L ENGLISH"
         });
-        self.lines[13].push_str(match(self.lang,self.difficulty){
+        self.lines[14].push_str(match(self.lang,self.difficulty){
             (Lang::En,sop_core::police::GunDifficulty::Easy)=>"D DIFFICULTY: EASY",
             (Lang::En,sop_core::police::GunDifficulty::Normal)=>"D DIFFICULTY: NORMAL",
             (Lang::En,sop_core::police::GunDifficulty::Hard)=>"D DIFFICULTY: HARD",
@@ -406,10 +410,22 @@ mod localized_tests {
                 .all(|row| row.chars().count() <= WIDTH)
             );
         }
+        assert_eq!(menu.rows(ready)[9], "   Nastavení");
+        assert!(include_str!("../../../../src/cs.ts").contains("Settings: 'Nastavení'"));
         menu.input(Key::Down, ready);
         assert_eq!(menu.input(Key::Activate, ready), Action::SaveManual);
         menu.set_language(Lang::En);
         assert_eq!(menu.rows(ready)[5], " - SAVE GAME");
+        for _ in 0..4 {
+            menu.input(Key::Down, ready);
+        }
+        assert_eq!(menu.rows(ready)[9], " - SETTINGS");
+        assert_eq!(menu.input(Key::Activate, ready), Action::Settings);
+        menu.input(Key::Down, ready);
+        assert_eq!(menu.input(Key::Activate, ready), Action::Quit);
+        menu.input(Key::Down, ready);
+        assert_eq!(menu.status().selected, 0, "seven items wrap");
+        menu.input(Key::Down, ready);
         assert_eq!(
             menu.input(Key::Close, ready),
             Action::Resume {
