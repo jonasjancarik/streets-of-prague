@@ -27,6 +27,7 @@ pub const FOOT_COURIER_BRIEFING: [&str; 1] =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
     Taxi,
+    Ambulance,
     Courier,
     Tour,
     Fetch,
@@ -37,6 +38,7 @@ impl Family {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Taxi => "taxi",
+            Self::Ambulance => "ambulance",
             Self::Courier => "courier",
             Self::Tour => "tour",
             Self::Fetch => "fetch",
@@ -156,6 +158,8 @@ impl Plan {
     pub fn family(&self) -> Family {
         self.family
     }
+    pub const fn required_vehicle(&self)->Option<Vehicle>{match self.family{Family::Taxi=>Some(Vehicle::Taxi),Family::Ambulance=>Some(Vehicle::Ambulance),_=>None}}
+    pub fn dropoff_radius(&self)->f64{if self.family==Family::Ambulance{30.}else{14.}}
     pub fn from(&self) -> &Place {
         match &self.recipe {
             Recipe::Places { from, .. } => from.get(),
@@ -223,6 +227,7 @@ impl Plan {
     pub fn briefing(&self) -> &[&str] {
         match (self.family, self.pedestrian().is_some()) {
             (Family::Taxi, _) => &BRIEFING,
+            (Family::Ambulance,_)=>&crate::ambulance_mission::BRIEFING,
             (Family::Courier, false) => &COURIER_BRIEFING,
             (Family::Courier, true) => &FOOT_COURIER_BRIEFING,
             (Family::Tour, _) => &crate::tour_mission::BRIEFING,
@@ -291,6 +296,8 @@ pub enum Outcome<K> {
 pub trait Host<K: Copy + Eq> {
     type Dialog;
     fn places(&mut self) -> Result<Arc<Places>, Error>;
+    /// Complete ordered in-map Source hospital catalogue; empty enables the genuine fallback.
+    fn hospitals(&mut self)->Result<Arc<Places>,Error>{Err(Error::Unready("actual ambulance hospitals"))}
     fn rng(&mut self) -> Result<f64, Error>;
     /// Actual Source Standing used only for the no-needs definition order.
     fn pubs_standing(&mut self) -> Result<f64, Error> {
@@ -416,6 +423,7 @@ pub enum Event<K> {
     BannerDone { paid: f64 },
     Done { paid: f64, taxi_rep: f64 },
     CourierDone { paid: f64, courier_rep: f64 },
+    AmbulanceDone { paid:f64 },
     TourDone { paid: f64, taxi_rep: f64 },
     FetchDone { paid: f64, pubs_rep: f64 },
     WreckDone { paid:f64,pubs_rep:f64 },
@@ -466,13 +474,14 @@ pub struct TaxiMission<K: Copy + Eq, D> {
     was_in: Option<Vehicle>,
     in_for: f64,
     asked_in: bool,
-    next: Option<f64>,
+    next: Option<(Family,f64)>,
     sure: f64,
     note_left: f64,
     serial: u64,
     events: [Option<Event<K>>; MAX_EVENTS],
     event_len: usize,
     fault: Option<Error>,
+    ambulance_done:Option<f64>,
     courier_done: Option<f64>,
     tour_done: Option<f64>,
     fetch_done: Option<f64>,
@@ -510,6 +519,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             events: [None; MAX_EVENTS],
             event_len: 0,
             fault: None,
+            ambulance_done:None,
             courier_done: None,
             tour_done: None,
             fetch_done: None,
@@ -542,6 +552,12 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         self.courier_done = done;
         Ok(())
     }
+    pub fn replace_ambulance_after_stop(&mut self,done:Option<f64>)->Result<(),Error>{
+        if self.fault.is_some(){return Err(Error::Faulted);}
+        if self.plan().is_some()||done.is_some_and(|v|!v.is_finite()||v<0.){return Err(Error::Invalid("Ambulance seed requires stopped valid progress"));}
+        self.ambulance_done=done;Ok(())
+    }
+    pub fn ambulance_done(&self)->Option<f64>{self.ambulance_done}
     pub fn courier_done(&self) -> Option<f64> {
         self.courier_done
     }
@@ -599,6 +615,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
     fn done_for(&self, family: Family) -> f64 {
         match family {
             Family::Taxi => self.progress.done,
+            Family::Ambulance=>self.ambulance_done.unwrap_or(0.),
             Family::Courier => self.courier_done.expect("admitted courier family"),
             Family::Tour => self.tour_done.expect("admitted Tour family"),
             Family::Fetch => self.fetch_done.expect("admitted Fetch family"),
@@ -735,7 +752,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         self.in_for += dt;
         if let Some((plan, left)) = &mut self.offer {
             *left -= dt;
-            if *left <= 0. || (plan.family == Family::Taxi && input.vehicle != Some(Vehicle::Taxi))
+            if *left <= 0. || plan.required_vehicle().is_some_and(|v|input.vehicle!=Some(v))
             {
                 self.offer = None;
                 self.emit(Event::OfferCleared)?
@@ -746,19 +763,20 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             if !self.auto || input.busy {
                 return Ok(());
             }
-            if let Some(t) = &mut self.next {
+            if let Some((family,t)) = &mut self.next {
                 *t -= dt;
                 if *t <= 0. {
-                    self.next = None;
-                    if input.vehicle == Some(Vehicle::Taxi) {
-                        self.propose(input, host, true, Family::Taxi)?
+                    let family=*family;self.next=None;
+                    if input.vehicle == Some(if family==Family::Ambulance{Vehicle::Ambulance}else{Vehicle::Taxi}) {
+                        self.propose(input, host, true, family)?
                     }
                     return Ok(());
                 }
             }
-            if input.vehicle == Some(Vehicle::Taxi) && !self.asked_in && self.in_for > 2.5 {
+            if (input.vehicle==Some(Vehicle::Taxi)||input.vehicle==Some(Vehicle::Ambulance)&&self.ambulance_done.is_some()) && !self.asked_in && self.in_for > 2.5 {
+                let family=if input.vehicle==Some(Vehicle::Ambulance){Family::Ambulance}else{Family::Taxi};
                 self.asked_in = true;
-                self.propose(input, host, true, Family::Taxi)?;
+                self.propose(input, host, true, family)?;
             }
             return Ok(());
         }
@@ -770,7 +788,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             return self.fail(Failure::CarWreck, host, true);
         }
         let out = r.cargo.map_or(
-            r.plan.family == Family::Taxi && input.vehicle != Some(Vehicle::Taxi),
+            r.plan.required_vehicle().is_some_and(|v|input.vehicle!=Some(v)),
             |key| input.car.is_none_or(|c| c.key != key),
         );
         r.away = if out { r.away + dt } else { 0. };
@@ -802,7 +820,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 .ok_or(Error::Invalid("actual mission step"))?
             {
                 MissionStep::Passenger(step) => match r.plan.family {
-                    Family::Taxi | Family::Tour | Family::Getaway => {
+                    Family::Taxi | Family::Ambulance | Family::Tour | Family::Getaway => {
                         host.passenger_tick(r.id, step, &r.plan, r.cargo, dt)?
                     }
                     Family::Courier => host.courier_outcome(r.id, step, &r.plan)?,
@@ -880,6 +898,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         if self.courier_done.is_none()
             && self.run.is_none()
             && input.vehicle != Some(Vehicle::Taxi)
+            && !(input.vehicle==Some(Vehicle::Ambulance)&&self.ambulance_done.is_some())
             && key == Key::J
         {
             return Err(Error::Unready("other job definitions"));
@@ -888,6 +907,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
             && key == Key::K
             && self.offer.is_some()
             && input.vehicle != Some(Vehicle::Taxi)
+            && !(input.vehicle==Some(Vehicle::Ambulance)&&self.ambulance_done.is_some())
         {
             return Err(Error::Unready("other job definitions"));
         }
@@ -989,6 +1009,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
     ) -> Result<Family, Error> {
         match input.vehicle {
             Some(Vehicle::Taxi) => Ok(Family::Taxi),
+            Some(Vehicle::Ambulance) if self.ambulance_done.is_some()=>{host.hospitals()?;Ok(Family::Ambulance)},
             None if self.courier_done.is_some() => {
                 let rep = host.pubs_standing()?;
                 if !rep.is_finite() {
@@ -1081,7 +1102,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                     continue;
                 };
                 match r.plan.family {
-                    Family::Taxi | Family::Tour | Family::Getaway => host.passenger_end(r.id, step)?,
+                    Family::Taxi | Family::Ambulance | Family::Tour | Family::Getaway => host.passenger_end(r.id, step)?,
                     Family::Courier => host.courier_plan_end(r.id, step, &r.plan)?,
                     Family::Fetch|Family::Wreck => return Err(Error::Invalid("car-only passenger cleanup")),
                 }
@@ -1162,6 +1183,7 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         });
         match family {
             Family::Taxi => self.progress.done += 1.,
+            Family::Ambulance=>*self.ambulance_done.as_mut().expect("Ambulance admission")+=1.,
             Family::Courier => *self.courier_done.as_mut().expect("courier admission") += 1.,
             Family::Tour => *self.tour_done.as_mut().expect("Tour admission") += 1.,
             Family::Fetch => *self.fetch_done.as_mut().expect("Fetch admission") += 1.,
@@ -1174,8 +1196,9 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         match family {
             Family::Taxi => {
                 self.emit(Event::Done { paid, taxi_rep: 4. })?;
-                self.next = Some(4.);
+                self.next = Some((Family::Taxi,4.));
             }
+            Family::Ambulance=>{self.emit(Event::AmbulanceDone{paid})?;self.next=Some((Family::Ambulance,4.));}
             Family::Courier => self.emit(Event::CourierDone {
                 paid,
                 courier_rep: 4.,
@@ -1292,6 +1315,16 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
             dropoff_limit: 90. + (d / 1.4).ceil(),
         }));
     }
+    if family==Family::Ambulance {
+        let hospitals=host.hospitals()?;
+        let mut work=0;
+        let Some(from)=select(host,me,150.,600.,None,&mut work)?else{return Ok(None);};
+        let a=from.get();let mut nearest=None;let mut best=f64::INFINITY;
+        for (index,h) in hospitals.items().iter().enumerate(){work+=1;if work>MAX_WORK{return Err(Error::Limit("ambulance hospital work"));}let d=distance(h.x-a.x,h.y-a.y);if d>150.&&d<best{best=d;nearest=Some(index);}}
+        let to=if let Some(index)=nearest{Selected{places:hospitals,index}}else{let Some(to)=select(host,[a.x,a.y],400.,1500.,Some(&a.name),&mut work)?else{return Ok(None);};to};
+        let terms=crate::ambulance_mission::terms(me,[a.x,a.y],[to.get().x,to.get().y])?;
+        return Ok(Some(Plan{family,recipe:Recipe::Places{from,to},pay:terms.pay,bonus:terms.bonus,pickup_limit:terms.pickup_limit,dropoff_limit:terms.dropoff_limit}));
+    }
     let mut work = 0;
     let Some(from) = select(
         host,
@@ -1360,6 +1393,7 @@ fn make_plan<K: Copy + Eq, H: Host<K>>(
             )
         }
         Family::Getaway=>(js_round(60.+distance(me[0]-a.x,me[1]-a.y)*1.3/6.),js_round(60.+d*1.3/6.),800.,200.),
+        Family::Ambulance=>unreachable!("Ambulance uses its ordered hospital recipe"),
         Family::Tour => unreachable!("Tour uses its real round recipe"),
         Family::Wreck=>unreachable!("Wreck uses its single selected place"),
     };

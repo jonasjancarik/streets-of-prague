@@ -25,6 +25,30 @@ use sop_core::{
 };
 use std::sync::Arc;
 const MAX_EVENTS: usize = 32;
+const HOSPITAL_BYTES:usize=4096;
+/// One immutable actual-map catalogue, including its escaping Graph credit.
+/// Runtime retains this owner through every plan/cancel/rebind; no global registry.
+pub struct Hospitals {
+    places:Arc<Places>, map:std::sync::Weak<sop_world::MapIndex>,
+    _memory:sop_core::network::GraphMemory,
+}
+impl Hospitals {
+    pub fn prepare(index:&Arc<sop_world::MapIndex>,budget:&sop_core::network::GraphBudget)->Result<Arc<Self>,Error>{
+        let memory=budget.reserve_memory(HOSPITAL_BYTES).map_err(|_|Error::Unready("ambulance hospital credit"))?;
+        let [w,s,e,n]=index.bbox_wgs84.ok_or(Error::Unready("ambulance actual map geography"))?;
+        let projection=index.projection().map_err(|_|Error::Invalid("ambulance actual map projection"))?;
+        let mut items=Vec::with_capacity(sop_app::recovery::HOSPITALS.len());
+        for ([lon,lat],name) in sop_app::recovery::HOSPITALS {
+            if lon>w&&lon<e&&lat>s&&lat<n {let [x,y]=projection.to_local(lon,lat).map_err(|_|Error::Invalid("ambulance hospital projection"))?;items.push(core::Place{name:name.to_owned(),x,y});}
+        }
+        let places=Places::new(items)?;
+        if places.retained_bytes()+std::mem::size_of::<Self>()+16+512>HOSPITAL_BYTES{return Err(Error::Limit("ambulance catalogue/header/phase invoice"));}
+        Ok(Arc::new(Self{places,map:Arc::downgrade(index),_memory:memory}))
+    }
+    pub fn items(&self)->&[core::Place]{self.places.items()}
+    pub fn retained_bytes(&self)->usize{self.places.retained_bytes()+std::mem::size_of::<Self>()+16}
+    pub fn owns(&self,index:&Arc<sop_world::MapIndex>)->bool{self.map.upgrade().is_some_and(|m|Arc::ptr_eq(&m,index))}
+}
 // Core16 +synchronous Earn +at most two actual Courier carry callbacks.
 const MAX_CALL_EVENTS: usize = 19;
 pub trait CarryReady {
@@ -85,6 +109,7 @@ pub struct Receipt<'a> {
     fetch_done: Option<f64>,
     wreck_done: Option<f64>,
     getaway_done: Option<f64>,
+    ambulance_done:Option<f64>,
 }
 impl<'a> Receipt<'a> {
     pub fn scope(&self) -> &Scope {
@@ -119,6 +144,7 @@ impl<'a> Receipt<'a> {
     }
     pub fn wreck_done(&self) -> Option<f64> { self.wreck_done }
     pub fn getaway_done(&self)->Option<f64>{self.getaway_done}
+    pub fn ambulance_done(&self)->Option<f64>{self.ambulance_done}
 }
 /// Must resolve the actual SAME live car body, even when it is no longer driven.
 /// Unknown/missing body is a typed error, never a false burnt shortcut.
@@ -216,6 +242,7 @@ pub struct NativeMissionRuntime {
     view: Option<View>,
     fault: Option<Error>,
     last_error: Option<Error>,
+    hospitals:Option<Arc<Hospitals>>,
 }
 fn ui(e: dialog::Error) -> Error {
     match e {
@@ -414,6 +441,7 @@ impl NativeMissionRuntime {
             view: None,
             fault: None,
             last_error: None,
+            hospitals:None,
         })
     }
     pub fn epoch(&self) -> u64 {
@@ -443,6 +471,11 @@ impl NativeMissionRuntime {
         if self.sequence!=0||self.awaiting{return Err(Error::Invalid("Getaway seed requires fresh stopped scope"));}
         self.scheduler.replace_getaway_after_stop(done)
     }
+    pub fn replace_ambulance_after_stop(&mut self,done:Option<f64>,hospitals:Option<Arc<Hospitals>>)->Result<(),Error>{
+        if self.sequence!=0||self.awaiting||done.is_some()&&hospitals.is_none(){return Err(Error::Invalid("Ambulance seed requires fresh stopped actual catalogue"));}
+        self.scheduler.replace_ambulance_after_stop(done)?;self.hospitals=hospitals;Ok(())
+    }
+    pub fn ambulance_done(&self)->Option<f64>{self.scheduler.ambulance_done()}
     pub fn replace_wreck_after_stop(&mut self, done: Option<f64>) -> Result<(), Error> {
         if self.sequence != 0 || self.awaiting { return Err(Error::Invalid("Wreck seed requires fresh stopped scope")); }
         self.scheduler.replace_wreck_after_stop(done)
@@ -569,6 +602,7 @@ impl NativeMissionRuntime {
             fetch_done: self.fetch_done(),
             wreck_done: self.wreck_done(),
             getaway_done: self.getaway_done(),
+            ambulance_done:self.ambulance_done(),
         })
     }
     pub fn acknowledge(&mut self, scope: &Scope, sequence: u64) -> Result<(), Error> {
@@ -616,6 +650,10 @@ impl NativeMissionRuntime {
             })
         {
             return Err(Error::Invalid("Taxi role needs actual occupied Taxi body"));
+        }
+        if c.vehicle==Some(Vehicle::Ambulance){
+            if self.scheduler.ambulance_done().is_some()&&self.hospitals.as_ref().is_none_or(|h|h.map.upgrade().is_none()){return Err(Error::Unready("ambulance job Source counter/catalogue"));}
+            if c.car.as_ref().is_none_or(|a|!matches!(a.key,Key::City(_))||!sop_core::traffic::CityVehicle::supported_ambulance_body(a.car)){return Err(Error::Invalid("Ambulance job needs actual occupied canonical ambulance"));}
         }
         self.sequence += 1;
         self.awaiting = true;
@@ -692,6 +730,7 @@ impl NativeMissionRuntime {
         let mut earn = None;
         let result = {
             let mut host = Adapter {
+                hospitals:self.hospitals.as_ref().map(|h|&h.places),
                 context: c,
                 passenger: &mut self.passenger,
                 handoff: &mut self.handoff,
@@ -759,6 +798,7 @@ impl NativeMissionRuntime {
                 .game;
             self.handoff.preflight_end(&mut c.handoff(game))?;
         }
+        if c.vehicle==Some(Vehicle::Ambulance)&&self.scheduler.ambulance_done().is_none(){self.last_error=Some(Error::Unready("saved Ambulance job counter unavailable"));return Err(self.last_error.unwrap());}
         self.begin(c)?;
         if self.dialog.active() {
             self.dialog.handle(dialog::Key::Other);
@@ -769,6 +809,7 @@ impl NativeMissionRuntime {
         let mut earn = None;
         let result = {
             let mut host = Adapter {
+                hospitals:self.hospitals.as_ref().map(|h|&h.places),
                 context: c,
                 passenger: &mut self.passenger,
                 handoff: &mut self.handoff,
@@ -908,6 +949,7 @@ impl NativeMissionRuntime {
         let mut earn = None;
         let result = {
             let mut host = Adapter {
+                hospitals:self.hospitals.as_ref().map(|h|&h.places),
                 context: c,
                 passenger: &mut self.passenger,
                 handoff: &mut self.handoff,
@@ -1291,7 +1333,7 @@ impl NativeMissionRuntime {
         let plan = self.plan().map(|v| serde_json::json!({
             "from":{"name":v.from().name,"x":v.from().x,"y":v.from().y},
             "to":{"name":v.to().name,"x":v.to().x,"y":v.to().y},
-            "pay":v.pay,"bonus":v.bonus,"pickup_limit":v.pickup_limit,"dropoff_limit":v.dropoff_limit,
+            "pay":v.pay,"bonus":v.bonus,"pickup_limit":v.pickup_limit,"dropoff_limit":v.dropoff_limit,"dropoff_radius":v.dropoff_radius(),
             "recipe":if v.family()==core::Family::Getaway{"getaway"}else if v.family()==core::Family::Wreck{"wreck"}else if v.family()==core::Family::Fetch{"fetch"}else if v.tour().is_some(){"tour"}else if v.pedestrian().is_some(){"pedestrian"}else{"classic"},
             "sights":v.tour().map(|t|t.sights().map(|p|serde_json::json!({"name":p.name,"x":p.x,"y":p.y}))),
             "distance":v.pedestrian().map(|walk|walk.distance())
@@ -1299,7 +1341,7 @@ impl NativeMissionRuntime {
         let current_line = self
             .current_line()
             .map(|v| serde_json::json!({"who":v.who,"name":v.name,"text":v.text}));
-        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done(),"tour_done":self.tour_done(),"fetch_done":self.fetch_done(),"wreck_done":self.wreck_done(),"getaway_done":self.getaway_done()},"plan":plan,"target":self.target(),"demand":self.demand(),"me":self.view.map(|v|v.me),"car_speed":self.view.and_then(|v|v.car_speed),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"tour":self.tour.status(),"fetch":self.fetch.status(),"pass_ordinal":match self.scheduler.active_step(){Some(core::MissionStep::Pass(n))=>Some(n),_=>None},"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
+        serde_json::json!({"profile":"native_known_source_taxi_runtime","id":self.plan().map(|p|p.family().id()),"epoch":self.epoch,"sequence":self.sequence,"awaiting_receipt":self.awaiting,"state":state,"run":self.run,"step":s.step,"steps":s.steps,"left":s.left,"offer_left":s.offer_left,"away":s.away,"pay":s.pay,"cargo":s.cargo,"sure":s.sure,"note_left":s.note_left,"progress":{"done":p.done,"failed":p.failed,"earned":p.earned,"courier_done":self.courier_done(),"tour_done":self.tour_done(),"fetch_done":self.fetch_done(),"wreck_done":self.wreck_done(),"getaway_done":self.getaway_done(),"ambulance_done":self.ambulance_done()},"plan":plan,"ambulance_hospitals":self.hospitals.as_ref().map(|h|serde_json::json!({"count":h.items().len(),"bytes":h.retained_bytes(),"reserved":HOSPITAL_BYTES})),"target":self.target(),"demand":self.demand(),"me":self.view.map(|v|v.me),"car_speed":self.view.and_then(|v|v.car_speed),"dialog":self.dialog.status(),"current_line":current_line,"passenger":self.passenger.status(),"handoff":self.view.and_then(|v|v.handoff),"handoff_owner":self.handoff.status(),"tour":self.tour.status(),"fetch":self.fetch.status(),"pass_ordinal":match self.scheduler.active_step(){Some(core::MissionStep::Pass(n))=>Some(n),_=>None},"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"fault":self.fault().map(error_status),"last_error":self.last_error.map(error_status)})
     }
 }
 fn error_status(e: Error) -> serde_json::Value {
@@ -1313,6 +1355,7 @@ fn error_status(e: Error) -> serde_json::Value {
 }
 struct Adapter<'a, 'b, 'c, G> {
     context: &'a mut Context<'b, G>,
+    hospitals:Option<&'a Arc<Places>>,
     passenger: &'a mut NativeMissionPassenger,
     handoff: &'a mut NativeMissionHandoff,
     foot: Option<Foot<'a>>,
@@ -1351,6 +1394,7 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
     fn places(&mut self) -> Result<Arc<Places>, Error> {
         Ok(self.context.places.clone())
     }
+    fn hospitals(&mut self)->Result<Arc<Places>,Error>{self.hospitals.cloned().ok_or(Error::Unready("actual ambulance hospitals"))}
     fn rng(&mut self) -> Result<f64, Error> {
         let v = (self.context.random)();
         if v.is_finite() && (0. ..1.).contains(&v) {
@@ -1630,3 +1674,7 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
         })
     }
 }
+
+#[cfg(test)]
+#[path="native_mission_runtime_ambulance_tests.rs"]
+mod ambulance_tests;

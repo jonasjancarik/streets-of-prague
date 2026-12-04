@@ -6906,17 +6906,27 @@ impl App {
         let fetch_done=seed.fetch_done().ok();
         let wreck_done=seed.wreck_done().ok();
         let getaway_done=seed.getaway_done().ok();
+        let ambulance_done=seed.ambulance_done().ok();
+        // Complete immutable Source hospital catalogue, prepaid before any
+        // scheduler/seed publication. This does not start an AI medical call.
+        let hospitals=if ambulance_done.is_some(){
+            let index=&self.mvp.as_ref().context("mission actual hospital map")?.world.index;
+            let owner=native_mission_runtime::Hospitals::prepare(index,self.streaming.as_ref().context("mission hospital navigation")?.navigation.drive.budget())?;
+            anyhow::ensure!(owner.owns(index),"mission foreign hospital map owner");Some(owner)
+        }else{None};
         if let Some(runtime)=&mut self.missions {
             runtime.replace_progress_with_work_after_stop(runtime.epoch(),epoch,seed.progress(),courier_done,tour_done,fetch_done)?;
             runtime.replace_wreck_after_stop(wreck_done)?;
             runtime.replace_getaway_after_stop(getaway_done)?;
+            runtime.replace_ambulance_after_stop(ambulance_done,hospitals)?;
             runtime.set_language(epoch,lang)?;
-            self.mission_progress=Some(native_mission_progress::State::new_with_pub_work(seed,runtime.scope().clone()));
+            self.mission_progress=Some(native_mission_progress::State::new_with_service_work(seed,runtime.scope().clone()));
         } else {
             let mut runtime=native_mission_runtime::NativeMissionRuntime::new_with_work(epoch,seed.progress(),courier_done,tour_done,fetch_done,lang)?;
             runtime.replace_wreck_after_stop(wreck_done)?;
             runtime.replace_getaway_after_stop(getaway_done)?;
-            self.mission_progress=Some(native_mission_progress::State::new_with_pub_work(seed,runtime.scope().clone()));
+            runtime.replace_ambulance_after_stop(ambulance_done,hospitals)?;
+            self.mission_progress=Some(native_mission_progress::State::new_with_service_work(seed,runtime.scope().clone()));
             self.missions=Some(runtime);
         }
         self.mission_unavailable=None;

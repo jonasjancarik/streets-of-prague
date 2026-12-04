@@ -191,6 +191,7 @@ impl State {
             MissionState::Offer => {
                 let family = k.family.ok_or(Error::Invalid)?;
                 self.scratch[0].push_str(match family {
+                    Family::Ambulance=>text(k.lang,"Ambulance control - job offer","Dispečink záchranky - nabídka práce"),
                     Family::Getaway=>text(k.lang,"Venca from the Regulars - job offer","Venca od Štamgastů - nabídka práce"),
                     Family::Wreck => text(k.lang, "Jarka - job offer", "Jarka - nabídka práce"),
                     Family::Fetch => text(
@@ -243,6 +244,8 @@ impl State {
                             k.from, k.to
                         )
                     }
+                } else if family==Family::Ambulance {
+                    if cs{write!(self.text,"Pacient čeká tady: {}. Potřebuje se dostat sem: {}.",k.from,k.to)}else{write!(self.text,"A patient is waiting at {} and has to get to {}.",k.from,k.to)}
                 } else if family==Family::Getaway {
                     if cs{write!(self.text,"Venca potřebuje vyzvednout tady: {}. Policie mu je v patách. Setřes je a pak ho odvez sem: {}.",k.from,k.to)}else{write!(self.text,"Venca needs picking up at {}, with the police right behind him. Lose them, then drop him at {}.",k.from,k.to)}
                 } else if family==Family::Wreck {
@@ -284,6 +287,7 @@ impl State {
                 let family = k.family.ok_or(Error::Invalid)?;
                 let title = match family {
                     Family::Taxi => text(k.lang, "Taxi fare", "Taxikaření"),
+                    Family::Ambulance=>text(k.lang,"Patient run","Převoz pacienta"),
                     Family::Courier => text(k.lang, "Courier run", "Kurýrní zásilka"),
                     Family::Tour => text(k.lang, "Sightseeing tour", "Vyhlídková jízda"),
                     Family::Fetch => text(k.lang, "Bring a car", "Přivez auto"),
@@ -323,7 +327,7 @@ impl State {
                         .expect("String write"),
                         _ => return Err(Error::Invalid),
                     }
-                } else if step==0 && match family {Family::Wreck=>k.steps==2,Family::Getaway=>k.steps==4,Family::Taxi|Family::Courier|Family::Fetch=>k.steps==3,Family::Tour=>false} {
+                } else if step==0 && match family {Family::Wreck=>k.steps==2,Family::Getaway=>k.steps==4,Family::Taxi|Family::Ambulance|Family::Courier|Family::Fetch=>k.steps==3,Family::Tour=>false} {
                     self.text.push_str(title);
                 } else if family==Family::Getaway {
                     let phase=step-usize::from(k.steps==4);
@@ -386,6 +390,7 @@ impl State {
                         match family {
                             Family::Taxi =>
                                 text(k.lang, "Pick up your fare at ", "Naber zákazníka: "),
+                            Family::Ambulance=>text(k.lang,"Pick up the patient at ","Naber pacienta: "),
                             Family::Courier =>
                                 text(k.lang, "Pick up the parcel at ", "Vyzvedni balík: "),
                             Family::Tour | Family::Fetch | Family::Wreck | Family::Getaway => return Err(Error::Invalid),
@@ -400,6 +405,7 @@ impl State {
                         match family {
                             Family::Taxi =>
                                 text(k.lang, "Drive your fare to ", "Odvez zákazníka: "),
+                            Family::Ambulance=>text(k.lang,"Take the patient to ","Odvez pacienta: "),
                             Family::Courier =>
                                 text(k.lang, "Bring the parcel to ", "Doruč balík: "),
                             Family::Tour | Family::Fetch | Family::Wreck | Family::Getaway => return Err(Error::Invalid),

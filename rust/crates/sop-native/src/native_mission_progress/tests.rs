@@ -407,8 +407,8 @@ fn wreck_and_getaway_receipts_fold_once_and_preserve_opaque_source_siblings() {
     let mut state=State::new_with_pub_work(seed,runtime.scope().clone());
     let after=Progress{earned:seed.progress().earned+800.,..seed.progress()};
     let events=[Event::<Key>::WreckDone{paid:800.,pubs_rep:5.}];
-    assert_eq!(state.observe_work(1,after,None,None,None,Some(Some(8.)),None,events.iter()),Ok(Observed::Applied));
-    assert_eq!(state.observe_work(1,after,None,None,None,Some(Some(8.)),None,events.iter()),Ok(Observed::Duplicate));
+    assert_eq!(state.observe_work(1,after,None,None,None,Some(Some(8.)),None,None,events.iter()),Ok(Observed::Applied));
+    assert_eq!(state.observe_work(1,after,None,None,None,Some(Some(8.)),None,None,events.iter()),Ok(Observed::Duplicate));
     assert_eq!(state.status().wreck_done,Some(8.));
     let saved=state.capture().unwrap().patch(data.clone()).unwrap();
     let reloaded=Seed::read(&saved).unwrap();
@@ -417,8 +417,8 @@ fn wreck_and_getaway_receipts_fold_once_and_preserve_opaque_source_siblings() {
     for path in [&["jobs","done","other"][..],&["jobs","opaque"][..]] { assert_eq!(saved.field_raw(path).unwrap().map(|r|r.get().to_owned()),data.field_raw(path).unwrap().map(|r|r.get().to_owned())); }
     let after_getaway=Progress{earned:after.earned+900.,..after};
     let getaway=[Event::<Key>::GetawayDone{paid:900.,pubs_rep:8.}];
-    assert_eq!(state.observe_work(2,after_getaway,None,None,None,None,Some(Some(1.)),getaway.iter()),Ok(Observed::Applied));
-    assert_eq!(state.observe_work(2,after_getaway,None,None,None,None,Some(Some(1.)),getaway.iter()),Ok(Observed::Duplicate));
+    assert_eq!(state.observe_work(2,after_getaway,None,None,None,None,Some(Some(1.)),None,getaway.iter()),Ok(Observed::Applied));
+    assert_eq!(state.observe_work(2,after_getaway,None,None,None,None,Some(Some(1.)),None,getaway.iter()),Ok(Observed::Duplicate));
     assert_eq!(state.status().pubs,53.);
     let completed=state.capture().unwrap().patch(saved).unwrap();
     let completed_seed=Seed::read(&completed).unwrap();
@@ -427,4 +427,22 @@ fn wreck_and_getaway_receipts_fold_once_and_preserve_opaque_source_siblings() {
     assert_eq!(completed.field_raw(&["jobs","opaque"]).unwrap().unwrap().get(),data.field_raw(&["jobs","opaque"]).unwrap().unwrap().get());
     let bad=data.patched([SavePatch::from_raw(&["jobs","done","wreck"],r#"{"future":"opaque"}"#)]).unwrap();
     assert_eq!(Seed::read(&bad).unwrap().wreck_done(),Err(super::super::saves::mission::Unavailable::WreckCounter));
+}
+
+#[test]
+fn ambulance_completion_pays_only_owned_counter_and_preserves_opaque_source_fields(){
+    let data=source_data().patched([SavePatch::from_raw(&["jobs","done","ambulance"],"3")]).unwrap();
+    let seed=Seed::read(&data).unwrap();let runtime=NativeMissionRuntime::new(1,seed.progress(),Lang::En).unwrap();
+    let mut state=State::new_with_service_work(seed,runtime.scope().clone());
+    let before=state.progress();let after=Progress{earned:before.earned+330.,..before};
+    let events=[Event::<Key>::AmbulanceDone{paid:330.}];
+    assert_eq!(state.observe_work(1,after,None,None,None,None,None,Some(Some(4.)),events.iter()),Ok(Observed::Applied));
+    assert_eq!(state.status().ambulance_done,Some(4.));assert_eq!(state.standing().of(Faction::Taxis),seed.standing().of(Faction::Taxis));assert_eq!(state.standing().of(Faction::Pubs),seed.standing().of(Faction::Pubs));
+    let saved=state.capture().unwrap().patch(data.clone()).unwrap();assert_eq!(Seed::read(&saved).unwrap().ambulance_done(),Ok(4.));
+    for path in [&["jobs","done","other"][..],&["jobs","opaque"][..],&["rep"][..]]{assert_eq!(saved.field_raw(path).unwrap().map(|v|v.get().to_owned()),data.field_raw(path).unwrap().map(|v|v.get().to_owned()));}
+    assert_eq!(state.observe_work(1,after,None,None,None,None,None,Some(Some(4.)),events.iter()),Ok(Observed::Duplicate));
+    assert_eq!(state.status().ambulance_done,Some(4.));assert_eq!(Seed::read(&saved).unwrap().ambulance_done().unwrap(),4.);
+    let unknown=data.patched([SavePatch::from_raw(&["jobs","done","ambulance"],r#"{"future":"\ud800"}"#)]).unwrap();
+    let unowned=Seed::read(&unknown).unwrap();assert_eq!(unowned.ambulance_done(),Err(crate::saves::mission::Unavailable::AmbulanceCounter));assert!(unowned.courier_done().is_ok());
+    assert!(State::new_with_service_work(unowned,runtime.scope().clone()).capture().is_none());
 }

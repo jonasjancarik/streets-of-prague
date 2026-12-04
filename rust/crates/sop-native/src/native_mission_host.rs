@@ -387,7 +387,12 @@ fn run_impl<G: Ground, B: HostBodies>(
         .driving
         .then(|| game.car.four_wheel())
         .flatten()
-        .and_then(|c| (c.class == FourWheelClass::Taxi).then_some(mission::Vehicle::Taxi));
+        .and_then(|c|match c.class{
+            FourWheelClass::Taxi=>Some(mission::Vehicle::Taxi),
+            FourWheelClass::Ambulance if sop_core::traffic::CityVehicle::supported_ambulance_body(&game.car)&&matches!(frame.bodies.controlled_key(),Key::City(_))=>Some(mission::Vehicle::Ambulance),
+            FourWheelClass::Fire=>Some(mission::Vehicle::Fire),
+            _=>None,
+        });
     let protected_ejections = if frame.traffic.initialized()
         && frame.traffic.fault().is_none()
         && frame.motion.fatal().is_none()
