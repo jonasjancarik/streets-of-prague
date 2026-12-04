@@ -66,10 +66,16 @@ fn heads_upload_bounded_per_frame_and_credit_returns_after_the_last() {
     p.decoded(heads_done(r.generation, Credit(drops.clone())));
     assert_eq!(p.pending_bytes(), 14 * 4);
     let mut uploaded = Vec::new();
-    p.upload(None, |n, _| Ok(uploaded.push(n)));
+    p.upload(None, |n, _| {
+        uploaded.push(n);
+        Ok(())
+    });
     assert_eq!(uploaded.len(), HEADS_PER_FRAME);
     assert_eq!(drops.get(), 0, "credit held while heads remain on the CPU");
-    p.upload(None, |n, _| Ok(uploaded.push(n)));
+    p.upload(None, |n, _| {
+        uploaded.push(n);
+        Ok(())
+    });
     assert_eq!(uploaded, (0..14).collect::<Vec<_>>());
     assert_eq!(drops.get(), 1);
     assert!(p.ready(&open));
@@ -97,9 +103,10 @@ fn large_follows_the_view_and_a_stale_one_is_dropped_unseen() {
     });
     let mut shown = Vec::new();
     p.upload(open.shown(), |n, i| {
-        Ok(if i.kind == Kind::Large {
+        if i.kind == Kind::Large {
             shown.push(n)
-        })
+        }
+        Ok(())
     });
     assert!(shown.is_empty(), "stale large never reaches the screen");
     assert_eq!(drops.get(), 1, "its credit returned");
@@ -112,9 +119,10 @@ fn large_follows_the_view_and_a_stale_one_is_dropped_unseen() {
         credit: Credit(drops.clone()),
     });
     p.upload(open.shown(), |n, i| {
-        Ok(if i.kind == Kind::Large {
+        if i.kind == Kind::Large {
             shown.push(n)
-        })
+        }
+        Ok(())
     });
     assert_eq!(shown, vec![9]);
     assert_eq!(p.status(Some(&open))["large"], "male-adult-07");
@@ -241,9 +249,15 @@ fn failures_are_said_and_not_retried_in_a_loop() {
         credit: (),
     });
     assert_eq!(p.request(Some(&open)), None, "failed large is not retried");
-    p.upload(Some(2), |_, i| Ok(assert_eq!(i.kind, Kind::Head)));
+    p.upload(Some(2), |_, i| {
+        assert_eq!(i.kind, Kind::Head);
+        Ok(())
+    });
     assert!(!p.ready(&open), "13 heads take two bounded frames");
-    p.upload(Some(2), |_, i| Ok(assert_eq!(i.kind, Kind::Head)));
+    p.upload(Some(2), |_, i| {
+        assert_eq!(i.kind, Kind::Head);
+        Ok(())
+    });
     assert!(p.ready(&open), "failures settle readiness");
     let s = p.status(Some(&open));
     assert_eq!(s["heads_failed"][0], "female-adult-14");
@@ -321,7 +335,7 @@ fn layout_is_bounded_and_draws_only_resident_pictures() {
         let tile = p.status(Some(&open))["tile"].as_f64().unwrap();
         if tile > 0. {
             assert_eq!(heads, 14, "{w}x{h}");
-            assert!(tile >= 32. && tile <= 160.);
+            assert!((32. ..=160.).contains(&tile));
             // Tiles never cover the text panel.
             let text_right = 10. + (36. * 6. + 4.) * 2.;
             let text_bottom = 10. + (22. * 10. + 3.) * 2.;
