@@ -24,13 +24,14 @@ pub struct Work {
     epoch: u32,
     catalogue: Arc<Catalogue>,
     foot: Option<native_footfall::Work>,
+    ready_footfall: Option<Arc<native_footfall::Prepared>>,
     budget: GraphBudget,
     cancel: Arc<AtomicBool>,
     _stage: GraphMemory,
 }
 pub struct Finished {
     work: Work,
-    foot: native_footfall::Finished,
+    foot: Option<native_footfall::Finished>,
     network: Result<(Arc<Network>, Arc<PreparedMetroRide>)>,
 }
 pub struct Prepared {
@@ -42,18 +43,24 @@ pub struct Prepared {
 }
 impl Work {
     pub fn reserve(catalogue: Arc<Catalogue>, graph: &WalkGraph, epoch: u32) -> Result<Self> {
+        Self::reserve_with_footfall(catalogue, graph, epoch, None)
+    }
+    pub(crate) fn reserve_with_footfall(catalogue: Arc<Catalogue>, graph: &WalkGraph, epoch: u32,
+        ready_footfall: Option<Arc<native_footfall::Prepared>>) -> Result<Self> {
+        ensure!(ready_footfall.as_ref().is_none_or(|f| f.owns(catalogue.index(), graph)), "Metro shared Footfall owner");
         let stage = graph.budget().reserve_memory(
             STAGING
                 .checked_add(catalogue.retained_bytes())
                 .context("Metro staging overflow")?,
         )?;
-        let foot = native_footfall::Work::reserve(catalogue.index().clone(), graph, epoch)?;
-        ensure!(foot.epoch() == epoch, "Footfall worker epoch");
-        let cancel = foot.cancel_flag();
+        let foot = if ready_footfall.is_none() {
+            Some(native_footfall::Work::reserve(catalogue.index().clone(), graph, epoch)?)
+        } else { None };
+        let cancel = foot.as_ref().map_or_else(|| Arc::new(AtomicBool::new(false)), native_footfall::Work::cancel_flag);
         Ok(Self {
             epoch,
             catalogue,
-            foot: Some(foot),
+            foot, ready_footfall,
             budget: graph.budget().clone(),
             cancel,
             _stage: stage,
@@ -66,8 +73,10 @@ impl Work {
         self.epoch
     }
     pub async fn fetch(mut self, assets: &Assets) -> Result<(Self, Vec<u8>, Vec<u8>, Vec<u8>)> {
-        let (foot, meta, png) = self.foot.take().unwrap().fetch(assets).await?;
-        self.foot = Some(foot);
+        let (meta, png) = if let Some(foot) = self.foot.take() {
+            let (foot, meta, png) = foot.fetch(assets).await?;
+            self.foot = Some(foot); (meta, png)
+        } else { (Vec::new(), Vec::new()) };
         ensure!(
             !self.cancel.load(Ordering::Acquire),
             "Metro preparation cancelled"
@@ -84,12 +93,14 @@ impl Work {
         Ok((self, meta, png, raw))
     }
     pub fn run(mut self, meta: Vec<u8>, png: Vec<u8>, raw: Vec<u8>) -> Finished {
-        let foot = self.foot.take().unwrap().run(meta, png);
+        let empty_shared_input = self.ready_footfall.is_none() || meta.capacity() == 0 && png.capacity() == 0;
+        let foot = self.foot.take().map(|foot| foot.run(meta, png));
         let network = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             ensure!(
                 raw.capacity() <= 2 * JSON_LIMIT + 1024,
                 "Metro encoded capacity"
             );
+            ensure!(empty_shared_input, "Metro shared Footfall encoded overlap");
             self.decode(&raw)
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("Metro network worker panicked")));
@@ -205,7 +216,9 @@ impl Finished {
             "foreign/stale Metro network completion"
         );
         let (network, geometry) = self.network?;
-        let footfall = self.foot.publish(epoch, index, graph)?;
+        let footfall = if let Some(field) = self.work.ready_footfall {
+            ensure!(field.owns(index, graph), "Metro shared Footfall publication owner"); field
+        } else { self.foot.context("Metro Footfall completion absent")?.publish(epoch, index, graph)? };
         let memory = graph.budget().reserve_memory(
             size_of::<Prepared>() + 6 * size_of::<usize>() + catalogue.retained_bytes(),
         )?;

@@ -9,11 +9,13 @@ pub struct Receipt {
     pub unpicked: usize,
     pub held: usize,
     #[serde(serialize_with="serialize_ids")]
-    moved_ids: [Option<CityActorId>; super::MAX_CIVILIANS],
+    moved_ids: Vec<Option<CityActorId>>,
+    #[serde(skip)]
+    _memory:sop_core::network::GraphMemory,
     #[serde(skip)]
     owner: std::sync::Arc<()>,
 }
-fn serialize_ids<S:serde::Serializer>(ids:&[Option<CityActorId>;super::MAX_CIVILIANS],serializer:S)->Result<S::Ok,S::Error>{ids.as_slice().serialize(serializer)}
+fn serialize_ids<S:serde::Serializer>(ids:&[Option<CityActorId>],serializer:S)->Result<S::Ok,S::Error>{ids.serialize(serializer)}
 impl Receipt {
     pub fn moved_ids(&self) -> impl Iterator<Item = CityActorId> + '_ {
         self.moved_ids.iter().flatten().copied()
@@ -50,7 +52,8 @@ impl NativeCrowd {
         }
         let graph = sampler.graph();
         let kept = self.mission.as_ref().and_then(|r| r.active);
-        let mut actors = [None; super::MAX_CIVILIANS];
+        let _actors=graph.budget().reserve_memory(self.capacity*std::mem::size_of::<Option<CityActorId>>()+64)?;
+        let mut actors = vec![None;self.capacity];
         for (i, p) in self.core.people().iter().enumerate() {
             actors[i] = Some(p.id());
         }
@@ -65,7 +68,8 @@ impl NativeCrowd {
             kept: 0,
             unpicked: 0,
             held: 0,
-            moved_ids: [None; super::MAX_CIVILIANS],
+            _memory:graph.budget().reserve_memory(std::mem::size_of::<Receipt>()+64+self.capacity*std::mem::size_of::<Option<CityActorId>>())?,
+            moved_ids: vec![None;self.capacity],
             owner: self.mission_owner.clone(),
         };
         for id in actors.into_iter().flatten() {

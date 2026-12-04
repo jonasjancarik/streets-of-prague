@@ -19,6 +19,7 @@ pub struct Arrival {
     pub placed: bool,
     pub crowd: Option<crate::native_crowd::arrival::Receipt>,
     pub traffic_released: usize,
+    source_scatter:bool,
 }
 impl Arrival {
     pub fn new(target: [f64; 2]) -> Self {
@@ -28,6 +29,7 @@ impl Arrival {
             placed: false,
             crowd: None,
             traffic_released: 0,
+            source_scatter:false,
         }
     }
 }
@@ -133,6 +135,28 @@ pub fn step_with_reset(
             "Metro arrival support invalid"
         );
         at.placed = true;
+    }
+    if crowd.source_population_enabled(){
+        if !at.source_scatter {
+            let centre=[game.walker.x,game.walker.y];
+            let mut nearby=NearbyTiles::new(128)?;coverage.around(centre,330.,&mut nearby)?;
+            let Ok(demand)=nav.near(&nearby)else{*hold=Some("Source destination density graph preparing");return Ok(false);};
+            let field=footfall.field(index,&nav.walk)?;let mut draw=0.;
+            for edge in demand.walk_shared(){let pts=&edge.raw().pts;let p=pts[pts.len()/2];if (p[0]-centre[0]).hypot(p[1]-centre[1])<330.{draw+=edge.path().length()*field.pull(edge)?;}}
+            let want=crowd.source_population_settings().unwrap().wanted(draw,40.)?;
+            coverage.around(centre,330.*0.6,&mut nearby)?;
+            let Ok(near)=nav.near(&nearby)else{*hold=Some("Source destination scatter graph preparing");return Ok(false);};
+            let n=near.walk_shared().count();let _stage=nav.walk.budget().reserve_memory(n*size_of::<Arc<WalkEdge>>()+64)?;
+            let mut edges=Vec::new();edges.try_reserve_exact(n)?;edges.extend(near.walk_shared().cloned());
+            let sampler=sop_core::crowd::population::Sampler::new(&nav.walk,&edges,|edge|Ok(edge.path().length()*field.pull(edge)?))?;
+            at.traffic_released=traffic.release_agents_for_arrival()?;before_scatter()?;
+            crowd.make_source_pass(&nav.walk,sampler,want,false,centre)?;at.source_scatter=true;
+        }
+        if !crowd.advance_source_scatter(&nav.walk,ground,crowd.source_wardrobe(),random,&mut |_|false,
+            &mut|bounds|ground.ready_region(bounds),&mut |p|p.appearance.look.hex.iter().all(|&v|v<=0xffffff))?{
+            *hold=Some("Source destination actual chosen civilian support preparing");return Ok(false);
+        }
+        *hold=None;game.camera.fresh=true;return Ok(true);
     }
     if at.crowd.is_none() {
         // Fresh destination district in actual TileWorld.around receipt order. Never

@@ -35,6 +35,9 @@ pub struct Hatch {
     sequence: u64,
 }
 impl Hatch {
+    pub(super) fn query_aabb(&self, b: &Backend) -> Result<rapier3d_f64::parry::bounding_volume::Aabb, Error> {
+        self.vehicle.query_aabb(&b.world).map_err(|_| Error::Backend)
+    }
     /// Cold actual-profile preparation. No generic prototype test tuning.
     #[cfg(test)]
     pub(super) fn insert(

@@ -7,6 +7,9 @@ pub(super) enum Controller {
     Bike(Bike),
 }
 impl Controller {
+    pub(super) fn query_aabb(&self, b: &Backend) -> Result<rapier3d_f64::parry::bounding_volume::Aabb, Error> {
+        match self { Self::FourWheel(h) => h.query_aabb(b), Self::Bike(v) => v.query_aabb(b) }
+    }
     pub fn sync_roadblock_transition(
         &mut self,
         effect: sop_core::police::roadblock::MassEffect,

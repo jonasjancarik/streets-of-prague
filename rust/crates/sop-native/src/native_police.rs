@@ -280,6 +280,21 @@ fn body_at(
 }
 impl State {
     pub(crate) fn with_r2_response(mut self,enabled:bool)->Self{self.response_stars=if cfg!(feature="rapier-physics")&&enabled{MAX_SUPPORTED_STARS}else{2};self}
+    /// Full original owner ceiling, independent of global ID namespace size.
+    /// Policy/routes/air own their existing separate Graph permits. Controllers
+    /// move between these two pools and the same eight Officer records.
+    fn owner_capacity_bytes() -> usize {
+        #[cfg(feature = "rapier-physics")]
+        let skin = MAX_OFFICERS * (std::mem::size_of::<r2_bounds::Cache>() + 2 * std::mem::size_of::<usize>());
+        #[cfg(not(feature = "rapier-physics"))]
+        let skin = 0;
+        std::mem::size_of::<Self>()
+            + 2 * MAX_OFFICERS * sop_world::models::avatar::PreparedAvatar::CONTROLLER_BYTES
+            + MAX_CARS * std::mem::size_of::<Chase>()
+            + MAX_OFFICERS * (std::mem::size_of::<Officer>() + std::mem::size_of::<Crew>())
+            + 1024 * (std::mem::size_of::<Event>() + std::mem::size_of::<crate::native_player_vehicle::Retired>())
+            + skin
+    }
     pub fn new(
         nav: &Navigation,
         traffic: &NativeTraffic,
@@ -291,16 +306,11 @@ impl State {
         // any controller or actor allocation. Individual actual avatar bytes
         // are checked too; no per-step heap growth is permitted.
         let ids = traffic.police_ids().clone();
-        let memory = nav.drive.budget().reserve_memory(16 * 1024 * 1024)?;
-        let ceiling = std::mem::size_of::<Self>()
-            + 2 * MAX_OFFICERS * sop_world::models::avatar::PreparedAvatar::CONTROLLER_BYTES
-            + MAX_CARS * std::mem::size_of::<Chase>()
-            + MAX_OFFICERS * (std::mem::size_of::<Officer>() + std::mem::size_of::<Crew>())
-            + 1024 * (std::mem::size_of::<Event>()
-                + std::mem::size_of::<crate::native_player_vehicle::Retired>());
+        let ceiling = Self::owner_capacity_bytes();
         if ceiling > 16 * 1024 * 1024 {
             return Err(NetworkError::Limit("police role controller preallocation"));
         }
+        let memory = nav.drive.budget().reserve_memory(ceiling)?;
         // Either Source ordinal may be the next actual officer. Reserve both
         // role pools before any future crew lease; total logical officers stays8.
         let mut controllers = [Vec::with_capacity(MAX_OFFICERS), Vec::with_capacity(MAX_OFFICERS)];
@@ -321,7 +331,7 @@ impl State {
             + 1024
                 * (std::mem::size_of::<Event>()
                     + std::mem::size_of::<crate::native_player_vehicle::Retired>());
-        if bytes > 16 * 1024 * 1024 {
+        if bytes > ceiling {
             return Err(NetworkError::Limit("police retained owner bytes"));
         }
         Ok(Self {
@@ -369,6 +379,7 @@ impl State {
         #[allow(unused_mut,reason="Actual R2 diagnostics are appended only in the opt-in build")]
         let mut status=serde_json::json!({"profile":if self.response_stars==3{"native_known_three_star_police"}else{"native_known_two_star_police"},"max_supported_stars":self.response_stars,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit,"block":c.block,"cut":c.cut,"effective_mass":c.vehicle.car.mass()})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"post":o.state.post(),"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["four_plus_star_response","police_car_theft","car_shooting","developer_pistol_compatibility","R2_external_police"]});
         if self.response_stars<3{status["missing"].as_array_mut().unwrap().extend(["three_plus_star_response","armed_police","helicopters","roadblocks","cutoff_multi_car"].map(serde_json::Value::from));}
+        status["owner_reservation_bytes"] = Self::owner_capacity_bytes().into();
         status["response_setup"]=serde_json::json!({"pending":self.response_credit.is_some(),"wait":self.response_wait,"demand":self.response_demand,"block_in":self.block_t,"cutoff_in":self.cut_t,"block":self.block.as_ref().map(|b|serde_json::json!({"key":b.key(),"spot":b.spot,"elapsed":b.elapsed,"cars":b.ids().collect::<Vec<_>>()}))});
         status["tracers"]=serde_json::json!({"active":self.tracers.len(),"pictures":self.tracers.pictures().collect::<Vec<_>>()});
         status["officer_callback"]=self.officer_credit.as_ref().map(|p|serde_json::json!({"epoch":p.epoch,"stamp":p.stamp,"index":p.index,"target_car":p.target_key.map(|k|format!("{k:?}")),"shot":p.shot.map(|(person,shot)|serde_json::json!({"person":person,"shot":shot}))})).unwrap_or(serde_json::Value::Null);
@@ -426,7 +437,7 @@ impl State {
         base: &[crate::native_traffic::PersonObstacle],
         out: &mut Vec<crate::native_traffic::PersonObstacle>,
     ) -> Result<(), NetworkError> {
-        if base.len() > crate::native_crowd::MAX_CIVILIANS || out.capacity() < base.len() + self.officers.len() {
+        if base.len() > sop_core::crowd::population::PEOPLE*sop_core::crowd::population::MAX_FACTOR+sop_core::crowd::population::EXTRA_PICTURES || out.capacity() < base.len() + self.officers.len() {
             return Err(NetworkError::Limit("actual civilian/officer snapshot"));
         }
         for (i, o) in self.officers.iter().enumerate() {

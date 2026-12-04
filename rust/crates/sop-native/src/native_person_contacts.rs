@@ -259,6 +259,8 @@ pub struct Receipt {
     pub work: usize,
 }
 pub struct NativePersonContacts {
+    _memory: Option<sop_core::network::GraphMemory>,
+    civilian_ids: Vec<CityActorId>,
     external_keys: Vec<ExternalKey>,
     external_bodies: [Option<Key>; 2],
     bodies: Vec<Option<Body>>,
@@ -284,6 +286,25 @@ impl NativePersonContacts {
         if frame.is_some_and(|f|f.epoch!=epoch||epoch==0){return Err(NetworkError::Invalid("funicular contact frame epoch"));}self.funicular_frame=frame;Ok(())
     }
     pub fn new(limits: Limits) -> Result<Self, NetworkError> {
+        Self::new_configured(limits, crate::native_crowd::MAX_CIVILIANS, None)
+    }
+    pub(crate) fn new_population(limits: Limits, people: usize, budget: &sop_core::network::GraphBudget) -> Result<Self, NetworkError> {
+        if people == 0 || limits.cars == 0 || limits.cars > 1025 || limits.records == 0
+            || limits.records > 20_480 || limits.work == 0 || limits.work > 100_000
+            || people > sop_core::crowd::population::PEOPLE * sop_core::crowd::population::MAX_FACTOR
+            + sop_core::crowd::population::EXTRA_PICTURES { return Err(NetworkError::Limit("Source person contact roster")); }
+        let bytes = std::mem::size_of::<Self>() + 64
+            + people * std::mem::size_of::<CityActorId>()
+            + 1025 * (std::mem::size_of::<Option<Body>>() + std::mem::size_of::<Option<(Key, u64)>>())
+            + 1024 * std::mem::size_of::<ExternalKey>()
+            + limits.cars * std::mem::size_of::<Key>()
+            + limits.records * (std::mem::size_of::<Event>() + std::mem::size_of::<Mutation>());
+        let memory = budget.reserve_memory(bytes)?;
+        let out = Self::new_configured(limits, people, Some(memory))?;
+        if out.retained_bytes() > bytes { return Err(NetworkError::Limit("actual person contact owner invoice")); }
+        Ok(out)
+    }
+    fn new_configured(limits: Limits, people: usize, memory: Option<sop_core::network::GraphMemory>) -> Result<Self, NetworkError> {
         if limits.cars == 0
             || limits.cars > 1025
             || limits.records == 0
@@ -304,6 +325,7 @@ impl NativePersonContacts {
         let mut marks = reserve(1025)?;
         marks.resize(1025, None);
         Ok(Self {
+            _memory: memory, civilian_ids: reserve(people)?,
             external_bodies: [None; 2],
             bodies,
             external_keys: reserve(1024)?,
@@ -349,7 +371,9 @@ impl NativePersonContacts {
         self.fault
     }
     pub fn retained_bytes(&self) -> usize {
-        std::mem::size_of_val(&self.funicular_frame) + self.external_keys.capacity() * std::mem::size_of::<ExternalKey>()
+        std::mem::size_of::<Self>()
+            + self.civilian_ids.capacity() * std::mem::size_of::<CityActorId>()
+            + self.external_keys.capacity() * std::mem::size_of::<ExternalKey>()
             + self.bodies.capacity() * std::mem::size_of::<Option<Body>>()
             + self.marks.capacity() * std::mem::size_of::<Option<(Key, u64)>>()
             + self.candidates.capacity() * std::mem::size_of::<Key>()
@@ -745,13 +769,15 @@ impl NativePersonContacts {
                     [game.walker.x, game.walker.y]
                 }
             };
-            let people: [Option<CityActorId>; crate::native_crowd::MAX_CIVILIANS] =
-                std::array::from_fn(|i| crowd.contact_people().nth(i).map(|p| p.0));
-            for id in people.into_iter().flatten() {
+            self.civilian_ids.clear();
+            for (id, _, _) in crowd.contact_people() {
+                if self.civilian_ids.len() == self.civilian_ids.capacity() { return Err(NetworkError::Limit("Source person contact snapshot")); }
+                self.civilian_ids.push(id);
+            }
+            for person_index in 0..self.civilian_ids.len() {
+                let id = self.civilian_ids[person_index];
                 self.charge()?;
-                let (_, p, held) = crowd
-                    .contact_people()
-                    .find(|p| p.0 == id)
+                let (p, held) = crowd.contact_person(id)
                     .ok_or(NetworkError::Invalid("person contact civilian"))?;
                 if held {
                     self.last.held += 1;
@@ -763,7 +789,7 @@ impl NativePersonContacts {
                 for t in trams{
                     self.charge()?;
                     if (t.point[0]-origin[0]).abs()>=150.||(t.point[1]-origin[1]).abs()>=150.{continue}
-                    let(_,p,_)=crowd.contact_people().find(|p|p.0==id).ok_or(NetworkError::Invalid("tram civilian owner"))?;
+                    let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("tram civilian owner"))?;
                     if (p.x-t.point[0]).abs()>=18.||(p.y-t.point[1]).abs()>=18.{continue}
                     if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,[p.x,p.y],p.support.height,0.3)?&&self.free(ground,hit.target)?{
                         let from=[p.x,p.y];self.record()?;crowd.push_contact(id,hit.target)?;
@@ -771,12 +797,12 @@ impl NativePersonContacts {
                     }
                 }
                 if let Some(frame)=funicular {for f in frame.bodies.into_iter().flatten(){
-                    self.charge()?;let(_,p,_)=crowd.contact_people().find(|p|p.0==id).ok_or(NetworkError::Invalid("funicular civilian owner"))?;
+                    self.charge()?;let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("funicular civilian owner"))?;
                     if let Some(hit)=f.hit([p.x,p.y],p.support.height,0.3)?&&self.free(ground,hit.target)?{
                         let from=[p.x,p.y];self.record()?;crowd.push_contact(id,hit.target)?;self.mutation(Mutation::FunicularCivilianPush{person:id,epoch:frame.epoch,car:f.car,from,to:hit.target})?;
                     }
                 }}
-                let(_,p,_)=crowd.contact_people().find(|p|p.0==id).ok_or(NetworkError::Invalid("funicular civilian remained owned"))?;
+                let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("funicular civilian remained owned"))?;
                 self.query(traffic, [p.x, p.y])?;
                 for i in 0..self.candidates.len() {
                     self.charge()?;
@@ -802,7 +828,7 @@ impl NativePersonContacts {
                         })?;
                     }
                     if self.free(ground, hit.target)? {
-                        let (_, p, _) = crowd.contact_people().find(|p| p.0 == id).unwrap();
+                        let (p, _) = crowd.contact_person(id).unwrap();
                         let from = [p.x, p.y];
                         self.record()?;
                         crowd.push_contact(id, hit.target)?;

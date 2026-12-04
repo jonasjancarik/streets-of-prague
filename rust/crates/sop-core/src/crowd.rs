@@ -8,6 +8,9 @@ use crate::{
     support::Support,
 };
 use std::{cell::Cell, collections::BTreeMap, sync::Arc};
+pub mod population;
+mod population_topology;
+pub use population_topology::PopulationTopology;
 mod avoidance;
 mod arrival;
 mod ejection;
@@ -21,9 +24,9 @@ pub use waiting::Hold;
 pub use rider_preflight::SpawnRegionReceipt;
 pub use passenger::ParkedPerson;
 pub type Error = NetworkError;
-// Local storage only; Native keeps its ordinary admission at eight and tags
-// extra places exclusively for actual tram and fire-driver lifetimes.
-const MAX_PEOPLE: usize = 48;
+// Source's largest constructor room plus its sixteen callback pictures.
+// Hosts select query-relevant rigid contacts independently of this roster.
+const MAX_PEOPLE: usize = population::PEOPLE * population::MAX_FACTOR + population::EXTRA_PICTURES;
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub people: usize,
@@ -295,7 +298,7 @@ pub struct Crowd {
     room: Room,
     way: Way,
     heads: [i32; 4096],
-    links: [i32; MAX_PEOPLE],
+    links: Vec<i32>,
     spans: [[f64; 4]; 48],
     span_n: usize,
     fault: Option<Error>,
@@ -314,13 +317,15 @@ impl Crowd {
         {
             return Err(Error::Limit("crowd limits"));
         }
-        let allocation = graph
-            .budget()
-            .reserve_owned(0, 32768 + limits.people * 4096 + limits.edges * 32 + 64)?;
+        let allocation = graph.budget().reserve_owned(0, Self::roster_bytes(limits))?;
         let mut people = Vec::new();
         people
             .try_reserve_exact(limits.people)
             .map_err(|_| Error::Limit("crowd people allocation"))?;
+        let mut links = Vec::new();
+        links.try_reserve_exact(limits.people)
+            .map_err(|_| Error::Limit("crowd links allocation"))?;
+        links.resize(limits.people, -1);
         let mut turn_opts = Vec::new();
         turn_opts
             .try_reserve_exact(limits.edges)
@@ -347,7 +352,7 @@ impl Crowd {
             room: Room::default(),
             way: Way::default(),
             heads: [-1; 4096],
-            links: [-1; MAX_PEOPLE],
+            links,
             spans: [[0.; 4]; 48],
             span_n: 0,
             fault: None,
@@ -358,6 +363,17 @@ impl Crowd {
     }
     pub fn people(&self) -> &[Civilian] {
         &self.people
+    }
+    /// Full fixed-capacity owner, including pending person staging and path
+    /// choices in Self. Paths/sides/index and escaping cursors charge separately.
+    fn roster_bytes(limits: Limits) -> usize {
+        std::mem::size_of::<Self>()
+            + limits.people * (std::mem::size_of::<Civilian>() + std::mem::size_of::<i32>())
+            + limits.edges * std::mem::size_of::<(Arc<WalkEdge>, bool)>()
+            + 64
+    }
+    pub fn capacity(&self) -> usize {
+        self.limits.people
     }
     pub fn people_mut(&mut self) -> &mut [Civilian] {
         &mut self.people
@@ -425,10 +441,7 @@ impl Crowd {
         self.last_work
     }
     pub fn retained_bytes(&self) -> usize {
-        32768
-            + 64
-            + self.limits.edges * 32
-            + self.limits.people * 4096
+        Self::roster_bytes(self.limits)
             + self.cache_bytes
             + self.indexed.len() * 128
             + self.segments.values().map(|v| v.len() * 320).sum::<usize>()
