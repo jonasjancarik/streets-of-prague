@@ -73,6 +73,9 @@ impl App {
         {
             return Ok(());
         }
+        if self.options.crowd && self.options.stream && !self.options.foundation {
+            return self.maybe_commit_source_cold_startup(target);
+        }
         let stream = self
             .streaming
             .as_ref()
@@ -197,12 +200,14 @@ impl App {
                 kind,
             )?);
         }
-        self.startup_stock.as_mut().unwrap().ready(
+        let ready=self.startup_stock.as_mut().unwrap().ready(
             stream.index(),
             &stream.navigation,
             epoch,
             target,
             &GroundView::new(&mvp.world, Some(stream)),
-        )
+        )?;
+        if !ready{return Ok(false);}
+        if self.options.crowd {self.poll_source_constructors(u32::try_from(epoch)?,target,kind)}else{Ok(true)}
     }
 }

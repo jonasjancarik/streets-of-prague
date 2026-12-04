@@ -143,15 +143,21 @@ struct Cached {
 pub struct PeopleView {
     _memory:Option<sop_core::network::GraphMemory>,
     pub assets: Arc<Assets>,
-    cache: [Option<Cached>; MAX_PEOPLE],
+    cache: Vec<Option<Cached>>,
+    next_cache: Vec<Option<Cached>>,
+    ids: Vec<u64>,
+    limit: usize,
+    include_ambient: bool,
     people: Vec<PersonPose>,
     instances: Vec<simple_people::Instance>,
     scratch: Vec<simple_people::Instance>,
     status: Status,
 }
 impl PeopleView {
-    pub const fn capacity_bytes()->usize{
-        size_of::<Self>()+MAX_PEOPLE*(size_of::<PersonPose>()+2*size_of::<simple_people::Instance>())
+    pub const fn capacity_bytes()->usize { Self::population_bytes(MAX_PEOPLE) }
+    pub const fn population_bytes(capacity: usize)->usize {
+        size_of::<Self>() + capacity * (2 * size_of::<Option<Cached>>() + 8
+            + size_of::<PersonPose>() + 2 * size_of::<simple_people::Instance>())
     }
     pub fn new_bounded(assets:Arc<Assets>,model:&Model,budget:&sop_core::network::GraphBudget)->Result<Self>{
         let memory=budget.reserve_memory(Self::capacity_bytes())?;
@@ -159,22 +165,26 @@ impl PeopleView {
         ensure!(view.retained_bytes()<=Self::capacity_bytes(),"actual Crowd coordinator invoice");
         view._memory=Some(memory);Ok(view)
     }
+    pub(crate) fn new_population(assets: Arc<Assets>, model: &Model, capacity: usize,
+        budget: &sop_core::network::GraphBudget) -> Result<Self> {
+        ensure!(capacity > 0 && capacity <= sop_core::crowd::population::PEOPLE
+            * sop_core::crowd::population::MAX_FACTOR + sop_core::crowd::population::EXTRA_PICTURES,
+            "Source Crowd picture room");
+        let memory = budget.reserve_memory(Self::population_bytes(capacity))?;
+        let mut view = Self::new_configured(assets, model, capacity, true)?;
+        ensure!(view.retained_bytes() <= Self::population_bytes(capacity), "Source Crowd full view invoice");
+        view._memory = Some(memory); Ok(view)
+    }
     pub fn new(assets: Arc<Assets>, model: &Model) -> Result<Self> {
-        ensure!(
-            assets.owns(model),
-            "extra Crowd source model owner mismatch"
-        );
+        Self::new_configured(assets, model, MAX_PEOPLE, false)
+    }
+    fn new_configured(assets: Arc<Assets>, model: &Model, capacity: usize, include_ambient: bool) -> Result<Self> {
+        ensure!(assets.owns(model), "extra Crowd source model owner mismatch");
         Ok(Self {
-            _memory:None,
-            assets,
-            cache: [None; MAX_PEOPLE],
-            people: Vec::with_capacity(MAX_PEOPLE),
-            instances: Vec::with_capacity(MAX_PEOPLE),
-            scratch: Vec::with_capacity(MAX_PEOPLE),
-            status: Status {
-                capacity: MAX_PEOPLE,
-                ..Default::default()
-            },
+            _memory:None, assets, limit:capacity, include_ambient,
+            cache: vec![None; capacity], next_cache: vec![None; capacity], ids: Vec::with_capacity(capacity),
+            people: Vec::with_capacity(capacity), instances: Vec::with_capacity(capacity), scratch: Vec::with_capacity(capacity),
+            status: Status { capacity, ..Default::default() },
         })
     }
     /// Validate every actual input before replacing published instances/cache.
@@ -205,42 +215,27 @@ impl PeopleView {
         self.people.clear();
         let mut ambient = None;
         let mut count = 0;
+        self.ids.clear();
         for p in poses {
             count += 1;
-            ensure!(count <= MAX_PEOPLE, "extra Crowd input capacity");
-            if p.is_ambient() {
+            ensure!(count <= self.limit, "extra Crowd input capacity");
+            self.ids.push(p.id.encoded());
+            if !self.include_ambient && p.is_ambient() {
                 ensure!(ambient.is_none(), "duplicate ambient Crowd figure");
-                ensure!(
-                    self.people.iter().all(|old| old.id != p.id),
-                    "ambient ID also published as extra Crowd"
-                );
                 ambient = Some(p.id);
                 continue;
             }
-            ensure!(self.people.len() < MAX_PEOPLE, "extra Crowd capacity");
-            ensure!(
-                ambient != Some(p.id) && self.people.iter().all(|old| old.id != p.id),
-                "duplicate extra Crowd ID"
-            );
+            ensure!(self.people.len() < self.limit, "extra Crowd capacity");
             self.people.push(p);
         }
-        let mut cache = self.cache;
-        for entry in &mut cache {
-            if entry.is_some_and(|c| self.people.iter().all(|p| p.id != c.id)) {
-                *entry = None;
-            }
-        }
+        self.ids.sort_unstable();
+        ensure!(self.ids.windows(2).all(|p| p[0] != p[1]), "duplicate extra Crowd ID");
+        self.next_cache.copy_from_slice(&self.cache);
+        let cache = &mut self.next_cache;
         self.scratch.clear();
-        for &p in &self.people {
-            let index = cache
-                .iter()
-                .position(|c| c.is_some_and(|c| c.id == p.id))
-                .or_else(|| cache.iter().position(Option::is_none))
-                .expect("bounded unique actual Crowd cache");
-            let entry = cache[index].get_or_insert(Cached {
-                id: p.id,
-                look: None,
-            });
+        for (index, &p) in self.people.iter().enumerate() {
+            if cache[index].is_some_and(|entry| entry.id != p.id) { cache[index] = None; }
+            let entry = cache[index].get_or_insert(Cached { id: p.id, look: None });
             let look = source_look(&mut entry.look, p.appearance.look)?;
             self.scratch.push(source_person(
                 model,
@@ -253,13 +248,13 @@ impl PeopleView {
             self.scratch.clear();
         }
         std::mem::swap(&mut self.instances, &mut self.scratch);
-        self.cache = cache;
+        std::mem::swap(&mut self.cache, &mut self.next_cache);
         self.status = Status {
             people: self.people.len(),
             visible: self.instances.len(),
             ready: simple_ready,
             street: input.street,
-            capacity: MAX_PEOPLE,
+            capacity: self.limit,
         };
         Ok(self.status)
     }
@@ -287,11 +282,13 @@ impl PeopleView {
     }
     pub fn reset(&mut self) {
         self.cache.fill(None);
+        self.next_cache.fill(None);
+        self.ids.clear();
         self.people.clear();
         self.instances.clear();
         self.scratch.clear();
         self.status = Status {
-            capacity: MAX_PEOPLE,
+            capacity: self.limit,
             ..Default::default()
         };
     }
@@ -299,6 +296,8 @@ impl PeopleView {
     /// by their actual owners. Both publication buffers are charged here.
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
+            + (self.cache.capacity() + self.next_cache.capacity()) * size_of::<Option<Cached>>()
+            + self.ids.capacity() * 8
             + self.people.capacity() * size_of::<PersonPose>()
             + (self.instances.capacity() + self.scratch.capacity())
                 * size_of::<simple_people::Instance>()

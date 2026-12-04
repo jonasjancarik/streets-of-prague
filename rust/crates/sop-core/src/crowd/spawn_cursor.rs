@@ -22,6 +22,8 @@ enum Phase {
 }
 pub struct SpawnAtCursor {
     request: ejection::SpawnAt,
+    topology: Option<Arc<PopulationTopology>>,
+    mode: Mode,
     phase: Phase,
     spot: Option<Spot>,
     person: Option<Person>,
@@ -38,7 +40,15 @@ pub struct SpawnAtCursor {
     bytes: usize,
     _memory: crate::network::GraphMemory,
 }
+#[derive(Clone, Copy)]
+enum Mode {
+    Callback,
+    Add,
+    Relocate(CityActorId),
+}
 impl SpawnAtCursor {
+    fn indexed(&self) -> &[Arc<WalkEdge>] { self.topology.as_ref().map_or(&self.indexed, |t| &t.indexed) }
+    fn exits(&self) -> &[[Adjacency; 2]] { self.topology.as_ref().map_or(&self.exits, |t| &t.exits) }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.bytes
     }
@@ -63,9 +73,66 @@ impl Crowd {
         point: [f64; 2],
         rider: Option<crate::driving::cycle::RiderLook>,
     ) -> Result<SpawnAtCursor, Error> {
+        self.begin_cursor(graph, point, rider, Mode::Callback)
+    }
+    /// Exact Crowd.add() without an explicit spot: original length-weighted
+    /// anywhere/indoor attempts precede constructor draws and ordinary place.
+    pub fn begin_population_constructor(&self, graph: &WalkGraph) -> Result<SpawnAtCursor, Error> {
+        let mut c = self.begin_cursor(graph, [0.; 2], None, Mode::Add)?;
+        c.phase = Phase::Anywhere;
+        Ok(c)
+    }
+    pub fn begin_population_constructor_with_topology(&self, graph: &WalkGraph, topology: &Arc<PopulationTopology>) -> Result<SpawnAtCursor, Error> {
+        if !topology.owns(graph) { return Err(Error::Invalid("Source World constructor owner")); }
+        let mut c = self.begin_cursor_shared(graph, [0.; 2], None, Mode::Add, Some(topology.clone()))?;
+        c.phase = Phase::Anywhere;
+        Ok(c)
+    }
+    /// Explicit-spot Crowd.add used by Source scatterPeople's birth loop.
+    pub fn begin_population_add(&self, graph: &WalkGraph, spot: Spot) -> Result<SpawnAtCursor, Error> {
+        self.validate_population_spot(graph, &spot)?;
+        let mut c = self.begin_cursor(graph, [0.; 2], None, Mode::Add)?;
+        c.spot = Some(spot);
+        c.phase = Phase::Construct;
+        Ok(c)
+    }
+    /// Scatter moves the same actor/Look/serial and does not run its constructor.
+    pub fn begin_population_relocate(&self, graph: &WalkGraph, id: CityActorId, spot: Spot) -> Result<SpawnAtCursor, Error> {
+        self.validate_population_spot(graph, &spot)?;
+        let mut c = self.begin_cursor(graph, [0.; 2], None, Mode::Relocate(id))?;
+        let mut p = self.people.iter().find(|p| p.id() == id)
+            .ok_or(Error::Invalid("Source scatter full-ID owner"))?.data.clone();
+        p.edge = spot.edge;
+        p.station = spot.station;
+        p.state = State::Walk;
+        p.vx = 0.;
+        p.vy = 0.;
+        c.person = Some(p);
+        c.phase = Phase::PlaceIndoor;
+        Ok(c)
+    }
+    fn validate_population_spot(&self, graph: &WalkGraph, spot: &Spot) -> Result<(), Error> {
+        if !graph.owns_edge(&spot.edge) || !spot.station.is_finite()
+            || !(0. ..=spot.edge.path().length()).contains(&spot.station) {
+            return Err(Error::Invalid("Source scatter spot owner/station"));
+        }
+        Ok(())
+    }
+    fn begin_cursor(
+        &self,
+        graph: &WalkGraph,
+        point: [f64; 2],
+        rider: Option<crate::driving::cycle::RiderLook>,
+        mode: Mode,
+    ) -> Result<SpawnAtCursor, Error> {
+        self.begin_cursor_shared(graph, point, rider, mode, None)
+    }
+    fn begin_cursor_shared(&self, graph: &WalkGraph, point: [f64; 2],
+        rider: Option<crate::driving::cycle::RiderLook>, mode: Mode,
+        topology: Option<Arc<PopulationTopology>>) -> Result<SpawnAtCursor, Error> {
         if self.fault.is_some()
             || self.pending.is_some()
-            || self.available() == 0
+            || self.available() == 0 && !matches!(mode, Mode::Relocate(_))
             || self.indexed.is_empty()
             || !point.into_iter().all(|v| v.is_finite() && v.abs() < 1e8)
             || self
@@ -75,6 +142,9 @@ impl Crowd {
         {
             return Err(Error::Invalid("actual spawn cursor phase/owner"));
         }
+        let (indexed, exits, bytes, memory) = if topology.is_some() {
+            (Vec::new(), Vec::new(), 0, self.graph_budget.reserve_memory(0)?)
+        } else {
         let links = self
             .indexed
             .iter()
@@ -102,8 +172,12 @@ impl Crowd {
             }
             exits.push(rows);
         }
+            (indexed, exits, bytes, memory)
+        };
         Ok(SpawnAtCursor {
             request: ejection::SpawnAt { point, rider },
+            topology,
+            mode,
             phase: Phase::Nearest,
             spot: None,
             person: None,
@@ -218,9 +292,7 @@ impl Crowd {
                         return Ok(SpawnProgress::Support(bounds));
                     }
                     if self.indoor(q, &p.edge, true) {
-                        c.origin = c
-                            .indexed
-                            .iter()
+                        c.origin = c.indexed().iter()
                             .position(|e| Arc::ptr_eq(e, &p.edge))
                             .ok_or(Error::Invalid("spawn cursor selected edge"))?;
                         c.adjacent = 0;
@@ -232,25 +304,25 @@ impl Crowd {
                 Phase::Adjacent => {
                     let p = c.person.as_ref().unwrap();
                     let end = usize::from(p.station > p.edge.path().length() / 2.);
-                    if let Some((e, forward)) = c.exits[c.origin][end].get(c.adjacent) {
+                    if let Some((e, forward)) = c.exits()[c.origin][end].get(c.adjacent).cloned() {
                         if !q.charge() {
                             return Err(Error::Limit("source spawn cursor adjacent work"));
                         }
-                        if Arc::ptr_eq(e, &p.edge) {
+                        if Arc::ptr_eq(&e, &p.edge) {
                             c.adjacent += 1;
                             continue;
                         }
-                        if let Some(bounds) = side_support(e, ready) {
+                        if let Some(bounds) = side_support(&e, ready) {
                             return Ok(SpawnProgress::Support(bounds));
                         }
-                        if self.indoor(q, e, true) {
+                        if self.indoor(q, &e, true) {
                             c.adjacent += 1;
                             continue;
                         }
                         let p = c.person.as_mut().unwrap();
                         p.edge = e.clone();
-                        p.forward = *forward;
-                        p.station = if *forward { 0. } else { e.path().length() };
+                        p.forward = forward;
+                        p.station = if forward { 0. } else { e.path().length() };
                     } else {
                         c.phase = Phase::PlaceAnywhere;
                         c.loops = 0;
@@ -305,21 +377,25 @@ impl Crowd {
                     if let Some(error) = q.fault.get() {
                         return Err(error);
                     }
-                    [p.x, p.y] = c.request.point;
-                    p.then = None;
-                    if let Some(rider) = c.request.rider {
-                        p.appearance.look = rider.look;
-                        p.rider_seed = rider.seed;
-                        if let Some(seed) = rider.seed {
-                            p.appearance.choice = (seed % 14) as usize;
+                    if matches!(c.mode, Mode::Callback) {
+                        [p.x, p.y] = c.request.point;
+                        p.then = None;
+                        if let Some(rider) = c.request.rider {
+                            p.appearance.look = rider.look;
+                            p.rider_seed = rider.seed;
+                            if let Some(seed) = rider.seed {
+                                p.appearance.choice = (seed % 14) as usize;
+                            }
                         }
                     }
-                    self.serial = self
-                        .serial
-                        .checked_add(1)
-                        .ok_or(Error::Limit("crowd serial"))?;
-                    self.pending = c.person.take();
-                    self.pending_spawn = Some(c.request);
+                    if let Mode::Relocate(id) = c.mode {
+                        self.people.iter_mut().find(|p| p.id() == id)
+                            .ok_or(Error::Invalid("Source scatter retired full ID"))?.data = c.person.take().unwrap();
+                    } else {
+                        self.serial = self.serial.checked_add(1).ok_or(Error::Limit("crowd serial"))?;
+                        self.pending = c.person.take();
+                        self.pending_spawn = matches!(c.mode, Mode::Callback).then_some(c.request);
+                    }
                     c.phase = Phase::Complete;
                     return Ok(SpawnProgress::Ready);
                 }
@@ -329,7 +405,11 @@ impl Crowd {
     }
     pub fn cancel_spawn_at_cursor(&mut self, c: SpawnAtCursor) -> Result<(), Error> {
         if c.complete() {
-            if self.pending_spawn != Some(c.request) {
+            if matches!(c.mode, Mode::Relocate(_)) {
+                return Err(Error::Invalid("already published Source scatter"));
+            }
+            if matches!(c.mode, Mode::Callback) && self.pending_spawn != Some(c.request)
+                || matches!(c.mode, Mode::Add) && self.pending.as_ref().is_none_or(|p| p.serial != c.serial) {
                 return Err(Error::Invalid("foreign prepared spawn cursor"));
             }
             self.pending = None;
@@ -357,8 +437,8 @@ fn cursor_anywhere(
     q: &Queries<'_>,
     r: &mut dyn FnMut() -> f64,
 ) -> Option<Arc<WalkEdge>> {
-    let mut x = q.random(r) * c.indexed.iter().map(|e| e.path().length()).sum::<f64>();
-    for e in &c.indexed {
+    let mut x = q.random(r) * c.indexed().iter().map(|e| e.path().length()).sum::<f64>();
+    for e in c.indexed() {
         if !q.charge() {
             return None;
         }
@@ -367,5 +447,5 @@ fn cursor_anywhere(
             return Some(e.clone());
         }
     }
-    c.indexed.first().cloned()
+    c.indexed().first().cloned()
 }

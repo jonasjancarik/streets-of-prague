@@ -390,6 +390,41 @@ impl App {
             self.r2_people = Some(PeoplePrimitives::prepare(&mvp.avatar)?);
         }
         let people = self.r2_people.as_ref().unwrap();
+        let walker_snapshot = if !self.game.driving
+            && !self.game.boarding.active()
+            && !self.play_options().external_walker_motion
+            && near(
+                self.game.walker.x,
+                self.game.walker.y,
+                self.game.walker.vx.hypot(self.game.walker.vy),
+            )
+        {
+            let w = &self.game.walker;
+            if w.flight.is_some()||w.perch.abs()>0.05||(w.base_scale-1.35).abs()>1e-8{hold!("actual_walker_unsupported_primitive");}
+            let Some(support_height)=self.game.walker_support.height else{hold!("actual_walker_support");};
+            let h=support_height+w.visual_offset();
+            Some(Snapshot {
+                    key: ActorKey::Walker,
+                    primitive: people.primitive(w.down > 0., w.animation),
+                    matrix: glam::DMat4::from_rotation_translation(
+                        glam::DQuat::from_rotation_y(w.h),
+                        glam::DVec3::new(w.x, h, -w.y),
+                    )
+                    .to_cols_array_2d(),
+                    velocity: [w.vx, 0., -w.vy],
+                    angular_velocity: [0.; 3],
+                    mass: 0.,
+                })
+        } else { None };
+        let epoch = u64::from(self.scene_epoch);
+        self.physics.begin_r2_person_queries(epoch,&ridden_plan,original.is_some(),owned_id)?;
+        if let Some((car,matrix))=original { self.physics.r2_person_query_cold_car(epoch,None,car,Some(matrix[3][1]))?; }
+        if let Some((id,car,matrix))=owned { self.physics.r2_person_query_cold_car(epoch,Some(id),car,Some(matrix[3][1]))?; }
+        for id in ridden_plan.ids() { let v=vehicle(id).context("R2 person query finite owner absent")?;
+            self.physics.r2_person_query_cold_car(epoch,Some(id),&v.car,v.support.height)?; }
+        for s in input.iter() { if let ActorKey::Car(Some(id))=s.key { let v=vehicle(id).context("R2 person query proxy owner absent")?;
+            self.physics.r2_person_query_cold_car(epoch,Some(id),&v.car,Some(s.matrix[3][1]))?; } }
+        if let Some(walker)=walker_snapshot.as_ref() { self.physics.r2_person_query_snapshot(epoch,walker)?; }
         let mut road_peers=0;let mut police_peers=0;let mut medical_peers=0;let mut fire_peers=0;
         for id in input.iter().filter_map(|p|match p.key{ActorKey::Car(Some(id))=>Some(id),_=>None}).chain(ridden_plan.ids()) {
             let car=&vehicle(id).with_context(||format!("R2 local vehicle owner absent: {id:?}"))?.car;
@@ -403,59 +438,29 @@ impl App {
         if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world)?{hold!(reason);}
         if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world)?{hold!(reason);}
         if let Some(crowd) = &self.city_crowd {
-            for (id, p, held) in crowd.contact_people() {
-                if near(p.x, p.y, p.vx.hypot(p.vy)) {
-                    if held || p.support.height.is_none() {
-                        hold!("actual_person_support");
-                    }
-                    let z = p.support.height.unwrap() + p.z;
-                    let matrix = glam::DMat4::from_rotation_translation(
-                        glam::DQuat::from_rotation_y(p.heading),
-                        glam::DVec3::new(p.x, z, -p.y),
-                    )
-                    .to_cols_array_2d();
-                    input
-                        .push(Snapshot {
-                            key: ActorKey::Person(id),
-                            primitive: people
-                                .primitive(p.state == sop_core::crowd::State::Down, p.animation),
-                            matrix,
-                            velocity: [p.vx, 0., -p.vy],
-                            angular_velocity: [0.; 3],
-                            mass: 0.,
-                        })
-                        .map_err(|e| anyhow::anyhow!("R2 person capacity: {e:?}"))?;
-                }
+            let mut civilian_proxies=0;
+            for (id,p,held) in crowd.contact_people() {
+                let Some(height)=p.support.height else {
+                    let radius=match people.primitive(p.state==sop_core::crowd::State::Down,p.animation){
+                        Primitive::Capsule{radius,..}=>radius,Primitive::Box{half,offset}=>half[0].hypot(half[2])+offset[0].hypot(offset[2]),
+                    }+p.vx.hypot(p.vy)*native_physics_dt();
+                    if self.physics.r2_person_unknown_relevant(epoch,id,[p.x,p.y],radius)? {hold!("actual_person_support");}
+                    continue;
+                };
+                let candidate=Snapshot {
+                    key:ActorKey::Person(id),
+                    primitive:people.primitive(p.state==sop_core::crowd::State::Down,p.animation),
+                    matrix:glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(p.heading),glam::DVec3::new(p.x,height+p.z,-p.y)).to_cols_array_2d(),
+                    velocity:[p.vx,0.,-p.vy],angular_velocity:[0.;3],mass:0.,
+                };
+                if !self.physics.r2_person_proxy_relevant(epoch,&candidate)? {continue;}
+                if held {hold!("actual_person_support");}
+                civilian_proxies+=1;
+                if civilian_proxies>crate::native_physics::actors::contact_capacity::CROWD_PEOPLE {hold!("actual_local_crowd_query_capacity");}
+                input.push(candidate).map_err(|e|anyhow::anyhow!("R2 person capacity: {e:?}"))?;
             }
         }
-        if !self.game.driving
-            && !self.game.boarding.active()
-            && !self.play_options().external_walker_motion
-            && near(
-                self.game.walker.x,
-                self.game.walker.y,
-                self.game.walker.vx.hypot(self.game.walker.vy),
-            )
-        {
-            let w = &self.game.walker;
-            if w.flight.is_some()||w.perch.abs()>0.05||(w.base_scale-1.35).abs()>1e-8{hold!("actual_walker_unsupported_primitive");}
-            let Some(support_height)=self.game.walker_support.height else{hold!("actual_walker_support");};
-            let h=support_height+w.visual_offset();
-            input
-                .push(Snapshot {
-                    key: ActorKey::Walker,
-                    primitive: people.primitive(w.down > 0., w.animation),
-                    matrix: glam::DMat4::from_rotation_translation(
-                        glam::DQuat::from_rotation_y(w.h),
-                        glam::DVec3::new(w.x, h, -w.y),
-                    )
-                    .to_cols_array_2d(),
-                    velocity: [w.vx, 0., -w.vy],
-                    angular_velocity: [0.; 3],
-                    mass: 0.,
-                })
-                .map_err(|e| anyhow::anyhow!("R2 walker capacity: {e:?}"))?;
-        }
+        if let Some(walker) = walker_snapshot { input.push(walker).map_err(|e|anyhow::anyhow!("R2 walker capacity: {e:?}"))?; }
         if self.options.funiculars {
             if self.gpu.as_ref().is_none_or(|g|self.funicular.prepared.as_ref().is_none_or(|p|!g.renderer.funicular_ready(p))){hold!("actual_funicular_picture_owner");}
             if let Some(reason)=self.funicular.prepare_physics(self.progress.clock.t,&world,&near,&mut input)?{hold!(reason);}

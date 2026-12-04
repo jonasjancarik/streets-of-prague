@@ -9,6 +9,7 @@ pub(crate) enum Phase {
     TramDoors,
     Contacts,
     Fires,
+    Population,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CityContinuation {

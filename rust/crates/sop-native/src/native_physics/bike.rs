@@ -33,6 +33,9 @@ pub(super) struct Bike {
     landing: Option<sop_core::physical::Landing>,
 }
 impl Bike {
+    pub(super) fn query_aabb(&self, b: &Backend) -> Result<rapier3d_f64::parry::bounding_volume::Aabb, Error> {
+        self.vehicle.query_aabb(&b.world).map_err(|_| Error::Backend)
+    }
     pub fn insert(
         backend: &mut Backend,
         car: &Car,

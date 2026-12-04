@@ -1,0 +1,151 @@
+//! Source's full logical roster and one retained actual scatter choice.
+use super::*;
+use std::sync::Arc;
+use sop_core::crowd::{SpawnAtCursor, SpawnProgress, population::{Action, Pass, Settings}};
+pub(super) struct State {
+    pub settings: Settings,
+    pub wardrobe:Wardrobe,
+    pub constructed: usize,
+    pub initialized: bool,
+    pub pass: Option<Pass>,
+    choice: Option<Choice>,
+    action:Option<Action>,
+    pub needed: Option<[[f64; 2]; 2]>,
+    pub wanted: usize,
+    pub passes: u64,
+    topology: Option<Arc<crowd::PopulationTopology>>,
+}
+struct Choice { cursor: SpawnAtCursor, relocate: bool }
+impl State {
+    pub fn new(settings: Settings) -> Self {
+        Self { settings, wardrobe:Default::default(), constructed: 0, initialized: false, pass: None, choice: None, action:None,
+            needed: None, wanted: 0, passes: 0, topology: None }
+    }
+}
+impl NativeCrowd {
+    pub(crate) fn set_source_constructor_topology(&mut self, topology: Arc<crowd::PopulationTopology>) -> Result<(), NetworkError> {
+        let state = self.source_population.as_mut().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;
+        if state.constructed != 0 || state.choice.is_some() || state.topology.is_some() {
+            return Err(NetworkError::Invalid("Source Crowd constructor already started"));
+        }
+        state.topology = Some(topology); Ok(())
+    }
+    pub(crate) fn source_empty_scatter(&mut self,world:&impl Ground)->Result<(),NetworkError>{let s=self.source_population.as_mut().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;if s.pass.is_some()||s.choice.is_some()||s.action.is_some(){return Err(NetworkError::Invalid("Source empty scatter phase"));}s.initialized=true;s.wanted=self.core.people().len();self.prepared=false;self.prepare_frame(world)?;self.refresh(world)?;Ok(())}
+    pub(crate) fn source_population_status(&self)->Option<serde_json::Value>{self.source_population.as_ref().map(|s|serde_json::json!({"constructor_room":s.settings.room(),"factor":s.settings.factor(),"constructed":s.constructed,"wanted":s.wanted,"initialized":s.initialized,"scatter_passes":s.passes,"scatter_pending":s.pass.is_some()||s.action.is_some()||s.choice.is_some(),"support_region":s.needed,"local_physics_limit":48,"logical_capacity":self.capacity,"namespace_capacity":self.ids.namespace_capacity()}))}
+    pub(crate) fn source_wardrobe(&self)->Wardrobe{self.source_population.as_ref().map_or(Default::default(),|s|s.wardrobe)}
+    pub(crate) fn source_population_enabled(&self) -> bool { self.source_population.is_some() }
+    pub(crate) fn source_scatter_active(&self)->bool { self.source_population.as_ref().is_some_and(|s|s.pass.is_some()||s.action.is_some()) }
+    pub(crate) fn source_population_settings(&self)->Option<Settings>{self.source_population.as_ref().map(|s|s.settings)}
+    pub(crate) fn source_population_ready(&self) -> bool {
+        self.source_population.as_ref().is_none_or(|s| s.initialized && s.pass.is_none() && s.choice.is_none() && s.action.is_none())
+    }
+    pub(crate) fn source_support_region(&self) -> Option<[[f64; 2]; 2]> {
+        self.source_population.as_ref().and_then(|s| s.needed)
+    }
+    pub(crate) fn make_source_pass(&mut self, graph: &WalkGraph,
+        sampler: crowd::population::Sampler, want: usize, only_far: bool, centre: [f64; 2]) -> Result<(), NetworkError> {
+        let pass = Pass::new(graph, &self.core, sampler, want, only_far, centre)?;
+        self.begin_source_scatter(pass, want)
+    }
+    /// Cold Source Crowd constructor BEFORE Traffic/starter/saved-car draws.
+    /// A hold retains the original selected edge and private startup RNG cursor.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn construct_source_roster(
+        &mut self, graph: &WalkGraph, world: &impl Ground, wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64,
+        support: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
+        picture: &mut dyn FnMut(&Person) -> bool,
+    ) -> Result<bool, NetworkError> {
+        let Some(mut state) = self.source_population.take() else { return Ok(true); };
+        state.wardrobe=wardrobe;
+        let result = (|| {
+            while state.constructed < state.settings.constructor_count() {
+                if state.choice.is_none() {
+                    state.choice = Some(Choice { cursor: self.core.begin_population_constructor_with_topology(graph,
+                        state.topology.as_ref().ok_or(NetworkError::Invalid("Source World constructor cohort absent"))?)?, relocate: false });
+                }
+                if !self.advance_population_choice(&mut state, world, wardrobe, random, support, picture)? {
+                    return Ok(false);
+                }
+                state.constructed += 1;
+            }
+            state.topology = None;
+            Ok(true)
+        })();
+        self.source_population = Some(state);
+        result
+    }
+    pub(crate) fn begin_source_scatter(&mut self, pass: Pass, wanted: usize) -> Result<(), NetworkError> {
+        let state = self.source_population.as_mut().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;
+        if state.pass.is_some() || state.choice.is_some() || state.action.is_some() || state.constructed != state.settings.constructor_count() {
+            return Err(NetworkError::Invalid("Source Crowd scatter phase"));
+        }
+        state.pass = Some(pass); state.wanted = wanted;
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn advance_source_scatter(
+        &mut self, graph: &WalkGraph, world: &impl Ground, wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64, offscreen: &mut dyn FnMut([f64; 2]) -> bool,
+        support: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
+        picture: &mut dyn FnMut(&Person) -> bool,
+    ) -> Result<bool, NetworkError> {
+        let Some(mut state) = self.source_population.take() else { return Ok(true); };
+        let result = (|| {
+            loop {
+                if state.choice.is_some() && !self.advance_population_choice(&mut state, world, wardrobe, random, support, picture)? {
+                    return Ok(false);
+                }
+                let Some(pass) = state.pass.as_mut() else { return Ok(true); };
+                let kept = self.mission.as_ref().and_then(|r| r.active);
+                if state.action.is_none(){state.action=Some(pass.next(&self.core,random,offscreen,&|id|Some(id)==kept)?);}
+                if let Some(Action::Relocate(_,spot)|Action::Add(spot))=state.action.as_ref(){
+                    let p=spot.edge.path().at(spot.station);state.needed=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);
+                }
+                match state.action.as_ref().unwrap() {
+                    Action::Retire(id) => { if !self.retire(*id) { return Err(NetworkError::Invalid("Source scatter retire full ID")); } }
+                    Action::Relocate(id, spot) => state.choice = Some(Choice {
+                        cursor: self.core.begin_population_relocate(graph, *id, spot.clone())?, relocate: true }),
+                    Action::Add(spot) => state.choice = Some(Choice {
+                        cursor: self.core.begin_population_add(graph, spot.clone())?, relocate: false }),
+                    Action::Complete => {
+                        state.action=None; state.pass = None; state.initialized = true; state.needed = None;
+                        state.passes = state.passes.checked_add(1).ok_or(NetworkError::Limit("Source scatter passes"))?;
+                        self.prepared = false;
+                        self.prepare_frame(world)?;
+                        self.refresh(world)?;
+                        return Ok(true);
+                    }
+                }
+                state.action=None;
+            }
+        })();
+        self.source_population = Some(state);
+        result
+    }
+    fn advance_population_choice(
+        &mut self, state: &mut State, world: &impl Ground, wardrobe: Wardrobe,
+        random: &mut dyn FnMut() -> f64, ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
+        picture: &mut dyn FnMut(&Person) -> bool,
+    ) -> Result<bool, NetworkError> {
+        let choice = state.choice.as_mut().ok_or(NetworkError::Invalid("Source Crowd chosen cursor absent"))?;
+        let env = NativeEnvironment { ground: world, traffic: None, velocities: &[], foreground: None };
+        if let SpawnProgress::Support(bounds) = self.core.advance_spawn_at_cursor(&mut choice.cursor, &env, wardrobe, random, ready)? {
+            state.needed = Some(bounds); return Ok(false);
+        }
+        if !choice.relocate {
+            let p = self.core.pending().ok_or(NetworkError::Invalid("Source Crowd constructed person absent"))?;
+            let Some(floor) = super::support(world, p)? else {
+                state.needed = Some([[p.x - 8., p.y - 8.], [p.x + 8., p.y + 8.]]); return Ok(false);
+            };
+            let Some(id) = self.core.admit(&self.ids, picture)? else { return Ok(false); };
+            self.ambient_actors.push(id);
+            let person = self.core.people_mut().last_mut().ok_or(NetworkError::Invalid("Source Crowd publication"))?;
+            if person.id() != id { return Err(NetworkError::Invalid("Source Crowd actual publication order")); }
+            *person.support_mut() = floor;
+            self.held[self.core.people().len() - 1] = false;
+        }
+        state.choice = None; state.needed = None;
+        Ok(true)
+    }
+}

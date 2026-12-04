@@ -79,6 +79,31 @@ pub struct Snapshot {
     pub mass: f64,
 }
 impl Snapshot {
+    /// Exact rigid primitive extent, without allocating a SharedShape. This is
+    /// also the Source civilian query extent before local collider admission.
+    pub(super) fn query_aabb(&self, prediction: f64) -> Result<rapier3d_f64::parry::bounding_volume::Aabb, Error> {
+        use rapier3d_f64::parry::bounding_volume::{Aabb, BoundingVolume};
+        self.validate()?;
+        if !prediction.is_finite() || prediction < 0. { return Err(Error::Invalid); }
+        let m = glam::DMat4::from_cols_array_2d(&self.matrix);
+        let (lo, hi, radius) = match self.primitive {
+            Primitive::Box { half, offset } => {
+                let c = m.transform_point3(glam::DVec3::from_array(offset));
+                let extent = m.x_axis.truncate().abs() * half[0]
+                    + m.y_axis.truncate().abs() * half[1] + m.z_axis.truncate().abs() * half[2];
+                (c - extent, c + extent, glam::DVec3::from_array(half).length() + glam::DVec3::from_array(offset).length())
+            }
+            Primitive::Capsule { radius, half_segment, offset } => {
+                let a = m.transform_point3(glam::DVec3::new(0., offset - half_segment, 0.));
+                let b = m.transform_point3(glam::DVec3::new(0., offset + half_segment, 0.));
+                (a.min(b) - glam::DVec3::splat(radius), a.max(b) + glam::DVec3::splat(radius), radius + half_segment + offset.abs())
+            }
+        };
+        let mut aabb = Aabb::new(Vector::from_array(lo.to_array()), Vector::from_array(hi.to_array()));
+        aabb.loosen(prediction / 2. + super::DT * (glam::DVec3::from_array(self.velocity).length()
+            + radius * glam::DVec3::from_array(self.angular_velocity).length()));
+        Ok(aabb)
+    }
     fn validate(&self) -> Result<(), Error> {
         if self.key == Key::Car(None) {
             return Err(Error::ForeignSource);

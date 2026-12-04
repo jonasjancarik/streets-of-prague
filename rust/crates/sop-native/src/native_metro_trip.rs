@@ -137,6 +137,10 @@ impl State {
         catalogue: Arc<Catalogue>,
         graph: &WalkGraph,
     ) -> Result<Option<(JobKey, native_metro_network::Work)>> {
+        self.request_with_footfall(epoch, catalogue, graph, None)
+    }
+    pub(crate) fn request_with_footfall(&mut self, epoch: u32, catalogue: Arc<Catalogue>, graph: &WalkGraph,
+        field: Option<Arc<crate::native_footfall::Prepared>>) -> Result<Option<(JobKey, native_metro_network::Work)>> {
         if self.epoch != epoch {
             self.rebind(epoch);
         }
@@ -148,7 +152,10 @@ impl State {
             return Ok(None);
         }
         self.attempt = Some(stamp);
-        let work = match native_metro_network::Work::reserve(catalogue, graph, epoch) {
+        let prepared = if let Some(field) = field {
+            native_metro_network::Work::reserve_with_footfall(catalogue, graph, epoch, Some(field))
+        } else { native_metro_network::Work::reserve(catalogue, graph, epoch) };
+        let work = match prepared {
             Ok(w) => w,
             Err(error) => {
                 if error.chain().any(|e| {
@@ -487,13 +494,7 @@ impl State {
             .find(|&i| p.catalogue.available(p.catalogue.entrances()[i].point))
             .or_else(|| entries.into_iter().next())
             .context("Metro destination entrance")?;
-        self.arrival = Some(Arrival {
-            target: p.catalogue.entrances()[entrance].point,
-            began: false,
-            placed: false,
-            crowd: None,
-            traffic_released: 0,
-        });
+        self.arrival = Some(Arrival::new(p.catalogue.entrances()[entrance].point));
         self.phase = Some(Phase::Arriving);
         if let Some(w) = &mut self.watch {
             w.xy = self.arrival.as_ref().unwrap().target;
