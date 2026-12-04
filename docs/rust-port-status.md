@@ -10,6 +10,8 @@ Fire reaches repeated real wall contacts beyond the former finite32 hold, but it
 
 Complete authentic street banners0c7903fe and native credits/source Help actions45c8348b are integrated for the next combined build; their final runtime/platform acceptance is pending. Physics implements Source-sized civilian population with one shared namespace and separate pools; Vehicles completes Police-car ownership/beacons/save; Presentation now owns complete sun/moon caster/receiver shadows. All Stages4–10, secondary browser, performance/audio/platform and source/notices publication gates remain required.
 
+The native CI matrix now declares both default and Rapier release builds on Windows/Linux/macOS and installs Linux libudev alongside existing window/audio dependencies. Existing formatting, strict checks and workspace tests remain. This is workflow wiring only: no cloud run or additional platform/device acceptance is claimed. Browser compilation remains separate; executed browser CI and complete platform packaging are still required.
+
 ## R41 combined candidate and startup repair, 4 December
 
 Complete lamp outage/knockdown and sparse actual-contact car ownership are integrated. R41b e7790902/source a6cbcc36 passes feature/default all-target strict checking, native release and shared Wasm compilation. The first combined check found only private carrier import/input adaptations; those are repaired and their failed receipt remains preserved. Actual dented Taxi adoption, both Source constructor cases covering all five classes, and the twelve kind/fixed weather combinations now execute successfully. A zero-test constructor filter is recorded separately and corrected using the same compiled carrier.
