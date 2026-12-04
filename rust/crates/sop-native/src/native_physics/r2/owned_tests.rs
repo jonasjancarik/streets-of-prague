@@ -354,7 +354,7 @@ fn owned_two_wheel_home(kind:sop_core::two_wheel::Kind) {
     let mut vs = Support::default();
     vs.track(&*tile.world, 1.8, -184.);
     let mut bike = Car::from_two_wheel(kind,1.8,-184.,std::f64::consts::FRAC_PI_2).unwrap();
-    let courier=if kind==sop_core::two_wheel::Kind::Bike{sop_core::driving::CourierColour::Pink}else{sop_core::driving::CourierColour::Blue};
+    let courier=if kind==sop_core::two_wheel::Kind::Bike{sop_core::driving::cycle::bags::BagColour::Parcel}else{sop_core::driving::CourierColour::Blue.into()};
     bike.courier=Some(courier);
     let mut bike = CityVehicle::from_restored_cycle(&budget, &ids, bike, vs, "#12AbEF").unwrap();
     let id = bike.id();

@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(new.id().slot(), old.slot());
         assert_ne!(new.id(), old);
         drop(new);
-        ids.0.lock().unwrap().slots[0].generation = u32::MAX;
+        ids.0.state.lock().unwrap().slots[0].generation = u32::MAX;
         let last = ids.allocate().unwrap();
         let key = last.id();
         drop(last);

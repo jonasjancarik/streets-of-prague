@@ -67,7 +67,7 @@ struct NativeCar {
     variant_name: Option<String>,
     damage: f64,
     dents: Option<sop_core::damage::DentState>,
-    courier: Option<sop_core::driving::CourierColour>,
+    courier: Option<sop_core::driving::cycle::bags::BagColour>,
     radio: Option<i32>,
     preserved_radio: Option<Box<serde_json::value::RawValue>>,
 }
