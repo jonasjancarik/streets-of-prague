@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {alignOrdinary} from './rust-metro-check.mjs';
 import {medicalDriveTargets} from './rust-medical-check.mjs';
-import {pursuit} from './rust-driving-controls.mjs';
+import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
@@ -42,7 +42,7 @@ async function sourceIgnition(c){
  assert(way,'actual Mělnická run-up route unavailable');
  let segment=1;const first=way.points[1],h=Math.atan2(first[1]-s.game.car.y,first[0]-s.game.car.x);
  if(Math.abs(wrap(h-s.game.car.h))>Math.PI/2)({s}=await alignOrdinary(s,h,first,{advance:move,mark:c.mark,ordinal:'fire-run-up'}));
- while(segment<way.points.length){const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:4,turnSpeed:1.5,arrival:1.5,earlyCornerBrake:true});if(control.reached){segment++;continue;}await move(control.input);}
+ while(segment<way.points.length){const control=pursuit(s,segment,[s.game.car.x,s.game.car.y],way.points,{cruise:4,turnSpeed:1.5,arrival:1.5,earlyCornerBrake:true});if(control.reached){segment++;continue;}await move(control.input,cruiseStepCount(s,way.points[segment],control.input,6));}
  for(let n=0;n<240&&speed(s)>.1;n++)await move({handbrake:true});
  if(Math.abs(wrap(heading-s.game.car.h))>Math.PI/2)({s}=await alignOrdinary(s,heading,start,{advance:move,mark:c.mark,ordinal:'fire-east'}));
  // The three-point turn has real translation. Authenticate the run-up from
@@ -66,7 +66,7 @@ async function sourceIgnition(c){
   noPeople();const before={damage:s.game.car.damage,collisions:s.game.collisions};let hit=false;
   for(let n=0;n<1800;n++){
    noPeople();const dx=s.game.car.x-start[0],dy=s.game.car.y-start[1];assert(Math.abs(-sn*dx+cs*dy)<3,'ordinary Fire contact left its real corridor');
-   const control=pursuit(s,0,[s.game.car.x,s.game.car.y],[end],{cruise:20,turnSpeed:2,arrival:.05});assert(!control.reached,'actual terminal building produced no contact');await move(control.input);
+   const control=pursuit(s,0,[s.game.car.x,s.game.car.y],[end],{cruise:20,turnSpeed:2,arrival:.05});assert(!control.reached,'actual terminal building produced no contact');await move(control.input,cruiseStepCount(s,end,control.input,6));
    if(s.game.collisions>before.collisions&&s.game.car.damage>before.damage&&speed(s)<1){hit=true;break;}
   }
   assert(hit&&Math.abs(cs*(s.game.car.x-start[0])+sn*(s.game.car.y-start[1])-wallDistance)<4,'actual R2 building contact absent');
