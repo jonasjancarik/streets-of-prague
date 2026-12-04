@@ -278,7 +278,7 @@ export async function observePolice(c,{twoStars=false,trafficBackoff=false,stopA
         if(handoff.direction===-1){assert(alignments.length<3,'bounded tier-three road realignments exhausted');
           for(let n=0;n<240&&speed(s)>.1;n++){s=await step({handbrake:true},1);steps++;}
           assert(speed(s)<.1,'ordinary route-handoff stop incomplete');
-          const turned=await alignOrdinary(s,handoff.heading,incoming.point,{advance:step,mark,ordinal:`police-requery-${alignments.length}`});
+          const turned=await alignOrdinary(s,handoff.heading,incoming.point,{advance:step,mark,ordinal:`police-requery-${alignments.length}`,shortestTurn:true});
           s=turned.s;steps+=turned.result.steps;alignments.push(turned.result);way=null;aligned=true;continue;
         }
       }
