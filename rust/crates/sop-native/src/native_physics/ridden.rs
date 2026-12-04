@@ -241,7 +241,9 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         .chain([i.heading, i.speed])
         .all(f64::is_finite)
         || i.speed < 0.
-        || i.speed > car.vmax() && !(bus && i.speed <= forward)
+        // A genuine post-contact overspeed may request deceleration. The
+        // canonical controller still enforces vmax; this never sets velocity.
+        || i.speed > car.vmax() && i.speed > forward
     {
         return Err(Error::Invalid);
     }
@@ -277,11 +279,24 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
         let pedal=acceleration/if acceleration>=0.{spec.accel}else{spec.brake};
         return Ok(Some(Controls{throttle:pedal.clamp(-1.,1.),steer:steer.clamp(-1.,1.),handbrake:i.speed==0.,..Default::default()}));
     }
+    // Source's requested speed already contains its acceleration/brake limit
+    // for this actual readback. Translate that delta into the existing physical
+    // pedals once; the player's soft cap would attenuate it a second time.
+    let (accel, brake) = if let Some(c) = car.four_wheel() {
+        (c.physical_spec.accel, c.physical_spec.brake)
+    } else {
+        let sop_core::driving::VehicleKind::TwoWheel(kind) = car.kind() else {
+            return Err(Error::ForeignSource);
+        };
+        let spec = sop_core::two_wheel::profile(kind).spec();
+        (spec.accel, spec.brake)
+    };
+    let acceleration = (i.speed - forward) / DT;
+    let pedal = acceleration / if acceleration >= 0. { accel } else { brake };
     Ok(Some(Controls {
-        throttle: if i.speed > 0.05 { 1. } else { 0. },
+        throttle: pedal.clamp(-1., 1.),
         steer: steer.clamp(-1., 1.),
-        cap: Some(i.speed),
-        handbrake: i.speed <= 0.05,
+        handbrake: i.speed == 0.,
         ..Default::default()
     }))
 }
