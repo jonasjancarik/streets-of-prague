@@ -860,6 +860,19 @@ impl NativeTraffic {
     #[cfg(feature="rapier-physics")]
     pub(crate) fn actor_held(&self,id:CityActorId)->bool{held(&self.held_mask,id)}
     pub(crate) fn retired_before_contacts(&self,id:CityActorId)->bool{held(&self.retired_mask,id)}
+    pub(crate) fn source_loose_retirement_ready(&self,vehicle:&CityVehicle)->Result<(),NetworkError>{
+        let id=vehicle.id();if !vehicle.has_city_owner(&self.ids)||self.vehicle(id).is_some()||self.retired_mask.get(id.slot() as usize).is_none(){return Err(NetworkError::Invalid("actual loose retirement identity/namespace"));}
+        let _query=self.query.try_borrow_mut().map_err(|_|NetworkError::Invalid("retirement during frozen query"))?;Ok(())
+    }
+    pub(crate) fn mark_source_loose_retired(&mut self,vehicle:&CityVehicle)->Result<(),NetworkError>{
+        self.source_loose_retirement_ready(vehicle)?;let id=vehicle.id();
+        if let Some(old)=self.retired_mask[id.slot() as usize]&&old!=id{
+            // Consume only an already-authenticated old retirement witness:
+            // remove its remaining query rows before reusing this paid slot.
+            self.snapshot.circles.retain(|c|c.body!=Some(BodyKey::City(old)));
+        }
+        self.retired_mask[id.slot() as usize]=Some(id);Ok(())
+    }
     pub fn poses(&self) -> &[Pose] {
         &self.poses
     }

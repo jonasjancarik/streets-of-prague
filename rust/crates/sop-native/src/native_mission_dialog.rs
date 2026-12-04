@@ -137,6 +137,8 @@ impl Prepared {
                         ),
                     ],
                 ),
+                (Family::Fire,Lang::En)=>("foreman","Fire control",plan.briefing().iter().map(|line|line.replace("{at}",from)).collect()),
+                (Family::Fire,Lang::Cs)=>("foreman","Hasičský dispečink",vec!["Máš naši stříkačku a všechny ostatní jsou venku. Takže jedeš ty.".into(),format!("Poblíž místa {from} hoří auto. Dojeď tam a uhas ho vodním dělem, než vybuchne.")]),
                 (Family::Ambulance,Lang::En)=>("paramedic-f","Ambulance control",vec![plan.briefing()[0].into(),format!("Pick them up at {from} and get them to {to}. Gently, if you can.")]),
                 (Family::Ambulance,Lang::Cs)=>("paramedic-f","Dispečink záchranky",vec!["Nebudu se ptát, kde se u tebe ta sanitka vzala. Mám pacienta a žádnou posádku.".into(),format!("Pacient čeká tady: {from}. Odvez ho sem: {to}. Šetrně, jestli to půjde.")]),
                 (Family::Courier, Lang::En) => (

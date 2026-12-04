@@ -22,6 +22,7 @@ struct TestHost {
     foot: Option<crate::foot_courier::Walk>,
     sights: Option<Arc<Places>>,
     hospitals:Option<Arc<Places>>,
+    fire:bool,fire_results:VecDeque<FireOutcome>,
     fetch: bool,
     pubs: f64,
     wanted: Option<crate::police::Wanted>,
@@ -62,7 +63,7 @@ impl TestHost {
             classic: true,
             foot: None,
             sights: None,
-            hospitals:None,
+            hospitals:None,fire:false,fire_results:VecDeque::new(),
             fetch: false,
             pubs: 0.,
             wanted: None,
@@ -72,6 +73,9 @@ impl TestHost {
 }
 impl Host<u64> for TestHost {
     type Dialog = u64;
+    fn fire_preflight(&mut self)->Result<(),Error>{if self.fire{Ok(())}else{Err(Error::Unready("actual test Fire owner"))}}
+    fn fire_tick(&mut self,_run:u64,_plan:&Plan,_dt:f64)->Result<FireOutcome,Error>{Ok(self.fire_results.pop_front().unwrap_or(FireOutcome::Pending))}
+    fn fire_end(&mut self,_run:u64)->Result<(),Error>{self.log.push("fire.end".into());Ok(())}
     fn places(&mut self) -> Result<Arc<Places>, Error> {
         Ok(self.places.clone())
     }
@@ -987,4 +991,16 @@ fn ambulance_empty_hospital_catalogue_uses_existing_source_fallback_picker(){
     m.key(Key::J,i,&mut h).unwrap();let p=m.plan().unwrap();assert_eq!(p.from().name,"A");assert_eq!(p.to().name,"B");assert_eq!(h.draws,2);
     m.key(Key::J,i,&mut h).unwrap();assert_eq!(m.snapshot().steps,2);
     m.key(Key::J,i,&mut h).unwrap();m.key(Key::J,i,&mut h).unwrap();assert_eq!(m.snapshot().state,State::Idle);assert_eq!(m.progress().failed,0.);assert_eq!(m.ambulance_done(),Some(3.));
+}
+
+#[test]
+fn fire_call_records_arrival_bonus_once_stops_deadline_and_preserves_family_progress(){
+ let mut h=TestHost::new();h.fire=true;let mut m=controller(3.);m.replace_fire_after_stop(Some(0.)).unwrap();let mut i=input();i.vehicle=Some(Vehicle::Fire);let mut wallet=Wallet::default();
+ m.update(2.6,i,&mut h,&mut wallet).unwrap();let p=m.plan().unwrap();assert_eq!(p.family(),Family::Fire);assert_eq!(p.required_vehicle(),Some(Vehicle::Fire));assert_eq!(p.from().name,"B");assert_eq!((p.pay,p.bonus,p.pickup_limit),(400.,300.,213.));assert_eq!(h.draws,1);
+ m.key(Key::J,i,&mut h).unwrap();assert_eq!(m.snapshot().steps,2);h.dialog_done=true;m.update(0.1,i,&mut h,&mut wallet).unwrap();assert_eq!(m.snapshot().left,Some(213.));
+ m.update(2.,i,&mut h,&mut wallet).unwrap();h.fire_results.push_back(FireOutcome::Arrived);m.update(0.1,i,&mut h,&mut wallet).unwrap();assert_eq!(m.snapshot().left,None);
+ m.update(240.,i,&mut h,&mut wallet).unwrap();assert_eq!(m.snapshot().state,State::On,"Source fire determines pace after arrival");
+ h.fire_results.push_back(FireOutcome::Done);m.update(0.1,i,&mut h,&mut wallet).unwrap();let paid=js_round(400.+300.*210.9/213.);
+ assert_eq!(m.fire_done(),Some(1.));assert_eq!(m.progress().done,3.);assert_eq!(m.progress().earned,paid);assert!(m.events().any(|e|*e==Event::FireDone{paid}));assert_eq!(h.earn[0]["what"],"fire");assert!(h.log.ends_with(&["dialog.end".into(),"fire.end".into(),"wallet.earn".into()]));
+ m.update(4.,i,&mut h,&mut wallet).unwrap();assert_eq!(m.plan().unwrap().family(),Family::Fire);m.key(Key::J,i,&mut h).unwrap();assert_eq!(m.snapshot().steps,1);h.fire_results.push_back(FireOutcome::Failed(Failure::FireExploded));m.update(0.1,i,&mut h,&mut wallet).unwrap();assert_eq!(m.progress().failed,1.);assert_eq!(m.fire_done(),Some(1.));assert!(m.events().any(|e|*e==Event::Failed(Failure::FireExploded)));
 }

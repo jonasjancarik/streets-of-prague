@@ -1,6 +1,7 @@
 //! Shared coordinates. Keep map/simulation arithmetic double precision until extraction.
 pub mod ambulance;
 pub mod ambulance_mission;
+pub mod fire_mission;
 pub mod bike_share;
 pub mod boarding;
 pub mod boats;

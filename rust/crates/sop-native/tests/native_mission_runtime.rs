@@ -34,6 +34,9 @@ mod native_mission_ready;
 #[path = "../src/native_mission_runtime.rs"]
 mod native_mission_runtime;
 #[allow(dead_code)]
+#[path="../src/native_mission_fire.rs"]
+mod native_mission_fire;
+#[allow(dead_code)]
 #[path = "../src/native_mission_tour.rs"]
 mod native_mission_tour;
 #[allow(dead_code)]

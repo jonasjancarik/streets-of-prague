@@ -14,12 +14,14 @@ pub enum Unavailable {
     WreckCounter,
     GetawayCounter,
     AmbulanceCounter,
+    FireCounter,
     FailedCounter,
     EarnedCounter,
 }
 impl fmt::Display for Unavailable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::FireCounter=>"saved fire count is not supported by native missions",
             Self::AmbulanceCounter=>"saved ambulance count is not supported by native missions",
             Self::Raw => "saved mission fields are not readable",
             Self::TaxiCounter => "saved taxi count is not supported by native missions",
@@ -87,6 +89,7 @@ pub struct Seed {
     wreck_done: Result<f64, Unavailable>,
     getaway_done: Result<f64, Unavailable>,
     ambulance_done:Result<f64,Unavailable>,
+    fire_done:Result<f64,Unavailable>,
 }
 impl Seed {
     pub fn fresh() -> Self {
@@ -99,6 +102,7 @@ impl Seed {
             wreck_done: Ok(0.),
             getaway_done: Ok(0.),
             ambulance_done:Ok(0.),
+            fire_done:Ok(0.),
         }
     }
     /// Worker only. Read individual known fields without UTF-8/Value-decoding
@@ -129,6 +133,7 @@ impl Seed {
                 earned,
             },
             standing: Standing { values },
+            fire_done:match data.field_raw(&["jobs","done","fire"]){Ok(None)=>Ok(0.),Ok(Some(raw))=>counter(raw.get()).ok_or(Unavailable::FireCounter),Err(_)=>Err(Unavailable::Raw)},
             ambulance_done:match data.field_raw(&["jobs","done","ambulance"]){Ok(None)=>Ok(0.),Ok(Some(raw))=>counter(raw.get()).ok_or(Unavailable::AmbulanceCounter),Err(_)=>Err(Unavailable::Raw)},
             getaway_done: match data.field_raw(&["jobs", "done", "getaway"]) { Ok(None)=>Ok(0.), Ok(Some(raw))=>counter(raw.get()).ok_or(Unavailable::GetawayCounter), Err(_)=>Err(Unavailable::Raw) },
             wreck_done: match data.field_raw(&["jobs", "done", "wreck"]) {
@@ -165,6 +170,7 @@ impl Seed {
         self.courier_done
     }
     pub fn ambulance_done(&self)->Result<f64,Unavailable>{self.ambulance_done}
+    pub fn fire_done(&self)->Result<f64,Unavailable>{self.fire_done}
     pub fn getaway_done(&self)->Result<f64,Unavailable>{self.getaway_done}
     pub fn wreck_done(&self) -> Result<f64, Unavailable> { self.wreck_done }
     pub fn fetch_done(&self) -> Result<f64, Unavailable> {
@@ -194,6 +200,7 @@ pub(crate) struct Changed {
     pub wreck_done: bool,
     pub getaway_done: bool,
     pub ambulance_done:bool,
+    pub fire_done:bool,
     pub pubs: bool,
     pub failed: bool,
     pub earned: bool,
@@ -208,6 +215,7 @@ impl Changed {
             || self.wreck_done
             || self.getaway_done
             || self.ambulance_done
+            || self.fire_done
             || self.pubs
             || self.failed
             || self.earned
@@ -227,6 +235,7 @@ pub struct Capture {
     wreck_done: Option<f64>,
     getaway_done: Option<f64>,
     ambulance_done:Option<f64>,
+    fire_done:Option<f64>,
 }
 impl Capture {
     /// Internal native mission receipt owner only. Main obtains State.capture().
@@ -245,6 +254,7 @@ impl Capture {
             wreck_done: None,
             getaway_done: None,
             ambulance_done:None,
+            fire_done:None,
         })
     }
     pub(crate) fn observed_with_courier(
@@ -285,10 +295,12 @@ impl Capture {
             },
         )
     }
+    pub(crate) fn with_fire(mut self,done:Option<f64>)->Self{self.fire_done=done;self}
     pub(crate) fn with_ambulance(mut self,done:Option<f64>)->Self{self.ambulance_done=done;self}
     pub(crate) fn with_getaway(mut self,done:Option<f64>)->Self{self.getaway_done=done;self}
     pub(crate) fn with_wreck(mut self, done: Option<f64>) -> Self { self.wreck_done = done; self }
     pub(crate) fn validate(&self) -> Result<(), Unavailable> {
+        if self.changed.fire_done&&self.fire_done.is_none_or(|v|!v.is_finite()||v<0.){return Err(Unavailable::FireCounter);}
         if self.changed.ambulance_done&&self.ambulance_done.is_none_or(|v|!v.is_finite()||v<0.){return Err(Unavailable::AmbulanceCounter);}
         if self.changed.getaway_done&&self.getaway_done.is_none_or(|v|!v.is_finite()||v<0.){return Err(Unavailable::GetawayCounter);}
         if self.changed.wreck_done && self.wreck_done.is_none_or(|v| !v.is_finite() || v < 0.) { return Err(Unavailable::WreckCounter); }
@@ -324,7 +336,8 @@ impl Capture {
     }
     pub(crate) fn patch(&self, data: SaveData) -> anyhow::Result<SaveData> {
         self.validate()?;
-        let mut patches = Vec::with_capacity(12);
+        let mut patches = Vec::with_capacity(13);
+        if self.changed.fire_done{patches.push(SavePatch::set(&["jobs","done","fire"],serde_json::json!(self.fire_done.expect("validated owned Fire counter"))));}
         if self.changed.ambulance_done{patches.push(SavePatch::set(&["jobs","done","ambulance"],serde_json::json!(self.ambulance_done.expect("validated owned Ambulance counter"))));}
         if self.changed.fetch_done {
             patches.push(SavePatch::set(
