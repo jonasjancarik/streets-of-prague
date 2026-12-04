@@ -2,7 +2,10 @@
 use super::*;
 use sop_core::police::BodyKey;
 use sop_world::models::police::PreparedPolice;
-pub const MAX_INSTANCES: usize = 16;
+/// SAME bounded City-car union, independent of global pedestrian namespace.
+pub const MAX_INSTANCES: usize = 1024;
+#[path="police_beacons.rs"]
+mod beacons;
 pub const MAX_GPU_BYTES: u64 = 16 * 1024 * 1024;
 const EXTERNAL_WHEEL_BYTES: usize = MAX_INSTANCES * size_of::<crate::hatch::ExternalWheels>();
 #[derive(Clone, Copy)]
@@ -12,34 +15,49 @@ pub struct Instance {
     pub pose: HatchPose,
     pub occupied: bool,
     pub external:Option<crate::hatch::ExternalWheels>,
+    pub dents:dents::Dents,
+    pub self_owned:bool,
+    pub cockpit:bool,
+    pub flash:[f32;2],
 }
 #[derive(Clone,Copy,Debug,serde::Serialize)]
 pub struct Plate {pub id:CityActorId,pub registration:u32,pub external:bool}
-#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Status {
     pub visible: usize,
     pub bodies: [usize; 4],
-    pub plates:[Option<Plate>;MAX_INSTANCES],
+    pub plates:Vec<Plate>,
+    pub beacon_lamps:usize,
 }
 struct PoliceFrame {
     packed: Vec<HatchPose>,
     external:Vec<crate::hatch::ExternalWheels>,
+    dents:Vec<dents::Dents>,
+    cockpit:Option<u32>,
+    beacons:Vec<beacons::Beacon>,
     ranges: [Range<u32>; 4],
     status: Status,
     camera: Option<CameraUniform>,
     sequence: u64,
     inputs: Vec<Instance>,
+    identities:Vec<CityActorId>,
+    pose_indices:Vec<u32>,
 }
 impl PoliceFrame {
     fn new() -> Self {
         Self {
             packed: Vec::with_capacity(MAX_INSTANCES),
             external:Vec::with_capacity(MAX_INSTANCES),
+            dents:Vec::with_capacity(MAX_INSTANCES),
+            cockpit:None,
+            beacons:Vec::with_capacity(beacons::LAMPS),
             ranges: std::array::from_fn(|_| 0..0),
-            status: Status::default(),
+            status: Status{plates:Vec::with_capacity(MAX_INSTANCES),..Default::default()},
             camera: None,
             sequence: 0,
             inputs: Vec::with_capacity(MAX_INSTANCES),
+            identities:Vec::with_capacity(MAX_INSTANCES),
+            pose_indices:Vec::with_capacity(MAX_INSTANCES),
         }
     }
     fn prepare(&mut self, camera: Camera, aspect: f32, input: &[Instance]) -> Result<()> {
@@ -59,12 +77,15 @@ impl PoliceFrame {
                 .all(|n| n.is_finite()),
             "police camera"
         );
-        for (n, i) in input.iter().enumerate() {
-            ensure!(
-                !input[..n].iter().any(|j| j.id == i.id),
-                "duplicate police body identity"
-            );
+        self.identities.clear();self.identities.extend(input.iter().map(|i|i.id));
+        self.identities.sort_unstable_by_key(|id|id.slot());
+        ensure!(self.identities.windows(2).all(|p|p[0].slot()!=p[1].slot()),"duplicate Police body slot/full generation");
+        for i in input {
             i.external.unwrap_or_default().validate()?;
+            i.dents.validate()?;
+            ensure!(i.flash.into_iter().all(|v|v==0.||v==1.),"actual Police Source strobe");
+            ensure!(i.flash[0]+i.flash[1]<=1.,"Police Source half-cycle cannot light both sides");
+            ensure!(!i.cockpit||i.self_owned,"Police own-glass mask requires actual player");
             let p = i.pose;
             let mut validated = p;
             validated.roll[3] = -p.roll[3].abs();
@@ -85,7 +106,7 @@ impl PoliceFrame {
             ensure!(
                 p.paint[3].is_finite()
                     && p.paint[3].fract() == 0.
-                    && (0. ..128.).contains(&p.paint[3]),
+                    && (0. ..256.).contains(&p.paint[3]),
                 "police lamp flags"
             );
             ensure!(
@@ -97,23 +118,29 @@ impl PoliceFrame {
         }
         self.packed.clear();
         self.external.clear();
+        self.dents.clear();
+        self.cockpit=None;
         self.inputs.clear();
         self.inputs.extend_from_slice(input);
-        let mut status = Status {
-            visible: input.len(),
-            plates:std::array::from_fn(|n|input.get(n).map(|i|Plate{id:i.id,registration:i.pose.roll[3].abs()as u32,external:i.external.is_some()})),
-            ..Default::default()
-        };
+        self.status.plates.clear();
+        self.status.plates.extend(input.iter().map(|i|Plate{id:i.id,registration:i.pose.roll[3].abs()as u32,external:i.external.is_some()}));
+        self.status.visible=input.len();self.status.bodies=[0;4];
+        self.pose_indices.clear();self.pose_indices.resize(input.len(),0);
         for key in BodyKey::ALL {
             let start = self.packed.len() as u32;
-            for i in input.iter().filter(|i| i.key == key) {
+            for (n,i) in input.iter().enumerate().filter(|(_,i)| i.key == key) {
+                self.pose_indices[n]=self.packed.len()as u32;
+                if i.cockpit{ensure!(self.cockpit.is_none(),"only one actual Police cockpit");self.cockpit=Some(self.packed.len()as u32);}
                 self.packed.push(i.pose);
+                self.dents.push(i.dents);
                 self.external.push(i.external.unwrap_or_default());
             }
             self.ranges[key.slot()] = start..self.packed.len() as u32;
-            status.bodies[key.slot()] = self.ranges[key.slot()].len();
+            self.status.bodies[key.slot()] = self.ranges[key.slot()].len();
         }
-        self.status = status;
+        self.beacons.clear();
+        'lamps:for (n,i) in input.iter().enumerate(){for bar in 0..4{let side=usize::from(bar<2);if i.flash[side]>0.{if self.beacons.len()==beacons::LAMPS{break 'lamps;}self.beacons.push(beacons::Beacon{pose:self.pose_indices[n],bar,pad:[0;2]});}}}
+        self.status.beacon_lamps=self.beacons.len();
         self.camera = Some(camera);
         self.sequence += 1;
         Ok(())
@@ -128,6 +155,10 @@ pub struct ReadyPoliceCars {
     bodies: Vec<Body>,
     instances: wgpu::Buffer,
     external_wheels: wgpu::Buffer,
+    dents:wgpu::Buffer,
+    beacons:wgpu::Buffer,
+    legacy_beacons:[wgpu::RenderPipeline;2],
+    source_beacons:Option<[wgpu::RenderPipeline;2]>,
     bind: wgpu::BindGroup,
     material: wgpu::BindGroup,
     registration: wgpu::Texture,
@@ -142,7 +173,7 @@ impl ReadyPoliceCars {
         self.frame
             .inputs
             .iter()
-            .filter(|i| i.occupied)
+            .filter(|i| i.occupied&&!i.self_owned)
             .map(|i| (i.id, i.pose, self.cabins[i.key.slot()].as_slice()))
     }
     pub(super) fn driver_proof(&self) -> (Arc<()>, u64) {
@@ -156,7 +187,7 @@ impl ReadyPoliceCars {
     }
     pub fn buffer_bytes(&self) -> u64 {
         self.instances.size()
-            + self.external_wheels.size()
+            + self.external_wheels.size()+self.dents.size()+self.beacons.size()
             + self
                 .bodies
                 .iter()
@@ -169,6 +200,11 @@ impl ReadyPoliceCars {
             + self.frame.packed.capacity() * size_of::<HatchPose>()
             + self.frame.external.capacity()*size_of::<crate::hatch::ExternalWheels>()
             + self.frame.inputs.capacity() * size_of::<Instance>()
+            + self.frame.identities.capacity()*size_of::<CityActorId>()
+            + self.frame.pose_indices.capacity()*size_of::<u32>()
+            + self.frame.dents.capacity()*size_of::<dents::Dents>()
+            + self.frame.status.plates.capacity()*size_of::<Plate>()
+            + self.frame.beacons.capacity()*size_of::<beacons::Beacon>()
             + self.cabins.iter().map(|c| c.capacity() * 8).sum::<usize>()
     }
     pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
@@ -230,11 +266,18 @@ impl ReadyPoliceCars {
             };
             pass.set_vertex_buffer(0, body.vertices.slice(..));
             pass.set_index_buffer(body.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(range.clone(), 0, instances.clone());
-            stats.actor_draws += 1;
-            stats.near_city_car_draws += 1;
-            stats.triangles +=
-                u64::from(range.end - range.start) * u64::from(instances.end - instances.start) / 3;
+            let spans=if glass{glazing_spans(instances.clone(),self.frame.cockpit)}else{[instances.clone(),0..0]};
+            for span in spans{if !span.is_empty(){
+                pass.draw_indexed(range.clone(),0,span.clone());stats.actor_draws+=1;stats.near_city_car_draws+=1;
+                stats.triangles+=u64::from(range.end-range.start)*u64::from(span.end-span.start)/3;
+            }}
+
+        }
+        if !self.frame.beacons.is_empty(){
+            let effects=if source{self.source_beacons.as_ref().unwrap()}else{&self.legacy_beacons};
+            pass.set_pipeline(&effects[usize::from(glass)]);
+            let vertices=if glass{6}else{36};let count=self.frame.beacons.len()as u32;
+            pass.draw(0..vertices,0..count);stats.actor_draws+=1;stats.triangles+=u64::from(vertices*count/3);
         }
         if !glass {
             stats.near_city_car_instances += self.frame.status.visible as u64;
@@ -290,7 +333,7 @@ impl Renderer {
             "police car original far bank/all classes required"
         );
         ensure!(
-            (s.bytes() + MAX_INSTANCES * INSTANCE_BYTES + EXTERNAL_WHEEL_BYTES) as u64 <= MAX_GPU_BYTES,
+            (s.bytes() + MAX_INSTANCES * (INSTANCE_BYTES+size_of::<dents::Dents>()) + EXTERNAL_WHEEL_BYTES+beacons::LAMPS*size_of::<beacons::Beacon>()) as u64 <= MAX_GPU_BYTES,
             "police car GPU byte budget"
         );
         for b in s.bodies() {
@@ -333,18 +376,20 @@ impl Renderer {
             .as_ref()
             .context("police car actual registration atlas not prepared")?;
         let (texture, sampler, registration_bytes) = hatch.registration_resources();
-        let legacy_code = shader_without_dents(None)?;
+        let legacy_code = shader(None)?;
         let source_code = scene
             .as_ref()
-            .map(|s| shader_without_dents(Some(s.profile)))
+            .map(|s| shader(Some(s.profile)))
             .transpose()?;
+        let legacy_beacon_code=beacons::code(None)?;
+        let source_beacon_code=scene.as_ref().map(|s|beacons::code(Some(s.profile))).transpose()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let pose_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("police shared source pose storage"),
-                entries: &pose_layout_entries(MAX_INSTANCES),
+                entries: &{let mut entries=pose_layout_entries(MAX_INSTANCES).to_vec();entries.push(wgpu::BindGroupLayoutEntry{binding:3,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((beacons::LAMPS*size_of::<beacons::Beacon>())as u64)},count:None});entries.push(wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((MAX_INSTANCES*size_of::<dents::Dents>())as u64)},count:None});entries},
             });
         let material_layout =
             self.device
@@ -377,11 +422,14 @@ impl Renderer {
         });
         // Ordinary Source poses keep zero flags; actual finite R2 poses upload
         // their already allocated per-wheel readback into this same bank.
-        let external_wheels=self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let external_wheels=self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("police retained actual wheel readback"),
-            contents: &[0u8;EXTERNAL_WHEEL_BYTES],
+            size:EXTERNAL_WHEEL_BYTES as u64,
+            mapped_at_creation:false,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
+        let dents=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Police actual Source blow rows"),size:(MAX_INSTANCES*size_of::<dents::Dents>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+        let beacons=self.device.create_buffer(&wgpu::BufferDescriptor{label:Some("Source Police64 lamp rows"),size:(beacons::LAMPS*size_of::<beacons::Beacon>())as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("one police pose binding"),
             layout: &pose_layout,
@@ -391,7 +439,7 @@ impl Renderer {
             },wgpu::BindGroupEntry {
                 binding:1,
                 resource:external_wheels.as_entire_binding(),
-            }],
+            },wgpu::BindGroupEntry{binding:2,resource:dents.as_entire_binding()},wgpu::BindGroupEntry{binding:3,resource:beacons.as_entire_binding()}],
         });
         let view = texture.create_view(&Default::default());
         let material = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -442,6 +490,8 @@ impl Renderer {
                     .clone(),
             })
             .collect();
+        let legacy_beacons=beacons::pipelines(self,legacy_beacon_code,&pose_layout,&material_layout,None,1);
+        let source_beacons=source_beacon_code.map(|code|beacons::pipelines(self,code,&pose_layout,&material_layout,shared,scene.as_ref().unwrap().samples));
         let legacy = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
         let source = source_code.map(|code| {
             pipelines(
@@ -477,6 +527,8 @@ impl Renderer {
             bodies,
             instances,
             external_wheels,
+            dents,
+            beacons,legacy_beacons,source_beacons,
             bind,
             material,
             registration: texture.clone(),
@@ -524,10 +576,12 @@ impl Renderer {
             self.queue.write_buffer(&ready.instances, 0, bytes);
             let external=bytemuck::cast_slice(&ready.frame.external);
             self.queue.write_buffer(&ready.external_wheels,0,external);
+            let dents=bytemuck::cast_slice(&ready.frame.dents);self.queue.write_buffer(&ready.dents,0,dents);
+            if !ready.frame.beacons.is_empty(){self.queue.write_buffer(&ready.beacons,0,bytemuck::cast_slice(&ready.frame.beacons));}
             if self.profiling {
                 let mut uploads = self.uploads.lock().unwrap();
-                uploads.0 += (bytes.len()+external.len()) as u64;
-                uploads.1 += 2;
+                uploads.0 += (bytes.len()+external.len()+dents.len()+ready.frame.beacons.len()*size_of::<beacons::Beacon>()) as u64;
+                uploads.1 += 3+u64::from(!ready.frame.beacons.is_empty());
             }
         }
         Ok(())
@@ -538,7 +592,7 @@ impl Renderer {
             d.clear_draws();
         }
         if let Some(r) = &mut self.police_cars {
-            r.frame.status = Status::default();
+            r.frame.status.visible=0;r.frame.status.bodies=[0;4];r.frame.status.plates.clear();r.frame.status.beacon_lamps=0;r.frame.beacons.clear();
             for range in &mut r.frame.ranges {
                 *range = 0..0;
             }
@@ -552,8 +606,8 @@ impl Renderer {
         p.check(self)?;
         Ok(p.frame.inputs.iter().any(|i| i.id == id))
     }
-    pub fn police_car_status(&self) -> Option<Status> {
-        self.police_cars.as_ref().map(|r| r.frame.status)
+    pub fn police_car_status(&self) -> Option<&Status> {
+        self.police_cars.as_ref().map(|r| &r.frame.status)
     }
     pub fn retained_police_car_buffer_bytes(&self) -> u64 {
         self.police_cars
@@ -596,4 +650,11 @@ impl Renderer {
         }
         Ok(())
     }
+}
+
+/// Complete old/new coordinator plus maximum one-write upload overlap. Shared
+/// immutable models/registration/atmosphere remain charged by their real owners.
+pub fn cpu_preparation_bytes(source:&PreparedPolice)->usize{
+ let frame=size_of::<ReadyPoliceCars>()+4*size_of::<Body>()+MAX_INSTANCES*(size_of::<HatchPose>()+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>()+size_of::<Instance>()+size_of::<Plate>()+size_of::<CityActorId>()+size_of::<u32>())+4*18*8+beacons::LAMPS*size_of::<beacons::Beacon>();
+ source.bytes()+2*frame+MAX_INSTANCES*(size_of::<HatchPose>()+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>())+beacons::LAMPS*size_of::<beacons::Beacon>()
 }

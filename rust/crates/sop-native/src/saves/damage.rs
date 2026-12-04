@@ -85,7 +85,7 @@ pub(super) fn read(data: &SaveData) -> Result<DentState> {
     let car = RawObject::parse(&raw)?;
     let ram = flag(car.get("ram"))?;
     ensure!(
-        !ram,
+        !ram||data.field_raw(&["car","type"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v=="police")),
         "saved ram geometry is not prepared; original retained"
     );
     let broken = optional_number(&car, "broken", 0.)?;
@@ -109,7 +109,7 @@ pub(super) fn read(data: &SaveData) -> Result<DentState> {
             "saved legacy crush requires uncrush; original retained"
         );
     }
-    DentState::from_saved(prepared.as_deref(), broken as u8, false).map_err(|e| {
+    DentState::from_saved(prepared.as_deref(), broken as u8, ram).map_err(|e| {
         anyhow::anyhow!("saved dent geometry is unsupported: {e:?}; original retained")
     })
 }

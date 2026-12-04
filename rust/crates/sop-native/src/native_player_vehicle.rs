@@ -158,6 +158,7 @@ impl NativePlayerVehicle {
             .as_ref()
             .map_or(Key::Foreground, |v| Key::City(v.id()))
     }
+    pub fn source_police_taken(&self)->bool{self.city.as_ref().is_some_and(CityVehicleOwner::source_police_taken)}
     pub fn city_id(&self) -> Option<CityActorId> {
         self.city.as_ref().map(CityVehicleOwner::id)
     }

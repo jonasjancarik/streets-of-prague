@@ -1,4 +1,4 @@
-//! Retained Source WeatherFx rain/snow. Cosmetic seeds never touch gameplay RNG.
+//! Retained Source WeatherFx rain/snow and default mist sheets. Cosmetic seeds never touch gameplay RNG.
 use anyhow::{Context, Result, ensure};
 use std::{
     sync::{
@@ -10,7 +10,9 @@ use std::{
 pub const RAIN: u32 = 13000;
 pub const SNOW: u32 = 10000;
 pub const COVER_BYTES: usize = 36 * 36 * 4;
-pub const GPU_BUFFER_BYTES: u64 = (RAIN + SNOW) as u64 * 16 + 192;
+pub const FRAME_UPLOAD_BYTES: u64 = 192 + crate::mist_sheets::UNIFORM_BYTES;
+pub const GPU_BUFFER_BYTES: u64 = (RAIN + SNOW) as u64 * 16 + FRAME_UPLOAD_BYTES;
+pub const MIST_WGSL: &str = crate::mist_sheets::WGSL;
 pub const GPU_TEXTURE_BYTES: u64 = COVER_BYTES as u64;
 pub const WGSL: &str = include_str!("../../../shaders/precipitation.wgsl");
 #[derive(Clone, Copy, Debug)]
@@ -21,6 +23,7 @@ pub struct Input {
     extent: [u32; 2],
     rain: u32,
     snow: u32,
+    mist: crate::mist_sheets::Input,
 }
 pub struct View {
     pub camera: sop_core::Camera,
@@ -32,6 +35,13 @@ pub struct View {
     pub cover: [f64; 4],
 }
 impl Input {
+    pub fn with_mist_origin(mut self, origin: Option<([f64; 3], f64)>) -> Result<Self> {
+        self.mist.origin(origin)?;
+        Ok(self)
+    }
+    pub fn mist_sheets(&self) -> u32 {
+        self.mist.sheets
+    }
     pub fn counts(&self) -> [u32; 2] {
         [self.rain, self.snow]
     }
@@ -64,7 +74,7 @@ impl Input {
             "precipitation actual view/cover"
         );
         ensure!(
-            [w.rain, w.snow, w.storm]
+            [w.rain, w.snow, w.storm, w.mist]
                 .into_iter()
                 .all(|n| n.is_finite() && (0. ..=1.).contains(&n)),
             "precipitation actual conditions"
@@ -149,6 +159,7 @@ impl Input {
             view_projection: camera.view_projection,
             eye: camera.eye,
             extent: v.extent,
+            mist: crate::mist_sheets::Input::from_source(&v, w.mist, sky)?,
             values,
             rain: if exposed && w.rain > 0.01 {
                 if v.street { 3500 } else { RAIN }
@@ -167,6 +178,7 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     samples: u32,
     pipelines: [wgpu::RenderPipeline; 2],
+    mist: crate::mist_sheets::Ready,
     bind: wgpu::BindGroup,
     uniform: wgpu::Buffer,
     _seeds: wgpu::Buffer,
@@ -187,13 +199,16 @@ impl Ready {
     }
     pub fn upload(&self, q: &wgpu::Queue, input: Input) {
         q.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&input.values));
+        self.mist.upload(q, input.mist);
     }
     pub fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
         input: Input,
+        atmosphere: &'a wgpu::BindGroup,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
+        self.mist.draw(p, input.mist, atmosphere, stats);
         p.set_bind_group(1, &self.bind, &[]);
         if input.rain > 0 {
             p.set_pipeline(&self.pipelines[0]);
@@ -413,6 +428,7 @@ impl crate::Renderer {
                     cache: None,
                 })
         });
+        let mist = crate::mist_sheets::Ready::new(self, samples)?;
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
@@ -432,6 +448,7 @@ impl crate::Renderer {
             owner: self.lighting_owner.clone(),
             samples,
             pipelines,
+            mist,
             bind,
             uniform,
             _seeds: seeds,
