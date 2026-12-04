@@ -1,5 +1,5 @@
-//! One real Police.update return, after loose advancement/before its snapshot.
-//! Normal input/restore returns retain their strict original phase contract.
+//! Real Motion phase receipts: strict pre-snapshot returns and a retained late
+//! Source frame after contacts. Normal input/restore keeps its original contract.
 use super::*;
 #[derive(Debug)]
 pub struct PreSnapshotReturn {
@@ -11,6 +11,35 @@ pub struct PreSnapshotReturn {
 }
 impl NativeMotion {
     pub(crate) fn source_frame_stamp(&self)->Option<u64>{(self.advanced&&!self.standing_pending&&self.fatal.is_none()).then_some(self.phase_generation)}
+    pub(crate) fn retain_source_frame(&self, epoch: u32) -> Result<SourceFrame, Error> {
+        if epoch == 0 || self.source_frame_stamp().is_none() {
+            return Err(Error::Sequence);
+        }
+        Ok(SourceFrame {
+            owner: self.return_slot.clone(),
+            generation: self.phase_generation,
+            epoch,
+        })
+    }
+    pub(crate) fn completed_source_frame(
+        &self,
+        frame: &SourceFrame,
+        epoch: u32,
+    ) -> Result<u64, Error> {
+        if self.fatal.is_some()
+            || self.advanced
+            || self.standing_pending
+            || self.car_cursor.is_some()
+            || self.standing_cursor.is_some()
+            || self.tram_cursor.is_some()
+            || frame.epoch != epoch
+            || frame.generation != self.phase_generation
+            || !Arc::ptr_eq(&frame.owner, &self.return_slot)
+        {
+            return Err(Error::Sequence);
+        }
+        Ok(frame.generation)
+    }
     pub(crate) fn pre_snapshot_return(
         &self,
         epoch: u64,

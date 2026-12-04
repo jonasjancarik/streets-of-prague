@@ -28,9 +28,11 @@ pub(crate) struct ContactFrame {
 }
 /// The same linear life/refill token waits behind the actual contact cursor.
 /// It is never cloned, discarded on a readiness hold or reconstructed later.
+/// Requested late Fires retains its actual non-Clone Motion frame beside it.
 pub(crate) struct ContactPrefix {
     pub frame: ContactFrame,
     pub population: Option<crate::native_traffic::Population>,
+    pub source_frame: Option<crate::native_motion::SourceFrame>,
 }
 
 pub(crate) fn contact_record_bytes() -> usize {
