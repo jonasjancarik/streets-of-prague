@@ -325,6 +325,17 @@ where
         let outcome = self.prefs.edit(PreferenceEdit::MotionBlur(on), &mut self.store);
         self.persistence(outcome)
     }
+    /// Source savedCharacter() as loaded (an unknown stored name reads None).
+    pub fn character(&self) -> sop_app::character::Character {
+        self.prefs.character
+    }
+    /// Source saveCharacter: memory first, then its caught write of the exact
+    /// AVATARS name, or the key removed for someone new each game. The host
+    /// dresses the player itself.
+    pub fn set_character(&mut self, c: sop_app::character::Character) -> Persistence {
+        let outcome = self.prefs.edit(PreferenceEdit::Character(c), &mut self.store);
+        self.persistence(outcome)
+    }
     /// Source cameraChoice.set persistence (playerView). The host changes the
     /// actual camera itself; VR is never written by a native control.
     pub fn set_view(&mut self, view: preferences::SourceView) -> Persistence {

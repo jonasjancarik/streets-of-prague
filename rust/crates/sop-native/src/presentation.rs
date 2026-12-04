@@ -197,6 +197,13 @@ impl ForegroundPoses {
                 std::mem::size_of::<HatchState>() + h.evaluator.retained_bytes()
             })
     }
+    /// Start-screen Character (native_character_main): the SELF controller for
+    /// the body that just replaced `Mvp.detailed_avatar` and the renderer's
+    /// avatar. The old body's controller goes with it; this stays the one SELF
+    /// controller, never a second mover.
+    pub fn replace_detailed(&mut self, controller: AvatarController) {
+        self.detailed = Some(controller);
+    }
     pub fn avatar_packet(&self, mvp: &Mvp) -> Result<Option<AvatarDrawPacket>> {
         mvp.detailed_avatar
             .as_ref()

@@ -64,6 +64,8 @@ mod native_startup_stock;
 mod native_startup_stock_main;
 mod native_start_screen;
 mod native_start_screen_main;
+mod native_character;
+mod native_character_main;
 mod native_game_hud;
 mod native_minimap;
 mod native_masonry_main;
@@ -564,6 +566,8 @@ enum Event {
     StartSaveRead(sop_app::start::Saved),
     /// Start screen Continue: the same worker read/admission as the in-game Load.
     StartContinueRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
+    /// Start screen Character: one worker-prepared actual body (or its error).
+    CharacterPrepared(u64, Result<native_character_main::Prepared, String>),
     MenuLoadWritten(
         u64,
         Result<Arc<sop_app::persistence::SaveData>, saves::load::Error>,
@@ -806,6 +810,8 @@ struct App {
     /// Pause-menu Settings (shared sop_app view-model), nested under the menu.
     settings_panel: sop_app::settings::Panel,
     start: native_start_screen::Flow,
+    /// Start screen Character: the prepared body awaiting its atomic install.
+    character_ready: Option<native_character_main::Prepared>,
     settings_receipt: Option<native_audio_preferences::Persistence>,
     /// Source motionBlurOn() as applied to the driving motion-blur owner; None
     /// while no such owner exists this run (the Settings row is then a gate).
@@ -5968,7 +5974,10 @@ impl App {
             "buffer_gpu_bytes": self.gpu.as_ref().map(|g|g.renderer.retained_detailed_avatar_buffer_bytes()),
             "texture_gpu_bytes": self.gpu.as_ref().map(|g|g.renderer.retained_detailed_avatar_texture_bytes()),
             "pose": self.poses.as_ref().and_then(|p|p.detailed_status()),
-            "choice": 0, "outfit": 0,
+            // The actual prepared body (start-screen Character may replace 0).
+            "choice": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.source.choice.index()),
+            "body": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.source.choice.id()),
+            "outfit": 0,
         })
     }
     fn crowd_status(&self) -> serde_json::Value {
@@ -8754,6 +8763,7 @@ impl ApplicationHandler<Event> for App {
                 if let Some(window) = &self.window { window.request_redraw(); }
             }
             Event::StartContinueRead(serial, result) => self.start_continue_read(serial, result),
+            Event::CharacterPrepared(serial, result) => self.character_prepared(serial, result),
             Event::MenuLoadRead(serial, result) => {
                 if !self.menu_loading || serial != self.menu_load_serial {
                     return;
@@ -10453,6 +10463,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         first_person_receipt: None,
         settings_panel: Default::default(),
         start: Default::default(),
+        character_ready: None,
         settings_receipt: None,
         settings_motion_blur: None,
         reduced_motion: native_reduced_motion::read(),
@@ -10643,6 +10654,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         foundation: app.options.foundation,
         resume: app.options.resume.is_some(),
     };
+    // Source savedCharacter() and this launch's `anyone` (never the game stream).
+    app.character_launch();
     if native_start_screen::wanted(&app.options.start_screen, launch).map_err(anyhow::Error::msg)? {
         app.open_start_screen().context("start screen")?;
     }

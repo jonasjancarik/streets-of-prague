@@ -3,9 +3,13 @@
 //! before its first scene publishes. It holds no storage, clock, world or save
 //! authority: the host reports the saved-game card, applies the returned
 //! [`Choice`] through its own owners and tells the screen when play begins.
-//! Source rows a host cannot apply (map/random place, character, graphics) stay
-//! visible with an explicit gate, never an editable control without effect.
-use crate::persistence::preferences::{Lang, SourceView};
+//! Source rows a host cannot apply (map/random place, graphics, or a character
+//! it cannot dress) stay visible with an explicit gate, never an editable
+//! control without effect. Character opens the Source picker (crate::character).
+use crate::{
+    character::{self, Character, Picker},
+    persistence::preferences::{Lang, SourceView},
+};
 use sop_core::{season::Name as Season, weather::Kind};
 use std::fmt::Write;
 
@@ -157,6 +161,9 @@ pub struct Supports {
     pub weather: bool,
     /// The host can apply and remember the start camera.
     pub view: bool,
+    /// The host persists the Source `character` pick and dresses its player
+    /// in the chosen body before the game begins.
+    pub character: bool,
 }
 /// Fixed inputs at the moment the screen opens (Source StartOptions).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,6 +176,8 @@ pub struct Open {
     pub place: Place,
     pub view: SourceView,
     pub sound: bool,
+    /// Source savedCharacter() (the main.ts `character` memory).
+    pub character: Character,
     pub supports: Supports,
 }
 /// Source StartChoice for the fields a host applies.
@@ -198,6 +207,9 @@ pub enum Action {
     Start(Choice),
     /// Source language toggle: the host switches every panel and stores it.
     Language,
+    /// Source `character.pick(c)`: the host stores it (saveCharacter) and
+    /// dresses its player at once, as main.ts pickCharacter does.
+    Character(Character),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct DisplayKey {
@@ -223,6 +235,8 @@ pub struct Screen {
     weather: Kind,
     view: SourceView,
     sound: bool,
+    character: Character,
+    picker: Picker,
     supports: Supports,
     /// Bumped on any state change; rows rebuild only when it or the key moves.
     state: u64,
@@ -248,11 +262,14 @@ impl Default for Screen {
             weather: Kind::Clear,
             view: SourceView::Third,
             sound: true,
+            character: None,
+            picker: Picker::default(),
             supports: Supports {
                 time: false,
                 season: false,
                 weather: false,
                 view: false,
+                character: false,
             },
             state: 0,
             cache: None,
@@ -277,6 +294,7 @@ impl Screen {
                 v => v,
             },
             sound: o.sound,
+            character: o.character,
             supports: o.supports,
             lines: std::mem::take(&mut self.lines),
             revision: self.revision,
@@ -307,6 +325,13 @@ impl Screen {
     }
     pub fn view(&self) -> SourceView {
         self.view
+    }
+    /// The Character row's pick (Source main.ts `character`).
+    pub fn character(&self) -> Character {
+        self.character
+    }
+    pub fn picker_open(&self) -> bool {
+        self.picker.is_open()
     }
     pub fn selected(&self) -> Item {
         let (items, n) = self.items_visible();
@@ -387,7 +412,8 @@ impl Screen {
             Item::Time => self.supports.time,
             Item::Weather => self.supports.weather,
             Item::View => self.supports.view,
-            Item::Place | Item::Character | Item::Graphics => false,
+            Item::Character => self.supports.character,
+            Item::Place | Item::Graphics => false,
         }
     }
     /// One key. `today` is Prague's day of the year now (Source pragueToday()).
@@ -397,6 +423,9 @@ impl Screen {
         }
         if self.phase != Phase::Choosing {
             return Action::Consumed;
+        }
+        if self.picker.is_open() {
+            return self.picker_input(key);
         }
         let (items, n) = self.items_visible();
         let n = n as u8;
@@ -455,12 +484,39 @@ impl Screen {
                 let at = VIEWS.iter().position(|v| *v == self.view);
                 self.view = VIEWS[cycle(at, step, VIEWS.len())];
             }
+            // Source Random chip: someone new each game, told on at once.
+            Item::Character if step < 0 => {
+                self.character = None;
+                self.touch();
+                return Action::Character(None);
+            }
+            // Source "Choose someone": the picker over the start screen.
+            Item::Character => self.picker.open(self.character),
             Item::Sound if step == 0 => self.sound = !self.sound,
             Item::Language if step == 0 => return Action::Language,
             _ => return Action::Consumed,
         }
         self.touch();
         Action::Consumed
+    }
+    /// The picker is modal: arrows move, Enter clicks, Esc/B closes it.
+    fn picker_input(&mut self, key: Key) -> Action {
+        let key = match key {
+            Key::Up => character::Key::Up,
+            Key::Down => character::Key::Down,
+            Key::Activate => character::Key::Activate,
+            Key::Back => character::Key::Back,
+            Key::Left | Key::Right => return Action::Consumed,
+        };
+        let outcome = self.picker.input(key);
+        self.touch();
+        match outcome {
+            character::Outcome::Chose(c) => {
+                self.character = c;
+                Action::Character(c)
+            }
+            character::Outcome::Closed | character::Outcome::Consumed => Action::Consumed,
+        }
     }
     fn press(&mut self, today: f64) -> Choice {
         self.phase = Phase::Starting;
@@ -519,6 +575,14 @@ impl Screen {
                     SourceView::First => "First person",
                     _ => "Third person",
                 }),
+            ),
+            // Source row summary: Random, or the pick's face and look.
+            Item::Character if self.supports.character => (
+                "Character",
+                match self.character {
+                    None => Value::Text("Random"),
+                    Some(c) => Value::Text(character::look(Lang::En, c)),
+                },
             ),
             Item::Character | Item::Graphics => (
                 if item == Item::Character {
@@ -641,6 +705,12 @@ impl Screen {
             line.clear();
         }
         let t = |en| text(self.lang, en);
+        if self.phase == Phase::Choosing && self.picker.is_open() {
+            self.picker.write_rows(self.lang, &mut lines, WIDTH);
+            debug_assert!(lines.iter().all(|l| l.chars().count() <= WIDTH));
+            self.lines = lines;
+            return &self.lines;
+        }
         if let Some(card) = self.card() {
             for (line, text) in lines.iter_mut().zip(&card) {
                 push_hud(line, text);
@@ -728,6 +798,7 @@ impl Screen {
                 .collect(),
             load: t(self.load(ready)),
             message: t(self.message()),
+            picker: self.picker.is_open().then(|| self.picker.view(self.lang)),
         }
     }
 }
@@ -775,6 +846,8 @@ pub struct Items {
     pub items: Vec<ItemView>,
     pub load: &'static str,
     pub message: &'static str,
+    /// Source pickCharacter's dialog, while open.
+    pub picker: Option<character::PickerView>,
 }
 fn cycle(at: Option<usize>, step: i8, len: usize) -> usize {
     match (at, step) {
@@ -892,7 +965,8 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "UP DOWN SELECT - LEFT RIGHT CHANGE" => "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA",
         "ENTER CHOOSE - ESC BACK" => "ENTER POTVRDIT - ESC ZPĚT",
         "ENTER CHOOSE" => "ENTER POTVRDIT",
-        _ => en,
+        // Source characters.ts/cs.ts: the Character row and its looks.
+        _ => character::text(lang, en),
     }
 }
 

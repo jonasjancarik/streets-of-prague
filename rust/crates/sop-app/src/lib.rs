@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use sop_core::Camera;
 use sop_world::{AssetSource, HeightGrid, MapIndex, Mesh, TileMetadata, unpack};
+pub mod character;
 pub mod gamepad;
 pub mod credits;
 pub mod hud;

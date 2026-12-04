@@ -52,6 +52,8 @@ pub struct Flow {
     pub serial: u64,
     /// Why the host is still waiting after the button (status only).
     pub wait: Option<&'static str>,
+    /// Source Character: which actual body dresses SELF (native_character).
+    pub character: crate::native_character::Host,
 }
 impl Flow {
     /// The screen owns the pause and holds the unpublished startup scene.
@@ -121,11 +123,13 @@ mod tests {
                 place: sop_app::start::Place::Default,
                 view: sop_app::persistence::preferences::SourceView::Third,
                 sound: true,
+                character: None,
                 supports: sop_app::start::Supports {
                     time: true,
                     season: true,
                     weather: false,
                     view: true,
+                    character: true,
                 },
             },
             sop_app::start::Saved::Off,

@@ -42,6 +42,8 @@ impl App {
             // Every Source kind needs the streamed atmosphere weather picture.
             weather: self.options.stream && self.options.source_atmosphere,
             view: true,
+            // Source Character: the actual 14 Rocketbox bodies on SELF.
+            character: self.character_supported(),
         }
     }
     /// Source startScreen() at launch. The slot read follows asynchronously.
@@ -61,11 +63,16 @@ impl App {
                 },
                 view: sop_app::persistence::preferences::SourceView::from_native(self.game.view),
                 sound: self.audio_preferences.audio().on,
+                character: self.start.character.chosen(),
                 supports: self.start_supports(),
             },
             if saving { Saved::Reading } else { Saved::Off },
         );
         self.game.paused = true;
+        // Source: your avatar loads with the map, in the stored pick (or anyone).
+        if self.character_supported() {
+            self.start.character.begin();
+        }
         if saving {
             let root = self.options.save_dir.clone().context("save profile")?;
             let data = assets::Assets::new(&self.options.data)?;
@@ -114,6 +121,7 @@ impl App {
         match self.start.screen.input(key, today) {
             start::Action::Start(choice) => self.start_pressed(choice)?,
             start::Action::Language => self.switch_language(),
+            start::Action::Character(c) => self.character_pick(c),
             start::Action::Ignored | start::Action::Consumed => {}
         }
         Ok(())
@@ -143,6 +151,7 @@ impl App {
         if self.start.holds() {
             // The clock stays where it is until the chosen game is live.
             self.game.paused = true;
+            self.character_frame();
             if let Some(choice) = self.start.pending
                 && let Err(error) = self.start_begin(choice)
             {
@@ -182,6 +191,11 @@ impl App {
             self.pending_restore.is_none() && self.menu_candidate.is_none() && !self.menu_loading,
             "start screen scene changed while held"
         );
+        // Source waits for your own avatar before the game opens in the street.
+        if !self.start.character.settled() {
+            self.start.wait = Some("character");
+            return Ok(());
+        }
         if choice.resume {
             if self.start.reading.is_some() {
                 return Ok(());
@@ -371,6 +385,7 @@ impl App {
             "reading": self.start.reading,
             "wait": self.start.wait,
             "screen": s.items(ready),
+            "character": self.character_status(),
             "revision": s.revision(),
         })
     }
