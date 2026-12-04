@@ -312,6 +312,7 @@ impl App {
                 let mvp=self.mvp.as_ref().unwrap();
                 let poses=presentation::ForegroundPoses::new(mvp,presentation::HatchInput::from_game(&f.game,cold.progress.clock.night()).with_source_paint(f.player.original_paint())?)?;
                 let _=poses.avatar_packet(mvp)?;
+                if let Some(book)=self.shared_bikes.as_mut(){book.bind_unstarted_city(cold.ids.clone())?;}
                 self.game=f.game;self.player_vehicle=f.player;self.city_ids=Some(cold.ids);self.city_traffic=Some(f.traffic);self.city_motion=Some(f.motion);
                 self.city_crowd=Some(cold.crowd);self.cycle_contacts=Some(f.contacts);self.person_contacts=Some(f.people);self.random=cold.random;self.progress=cold.progress;
                 self.tram_service.publish_candidate(cold.trams);self.poses=Some(poses);self.startup_stock.as_mut().unwrap().commit();self.cold_startup=None;self.source_crowd.wait=None;
