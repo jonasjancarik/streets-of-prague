@@ -1260,7 +1260,7 @@ impl Renderer {
         self.check_simple_people_source()?;
         self.check_ground_bags_source()?;
         self.check_trams_source()?;
-        self.check_buses_source()?;
+        self.check_buses_source()?;self.check_heavy_road_source()?;
         self.check_funicular_source()?;
         self.check_ferry_service_source()?;
         if let Some(air)=&self.police_air{air.check(self)?;}
@@ -1499,6 +1499,7 @@ impl Renderer {
                     "BaseLightingNoPost frame"
                 }),
             });
+        {let(bytes,calls)=self.flush_spray(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_umbrellas();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
@@ -1823,6 +1824,7 @@ impl Renderer {
                 pass.set_bind_group(2, &source.empty, &[]);
             }
             if let Some(buses)=&self.bus_service{buses.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(p)=&self.heavy_road{p.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(body)=&self.ambulance_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(body)=&self.fire_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(trams) = &self.tram_service {
@@ -1951,6 +1953,7 @@ impl Renderer {
             }
             if let Some(chips)=&self.shelter_chips&&chips.count>0{pass.set_pipeline(&source.chip_pipeline);pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,if source.atmosphere_token.is_some(){&self.shared_atmosphere.as_ref().unwrap().bind}else{self.shared_lighting.as_ref().unwrap().bind_group()},&[]);pass.set_vertex_buffer(0,source.chip_vertices.slice(..));pass.draw(0..chips.count,0..1);stats.shelter_crumb_draws+=1;stats.shelter_crumbs+=u64::from(chips.count)/18;stats.triangles+=u64::from(chips.count)/3;}
             if let Some(particles)=&self.fire_particles{pass.set_bind_group(0,&self.bind,&[]);particles.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
+            if let Some(spray)=&self.spray{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);spray.draw(&mut pass,&mut stats);}
             if let Some(input)=packet.precipitation.filter(|p|p.volume.is_none()) {pass.set_bind_group(0,&self.bind,&[]);self.precipitation.as_ref().unwrap().draw(&mut pass,input,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);}
         }
         // The main pass STORED both MSAA color and original depth. The optional
@@ -2113,6 +2116,7 @@ impl Renderer {
   if let Some(c)=self.canopy.as_ref().filter(|c|c.visible){pass.set_pipeline(&source.shadow_canopy);pass.set_bind_group(1,&c.bind,&[]);pass.set_vertex_buffer(0,c.wing.slice(..));pass.draw(0..84,0..1);d.actor_draws+=1;d.triangles+=28;}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.bus_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  if let Some(p)=&self.heavy_road{p.draw_sun_shadow(&mut pass,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.tram_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);

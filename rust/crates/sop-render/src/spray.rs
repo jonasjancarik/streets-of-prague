@@ -1,0 +1,392 @@
+//! Source tyre spray: no texture, body, independent clock or per-step Queue writes.
+use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
+use anyhow::{Context, Result, ensure};
+use sop_world::{
+    MapIndex,
+    spray::{DROP_BYTES, DROPS, Drop},
+};
+use std::{
+    mem::size_of,
+    sync::{Arc, Mutex, Weak},
+};
+pub const BUFFER_BYTES: u64 = (DROPS * DROP_BYTES + 96) as u64 * 2;
+pub const GPU_ALLOWANCE_BYTES: u64 = BUFFER_BYTES + (DROPS * DROP_BYTES + 96) as u64;
+pub const CPU_ALLOWANCE_BYTES: usize = size_of::<Option<Ready>>()
+    + DROPS * DROP_BYTES
+    + 128 * 1024
+    + size_of::<MapIndex>()
+    + 16;
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Frame {
+    view: [[f32; 4]; 4],
+    tint: [f32; 4],
+    control: [f32; 4],
+}
+impl Frame {
+    pub fn new(
+        camera: sop_core::Camera,
+        extent: [u32; 2],
+        time: f64,
+        sky: &crate::atmosphere::SourceSkyFrame,
+    ) -> Result<(Self, CameraUniform)> {
+        ensure!(extent[0] > 0 && extent[1] > 0, "spray actual extent");
+        let aspect = extent[0] as f32 / extent[1] as f32;
+        let (_, view) = camera.matrices(aspect);
+        let f = Self {
+            view: view.as_mat4().to_cols_array_2d(),
+            tint: [
+                sky.atmosphere.tint[0] as f32,
+                sky.atmosphere.tint[1] as f32,
+                sky.atmosphere.tint[2] as f32,
+                sky.lighting.exposure as f32,
+            ],
+            control: [extent[0] as f32, extent[1] as f32, time as f32, 0.],
+        };
+        ensure!(
+            bytemuck::cast_slice::<Frame, f32>(&[f])
+                .iter()
+                .all(|n| n.is_finite()),
+            "spray actual finite frame"
+        );
+        Ok((f, CameraUniform::new(camera, aspect)))
+    }
+}
+struct Upload {
+    data: Vec<Drop>,
+    frame: Frame,
+    camera: CameraUniform,
+    map: Weak<MapIndex>,
+    epoch: u32,
+    token: u64,
+    flushed: u64,
+    sequence: u64,
+    slot: usize,
+    visible: bool,
+    dirty: bool,
+}
+pub struct Ready {
+    owner: Arc<()>,
+    scene: Arc<()>,
+    generation: u64,
+    storage: [wgpu::Buffer; 2],
+    frames: [wgpu::Buffer; 2],
+    binds: [wgpu::BindGroup; 2],
+    pipeline: wgpu::RenderPipeline,
+    upload: Mutex<Upload>,
+}
+#[derive(serde::Serialize)]
+pub struct Status {
+    pub count: usize,
+    pub epoch: u32,
+    pub token: u64,
+    pub flushed: u64,
+    pub sequence: u64,
+    pub current_owner: bool,
+    pub gpu_retained: u64,
+    pub gpu_allowance: u64,
+    pub cpu_allowance: usize,
+}
+pub fn shader() -> Result<String> {
+    let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
+    let end = s
+        .find("@vertex fn vs_main")
+        .context("spray Source prefix")?;
+    ensure!(
+        s.len() + include_str!("spray.wgsl").len() < 64 * 1024,
+        "spray shader assembly guard"
+    );
+    Ok(format!("{}\n{}", &s[..end], include_str!("spray.wgsl")))
+}
+impl Renderer {
+    pub async fn prepare_spray(&mut self, samples: u32) -> Result<()> {
+        ensure!(self.spray.is_none(), "spray bank already installed");
+        let source = self
+            .source_scene
+            .as_ref()
+            .context("spray actual Source scene")?;
+        self.check_source_owner(source)?;
+        ensure!(
+            samples == source.sample_count(),
+            "spray actual sample count"
+        );
+        let shared = self
+            .shared_atmosphere
+            .as_ref()
+            .context("spray actual atmosphere")?;
+        let code = shader()?;
+        ensure!(self.device.limits().max_storage_buffer_binding_size as usize >= DROPS*DROP_BYTES && self.device.limits().max_uniform_buffer_binding_size>=96,"spray hardware buffer limits");
+        let mut data = Vec::new();
+        data.try_reserve_exact(DROPS)?;
+        ensure!(data.capacity() == DROPS, "spray exact latest ring capacity");
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let storage = std::array::from_fn(|_| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Source spray current/candidate ring"),
+                size: (DROPS * DROP_BYTES) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let frames = std::array::from_fn(|_| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Source spray current/candidate frame"),
+                size: 96,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source spray ring/frame"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new((DROPS * DROP_BYTES) as u64),
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: wgpu::BufferSize::new(96),
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let binds = std::array::from_fn(|i| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Source spray ring/frame"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: storage[i].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: frames[i].as_entire_binding(),
+                    },
+                ],
+            })
+        });
+        let empty = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("spray empty2"),
+                entries: &[],
+            });
+        let pl = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Source spray"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&layout),
+                    Some(&empty),
+                    Some(&shared.layout),
+                ],
+                immediate_size: 0,
+            });
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Source spray ballistic alpha"),
+                source: wgpu::ShaderSource::Wgsl(code.into()),
+            });
+        let pipeline = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("Source spray before mist/rain"),
+                layout: Some(&pl),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_spray"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_spray"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: crate::source_scene::SCENE_FORMAT,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                multiview_mask: None,
+                cache: None,
+            });
+        // Pop both scopes before any await, in LIFO order.
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let validation = validation.await;
+        let oom = oom.await;
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "spray GPU preparation: {validation:?} {oom:?}"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        self.spray = Some(Ready {
+            owner: self.lighting_owner.clone(),
+            scene: source.city_token().clone(),
+            generation: self.source_generation,
+            storage,
+            frames,
+            binds,
+            pipeline,
+            upload: Mutex::new(Upload {
+                data,
+                frame: bytemuck::Zeroable::zeroed(),
+                camera: bytemuck::Zeroable::zeroed(),
+                map: Weak::new(),
+                epoch: 0,
+                token: 0,
+                flushed: 0,
+                sequence: 0,
+                slot: 0,
+                visible: false,
+                dirty: true,
+            }),
+        });
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage_spray(
+        &self,
+        map: &Arc<MapIndex>,
+        epoch: u32,
+        drops: &[Drop],
+        sequence: u64,
+        visible: bool,
+        frame: Frame,
+        camera: CameraUniform,
+    ) -> Result<()> {
+        let b = self.spray.as_ref().context("spray GPU unavailable")?;
+        self.device_loss.check_owner(&b.owner)?;
+        ensure!(
+            Arc::ptr_eq(&b.owner, &self.lighting_owner)
+                && b.generation == self.source_generation
+                && self
+                    .source_scene
+                    .as_ref()
+                    .is_some_and(|s| Arc::ptr_eq(&b.scene, s.city_token()))
+                && drops.len() == DROPS,
+            "spray actual device/scene/ring"
+        );
+        let mut u = b.upload.lock().unwrap();
+        let owner = u.epoch == epoch && u.map.ptr_eq(&Arc::downgrade(map));
+        if !owner || u.sequence != sequence || u.data.is_empty() {
+            u.data.clear();
+            u.data.extend_from_slice(drops);
+            u.sequence = sequence;
+            u.dirty = true;
+        }
+        if !owner || u.frame != frame || u.visible != visible || u.dirty {
+            u.token = u
+                .token
+                .checked_add(1)
+                .context("spray publication sequence")?;
+        }
+        u.frame = frame;
+        u.camera = camera;
+        u.map = Arc::downgrade(map);
+        u.epoch = epoch;
+        u.visible = visible;
+        Ok(())
+    }
+    pub(crate) fn flush_spray(&self, camera: &CameraUniform) -> Result<(u64, u64)> {
+        let Some(b) = &self.spray else {
+            return Ok((0, 0));
+        };
+        let mut u = b.upload.lock().unwrap();
+        if u.map.strong_count() == 0 || u.data.is_empty() {
+            return Ok((0, 0));
+        }
+        ensure!(
+            u.camera.view_projection == camera.view_projection && u.camera.eye == camera.eye,
+            "spray exact final camera"
+        );
+        if u.flushed == u.token {
+            return Ok((0, 0));
+        }
+        // Alternate only when the ring changes; a frame-only update uses the current ring.
+        let mut bytes = 96;
+        if u.dirty {
+            u.slot ^= 1;
+            self.queue
+                .write_buffer(&b.storage[u.slot], 0, bytemuck::cast_slice(&u.data));
+            bytes += (DROPS * DROP_BYTES) as u64;
+        }
+        self.queue
+            .write_buffer(&b.frames[u.slot], 0, bytemuck::bytes_of(&u.frame));
+        let calls = if u.dirty { 2 } else { 1 };
+        u.dirty = false;
+        u.flushed = u.token;
+        Ok((bytes, calls))
+    }
+    pub fn spray_status(&self) -> Option<Status> {
+        self.spray.as_ref().map(|b| {
+            let u = b.upload.lock().unwrap();
+            Status {
+                count: if u.visible { DROPS } else { 0 },
+                epoch: u.epoch,
+                token: u.token,
+                flushed: u.flushed,
+                sequence: u.sequence,
+                current_owner: u.map.strong_count() > 0,
+                gpu_retained: BUFFER_BYTES,
+                gpu_allowance: GPU_ALLOWANCE_BYTES,
+                cpu_allowance: CPU_ALLOWANCE_BYTES,
+            }
+        })
+    }
+    pub fn clear_spray(&self) {
+        if let Some(b) = &self.spray {
+            let mut u = b.upload.lock().unwrap();
+            u.visible = false;
+            u.map = Weak::new();
+        }
+    }
+}
+impl Ready {
+    pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
+        let u = self.upload.lock().unwrap();
+        if !u.visible || u.map.strong_count() == 0 || u.token != u.flushed {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(1, &self.binds[u.slot], &[]);
+        pass.draw(0..6, 0..DROPS as u32);
+        stats.spray_draws += 1;
+        stats.spray_drops += DROPS as u64;
+        stats.triangles += DROPS as u64 * 2;
+    }
+}

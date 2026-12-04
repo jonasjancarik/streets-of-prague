@@ -57,6 +57,7 @@ pub mod metro_markers;
 pub mod metro_ride;
 pub mod tram_service;
 pub mod bus_service;
+pub mod heavy_road;
 pub mod ambulance_service;
 pub mod fire_service;
 pub mod fire_gear;
@@ -98,6 +99,7 @@ pub mod static_tram;
 pub mod mapped_water;
 pub mod precipitation;
 pub mod umbrellas;
+pub mod spray;
 mod mist_sheets;
 pub mod local_mist;
 mod renderer_owner;
@@ -182,6 +184,7 @@ pub struct Renderer {
     mapped_water:Option<mapped_water::Ready>,
     precipitation:Option<precipitation::Ready>,
     umbrellas:Option<umbrellas::Ready>,
+    spray:Option<spray::Ready>,
     native_paint: Option<native_paint::ReadyNativePaint>,
     native_shop_signs: Option<native_shop_signs::ReadyNativeShopSigns>,
     city_cars: Option<city_cars::CityCars>,
@@ -206,6 +209,7 @@ pub struct Renderer {
     police_air:Option<police_air::Ready>,
     river_boats:Option<river_boats::Ready>,
     bus_service:Option<bus_service::ReadyBuses>,
+    heavy_road:Option<heavy_road::ReadyHeavyRoad>,
     fire_service:Option<fire_service::ReadyFireEngines>,
     fire_gear:Option<fire_gear::ReadyGear>,
     fire_particles:Option<fire_particles::ReadyParticles>,
@@ -421,6 +425,7 @@ impl Renderer {
             police_air:None,
             river_boats:None,
             bus_service:None,
+            heavy_road:None,
             ambulance_service:None,
             fire_service:None,
             fire_gear:None,
@@ -446,7 +451,7 @@ impl Renderer {
             native_passages:None,
             native_landmarks:None,
             native_setts:None,
-            standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,
+            standing_trees:None,land_use:None,mapped_fences:None,static_tram:None,mapped_water:None,precipitation:None,umbrellas:None,spray:None,
             native_paint: None,
             native_shop_signs: None,
             city_cars: None,
@@ -1030,6 +1035,7 @@ impl Renderer {
             + self.land_use_bytes()+ self.static_tram_buffer_bytes()+self.mapped_water_buffer_bytes()
             + self.mapped_fence_uniform_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_BUFFER_BYTES)
+            + self.spray_status().map_or(0,|s|s.gpu_retained)
             + self.umbrella_status().map_or(0,|s|s.gpu_retained)
             + if self.local_mist_ready(){(sop_world::local_mist::VERTICES*52*2+sop_world::local_mist::INDICES*2+128)as u64}else{0}
             + self.retained_city_car_buffer_bytes()
@@ -1043,7 +1049,7 @@ impl Renderer {
             + self.retained_ground_bag_buffer_bytes()
             + self.retained_stop_sign_buffer_bytes()
             + self.retained_metro_marker_buffer_bytes()
-            + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()
+            + self.retained_tram_buffer_bytes()+self.retained_bus_buffer_bytes()+self.retained_heavy_road_buffer_bytes()
             + self.funicular_status().map_or(0,|f|f.bytes)+self.retained_ferry_buffer_bytes()+self.retained_boat_buffer_bytes()
             + self.retained_native_wire_buffer_bytes()
             + self.retained_furniture_bin_buffer_bytes()

@@ -277,7 +277,7 @@ pub(super) fn controls(car: &Car, intent: Option<Intent>) -> Result<Option<Contr
 pub(crate) fn admitted(car:&Car)->bool{
     live_burn_profile(car)||responder_profile(car) || (car.physical.is_none() && match car.kind(){
         sop_core::driving::VehicleKind::TwoWheel(_)=>true,
-        sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car),
+        sop_core::driving::VehicleKind::FourWheel(_)=>sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car),
     })
 }
 fn admitted_for(car:&Car,epoch:u64,id:CityActorId)->bool{

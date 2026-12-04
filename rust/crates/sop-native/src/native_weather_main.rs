@@ -222,6 +222,8 @@ impl App {
             .weather
             .borrow()
             .status(self.progress.weather.conditions());
+        status["spray"]=self.streaming.as_ref().and_then(|s|s.spray.as_ref().map(|p|p.status(self.scene_epoch,s.index()))).unwrap_or(serde_json::Value::Null);
+        status["spray_gpu"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.spray_status()));
         status["kind"] = serde_json::json!(self.progress.weather.kind());
         status["live"] = self.progress.weather.live.into();
         status["live_http"] = self.live_weather.status();

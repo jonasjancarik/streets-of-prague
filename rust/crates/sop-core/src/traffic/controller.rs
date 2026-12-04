@@ -1229,6 +1229,8 @@ fn step(
     let p=if let Some(bus)=&mut a.bus{
         let scratch=work.bus_detour.as_mut().ok_or(NetworkError::Invalid("bus route work not prepared"))?;
         a.route.advance_with_checked_pick(g,ds,&mut choice,&mut |e,opts|bus.pick(g,e,opts,scratch))?
+    }else if matches!(a.vehicle.car.kind(),VehicleKind::FourWheel(FourWheelClass::Truck|FourWheelClass::Artic)){
+        super::lorry::advance(&mut a.route,g,ds,choice.random)?
     }else{a.route.advance(g,ds,&mut choice)?};
     if a.route.ended() {
         a.controller.gone = true;
