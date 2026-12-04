@@ -1151,6 +1151,8 @@ impl App {
             }
             return Ok(true);
         }
+        #[cfg(feature="rapier-physics")]
+        if self.player_vehicle.city_id().is_some()&&self.game.car.two_wheel().is_some()&&self.r2_prefix.is_some(){return Ok(true)}
         if self.player_vehicle.city_id().is_some() {
             self.exit_controlled(native_player_vehicle::ExitCause::Exit)?;
             return Ok(true);
@@ -1161,6 +1163,8 @@ impl App {
             && !self.game.driving
             && !self.game.boarding.active()
         {
+            #[cfg(feature="rapier-physics")]
+            if self.r2_prefix.is_some(){return Ok(true)}
             // A traffic-only profile has no Bags producer. Keep ordinary car
             // interaction available there, while an enabled or actual carried
             // bag must still prove its real owner before selection/mutation.
@@ -1214,6 +1218,7 @@ impl App {
                 let mut cabin_ready = |vehicle: &sop_core::traffic::CityVehicle| -> bool {
                     if vehicle.car.two_wheel().is_some(){
                         return ready.basic()&&ready.detailed&&gpu.renderer.detailed_avatar_active()
+                            && (vehicle.car.courier.is_none()&&self.carried_bag.carried().is_none()||gpu.renderer.ground_bags_ready())
                             && self.cycle_visuals.as_ref().is_some_and(|v|v.assets.owns(&mvp.avatar));
                     }
                     if vehicle.empty_source_ambulance(){return self.options.ambulances&&self.medical.assets.as_ref().is_some_and(|a|gpu.renderer.ambulances_ready(&a.body)&&(0..2).all(|member|gpu.renderer.medical_people_ready(member,&a.medics[member].source,1024)));}
@@ -1292,6 +1297,7 @@ impl App {
                     | native_player_vehicle::CabinAction::Legacy(
                         native_player_vehicle::MountAction::Mounted(_),
                     ) => {
+                        if self.game.car.two_wheel().is_some(){self.player_vehicle.source_box_after_mount(&mut self.game,&mut self.carried_bag).map_err(|e|anyhow::anyhow!("Source mounted cycle box: {e:?}"))?;}
                         self.controlled_appearance =
                             Some(presentation::ControlledAppearance::from_owner(
                                 &self.game,
@@ -2175,6 +2181,7 @@ impl App {
         // Source load creates a new Bags owner; saves do not persist a carried
         // bag. Clear only after the qualified candidate and writes commit.
         self.carried_bag = Default::default();
+        if self.game.driving&&self.game.car.two_wheel().is_some()&&self.player_vehicle.city_id().is_some(){self.carried_bag.carry(self.game.car.courier.map(Into::into));}
         self.shared_bikes_ui.reset();
         self.shared_bikes_budget_attempt=None;
         if let Some(people) = &mut self.people_visuals {
