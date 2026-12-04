@@ -135,15 +135,18 @@ impl NativeCrowd {
         }
         if !choice.relocate {
             let p = self.core.pending().ok_or(NetworkError::Invalid("Source Crowd constructed person absent"))?;
-            let Some(floor) = super::support(world, p)? else {
-                state.needed = Some([[p.x - 8., p.y - 8.], [p.x + 8., p.y + 8.]]); return Ok(false);
-            };
+            let coverage=self.source_coverage()?;
+            let floor=super::source_support(world,p,coverage.as_deref())?;
+            if floor.is_none() && !coverage.as_ref().is_some_and(|c|c.at([p.x,p.y]).is_none()) {
+                state.needed=Some([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]);return Ok(false);
+            }
             let Some(id) = self.core.admit(&self.ids, picture)? else { return Ok(false); };
             self.ambient_actors.push(id);
             let person = self.core.people_mut().last_mut().ok_or(NetworkError::Invalid("Source Crowd publication"))?;
             if person.id() != id { return Err(NetworkError::Invalid("Source Crowd actual publication order")); }
-            *person.support_mut() = floor;
-            self.held[self.core.people().len() - 1] = false;
+            let held=floor.is_none();
+            if let Some(floor)=floor{*person.support_mut()=floor;}else{person.support_mut().height=None;person.support_mut().level=None;}
+            self.held[self.core.people().len()-1]=held;
         }
         state.choice = None; state.needed = None;
         Ok(true)

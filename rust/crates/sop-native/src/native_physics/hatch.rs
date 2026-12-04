@@ -55,7 +55,7 @@ impl Hatch {
     /// Same controller, only for exact profiles already admitted by the game.
     /// City lease/role and complete source support are the host's preflight.
     pub(super) fn insert_owned_four_wheel(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
-        if !(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_police_body(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||sop_core::traffic::CityVehicle::supported_ambulance_body(car)||sop_core::traffic::CityVehicle::supported_fire_body(car)||super::ridden::live_burn_profile(car)){return Err(Error::ForeignSource);}
+        if !(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_police_body(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car)||sop_core::traffic::CityVehicle::supported_ambulance_body(car)||sop_core::traffic::CityVehicle::supported_fire_body(car)||super::ridden::live_burn_profile(car)){return Err(Error::ForeignSource);}
         let class=car.four_wheel().ok_or(Error::ForeignSource)?.class;
         let mut vehicle=Self::insert_class(backend,car,matrix,class,false)?;
         // A later-admitted body joins the existing Scene clock, never starts a
@@ -80,7 +80,7 @@ impl Hatch {
     fn insert_class(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass,importing:bool)->Result<Self,Error>{
         let c = car.four_wheel().ok_or(Error::Invalid)?;
         if c.class != class
-            || (class==FourWheelClass::Van&&(c.variant.is_some()||!(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car))))
+            || (class==FourWheelClass::Van&&(c.variant.is_some()||!(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car))))
             || car.external_motion.is_some()
             || (car.physical.is_some() && !importing)
         {
@@ -515,6 +515,26 @@ mod tests {
             assert_eq!(h.body(),body);assert!(h.matches(&c));
             assert_eq!(c.external_motion.unwrap().wheel_count,4);
             assert_eq!(h.tire_targets(Default::default(),true).unwrap().multiplier,1.);
+        }
+    }
+    #[test]
+    fn actual_three_source_heavy_profiles_keep_single_body_and_two_logical_axles(){
+        for class in [FourWheelClass::Truck,FourWheelClass::Artic,FourWheelClass::Garbage]{
+            let profile=sop_core::vehicle::profile(class,None).unwrap();
+            let c=Car::from_profile(profile.clone(),0.,0.,0.).unwrap();
+            assert!(sop_core::traffic::CityVehicle::supported_heavy_road_body(&c));
+            let(mut b,mut h,mut c)=fixture_car(c);let body=h.body();
+            assert!((b.world.bodies[body].mass()-profile.spec.mass).abs()<1e-8);
+            for _ in 0..180{step(&mut b,&mut h,&mut c,None);}
+            for _ in 0..180{step(&mut b,&mut h,&mut c,Some(Controls{throttle:0.65,..Default::default()}));}
+            assert!(c.speed()>0.5,"{class:?} actual drive speed={}",c.speed());
+            let heading=c.h;
+            for _ in 0..60{step(&mut b,&mut h,&mut c,Some(Controls{throttle:0.1,steer:0.2,..Default::default()}));}
+            assert!((c.h-heading).abs()>1e-5,"{class:?} actual steering");
+            for _ in 0..300{step(&mut b,&mut h,&mut c,Some(Controls{handbrake:true,..Default::default()}));}
+            assert!(c.speed()<0.05,"{class:?} actual brake speed={}",c.speed());
+            assert_eq!(h.body(),body);assert!(h.matches(&c));assert_eq!(c.four_wheel().unwrap().axles,profile.axles);
+            assert_eq!(c.external_motion.unwrap().wheel_count,4);
         }
     }
     #[test]

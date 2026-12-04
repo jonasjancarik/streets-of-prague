@@ -74,6 +74,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
     // Police body presentation grew since R30; conservatively retain its whole
     // current actual owner in addition to the captured unrelated credit.
     let _police_view=crate::native_police_view::View::new(&budget).unwrap();
+    let _heavy_view=crate::native_heavy_road_view::View::new(&budget).unwrap();
     let configured_context=budget.usage().bytes;
     let crowd_delta=configured_context as isize-old_context as isize;
     // Both constructors above already include the new fixed48-person role,

@@ -1,6 +1,7 @@
 // Actual source-compatible empty four-wheel lifecycle. Runs are Root's serialized GPU
 // work; --self-test is CPU-only. No synthetic NPC vacancy, spawn or teleport.
 import assert from 'node:assert/strict';
+import {heavyRoad,heavyProfile,heavyEye,heavyCapture,selfTestHeavy} from './rust-heavy-road-check.mjs';
 import {startupStockPlan,validateStartupStock,checkStartupInputs,selfTest as startupStockSelfTest} from './rust-startup-stock-check.mjs';
 import {validateOwnedCarR2,selfTest as vanR2SelfTest} from './rust-rapier-r2-van-check.mjs';
 import {spawn} from 'node:child_process';
@@ -21,7 +22,7 @@ import {ordinaryCollector,sourceRoadProfile} from './rust-rapier-r2-sedans.mjs';
 import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 const root=resolve(import.meta.dirname,'..');
 export const NAME='Schade|Avanta|1.4 T';
-export const SOURCE_NAMES=Object.freeze({hatch:null,sedan:NAME,van:null,suv:'Schade|Vexa|1.5 T',estate:'Schade|Avanta Kombi|1.4 T',coupe:'Kronberg|Silhouette|3.0 S',pickup:'Prairie|Rancher|5.0 V8',taxi:'Schade|Avanta|1.5 T'});
+export const SOURCE_NAMES=Object.freeze({hatch:null,sedan:NAME,van:null,suv:'Schade|Vexa|1.5 T',estate:'Schade|Avanta Kombi|1.4 T',coupe:'Kronberg|Silhouette|3.0 S',pickup:'Prairie|Rancher|5.0 V8',taxi:'Schade|Avanta|1.5 T',truck:null,artic:null,garbage:null});
 const NEAR_CLASS=Object.freeze({hatch:0,sedan:1,suv:2,van:3,coupe:4,estate:5,taxi:6,pickup:7});
 const SOURCE_ENGINE_IDS=Object.freeze({sedan:'sedan',suv:'suv',estate:'estate',coupe:'flat6',pickup:'v8',taxi:'taxi'});
 export const TAXI_PAINT='#e9c62f';
@@ -36,9 +37,10 @@ function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded
 function json(p,v){const text=JSON.stringify(v,null,2);assert(Buffer.byteLength(text)<16*1024*1024);writeFileSync(p,text);}
 const SOURCE_PROFILES=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles;
 export function sourceVariant(vehicle,name=SOURCE_NAMES[vehicle]){
+ if(heavyRoad(vehicle)){assert.equal(name,null);return heavyProfile(vehicle);}
  const p=SOURCE_PROFILES.find(p=>p.class===vehicle&&p.body_style==='default'&&(name===null?p.variant===null:p.variant?.name===name));assert(p&&sourceRoadProfile(p),'requested Source profile is not admitted');return p;
 }
-export function nearCabinEye(raw,vehicle){assert.equal(raw.subarray(0,8).toString(),'SOPNEAR1');const m=JSON.parse(raw.subarray(64,64+raw.readUInt32LE(12))),l=m.bodies.find(b=>b.class===vehicle)?.cabin_layout;assert(l?.length>=12&&l.every(Number.isFinite));return[l[9]-.06,Math.min(l[3]+.205+.74,l[5]-.1),-l[10]];}
+export function nearCabinEye(raw,vehicle){if(heavyRoad(vehicle))return heavyEye(vehicle);assert.equal(raw.subarray(0,8).toString(),'SOPNEAR1');const m=JSON.parse(raw.subarray(64,64+raw.readUInt32LE(12))),l=m.bodies.find(b=>b.class===vehicle)?.cabin_layout;assert(l?.length>=12&&l.every(Number.isFinite));return[l[9]-.06,Math.min(l[3]+.205+.74,l[5]-.1),-l[10]];}
 export function deriveSeed(seed,vehicle='sedan',area='ujezd',sourceName=SOURCE_NAMES[vehicle],constructorChoice=false){
   if(constructorChoice)assert(['suv','estate','taxi','coupe','pickup'].includes(vehicle)&&sourceName===null,'only actual Source null-constructor families');else sourceVariant(vehicle,sourceName);
   assert(Object.hasOwn(SOURCE_NAMES,vehicle),'unsupported owned vehicle');
@@ -46,7 +48,7 @@ export function deriveSeed(seed,vehicle='sedan',area='ujezd',sourceName=SOURCE_N
   if(area==='ujezd')assert.equal(seed.clock,43200,'supply genuine noon seed; no clock patch');
   else assert(Number.isFinite(seed.clock)&&seed.clock>=0&&seed.clock<604800,'genuine Source week clock required');
   assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
-  const result={...structuredClone(seed),car:{type:vehicle,paint:vehicle==='taxi'?TAXI_PAINT:'#12AbEF',variant:sourceName,damage:0,broken:0,blows:[],ram:false,radio:3},heading:180};
+  const result={...structuredClone(seed),car:{type:vehicle,paint:vehicle==='taxi'?TAXI_PAINT:vehicle==='garbage'?'#e8701e':'#12AbEF',variant:sourceName,damage:0,broken:0,blows:[],ram:false,radio:3},heading:180};
   if(vehicle!=='sedan')delete result.car.ram;
   const unowned=s=>{const c=structuredClone(s);delete c.car;delete c.heading;return c;};
   assert.deepEqual(unowned(result),unowned(seed),'seed changed fields besides source car/heading');return result;
@@ -266,11 +268,12 @@ async function main(){
       assert.equal(c?.profile,active?'NativeCockpit':null,'cockpit selection does not match actual seated view');
       assert.equal(c.render.self_hidden,active);
       assert.equal(c.render.original_hatch,false,'Sedan camera selected the parked original Hatch');
-      if(active){assert.equal(key(c.render.city),key(s.player_vehicle.id));assert.equal(s.camera.fov,55);assert.equal(s.camera.near,.055);assert(c.hide_self&&c.hide_own_glazing&&!c.refusal);assert(c.local_eye.every((v,i)=>Math.abs(v-expectedEye[i])<1e-6),'actual Source VR-seat anchor changed');}
+      if(active){if(heavyRoad(vehicle))assert.equal(c.render.heavy,s.player_vehicle.id.generation*4294967296+s.player_vehicle.id.slot+3);else assert.equal(key(c.render.city),key(s.player_vehicle.id));assert.equal(s.camera.fov,55);assert.equal(s.camera.near,.055);assert(c.hide_self&&c.hide_own_glazing&&!c.refusal);assert(c.local_eye.every((v,i)=>Math.abs(v-expectedEye[i])<1e-6),'actual Source VR-seat anchor changed');}
       else assert.equal(c.render.city,null,'city cockpit mask survived another view or exit');
     }
     if(formedCheck)validateFormedCapture(s,vehicle,view);
-    if(seated){const p=validateSeated(s,vehicle,sourceName),v=p.presentation;assert(v?.packet_ready&&key(v.id)===key(p.id)&&v.role==='seated','actual controlled packet association absent');if(view==='overhead'){assert.equal(v.near,false);assert(d.city_car_instances>0);}else{assert(v.near&&d.near_city_car_instances>0&&s.near_traffic.render.class_counts[NEAR_CLASS[vehicle]]>0,'actual source close vehicle cohort absent');}}
+    if(heavyRoad(vehicle)){heavyCapture(s,vehicle,view,seated);if(seated)validateSeated(s,vehicle,sourceName);}
+    else if(seated){const p=validateSeated(s,vehicle,sourceName),v=p.presentation;assert(v?.packet_ready&&key(v.id)===key(p.id)&&v.role==='seated','actual controlled packet association absent');if(view==='overhead'){assert.equal(v.near,false);assert(d.city_car_instances>0);}else{assert(v.near&&d.near_city_car_instances>0&&s.near_traffic.render.class_counts[NEAR_CLASS[vehicle]]>0,'actual source close vehicle cohort absent');}}
     else {assert(!s.game.driving&&!s.player_vehicle.controlled);assert(view==='eye'||(formedCheck&&vehicle==='coupe'),'extra foot views are scoped to formed Coupe review');if(view==='eye'){const h=s.camera.eye[1]-s.game.walker_support.gz;assert(h>=1.45&&h<=1.95,'not actual pedestrian eye height');}}
     assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);captures.push({label,run:active.number,view,eye_policy:seated&&view==='eye'?'ordinary current driving camera':'actual requested view',player_vehicle:s.player_vehicle,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,camera:s.camera,walker:seated?undefined:s.game.walker,expected_registration:plateGeometry?(seated?s.player_vehicle.presentation.registration:registrationExpected):undefined,taxi_mission:taxiMissionCheck?s.taxi_mission:undefined,extra_people:taxiMissionCheck?s.extra_people:undefined,draw:d});mark(label,s);return s;
   }
@@ -333,7 +336,7 @@ async function main(){
     if(constructorChoice){const selected=validator.upgrade(JSON.parse(read(savePath(profile,'auto'),1024*1024)));assert(selected&&selected.car.variant===null,'selected-load auto must retain the original Source constructor request');mark('source-constructor-actual-choice-original-auto',s);}
     await shot('cold-third','third');await shot('cold-eye','eye');if(cockpitCheck)await shot('dashboard-eye','eye',{aim:{yaw:0,pitch:-.45}});await shot('cold-top','overhead');await call({op:'view',view:'third'});
     if(taxiMissionCheck)taxiOfferEvidence=await observeTaxiOffer({call,step,shot,mark,initialClock:derived.clock,recordRoute,fullFare:taxiFareCheck});
-    s=await call({op:'interact'});valid(s);assert(s.game.driving&&s.game.boarding.play?.kind==='out'&&s.player_vehicle.phase==='Exiting','ordinary E exit was quick/substituted');assert.equal(key(s.player_vehicle.id),id);mark('actual-timed-exit-begun',s);await save();for(let n=0;n<18&&s.game.driving;n++)s=await step({},1);assert(!s.game.driving&&s.game.boarding.play?.phase==='rise'&&s.player_vehicle.phase==='Exiting','source left must precede completed rise');await save({onFoot:true});s=await waitFoot(id,'actual-same-id-vacant');if(!r2Check)assert(Math.hypot(s.game.car.x-parked.x,s.game.car.y-parked.y)<.01,'original Hatch replaced');else assert.equal(s.game.car.class,'hatch','actual original body lost on return');s=await call({op:'view',view:'eye'});s=await step({throttle:-.8},60);const empty=cabin(s,id).car,drawn=s.motion.poses.find(p=>key(p.id)===id);assert(drawn?.transform?.origin,'actual returned body transform missing');const reviewReturn=[s.game.walker.x,s.game.walker.y];if(plateGeometry){await reviewCoupePlates(id,reviewReturn);s=last;}else if(vehicle!=="sedan"&&!taxiMissionCheck)s=await walkTo([s.game.walker.x,empty.y-6]);const dx=empty.x-s.game.walker.x,dy=empty.y-s.game.walker.y;await shot('pedestrian-eye-empty-'+vehicle,'eye',{seated:false,aim:{yaw:wrap(Math.atan2(dy,dx)-s.game.walker.h),pitch:Math.max(-1.1,Math.min(.1,Math.atan2(drawn.transform.origin[2]+.8-s.camera.eye[1],Math.max(.1,Math.hypot(dx,dy)))))}});await call({op:'view',view:'third'});if(vehicle!=="sedan"&&!plateGeometry&&!taxiMissionCheck)s=await walkTo(reviewReturn);
+    s=await call({op:'interact'});valid(s);assert(s.game.driving&&s.game.boarding.play?.kind==='out'&&s.player_vehicle.phase==='Exiting','ordinary E exit was quick/substituted');assert.equal(key(s.player_vehicle.id),id);mark('actual-timed-exit-begun',s);await save();for(let n=0;n<18&&s.game.driving;n++)s=await step({},1);assert(!s.game.driving&&s.game.boarding.play?.phase==='rise'&&s.player_vehicle.phase==='Exiting','source left must precede completed rise');await save({onFoot:true});s=await waitFoot(id,'actual-same-id-vacant');if(!r2Check)assert(Math.hypot(s.game.car.x-parked.x,s.game.car.y-parked.y)<.01,'original Hatch replaced');else assert.equal(s.game.car.class,'hatch','actual original body lost on return');s=await call({op:'view',view:'eye'});s=await step({throttle:-.8},60);const empty=cabin(s,id).car,drawn=s.motion.poses.find(p=>key(p.id)===id);assert(drawn?.transform?.origin,'actual returned body transform missing');const reviewReturn=[s.game.walker.x,s.game.walker.y];if(plateGeometry){await reviewCoupePlates(id,reviewReturn);s=last;}else if(vehicle!=="sedan"&&!heavyRoad(vehicle)&&!taxiMissionCheck)s=await walkTo([s.game.walker.x,empty.y-6]);const dx=empty.x-s.game.walker.x,dy=empty.y-s.game.walker.y;await shot('pedestrian-eye-empty-'+vehicle,'eye',{seated:false,aim:{yaw:wrap(Math.atan2(dy,dx)-s.game.walker.h),pitch:Math.max(-1.1,Math.min(.1,Math.atan2(drawn.transform.origin[2]+.8-s.camera.eye[1],Math.max(.1,Math.hypot(dx,dy)))))}});await call({op:'view',view:'third'});if(vehicle!=="sedan"&&!heavyRoad(vehicle)&&!plateGeometry&&!taxiMissionCheck)s=await walkTo(reviewReturn);
     s=await call({op:'interact'});valid(s);assert(!s.game.driving&&s.game.boarding.play?.kind==='in'&&s.player_vehicle.phase==='Entering','ordinary E entry skipped source transition');assert.equal(key(s.player_vehicle.id),id);mark('actual-entering-before-cancel',s);await save({onFoot:true});
     s=await call({op:'interact'});assert(!s.game.driving&&!s.game.boarding.play&&!s.player_vehicle.id,'cancel failed to return whole owner');assert(cabin(s,id)?.empty,'cancel lost real vacant body');mark('actual-entry-cancelled',s);
     await step({throttle:-.2},6);s=await call({op:'interact'});assert(s.player_vehicle.phase==='Entering'&&!s.game.driving);s=await waitSeat(id,'timed-same-id-remounted');if(plateGeometry)assert.equal(s.player_vehicle.presentation.registration,registrationExpected,'ordinary remount lost same-ID plate history');await shot('remounted-third','third');
@@ -353,4 +356,4 @@ async function main(){
   }
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed source native ${vehicle} lifecycle smoke: ${out}`);
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test')){await selfTest();console.log('Owned four-wheel source seed/status CPU self-test passed (no game/device).');}else await main();}
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test')){selfTestHeavy();await selfTest();console.log('Owned four-wheel source seed/status CPU self-test passed (no game/device).');}else await main();}

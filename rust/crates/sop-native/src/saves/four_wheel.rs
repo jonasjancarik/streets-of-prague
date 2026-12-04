@@ -36,7 +36,7 @@ pub(super) fn source_optionals(data: SaveData) -> Result<SaveData> {
             data.field_value(&["car", "type"])?
                 .and_then(|v| v.as_str().map(str::to_owned))
                 .as_deref(),
-            Some("hatch" | "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire" | "police")
+            Some("hatch" | "van" | "suv" | "estate" | "coupe" | "pickup" | "taxi" | "bus" | "minibus" | "ambulance" | "fire" | "police" | "truck" | "artic" | "garbage")
         ),
         "captured ordinary type mismatch"
     );
@@ -64,6 +64,7 @@ pub fn profile(class: FourWheelClass, name: Option<&str>) -> Result<Profile> {
                 | FourWheelClass::Taxi
                 | FourWheelClass::Bus | FourWheelClass::Minibus
                 | FourWheelClass::Ambulance | FourWheelClass::Fire
+                | FourWheelClass::Truck | FourWheelClass::Artic | FourWheelClass::Garbage
         ),
         "owned four-wheel class is not prepared"
     );
@@ -77,7 +78,7 @@ pub fn qualify(car: &Car, paint: &str) -> Result<()> {
         "saved four-wheel paint is not prepared"
     );
     ensure!(
-        (sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||CityVehicle::supported_ambulance_body(car)||CityVehicle::supported_fire_body(car)||CityVehicle::police_body_key_for(car,paint).is_some()),
+        (sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||CityVehicle::supported_ambulance_body(car)||CityVehicle::supported_fire_body(car)||CityVehicle::police_body_key_for(car,paint).is_some()||CityVehicle::supported_heavy_road_body(car)),
         "actual four-wheel profile differs from source catalogue"
     );
     ensure!(
@@ -190,6 +191,9 @@ pub(super) fn read_with_hatch_paint(data:&SaveData,plan:&RestorePlan,target:[f64
         "pickup" => FourWheelClass::Pickup,
         "bus"=>FourWheelClass::Bus,
         "minibus"=>FourWheelClass::Minibus,
+        "truck"=>FourWheelClass::Truck,
+        "artic"=>FourWheelClass::Artic,
+        "garbage"=>FourWheelClass::Garbage,
         _ => return Ok(None),
     };
     ensure!(
@@ -317,3 +321,7 @@ pub(super) fn fire_capture_baseline(data:&SaveData,descriptor:sop_app::persisten
     ensure!(data.field_raw(&["car","type"])?.is_some_and(|r|serde_json::from_str::<String>(r.get()).is_ok_and(|v|v=="fire")),"fire normalization cannot repair a foreign baseline");
     Ok(data.patched([SavePatch::set(&["car","paint"],serde_json::json!(CityVehicle::SOURCE_FIRE_PAINT)),SavePatch::set(&["car","variant"],serde_json::json!(null))])?)
 }
+
+#[cfg(test)]
+#[path="four_wheel/heavy_tests.rs"]
+mod heavy_tests;

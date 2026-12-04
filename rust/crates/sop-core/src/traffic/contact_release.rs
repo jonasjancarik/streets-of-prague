@@ -3,7 +3,7 @@
 use super::*;
 
 fn eligible(car: &Car) -> bool {
-    CityVehicle::supported_player_four_wheel(car)
+    (CityVehicle::supported_player_four_wheel(car)||CityVehicle::supported_heavy_road_body(car))
         && car.rider.is_none()
         && car.rider_seed.is_none()
         && car.courier.is_none()
