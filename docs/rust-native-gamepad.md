@@ -4,7 +4,8 @@ This connected slice adapts Source `src/gamepad.ts` to the existing native keys,
 panels, `Controls` and fixed-step simulation. It introduces no movement or physics
 authority. Physical remains the only handling mode. Native reads mapped standard
 controllers through pinned [GilRs0.11.2](https://docs.rs/gilrs/0.11.2/gilrs/),
-with force feedback and its extra dead-zone filters disabled. Source's0.18 axis
+with its extra dead-zone filters disabled and force feedback enabled for the
+vibration slice below. Source's0.18 axis
 dead zone and squared right-stick response remain in the adapter. GilRs positive
 stick Y is converted to the browser's positive-down convention.
 
@@ -30,6 +31,24 @@ Device event drain is capped at1024 per redraw. Backpressure refuses a stale
 device sample and clears gameplay input. An unavailable reader logs its error
 and leaves keyboard input usable. Scripted runs disable the physical reader,
 preventing attached hardware from contaminating deterministic scenarios.
+
+## Controller vibration
+
+Source `src/haptics.ts` kinds, the `haptics` on/off preference key, the 120 ms
+gap, `hapticCrash` (horn tick, own-vehicle crashes) and `hapticBlast` (< 60 m boom,
+< 120 m thud, beside the two native `sound.boom` sites: Fire blasts and aircraft
+explosions) drive the selected controller. One `Rumble` prepares four dual-motor
+effects when the selected pad changes and drops them on change/disconnect. GilRs
+plays effects on its own 50 ms thread, so pulses are 50/50/150/200 ms; pause,
+focus loss, load and turning the preference off stop the current pulse. A pad
+without force feedback reports `VIBRATION: N/A` and keeps input usable.
+
+The pause menu's last footer row holds the switch. Keyboard V or a click on its
+span flips it; LEFT turns it off and RIGHT on (arrow keys, controller D-pad or
+stick), so held-stick repeat cannot flicker or rewrite it. The label names the
+side that changes it, e.g. `V/RIGHT VIBRATION: OFF`. Status reports
+backend-accepted plays and bounded error counters with `hardware_qualified:false`;
+no physical motor output has been verified.
 
 ## Practical input path
 

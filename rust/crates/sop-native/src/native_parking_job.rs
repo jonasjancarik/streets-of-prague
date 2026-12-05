@@ -104,8 +104,8 @@ pub(crate) enum ResultKind {
     Failed(Failure),
 }
 impl Work {
-    /// Encoded neighbors, their typed original parking/navigation cohorts and
-    /// existing metadata peak are all covered before the first read/parse.
+    /// Fund the bounded encoded reads and existing generator peak first.
+    /// Typed DTO overlap is quoted from the SAME actual bytes before parsing.
     /// Actual constructor bounds are derived before RNG; MoreCredit retains
     /// this exact home/JSON/post choice while Main obtains the extra loan.
     pub fn initial_credit(home_bytes: usize, post_bytes: usize) -> Result<usize> {
@@ -117,9 +117,17 @@ impl Work {
             NEIGHBORS * READ * 2,
             BUS_READ * 2,
             32 * 1024 * 1024,
-            NEIGHBORS * READ * 32,
-            parking_inputs::stops::Zones::preparation_bytes(BUS_READ)?,
         ],sop_world::tile_job::physics_budget::WORKER_BYTES)
+    }
+    fn typed_credit(base:usize,lengths:impl IntoIterator<Item=usize>,bus:Option<usize>)->Result<usize>{
+        let mut bytes=base.checked_add(32*1024*1024).context("parking typed staging overflow")?;
+        for (count,length) in lengths.into_iter().enumerate(){
+            ensure!(length<=READ && count<NEIGHBORS,"parking actual typed input bounds");
+            bytes=bytes.checked_add(length.checked_mul(32).context("parking typed DTO bound overflow")?)
+                .and_then(|n|n.checked_add(size_of::<Metadata>())).context("parking typed cohort overflow")?;
+        }
+        if let Some(length)=bus{bytes=bytes.checked_add(parking_inputs::stops::Zones::preparation_bytes(length)?).context("parking bus typed overlap")?;}
+        checked_loan_bytes([bytes],sop_world::tile_job::physics_budget::WORKER_BYTES)
     }
     pub fn new(start: Start) -> Result<Self> {
         let Start {
@@ -315,6 +323,11 @@ impl Work {
             base < self.bytes(),
             "parking actual retained source input invoice"
         );
+        // This is the existing maximal per-byte DTO/parser allowance, now
+        // applied to the authenticated bytes actually read. No typed allocation
+        // or Source constructor/RNG occurs before this same-job credit barrier.
+        let needed=Self::typed_credit(base,self.raw.iter().map(|r|r.bytes.len()),self.buses.as_ref().map(Vec::len))?;
+        if needed>self.bytes(){return Err(producer::NeedCredit{bytes:needed}.into());}
         let mut metadata = Vec::new();
         metadata.try_reserve_exact(self.raw.len())?;
         let mut used = base + metadata.capacity() * size_of::<Metadata>();
@@ -512,11 +525,18 @@ mod worker_invoice_tests{
     #[test]
     fn complete_parking_worker_quote_keeps_the_single_tile_guard_and_real_loan(){
         let worker=sop_world::tile_job::physics_budget::WORKER_BYTES;
-        // The real fixed nine-JSON/bus staging terms exceed253MiB before its
-        // genuine pristine Home pin. This is never one decoded PreparedTile.
+        // The read phase fits the real captured191,245,600B headroom. It
+        // grants no right to parse nine maximal DTOs or consume constructor RNG.
         let quote=Work::initial_credit(4*1024*1024,0).unwrap();
-        assert!(quote>sop_world::MAX_ASSET_BYTES*4);assert!(quote<=worker);
-        assert!(sop_world::streaming::checked_bytes([quote]).is_err(),"individual decoded-tile guard stays unchanged");
+        assert!(quote<64*1024*1024);
+        assert!(quote<191_245_600);
+        let typed=Work::typed_credit(quote,[READ;NEIGHBORS],Some(BUS_READ)).unwrap();
+        assert!(typed>256*1024*1024 && typed<=worker);
+        assert!(sop_world::streaming::checked_bytes([typed]).is_err(),"individual decoded-tile guard stays unchanged");
+        let smaller=Work::typed_credit(quote,[16*1024;NEIGHBORS],Some(64*1024)).unwrap();
+        assert!(smaller<191_245_600 && smaller<typed);
+        assert!(Work::typed_credit(quote,[READ+1],None).is_err());
+        assert!(Work::typed_credit(quote,[1;NEIGHBORS+1],None).is_err());
         assert_eq!(checked_loan_bytes([quote-1,1],quote).unwrap(),quote);
         assert!(checked_loan_bytes([quote,1],quote).is_err(),"actual retained loan cannot be exceeded");
         assert!(Work::initial_credit(worker,0).is_err(),"qualified384MiB worker cap stays unchanged");

@@ -12,38 +12,49 @@ use std::{
 };
 const CARS: usize = crate::native_vehicle_lights::MAX_BODIES;
 pub struct State {
-    _memory: TemporaryCpu,
     ring: spray::State<Key>,
     cars: Vec<Emitter<Key>>,
     map: Weak<MapIndex>,
     epoch: u32,
     pub error: Option<String>,
+    // All buffers drop before either retained Cache loan.
+    _memory:TemporaryCpu,
+    logical_memory:Option<TemporaryCpu>,
 }
 impl State {
-    fn new<T>(cache: &Cache<T>) -> Result<Self> {
+    fn new<T>(cache: &Cache<T>) -> Result<Self> {Self::try_new(cache)?.context("Source spray retained CPU credit")}
+    fn try_new<T>(cache:&Cache<T>)->Result<Option<Self>>{
         let bytes = size_of::<Self>()
             + spray::DROPS * spray::DROP_BYTES
             + CARS * (size_of::<Emitter<Key>>() + size_of::<(Key, f64)>())
             + size_of::<MapIndex>()
             + 16
             + 1024;
-        let memory = cache
-            .reserve_temporary_cpu(bytes)
-            .context("Source spray retained CPU credit")?;
+        let Some(memory)=cache.reserve_temporary_cpu(bytes)else{return Ok(None);};
         let mut cars = Vec::new();
         cars.try_reserve_exact(CARS)?;
         ensure!(cars.capacity() == CARS, "spray exact emitter capacity");
-        Ok(Self {
+        Ok(Some(Self {
             _memory: memory,
             ring: spray::State::new(CARS, 0x53505259)?,
             cars,
             map: Weak::new(),
             epoch: 0,
-            error: None,
-        })
+            error: None,logical_memory:None,
+        }))
+    }
+    pub fn prepare_logical<T>(slot:&mut Option<Self>,cache:&Cache<T>,count:usize)->Result<bool>{
+        const _:()=assert!(spray::LOGICAL_WORK_LIMIT==sop_render::city_cars::MAX_CANDIDATES);
+        let count=count.max(CARS);if count>spray::LOGICAL_WORK_LIMIT{return Ok(false);}
+        if slot.is_none(){let Some(state)=Self::try_new(cache)?else{return Ok(false);};*slot=Some(state);}
+        let state=slot.as_mut().unwrap();if count<=state.ring.capacity(){return Ok(true);}
+        let bytes=count*(size_of::<Emitter<Key>>()+size_of::<(Key,f64)>())+size_of::<(Vec<Emitter<Key>>,Vec<(Key,f64)>,Option<TemporaryCpu>)>();
+        let Some(memory)=cache.reserve_temporary_cpu(bytes)else{return Ok(false);};
+        let mut cars=Vec::new();cars.try_reserve_exact(count)?;ensure!(cars.capacity()==count,"Source spray grown emitters");cars.extend_from_slice(&state.cars);
+        state.ring.grow_capacity(count)?;state.cars=cars;state.logical_memory=Some(memory);Ok(true)
     }
     pub fn status(&self, epoch: u32, map: &Arc<MapIndex>) -> serde_json::Value {
-        serde_json::json!({"epoch":self.epoch,"current_owner":epoch==self.epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"time":self.ring.time,"emitted":self.ring.emitted,"live":self.ring.live(),"next":self.ring.next,"sequence":self.ring.sequence,"rows_hash":format!("{:016x}",self.ring.hash()),"emitters":self.cars.len(),"live_car_owed":self.ring.owners(),"cpu_credit":self._memory.bytes(),"cpu_bytes":size_of::<Self>()+self.ring.bytes()-size_of::<spray::State<Key>>()+self.cars.capacity()*size_of::<Emitter<Key>>()+size_of::<MapIndex>()+16+1024,"audio":"Source has no spray-specific cue","error":self.error})
+        serde_json::json!({"epoch":self.epoch,"current_owner":epoch==self.epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"time":self.ring.time,"emitted":self.ring.emitted,"live":self.ring.live(),"next":self.ring.next,"sequence":self.ring.sequence,"rows_hash":format!("{:016x}",self.ring.hash()),"emitters":self.cars.len(),"live_car_owed":self.ring.owners(),"logical_capacity":self.ring.capacity(),"logical_credit":self.logical_memory.as_ref().map(|m|m.bytes()),"cpu_credit":self._memory.bytes(),"cpu_bytes":size_of::<Self>()+self.ring.bytes()-size_of::<spray::State<Key>>()+self.cars.capacity()*size_of::<Emitter<Key>>()+size_of::<MapIndex>()+16+1024,"audio":"Source has no spray-specific cue","error":self.error})
     }
 }
 impl App {
@@ -150,7 +161,7 @@ impl App {
                     if (car.x-view.point[0]).abs() >= view.radius+2.
                         || (car.y-view.point[1]).abs() >= view.radius+2. { return; }
                     if cut.is_some_and(|c| (car.x-f64::from(c[0])).hypot(car.y+f64::from(c[2])) < f64::from(c[3]) && ground > f64::from(c[1])) { return; }
-                    if state.cars.len() == CARS {
+                    if state.cars.len() == state.cars.capacity() {
                         failure = Some(anyhow::anyhow!("spray actual visible Car capacity")); return;
                     }
                     let d = car.dimensions();

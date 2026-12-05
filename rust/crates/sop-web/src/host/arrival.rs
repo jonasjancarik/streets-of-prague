@@ -68,7 +68,10 @@ impl WebGame{
         a.city.pictures=old.pictures.take();if let Some(p)=a.city.pictures.as_mut(){p.reset_scene();}
         if let Some(gpu)=self.gpu.as_mut(){gpu.renderer.reset_city_car_scene();gpu.renderer.clear_buses();}
         if let Some(areas)=self.car_areas.as_mut(){areas.reset_scene();}
-        if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();}
+        if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}
+        if let Some(spray)=self.spray.as_mut(){spray.clear();}
+        if let Some(mist)=self.mist.as_mut(){mist.clear();}
+        if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();gpu.renderer.clear_spray();}
         a.session.base_car=a.physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         source.cancel();source.physics=a.physics.take();source.traffic=Some(a.city);source.grounds=Some(a.grounds);
         self.session=a.session;self.game=a.game;self.detailed=a.detailed;self.post_picture.clear();

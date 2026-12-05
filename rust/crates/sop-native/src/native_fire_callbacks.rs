@@ -64,6 +64,8 @@ pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
     pub riding: bool,
     pub sound: Option<&'a mut crate::audio::Sound>,
     pub ear: Option<sop_app::sound::EarRight>,
+    /// Source hapticBlast beside sound.boom; the host's sole haptic owner.
+    pub haptics: Option<crate::native_gamepad::BlastSink<'a>>,
 }
 fn invalid(_: impl std::fmt::Debug) -> NetworkError {
     NetworkError::Invalid("Fire actual retained Source callback")
@@ -398,6 +400,9 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
         let d = (origin[0] - p[0]).hypot(origin[1] - p[1]);
         if let Some(sound) = self.sound.as_deref_mut() {
             sound.boom(d, origin[0] - p[0], origin[1] - p[1], self.ear);
+        }
+        if let Some(haptics) = self.haptics.as_mut() {
+            haptics.blast(d);
         }
         *self.shake = (*self.shake + 1.4 * 30. / (30. + d)).min(1.6);
         let damage = if occupied && native_fire_sources::car_key(key) == controlled {

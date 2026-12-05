@@ -8,6 +8,7 @@ use std::{mem::size_of, ops::Range};
 use wgpu::util::DeviceExt;
 pub const MAX_INSTANCES: usize = 1024;
 pub mod near;
+pub mod capacity;
 pub const MAX_CANDIDATES: usize = 16384;
 pub const INSTANCE_BYTES: usize = 80;
 pub const VERTEX_WGSL: &str = include_str!("../../../shaders/traffic_vertex.wgsl");
@@ -141,7 +142,7 @@ impl Frame {
             ensure!(clip.is_finite(), "city car clip transform overflow");
             let visible=visible(bounds[class],clip);if !visible{status.culled+=1;}
             ensure!(
-                self.scratch.len() < MAX_INSTANCES,
+                self.scratch.len() < self.scratch.capacity(),
                 "city car visible instance budget"
             );
             self.scratch.push(Tagged {
@@ -220,6 +221,8 @@ pub(crate) struct CityCars {
     frame: Frame,
 }
 impl CityCars {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.instances.size()}
     fn bytes(&self) -> u64 {
         self.instances.size()
             + self

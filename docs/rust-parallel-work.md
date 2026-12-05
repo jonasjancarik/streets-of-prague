@@ -1,5 +1,61 @@
 # Rust parallel implementation
 
+## Current critical path and owners, 5 December at 23:47 CET
+
+1. Vehicles: complete Source viewRadius()+12/cutaway eligibility before under-car
+   queries, census-paid logical light/shade/ordinal/spray inputs and unchanged
+   Source output pools. Audit the related downstream consumers together. Actual
+   Nativecfa gets past prior faults then fails this input bound; first tick remains
+   open. Complete logical near/far capacity and notices are already integrated.
+2. World: exact browser actor GPU lifecycle is the immediate blocker. Actual
+   package240be480 refuses full actor/material GPU credit. Keep all residents;
+   pay immutable uploads only during their genuinely acknowledged stages, with
+   exact recurring-packet/in-flight ownership. Then resume full five-star Police,
+   sole Wanted authority and genuine navigation/support providers in both hosts.
+3. Presentation: required beta mist volume via existing169-bank shared kit and
+   authenticated terrain/water projections through the same SourceJob. Default
+   sheets are integrated. Coordinate scheduler boundaries with World; no separate
+   Scene, guessed support or cut banks.
+4. Claude Opus high: native controller vibration, actual process2072 started
+   22:36:02UTC, codex/rust-native-controller-haptics-r104 in existing
+   rust-ui-accessibility-native. Own adapter/settings/persistence/events/lifecycle
+   plus complete proposed Main wiring; no Cargo, GPU or physical-device claim.
+5. Integration: Nativecfa common graph and five affected cases PASS, actual cold
+   failure preserved. Review/merge complete compatible returns and build once;
+   reuse unchanged accepted lifecycles and notice fixtures. Physical-only Rapier,
+   native TPV/wgpu, all remaining features and required browser/platform scope stay.
+
+## Current critical path and owners, 5 December at 23:16 CET
+
+1. Vehicles (`sedan_recovery`, codex/rust-parking-picture-union): finish whole
+   prepaid logical-picture/history/far staging growth for the genuine accepted
+   parking/Traffic union. Preserve all IDs, independent sun/river coverage and
+   existing physical/near banks; overflow holds the previous accepted picture.
+   Next observable finish is genuine native cold startup and first fixed step.
+2. Integration: Root295eaa67 has the real landmark fifth-binding correction,
+   Native map search/services and complete shared/browser stock/horn/umbrella/spray
+   batch. Matching Wasm1b849738 linked; one real combined WebGPU route runs, current
+   shader union checks follow. Merge the returned capacity fix into one Native
+   candidate, then affected parking/departure route. No per-helper lifecycle.
+3. World (`bus_recovery`, codex/rust-browser-police): complete end-to-end Police,
+   sole Wanted authority, genuine authenticated navigation/readiness, shared
+   controller/Scene, actual model/current/candidate credits and all five stars in
+   both hosts. Preserve constructor subsets/order; no actor truncation or second
+   movement/boarding implementation. Responders/transit dependencies remain.
+4. Presentation (`lighting_recovery`): browser default mist sheets using the
+   existing funded shared kit, actual Source viewpoint/support and accepted
+   picture transaction; then required beta volume. Tyre spray is returned and
+   integrated295e. Native math/resources and held/recovery behavior stay intact.
+5. Claude Opus-high horn/bell task completed and is integrated; no CLI currently
+   running. Vehicles retains the independent bounded vendored-Naga notices WIP
+   after startup capacity. Actual Codex limit remains4 including Integration;
+   configured8 is a future-session setting, not eight live agents.
+
+Keep complete end-to-end owners, compatible batch builds and focused affected
+checks. GPU/device/performance runs remain serialized; reuse unchanged evidence.
+Native TPV/wgpu, Physical-only RapierR1/R2, all remaining features, Source saves
+and required secondary browser/platform scope remain. No scope cuts or new corpus.
+
 ## Current critical path and owners, 5 December at 21:12 CET
 
 1. Integration owns Root264944ec's combined native/browser candidate: Scene-order

@@ -1,0 +1,235 @@
+//! Same-cache cold capacity growth before a complete parking cohort publishes.
+use crate::*;
+use sop_render::city_cars::capacity::{NearCapacity, Ready, Selection};
+use sop_world::streaming::{TemporaryCpu, TemporaryGpu};
+const RETIRE_CPU: usize = std::mem::size_of::<(Option<TemporaryGpu>, TemporaryCpu)>()
+    + 6 * std::mem::size_of::<Box<dyn FnOnce() + Send>>();
+pub(super) struct Pending {
+    serial: u64,
+    owner: sop_render::RendererOwner,
+    count: usize,
+}
+pub(super) struct Finished {
+    result: Result<Ready>,
+    serial: u64,
+    owner: sop_render::RendererOwner,
+    count: usize,
+    cpu: TemporaryCpu,
+    gpu: TemporaryGpu,
+    retire: TemporaryCpu,
+}
+impl App {
+    pub(super) fn prepare_parking_render_capacity(&mut self, count: usize) -> Result<bool> {
+        let (Some(stream), Some(gpu)) = (&self.streaming, &self.gpu) else {
+            return Ok(false);
+        };
+        if !gpu.renderer.city_cars_ready()
+            || self.options.near_traffic_cache.is_some() && !gpu.renderer.near_city_cars_ready()
+        {
+            self.parking.wait = Some("actual parking prepared car model bank");
+            return Ok(false);
+        }
+        if gpu.renderer.city_car_logical_capacity() >= count {
+            return self.parking_picture_selection_ready();
+        }
+        if self
+            .parking
+            .picture_pending
+            .as_ref()
+            .is_some_and(|p| p.owner.current(&gpu.renderer))
+        {
+            self.parking.wait = Some("actual parking car picture capacity preparing");
+            return Ok(false);
+        }
+        self.parking.picture_pending = None;
+        if self
+            .parking
+            .picture_failed
+            .as_ref()
+            .is_some_and(|(owner, n)| owner.current(&gpu.renderer) && *n == count)
+        {
+            self.parking.wait = Some("actual parking car picture preparation refused");
+            return Ok(false);
+        }
+        if count > sop_render::city_cars::MAX_CANDIDATES {
+            self.parking.wait = Some("actual parking logical candidate work capacity");
+            return Ok(false);
+        }
+        let quote = gpu.renderer.city_car_capacity_quote(count)?;
+        let bytes = quote
+            .cpu_bytes
+            .checked_add(std::mem::size_of::<Finished>() + std::mem::size_of::<Pending>() + 1024)
+            .context("parking renderer CPU invoice overflow")?;
+        let Some(cpu) = stream.cache.reserve_temporary_cpu(bytes) else {
+            self.parking.wait = Some("actual parking renderer CPU credit");
+            return Ok(false);
+        };
+        let Some(gpu_credit) = stream.cache.reserve_temporary_gpu(quote.gpu_bytes) else {
+            self.parking.wait = Some("actual parking renderer GPU credit");
+            return Ok(false);
+        };
+        let Some(retire) = stream.cache.reserve_temporary_cpu(RETIRE_CPU) else {
+            self.parking.wait = Some("actual parking renderer Queue callback credit");
+            return Ok(false);
+        };
+        let request = gpu.renderer.city_car_capacity_request(quote)?;
+        let owner = gpu.renderer.owner_stamp();
+        self.parking.picture_serial = self
+            .parking
+            .picture_serial
+            .checked_add(1)
+            .context("parking renderer serial exhausted")?;
+        let serial = self.parking.picture_serial;
+        self.parking.picture_pending = Some(Pending {
+            serial,
+            owner: owner.clone(),
+            count,
+        });
+        self.parking.wait = Some("actual parking car picture capacity preparing");
+        let proxy = self.proxy.clone();
+        self.runtime.spawn(async move {
+            let result = request.prepare().await;
+            let _ = proxy.send_event(Event::ParkingPictureReady(Box::new(Finished {
+                result,
+                serial,
+                owner,
+                count,
+                cpu,
+                gpu: gpu_credit,
+                retire,
+            })));
+        });
+        Ok(false)
+    }
+    pub(super) fn parking_picture_finished(&mut self, done: Finished) -> Result<()> {
+        if !self.parking.picture_pending.as_ref().is_some_and(|p| {
+            p.serial == done.serial && p.owner.same(&done.owner) && p.count == done.count
+        }) {
+            return Ok(());
+        }
+        self.parking.picture_pending = None;
+        let Some(gpu) = &mut self.gpu else {
+            return Ok(());
+        };
+        if !done.owner.current(&gpu.renderer) {
+            return Ok(());
+        }
+        let next = match done.result {
+            Ok(ready) => ready,
+            Err(error) => {
+                self.parking.wait = Some("actual parking car picture preparation refused");
+                self.parking.picture_error = Some(error.to_string().chars().take(512).collect());
+                self.parking.picture_failed = Some((done.owner, done.count));
+                return Ok(());
+            }
+        };
+        if !next.current(&gpu.renderer) {
+            return Ok(());
+        }
+        gpu.renderer.install_city_car_capacity(next)?;
+        let old_cpu = gpu.parking_picture_cpu.replace(done.cpu);
+        drop(old_cpu);
+        let old_gpu = gpu.parking_picture_gpu.replace(done.gpu);
+        // Flush any queued old-buffer writes before recording its last-use fence.
+        gpu.renderer.queue.submit([]);
+        gpu.renderer.queue.on_submitted_work_done(move || {
+            drop(old_gpu);
+            drop(done.retire);
+        });
+        self.parking.picture_error = None;
+        self.parking.picture_failed = None;
+        self.parking.wait = None;
+        Ok(())
+    }
+    pub(super) fn parking_picture_selection_ready(&mut self) -> Result<bool> {
+        let Some(gpu) = &self.gpu else {
+            return Ok(false);
+        };
+        let Some(camera) = self.camera else {
+            return Ok(false);
+        };
+        let held = self.population_picture_held()?;
+        // A cold replacement prepares its own picture, not an old+new actor
+        // draw union. Both resource owners remain paid until publication.
+        let replacing = !self.parking.live_mode
+            && (self.parking.cold.is_some() || self.parking.candidate.is_some());
+        let player = self.controlled_view.packet();
+        let source = gpu.renderer.source_hatch_id();
+        let visible = |p: &native_traffic::Pose| {
+            source != Some(p.id)
+                && !matches!(
+                    p.class,
+                    sop_core::vehicle::FourWheelClass::Police
+                        | sop_core::vehicle::FourWheelClass::Bus
+                        | sop_core::vehicle::FourWheelClass::Minibus
+                        | sop_core::vehicle::FourWheelClass::Ambulance
+                        | sop_core::vehicle::FourWheelClass::Fire
+                )
+                && !player.is_some_and(|v| v.id() == p.id)
+        };
+        let live = self
+            .city_traffic
+            .as_ref()
+            .zip(self.city_motion.as_ref())
+            .into_iter()
+            .flat_map(|(t, (_, b))| b.merged_poses(t))
+            .copied()
+            .chain(self.parking.live.iter().flat_map(|r| r.poses()))
+            .filter(move |p| !replacing && !held && visible(p))
+            .map(|p| Selection {
+                id: Some(p.id),
+                position: [p.x, p.y],
+                ordinary: p.paint[3] == 1.,
+            });
+        let accepted = self
+            .near_instances
+            .iter()
+            .filter(move |_| held && !replacing)
+            .map(|p| Selection {
+                id: Some(p.id),
+                position: p.position,
+                ordinary: p.paint[3] == 1. && p.lamps & 128 == 0,
+            });
+        let fresh = self
+            .parking
+            .cold
+            .iter()
+            .flat_map(|c| c.recipes())
+            .flat_map(|r| &r.output.cars.cars)
+            .filter(|p| p.car.four_wheel().is_some())
+            .map(|p| Selection {
+                id: None,
+                position: [p.car.x, p.car.y],
+                ordinary: p.car.burnt != Some(true),
+            });
+        let replacement = self
+            .parking
+            .candidate
+            .iter()
+            .flat_map(|c| c.registry.poses())
+            .filter(move |_| replacing)
+            .map(|p| Selection {
+                id: Some(p.id),
+                position: [p.x, p.y],
+                ordinary: p.paint[3] == 1.,
+            });
+        let result = gpu.renderer.preflight_city_car_near(
+            camera,
+            sop_render::near_city_cars::NearView {
+                street: self.render_detail(),
+                reach: self.graphics_settings.inputs().street.car_reach as f32,
+                cockpit: None,
+            },
+            live.chain(accepted).chain(fresh).chain(replacement),
+            player,
+        );
+        match result {
+            Ok(()) => Ok(true),
+            Err(e) if e.downcast_ref::<NearCapacity>().is_some() => {
+                self.parking.wait = Some("actual selected near car picture capacity");
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}

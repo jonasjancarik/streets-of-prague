@@ -24,7 +24,13 @@ fn js_error(error: impl std::fmt::Display) -> JsValue {
 /// and browser release gates remain separate; no private Game saves are written.
 #[wasm_bindgen]
 pub struct WebGame {
-    gpu: Option<crate::gpu::BrowserGpu>,
+    // Keep the retained renderer out of every async startup/result temporary.
+    // The full shared Renderer grows with admitted families; inline copies of
+    // it exhausted the 1MiB Wasm stack inside the genuine KTX2 decoder. Source
+    // prepays this exact allocation before either current or recovered GPU exists.
+    gpu: Option<Box<crate::gpu::BrowserGpu>>,
+    // Both possible renderer owners must drop before Source's GPU permits.
+    xr_graphics: Option<Box<xr::Graphics>>,
     canvas: web_sys::HtmlCanvasElement,
     graphics_generation: u64,
     destroyed_by_host: bool,
@@ -38,6 +44,8 @@ pub struct WebGame {
     post_picture:crate::post::Picture,
     car_areas:Option<crate::car_environment::Owner>,
     umbrellas:Option<crate::umbrella_picture::State>,umbrella_renderer_cpu:Option<sop_world::streaming::TemporaryCpu>,
+    spray:Option<crate::spray::State>,spray_renderer_cpu:Option<sop_world::streaming::TemporaryCpu>,
+    mist:Option<crate::mist::State>,
     detailed:Option<crate::detailed::State>,
     van:Option<crate::van::Assets>,
     traffic_assets:Option<crate::traffic::assets::Assets>,
@@ -66,7 +74,6 @@ pub struct WebGame {
     touch: sop_app::touch::Raw,
     overhead_zoom: sop_app::overhead_zoom::State,
     last_camera: Option<sop_core::Camera>,
-    xr_graphics: Option<Box<xr::Graphics>>,
     /// Shared Source Settings rows; loaded by `settings_start` after create.
     settings: Option<crate::settings::Settings<WebStorage>>,
     /// Source first-person lens on foot (shared EyeCamera + WalkingGait).
@@ -643,17 +650,35 @@ impl WebGame {
         run: bool,
         strafe: bool,
     ) -> Result<(), JsValue> {
-        self.advance(dt, throttle, steer, brake, run, strafe)
-            .map_err(js_error)
+        // GLES dispatches completion callbacks while polling. This read-only
+        // poll must precede the gate; held frames cannot rely on advance().
+        if let Some(gpu)=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()){
+            gpu.renderer.poll_device_loss().map_err(js_error)?;
+        }
+        if let Some(source)=self.source.as_mut(){
+            if !source.actor_frame_ready(){self.accumulator=0.;return Ok(());}
+            source.begin_actor_frame().map_err(js_error)?;
+        }
+        let result=self.advance(dt, throttle, steer, brake, run, strafe);
+        if let Some(source)=self.source.as_ref()&&let Some(gpu)=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()){source.submit_actor_frame(&gpu.renderer.queue);}
+        result.map_err(js_error)
     }
 
     pub fn status(&self) -> Result<String, JsValue> {
         self.snapshot().map_err(js_error)
     }
 
+    /// Read-only completion polling for the accelerated ordinary-control host.
+    /// JS yields between calls; no mutable Rust host borrow crosses that await.
+    pub fn actor_queue_ready(&self)->Result<bool,JsValue>{
+        let gpu=self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref()).ok_or_else(||js_error("graphics recovery in progress"))?;
+        gpu.renderer.poll_device_loss().map_err(js_error)?;
+        Ok(self.source.as_ref().is_none_or(|s|s.actor_frame_ready()))
+    }
+
     pub fn graphics_lost(&self) -> bool {
         self.destroyed_by_host
-            || self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_ref())
+            || self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref())
                 .is_none_or(|g| g.renderer.device_loss().is_lost())
     }
     pub fn destroy_device(&mut self) -> Result<(), JsValue> {
@@ -680,7 +705,7 @@ impl WebGame {
             drop(old);
         }
         self.accumulator = 0.;
-        if let Some(source)=self.source.as_mut(){source.reset_render();}
+        if let Some(source)=self.source.as_mut(){source.reset_render();source.begin_actor_recovery().map_err(js_error)?;}
         let actor_cold=if self.detailed.is_some()||self.source.is_some()&&!self.materials{Some(self.source.as_ref().ok_or_else(||js_error("Source preparation owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
         let mut next = crate::gpu::BrowserGpu::prepare_world(self.canvas.clone(), &self.mvp, &self.backend,self.source.is_some(),self.materials,self.detailed.as_ref(),self.van.as_ref())
             .await
@@ -707,9 +732,9 @@ impl WebGame {
             source.release_material_pixels().map_err(js_error)?;
             source.admit_actor_gpu().map_err(js_error)?;
             if let Some(v)=self.van.as_ref(){v.prepare_near(&mut next.renderer,&source.cache).await.map_err(js_error)?;}
-            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph).await.map_err(js_error)?;}
+            if let Some(t)=self.traffic_assets.as_ref(){let _cold=source.actor_preparation_credit().map_err(js_error)?;let city=source.traffic.as_ref().ok_or_else(||js_error("actual traffic graph owner"))?;t.prepare_gpu(&self.mvp,&mut next.renderer,&city.graph,&source.cache).await.map_err(js_error)?;}
         }
-        if let Some(source)=self.source.as_mut(){source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
+        if let Some(source)=self.source.as_mut(){source.actors_ready(&next.renderer).map_err(js_error)?;source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
         if let Some(umbrellas)=self.umbrellas.as_ref(){
             let source=self.source.as_ref().ok_or_else(||js_error("Source umbrella recovery Cache"))?;
             let city=source.traffic.as_ref().ok_or_else(||js_error("Source umbrella recovery cohort"))?;
@@ -717,10 +742,20 @@ impl WebGame {
             next.renderer.prepare_umbrellas(city.crowd.umbrella_capacity(),1).await.map_err(js_error)?;
             umbrellas.reupload(u32::try_from(city.epoch).map_err(js_error)?,&source.index,&next.renderer).map_err(js_error)?;
         }
+        if let Some(spray)=self.spray.as_ref(){
+            let source=self.source.as_ref().ok_or_else(||js_error("Source spray recovery Cache"))?;
+            let _cold=source.cache.reserve_temporary_cpu(sop_render::spray::PORTABLE_PREPARATION_CPU_BYTES).ok_or_else(||js_error("Source spray recovery CPU credit"))?;
+            next.renderer.prepare_spray(1).await.map_err(js_error)?;
+            let camera=self.last_camera.or(initial.map(|i|i.0)).ok_or_else(||js_error("Source spray recovery camera"))?;
+            let input=Self::source_input(&self.session,&self.game);
+            let sky=input.sky(camera).map_err(js_error)?;
+            let epoch=source.physics.as_ref().and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch);
+            spray.project(&source.index,epoch,&next.renderer,camera,[next.config.width,next.config.height],&sky).map_err(js_error)?;
+        }
         // The retained minimap picture is redrawn into the new renderer's
         // masks on the next frame; only the capability is re-read here.
         self.minimap_capable = next.renderer.minimap_status().is_some();
-        self.gpu = Some(next);
+        self.gpu = Some(Box::new(next));
         self.graphics_generation += 1;
         self.unavailable_frames = 0;
         self.destroyed_by_host = false;
@@ -777,7 +812,10 @@ impl WebGame {
         // city namespace; failed/cancelled imports and GPU recovery retain it.
         if let Some(gpu)=self.gpu.as_mut(){gpu.renderer.reset_city_car_scene();gpu.renderer.clear_buses();}
         if let Some(areas)=self.car_areas.as_mut(){areas.reset_scene();}
-        if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();}
+        if let Some(umbrellas)=self.umbrellas.as_mut(){umbrellas.clear();}
+        if let Some(spray)=self.spray.as_mut(){spray.clear();}
+        if let Some(mist)=self.mist.as_mut(){mist.clear();}
+        if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();gpu.renderer.clear_spray();}
         session.base_car=physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
         self.session=session;self.game=game;self.detailed=detailed;self.post_picture.clear();
         if let Some(source)=self.source.as_mut(){if physics.is_some(){source.cancel();}source.physics=physics;if let Some(city)=next_city{source.traffic=Some(city);source.grounds=next_grounds;}}
@@ -936,7 +974,7 @@ impl WebGame {
         let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
         let traffic_assets=if profile==Profile::Traffic{
             let state=source.as_mut().context("actual traffic Source owner")?;
-            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets).await?;
+            let prepared=crate::traffic::assets::Assets::prepare(&state.cache,&mvp,&assets,state.asset_base()).await?;
             state.add_actor_gpu(prepared.gpu,0,"actual traffic driver/cycle/person banks")?;Some(prepared)
         }else{None};
         let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
@@ -949,6 +987,10 @@ impl WebGame {
             let memory=state.cache.reserve_temporary_cpu(sop_render::umbrellas::retained_cpu_bytes(capacity)+sop_render::umbrellas::PORTABLE_PREPARATION_CPU_BYTES).context("Source umbrella renderer construction CPU credit")?;
             (Some(crate::umbrella_picture::State::new(&state.cache,capacity)?),Some(memory))
         }else{(None,None)};
+        if materials{
+            source.as_mut().context("Source spray Cache owner")?.charge_presentation_gpu(usize::try_from(sop_render::spray::BUFFER_BYTES)?,usize::try_from(sop_render::spray::GPU_ALLOWANCE_BYTES-sop_render::spray::BUFFER_BYTES)?,"Source spray retained/current/candidate/Queue")?;
+        }
+        let(mut spray,mut spray_renderer_cpu)=(None,None);
         let mut detailed=crate::detailed::State::new(&mvp,&game)?;
         if let Some(state)=detailed.as_mut(){let camera=game.camera(mvp.world.as_ref(),0.);state.update(&mvp,&game,mvp.world.as_ref(),camera,0.,session.progress.clock.night())?;}
         let actor_cold=if detailed.is_some()||source.is_some()&&!materials{Some(source.as_ref().context("Source preparation owner absent")?.actor_preparation_credit()?)}else{None};
@@ -977,11 +1019,11 @@ impl WebGame {
             state.release_material_pixels()?;
             state.admit_actor_gpu()?;
             if let Some(v)=van.as_ref(){v.prepare_near(&mut gpu.renderer,&state.cache).await?;}
-            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph).await?;}
+            if let Some(t)=traffic_assets.as_ref(){let _cold=state.actor_preparation_credit()?;let city=state.traffic.as_ref().context("actual traffic graph owner")?;t.prepare_gpu(&mvp,&mut gpu.renderer,&city.graph,&state.cache).await?;}
         }
         // Initial page is small and uses the same bounded upload batches. Yield
         // to the browser between them; no Game is published without real floor.
-        if let Some(s)=source.as_mut(){s.restore_pages(&mut gpu.renderer).await?;}
+        if let Some(s)=source.as_mut(){s.actors_ready(&gpu.renderer)?;s.restore_pages(&mut gpu.renderer).await?;}
         let avatar = mvp.avatar.evaluator();
         let car = mvp.car.evaluator();
         // Paid from the same Source cache before any picture storage exists;
@@ -996,16 +1038,27 @@ impl WebGame {
             gpu.renderer.prepare_umbrellas(capacity,1).await?;
             umbrella_renderer_cpu.as_mut().context("Source umbrella renderer CPU owner")?.shrink_to(sop_render::umbrellas::retained_cpu_bytes(capacity))?;
         }
+        if materials{
+            // No spray CPU allocation/cold shader overlap with decoded materials.
+            // Full GPU admission above still precedes every renderer allocation.
+            let state=source.as_ref().context("Source spray actual Cache")?;
+            let mut memory=state.cache.reserve_temporary_cpu(sop_render::spray::RETAINED_CPU_BYTES+sop_render::spray::PORTABLE_PREPARATION_CPU_BYTES).context("Source spray renderer construction CPU credit")?;
+            let current=crate::spray::State::new(&state.cache)?;
+            gpu.renderer.prepare_spray(1).await?;
+            memory.shrink_to(sop_render::spray::RETAINED_CPU_BYTES)?;
+            spray=Some(current);spray_renderer_cpu=Some(memory);
+        }
+        let mist=if materials{Some(crate::mist::State::new(&source.as_ref().context("Source mist actual Cache")?.cache)?)}else{None};
         let minimap_capable = gpu.renderer.minimap_status().is_some();
         Ok(Self {
-            gpu: Some(gpu),
+            gpu: Some(Box::new(gpu)),
             canvas,
             graphics_generation: 1,
             destroyed_by_host: false,
             previous_loss_callback: false,
             mvp,
             source,
-            materials,post_asked:None,post_request,ambient_prepared:materials&&post_request.level>0,blur_asked_off:false,blur_full:false,post_picture:Default::default(),car_areas,umbrellas,umbrella_renderer_cpu,detailed,van,traffic_assets,material_draws:None,
+            materials,post_asked:None,post_request,ambient_prepared:materials&&post_request.level>0,blur_asked_off:false,blur_full:false,post_picture:Default::default(),car_areas,umbrellas,umbrella_renderer_cpu,spray,spray_renderer_cpu,mist,detailed,van,traffic_assets,material_draws:None,
             game,
             avatar,
             car,
@@ -1140,12 +1193,12 @@ impl WebGame {
             "invalid controls"
         );
         ensure!(!self.destroyed_by_host, "graphics device was destroyed");
-        self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_ref())
+        self.xr_graphics.as_ref().map(|x|&x.gpu).or(self.gpu.as_deref())
             .context("graphics recovery in progress")?
             .renderer
             .poll_device_loss()?;
         if let Some(source)=self.source.as_mut(){
-            let gpu=self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("Source renderer unavailable")?;
+            let gpu=self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_deref_mut()).context("Source renderer unavailable")?;
             // Retarget the convenience Mvp owner before its birth page retires.
             let p=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
             if let Some(id)=source.coverage.at(p) && source.cache.playable(id) {
@@ -1312,6 +1365,7 @@ impl WebGame {
             (self.steps-steps_before)as f64/60.
         }else{dt};
         let post=self.post_settings();
+        let weather_detail=self.settings.as_ref().is_none_or(crate::settings::Settings::weather_detail);
         let input=Self::source_input(&self.session,&self.game);
         let (ground,mut owner,mut weather,mut city)=if let Some(source)=self.source.as_mut(){
             (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut())
@@ -1376,7 +1430,7 @@ impl WebGame {
         let frame = if let Some(owner)=owner.as_ref(){owner.foreground(&self.game,&ground)?}else{sop_core::presentation::try_extract(&self.game, &ground)
             .map_err(|e| anyhow::anyhow!("foreground support: {e:?}"))?};
         let immersive=self.xr_graphics.is_some();
-        let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_mut()).context("graphics recovery in progress")?;
+        let gpu = self.xr_graphics.as_mut().map(|x|&mut x.gpu).or(self.gpu.as_deref_mut()).context("graphics recovery in progress")?;
         for actor in frame.actors {
             if self.detailed.is_some() && (actor.model==ModelId::Hatchback||self.game.view!=View::Overhead){continue;}
             let a = actor.animation;
@@ -1529,6 +1583,20 @@ impl WebGame {
             let context=crate::post::Context{epoch:owner.as_deref().map_or(0,|o|o.epoch),night:sky.lighting.dark,wet:input.weather.wet};
             if !self.post_picture.accept(&self.game,&ground,crate::post::Owners{owner:owner.as_deref(),city:city.as_deref()},post,context)?{return Ok(());}
         }
+        let mist_candidate=if let Some(mist)=self.mist.as_mut(){
+            let context=crate::mist::Context{epoch:owner.as_deref().map_or(0,|o|o.epoch),dt:presentation_dt,zoom:self.overhead_zoom.factor(),street:input.street,fov:camera.fov,aspect:gpu.config.width as f64/gpu.config.height as f64,time:weather.as_deref().context("mist shared visual clock")?.time,amount:input.weather.mist,detail:weather_detail};
+            Some(mist.candidate(&self.game,&ground,&self.mvp.world.index,context)?)
+        }else{None};
+        if let Some(spray)=self.spray.as_mut(){
+            let sky=post_sky.as_ref().context("Source spray same accepted sky")?;
+            let now=weather.as_deref().context("Source spray shared visual clock")?.time;
+            let epoch=owner.as_deref().map_or(0,|o|o.epoch);
+            let context=crate::spray::Context{epoch,now,wet:input.weather.wet,rain:input.weather.rain,camera,extent:[gpu.config.width,gpu.config.height],street:input.street};
+            if !spray.accept(&self.game,&ground,crate::post::Owners{owner:owner.as_deref(),city:city.as_deref()},&self.mvp.world.index,context)?{return Ok(());}
+            spray.project(&self.mvp.world.index,epoch,&gpu.renderer,camera,[gpu.config.width,gpu.config.height],sky)?;
+        }
+        if let Some(candidate)=mist_candidate{self.mist.as_mut().expect("actual mist candidate owner").publish(candidate);}
+        let mist_origin=self.mist.as_ref().and_then(|m|m.picture(&self.mvp.world.index,owner.as_deref().map_or(0,|o|o.epoch)));
         self.last_camera=Some(camera);
         if let Some(city)=city{
             self.audio.doors(door_events,&self.game,camera)?;
@@ -1554,7 +1622,7 @@ impl WebGame {
                     let height=if input.street{100.}else{camera.eye[1]-camera.target[1]};
                     let radius=height*(camera.fov.to_radians()/2.).tan()*1f64.hypot(gpu.config.width as f64/gpu.config.height as f64)+15.;
                     if support.is_none(){weather.pending=true;}
-                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?)?);
+                    self.material_draws=Some(gpu.material_frame(&view,camera,input,weather,support,radius,post,mist_origin,self.post_picture.scene().context("actual accepted Source post scene")?,post_sky.as_ref().context("same post/Source sky")?)?);
                 }else{gpu.renderer.draw_frame(&view,gpu.depth.as_ref().context("legacy depth")?,camera,gpu.config.width,gpu.config.height,None);}
                 gpu.renderer.queue.present(output);
                 self.frames += 1;
@@ -1580,6 +1648,8 @@ impl WebGame {
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
             "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         if self.traffic_assets.is_some(){status["traffic_picture"]=self.gpu.as_ref().map(|g|serde_json::json!({"avatars":g.renderer.city_avatar_status(),"avatar_buffers":g.renderer.retained_city_avatar_buffer_bytes(),"avatar_textures":g.renderer.retained_city_avatar_texture_bytes(),"transport":g.renderer.road_pose_transport()})).into();}
+        status["mist"]=self.mist.as_ref().map(|m|m.status(&self.mvp.world.index,self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch),self.material_draws.as_ref().map_or(0,|d|d.mist_sheets))).into();
+        status["spray"]=serde_json::json!({"requested":self.spray.is_some(),"picture":self.spray.as_ref().map(crate::spray::State::status),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.spray_status())});
         status["umbrellas"]=serde_json::json!({"requested":self.umbrellas.is_some(),"pending":self.umbrellas.is_some()&&self.game.view!=View::Overhead&&self.session.progress.weather.conditions().rain>0.2&&self.source.as_ref().is_none_or(|s|!s.weather.coverage_ready||s.weather.pending||s.weather.cover[3]<=0.),"renderer":self.gpu.as_ref().and_then(|g|g.renderer.umbrella_status()),"picture":self.umbrellas.as_ref().zip(self.source.as_ref()).and_then(|(u,s)|s.traffic.as_ref().and_then(|c|u32::try_from(c.epoch).ok().map(|epoch|u.status(epoch,&s.index,self.last_camera.map(|c|c.eye)))))});
         status["car_environment"]=serde_json::json!({"renderer":self.gpu.as_ref().and_then(|g|g.renderer.car_environment_status()),"foreground":self.car_areas.as_ref().map(crate::car_environment::Owner::status),"traffic":self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.pictures.as_ref()).map(|p|p.areas.status())});
         status["post"]=serde_json::json!({"requested":self.materials,"ready":self.source_glow_ready(),
@@ -1615,8 +1685,12 @@ impl WebGame {
             ("formed_family", road.map_or(0, |r| n(&r["formed"]["retained_cpu"]))),
             ("owned_body", owned.as_ref().map_or(0, |o| n(&o["cpu"]))),
             ("traffic_assets",self.traffic_assets.as_ref().map_or(0,|t|t.cpu_bytes())),
+            ("actor_queue_callbacks",source.actor_frame_cpu_bytes()),
             ("umbrellas",self.umbrellas.as_ref().map_or(0,crate::umbrella_picture::State::bytes)),
             ("umbrella_renderer",self.umbrella_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
+            ("spray",self.spray.as_ref().map_or(0,crate::spray::State::bytes)),
+            ("spray_renderer",self.spray_renderer_cpu.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)),
+            ("mist",self.mist.as_ref().map_or(0,crate::mist::State::bytes)),
             ("foreground_car_areas",self.car_areas.as_ref().map_or(0,crate::car_environment::Owner::bytes)),
             ("minimap_header", header),
             ("minimap_picture", picture),

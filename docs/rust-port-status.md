@@ -1,5 +1,76 @@
 # Rust engine port: remaining-stage ledger
 
+## Integrated batch, 5 December at 23:47 CET
+
+fe3bcb5f integrates the complete census-funded parked/Traffic logical picture,
+including far-buffer growth, same-owner completion, accepted-picture reupload and
+Queue retirement. Physical/near1024 and Source candidate work16384 remain unchanged.
+Common Native/Render production/test graph PASS5m53; real2048-Parked near/far/overflow,
+Traffic wrapper/1MiB ownership, shared ViewOrigin and both precipitation cases PASS
+(five actual cases). Frozen cfa61288 is immutable. Actual cold receipt
+1796510358354-30992 progresses beyond prior near-input/landmark faults, then fails
+at complete Source under-car picture capacity after469 rendered frames. Command
+timeout is the observer consequence; the native log identifies the primary error.
+Vehicles owns the related Source view/cutaway eligibility and census-paid logical
+light/shade/spray input correction as one batch. Source cosmetic output limits stay
+intact; first fixed step and whole parking lifecycle are still unaccepted.
+
+Browser default mist sheets/shared Source viewpoint are integrated5b24328d. Strict
+release Wasm passes; the paid renderer Box aa9f52e7 gets actual startup beyond the
+KTX2 stack overflow.640c4e20 fixes signals to the selected map, and db73f6d6 checks
+wrapper storage independently from its separately funded Graph allocations.
+Matching production package240be480 then fails genuine complete GPU admission in
+1796509910926-20352:144199568 additional bytes with421774230 already held under
+536870912. World prioritizes exact acknowledged cold/recurring actor Queue lifetime
+before resuming full Police; no budget or actor cuts. Prior failed browser receipts
+remain failed. Required beta-volume mist is the presentation owner's next slice.
+
+Windows vendored-Naga notices6bdc60c1 are integratedf5178589. Reuse unchanged lane
+collector9/9 and portable fixtures33/0 (eight unrelated optional skips); actual
+metadata inventory has297 registry crates and one authenticated vendor.22 missing
+installed notice texts, source-archive/exact-linked review and platform release
+remain explicit gaps. This does not certify legal or full release completion.
+
+Claude Opus high actually started native controller vibration at22:36:02UTC,
+process2072, codex/rust-native-controller-haptics-r104 in the existing isolated
+rust-ui-accessibility-native tree. It owns actual gilrs adapter, preferences,
+events/cancellation/settings and a concrete wiring patch; no lane Cargo/GPU or
+physical-device claim. Only a synthetic Xbox bus is presently enumerated. Existing
+accepted lifecycles are reused. Every remaining Stage4–10/browser feature remains.
+
+## Combined playable candidate, 5 December at 23:16 CET
+
+Root295eaa67 connects complete browser startup stock, actual environment areas,
+Source horn/bell audio and pedestrian reactions, full-domain umbrellas and tyre
+spray, alongside shared pedestrians, GTAO and motion. Matching production Wasm
+1b849738 links successfully (2m22s); strict release Wasm passes. Its combined real
+walking/driving/weather/save/recovery route is running; no new device-fit or
+whole-browser acceptance is claimed. Native N→F place search and the existing
+hosted newsletter action are integrated; three local search cases and both
+service/pause cases pass without online queries, clipboard reads or submissions.
+
+R103b common Native production/test graph passes (6m36s), including actual parking
+worker/credit ownership, area ownership and ignored-by-default real cold Sedan
+lease case (explicitly executed, one pass). Frozen b712da3c/source7324e71e advances
+past the parking CPU-phase stall, then fails actual cold startup in receipt
+1796507730521-19596: the render extractor rejects the logical parked/Traffic union
+at the old1024 input guard. Vehicles owns prepaid logical/far staging growth while
+keeping physical/near banks and all full IDs; no actor truncation or cap waiver.
+That run also exposed the real landmark image bind group missing its fifth roof
+weather entry.2ff21cfe reuses the already-owned uniform; next Native candidate
+must exercise this actual GPU path. First fixed step and parking lifecycle stay
+unaccepted; all preceding failed receipts remain failed.
+
+Critical path: Vehicles finishes whole logical-picture admission; Integration
+batches its Native build/startup with the landmark fix and current browser route;
+World owns complete Police with sole Wanted owner and all five stars in both
+hosts; Presentation owns default browser mist sheets then required beta volume.
+Vendored-Naga Windows notices remain a bounded packaging follow-on. Claude's
+specifically authorized horn/bell task returned1ba04469 and is integrated973e1a04;
+no Claude CLI process is currently running. Every Stage4–10/browser/platform
+feature remains required, with native TPV/wgpu, Physical-only Rapier and compatible
+Source saves unchanged. Reuse accepted lifecycles and batch affected checks.
+
 ## Combined candidate, 5 December at 21:12 CET
 
 R100 common Native release graph PASS; emitted production binarye82118dd/source

@@ -67,6 +67,8 @@ pub struct ReadyFormedCoupe {
     environment: Arc<()>,
 }
 impl ReadyFormedCoupe {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.weather.size()}
     pub fn owns(&self, s: &PreparedFormedCoupe) -> bool {
         s.owns(&self.owner)
     }

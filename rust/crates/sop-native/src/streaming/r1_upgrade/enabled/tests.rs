@@ -138,19 +138,32 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         ..key.clone()
     };
     assert!(!foreign_chunks.current(7, &cache));
+    // The blocking prepare has returned its actual Source tile/cook. Keeping
+    // this candidate for GPU publication must retain every byte and replacement
+    // exclusion, without pretending that its joined CPU task is still running.
+    let mut retained=State::default();
+    retained.pending=Some(Pending{key:key.clone(),cancel:Arc::new(AtomicBool::new(false)),candidate:None,
+        gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,
+        budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum});
+    assert!(retained.active()&&retained.worker_running());
+    retained.pending.as_mut().unwrap().candidate=Some(Candidate{tile:candidate,cooked,
+        _permit:finished.permit.unwrap(),gpu_bytes:0,_map_scope:finished.map_scope});
+    assert!(retained.active()&&!retained.worker_running());
+    let before=cache.counts().cpu_bytes;
+    let mut pool=crate::streaming::worker_pool::SourceWorkerPool::default();
+    pool.set_phase(false,false,retained.worker_running());
+    let parking=pool.reserve_parking(&cache,64*1024*1024).unwrap();
+    assert_eq!(cache.counts().cpu_bytes,before+64*1024*1024);
+    assert!(retained.active(),"parking does not cancel the retained replacement");
+    drop(parking);
+    assert_eq!(cache.counts().cpu_bytes,before);
     assert!(cache.cancel_replacement(&key.replacement));
     assert!(!key.current(7, &cache));
     assert_eq!(
         cache.counts().cpu_bytes,
         old_bytes + sop_world::tile_job::physics_budget::WORKER_BYTES + shared_bytes
     );
-    #[cfg(feature="rapier-physics")]
-    drop(cooked);
-    #[cfg(not(feature="rapier-physics"))]
-    if let Some(never)=cooked{match never{}}
-    drop(candidate);
-    drop(finished.permit);
-    drop(finished.map_scope);
+    drop(retained);
     assert_eq!(cache.counts().cpu_bytes, old_bytes);
     }
 }

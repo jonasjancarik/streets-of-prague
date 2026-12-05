@@ -37,8 +37,10 @@ test('optional offline inventory keeps manual notices, missing-text gaps and leg
   const f=noticeFixture(),out=join(f.out,'Notices preview & 1');
   const sourceHash=createHash('sha256').update(f.noticeOriginal).digest('hex');
   const result=build({...f.opts,out,dependencyNotices:f.notices});
-  assert.equal(result.dependencyNotices.copiedFiles,477);assert.equal(result.dependencyNotices.copiedBytes,2306644);
-  assert.equal(result.dependencyNotices.files,480);assert.equal(result.dependencyNotices.missingLicenses.length,15);
+  assert.equal(result.dependencyNotices.copiedFiles,f.noticeManifest.totals.copied_files);assert.equal(result.dependencyNotices.copiedBytes,f.noticeManifest.totals.copied_bytes);
+  assert.equal(result.dependencyNotices.files,f.noticeManifest.totals.copied_files+3);assert.deepEqual(result.dependencyNotices.missingLicenses,f.noticeManifest.missing_licenses);
+  const vendors=f.noticeManifest.third_party_crates.filter(c=>c.source==='vendored').map(c=>({name:c.name,version:c.version,provenance:c.provenance}));
+  if(vendors.length)assert.deepEqual(result.dependencyNotices.vendoredSources,vendors);
   for(const id of result.dependencyNotices.missingLicenses)assert(result.gaps.includes(`Missing installed Rust crate licence text: ${id}.`));
   const m=JSON.parse(readFileSync(join(out,'package-manifest.json')));
   assert(m.files.filter(f=>f.role==='dependency-notice').every(f=>f.path.startsWith('third-party/rust/')));
@@ -46,10 +48,11 @@ test('optional offline inventory keeps manual notices, missing-text gaps and leg
   for(const l of spec.licenceFiles)assert(existsSync(join(out,l.to)),'existing manual credit removed');
   assert.deepEqual(readFileSync(join(out,'third-party/rust/notices-manifest.json')),f.noticeOriginal);
   assert.equal(verify(out).ok,true);
+  const packed=archive(out);assert.deepEqual(packed.dependencyNotices,result.dependencyNotices);
   const cliOut=join(f.out,'CLI notices & 1');
   const cli=spawnSync(process.execPath,[join(repo,'scripts/rust-package-windows.mjs'),'build','--binary',f.exe,'--public',f.pub,'--data',f.data,'--out',cliOut,`--dependency-notices=${f.notices}`],
     {encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:2<<20});
-  assert.equal(cli.status,0,cli.stdout+cli.stderr);assert.equal(JSON.parse(cli.stdout).dependencyNotices.files,480);
+  assert.equal(cli.status,0,cli.stdout+cli.stderr);assert.equal(JSON.parse(cli.stdout).dependencyNotices.files,f.noticeManifest.totals.copied_files+3);
   const plain=join(f.out,'Legacy without optional inventory');build({...f.opts,out:plain});
   const p=JSON.parse(readFileSync(join(plain,'package-manifest.json')));
   assert(!('dependencyNotices'in p));assert(!existsSync(join(plain,'third-party/rust')));

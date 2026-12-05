@@ -128,6 +128,9 @@ mod native_lane_assist;
 mod native_satnav;
 mod native_satnav_main;
 mod native_navigation_map;
+mod native_map_search;
+mod native_map_search_main;
+mod native_map_search_clipboard;
 mod native_navigation_line;
 mod native_metro_main;
 mod native_navigation_io;
@@ -256,6 +259,7 @@ mod native_parking_job;
 mod native_parking_cohort;
 mod native_parking_registry;
 mod native_parking_main;
+mod native_parking_picture;
 mod native_scene_stop;
 mod native_signal_view;
 mod native_signals_io;
@@ -340,6 +344,9 @@ use winit::{
 struct Options {
     #[arg(long, default_value = "../public/data/ujezd_now")]
     data: String,
+    /// Existing explicit address lookup provider; switchable without a rebuild.
+    #[arg(long,value_parser=native_map_search::endpoint)]
+    geocoding_endpoint:Option<String>,
     #[arg(long, default_value = "2_1")]
     tile: String,
     /// tile, top (normal 100 m overhead), or eye (1.6 m pedestrian)
@@ -557,7 +564,9 @@ fn startup_position(at: &[f64], saved: Option<[f64; 2]>) -> Option<[f64; 2]> {
     saved.or_else(|| at.try_into().ok())
 }
 enum Event {
+    MapSearch(Box<native_map_search::Finished>),
     ParkingPlacement(Box<native_parking_main::PlacementFinished>),
+    ParkingPictureReady(Box<native_parking_picture::Finished>),
     ParkingReady(Box<native_parking_job::ResultKind>),
     LiveWeather(native_live_weather::Completed),
     MedicalPrepared(Box<native_medical_main::Completed>),
@@ -753,6 +762,8 @@ struct Gpu {
     traffic_driver_error: Option<String>,
     // Drop order is intentional: Renderer above retires before these permits.
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
+    parking_picture_cpu:Option<sop_world::streaming::TemporaryCpu>,
+    parking_picture_gpu:Option<sop_world::streaming::TemporaryGpu>,
 }
 impl Gpu {
     fn resize(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime) -> Result<()> {
@@ -859,6 +870,9 @@ struct App {
     pointer:native_pointer::State,
     pad_hints: native_gamepad::Hints,
     pad_device: native_gamepad::Device,
+    /// Source haptics policy for the selected controller (pad_device owns effects).
+    haptics: native_gamepad::Haptics,
+    haptics_receipt: Option<native_audio_preferences::Persistence>,
     keyboard_keys: std::collections::HashSet<KeyCode>,
     input_focused: bool,
     progress: sop_app::progress::Progress,
@@ -996,6 +1010,7 @@ struct App {
     lane_assist: native_lane_assist::State,
     satnav:native_satnav::State,
     navigation_map:native_navigation_map::State,
+    map_search_rate:Option<Arc<native_map_search::Rate>>,
     navigation_line:native_navigation_line::State,
     navigation_line_error:Option<String>,
     signal_head_source_error: Option<String>,
@@ -1702,8 +1717,48 @@ impl App {
         }
     }
     fn horn_input(&mut self,on:bool) {
-        self.horn_gameplay.input(u64::from(self.scene_epoch),on,self.game.driving&&!self.game.paused&&!self.player_air.active());
+        // Source honk(on): an accepted press in a car is also haptic('tick').
+        let tick=self.horn_gameplay.input(u64::from(self.scene_epoch),on,self.game.driving&&!self.game.paused&&!self.player_air.active());
         self.audio_events.horn(on,&self.game,self.sound.as_mut());
+        if tick {self.haptics.emit(native_gamepad::HapticKind::Tick,self.audio_preferences.haptics(),&mut self.pad_device);}
+    }
+    /// Browser wrapper gate(running): only focused, visible, unpaused, settled
+    /// play buzzes; leaving it cancels the pulse in progress. O(1), no scan.
+    fn sync_haptics(&mut self) {
+        let playing = self.input_focused && !self.occluded && !self.suspended
+            && !self.exit_requested && !self.game.paused && !self.menu_loading
+            && self.started.is_some() && !self.start.screen.is_open()
+            && self.pending_restore.is_none() && self.cold_startup.is_none();
+        if self.haptics.gate(playing) {
+            self.pad_device.stop_rumble();
+        }
+        use native_pause_menu::Vibration;
+        self.pause_menu.report_vibration(if !self.audio_preferences.haptics() {
+            Vibration::Off
+        } else if self.pad_device.rumble_unsupported() {
+            Vibration::Unsupported
+        } else {
+            Vibration::On
+        });
+    }
+    /// Scene replacement/load: nothing from the old scene keeps buzzing.
+    fn cancel_haptics(&mut self) {
+        self.haptics.gate(false);
+        self.pad_device.stop_rumble();
+    }
+    /// Pause menu vibration switch: Source setHaptics (memory, caught write,
+    /// tick when enabled). Only an actual change reaches it.
+    fn set_haptics(&mut self, on: bool) {
+        if on == self.audio_preferences.haptics() {
+            return;
+        }
+        self.haptics_receipt = Some(self.audio_preferences.set_haptics(on));
+        if !on {
+            self.pad_device.stop_rumble();
+        } else {
+            self.haptics.ui(native_gamepad::HapticKind::Tick, on, self.input_focused, &mut self.pad_device);
+        }
+        self.sync_haptics();
     }
     fn clear_play_input(&mut self) {
         self.keys.clear();
@@ -2466,6 +2521,7 @@ impl App {
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
         self.horn_gameplay.release();
+        self.cancel_haptics();
         self.audio_settings.dismiss();
         self.controls_help.dismiss();
         self.first_person_settings.dismiss();
@@ -2537,6 +2593,7 @@ impl App {
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
         self.horn_gameplay.release();
+        self.cancel_haptics();
         if let (Some(poses), Some(mvp)) = (&mut self.poses, &self.mvp) {
             poses.reset_car(
                 mvp,
@@ -3060,6 +3117,8 @@ impl App {
                 owner: None,
             });
         }
+        // Browser audioGate() gates haptics with the same page state.
+        self.sync_haptics();
     }
     fn update_audio_frame(&mut self, dt: f64) {
         self.sync_audio_state();
@@ -3342,6 +3401,10 @@ impl App {
         // Bind genuine notifications to the occupied actor before a fall/exit
         // returns that same body to loose ownership and restores the hatch.
         let impacts = self.game.take_native_impacts();
+        // Source: `if (hit > 6) hapticCrash(hit)` for the occupied car's own step.
+        if self.game.driving && self.game.last_impact > 6. {
+            self.haptics.crash(self.game.last_impact, self.audio_preferences.haptics(), &mut self.pad_device);
+        }
         let key = self.car_key();
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2 {
@@ -3780,7 +3843,7 @@ impl App {
             let environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:self.fire.assets.as_deref(),camera,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let police_environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};
             let mut landing=None;let mut permit=None;
-            let complete=native_player_air_main::events::update(Frame{state:&mut self.player_air,host:&mut hosted,traffic,motion,sources,fires,particles,world:&world,environment:&environment,epoch:self.scene_epoch,stamp,dt,me:at,receipt:air_receipt,sound:self.sound.as_mut(),ear:listener.right,shake:&mut self.camera_shake},&mut random,|stage:HealthStage,host:&mut native_police::Bodies<'_,native_player_vehicle::Bodies<'_>>,traffic:&mut native_traffic::NativeTraffic,motion:&mut native_motion::NativeMotion,air:Option<(sop_core::helicopter::Key,sop_core::helicopter::Snapshot)>,points:f64,random:&mut dyn FnMut()->f64,effect_sources:&mut native_fire_sources::Sources,effect_fires:&mut native_fires::State|{
+            let complete=native_player_air_main::events::update(Frame{state:&mut self.player_air,host:&mut hosted,traffic,motion,sources,fires,particles,world:&world,environment:&environment,epoch:self.scene_epoch,stamp,dt,me:at,receipt:air_receipt,sound:self.sound.as_mut(),ear:listener.right,shake:&mut self.camera_shake,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))},&mut random,|stage:HealthStage,host:&mut native_police::Bodies<'_,native_player_vehicle::Bodies<'_>>,traffic:&mut native_traffic::NativeTraffic,motion:&mut native_motion::NativeMotion,air:Option<(sop_core::helicopter::Key,sop_core::helicopter::Snapshot)>,points:f64,random:&mut dyn FnMut()->f64,effect_sources:&mut native_fire_sources::Sources,effect_fires:&mut native_fires::State|{
                 let fatal=points>0.&&self.progress.health.value>0.&&self.progress.health.value<=points&&self.recovery.state.wasted_t<=0.;
                 let run=self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);
                 let transfer=air.map(|(_,a)|{let surface=sop_core::helicopter::surface(&world,a.point,a.z).map_err(|_|NetworkError::Invalid("aircraft recovery chosen support"))?;Ok::<_,NetworkError>(HelicopterTransfer{east:a.point[0],north:a.point[1],level:Some(surface.level),height:a.z})}).transpose()?;
@@ -4199,7 +4262,7 @@ impl App {
                 }
                 if doors_resume{self.city_continuation=None;}
             }
-            {let scene=native_tram_environment::Environment{host:&bodies,traffic:&*traffic,motion:&*motion,seen:&seen};let hit=trams.step(&self.progress.clock,dt,at,430.,&scene,trams.board.selected().is_some()&&self.input.handbrake&&self.input.throttle==0.&&trams.board.mine>8.,&mut random)?;if hit>0.{self.camera_shake=(self.camera_shake+hit*0.06).min(1.2);}}
+            {let scene=native_tram_environment::Environment{host:&bodies,traffic:&*traffic,motion:&*motion,seen:&seen};let hit=trams.step(&self.progress.clock,dt,at,430.,&scene,trams.board.selected().is_some()&&self.input.handbrake&&self.input.throttle==0.&&trams.board.mine>8.,&mut random)?;if hit>0.{self.camera_shake=(self.camera_shake+hit*0.06).min(1.2);self.haptics.crash(hit,self.audio_preferences.haptics(),&mut self.pad_device);}}
             if let Some(seat)=trams.seat()?{
                 anyhow::ensure!(world.ready(seat.part.x,seat.part.y),"actual ridden tram support is preparing");
                 let game=bodies.game_mut();[game.walker.x,game.walker.y]=[seat.part.x,seat.part.y];game.walker.h=seat.part.angle;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.part.x,seat.part.y);
@@ -4392,10 +4455,10 @@ impl App {
                 let solved=std::iter::empty();
 
                 let hit=motion.collide_funicular(&mut bodies,&mut native_motion_bridge::Access(traffic),&world,frame,sequence,solved).map_err(|e|anyhow::anyhow!("actual funicular car contacts: {e:?}"))?;
-                if hit.controlled_hit>6.{self.camera_shake=(self.camera_shake+hit.controlled_hit*0.04).min(1.2);}
+                if hit.controlled_hit>6.{self.camera_shake=(self.camera_shake+hit.controlled_hit*0.04).min(1.2);self.haptics.crash(hit.controlled_hit,self.audio_preferences.haptics(),&mut self.pad_device);}
             }
             if receipt.updated{for hit in motion.tram_events(){
-                if hit.controlled&&hit.contact.hit>6.{self.camera_shake=(self.camera_shake+hit.contact.hit*0.04).min(1.2);}
+                if hit.controlled&&hit.contact.hit>6.{self.camera_shake=(self.camera_shake+hit.contact.hit*0.04).min(1.2);self.haptics.crash(hit.contact.hit,self.audio_preferences.haptics(),&mut self.pad_device);}
                 if let Some(sound)=&mut self.sound{let l=native_player_air_main::listener(&self.player_air,bodies.game(),self.camera,foreground_key);let car=match hit.car{native_motion::Key::Foreground=>hatch_key,native_motion::Key::City(id)=>id.encoded()};sound.crash(audio::CrashInput{a:car,b:None,speed:hit.contact.hit,kind:audio::CrashKind::Tram,x:hit.contact.point[0],y:hit.contact.point[1],mass:hit.mass},audio::CrashListener{x:l.x,y:l.y,occupied:l.occupied.map(|c|c.key),right:l.right});}
             }}
             if receipt.updated {
@@ -4545,7 +4608,7 @@ impl App {
             let fire_environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:self.fire.assets.as_deref(),camera,radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
             let mut ready_picture=|p:&sop_core::crowd::Person|self.crowd_visuals.as_ref().is_some_and(|v|v.ready_person(p))||cycle_ready&&(self.cycle_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look))||self.people_visuals.as_ref().is_some_and(|v|v.assets.supports(&mvp.avatar,p.appearance.look)));
             let fire_passenger=self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active();
-            let mut events=native_fire_callbacks::Events{player_air:self.player_air.owner.as_deref_mut(),cannon:self.fire.cannon.jet,epoch:self.scene_epoch,stamp,bodies:&mut bodies,sources,traffic,motion,crowd,inspector:self.police.inspector.as_mut(),environment:&police_environment,fire_environment:&fire_environment,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark),physics:&mut self.physics,particles,birth:&mut self.fire.birth,wardrobe,ready_picture:&mut ready_picture,recovery:&mut self.recovery,progress:&mut self.progress,shake:&mut self.camera_shake,riding:fire_passenger,sound:self.sound.as_mut(),ear:listener.right};
+            let mut events=native_fire_callbacks::Events{player_air:self.player_air.owner.as_deref_mut(),cannon:self.fire.cannon.jet,epoch:self.scene_epoch,stamp,bodies:&mut bodies,sources,traffic,motion,crowd,inspector:self.police.inspector.as_mut(),environment:&police_environment,fire_environment:&fire_environment,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark),physics:&mut self.physics,particles,birth:&mut self.fire.birth,wardrobe,ready_picture:&mut ready_picture,recovery:&mut self.recovery,progress:&mut self.progress,shake:&mut self.camera_shake,riding:fire_passenger,sound:self.sound.as_mut(),ear:listener.right,haptics:Some(native_gamepad::BlastSink::new(&mut self.haptics,&mut self.pad_device,self.audio_preferences.haptics()))};
             let mut complete=if fires_resume&&fires.finished(stamp){true}else{
                 fires.update(self.scene_epoch,stamp,dt,[camera.eye[0],-camera.eye[2]],radius,&mut events,&mut random)?
             };
@@ -5768,6 +5831,7 @@ impl App {
                     metro_error,
                     traffic_driver_error,
                     city_people_credit,
+                    parking_picture_cpu:None,parking_picture_gpu:None,
                 })
             }
             .await;
@@ -5839,10 +5903,9 @@ impl App {
         };
         // Clear the previous original-body mask before publishing any city
         // cohort. Re-enable it only after that cohort clears its own city mask.
-        gpu.renderer.set_original_hatch_cockpit(false)?;
         let source_id=gpu.renderer.source_hatch_id();
-        gpu.renderer.source_hatch_cockpit(match view.cockpit{Some(CockpitBody::City(id))if source_id==Some(id)=>Some(id),_=>None})?;
         if !gpu.renderer.city_cars_ready() {
+            gpu.renderer.set_original_hatch_cockpit(false)?;
             anyhow::ensure!(
                 !matches!(view.cockpit, Some(CockpitBody::City(id)) if source_id!=Some(id)),
                 "city cockpit requires the actual prepared family"
@@ -5907,6 +5970,11 @@ impl App {
                 });
             }
         }
+        // Refuse a genuinely dense selection before changing any accepted
+        // cockpit/body mask or uploading a partial picture.
+        gpu.renderer.preflight_city_car_near(camera,sop_render::near_city_cars::NearView{street:view.street,reach:view.car_reach,cockpit:None},scratch.iter().map(|p|sop_render::city_cars::capacity::Selection{id:Some(p.id),position:p.position,ordinary:p.paint[3]==1.&&p.lamps&128==0}),view.player)?;
+        gpu.renderer.set_original_hatch_cockpit(false)?;
+        gpu.renderer.source_hatch_cockpit(match view.cockpit{Some(CockpitBody::City(id))if source_id==Some(id)=>Some(id),_=>None})?;
         if gpu.renderer.near_city_cars_ready() {
             gpu.renderer.update_city_cars_with_player_and_weather(
                 camera,
@@ -6633,6 +6701,9 @@ impl App {
                 "gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_bytes()),
                 "renderer_cpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_formed_sedan_cpu_bytes())},
             "host_staging_bytes":self.near_instances.capacity()*std::mem::size_of::<sop_render::near_city_cars::Instance>(),
+            "logical_capacity":self.gpu.as_ref().map(|g|g.renderer.city_car_logical_capacity()),
+            "logical_cpu_reserved":self.gpu.as_ref().and_then(|g|g.parking_picture_cpu.as_ref()).map(|m|m.bytes()),
+            "logical_gpu_buffer_and_upload_reserved":self.gpu.as_ref().and_then(|g|g.parking_picture_gpu.as_ref()).map(|m|m.bytes()),
             "city_people_picture_reserved":self.gpu.as_ref().and_then(|g|g.city_people_credit.as_ref()).map(|p|p.bytes()),
             "hatch_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
             "ordinary_picture_cpu_reserved":self.hatch_picture_credit.as_ref().map(|p|p.bytes()),
@@ -7014,6 +7085,27 @@ impl App {
                     KeyCode::Enter => Some(PauseMenuAction::Activate),
                     KeyCode::KeyL => Some(PauseMenuAction::Language),
                     KeyCode::KeyD => Some(PauseMenuAction::Difficulty),
+                    KeyCode::KeyV | KeyCode::ArrowLeft | KeyCode::ArrowRight => {
+                        // Native seam for Source's touch-only Vibration row: V and
+                        // a click on its footer span (pointer sends V) flip it;
+                        // LEFT/RIGHT (controller D-pad/stick taps) is a two-way
+                        // switch, so held-stick repeat cannot flicker or rewrite.
+                        // Pause input is consumed while a load owns the pause.
+                        if !(self.controls_help.is_open() || self.weather.borrow().open
+                            || self.first_person_settings.is_open() || self.transfer.is_open()
+                            || self.settings_panel.is_open() || self.saved_games.is_open()
+                            || self.audio_settings.is_open()
+                            || self.pause_snapshot().operation == native_pause_menu::Operation::Loading)
+                        {
+                            let on = match key {
+                                KeyCode::ArrowLeft => false,
+                                KeyCode::ArrowRight => true,
+                                _ => !self.audio_preferences.haptics(),
+                            };
+                            self.set_haptics(on);
+                        }
+                        None
+                    }
                     _ => None,
                 };
                 if let Some(action) = action
@@ -7217,9 +7309,11 @@ impl App {
     }
     fn poll_gamepad(&mut self, event_loop: &ActiveEventLoop, dt: f64) {
         if self.options.scripted {
+            self.sync_haptics();
             return;
         }
         let raw = self.pad_device.poll();
+        self.sync_haptics();
         self.apply_gamepad(
             event_loop,
             raw,
@@ -8366,7 +8460,9 @@ impl App {
             value["lane_assist"] = self.lane_assist.status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
                 "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
-                "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true});
+                "controls":self.pad.controls,"hardware_qualified":false,"overhead_zoom":true,"pad_hints":true,
+                "haptics":self.haptics.status(self.audio_preferences.haptics()),"rumble":self.pad_device.rumble_status(),
+                "haptics_persistence":self.haptics_receipt.map(|p|format!("{p:?}"))});
             value["overhead_zoom"] = serde_json::json!({"profile":"native_100m_source_input","factor":self.overhead_zoom.factor(),"height":self.overhead_zoom.height(),"min":0.5,"max":4.0,"normal_height":100.0,"source_camera_parity":false,"error":self.overhead_zoom_error.map(|e|format!("{e:?}"))});
             value["mission_places"] = self.mission_places_status();
             value["extra_people"] = self.people_status();
@@ -8636,6 +8732,7 @@ impl App {
         {
             return serde_json::json!({"error":"saved game is restoring"});
         }
+        if let Command::MapSearch{input}=command{let error=self.map_search_action(input).err().map(|e|format!("{e:#}"));let mut value=self.execute_command(Command::Status,event_loop);if let Some(error)=error{value["error"]=error.into();}return value;}
         if let Command::Map{action}=command{let error=self.map_action(action).err().map(|e|format!("{e:#}"));let mut value=self.execute_command(Command::Status,event_loop);if let Some(error)=error{value["error"]=error.into();}return value;}
         if let Command::MapPointer{x,y}=command{let result=self.map_pointer(x,y);let mut value=self.execute_command(Command::Status,event_loop);match result{Ok(accepted)=>value["map_pointer_accepted"]=accepted.into(),Err(error)=>value["error"]=format!("{error:#}").into()}return value;}
         if self.navigation_map.active()&&!matches!(command,Command::Status|Command::Metrics|Command::Surface{..}|Command::Capture{..}|Command::Wheel{..}|Command::GpuDestroy|Command::Step{..}|Command::Save{..}|Command::StartScreen{..}){return serde_json::json!({"error":"Close the map to resume gameplay"});}
@@ -8965,7 +9062,7 @@ impl App {
             }
             Command::Tram {..}|Command::Bus {..}|Command::Funicular{..}|Command::Ferry{..}|Command::Boat{..}=>unreachable!("handled before ordinary commands"),
             Command::Metro {..} => unreachable!("handled before ordinary commands"),
-            Command::Photo {..} |Command::Map{..}|Command::MapPointer{..} => unreachable!("handled before ordinary commands"),
+            Command::Photo {..} |Command::Map{..}|Command::MapPointer{..}|Command::MapSearch{..} => unreachable!("handled before ordinary commands"),
             Command::PadStep {..}|Command::Pointer{..} => unreachable!("handled before ordinary commands"),
             Command::Wheel { delta_y } => {
                 if !self.options.scripted { error = Some("wheel harness requires scripted mode".into()); }
@@ -9300,6 +9397,9 @@ impl ApplicationHandler<Event> for App {
                 if let Some(window) = &self.window { window.request_redraw(); }
             }
             Event::StartContinueRead(serial, result) => self.start_continue_read(serial, result),
+            Event::ParkingPictureReady(done)=>{if let Err(error)=self.parking_picture_finished(*done){self.fail(event_loop,format!("parking car picture capacity: {error:#}"));return;}
+                if let Some(window)=&self.window{window.request_redraw();}},
+            Event::MapSearch(done)=>{if let Some(search)=self.navigation_map.search_mut(){search.finish(*done);}self.refresh(0.);if let Some(window)=&self.window{window.request_redraw();}},
             Event::CharacterPrepared(serial, result) => self.character_prepared(serial, result),
             Event::PortraitsDecoded(decoded) => self.portraits_decoded(*decoded),
             Event::MenuLoadRead(serial, result) => {
@@ -9835,6 +9935,7 @@ impl ApplicationHandler<Event> for App {
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if self.pointer_window(&event,event_loop){return;}
+        if self.map_search_window(&event){return;}
         if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
         match &event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -9923,6 +10024,7 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::Focused(false) => {
                 self.input_focused = false;
+                self.sync_haptics();
                 self.pad.focus_lost();
                 self.profiler.marker("focus_lost", serde_json::Value::Null);
                 self.keys.clear();
@@ -10333,6 +10435,7 @@ impl ApplicationHandler<Event> for App {
                             .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
                     },
                 ) {
+                    if error.downcast_ref::<sop_render::city_cars::capacity::NearCapacity>().is_some(){self.parking.wait=Some("actual selected near car picture capacity");self.presentation_frame_ready=false;return;}
                     self.fail(event_loop, format!("city render extraction: {error:#}"));
                     return;
                 }
@@ -11068,6 +11171,8 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         pointer:Default::default(),
         pad_hints: Default::default(),
         pad_device,
+        haptics: Default::default(),
+        haptics_receipt: None,
         keyboard_keys: Default::default(),
         input_focused: true,
         progress,
@@ -11192,6 +11297,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         lane_assist: Default::default(),
         satnav:Default::default(),
         navigation_map:Default::default(),
+        map_search_rate:None,
         navigation_line:Default::default(),
         navigation_line_error:None,
         signal_head_source_error: None,

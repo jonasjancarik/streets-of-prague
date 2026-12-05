@@ -226,7 +226,7 @@ async function chooseWeather(page,choice){
 }
 async function weatherReady(page,kind,record){
  await page.evaluate(()=>{__rust.view('third');__rust.resume();});
- try{await page.waitForFunction(kind=>{const s=__rust.status(),w=s.weather.precipitation;return w?.gpu_ready&&w.source_coverage_ready&&!w.pending&&w.cover[3]===1&&s.weather.kind===kind&&(kind==='rain'?w.rain_instances:w.snow_instances)>0;},kind,{timeout:90000});}
+ try{await page.waitForFunction(kind=>{const s=__rust.status(),w=s.weather.precipitation;return w?.gpu_ready&&w.source_coverage_ready&&!w.pending&&w.cover[3]===1&&s.weather.kind===kind&&(kind==='rain'?w.rain_instances:w.snow_instances)>0&&(!s.mist?.weather_detail||s.progress.weather.conditions.mist<=.01||s.mist.current_owner&&!s.mist.pending&&s.mist.sheets>0);},kind,{timeout:90000});}
  catch(error){record('source-'+kind+'-readiness-timeout',await page.evaluate(()=>__rust.status()));throw error;}
  const state=await page.evaluate(()=>{__rust.pause(true);return __rust.step(1);});
  assert(!state.streaming.precipitation_roofs.error,JSON.stringify(state.streaming.precipitation_roofs));
@@ -253,6 +253,62 @@ export async function preparePrecipitation(page,record){
  await page.evaluate(()=>__rust.pause(false));
  return {kind:'rain',cover:held,roof_donors:rain.streaming.precipitation_roofs,cpu:rain.cpu_ledger};
 }
+// Existing wet-driving/Rain/recovery family; no position, actor or Weather injection.
+// Existing weather family: authentic default sheets, independent of rain roof cover.
+export function mist(state,retained=false){
+ const m=state.mist;if(!m)return null;
+ assert(m.implemented&&!m.volume_implemented&&m.mode==='sheets');
+ assert.equal(state.cpu_ledger.owners.mist,m.cpu_bytes);assert.equal(m.gpu_added_bytes,0);assert.equal(m.queue_added_bytes,0);assert.equal(m.existing_uniform_bytes,48);assert.equal(m.existing_frame_queue_bytes,240);
+ const amount=state.progress.weather.conditions.mist;
+ if(m.weather_detail&&amount>.01){
+  assert(m.current_owner&&(!m.pending||retained)&&m.recipe,'genuine Source mist view/floor not accepted');
+  assert(m.recipe.point.every(Number.isFinite)&&m.recipe.radius>0);assert.equal(m.recipe.time,state.weather.precipitation.time);
+  assert.equal(m.sheets,Math.max(3,Math.min(7,Math.round(7*Math.min(1,amount/.4)))));assert(state.source_materials.draws.mist_draws>0);
+ }else assert.equal(m.sheets,0,'Source WEATHER_DETAIL off must retain haze without bank draws');
+ return {recipe:m.recipe,detail:m.weather_detail,sheets:m.sheets,cpu:m.cpu_bytes};
+}
+async function observeDefaultMist(page,out,record){
+ await chooseWeather(page,'mist');for(let n=0;n<3;n++)await page.evaluate(()=>__rust.step(600));
+ await page.evaluate(()=>{__rust.view('third');__rust.resume();});
+ try{await page.waitForFunction(()=>{const s=__rust.status(),m=s.mist;return s.weather.kind==='mist'&&s.progress.weather.conditions.mist>.4&&m&&!m.pending&&(!m.weather_detail||m.current_owner&&m.sheets===7);},null,{timeout:90000});}
+ catch(error){record('source-mist-readiness-timeout',await page.evaluate(()=>__rust.status()));throw error;}
+ const baseline=record('source-default-mist',await page.evaluate(()=>{__rust.pause(true);return __rust.step(1);}));const held=mist(baseline);
+ const raw=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000013)));assert.equal(raw.weather.kind,'mist');assert.equal(raw.weather.fixed,true);
+ for(const view of ['third','eye','overhead']){
+  const s=await page.evaluate(view=>{__rust.view(view);return __rust.step(1);},view);const m=mist(s);assert.equal(s.weather.precipitation.time,baseline.weather.precipitation.time);assert.equal(m.recipe?.time,held.recipe?.time);
+  await page.screenshot({path:join(out,'source-mist-'+view+'.png')});
+ }
+ await page.evaluate(async ()=>{__rust.view('third');__rust.pause(false);await __rust.step(1);});return held;
+}
+export function spray(state,positive=false){
+ const u=state.spray;if(!u?.requested)return null;
+ const p=u.picture,r=u.renderer;assert(p&&r&&r.current_owner,'actual spray ring/device owner absent');
+ assert.equal(r.token,r.flushed,'spray Queue must flush at the common render boundary');
+ assert.equal(r.epoch,p.epoch);assert.equal(p.capacity,2048);assert.equal(r.gpu_retained,229568);assert.equal(r.gpu_allowance,344352);
+ assert.equal(p.time,state.weather.precipitation.time,'spray must use the existing accepted cosmetic clock');
+ assert.equal(state.cpu_ledger.owners.spray,p.cpu_bytes);assert(state.cpu_ledger.owners.spray_renderer>114688);
+ if(state.backend==='webgl2')assert(r.vertex_instances,'actual GL2 must use the exact vertex transport');
+ if(positive){assert(p.emitted>0&&p.live>0&&r.count===4096,'genuine wet-moving tyre particles absent');assert(state.source_materials.draws.spray_draws>0&&state.source_materials.draws.spray_drops===4096,'actual retained ring was not drawn');}
+ return {hash:p.hash,epoch:p.epoch,time:p.time,sequence:p.sequence,emitted:p.emitted,live:p.live,cpu:p.cpu_bytes,transport:r.vertex_instances?'vertex28':'storage28'};
+}
+export async function observeWetSpray(page,out,record){
+ let state=await page.evaluate(()=>__rust.status());if(!state.spray?.requested||!state.game.driving)return null;
+ const before=state.spray.picture.emitted;await page.evaluate(()=>{__rust.view('third');__rust.pause(false);});
+ // The already occupied car on the existing route; a bounded straight ordinary
+ // throttle witness, never a new lifecycle, fabricated velocity or actor.
+ for(let n=0;n<20;n++){
+  state=await page.evaluate(()=>__rust.step(12,{throttle:.4}));
+  if(Math.hypot(state.game.car.vx,state.game.car.vy)>=4&&state.spray.picture.emitted>before&&state.spray.picture.live>0)break;
+ }
+ assert(Math.hypot(state.game.car.vx,state.game.car.vy)>=4&&state.spray.picture.emitted>before,'ordinary current car did not produce Source wet-speed spray');
+ state=record('source-wet-driving-spray',await page.evaluate(()=>{__rust.pause(true);return __rust.step(1);}));const held=spray(state,true);
+ for(const view of ['third','eye','overhead']){
+  const projected=await page.evaluate(view=>{__rust.view(view);return __rust.step(1);},view);
+  const current=spray(projected,true);assert.equal(current.hash,held.hash);assert.equal(current.time,held.time);assert.equal(current.sequence,held.sequence);
+  await page.screenshot({path:join(out,'source-tyre-spray-'+view+'.png')});
+ }
+ await page.evaluate(()=>{__rust.view('third');__rust.pause(false);});return held;
+}
 export function umbrellas(state,positive=false){
  const u=state.umbrellas;if(!u?.requested)return null;
  const r=u.renderer,p=u.picture;assert(r?.ready&&p?.current_owner&&r.current_owner,'actual Source umbrella owner not published');
@@ -267,7 +323,7 @@ export async function observePrecipitation(page,out,record){
  if(rain.umbrellas?.requested)umbrellas(rain,true);
 
  for(const view of ['third','eye','overhead']){
-  await page.evaluate(view=>{__rust.view(view);__rust.step(1);},view);
+  await page.evaluate(async view=>{__rust.view(view);await __rust.step(1);},view);
   const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.rain_instances>0);umbrellas(s,true);
   await page.screenshot({path:join(out,'source-rain-'+view+'.png')});
  }
@@ -278,12 +334,13 @@ export async function observePrecipitation(page,out,record){
  const exported=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000012)));
  assert.equal(exported.weather.kind,'snow');assert.equal(exported.weather.fixed,true);
  for(const view of ['third','eye','overhead']){
-  await page.evaluate(view=>{__rust.view(view);__rust.step(1);},view);
+  await page.evaluate(async view=>{__rust.view(view);await __rust.step(1);},view);
   const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.snow_instances>0);
   await page.screenshot({path:join(out,'source-snow-'+view+'.png')});
  }
 
+ const default_mist=await observeDefaultMist(page,out,record);
  // Weather screenshots intentionally hold play; release that ordinary pause before the next gameplay phase.
- await page.evaluate(()=>{__rust.view('third');__rust.pause(false);__rust.step(1);});
- return {rain:rain.weather.precipitation,snow:snow.weather.precipitation,roof_donors:snow.streaming.precipitation_roofs,cpu:snow.cpu_ledger,views:['third','eye','overhead'],remaining_mist_umbrellas_spray:true,umbrella_source_family_requested:!!rain.umbrellas?.requested,remaining_mist_spray_and_guide_override:true,appearance_review_required:true};
+ await page.evaluate(async ()=>{__rust.view('third');__rust.pause(false);await __rust.step(1);});
+ return {rain:rain.weather.precipitation,snow:snow.weather.precipitation,roof_donors:snow.streaming.precipitation_roofs,cpu:snow.cpu_ledger,views:['third','eye','overhead'],default_mist,remaining_volume_mist:true,umbrella_source_family_requested:!!rain.umbrellas?.requested,remaining_volume_mist_and_guide_override:true,appearance_review_required:true};
 }

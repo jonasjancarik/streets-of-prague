@@ -205,6 +205,8 @@ pub struct Session<S = ProfileStore> {
     open_error: Option<String>,
     force_mute: bool,
     attached: bool,
+    /// Source haptics.ts `on`: memory value of the `haptics` key.
+    haptics: bool,
 }
 impl Session<ProfileStore> {
     pub fn load(save_dir: Option<&Path>, force_mute: bool, context: LoadContext<'_>) -> Self {
@@ -239,6 +241,8 @@ where
             diagnostics: Default::default(),
         };
         let prefs = Preferences::load(&store, context);
+        // Source: `localStorage.getItem('haptics') !== 'off'`; no storage stays on.
+        let haptics = store.get_item("haptics").ok().flatten().as_deref() != Some("off");
         Self {
             prefs,
             store,
@@ -246,6 +250,7 @@ where
             open_error,
             force_mute,
             attached: false,
+            haptics,
         }
     }
     pub fn audio(&self) -> &AudioPrefs {
@@ -313,6 +318,20 @@ where
     /// Source setMinimap: memory first, then its independent caught write.
     pub fn set_minimap(&mut self, on: bool) -> Persistence {
         let outcome = self.prefs.edit(PreferenceEdit::Minimap(on), &mut self.store);
+        self.persistence(outcome)
+    }
+    /// Source hapticsOn(); the host's controller vibration reads it per event.
+    pub fn haptics(&self) -> bool {
+        self.haptics
+    }
+    /// Source setHaptics: memory first, then its caught 'on'/'off' write
+    /// (always written, as Source does). The confirmation tick is the host's.
+    pub fn set_haptics(&mut self, on: bool) -> Persistence {
+        self.haptics = on;
+        let outcome = match self.store.set_item("haptics", if on { "on" } else { "off" }) {
+            Ok(()) => PersistenceOutcome::Stored,
+            Err(_) => PersistenceOutcome::Failed,
+        };
         self.persistence(outcome)
     }
     /// Stored Source motionBlur (post.ts blurOn), before any one-run request.

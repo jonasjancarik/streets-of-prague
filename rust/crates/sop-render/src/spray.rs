@@ -11,11 +11,10 @@ use std::{
 };
 pub const BUFFER_BYTES: u64 = (DROPS * DROP_BYTES + 96) as u64 * 2;
 pub const GPU_ALLOWANCE_BYTES: u64 = BUFFER_BYTES + (DROPS * DROP_BYTES + 96) as u64;
-pub const CPU_ALLOWANCE_BYTES: usize = size_of::<Option<Ready>>()
-    + DROPS * DROP_BYTES
-    + 128 * 1024
-    + size_of::<MapIndex>()
-    + 16;
+pub const RETAINED_CPU_BYTES: usize = size_of::<Option<Ready>>() + DROPS * DROP_BYTES + size_of::<MapIndex>() + 16;
+pub const CPU_ALLOWANCE_BYTES: usize = RETAINED_CPU_BYTES + 128 * 1024;
+/// Portable shader creation owns the same bounded depth/filter adapter strings.
+pub const PORTABLE_PREPARATION_CPU_BYTES: usize = 128 * 1024 + crate::shadow_quality::SHADER_CPU_BYTES;
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Frame {
@@ -73,6 +72,7 @@ pub struct Ready {
     frames: [wgpu::Buffer; 2],
     binds: [wgpu::BindGroup; 2],
     pipeline: wgpu::RenderPipeline,
+    vertex_instances: bool,
     upload: Mutex<Upload>,
 }
 #[derive(serde::Serialize)]
@@ -86,6 +86,7 @@ pub struct Status {
     pub gpu_retained: u64,
     pub gpu_allowance: u64,
     pub cpu_allowance: usize,
+    pub vertex_instances: bool,
 }
 pub fn shader() -> Result<String> {
     let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
@@ -98,6 +99,19 @@ pub fn shader() -> Result<String> {
     );
     Ok(format!("{}\n{}", &s[..end], include_str!("spray.wgsl")))
 }
+/// Exact Drop bytes through instance attributes on a storage-less adapter.
+/// Storage and vertex variants share every ballistic, pixel and colour expression.
+pub fn vertex_shader() -> Result<String> {
+    let mut s=shader()?;
+    s=s.replace("@group(1)@binding(0)var<storage,read>drops:array<f32>;", "");
+    s=s.replace("@builtin(instance_index)i:u32", "@location(0)spray_from:vec3<f32>,@location(1)born:f32,@location(2)velocity:vec3<f32>");
+    s=s.replace("let offset=i*7u;let t=spray.control.z-drops[offset+3u];", "let t=spray.control.z-born;");
+    s=s.replace("let start=vec3(drops[offset],drops[offset+1u],drops[offset+2u]);", "let start=spray_from;");
+    s=s.replace(" let velocity=vec3(drops[offset+4u],drops[offset+5u],drops[offset+6u]);", "");
+    ensure!(!s.contains("drops[")&&!s.contains("var<storage"),"spray exact vertex transport assembly");
+    Ok(s)
+}
+const ATTRIBUTES:[wgpu::VertexAttribute;3]=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32,2=>Float32x3];
 impl Renderer {
     pub async fn prepare_spray(&mut self, samples: u32) -> Result<()> {
         ensure!(self.spray.is_none(), "spray bank already installed");
@@ -114,8 +128,12 @@ impl Renderer {
             .shared_atmosphere
             .as_ref()
             .context("spray actual atmosphere")?;
-        let code = shader()?;
-        ensure!(self.device.limits().max_storage_buffer_binding_size as usize >= DROPS*DROP_BYTES && self.device.limits().max_uniform_buffer_binding_size>=96,"spray hardware buffer limits");
+        let limits=self.device.limits();
+        let vertex_instances=limits.max_storage_buffers_per_shader_stage==0;
+        let code=if vertex_instances{vertex_shader()?}else{shader()?};
+        ensure!(limits.max_uniform_buffer_binding_size>=96 && limits.max_buffer_size>=(DROPS*DROP_BYTES) as u64,"spray hardware buffer limits");
+        if vertex_instances{ensure!(limits.max_vertex_attributes>=3&&limits.max_vertex_buffers>=1&&limits.max_vertex_buffer_array_stride>=DROP_BYTES as u32,"spray exact vertex limits");}
+        else{ensure!(limits.max_storage_buffer_binding_size as usize>=DROPS*DROP_BYTES,"spray hardware storage limit");}
         let mut data = Vec::new();
         data.try_reserve_exact(DROPS)?;
         ensure!(data.capacity() == DROPS, "spray exact latest ring capacity");
@@ -125,7 +143,7 @@ impl Renderer {
             self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Source spray current/candidate ring"),
                 size: (DROPS * DROP_BYTES) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                usage: (if vertex_instances {wgpu::BufferUsages::VERTEX}else{wgpu::BufferUsages::STORAGE}) | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
         });
@@ -137,48 +155,14 @@ impl Renderer {
                 mapped_at_creation: false,
             })
         });
-        let layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Source spray ring/frame"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new((DROPS * DROP_BYTES) as u64),
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(96),
-                        },
-                        count: None,
-                    },
-                ],
-            });
-        let binds = std::array::from_fn(|i| {
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Source spray ring/frame"),
-                layout: &layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: storage[i].as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: frames[i].as_entire_binding(),
-                    },
-                ],
-            })
+        let entries=[
+            wgpu::BindGroupLayoutEntry{binding:0,visibility:wgpu::ShaderStages::VERTEX,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new((DROPS*DROP_BYTES)as u64)},count:None},
+            wgpu::BindGroupLayoutEntry{binding:1,visibility:wgpu::ShaderStages::VERTEX_FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(96)},count:None},
+        ];
+        let layout=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source spray ring/frame"),entries:&entries[usize::from(vertex_instances)..]});
+        let binds=std::array::from_fn(|i|{
+            let entries=[wgpu::BindGroupEntry{binding:0,resource:storage[i].as_entire_binding()},wgpu::BindGroupEntry{binding:1,resource:frames[i].as_entire_binding()}];
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source spray ring/frame"),layout:&layout,entries:&entries[usize::from(vertex_instances)..]})
         });
         let empty = self
             .device
@@ -202,6 +186,7 @@ impl Renderer {
                 label: Some("Source spray ballistic alpha"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
+        let buffers=[Some(wgpu::VertexBufferLayout{array_stride:DROP_BYTES as u64,step_mode:wgpu::VertexStepMode::Instance,attributes:&ATTRIBUTES})];
         let pipeline = self
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -211,7 +196,7 @@ impl Renderer {
                     module: &module,
                     entry_point: Some("vs_spray"),
                     compilation_options: Default::default(),
-                    buffers: &[],
+                    buffers: if vertex_instances{&buffers}else{&[]},
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
@@ -242,8 +227,12 @@ impl Renderer {
                 cache: None,
             });
         // Pop both scopes before any await, in LIFO order.
+        #[cfg(target_arch="wasm32")]
+        let submission=self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
+        #[cfg(target_arch="wasm32")]
+        if let Err(error)=crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,std::time::Duration::from_secs(30),"Source spray preparation acknowledgement").await{self.device.destroy();drop(validation);drop(oom);return Err(error);}
         let validation = validation.await;
         let oom = oom.await;
         ensure!(
@@ -260,6 +249,7 @@ impl Renderer {
             frames,
             binds,
             pipeline,
+            vertex_instances,
             upload: Mutex::new(Upload {
                 data,
                 frame: bytemuck::Zeroable::zeroed(),
@@ -363,6 +353,7 @@ impl Renderer {
                 gpu_retained: BUFFER_BYTES,
                 gpu_allowance: GPU_ALLOWANCE_BYTES,
                 cpu_allowance: CPU_ALLOWANCE_BYTES,
+                vertex_instances:b.vertex_instances,
             }
         })
     }
@@ -382,6 +373,7 @@ impl Ready {
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(1, &self.binds[u.slot], &[]);
+        if self.vertex_instances{pass.set_vertex_buffer(0,self.storage[u.slot].slice(..));}
         pass.draw(0..6, 0..DROPS as u32);
         stats.spray_draws += 1;
         stats.spray_drops += DROPS as u64;
@@ -414,5 +406,13 @@ mod tests {
         let expected=CameraUniform::new(top,1.6);
         assert_eq!(witness.view_projection,expected.view_projection);assert_eq!(witness.eye,expected.eye);
         assert_eq!((ring.hash(),ring.time,ring.last,ring.sequence,ring.next,ring.emitted,ring.owners(),ring.drops.as_ptr()),before);
+        let vertex=vertex_shader().unwrap();
+        assert!(!vertex.contains("drops[")&&!vertex.contains("var<storage"));
+        assert!(vertex.contains("@location(0)spray_from:vec3<f32>,@location(1)born:f32,@location(2)velocity:vec3<f32>"));
+        assert!(vertex.contains("let t=spray.control.z-born;")&&vertex.contains("let start=spray_from;"));
+        assert_eq!(ATTRIBUTES.map(|a|a.offset),[0,12,16]);
+        assert_eq!(BUFFER_BYTES,229568);assert_eq!(GPU_ALLOWANCE_BYTES,344352);
+        assert_eq!(CPU_ALLOWANCE_BYTES,RETAINED_CPU_BYTES+128*1024);
+        assert_eq!(PORTABLE_PREPARATION_CPU_BYTES,655360);
     }
 }

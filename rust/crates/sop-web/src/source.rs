@@ -1,5 +1,7 @@
 //! Opt-in Source streaming owner. An exported cold job owns its loan and fetch
 //! cancellation; no WebGame borrow survives its IO or CPU preparation.
+#[path="source/actor.rs"] mod actor;
+pub(crate) use actor::Upload as ActorUpload;
 use anyhow::{Context, Result, ensure};
 use sop_core::play::{Game, Ground};
 use sop_world::{
@@ -10,7 +12,7 @@ use sop_world::{
 };
 use std::sync::{
     Arc, Weak,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use wasm_bindgen::{JsCast, prelude::*};
 /// Material decode's cold child envelope (`load_materials`), unchanged.
@@ -246,16 +248,19 @@ pub(crate) struct State {
     _retained: Arc<TemporaryCpu>,
     pub physics:Option<crate::rapier::State>,
     cold_wait:bool,
-    /// Actual actor family resources (recipe bytes); their loan is x2.
+    /// Actual resident actor family resources (recipe bytes).
     actor_gpu: usize,
+    actor_queue: usize,
+    actor_frame: Option<Arc<actor::Flight>>,
+    actor_frame_cpu: Arc<AtomicUsize>,
     /// Part of `actor_gpu` no browser Queue copy ever reaches (the bus
     /// caption arrays: created empty, no browser writer). Its x2 half is not
     /// owed; `upload` refuses to continue if a caption slot is ever filled.
     actor_queue_free: usize,
     /// Same-cache GPU loans (World TemporaryGpu), each reserved before the
-    /// resources it pays for exist. Actor families: resources + their
-    /// standing Queue allowance (x2; the families' recurring writes have no
-    /// narrower declared bound yet).
+    /// resources it pays for exist. Cold construction starts with x2; after
+    /// acknowledgement only resident resources + one actual mutable publication
+    /// remain. Deferred immutable uploads have their own completion owners.
     actor_loan: Option<TemporaryGpu>,
     pub holds: u64,
     restore_target: Option<[f64; 2]>,
@@ -380,6 +385,12 @@ impl State {
             // uniform image (the atlas itself is in the material GPU charge).
             + if materials { sop_render::ground_relief::CPU_ALLOWANCE_BYTES+sop_render::source_post::GLOW_CPU_RETAINED_BYTES+crate::post::CPU_BYTES } else { 0 }
             + METADATA
+            + std::mem::size_of::<usize>()+std::mem::size_of::<Option<Arc<actor::Flight>>>()
+            + std::mem::size_of::<Arc<AtomicUsize>>()+2*std::mem::size_of::<usize>()+std::mem::size_of::<AtomicUsize>()
+            // Host's retained renderer is boxed, keeping every WebGame/result
+            // temporary small during nested avatar KTX2 decoding. Recovery drops
+            // the old box before constructing the replacement under this loan.
+            + std::mem::size_of::<crate::gpu::BrowserGpu>()
             + std::mem::size_of::<crate::weather::State>()
             + std::mem::size_of::<roofs::State>()
             // Audio-independent horn input/cadence in the actual host.
@@ -421,6 +432,9 @@ impl State {
                 _retained: Arc::new(shared),
                 physics,cold_wait:false,
                 actor_gpu,
+                actor_queue: 0,
+                actor_frame: None,
+                actor_frame_cpu: Arc::new(AtomicUsize::new(0)),
                 actor_queue_free: 0,
                 actor_loan: Some(actor_loan),
                 holds: 0,
@@ -549,16 +563,17 @@ impl State {
     }
     /// Material preparation for the renderer's actual shadow request. The
     /// previous device's material loan was returned at `reset_render`. The
-    /// deferred road bodies are not allocated before `admit_actor_gpu`, so
-    /// their x2 is returned meanwhile (re-paid there; refusal is an error).
+    /// deferred road bodies are not allocated before `admit_actor_gpu`.
+    /// prepare_world acknowledged the initial copies; deferred uploads are
+    /// paid separately when their actual constructors run.
     pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize,shadow:sop_render::shadow_quality::Quality)->Result<TemporaryCpu>{
         let current=self.actor_gpu.checked_sub(deferred).context("deferred road GPU exceeds actual actor recipe")?;
         let charge=material_bound(shadow)?.checked_add(usize::try_from(sop_render::source_material_assets::Prepared::upload_overlap_bound())?).and_then(|n|n.checked_add(target_bytes)).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
         self.target_candidate=None;
         self.material_gpu=None;
-        // The queue-free caption arrays belong to the deferred bus family; with
-        // nothing deferred they are already resident and owe no copy.
-        let owed=current*2-if deferred==0{self.actor_queue_free}else{0};
+        // prepare_world has acknowledged every initial actor write. Deferred
+        // families do not exist yet; their real uploads get individual loans.
+        let owed=current;
         let actor=self.actor_loan.as_mut().context("Source actor GPU loan absent")?;
         resize_gpu(&self.cache,actor,owed,"Source current actor")?;
         self.material_gpu=Some(reserve_gpu(&self.cache,charge,"Source whole current material/target cold")?);
@@ -610,8 +625,6 @@ impl State {
         resize_gpu(&self.cache,loan,total*2-free,what)?;
         (self.actor_gpu,self.actor_queue_free)=(total,free);Ok(())
     }
-    /// Actor resources + the Queue copies they can still owe.
-    fn actor_owed(&self)->usize{self.actor_gpu*2-self.actor_queue_free}
     /// The queue-free exemption holds only while no browser writer has filled
     /// a bus caption slot (the renderer counts every filled slot).
     fn check_queue_free(&self,renderer:&sop_render::Renderer)->Result<()>{
@@ -631,12 +644,39 @@ impl State {
     /// material charge (incl. relief atlas), a resize's new target and
     /// unacknowledged page Queue copies.
     fn standing_gpu(&self)->usize{self.cache.counts().external_gpu_bytes}
-    /// Re-pay the deferred road bodies' x2 before they are prepared.
+    /// Fund every resident before creating deferred road/people families.
     pub fn admit_actor_gpu(&mut self)->Result<()>{
-        let owed=self.actor_owed();
+        let owed=self.actor_gpu;
         let loan=self.actor_loan.as_mut().context("Source actor GPU loan absent")?;
         resize_gpu(&self.cache,loan,owed,"Source complete actor/current-material/page")
     }
+    /// Called only after every preparation Queue has actually completed. The
+    /// resident owner remains paid; only immutable upload overlap is retired.
+    pub fn actors_ready(&mut self,renderer:&sop_render::Renderer)->Result<()>{
+        self.check_queue_free(renderer)?;
+        let queue=usize::try_from(renderer.actor_queue_bytes())?;
+        ensure!(queue<=self.actor_gpu-self.actor_queue_free,"actor mutable bank exceeds its resident recipe");
+        let owed=self.actor_gpu.checked_add(queue).context("actor recurring Queue invoice overflow")?;
+        resize_gpu(&self.cache,self.actor_loan.as_mut().context("Source actor loan")?,owed,"Source resident actors and one publication")?;
+        self.actor_queue=queue;
+        Ok(())
+    }
+    /// Recovery calls this only after dropping the old renderer/device. It
+    /// funds cold creation again before any replacement resource is allocated.
+    pub fn begin_actor_recovery(&mut self)->Result<()>{
+        let cold=self.actor_gpu.checked_mul(2).and_then(|n|n.checked_sub(self.actor_queue_free)).context("actor recovery invoice")?;
+        resize_gpu(&self.cache,self.actor_loan.as_mut().context("Source actor loan")?,cold,"Source actor recovery cold overlap")?;
+        self.actor_queue=0;
+        Ok(())
+    }
+    pub fn actor_frame_ready(&self)->bool{self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire))}
+    pub fn begin_actor_frame(&mut self)->Result<()>{
+        ensure!(self.actor_frame_ready(),"previous actor Queue publication is pending");
+        self.actor_frame=Some(actor::Flight::new(&self.cache,&self.actor_frame_cpu)?);Ok(())
+    }
+    pub fn submit_actor_frame(&self,queue:&wgpu::Queue){if let Some(f)=&self.actor_frame{actor::Flight::submit(f,queue);}}
+    /// Includes an old-device callback while its last real owner still lives.
+    pub fn actor_frame_cpu_bytes(&self)->usize{self.actor_frame_cpu.load(Ordering::Acquire)}
     /// The material preparation finished (overlap returned) or a resize's new
     /// target replaced the old one (moved from its candidate, no gap).
     pub fn material_ready(&mut self,target_bytes:usize)->Result<()>{
@@ -1204,6 +1244,9 @@ impl State {
         // The lost device's staging and material resources went with it (the
         // actor and presentation loans pay for their recreation).
         self.queue_hold = None;
+        // A late old-device callback owns its own credit and cannot signal a
+        // new device's receipt after recovery.
+        self.actor_frame=None;
         self.target_candidate = None;
         self.material_gpu = None;
         self.gpu_wait = None;
@@ -1238,7 +1281,7 @@ impl State {
         // Bound each macro expansion independently; the snapshot schema and
         // values stay identical. The CPU ledger below is unchanged.
         let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
-        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"target_candidate_gpu":self.target_candidate.as_ref().map_or(0,TemporaryGpu::bytes),"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"counts":self.cache.counts(),"cold_bytes":JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"target_candidate_gpu":self.target_candidate.as_ref().map_or(0,TemporaryGpu::bytes),"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
         let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
             "resident_tickets":resident_tickets,"remaining_native_parity":true});

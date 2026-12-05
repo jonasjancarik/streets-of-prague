@@ -39,6 +39,15 @@ pub enum Notice {
     UnsupportedSave,
     Unavailable(Gate),
 }
+/// Source `haptics` preference as the selected controller can honour it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub enum Vibration {
+    #[default]
+    On,
+    Off,
+    /// On, but the reader or the selected controller has no force feedback.
+    Unsupported,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub save: Gate,
@@ -95,6 +104,7 @@ struct DisplayKey {
 }
 pub struct Menu {
     difficulty:sop_core::police::GunDifficulty,
+    vibration: Vibration,
     lang: Lang,
     language_receipt: Option<language::Receipt>,
     open: bool,
@@ -103,12 +113,15 @@ pub struct Menu {
     notice: Notice,
     cache: Option<DisplayKey>,
     lines: [String; ROWS],
+    /// First glyph column of the vibration control on the last footer row.
+    vibration_col: usize,
     revision: u64,
 }
 impl Default for Menu {
     fn default() -> Self {
         Self {
             difficulty:Default::default(),
+            vibration: Vibration::default(),
             lang: Lang::En,
             language_receipt: None,
             open: false,
@@ -117,6 +130,7 @@ impl Default for Menu {
             notice: Notice::None,
             cache: None,
             lines: std::array::from_fn(|_| String::with_capacity(WIDTH)),
+            vibration_col: 0,
             revision: 0,
         }
     }
@@ -124,6 +138,15 @@ impl Default for Menu {
 impl Menu {
     pub fn report_difficulty(&mut self,value:sop_core::police::GunDifficulty){
         if self.difficulty!=value{self.difficulty=value;self.cache=None;}
+    }
+    /// V or a click on its footer span flips the Source `haptics` key in the
+    /// host, LEFT/RIGHT (also controller D-pad/stick) set it off/on; shown
+    /// beside difficulty.
+    pub fn report_vibration(&mut self, value: Vibration) {
+        if self.vibration != value {
+            self.vibration = value;
+            self.cache = None;
+        }
     }
     #[allow(
         dead_code,
@@ -152,6 +175,11 @@ impl Menu {
     }
     pub fn pointer_item(&self,row:usize)->Option<usize>{
         (self.open&&self.cache.is_some()).then_some(row.checked_sub(4)?).filter(|i|*i<usize::from(ITEMS))
+    }
+    /// The vibration control's own span on the written last footer row (from
+    /// its V to the row end); the difficulty span before it stays D.
+    pub fn pointer_vibration(&self,row:usize,column:usize)->bool{
+        self.open&&self.cache.is_some()&&row==ROWS-1&&self.vibration_col>0&&column>=self.vibration_col
     }
     pub fn pointer_focus(&mut self,item:usize)->bool{
         if !self.open||item>=usize::from(ITEMS)||usize::from(self.selected)==item{return false;}
@@ -356,6 +384,18 @@ impl Menu {
             (Lang::Cs,sop_core::police::GunDifficulty::Normal)=>"D OBTÍŽNOST: NORMÁLNÍ",
             (Lang::Cs,sop_core::police::GunDifficulty::Hard)=>"D OBTÍŽNOST: TĚŽKÁ",
         });
+        self.lines[14].push_str(" | ");
+        self.vibration_col = self.lines[14].chars().count();
+        // LEFT is off and RIGHT is on (arrows or controller D-pad/stick); the
+        // label names the side that changes it. N/A is still the on preference.
+        self.lines[14].push_str(match (self.lang, self.vibration) {
+            (Lang::En, Vibration::On) => "V/LEFT VIBRATION: ON",
+            (Lang::En, Vibration::Off) => "V/RIGHT VIBRATION: OFF",
+            (Lang::En, Vibration::Unsupported) => "V/LEFT VIBRATION: N/A",
+            (Lang::Cs, Vibration::On) => "V/VLEVO VIBRACE: ZAP",
+            (Lang::Cs, Vibration::Off) => "V/VPRAVO VIBRACE: VYP",
+            (Lang::Cs, Vibration::Unsupported) => "V/VLEVO VIBRACE: NELZE",
+        });
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines
     }
@@ -446,5 +486,27 @@ mod localized_tests {
             }
         );
         assert_eq!(menu.status().language, Lang::En);
+        for lang in [Lang::En, Lang::Cs] {
+            menu.set_language(lang);
+            for v in [Vibration::On, Vibration::Off, Vibration::Unsupported] {
+                menu.report_vibration(v);
+                menu.report_difficulty(sop_core::police::GunDifficulty::Normal);
+                assert!(menu.rows(ready)[14].chars().count() <= WIDTH);
+            }
+        }
+        menu.set_language(Lang::En);
+        menu.report_vibration(Vibration::Off);
+        assert_eq!(menu.toggle(false, Operation::Idle), Transition::Opened);
+        assert!(!menu.pointer_vibration(14, 23), "no span before the rows are written");
+        assert_eq!(menu.rows(ready)[14], "D DIFFICULTY: NORMAL | V/RIGHT VIBRATION: OFF");
+        assert!(!menu.pointer_vibration(14, 21), "the separator stays with D");
+        assert!(menu.pointer_vibration(14, 23) && menu.pointer_vibration(14, 44));
+        assert!(!menu.pointer_vibration(13, 30) && !menu.pointer_vibration(4, 30));
+        menu.set_language(Lang::Cs);
+        menu.report_vibration(Vibration::Unsupported);
+        assert_eq!(menu.rows(ready)[14], "D OBTÍŽNOST: NORMÁLNÍ | V/VLEVO VIBRACE: NELZE");
+        assert!(!menu.pointer_vibration(14, 23) && menu.pointer_vibration(14, 24));
+        menu.input(Key::Close, ready);
+        assert!(!menu.pointer_vibration(14, 30), "closed menu owns no span");
     }
 }

@@ -124,6 +124,11 @@ impl State {
     pub(crate) fn spacing_error(&self,cache:&Cache<PreparedTile>,target:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool)->Option<&str>{
         self.failed.iter().any(|(epoch,ticket,spacing,clutter)|*epoch==self.epoch&&*spacing==target&&*clutter==roof_clutter&&cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket)).then_some(self.error.as_deref().unwrap_or("actual Source candidate refused; prior descriptor retained"))
     }
+    /// A retained fully prepared candidate still owns replacement/Cache credit,
+    /// but its blocking CPU task has joined before candidate becomes Some.
+    pub(crate) fn worker_running(&self) -> bool {
+        self.pending.as_ref().is_some_and(|p|p.candidate.is_none())
+    }
     pub fn active(&self) -> bool {
         self.pending.is_some()
     }

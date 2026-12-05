@@ -95,6 +95,10 @@ mod car_environment;
 mod umbrella_picture;
 #[cfg(target_arch="wasm32")]
 mod umbrellas;
+#[cfg(target_arch="wasm32")]
+mod spray;
+#[cfg(target_arch="wasm32")]
+mod mist;
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use anyhow::{Result, anyhow, ensure};

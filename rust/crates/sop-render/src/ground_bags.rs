@@ -245,6 +245,8 @@ pub fn source_gpu_bytes(source:&PreparedParts)->usize{
     (0..8).map(|slot|{let mesh=source.bag_picture(COLOURS[slot%4],if slot<4{BagPose::Ground}else{BagPose::Foot});mesh.vertices().len()*40+mesh.indices().len()*4}).sum::<usize>()+(MAX_INSTANCES+1)*64
 }
 impl ReadyGroundBags {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.instances.size()}
     pub fn owns(&self, s: &PreparedParts) -> bool {
         std::ptr::eq(
             self.source.bag(CourierColour::Pink),

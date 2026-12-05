@@ -802,6 +802,14 @@ The metro ride uses its overhead cutaway camera.
   sooner, the job's too until its next stop. On foot the card only says where you're
   headed. `node scripts/check-satnav.mjs` checks the routing offline on the real map;
   in the test API, `t.nav()` reads the way shown and `t.navTo(lat, lon)` picks a spot.
+- **Native place search.** In the Native game, open the map with N and press F.
+  Type a street name (accents are optional), or paste coordinates/a map link with
+  Ctrl+V on Windows. Arrow keys select a result; Enter chooses it, or explicitly
+  looks up an address online when no result is selected. Confirm on the map to
+  start directions. Typing searches the shipped names offline. This is a Native
+  adaptation of the browser developer lookup, not the browser start-map UI.
+  `--geocoding-endpoint=URL` selects an alternative HTTP(S) search provider without
+  changing saves or rebuilding; see [Native map search](rust-native-map-search.md).
 - **Walking directions.** In first person, open the map with N, choose a spot and
   select **Walk here**. The minimap traces a route along the pedestrian network,
   including paths, passages and stairs. The directions card shows the next turn.

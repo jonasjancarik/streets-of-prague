@@ -220,6 +220,8 @@ impl<S: Storage> Settings<S> {
         if self.ambient_pending!=Some(level){return;}self.ambient_pending=None;self.ambient_refused = !accepted;
         if accepted{self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:None,ao:Some(level)}));}
     }
+    /// Source WEATHER_DETAIL follows canonical cached Global Look.
+    pub fn weather_detail(&self)->bool{self.prefs.graphics.look()}
     pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
     fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s.motion_blur=self.motion_ready;s.ambient=self.glow_ready&&self.ambient_asked.is_none()&&self.ambient_pending.is_none();s}
     /// The host's passing-traffic outcome of this render frame. Display

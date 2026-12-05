@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join,resolve } from 'node:path';
+import {NAGA,NAGA_LICENSES,NAGA_EVIDENCE} from './rust-vendored-naga.mjs';
 import { closure, LIMITS, lockChecksums, planNotices, writeNotices } from './rust-windows-notices.mjs';
 import { parseFeatureSelection } from './cargo-feature-selection.mjs';
 import { dependencyNoticesIdentity } from './rust-package-windows.mjs';
@@ -137,4 +138,71 @@ test('feature metadata drives a versioned notice closure and package proof; stal
   assert.throws(()=>planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace,selected),/not activated/);
   const legacy=f.plan();assert.equal(legacy.manifest.schema,'sop-windows-dependency-notices/1');
   assert(!('feature_proof' in legacy.manifest),'old schema remains unchanged');
+});
+
+function vendoredFixture(t){
+  const f=fixture(t),dir=join(f.workspace,'vendor','naga');
+  cpSync(resolve(import.meta.dirname,'../rust/vendor/naga'),dir,{recursive:true});
+  const p={id:`path+file://${dir}#naga@30.0.2`,name:NAGA.name,version:NAGA.version,source:null,
+    manifest_path:join(dir,'Cargo.toml'),license:NAGA.license,license_file:null,targets:[{kind:['lib']}]};
+  f.metadata.packages.push(p);f.metadata.resolve.nodes.push({id:p.id,deps:[]});
+  f.metadata.resolve.nodes.find(n=>n.id===f.metadata.workspace_members[0]).deps.push({pkg:p.id,dep_kinds:[{kind:null,target:null}]});
+  f.lock=Buffer.concat([f.lock,Buffer.from('\n[[package]]\nname = "naga"\nversion = "30.0.2"\n')]);
+  f.plan=()=>planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace);
+  return Object.assign(f,{naga:p,vendor:dir});
+}
+function packagedFiles(plan,lock){return [...plan.files.map(f=>({rel:f.path,bytes:f.data})),
+  {rel:'INDEX.txt',bytes:Buffer.from(plan.index+'\n')},{rel:'Cargo.lock',bytes:lock},
+  {rel:'notices-manifest.json',bytes:Buffer.from(JSON.stringify(plan.manifest))}];}
+
+test('actual pinned Naga notices and patch evidence survive collection and portable package identity',t=>{
+  const f=vendoredFixture(t),plan=f.plan(),naga=plan.manifest.third_party_crates.find(p=>p.name==='naga');
+  assert.equal(plan.manifest.schema,'sop-windows-dependency-notices/3');
+  assert.equal(naga.source,'vendored');assert.equal(naga.lock_checksum_sha256,null);
+  assert.equal(naga.provenance.verified_source_files,156);assert.equal(naga.provenance.modified_files.length,1);
+  assert.equal(naga.provenance.modified_files[0].path,'src/back/glsl/writer.rs');
+  assert.deepEqual(naga.texts.map(t=>t.path),NAGA_LICENSES.map(n=>'crates/naga-30.0.2/'+n));
+  assert.deepEqual(naga.provenance.evidence.map(t=>t.path),NAGA_EVIDENCE.map(n=>'crates/naga-30.0.2/'+n));
+  assert.equal(plan.manifest.totals.registry_crates,4);assert.equal(plan.manifest.totals.vendored_crates,1);
+  const identity=dependencyNoticesIdentity(packagedFiles(plan,f.lock));
+  assert.equal(identity.registryCrates,4);assert.equal(identity.vendoredCrates,1);
+  assert.deepEqual(identity.vendoredSources[0],{name:NAGA.name,version:NAGA.version,provenance:naga.provenance});
+  const output=join(f.root,'notices');writeNotices(plan,output);
+  for(const name of [...NAGA_LICENSES,...NAGA_EVIDENCE])assert.deepEqual(readFileSync(join(output,'crates/naga-30.0.2',name)),readFileSync(join(f.vendor,name)));
+  assert(!JSON.stringify(plan.manifest).includes(f.root));
+  assert(plan.index.includes('Vendored: rust/vendor/naga'));assert(plan.index.includes('RAW_DEPTH.patch'));
+  // The checked provenance authenticates CRLF and LF; output remains verbatim.
+  const original=readFileSync(join(f.vendor,'LOCAL_CHANGES.md'));
+  writeFileSync(join(f.vendor,'LOCAL_CHANGES.md'),original.toString('utf8').replaceAll('\r\n','\n'));
+  const lf=f.plan(),lfnaga=lf.manifest.third_party_crates.find(p=>p.name==='naga');
+  assert.equal(lfnaga.provenance.source_tree_sha256_lf,naga.provenance.source_tree_sha256_lf);
+  assert(dependencyNoticesIdentity(packagedFiles(lf,f.lock)).vendoredSources.length===1);
+});
+
+test('vendored Naga rejects arbitrary paths, identities, sources and changed authenticated evidence',t=>{
+  const f=vendoredFixture(t),p=f.naga;
+  for(const [key,value]of [['name','private-local'],['version','30.0.3'],['license','MIT'],['manifest_path',join(f.root,'private','Cargo.toml')],['source','git+https://token@private.invalid/naga']]){
+    const old=p[key];p[key]=value;assert.throws(f.plan,/vendored Naga|crates.io/i);p[key]=old;
+  }
+  for(const name of ['UPSTREAM_SOURCE.json','LOCAL_CHANGES.md','RAW_DEPTH.patch','LICENSE.MIT','src/back/glsl/writer.rs']){
+    const path=join(f.vendor,name),bytes=readFileSync(path);writeFileSync(path,Buffer.concat([bytes,Buffer.from('changed')]));
+    assert.throws(f.plan,/authentication differs/);writeFileSync(path,bytes);
+  }
+  const lock=f.lock;f.lock=Buffer.concat([lock,Buffer.from('source = "registry+https://private.invalid"\n')]);
+  assert.throws(f.plan,/captured Cargo.lock/);f.lock=lock;
+  writeFileSync(join(f.vendor,'extra-private.txt'),'do not distribute');assert.throws(f.plan,/Unrecorded/);
+});
+
+test('vendored Naga refuses a linked source directory and importer rechecks all copied provenance',t=>{
+  const f=vendoredFixture(t),plan=f.plan();
+  const files=()=>packagedFiles(plan,f.lock);
+  const c=plan.manifest.third_party_crates.find(p=>p.name==='naga');
+  const tree=c.provenance.source_tree_sha256_lf;c.provenance.source_tree_sha256_lf='0'.repeat(64);
+  assert.throws(()=>dependencyNoticesIdentity(files()),/provenance differs/);c.provenance.source_tree_sha256_lf=tree;
+  const patch=plan.files.find(f=>f.path.endsWith('/RAW_DEPTH.patch')),bytes=patch.data;
+  patch.data=Buffer.from('replacement patch');assert.throws(()=>dependencyNoticesIdentity(files()),/authentication differs/);patch.data=bytes;
+  c.source='crates.io';assert.throws(()=>dependencyNoticesIdentity(files()),/fields differ/);c.source='vendored';
+  const moved=join(f.root,'original-naga-src');renameSync(join(f.vendor,'src'),moved);
+  symlinkSync(moved,join(f.vendor,'src'),process.platform==='win32'?'junction':'dir');
+  assert.throws(f.plan,/link refused|link\/nonregular/);
 });

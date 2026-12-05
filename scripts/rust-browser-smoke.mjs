@@ -12,12 +12,13 @@ import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {observeSettings,observeDrivingPost} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
 import {observeTraffic,preflightPeople,approachSourceOriginal} from './rust-browser-traffic-check.mjs';
-import {umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
+import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
-assert(args.every(a=>a==='--traffic'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned)=.+$/.test(a)));
+assert(args.every(a=>a==='--traffic'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||/^--(?:assets|port|owned)=.+$/.test(a)));
 
 assert(!args.includes('--traffic')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'traffic requires the actual joint Source profile');
+assert(!args.includes('--spray')||args.includes('--precipitation'),'spray extends the existing real precipitation route');
 assert(!args.includes('--precipitation')||['--source-world','--materials'].every(a=>args.includes(a)),'precipitation requires the actual Source HDR weather consumer');
 assert(!args.includes('--owned-van')||!['--gamepad','--touch','--xr','--haptics'].some(a=>args.includes(a)),'saved Van observer uses the bounded ordinary keyboard route; device combinations remain their separate existing checks');
 assert(!args.includes('--owned-van')||['--source-world','--materials','--detailed','--rapier'].every(a=>args.includes(a)),'saved Van requires actual joint Source profile');
@@ -39,7 +40,7 @@ const result={passed:false,backend,correctness_only:true,performance_qualified:f
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/audio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
 if(args.includes('--traffic'))pinned.push('scripts/rust-browser-traffic-check.mjs','rust/crates/sop-web/src/traffic.rs','rust/crates/sop-web/src/traffic/take.rs','rust/crates/sop-web/src/traffic/step.rs','rust/crates/sop-web/src/traffic/prepare.rs','rust/crates/sop-web/src/traffic/assets.rs','rust/crates/sop-web/src/traffic/picture.rs','rust/crates/sop-web/src/traffic/roads.rs','rust/crates/sop-web/src/traffic/ridden.rs','rust/crates/sop-web/src/source/grounds.rs','rust/crates/sop-native/src/native_traffic.rs','rust/crates/sop-native/src/native_traffic_take.rs','rust/crates/sop-native/src/native_crowd.rs');
 if(args.includes('--materials'))pinned.push('rust/crates/sop-render/src/source_post.rs','rust/crates/sop-render/src/source_post/frame.rs','rust/shaders/source_post.wgsl','rust/crates/sop-web/src/gpu.rs','rust/crates/sop-web/src/post.rs','rust/crates/sop-web/src/settings.rs','scripts/rust-browser-settings-check.mjs');
-if(args.includes('--precipitation'))pinned.push('scripts/rust-browser-source-world-check.mjs','rust/crates/sop-app/src/precipitation_cover.rs','rust/crates/sop-render/src/precipitation.rs','rust/shaders/precipitation.wgsl','rust/crates/sop-web/src/weather.rs','rust/crates/sop-web/src/roof.rs','rust/crates/sop-web/src/source/roofs.rs');
+if(args.includes('--precipitation'))pinned.push('scripts/rust-browser-source-world-check.mjs','rust/crates/sop-app/src/precipitation_cover.rs','rust/crates/sop-render/src/precipitation.rs','rust/shaders/precipitation.wgsl','rust/crates/sop-web/src/weather.rs','rust/crates/sop-web/src/roof.rs','rust/crates/sop-web/src/source/roofs.rs','src/spray.ts','rust/crates/sop-world/src/spray.rs','rust/crates/sop-render/src/spray.rs','rust/crates/sop-render/src/spray.wgsl','rust/crates/sop-web/src/spray.rs','rust/crates/sop-web/src/mist.rs','rust/crates/sop-render/src/source_viewpoint.rs','rust/crates/sop-render/src/mist_sheets.rs','rust/shaders/mist_sheets.wgsl');
 if(args.includes('--owned-van')||ordinary)pinned.push('scripts/rust-browser-saved-van-check.mjs','scripts/rust-sedan-smoke.mjs','rust/assets/near-traffic-v1.json','rust/assets/near-traffic-v1.bin.gz','rust/crates/sop-app/src/road/native_player_vehicle.rs','rust/crates/sop-app/src/road/native_player_cabin.rs','rust/crates/sop-app/src/road/native_motion.rs','rust/crates/sop-app/src/persistence/four_wheel.rs','rust/crates/sop-web/src/van.rs','rust/crates/sop-web/src/session.rs','rust/crates/sop-render/src/road_pose.rs','rust/crates/sop-render/src/capabilities.rs','rust/crates/sop-render/src/lib.rs','rust/crates/sop-render/src/city_cars/near.rs');
 if(args.includes('--audio'))pinned.push('public/audio/bump-door.m4a','public/audio/footfalls.wav',...['crash-car-1','crash-car-2','crash-car-3','crash-mid','crash-heavy','crash-metal','crash-plastic','bump-1','bump-2','bump-3','body-1','body-2'].map(n=>'public/audio/'+n+'.m4a'),'rust/crates/sop-web/src/audio.rs','rust/crates/sop-web/src/foreground_audio.rs','rust/crates/sop-web/src/foreground_audio/crash.rs','rust/crates/sop-web/src/foreground_audio/recordings.rs','rust/crates/sop-native/src/audio/foreground.rs','rust/crates/sop-native/src/audio/crash/control.rs','rust/crates/sop-native/src/audio/crash/dsp.rs','rust/crates/sop-native/src/audio/crash/recipe.rs','rust/crates/sop-world/src/sound_surface/tyre.rs',
  ...['crowd','crowd2','traffic','night','blackbird','garden','morning'].map(n=>'public/audio/amb-'+n+'.m4a'),'rust/crates/sop-web/src/world_audio.rs','rust/crates/sop-web/src/settings.rs','rust/crates/sop-web/src/foreground_audio/mixer.rs','rust/crates/sop-native/src/audio/weather.rs','rust/crates/sop-native/src/audio/mixer/queue.rs',
@@ -150,7 +151,7 @@ async function observeHorn(page,record){
   retained_bytes:vu.retained_bytes,muted_last:m.s.audio.player_horn.last};
 }
 async function observeFeet(page,record){
- await page.evaluate(()=>{__rust.pause(false);__rust.view('eye');__rust.step(1);});
+ await page.evaluate(async ()=>{__rust.pause(false);__rust.view('eye');await __rust.step(1);});
  const b=await both(page);await page.evaluate(()=>__rust.resume());
  await page.keyboard.down('KeyW');await page.waitForTimeout(900);await page.keyboard.press('Space');await page.waitForTimeout(900);await page.keyboard.up('KeyW');await page.waitForTimeout(250);
  const l=await both(page);await page.evaluate(()=>__rust.step(1));record('eye-walk-real-frames',l.s);
@@ -165,7 +166,7 @@ async function observeFeet(page,record){
  await page.keyboard.down('KeyW');await page.waitForTimeout(700);await page.keyboard.up('KeyW');
  const mu=await both(page);await page.evaluate(()=>__rust.step(1));
  assert(mu.s.first_person.contacts>m.s.first_person.contacts&&mu.s.audio.feet.calls===m.s.audio.feet.calls&&mu.a.voices===0,'muted gait must advance without footfall calls');
- await page.keyboard.press('KeyM');await page.evaluate(()=>{__rust.view('third');__rust.step(1);});
+ await page.keyboard.press('KeyM');await page.evaluate(async ()=>{__rust.view('third');await __rust.step(1);});
  return {contacts:l.s.first_person.contacts-b.s.first_person.contacts,calls:added,recipes:played,landings:recent.filter(r=>r.kind==='land').length,
   footing:[...new Set(recent.map(r=>r.footing||r.world_error))],shelter:feet.shelter,shelter_error:feet.shelter_error,muted_contacts:mu.s.first_person.contacts-m.s.first_person.contacts};
 }
@@ -341,7 +342,7 @@ async function observeRain(page,record){
  for(const k of ['left','left'])st=await page.evaluate(k=>__rust.settings.key(k),k);
  assert.equal(st.weather.choice,'clear');st=await page.evaluate(()=>__rust.settings.page('main'));
  st=await page.evaluate(()=>__rust.settings.back());assert(!st.open);
- await page.evaluate(()=>{__rust.pause(false);__rust.step(1);});
+ await page.evaluate(async ()=>{__rust.pause(false);await __rust.step(1);});
  return {conditions:c,choice:'rain',weather:r.s.weather,submissions:ws.submissions-r0.s.audio.synth.weather.submissions,
   weather_blocks:r.a.foreground.weatherBlocks-r0.a.foreground.weatherBlocks,peak:r.a.foreground.weatherPeak,pause_held:true,mute_held:true,restored:'clear'};
 }
@@ -404,7 +405,7 @@ try{
   if(args.includes('--source-world'))assert(f.prepare?.ok&&f.layout?.rate===44100&&f.layout.channels===10,JSON.stringify(f));else assert(/Source tile cache/.test(f.prepare?.error||''),JSON.stringify(f));
   result.audio_prepare=f;
  }
- if(args.includes('--traffic'))await approachSourceOriginal(page,record);else record('approach-car',await page.evaluate(()=>{__rust.step(24,{throttle:1});return __rust.step(20);}));
+ if(args.includes('--traffic'))await approachSourceOriginal(page,record);else record('approach-car',await page.evaluate(async ()=>{await __rust.step(24,{throttle:1});return __rust.step(20);}));
  if(args.includes('--gamepad'))await pad(1<<2);else assert(await page.evaluate(()=>__rust.interact()),'ordinary E did not select the real car');
  const entered=record('entered',await page.evaluate(()=>__rust.step(180)));assert(entered.game.driving);
  if(args.includes('--traffic')){const raw=await page.evaluate(()=>__rust.saveSlot('hand:browser-source-original',1700000000000));const car=JSON.parse(raw).car;assert(car&&car.type==='hatch');assert.equal(car.paint,entered.streaming.physics.owned.original_paint);assert.equal(car.variant,entered.game.car.variant.name);result.source_original={constructor:entered.streaming.traffic.startup_stock,captured:car};}
@@ -431,7 +432,7 @@ try{
  // Keep the existing Clear driving route as its own workload, then exercise
  // Rain through ordinary controls and subsequent save/recovery. The combined
  // wet-turn failure1796483663639-26140 remains separate vehicle evidence.
- if(args.includes('--precipitation'))result.precipitation_begin=await preparePrecipitation(page,record);
+ if(args.includes('--precipitation')){result.precipitation_begin=await preparePrecipitation(page,record);if(args.includes('--spray'))result.tyre_spray=await observeWetSpray(page,out,record);}
  if(args.includes('--haptics')){
   // Substitute only optional device endpoints; shared Rust produces the real
   // driven impact. Keep one unresolved effect so pause/disable must cancel it.
@@ -446,7 +447,7 @@ try{
   const baseline=await page.evaluate(()=>__rust.hapticsStatus());assert(baseline.on&&baseline.playing);
   let impact;
   for(let n=0;n<150;n++){
-   impact=await page.evaluate(()=>({state:__rust.step(12,{throttle:1}),haptics:__rust.hapticsStatus(),device:__hapticProbe}));
+   impact=await page.evaluate(async ()=>({state:await __rust.step(12,{throttle:1}),haptics:__rust.hapticsStatus(),device:__hapticProbe}));
    if(impact.haptics.events>baseline.events)break;
   }
   assert(impact.haptics.events>baseline.events&&impact.device.effects.length>0,'ordinary controlled impact did not reach browser haptics');
@@ -461,7 +462,7 @@ try{
   assert(!pausedFeedback.status.playing&&pausedFeedback.status.devices.pending===0&&pausedFeedback.resets>0,'pause retained actual host effect ownership');
   await page.locator('#haptics').click();assert.equal(await page.locator('#haptics').getAttribute('aria-pressed'),'false');
   assert.equal(await page.evaluate(()=>localStorage.getItem('haptics')),'off');
-  await page.locator('#haptics').click();await page.evaluate(()=>{__rust.pause(false);__rust.step(1);});
+  await page.locator('#haptics').click();await page.evaluate(async ()=>{__rust.pause(false);await __rust.step(1);});
   result.haptics={impact:record('actual-impact-feedback',impact.state),device:impact.device,pause:pausedFeedback,hardware_qualified:false,scope:'Real shared Rust driven collision through actual browser host; synthetic optional phone/standard-device endpoints, pause cancellation and persisted preference. Physical phone/controller/XR/legacy pulse remain unqualified.'};
  }
  if(args.includes('--gamepad'))await pad(1);
@@ -487,7 +488,7 @@ try{
  // Reload the actual occupied slot capture so road recovery qualifies a real
  // current body/model, not merely an installed empty family after that reset.
  if((ordinary||args.includes('--owned-van'))&&args.includes('--recovery')&&carSave){await page.evaluate(raw=>__rust.importSource(raw),carSave);record('saved-road-restored-before-recovery',await page.evaluate(()=>__rust.step(1)));}
- for(const view of ['eye','third','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},view);await page.screenshot({path:join(out,view+'.png')});}
+ for(const view of ['eye','third','overhead']){await page.evaluate(async v=>{__rust.view(v);await __rust.step(1);},view);await page.screenshot({path:join(out,view+'.png')});}
  if((ordinary||args.includes('--owned-van'))&&args.includes('--recovery')){
   const live=await page.evaluate(()=>{__rust.view('third');return __rust.step(1);});
   assert(live.streaming.physics.owned?.live&&live.streaming.physics.r2.owned_four_wheel,'road recovery requires actual current owner/body');
@@ -512,7 +513,10 @@ try{
   await page.evaluate(async()=>await __rust.recoverGraphics());
   const recreated=record('paused-device-recreated',await page.evaluate(()=>__rust.step(1)));
   assert(recreated.graphics.ready&&!recreated.graphics.lost);assert.equal(recreated.graphics.generation,before.graphics.generation+1);
+  if(recreated.streaming){assert.equal(recreated.streaming.actor_gpu_loan,recreated.streaming.actor_gpu_bytes+recreated.streaming.actor_queue_bytes);assert.equal(recreated.streaming.actor_queue_bytes,before.streaming.actor_queue_bytes,'recovery changed the actual same actor packet bank');assert(!recreated.streaming.actor_queue_pending,'recovery step returned before actor Queue completion');}
   assert.deepEqual(recreated.game,before.game);assert.deepEqual(recreated.progress,before.progress);
+  if(before.mist){const a=mist(before),b=mist(recreated,true);assert.deepEqual(b,a,"paused recovery changed Source mist view/phase/owner/loan");result.mist_recovered=b;}
+  if(before.spray?.requested){const a=spray(before),b=spray(recreated);assert.equal(b.hash,a.hash);assert.equal(b.epoch,a.epoch);assert.equal(b.time,a.time);assert.equal(b.sequence,a.sequence);assert.equal(b.cpu,a.cpu);result.spray_recovered=b;}
   if(before.umbrellas?.requested){const a=umbrellas(before,true),b=umbrellas(recreated,true);assert.equal(b.hash,a.hash);assert.equal(b.epoch,a.epoch);assert.equal(b.cpu,a.cpu);result.umbrellas_recovered=b;}
   if(args.includes('--rapier'))assert.deepEqual(recreated.streaming.physics,before.streaming.physics,'GPU recovery changed the actual CPU Scene/epoch/body');
   if(ordinary||args.includes('--owned-van')){assert(recreated.saved_road_gpu_ready,'same current road GPU bank absent after recovery');assert.equal(recreated.source_materials.road_transport,before.source_materials.road_transport);assert.equal(recreated.source_materials.road_pose_texture_bytes,before.source_materials.road_pose_texture_bytes);}
@@ -529,7 +533,7 @@ try{
   });
   await page.waitForFunction(()=>__rust.contextStatus().lost,null,{timeout:10000});
   assert(await page.evaluate(()=>__contextProbe.prevented),'context loss did not opt into browser restoration');
-  assert(await page.evaluate(()=>{try{__rust.step(1,{throttle:1});return false;}catch{return true;}}),'lost context allowed movement');
+  assert(await page.evaluate(async ()=>{try{await __rust.step(1,{throttle:1});return false;}catch{return true;}}),'lost context allowed movement');
   assert.deepEqual((await page.evaluate(()=>__rust.status())).game,held.state.game);
   {const a=await page.evaluate(()=>__rust.audioStatus());assert.equal(a.voices,0);assert.equal(a.foreground.blocks_in_flight,0,'graphics loss retained engine blocks');}
   await page.evaluate(()=>__contextProbe.ext.restoreContext());

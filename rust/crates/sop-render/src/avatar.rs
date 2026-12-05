@@ -321,6 +321,8 @@ pub struct ReadyAvatar {
     pub preparation_chain_bytes: u64,
 }
 impl ReadyAvatar {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.pose.size()}
     pub fn owns(&self, source: &AvatarSource) -> bool {
         source.owns(&self.owner)
     }

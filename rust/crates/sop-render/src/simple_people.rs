@@ -238,6 +238,8 @@ pub struct ReadySimplePeople {
 pub const CPU_CAPACITY_BYTES:usize=size_of::<ReadySimplePeople>()+MAX_INSTANCES*(8+size_of::<Packed>());
 pub fn source_gpu_bytes(parts:&PreparedFigureParts)->usize{parts.parts().len()*4+MAX_INSTANCES*INSTANCE_BYTES}
 impl ReadySimplePeople {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.instances.size()}
     pub fn owns(&self, m: &Model) -> bool {
         m.owns(&self.owner)
     }
