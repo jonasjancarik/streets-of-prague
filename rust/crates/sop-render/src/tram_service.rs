@@ -627,10 +627,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source tram moving parts/materials"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
-            });
+            },self.shadow_quality());
         let opaque = pipeline(self, &module, &layout, scene.sample_count(), false, false);
         let glass = pipeline(self, &module, &layout, scene.sample_count(), true, false);
         let fleet = pipeline(self, &module, &layout, scene.sample_count(), false, true);

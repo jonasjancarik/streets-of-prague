@@ -142,6 +142,7 @@ pub struct ReadyNativeStone {
     pub(crate) token: Arc<()>,
     pub(crate) transform_layout: wgpu::BindGroupLayout,
     samples: u32,
+    shadow_quality:crate::shadow_quality::Quality,
     owner: Arc<()>,
     shared: Arc<()>,
     loss: DeviceLossState,
@@ -154,6 +155,7 @@ pub struct ReadyNativeStone {
     _samplers: [wgpu::Sampler; 2],
 }
 impl ReadyNativeStone {
+    pub(crate) fn shadow_quality(&self)->crate::shadow_quality::Quality{self.shadow_quality}
     /// Called cold before activation; group3 is the exact installed atmosphere
     /// layout/token. Shared textures are referenced, never copied or counted twice.
     #[allow(clippy::too_many_arguments)]
@@ -197,6 +199,23 @@ impl ReadyNativeStone {
         plaster: ReadyPlaster,
         initial: &NativeStoneFrame,
         samples: u32,
+    ) -> Result<Self> {
+        Self::prepare_with_samples_and_quality(adapter,device,queue,owner,loss,camera_layout,shared_layout,shared_token,plaster,initial,samples,Default::default()).await
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub async fn prepare_with_samples_and_quality(
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        owner: &Arc<()>,
+        loss: &DeviceLossState,
+        camera_layout: &wgpu::BindGroupLayout,
+        shared_layout: &wgpu::BindGroupLayout,
+        shared_token: &Arc<()>,
+        plaster: ReadyPlaster,
+        initial: &NativeStoneFrame,
+        samples: u32,
+        shadow_quality:crate::shadow_quality::Quality,
     ) -> Result<Self> {
         super::source_scene::validate_multisample_formats(
             adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float),
@@ -286,10 +305,10 @@ impl ReadyNativeStone {
             ],
             immediate_size: 0,
         });
-        let shader = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create_with_quality(device, wgpu::ShaderModuleDescriptor {
             label: Some("native source stone Lambert"),
             source: wgpu::ShaderSource::Wgsl(sun_shader().into()),
-        });
+        },shadow_quality);
         let a0 = [
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x3,
@@ -388,7 +407,7 @@ impl ReadyNativeStone {
         Ok(Self {
             token: Arc::new(()),
             transform_layout,
-            samples,
+            samples,shadow_quality,
             owner: owner.clone(),
             shared: shared_token.clone(),
             loss: loss.clone(),

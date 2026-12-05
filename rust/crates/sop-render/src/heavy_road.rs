@@ -529,10 +529,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source heavy bodies/doors/dents/cab"),
                 source: wgpu::ShaderSource::Wgsl(source_shader.into()),
-            });
+            },self.shadow_quality());
         let opaque = pipeline(
             self,
             &module,

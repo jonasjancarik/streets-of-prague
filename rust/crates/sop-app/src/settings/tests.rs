@@ -326,7 +326,7 @@ fn graphics_messages_say_what_the_host_actually_does() {
     assert_eq!(note(&mut p, d), "GRAPHICS LEVELS ARE NOT IN THIS GAME YET");
     assert_eq!(
         note(&mut p, custom),
-        "ONLY GLOW AND AO OF CUSTOM APPLY HERE YET"
+        "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET"
     );
     assert_eq!(
         p.rows(snap())[FIRST_ROW],

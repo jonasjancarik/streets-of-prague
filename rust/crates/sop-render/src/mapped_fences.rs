@@ -287,10 +287,10 @@ impl crate::Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source fence/hedge light and depth"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
-            });
+            },self.shadow_quality());
         let frame = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Source fence season/weather/sway"),
             size: 48,

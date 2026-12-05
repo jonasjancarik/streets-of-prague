@@ -299,10 +299,10 @@ impl crate::Renderer {
                 immediate_size: 0,
             });
         let code = crate::source_mirror::ground_shader(&shader()?)?;
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source asphalt Lambert scan/weather"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
-            });
+            },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
         let pipeline = [0, 1, 2, 3, 4, 5].map(|i| {
             let double = i % 2 == 1;

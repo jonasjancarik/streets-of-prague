@@ -295,10 +295,10 @@ impl crate::Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("authored static landmark Lambert atlas"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
-            });
+            },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2];
         let make_pipeline = |cull_mode| {
             self.device

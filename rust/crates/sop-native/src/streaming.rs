@@ -4,7 +4,7 @@ use crate::{
     assets::Assets,
     profiling::{Trace, TrackedAssets},
 };
-use anyhow::Result;
+use anyhow::{Context,Result};
 use sop_core::play::Ground;
 use sop_render::Renderer;
 use sop_world::{
@@ -44,7 +44,7 @@ struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,he
 const POLE_NATIVE_BYTES:usize=std::mem::size_of::<crate::native_wire_poles::State>()+std::mem::size_of::<crate::native_lamp_posts::State>();
 #[cfg(not(feature="rapier-physics"))]
 const POLE_NATIVE_BYTES:usize=0;
-const CPU_ADMISSION_BYTES:usize=crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
+const CPU_ADMISSION_BYTES:usize=sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
@@ -450,6 +450,12 @@ impl Streaming {
     pub fn new_with_physics_mode(
         seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,r2:bool,
     )->Result<Self> {
+        Self::new_with_shadow_quality(seed,location,facade_cache,trace,physics,r2,Default::default())
+    }
+    pub fn new_with_shadow_quality(
+        seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,r2:bool,quality:sop_render::shadow_quality::Quality,
+    )->Result<Self> {
+        quality.validate()?;
         anyhow::ensure!(!r2||physics,"R2 Scene reservation requires physics");
         let shell_request=if seed.shell_requested{sop_world::building_shell::Request::Requested}else{Default::default()};let standing_request=seed.world.standing_request;let land_use_request=seed.world.land_use_request;let mapped_fences_request=seed.world.mapped_fences_request;let static_tram_request=seed.world.static_tram_request;
         let index = seed.world.index.clone();
@@ -466,7 +472,7 @@ impl Streaming {
             cpu_bytes: cpu_budget(r2),
             // Prepaid independent post actor buffers; tile GPU budget remains
             // a tile cache envelope, not an all-renderer memory guarantee.
-            gpu_bytes: 512 * 1024 * 1024 - sop_render::mapped_water::QUALITY_GPU_ALLOWANCE_BYTES as usize - sop_render::charles_stone::GPU_ALLOWANCE_BYTES as usize - sop_render::charles_statues::GPU_ALLOWANCE_BYTES as usize - sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize - sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize - sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize - sop_render::spray::GPU_ALLOWANCE_BYTES as usize - sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize - sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize - sop_render::lamp_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::sun_shadows::GPU_ALLOWANCE_BYTES as usize - sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize-sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize,
+            gpu_bytes: (512usize * 1024 * 1024).checked_sub(sop_render::mapped_water::QUALITY_GPU_ALLOWANCE_BYTES as usize + sop_render::charles_stone::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_statues::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize + sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize + sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize + sop_render::spray::GPU_ALLOWANCE_BYTES as usize + sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize + sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize + usize::try_from(quality.gpu_allowance_bytes()).context("Source shadow GPU invoice")? + sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize + sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize).context("Source shadow/current world GPU envelope")?,
         })?;
         let cpu_admission_charge=Arc::new(cache.reserve_temporary_cpu(CPU_ADMISSION_BYTES).ok_or_else(||anyhow::anyhow!("tile CPU admission metadata exceeds cache budget"))?);
         let map_scope=if physics {

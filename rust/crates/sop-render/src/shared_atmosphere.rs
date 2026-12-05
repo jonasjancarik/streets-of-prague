@@ -312,10 +312,11 @@ pub struct ReadyAtmosphere {
 }
 impl ReadyAtmosphere {
     pub const fn bytes(&self) -> AtmosphereBytes {
-        AtmosphereBytes::SOURCE
+        AtmosphereBytes { sun_shadows:self.sun_shadows.size as u64*self.sun_shadows.size as u64*4+4,
+            lamps:crate::shadow_quality::lamp_texture_bytes(self.lamps.size),..AtmosphereBytes::SOURCE }
     }
     pub const fn preparation_upload_bytes(&self) -> u64 {
-        AtmosphereBytes::SOURCE.total()
+        self.bytes().total()
     }
     pub(super) fn check(&self, owner: &Arc<()>, light: &Arc<()>) -> Result<()> {
         ensure!(
@@ -497,6 +498,7 @@ impl Renderer {
             _textures: [bank, noise],lamps,sun_shadows,_point_sampler:point_sampler,
         })
     }
+    pub fn shadow_map_sizes(&self)->Option<[u32;2]>{self.shared_atmosphere.as_ref().map(|a|[a.sun_shadows.size,a.lamps.size])}
     pub fn install_atmosphere(&mut self, ready: ReadyAtmosphere) -> Result<()> {
         let generation = self.next_source_generation()?;
         let light = self

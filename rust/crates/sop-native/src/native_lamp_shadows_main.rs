@@ -53,7 +53,7 @@ impl App {
             source.survey.owns(&mvp.world.index),
             "Source lamp blockers current map"
         );
-        let level = self.options.lamp_shadows;
+        let level = self.options.lamp_shadows.unwrap_or(self.graphics_settings.inputs().cars);
         state.begin(self.scene_epoch, &mvp.world.index, level)?;
         let active = level > 0 && self.lighting_state.is_some_and(|s| s.dark > 0.005);
         if active {

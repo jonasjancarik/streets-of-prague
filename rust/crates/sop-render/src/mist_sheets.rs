@@ -142,10 +142,10 @@ impl Ready {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source mist sheets"),
             source: wgpu::ShaderSource::Wgsl(WGSL.into()),
-        });
+        },r.shadow_quality());
         let pipeline = r
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {

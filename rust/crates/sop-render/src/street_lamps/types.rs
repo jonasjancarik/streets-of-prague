@@ -33,6 +33,7 @@ pub struct Uniform {
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
     pub(crate) uniform: Uniform,
+    pub(crate) map_size:u32,
     pub(crate) close_ms:f64,
     pub(crate) close_epoch:u32,
     pub(crate) close_rows:[u32;3],
@@ -51,12 +52,12 @@ impl Input {
     }
     pub fn with_shadows(mut self, level: u8, eye: Option<([f64; 3], [f64; 2])>) -> Result<Self> {
         ensure!(level <= 3, "Source lamplight tier");
-        let texel = 2. / self.uniform.box_xz[2].min(self.uniform.box_xz[3]) / SIZE as f32;
+        let texel = 2. / self.uniform.box_xz[2].min(self.uniform.box_xz[3]) / self.map_size as f32;
         self.uniform.shadow = [
             f32::from(level),
             1.5 * texel,
             f32::from(level >= 2),
-            1.5 * 40. / (SIZE as f32 * 0.5),
+            1.5 * 40. / (self.map_size as f32 * 0.5),
         ];
         if level >= 2
             && let Some((eye, ahead)) = eye
@@ -89,6 +90,20 @@ impl Input {
         seconds: f64,
         high: bool,
     ) -> Result<Self> {
+        Self::from_source_with_size(point,radius,overhead_box,reference,on,seconds,high,SIZE)
+    }
+    #[allow(clippy::too_many_arguments,reason="Actual Source frame and admitted texture size")]
+    pub fn from_source_with_size(
+        point: [f64; 2],
+        radius: f64,
+        overhead_box: Option<[f64; 2]>,
+        reference: f64,
+        on: f64,
+        seconds: f64,
+        high: bool,
+        map_size:u32,
+    ) -> Result<Self> {
+        ensure!(matches!(map_size,1024|2048),"Source lamp map size");
         ensure!(
             point
                 .into_iter()
@@ -105,7 +120,7 @@ impl Input {
                 .all(|n| n.is_finite() && n > 20. && n <= 4000.),
             "lamp actual map extent"
         );
-        let texel = half.map(|n| 2. * n / f64::from(SIZE));
+        let texel = half.map(|n| 2. * n / f64::from(map_size));
         // JS Math.round ties towards +infinity, including negative positions.
         let round = |n: f64| (n + 0.5).floor();
         let uniform = Uniform {
@@ -140,7 +155,7 @@ impl Input {
                 .all(|v| v.is_finite()),
             "lamp frame f32"
         );
-        Ok(Self { uniform,close_ms:0.,close_epoch:0,close_rows:[u32::MAX;3] })
+        Ok(Self { uniform,map_size,close_ms:0.,close_epoch:0,close_rows:[u32::MAX;3] })
     }
 }
 
@@ -151,6 +166,11 @@ mod tests {
     fn current_frame_keeps_integer_empty_slots_and_rejects_float_overflow() {
         let input = Input::from_source([-4191.708683119387, 2248.0276864637276], 118.85, None, 100., 0., 43200., true).unwrap();
         assert_eq!(input.uniform.selected, [-1; 4]);
+        let small=Input::from_source_with_size([-4191.708683119387,2248.0276864637276],118.85,None,100.,0.,43200.,true,1024).unwrap();
+        assert_eq!(small.map_size,1024);
+        assert_eq!(small.with_shadows(2,None).unwrap().uniform.shadow[3],2.*input.with_shadows(2,None).unwrap().uniform.shadow[3]);
+        assert!(Input::from_source_with_size([0.;2],100.,None,0.,0.,43200.,false,1536).is_err());
+
         let slots = [crate::lamp_shadows::close::Slot::default(); 3];
         assert!(input.with_shadows(3, None).unwrap().with_close(slots, None, [-1; 3], 0., 2, [u32::MAX; 3]).is_ok());
         assert!(input.with_close(slots, None, [6000, -1, -1], 0., 2, [1, u32::MAX, u32::MAX]).is_err());

@@ -185,10 +185,10 @@ impl ReadyNativeShopSigns {
             ],
             immediate_size: 0,
         });
-        let shader = crate::portable_depth::create(device, wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create_with_quality(device, wgpu::ShaderModuleDescriptor {
             label: Some("source shop_signs Lambert grain relief"),
             source: wgpu::ShaderSource::Wgsl(shader().into()),
-        });
+        },stone.shadow_quality());
         let a0 = wgpu::vertex_attr_array![0=>Float32x3,4=>Float32x3,3=>Float32x3];
         let a1 = wgpu::vertex_attr_array![1=>Float32x4,2=>Float32x4,5=>Float32];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

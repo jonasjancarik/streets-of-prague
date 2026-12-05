@@ -361,10 +361,10 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("actual police air Source shader"),
                 source: wgpu::ShaderSource::Wgsl(shader()?.into()),
-            });
+            },self.shadow_quality());
         const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32,4=>Float32,5=>Float32];
         let pipelines = std::array::from_fn(|flags| {
             crate::sun_shadows::Pipeline::new(

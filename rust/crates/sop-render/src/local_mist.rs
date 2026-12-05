@@ -309,10 +309,10 @@ impl Ready {
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create(&r.device, wgpu::ShaderModuleDescriptor {
+        let module = crate::portable_depth::create_with_quality(&r.device, wgpu::ShaderModuleDescriptor {
             label: Some("Source local volume depth/noise/lamp"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
+        },r.shadow_quality());
         const ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x3,4=>Float32];
         let pipeline = r
             .device

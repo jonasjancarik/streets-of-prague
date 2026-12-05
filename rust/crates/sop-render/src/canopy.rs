@@ -115,12 +115,12 @@ impl Renderer {
                 bind_group_layouts: &[Some(&self.camera_layout), Some(&layout)],
                 immediate_size: 0,
             });
-        let shader = crate::portable_depth::create(&self.device, wgpu::ShaderModuleDescriptor {
+        let shader = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("canopy.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(
                     include_str!("../../../shaders/canopy.wgsl").into(),
                 ),
-            });
+            },self.shadow_quality());
         let pipelines=[false,true].map(|cords|self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label:Some(if cords {"source canopy unlit cords"}else{"source canopy double-sided wing"}),layout:Some(&pipeline_layout),
             vertex:wgpu::VertexState {module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),

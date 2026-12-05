@@ -50,7 +50,16 @@ impl State {
     pub(super) const fn inputs(&self) -> &Effective {
         &self.inputs
     }
+    pub(super) fn shadows(&self) -> sop_render::shadow_quality::Quality {
+        shadow_request(self.inputs)
+    }
     fn read_inputs(&mut self, request: Result<Effective, &'static str>) {
+        let request = request.and_then(|inputs| {
+            shadow_request(inputs)
+                .validate()
+                .map(|()| inputs)
+                .map_err(|_| "Source shadow request unsupported")
+        });
         match request {
             Ok(inputs) => {
                 self.inputs = inputs;
@@ -78,6 +87,17 @@ impl State {
     }
 }
 
+fn shadow_request(inputs: Effective) -> sop_render::shadow_quality::Quality {
+    sop_render::shadow_quality::Quality {
+        sun_size: inputs.shadow_size,
+        sun_blur: inputs.shadow_blur as f32,
+        sun_every_frame: inputs.sun_every_frame,
+        lamp_size: inputs.lamp_map,
+        lamp_level: inputs.cars,
+        soft: inputs.soft_shadows,
+    }
+}
+
 /// The shared Source id to the renderer's (same three Source strings).
 fn render_reflections(r: Reflections) -> sop_render::source_mirror::Reflections {
     sop_render::source_mirror::Reflections::parse(r.as_str()).expect("the same Source ids")
@@ -87,6 +107,16 @@ fn source_reflections(r: sop_render::source_mirror::Reflections) -> Reflections 
 }
 
 impl App {
+    pub(super) fn lamp_shadow_level(&self) -> u8 {
+        self.options
+            .lamp_shadows
+            .unwrap_or(self.graphics_settings.inputs().cars)
+    }
+    pub(super) fn effective_shadow_quality(&self) -> sop_render::shadow_quality::Quality {
+        let mut q = self.graphics_settings.shadows();
+        q.lamp_level = self.lamp_shadow_level();
+        q
+    }
     /// Startup, before the device: the stored Source graphics choice goes to
     /// the owners, which initialize()/GPU recovery prepare from (Source reads
     /// these keys once at start). `--post`/`--ao` stay one-run overrides; a
@@ -170,8 +200,21 @@ impl App {
         }
         self.graphics_settings.accepted();
         let receipt = self.audio_preferences.set_graphics_custom(change);
-        self.graphics_settings
-            .read_inputs(self.audio_preferences.graphics().effective());
+        let request = self.audio_preferences.graphics().effective();
+        if request.as_ref().is_ok_and(|inputs| {
+            self.gpu.as_ref().is_some_and(|g| {
+                g.renderer.shadow_quality() != {
+                    let mut q = shadow_request(*inputs);
+                    q.lamp_level = self.options.lamp_shadows.unwrap_or(q.lamp_level);
+                    q
+                }
+            })
+        }) {
+            self.graphics_settings.input_error =
+                Some("Source resource change requires a prepared quality transaction");
+        } else {
+            self.graphics_settings.read_inputs(request);
+        }
         self.apply_motion_blur();
         Some(receipt)
     }
@@ -238,6 +281,12 @@ impl App {
             },
             "source_inputs": s.inputs,
             "source_input_error": s.input_error,
+            "shadow_request":s.shadows(),
+            "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),
+            "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),
+            "current_shadow_quality":self.gpu.as_ref().map(|g|g.renderer.shadow_quality()),
+            "shadow_level_override":self.options.lamp_shadows,
+            "shadow_live_filter_swap_ready":false,
             "whole_preset_ready": false,
             "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],
             "input_cpu_bytes": INPUT_CPU_BYTES,
