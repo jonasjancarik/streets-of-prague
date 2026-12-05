@@ -77,6 +77,9 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     while (Date.now() < until) {
       const s = await call({op: 'status'});
       const t = s.start_screen;
+      // The API listens before Mvp publication; its initial {ready:false}
+      // is preparation, not a closed start screen or a player choice.
+      if (!t && s.ready === false) { await sleep(50); continue; }
       assert(t?.open && t.phase === 'choosing', `${label}: start screen closed before a choice`);
       assert(t.holds && s.game.paused, `${label}: start screen lost the pause`);
       if (t.saved !== 'reading' && s.ready && s.graphics?.ready && !s.graphics.initializing) return s;
