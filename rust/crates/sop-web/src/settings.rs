@@ -281,7 +281,7 @@ impl<S: Storage> Settings<S> {
         ])
     }
     /// Settings > Game rows for the current Core Weather choice. `drawn`: the
-    /// host draws falling rain/snow (the browser does not yet).
+    /// host has the genuine admitted falling rain/snow bank.
     pub fn game_items(&self, choice: weather::Choice, drawn: bool) -> serde_json::Value {
         weather::items(choice, drawn, self.prefs.lang)
     }

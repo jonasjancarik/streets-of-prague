@@ -283,12 +283,10 @@ ordinary Source control changes it.
   Load applies Source `begin(fixed ? kind : automatic(kind), clock.t, false)`
   and then `fixed`, which settles the wet street or snow cover. Live following
   is never saved. A failed import keeps the live state.
-- **Not drawn yet (remaining presentation).** The browser has no falling
-  rain/snow particle pass (native `with_precipitation` and its 36x36 exposure
-  cover), no local mist banks or volumes, and no umbrellas, spray or chimney
-  smoke. Rain and snow are heard, and they wet, whiten and change grip, but
-  they are not seen falling. The Game page note says so for Changing, Rain,
-  Thunderstorm and Snow. Snow footfalls with `cover > 0.48` use the browser
+- **Rain/snow presentation.** The opt-in Source material profile now requests
+  the same retained native `with_precipitation` bank and 36x36 exposure cover.
+  Plain Source/B1 keep the explicit missing-particle note. Default/local mist,
+  umbrellas, spray and chimney smoke remain required browser consumers. Snow footfalls with `cover > 0.48` use the browser
   precipitation top (see "Browser roof exposure and shelter" below) and stay
   `Missing(Exposure)` wherever it is not ready. They are never guessed.
 
@@ -428,8 +426,8 @@ CPU evidence is in `.codex-attachments/world-audio` (`run.cjs web|clippy|test`).
 
 Snow footfall exposure and the weather/ambience shelter latch now read the
 World's own prepared roofs instead of an unconditional `Missing`. The adapter
-is `sop-web/src/audio.rs` (`roof`, `precipitation_top`, `roof_revision`,
-`footing`). It builds no roofs and no geometry.
+is `sop-web/src/roof.rs` (`roof`, `precipitation_top`, `roof_revision`), shared
+with `audio.rs::footing`. It builds no roofs and no geometry.
 
 - **Roof cohort.** As native `precipitation_roof`, the roof over a point is
   the highest top in the 3x3 home-tile neighbourhood
@@ -501,3 +499,66 @@ acceptance; it does not qualify wider browser gameplay, mobile or performance.
 keeping this B1 profile as default. See [ownership, resource admission and the
 ordinary boundary scenario](rust-browser-source-world.md). Full native content,
 Rapier and browser device qualification remain required.
+
+### Browser retained rain and snow (pending device acceptance)
+
+`materials=source` prepares the authentic rain/snow bank. The existing Settings >
+Game > Weather chips select the one Core weather, saved with the game. Particle
+phase advances only with accepted unpaused fixed steps, independently of gameplay
+randomness; pause and GPU recovery retain it. Native selectors, lightning and
+forecast scheduling stay local. The exact native cover implementation is now
+`sop_app::precipitation_cover::State`, with the native adapter delegating to it.
+
+Street rain/snow requires the complete actual snapped72m square, finite ground
+and every deck plus the Source3x3 roof cohort. Unknown data never becomes an empty
+roof. Current same-map/tile/Shell/roof-ready World owners are preferred. Up to16
+CPU-only donors cover the real edge/corner union without increasing the9 render
+pages or10 relief slots. These donors use the existing TileJob, consume only a
+Ready World, move/copy its canonical roof tables and immutable shelter rectangles,
+then drop all heavy World/IR/chunk/model owners before shrinking the SAME worker
+loan. They have typed tile/input/map/source/epoch/serial identities, never normal
+Cache tickets or Collision readiness. One existing job slot serves cook/required
+page work first, roof donors next, optional view work last. Cancellation waits for
+real acknowledgement; stale results drop before their loan. Errors settle
+explicitly. A save-load resets the weather epoch; graphics recovery does not.
+
+The cover proof compares exact current tickets and Weak World identities or
+current donor keys in canonical cohort order. Unrelated streaming cannot reset
+this grid. The audio provider retains its passage-latch epoch semantics and also
+sees genuine donor publication/retirement. Terrain/support readiness stays strict
+and separate; a roof donor cannot supply a floor or physical body.
+
+Resource admission remains768MiB CPU /384MiB cold /512MiB World-tile GPU. The
+rain/snow GPU bank is368,240B buffers (23,000 exact16B cosmetic seeds plus240B
+frame/mist-layout uniform) +5,184B RGBA cover =373,424B retained, plus a conservative
+373,424B standing Queue allowance, prepaid before allocation. The bank includes
+the existing small shared empty/mist layout, but browser inputs explicitly request
+rain/snow only; no local-volume depth/bank resource is allocated. Same-cache CPU
+credit pays the actual kernel/donor metadata and the bounded seed/shader cold
+phase. Each donor holds its actual `RoofProjection::retained_bytes()` loan; the
+existing CPU ledger names these separately. Whole-asset donor-route retained/cold
+fit is PENDING actual execution, not inferred from a table estimate. Overflow or
+missing room remains an explicit hold/refusal; no cap or content is cut.
+
+Native/WebGPU storage seed transport is unchanged where available. Zero-storage
+GLES uses the SAME16B rows as instance attributes (rain prefix, snow suffix), with
+identical vertex math and counts. No extra texture/sampler is added. Preparation
+pops error scopes LIFO and uses `gpu_ready` for actual Queue acknowledgement;
+Native wait behavior is preserved. The real installed variants extend existing
+Naga/GLES checks; backend acceptance remains pending Root.
+
+Existing ordinary route extension (Root runs, no independent corpus):
+
+```
+node scripts/rust-browser-smoke.mjs --source-world --materials --rapier --precipitation --recovery
+# Repeat with --webgl2 for its separate required backend gate.
+```
+
+This selects Rain through ordinary Game weather controls, waits for real street
+cover/draws, drives the existing Source boundary route, exits with E, then selects
+Snow, checks Source save fields and takes Eye/TPV/top views. The existing paused
+GPU recovery remains the same route's recovery gate. Source parser and Node syntax
+checks pass in the lane; Native/Wasm declarations, actual source donor byte/phase
+measurement, shaders, device appearance and performance are PENDING Root's batch.
+Full browser mist, umbrellas, spray, native-quality weather lighting and full
+content/gameplay/mobile parity remain required.
