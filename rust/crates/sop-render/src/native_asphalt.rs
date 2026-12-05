@@ -51,7 +51,7 @@ impl Input {
             eye[0],
             eye[1],
             eye[2],
-            0.,
+            eye[3],
             self.time,
             f32::from(self.street),
             f32::from(self.look),
@@ -68,12 +68,13 @@ pub fn shader() -> Result<String> {
     // (ground_relief: bindings 20..22), and the ground's own lighting with
     // Source's LAMP_MIRROR term and the sky view's ambient factor.
     Ok(format!(
-        "{}\n{}{}{}{}",
+        "{}\n{}{}{}{}{}",
         &s[..at],
         crate::source_mirror::GROUND_PLAIN,
         crate::ground_relief::WGSL,
         crate::source_mirror::ground_light(&s[..at])?,
-        include_str!("../../../shaders/native_asphalt.wgsl")
+        include_str!("../../../shaders/native_asphalt.wgsl"),
+        include_str!("../../../shaders/court_paint.wgsl")
     ))
 }
 pub const GPU_BYTES: u64 = assets::GPU_BYTES + 48;
@@ -82,7 +83,7 @@ pub(crate) struct Ready {
     owner: Arc<()>,
     shared: Arc<()>,
     samples: u32,
-    pipeline: [wgpu::RenderPipeline; 6],
+    pipeline: [wgpu::RenderPipeline; 8],
     pub(crate) bind: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
@@ -105,7 +106,8 @@ impl Ready {
         );
         Ok(())
     }
-    pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, eye: [f32; 4]) {
+    pub(crate) fn upload(&self, queue: &wgpu::Queue, input: Input, mut eye: [f32; 4], viewport_height:u32) {
+        eye[3]=viewport_height as f32;
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&input.bytes(eye)));
     }
     pub(crate) fn bind_for<'a>(
@@ -117,6 +119,7 @@ impl Ready {
         pass.set_pipeline(
             &self.pipeline[usize::from(double)
                 + match family {
+                    sop_world::MaterialFamily::CourtPaint => 6,
                     sop_world::MaterialFamily::AreaAsphalt => 2,
                     sop_world::MaterialFamily::ShelteredAsphalt => 4,
                     _ => 0,
@@ -194,7 +197,7 @@ impl crate::Renderer {
         let entries = [
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -313,27 +316,29 @@ impl crate::Renderer {
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
         let attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-        let pipeline = [0, 1, 2, 3, 4, 5].map(|i| {
+        let court_attrs=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
+        let pipeline = [0, 1, 2, 3, 4, 5, 6, 7].map(|i| {
             let double = i % 2 == 1;
-            let area = i == 2 || i == 3;
-            let sheltered = i >= 4;
+            let court=i>=6;
+            let area = i == 2 || i == 3 || court;
+            let sheltered = i == 4 || i == 5;
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("asphalt unchanged ground HDR/depth"),
                     layout: Some(&pl),
                     vertex: wgpu::VertexState {
                         module: &module,
-                        entry_point: Some("vs_main"),
+                        entry_point: Some(if court{"vs_court"}else{"vs_main"}),
                         compilation_options: Default::default(),
                         buffers: &[Some(wgpu::VertexBufferLayout {
                             array_stride: 44,
                             step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &attrs,
+                            attributes: if court{&court_attrs}else{&attrs},
                         })],
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &module,
-                        entry_point: Some(if sheltered {
+                        entry_point: Some(if court {"fs_court"}else if sheltered {
                             if double {
                                 "fs_asphalt_sheltered_double"
                             } else {
@@ -452,4 +457,10 @@ mod material_control_tests{
             assert_eq!(&after[..10],&before[..10]);assert_eq!(after[10],f32::from(look));assert_eq!(after[11],f32::from(close_relief));
         }}
     }
+}
+#[cfg(test)]mod tests{
+ #[test]fn actual_viewport_reaches_unchanged_shared_frame_slot(){
+  let input=super::Input::from_source(0.,0.,0.,0.,0.,true).unwrap();
+  let bytes=input.bytes([1.,2.,3.,640.]);assert_eq!(&bytes[4..8],&[1.,2.,3.,640.]);assert_eq!(bytes.len(),12);
+ }
 }

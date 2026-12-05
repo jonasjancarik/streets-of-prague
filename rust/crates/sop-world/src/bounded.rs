@@ -65,6 +65,7 @@ pub struct TileSurfaces {
 }
 pub struct World {
     pub utility:crate::utility_covers::Stats,
+    pub sports:crate::sports_ground::Stats,
     pub built_up:Vec<crate::built_up::Receipt>,
     pub landmarks:crate::landmarks::Outcome,
     pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
@@ -383,6 +384,7 @@ impl World {
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let mut world = Self {
             utility:Default::default(),
+            sports:Default::default(),
             built_up,
             landmarks:surfaces.landmarks,
             shelters:None,
@@ -827,6 +829,17 @@ impl World {
                 physics::append(&mut world.mesh, g.kerb, captured)?;
             }
         }
+        // Sports lines share Source ground/step finish; their visible paint
+        // never emits collision triangles or changes the walking raster.
+        let sports_physics_before=capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)});
+        if !perimeter&&pavement_budget.is_some(){
+            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);
+            let held=scope.held()?;let available=scope.limit.checked_sub(held).context("sports actual remaining worker")?;
+            let (paint,mut stats)=crate::sports_ground::prepare(&world,available,&||source_cancel.is_some_and(|f|f()))?;
+            stats.phase_bytes=stats.phase_bytes.checked_add(held).context("sports whole worker phase")?;world.surface_triangles+=stats.triangles;world.sports=stats;
+            if !paint.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(paint,captured_bores.as_ref(),scope)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,paint,available)?;world.sports.phase_bytes=world.sports.phase_bytes.max(held.checked_add(peak).context("sports actual append overlap")?);}}
+        }
+        ensure!(sports_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"sports decoration changed physical receipt");
         // Source utility covers are decoration on actual street height. They
         // do not enter collision capture, walking cells or support classification.
         let utility_physics_before=capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)});

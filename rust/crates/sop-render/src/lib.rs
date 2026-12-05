@@ -1343,7 +1343,7 @@ impl Renderer {
                         }
                         let state = (chunk.material, chunk.double_sided);
                         if state != material_state {
-                            if matches!(chunk.material,sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::AreaFlatLit) {
+                            if matches!(chunk.material,sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::AreaFlatLit) {
                                 let pipeline = if chunk.double_sided {
                                     self.double_sided_pipeline
                                         .as_ref()
@@ -1369,6 +1369,7 @@ impl Renderer {
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
                         if chunk.role==sop_world::render_roles::Role::GroundUtility{stats.utility_draws+=1;stats.utility_triangles+=u64::from(chunk.count)/3;}
+                        if chunk.role==sop_world::render_roles::Role::GroundCourtPaint{stats.court_paint_draws+=1;stats.court_paint_triangles+=u64::from(chunk.count)/3;}
                         stats.triangles += chunk.count as u64 / 3;
                     }
                 }

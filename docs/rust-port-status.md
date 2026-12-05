@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+Native sports-ground runtime now retains Source `marks` and connects all10 court
+looks through the existing land-use/page pipeline. Existing layer/material IDs,
+44B vertices, real ground/step support and physical receipts are preserved;
+held-width paint and additive coordinator/current/candidate GPU credits are
+explicit. The actual Home2_1 ordinary three-view/recovery route is wired but
+awaits combined device acceptance; lane/zebra/parking paint and Stage4 breadth
+remain required. See [sports grounds](rust-sports-ground.md).
+
 ## R66 shared gates and complete feature follow-ons, 5 December06:12 CET
 
 The compatible Water/quality-input, country-density/ambience and inspector context batch passes Native/shared feature strict100.36s, default all-targets49.34s, Render106 cases with6 ignored137.77s and shared Wasm22.52s at50f8d2a9. No new release was built for these helpers; they join the complete city-rider and presentation returns in the next candidate. Existing frozen1a5149dc/source776 remains immutable.
