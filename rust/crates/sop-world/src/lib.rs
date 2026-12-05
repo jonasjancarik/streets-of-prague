@@ -16,6 +16,7 @@ pub mod bridges;
 pub mod bridge_stone;
 pub mod building_stone;
 pub mod building_shell;
+pub mod osm_buildings;
 pub mod building_close;
 pub mod bus_service;
 pub mod canvas_lines;

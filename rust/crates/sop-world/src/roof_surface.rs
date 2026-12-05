@@ -16,6 +16,10 @@ fn key(u: i64, v: i64) -> i64 {
     // Retain source numeric-key semantics, including its deliberate aliasing.
     u * 65536 + v
 }
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
+#[serde(rename_all="snake_case")]
+pub enum SourceRoofReadiness{Ready,MissingInputs,MissingOsm,MissingIpr,MissingLandmark,MissingShelter}
+impl SourceRoofReadiness{pub const fn is_ready(self)->bool{matches!(self,Self::Ready)}}
 impl RoofSurface {
     /// Full original triangles, temporary Float32 expansion and conservative
     /// bounded bin ownership for one immutable authored landmark primitive.
@@ -77,6 +81,17 @@ impl RoofSurface {
             .filter(|(i, _)| excluded.binary_search(&(*i as u32)).is_err()&&material.is_none_or(|m| !matches!(m[*i] & 15, 10 | 11)))
             .flat_map(|(_, tri)| tri.iter().map(|v| v.position))
             .collect();
+        Self::new(&positions)
+    }
+    pub(crate) fn append_osm(&self,source:&crate::osm_buildings::Prepared,available:usize)->Result<Self>{
+        let n=self.triangles.len().checked_mul(3).and_then(|n|n.checked_add(source.vertices.len())).context("OSM roof output count")?;
+        let bound=Self::landmark_preparation_bound(n/3)?;
+        ensure!(bound<=available,"OSM old/new roof table prepayment");
+        let mut positions=Vec::new();positions.try_reserve_exact(n)?;
+        positions.extend(self.triangles.iter().flatten().copied());
+        // Source OSM arrays have no parts.extras cutoff: their actual roof equipment
+        // and skylights participate in roofLookup as well as the primary roof.
+        positions.extend(source.vertices.iter().map(|v|v.position));
         Self::new(&positions)
     }
     pub fn new(positions: &[[f32; 3]]) -> Result<Self> {

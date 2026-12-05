@@ -9,6 +9,9 @@ impl AssetSource for Files {
     async fn read(&self, p: &str) -> Result<Vec<u8>> {
         Ok(std::fs::read(self.0.join(p))?)
     }
+    async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+        if self.0.join(p).exists() { self.read(p).await.map(Some) } else { Ok(None) }
+    }
 }
 fn ready<F: Future>(f: F) -> F::Output {
     let mut f = std::pin::pin!(f);
@@ -109,4 +112,48 @@ fn actual_source_shell_keeps_complete_parent_area_and_fine_exclusion_transaction
     assert!(overlap.install(&mut mesh, 0).is_err());
     assert_eq!(mesh.visibility.len(), count);
     assert!(prepare_limited(&tile.world, &inputs, &raw, &[], 1).is_err());
+}
+
+#[test]
+#[ignore = "requires actual Ujezd 3_0 Source data; Root batches the existing World target"]
+fn actual_ujezd_osm_no_ipr_shell_roofs_and_single_physical_authority() -> Result<()> {
+    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let raw_index=ready(files.read("index.json"))?;
+    let index=Arc::new(MapIndex::decode(&raw_index)?);
+    let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let id=crate::streaming::TileId(3,0);
+    let baseline=ready(crate::tile_job::TileBytes::fetch(&files,&index,id))?.build_r1(index.clone(),Some(sources.clone()),None,||false)?;
+    let mut bytes=ready(crate::tile_job::TileBytes::fetch(&files,&index,id))?;
+    ready(bytes.fetch_shell(&files,&index,Request::Requested));
+    let tile=bytes.build_r1(index.clone(),Some(sources),None,||false)?;
+    assert!(tile.world.tiles[0].metadata.ipr.is_none());
+    let osm=tile.world.osm_buildings.as_ref().expect("actual owned OSM cohort");
+    assert!(osm.belongs(&tile.world));
+    // Executed actual Source buildBuildings/planDetails, same 3 original rows.
+    assert_eq!((osm.stats.built,osm.stats.skeleton,osm.stats.flat,osm.stats.fallback),(3,1,2,0));
+    assert_eq!((osm.body_vertices,osm.stats.roof_detail_triangles,osm.stats.triangles),(339,72,185));
+    assert!(osm.stats.retained_bytes>0&&osm.stats.retained_bytes<=osm.stats.phase_bytes);
+    assert!(tile.world.source_roof_readiness().is_ready());
+    assert!(tile.world.rooftop_owned(170.,-516.)>tile.world.ground(170.,-516.)+8.);
+    assert_eq!(tile.world.rooftop_owned(350.,-350.),f64::NEG_INFINITY,"genuinely empty point remains empty");
+    assert!(!tile.world.blocked(165.98,-492.37)&&!tile.world.blocked(167.54,-502.25),"ordinary authored island footway stays clear");
+    assert!(tile.world.blocked(170.,-516.),"same canonical footprint blocks walking");
+    let shell=tile.shell.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().expect("no-IPR Shell is required and real");
+    assert!(shell.owns(&index)&&shell.stats.raw_triangles==185&&shell.stats.output_triangles>=185);
+    let parts=tile.facade_chunks.iter().filter(|c|c.family==crate::facade_route::FacadeFamily::OsmBuilding).collect::<Vec<_>>();
+    assert!(!parts.is_empty()&&parts.iter().all(|c|!c.geometry.vertices.is_empty()));
+    let a=baseline.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().unwrap();
+    let b=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().unwrap();
+    assert!(a.same_geometry(b),"material/facade preparation must not replace physical authority");
+    let original=b.layers().iter().filter(|l|l.provenance()==crate::physics_source::Provenance::OsmBuilding).collect::<Vec<_>>();
+    assert!(!original.is_empty());
+    assert_eq!(original.iter().map(|l|l.triangles().len()+l.degenerate_triangles()).sum::<usize>(),185);
+    let coarse=ready(crate::tile_job::TileBytes::fetch(&files,&index,id))?.build(index)?;
+    assert_eq!(coarse.world.source_roof_readiness(),crate::roof_surface::SourceRoofReadiness::MissingOsm);
+    let other=Arc::new(MapIndex::decode(&raw_index)?);
+    let other_world=ready(crate::tile_job::TileBytes::fetch(&files,&other,id))?.build(other)?;
+    assert!(!osm.belongs(&other_world.world),"identical bytes do not grant foreign map ownership");
+    let gpu=parts.iter().map(|c|c.bytes()).sum::<usize>();
+    eprintln!("actual OSM3_0 {:?}; shell={:?}; indexed_gpu={gpu}, current_candidate_queue={}; tile_cpu={}",osm.stats,serde_json::to_string(&shell.stats)?,2*gpu+parts.iter().map(|c|c.bytes()).max().unwrap(),tile.cpu_budget_bytes);
+    Ok(())
 }

@@ -13,7 +13,7 @@ pub fn masked_indices(
     ensure!(walls.len() <= 24, "Source high-interest wall cap");
     let shell = base
         .iter()
-        .filter(|c| c.family == FacadeFamily::Shell)
+        .filter(|c| matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding))
         .collect::<Vec<_>>();
     let mut out = Vec::new();
     out.try_reserve_exact(shell.len())?;

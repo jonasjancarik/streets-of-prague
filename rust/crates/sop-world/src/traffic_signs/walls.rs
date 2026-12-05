@@ -17,6 +17,7 @@ pub enum RoofEvidence {
     SourceAbsent,
     SourceEmpty,
     UnavailableOsm(usize),
+    PreparedOsm(usize),
 }
 pub struct Input {
     map: Weak<MapIndex>,
@@ -27,6 +28,7 @@ pub struct Input {
     slots: Slots,
     models: Vec<Weak<crate::landmarks::Replacement>>,
     passage: Option<Weak<crate::passages::Prepared>>,
+    osm:Option<Weak<crate::osm_buildings::Prepared>>,
     pub roof: RoofEvidence,
     bytes: usize,
 }
@@ -47,6 +49,8 @@ impl Input {
             world.source_ground && world.tiles.len() == 1 && metadata != [0; 32] && !cancel(),
             "sign actual current Source world/cancel"
         );
+        let osm_bytes=world.osm_buildings.as_ref().map_or(0,|p|p.vertices.len()*24);
+        ensure!(osm_bytes+size_of::<Self>()+1024<=available,"sign actual complete OSM wall arrays before allocation");
         let owned;
         let ipr = if let Some(raw) = raw_ipr {
             ensure!(
@@ -62,7 +66,7 @@ impl Input {
                 p.edits.iter().map(|e| e.vertices.len()).sum::<usize>()
             });
             ensure!(
-                n <= 2_000_000 && n * 68 + cut * 24 + size_of::<Self>() + 1024 <= available,
+                n <= 2_000_000 && n * 68 + cut * 24 + osm_bytes + size_of::<Self>() + 1024 <= available,
                 "sign original IPR and wall copy before allocation"
             );
             owned = Mesh::ipr(raw, [tile.r#box[0], tile.r#box[1]], counts)?;
@@ -84,13 +88,11 @@ impl Input {
                     && (tile.ipr.is_none() || b.no_ipr)
             })
             .count();
-        let roof = if extrude > 0 {
-            RoofEvidence::UnavailableOsm(extrude)
-        } else if tile.ipr.is_some() {
-            RoofEvidence::SourceAbsent
-        } else {
-            RoofEvidence::SourceEmpty
-        };
+        let osm=world.osm_buildings.as_ref();
+        let roof = if let Some(source)=osm {
+            ensure!(source.belongs(world),"sign actual OSM roof source belongs to tile");
+            if source.stats.built>0{RoofEvidence::PreparedOsm(source.stats.built)}else if tile.ipr.is_some(){RoofEvidence::SourceAbsent}else{RoofEvidence::SourceEmpty}
+        }else if extrude>0{RoofEvidence::UnavailableOsm(extrude)}else if tile.ipr.is_some(){RoofEvidence::SourceAbsent}else{RoofEvidence::SourceEmpty};
         let (positions, digest) = match (ipr, tile.ipr.as_ref()) {
             (Some((raw, mesh)), Some(counts)) => {
                 let n = mesh.vertices.len();
@@ -101,7 +103,7 @@ impl Input {
                 let cut = world.passages.prepared.as_ref().map_or(0, |p| {
                     p.edits.iter().map(|e| e.vertices.len()).sum::<usize>()
                 });
-                let bound = size_of::<Self>() + (n + cut) * 24 + 1024;
+                let bound = size_of::<Self>() + (n + cut) * 24 + osm_bytes + 1024;
                 ensure!(
                     bound <= available,
                     "sign actual wall arrays before allocation"
@@ -150,13 +152,15 @@ impl Input {
             (None, None) => (None, None),
             _ => anyhow::bail!("required actual IPR wall arrays unavailable"),
         };
-        let slots = Slots {
-            ipr: positions,
-            roof: matches!(roof, RoofEvidence::SourceEmpty).then(|| WallArrays {
-                position: Vec::new(),
-                normal: Vec::new(),
-            }),
-        };
+        let roof_arrays=if matches!(roof,RoofEvidence::PreparedOsm(_)|RoofEvidence::SourceEmpty){
+            let mut arrays=WallArrays{position:Vec::new(),normal:Vec::new()};
+            if let Some(source)=osm {
+                arrays.position.try_reserve_exact(source.vertices.len()*3)?;arrays.normal.try_reserve_exact(source.vertices.len()*3)?;
+                for v in &source.vertices{arrays.position.extend(v.position);arrays.normal.extend(v.normal);}
+            }
+            Some(arrays)
+        }else{None};
+        let slots=Slots{ipr:positions,roof:roof_arrays};
         let mut models = Vec::new();
         models.try_reserve_exact(world.landmarks.replacements.len())?;
         models.extend(world.landmarks.replacements.iter().map(Arc::downgrade));
@@ -177,6 +181,7 @@ impl Input {
             slots,
             models,
             passage: world.passages.prepared.as_ref().map(Arc::downgrade),
+            osm:world.osm_buildings.as_ref().map(Arc::downgrade),
             roof,
             bytes,
         })
@@ -196,6 +201,7 @@ impl Input {
                 .iter()
                 .zip(&world.landmarks.replacements)
                 .all(|(a, b)| a.ptr_eq(&Arc::downgrade(b)))
+            && match (&self.osm,&world.osm_buildings){(None,None)=>true,(Some(a),Some(b))=>a.ptr_eq(&Arc::downgrade(b)),_=>false}
             && match (&self.passage, &world.passages.prepared) {
                 (None, None) => true,
                 (Some(a), Some(b)) => a.ptr_eq(&Arc::downgrade(b)),
