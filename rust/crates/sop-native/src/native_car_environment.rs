@@ -221,14 +221,14 @@ mod tests{
     #[test]
     fn source_car_areas_credit_retry_and_result_ownership(){
         use sop_world::streaming::{Budget,Cache};
-        let cache=Cache::<()>::new(Budget{cpu_bytes:SOURCE_COLD_BYTES,..Default::default()});
+        let cache=Cache::<()>::new(Budget{cpu_bytes:SOURCE_COLD_BYTES,..Default::default()}).unwrap();
         let blocker=cache.reserve_temporary_cpu(1).unwrap();
         let mut areas=CarAreas::deferred();
         assert!(!areas.prepare_source(&cache,32).unwrap());
         assert_eq!(areas.cache.capacity(),0);assert!(areas.pending.is_none()&&areas.present.is_none());
         drop(blocker);assert!(areas.prepare_source(&cache,32).unwrap());
         assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES);
-        let foreign=Cache::<()>::new(Default::default());assert!(areas.prepare_source(&foreign,32).is_err());
+        let foreign=Cache::<()>::new(Default::default()).unwrap();assert!(areas.prepare_source(&foreign,32).is_err());
         let send=areas.begin_load().unwrap();assert!(send.send(Err(anyhow::anyhow!("actual district read failed"))).is_ok());
         areas.begin();assert_eq!(areas.source_memory.as_ref().unwrap().bytes(),SOURCE_COLD_BYTES,"result alone cannot release a still-owned worker");drop(send);
         areas.begin();assert!(areas.pending.is_none());assert_eq!(areas.present,Some(false));
