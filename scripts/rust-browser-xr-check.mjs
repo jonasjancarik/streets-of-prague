@@ -31,7 +31,7 @@ export async function installXRProbe(page){
  });
 }
 export async function observeXR(page,out,record){
- await page.evaluate(()=>{__rust.pause(false);__rust.view('third');__rust.step(1);});
+ await page.evaluate(async ()=>{__rust.pause(false);__rust.view('third');await __rust.step(1);});
  const before=await page.evaluate(()=>__rust.status());await page.locator('#vr').click();
  await page.waitForFunction(()=>__rust.xrStatus().eyes>=8||__rust.xrStatus().error,null,{timeout:30000});
  let xr=await page.evaluate(()=>__rust.xrStatus());assert(xr.active&&!xr.error,JSON.stringify(xr));

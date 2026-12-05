@@ -161,14 +161,17 @@ impl Assets {
             graph,
         )
     }
-    /// Caller first reserves complete current+candidate+Queue GPU bytes in the
-    /// existing Source actor owner. Awaited preparation acknowledges uploads.
+    /// Caller prepays every resident in the existing Source actor owner.
+    /// Each genuine upload separately owns its same-cache copy allowance
+    /// until acknowledgement, before the next constructor starts.
     pub async fn prepare_gpu(
         &self,
         mvp: &Mvp,
         r: &mut Renderer,
         graph: &sop_core::network::GraphBudget,
+        cache: &Cache<PreparedTile>,
     ) -> Result<()> {
+        let upload=crate::source::ActorUpload::new(cache,r,sop_render::city_cycles::ridden_gpu_bytes(&self.cycles.bodies,&self.cycles.parts))?;
         let ready = r
             .prepare_city_cycles_with_ridden(
                 &self.cycles.bodies,
@@ -178,12 +181,19 @@ impl Assets {
             )
             .await?;
         r.install_city_cycles(ready, &self.cycles.bodies)?;
+        upload.acknowledged(r).await?;
+        let upload=crate::source::ActorUpload::new(cache,r,self.cycles.figures.parts().len()*4+SIMPLE_CAPACITY*sop_render::simple_people::INSTANCE_BYTES)?;
         let ready = r
             .prepare_source_people(&mvp.avatar, &self.cycles.figures, SIMPLE_CAPACITY, graph)
             .await?;
         r.install_simple_people(ready, &mvp.avatar)?;
+        upload.acknowledged(r).await?;
+        let upload=crate::source::ActorUpload::new(cache,r,sop_render::ground_bags::source_gpu_bytes(&self.cycles.parts))?;
         let ready = r.prepare_ground_bags(&self.cycles.parts).await?;
         r.install_ground_bags(ready, &self.cycles.parts)?;
+        upload.acknowledged(r).await?;
+        // The temporary single-avatar pose is also owned during conversion.
+        let upload=crate::source::ActorUpload::new(cache,r,usize::try_from(sop_render::city_avatars::source_people_portable_gpu_bytes(&self.detailed,&r.device.limits(),48)?.total())?+5376)?;
         let ready = r.prepare_source_civilian_people(&self.detailed, 48).await?;
         ensure!(
             ready.retained_cpu_bytes()
@@ -191,8 +201,11 @@ impl Assets {
             "traffic actual shared avatar coordinator"
         );
         r.install_city_avatars(ready, &self.detailed.source)?;
+        upload.acknowledged(r).await?;
+        let upload=crate::source::ActorUpload::new(cache,r,sop_render::near_city_drivers::source_gpu_bytes(&self.drivers))?;
         let ready = r.prepare_near_city_drivers(&self.drivers).await?;
         r.install_near_city_drivers(ready, &self.drivers)?;
+        upload.acknowledged(r).await?;
         Ok(())
     }
     pub fn supports(

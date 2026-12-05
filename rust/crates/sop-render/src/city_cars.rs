@@ -221,6 +221,8 @@ pub(crate) struct CityCars {
     frame: Frame,
 }
 impl CityCars {
+    /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
+    pub(crate) fn queue_bytes(&self)->u64{self.instances.size()}
     fn bytes(&self) -> u64 {
         self.instances.size()
             + self

@@ -278,7 +278,7 @@ async function observeDefaultMist(page,out,record){
   const s=await page.evaluate(view=>{__rust.view(view);return __rust.step(1);},view);const m=mist(s);assert.equal(s.weather.precipitation.time,baseline.weather.precipitation.time);assert.equal(m.recipe?.time,held.recipe?.time);
   await page.screenshot({path:join(out,'source-mist-'+view+'.png')});
  }
- await page.evaluate(()=>{__rust.view('third');__rust.pause(false);__rust.step(1);});return held;
+ await page.evaluate(async ()=>{__rust.view('third');__rust.pause(false);await __rust.step(1);});return held;
 }
 export function spray(state,positive=false){
  const u=state.spray;if(!u?.requested)return null;
@@ -323,7 +323,7 @@ export async function observePrecipitation(page,out,record){
  if(rain.umbrellas?.requested)umbrellas(rain,true);
 
  for(const view of ['third','eye','overhead']){
-  await page.evaluate(view=>{__rust.view(view);__rust.step(1);},view);
+  await page.evaluate(async view=>{__rust.view(view);await __rust.step(1);},view);
   const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.rain_instances>0);umbrellas(s,true);
   await page.screenshot({path:join(out,'source-rain-'+view+'.png')});
  }
@@ -334,13 +334,13 @@ export async function observePrecipitation(page,out,record){
  const exported=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000012)));
  assert.equal(exported.weather.kind,'snow');assert.equal(exported.weather.fixed,true);
  for(const view of ['third','eye','overhead']){
-  await page.evaluate(view=>{__rust.view(view);__rust.step(1);},view);
+  await page.evaluate(async view=>{__rust.view(view);await __rust.step(1);},view);
   const s=await page.evaluate(()=>__rust.status());assert(s.source_materials.draws.snow_instances>0);
   await page.screenshot({path:join(out,'source-snow-'+view+'.png')});
  }
 
  const default_mist=await observeDefaultMist(page,out,record);
  // Weather screenshots intentionally hold play; release that ordinary pause before the next gameplay phase.
- await page.evaluate(()=>{__rust.view('third');__rust.pause(false);__rust.step(1);});
+ await page.evaluate(async ()=>{__rust.view('third');__rust.pause(false);await __rust.step(1);});
  return {rain:rain.weather.precipitation,snow:snow.weather.precipitation,roof_donors:snow.streaming.precipitation_roofs,cpu:snow.cpu_ledger,views:['third','eye','overhead'],default_mist,remaining_volume_mist:true,umbrella_source_family_requested:!!rain.umbrellas?.requested,remaining_volume_mist_and_guide_override:true,appearance_review_required:true};
 }
