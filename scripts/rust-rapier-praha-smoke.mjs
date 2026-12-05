@@ -172,7 +172,16 @@ export async function main(argv,scenario=null){
         sceneHomes.set(s.physics.epoch,expected);
       }
       assert.deepEqual(s.physics.home,expected.home);assert.deepEqual(s.physics.home_rows,expected.rows);mark(label,s);return s;}await sleep(30);
-  }throw Error('real source readiness timeout: '+label);}
+  }throw Error('real source readiness timeout: '+label+' '+JSON.stringify({
+    ready:last?.ready,restoring:last?.restoring,ground:last?.ground_ready,
+    graphics:last?.graphics?.ready,save_busy:last?.save?.busy,
+    physics:last?.physics?.ready,lamp_posts_wait:last?.physics?.lamp_posts_wait,
+    lamp_posts_error:last?.street_lamps?.posts?.error,
+    lamp_posts_bytes:last?.street_lamps?.posts?.whole_cpu_bytes,
+    wire_poles_wait:last?.physics?.wire_poles_wait,
+    r2_consumer_wait:last?.physics?.r2_consumer_wait,
+    crowd_error:last?.crowd?.source?.error,crowd_wait:last?.crowd?.source?.wait,
+  }));}
   async function start(slot){assert(!active);sceneHomes.clear();assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise(r=>server.close(r));
     const args=['--stream','--rapier-r1',...(scenario?.flags??[]),'--source-atmosphere','--scripted','--mute','--test-render-hz',String(renderHz),'--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[])];
     const child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}}),a=active={child,args,port,log:'',confirmed:false,exited:false};runs.push(a);
