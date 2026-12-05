@@ -4,6 +4,14 @@ use crate::{MapIndex, TileMetadata, asset_hash, bounded::Polygon, streaming::Til
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::sync::{Arc, Weak};
+pub mod context;
+pub mod clearance;
+pub mod demand;
+pub mod offers;
+pub mod pavement;
+pub mod placement;
+pub mod random;
+pub mod stops;
 
 #[derive(Debug, Deserialize)]
 pub struct Lot {
@@ -107,7 +115,7 @@ impl Inputs {
             )
     }
     /// Source TileWorld.parkingBuildings excludes only structures raised >=3m.
-    pub fn demand_buildings(&self) -> impl Iterator<Item = &Building> {
+    pub fn demand_buildings(&self) -> impl Iterator<Item = &Building> + Clone {
         self.buildings.iter().filter(|b| b.minh < 3.)
     }
 }

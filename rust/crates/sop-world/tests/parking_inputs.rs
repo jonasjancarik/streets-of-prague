@@ -182,6 +182,47 @@ fn actual_areas_fallback_and_original_demand_records_keep_source_selection() {
     );
 }
 #[test]
+fn actual_source_ujezd_offers_preserve_lot_kerb_order_and_prepaid_output() {
+    let (index, json) = actual();
+    let tile = TileMetadata::decode(&json, &index, 2, 2).unwrap();
+    let receipt = tile.prepare_parking_inputs(index, &json).unwrap();
+    let input = sop_world::navigation::Input::prepare(&tile).unwrap();
+    let mut graph = sop_core::network::DriveGraph::default();
+    let batch = graph.add_batch(input.drive).unwrap();
+    let offers = sop_world::parking_inputs::offers::prepare(
+        receipt.inputs(),
+        batch.edges(),
+        4 * 1024 * 1024,
+    )
+    .unwrap();
+    // Original Source slots() on this SAME existing full captured tile/graph:
+    // 230 mapped-lot offers followed by72 kerb offers,284 inside its own box.
+    // These are pre-constructor offers, not accepted cars or an ID ceiling.
+    assert_eq!((offers.lot_count, offers.slots.len()), (230, 302));
+    let b = receipt.bounds();
+    assert_eq!(
+        offers
+            .slots
+            .iter()
+            .filter(|s| s.point[0] >= b[0]
+                && s.point[0] < b[2]
+                && s.point[1] >= b[1]
+                && s.point[1] < b[3])
+            .count(),
+        284
+    );
+    assert!(offers.slots[..offers.lot_count].iter().all(|s| s.lot));
+    assert!(offers.slots[offers.lot_count..].iter().all(|s| !s.lot));
+    let first = offers.slots[0];
+    assert_eq!(first.point[0], -64.23);
+    assert!((first.point[1] - 190.78264150943397).abs() < 1e-10);
+    assert_eq!(first.heading, std::f64::consts::FRAC_PI_2);
+    assert!(
+        sop_world::parking_inputs::offers::prepare(receipt.inputs(), batch.edges(), 0).is_err()
+    );
+    assert!(offers.retained_bytes() < 64 * 1024);
+}
+#[test]
 fn schema_identity_and_limits_refuse_whole_receipt() {
     let (index, json) = actual();
     let tile = TileMetadata::decode(&json, &index, 2, 2).unwrap();
