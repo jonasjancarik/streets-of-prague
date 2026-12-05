@@ -770,8 +770,12 @@ fn actual_water_capability_uses_same_chip_commands_and_late_hold(){
     let mut p=Panel::default();graphics_page(&mut p);select(&mut p,Row::Water);
     let ready=Snapshot{supports:Supports{water:true,..NATIVE},..snap()};
     assert_eq!(p.input(Key::Activate,ready),Action::Edit(Edit::Water(false)));
-    assert_eq!(p.input(Key::Left,ready),Action::Edit(Edit::Water(false)));
-    assert_eq!(p.input(Key::Right,Snapshot{graphics:Graphics{water:false,..ready.graphics},..ready}),Action::Edit(Edit::Water(true)));
+    // Source's first chip is waves/reflections On, then plain water Off.
+    assert_eq!(p.input(Key::Left,ready),Action::Consumed);
+    assert_eq!(p.input(Key::Right,ready),Action::Edit(Edit::Water(false)));
+    let off=Snapshot{graphics:Graphics{water:false,..ready.graphics},..ready};
+    assert_eq!(p.input(Key::Right,off),Action::Consumed);
+    assert_eq!(p.input(Key::Left,off),Action::Edit(Edit::Water(true)));
     assert_eq!(p.input(Key::Activate,snap()),Action::Consumed);
 }
 
