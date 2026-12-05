@@ -1,0 +1,51 @@
+//! Source-only render request over the existing single world transaction lane.
+use super::*;
+use sop_world::ground_quality::Spacing;
+/// Target, two escaping worker keys/acks, nine bounded failure descriptors and
+/// exact Weak<physical Prepared> inline allocation/control blocks while held.
+pub(super) const CPU_BYTES: usize = std::mem::size_of::<Option<u64>>()
+    + 12 * std::mem::size_of::<Option<Spacing>>()
+    + 2 * (std::mem::size_of::<Option<std::sync::Weak<sop_world::physics_source::Prepared>>>()
+        + std::mem::size_of::<sop_world::physics_source::Prepared>()
+        + 2 * std::mem::size_of::<usize>());
+impl Streaming {
+    pub(crate) fn set_ground_spacing(&mut self, target: Option<Spacing>) -> Result<()> {
+        if let Some(s) = target {
+            s.validate()?;
+        }
+        self.ground_spacing_synced = Some(self.source_epoch);
+        if self.ground_spacing != target {
+            self.upgrades.cancel_worker();
+            self.ground_spacing = target;
+            self.last_demand = None;
+        }
+        Ok(())
+    }
+    pub(crate) fn sync_ground_spacing(&mut self, target: Option<Spacing>) -> Result<()> {
+        if self.ground_spacing_synced != Some(self.source_epoch) {
+            self.set_ground_spacing(target)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn ground_spacing_target(&self) -> Option<Spacing> {
+        self.ground_spacing
+    }
+    pub(crate) fn ground_spacing_ready(&self) -> bool {
+        let mut count = 0;
+        let ready = self.cache.residents().filter(|r| r.required()).all(|r| {
+            count += 1;
+            matches!(r.readiness, Readiness::Coarse | Readiness::Fine)
+                && r.payload
+                    .as_ref()
+                    .is_some_and(|p| p.world.render_spacing == self.ground_spacing)
+        });
+        ready && count > 0
+    }
+    pub(crate) fn ground_spacing_failed(&self) -> Option<&str> {
+        self.upgrades
+            .spacing_error(&self.cache, self.ground_spacing)
+    }
+    pub(crate) fn ground_spacing_status(&self) -> serde_json::Value {
+        serde_json::json!({"target":self.ground_spacing,"required_ready":self.ground_spacing_ready(),"error":self.ground_spacing_failed(),"page_atomic":true,"global_atomic":false,"edge_conform_m":2,"pages":self.cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"required":r.required(),"current":p.world.render_spacing,"tin":p.world.tin.is_some(),"mesh_vertices":p.world.mesh.vertices.len(),"physical":p.physics.as_ref().ok().and_then(Option::as_ref).map(|p|p.stats()),"target_ready":p.world.render_spacing==self.ground_spacing}))).collect::<Vec<_>>()})
+    }
+}

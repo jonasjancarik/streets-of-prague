@@ -211,7 +211,7 @@ impl<S: Storage> Settings<S> {
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
                 Edit::MotionBlur(_) | Edit::Glow(_) | Edit::Ambient(_)
-                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_),
+                | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),

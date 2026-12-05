@@ -14,17 +14,20 @@
 //! remain usable until publication. The game, clock, physics and player body
 //! stay paused and unchanged throughout.
 use crate::{App, native_audio_preferences::Persistence, native_post_main::PostState};
-use anyhow::Result;
+use anyhow::{Context,Result};
 use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Effective, Reflections, ShadowEdit};
 use sop_app::settings::{Edit, Graphics, Row};
 use sop_render::source_scene::ReadySourceTarget;
 
 /// What became of the page's last graphics changes (status and the row note).
 /// One retained request plus its admission-time candidate; no per-frame JSON.
-pub const INPUT_CPU_BYTES: usize =
+pub const INPUT_CPU_BYTES: usize = std::mem::size_of::<Option<GroundEdit>>() +
     2 * std::mem::size_of::<sop_world::ground_quality::Controls>() + 2 * std::mem::size_of::<Effective>() + std::mem::size_of::<Option<&'static str>>();
+#[derive(Clone,Copy,Debug)]
+struct GroundEdit { inputs:Effective, previous:Option<sop_world::ground_quality::Spacing>, fine:u8, epoch:u32, rollback:bool, cancel:bool }
 #[derive(Debug)]
 pub struct State {
+    pending_ground:Option<GroundEdit>,
     inputs: Effective,
     ground:sop_world::ground_quality::Controls,
     input_error: Option<&'static str>,
@@ -37,6 +40,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            pending_ground:None,
             inputs: AUTO_TIER.settings(),
             ground:Default::default(),
             input_error: None,
@@ -88,7 +92,9 @@ impl State {
         self.refusals = self.refusals.saturating_add(1);
     }
     /// Leaving Settings forgets a refusal note (the state itself is kept).
+    pub(super) fn cancel_ground(&mut self){if let Some(p)=&mut self.pending_ground{p.cancel=true;}}
     pub fn closed(&mut self) {
+        self.cancel_ground();
         self.refused = None;
     }
 }
@@ -148,6 +154,7 @@ impl App {
     /// A Graphics-page edit (Glow, AO, Wet streets). Some(receipt) once the
     /// owner accepted it and the Source key was written; None when refused.
     pub(super) fn graphics_edit(&mut self, edit: Edit) -> Option<Persistence> {
+        if self.graphics_settings.pending_ground.is_some(){return None;}
         match edit {
             Edit::Glow(on) => self.graphics_custom(
                 Row::Glow,
@@ -163,6 +170,7 @@ impl App {
                     ao: Some(level),
                 },
             ),
+            Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
             Edit::StreetDetail(on)=>self.graphics_street_detail(on),
             Edit::CloseRelief(on)=>self.graphics_close_relief(on),
             Edit::Shadows(change)=>self.graphics_shadows(change),
@@ -229,6 +237,46 @@ impl App {
     }
     pub(super) fn material_edit_available(&self)->bool{
         self.shadow_edit_available()&&self.gpu.as_ref().is_some_and(|g|g.renderer.native_windows_ready()&&g.renderer.native_asphalt_ready())
+    }
+    fn graphics_ground_fine(&mut self,fine:u8)->Option<Persistence>{
+        if self.graphics_settings.pending_ground.is_some(){return None;}
+        let request=(||->Result<GroundEdit>{
+            anyhow::ensure!(matches!(fine,2|4)&&self.material_edit_available()&&self.game.paused&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading,"actual ground replacement owner is busy or unavailable");
+            let stream=self.streaming.as_ref().context("actual streaming ground owner unavailable")?;
+            let next=self.audio_preferences.graphics().with_ground_fine(fine).effective().map_err(anyhow::Error::msg)?;
+            let old=*self.graphics_settings.inputs();let mut compared=next;compared.tier=old.tier;compared.ground_fine=old.ground_fine;
+            anyhow::ensure!(compared==old,"stored Custom requires other unprepared consumers; current ground kept");
+            let spacing=sop_app::ground_controls::from_effective(&next)?.spacing();spacing.validate()?;
+            Ok(GroundEdit{inputs:next,previous:stream.ground_spacing_target(),fine,epoch:self.scene_epoch,rollback:false,cancel:false})
+        })();
+        match request{Ok(p)=>{let target=sop_app::ground_controls::from_effective(&p.inputs).expect("validated ground request").spacing();
+            if let Err(e)=self.streaming.as_mut().unwrap().set_ground_spacing(Some(target)){self.graphics_settings.refuse(Row::GroundFine,&e);return None;}
+            self.graphics_settings.pending_ground=Some(p);self.graphics_settings.refused=None;self.graphics_settings.last_error=None;None},
+            Err(e)=>{self.graphics_settings.refuse(Row::GroundFine,&e);None}}
+    }
+    /// Existing redraw boundary: only a complete required current cohort writes
+    /// Source preferences. Each page was separately funded/published atomically.
+    pub(super) fn poll_ground_spacing(&mut self){
+        let Some(mut pending)=self.graphics_settings.pending_ground.take()else{return;};
+        if pending.epoch!=self.scene_epoch{return;} // Actual scene reset, not GPU loss.
+        pending.cancel|=!self.settings_panel.is_open()||self.settings_panel.page()!=sop_app::settings::Page::Materials;
+        let Some(stream)=self.streaming.as_mut()else{self.graphics_settings.pending_ground=Some(pending);return;};
+        if !pending.rollback && (pending.cancel||stream.ground_spacing_failed().is_some()){
+            if let Some(error)=stream.ground_spacing_failed(){self.graphics_settings.refuse(Row::GroundFine,&anyhow::anyhow!("{error}"));}
+            if let Err(error)=stream.set_ground_spacing(pending.previous){self.graphics_settings.refuse(Row::GroundFine,&error);}
+            pending.rollback=true;
+        }
+        if !stream.ground_spacing_ready(){self.graphics_settings.pending_ground=Some(pending);return;}
+        if pending.rollback{return;} // Real required pages converged to prior descriptor; no write.
+        let receipt=self.audio_preferences.set_ground_fine(pending.fine);
+        self.settings_receipt=Some(receipt);self.graphics_settings.read_inputs(Ok(pending.inputs));self.graphics_settings.accepted();
+    }
+    /// New actual Source scene/stream owners recover the saved Custom ground
+    /// through the same candidate lane, rather than relabelling legacy pages.
+    pub(super) fn sync_stored_ground_spacing(&mut self){
+        if self.graphics_settings.pending_ground.is_some()||self.graphics_settings.input_error.is_some(){return;}
+        let target=(self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Custom).then_some(self.graphics_settings.ground.spacing());
+        if let Some(stream)=&mut self.streaming && let Err(error)=stream.sync_ground_spacing(target){self.graphics_settings.refuse(Row::GroundFine,&error);}
     }
     fn graphics_close_relief(&mut self,on:bool)->Option<Persistence>{
         let request=(||->Result<Effective>{
@@ -341,6 +389,7 @@ impl App {
         let river = shown == sop_render::source_mirror::Reflections::None
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
+            ground_preparing:self.graphics_settings.pending_ground.is_some(),
             materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:if c.ground_fine==2.{2}else if c.ground_fine==4.{4}else{0},ground_flat:if c.ground_flat==8.{8}else{0}}},
             shadows: {
                 let q=renderer.map_or_else(||self.effective_shadow_quality(),|r|r.shadow_quality());
@@ -382,7 +431,7 @@ impl App {
             },
             "source_inputs": s.inputs,
             "source_input_error": s.input_error,
-            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"spacing_replacement_ready":false,"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":false,"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":false},
+            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":false,"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":false},
             "shadow_request":s.shadows(),
             "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),
             "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),

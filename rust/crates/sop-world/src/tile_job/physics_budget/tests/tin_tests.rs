@@ -29,10 +29,10 @@ fn actual_praha_tin_capture_is_complete_and_keeps_real_bridge_levels() {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
-    let source = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
     let tile = ready(TileBytes::fetch(&files, &index, TileId(52, 61)))
         .unwrap()
-        .build_r1(index.clone(), Some(source), None, || false)
+        .build_r1(index.clone(), Some(sources.clone()), None, || false)
         .unwrap();
     let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
     source
@@ -59,6 +59,16 @@ fn actual_praha_tin_capture_is_complete_and_keeps_real_bridge_levels() {
             .all(|l| l.level() == 1)
     );
     assert!(tile.cpu_budget_bytes <= RETAINED_BYTES);
+    // Same authentic TIN/map/full family, with render spacing requested. The
+    // f64 physical recipe, bridge levels and base support never depend on it.
+    let next=ready(TileBytes::fetch(&files,&index,TileId(52,61))).unwrap()
+        .with_ground_spacing(crate::ground_quality::Spacing{fine:4.,flat:8.}).unwrap()
+        .build_r1(index.clone(),Some(sources),None,||false).unwrap();
+    assert!(source.same_geometry(next.physics.as_ref().unwrap().as_ref().unwrap()));
+    assert_eq!(next.world.render_spacing,Some(crate::ground_quality::Spacing{fine:4.,flat:8.}));
+    assert_eq!(tile.world.ground(-4191.7087,2248.0277).to_bits(),next.world.ground(-4191.7087,2248.0277).to_bits());
+    assert!(next.cpu_budget_bytes<=RETAINED_BYTES);
+    eprintln!("Praha52_61 render4 CPU={} mesh_vertices={} physical_unchanged=true",next.cpu_budget_bytes,next.world.mesh.vertices.len());
     eprintln!(
         "Praha52_61 CPU={} GPU={} IR={:?} support={}",
         tile.cpu_budget_bytes,

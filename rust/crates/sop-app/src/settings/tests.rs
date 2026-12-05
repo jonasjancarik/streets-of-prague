@@ -815,3 +815,18 @@ fn material_controls_preserve_pending_families_and_use_same_localized_pause_comm
 
 #[test]
 fn street_detail_uses_same_material_page_and_refuses_without_actual_family(){let mut p=Panel::default();graphics_page(&mut p);let mut ready=snap();ready.supports.materials=true;ready.supports.street_detail=true;p.input(Key::Right,ready);assert_eq!(p.page(),Page::Materials);p.input(Key::Down,ready);p.input(Key::Down,ready);assert_eq!(p.selected(),Row::StreetDetail);assert_eq!(p.input(Key::Activate,ready),Action::Edit(Edit::StreetDetail(false)));ready.supports.street_detail=false;assert_eq!(p.input(Key::Activate,ready),Action::Consumed);}
+
+#[test]
+fn ground_spacing_uses_source_chips_and_serializes_actual_pending_replacement(){
+    let mut p=Panel::default();graphics_page(&mut p);
+    let ready=Snapshot{supports:Supports{materials:true,street_detail:true,shadows:true,..NATIVE},..snap()};
+    p.input(Key::Right,ready);select(&mut p,Row::GroundFine);
+    assert_eq!(p.input(Key::Right,ready),Action::Edit(Edit::GroundFine(4)));
+    assert_eq!(p.input(Key::Left,ready),Action::Consumed);
+    let busy=Snapshot{graphics:Graphics{ground_preparing:true,..ready.graphics},..ready};
+    for row in [Row::GroundFine,Row::CloseRelief,Row::StreetDetail]{select(&mut p,row);assert_eq!(p.input(Key::Activate,busy),Action::Consumed);}
+    for lang in [Lang::Cs,Lang::En]{p.set_language(lang);select(&mut p,Row::GroundFine);assert!(p.rows(busy).iter().all(|r|r.chars().count()<=WIDTH));}
+    select(&mut p,Row::GroundFlat);assert_eq!(p.input(Key::Activate,ready),Action::Consumed);
+    select(&mut p,Row::MaterialBack);assert_eq!(p.input(Key::Activate,busy),Action::Consumed);assert_eq!(p.page(),Page::Graphics);
+    select(&mut p,Row::Glow);assert_eq!(p.input(Key::Activate,busy),Action::Consumed);
+}
