@@ -16,7 +16,7 @@ fn bus_swing(p:vec2<f32>,tag:f32,doors:vec4<f32>)->vec2<f32>{if tag<.5||tag>4.5{
  let world=pose.model*vec4(p,1.);var o:BusOutput;o.clip=camera.view_projection*world;o.n=(pose.model*vec4(n,0.)).xyz;o.c=c;o.world=world.xyz;o.depth=o.clip.w;o.uv=position.xy+vec2(.5);o.lit=lit;o.surface=surface;o.caption=u32(pose.control.z);o.area=(u32(pose.control.w)/256u)%7u;return o;
 }
 @fragment fn fs_bus(i:BusOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
- // Root caption-gradient fix: derivatives precede every material branch.
+ // Derivatives belong to uniform entry flow; surface/caption select each draw.
  let uv=vec2(i.uv.x,1.-i.uv.y);let label_dx=dpdx(uv);let label_dy=dpdy(uv);
  let n=normalize(select(-i.n,i.n,front));let v=normalize(camera.eye.xyz-i.world);let colour=select(car_weather(i.c,n),i.c,i.surface>=3u);
  // Sample the strips before any per-surface branch; labels/driver remain Lambert.

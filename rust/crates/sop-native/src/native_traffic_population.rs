@@ -133,7 +133,7 @@ impl NativeTraffic {
         {
             return Err(NetworkError::Invalid("stale native population inputs"));
         }
-        let mut readiness = Readiness::Vehicles { admission, ready };
+        let mut readiness = Readiness::Vehicles { admission, ready, support:None };
         readiness.validate()?;
         let mut receipt = Receipt {
             updated: true,
@@ -183,7 +183,7 @@ impl NativeTraffic {
         {
             return Err(NetworkError::Invalid("stale native population inputs"));
         }
-        let mut readiness = Readiness::Vehicles { admission, ready };
+        let mut readiness = Readiness::Vehicles { admission, ready, support:None };
         readiness.validate()?;
         let mut receipt = Receipt {
             updated: true,
@@ -235,7 +235,7 @@ impl NativeTraffic {
         {
             return Err(NetworkError::Invalid("stale native population inputs"));
         }
-        let mut readiness = Readiness::Vehicles { admission, ready };
+        let mut readiness = Readiness::Vehicles { admission, ready, support:None };
         readiness.validate()?;
         let mut receipt = Receipt {
             updated: true,
@@ -286,7 +286,7 @@ impl NativeTraffic {
         {
             return Err(NetworkError::Invalid("stale native population inputs"));
         }
-        let mut readiness = Readiness::Vehicles { admission, ready };
+        let mut readiness = Readiness::Vehicles { admission, ready, support:None };
         readiness.validate()?;
         let mut receipt = Receipt {
             updated: true,

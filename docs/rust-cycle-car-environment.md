@@ -13,7 +13,7 @@ Warm checks for the integration owner:
 - Render `every_production_car_family_reads_the_environment_and_validates`
 - Render `both_cycle_and_crank_shaders_validate_for_legacy_and_both_source_profiles`
 - Render `source_area_preserves_real_lamps_wheel_packets_and_lambert_cranks`
-- Native `--test native_cycle_view five_real_mounted_and_three_civilian_roles_share_existing_eight_person_owner`
+- Native `--test native_cycle_view five_real_mounted_and_three_civilian_roles_share_the_source_person_owner`
 
 The existing ordinary cycle/rider route now checks `cycles.environment_ready` whenever its shared environment frame is staged and the cycle bank is ready. Existing overhead/Eye/third-person, contact, weather and paused GPU-recovery views remain the practical carrier; this change adds no encounter or observer framework. Device acceptance remains open until that route runs on the combined executable.
 

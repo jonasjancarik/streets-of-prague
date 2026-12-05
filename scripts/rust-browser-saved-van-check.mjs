@@ -19,11 +19,12 @@ export async function beginSavedRoad(page,out,record,kind){
  // Source ignores requested Taxi paint. Exercise the real lossless UTF16 path,
  // with generic descriptor matching still strict on every other family.
  if(kind==='taxi'||bus)derived.car.paint='\ud800';if(bus)derived.car.variant='Source ignores saved bus variant';assert(validator.upgrade(structuredClone(derived)),'Source rejects genuine saved road fixture');
- await page.evaluate(raw=>__rust.importSource(raw),JSON.stringify(derived));
+ // Capture the exact published Source snapshot before requesting a real tick.
+ // A ready backend may advance the following explicit step immediately.
+ const saved=JSON.parse(await page.evaluate(async raw=>{await __rust.importSource(raw);return __rust.exportSource(1700000000101);},JSON.stringify(derived)));
  const restored=record('saved-'+kind+'-candidate-published',await page.evaluate(()=>__rust.step(1)));
  const o=owner(restored,kind);assert(restored.game.driving&&o.return_reserved&&o.controlled,'saved road body did not receive linear controlled/return ownership');
  assert((restored.saved_road_gpu_ready||restored.saved_van_gpu_ready)&&(restored.saved_road||restored.saved_van)?.catalogue===8,'actual complete near/far bank not ready');
- const saved=JSON.parse(await page.evaluate(()=>__rust.exportSource(1700000000101)));
  assert.equal(saved.car.type,kind);assert.equal(saved.car.variant,bus?null:derived.car.variant);assert.equal(saved.car.paint,bus?SOURCE_BUS_PAINT:kind==='taxi'?TAXI_PAINT:derived.car.paint);if(kind==='sedan')assert.equal(saved.car.ram,false);else assert(!Object.hasOwn(saved.car,'ram'));
  if(bus){
   const b=restored.saved_road.bus,r=restored.source_materials.bus;
@@ -40,7 +41,7 @@ export async function beginSavedRoad(page,out,record,kind){
  for(const field of ['clock','money','health','heat','weather','street','jobs','rep'])assert.deepEqual(saved[field],derived[field]);
  for(const v of ['third','eye','overhead']){await page.evaluate(v=>{__rust.view(v);__rust.step(1);},v);await page.screenshot({path:join(out,'saved-'+kind+'-seated-'+v+'.png')});}
  await page.evaluate(()=>__rust.view('third'));
- return {source_validator_sha256:validator.sha256,genuine_saved_road_class:kind,genuine_saved_base_van:kind==='van',all8catalogue_preserved:true,initial_full_id:o.id,initial_body:body(restored),placement_source:'Actual ordinary Hatch exit Source capture; only canonical car descriptor and heading derived by existing native helper. Clock/geography/opaque fields preserved.',audio_scope:'Actual shared door recipes; impact/engine/world recordings remain required.',full_browser_parity:false};
+ return {source_validator_sha256:validator.sha256,exact_source_snapshot_before_first_step:true,genuine_saved_road_class:kind,genuine_saved_base_van:kind==='van',all8catalogue_preserved:true,initial_full_id:o.id,initial_body:body(restored),placement_source:'Actual ordinary Hatch exit Source capture; only canonical car descriptor and heading derived by existing native helper. Clock/geography/opaque fields preserved.',audio_scope:'Actual shared door recipes; impact/engine/world recordings remain required.',full_browser_parity:false};
 }
 export async function observeVanReturn(page,out,record){return observeRoadReturn(page,out,record,'van');}
 export async function observeRoadReturn(page,out,record,kind){

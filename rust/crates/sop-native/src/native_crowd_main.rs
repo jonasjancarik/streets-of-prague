@@ -262,12 +262,13 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
     motion:&native_motion::NativeMotion,trams:Option<&mut native_tram_main::Candidate>,game:&Game,progress:&sop_app::progress::Progress,
     random:&mut sop_core::random::SessionRandom,stream:&Streaming,mvp:&Mvp,
     field:&native_footfall::Prepared,signals:&Arc<sop_world::signals::Source>,renderer:&sop_render::Renderer,
-    cycle_ready:bool,traffic_requested:bool,stop_waiting:bool,buses:bool,camera:Camera,radius:f64,pins:Option<&mut support::SupportPins>)->Result<bool> {
+    cycle_ready:bool,traffic_requested:bool,stop_waiting:bool,buses:bool,camera:Camera,radius:f64,mut pins:Option<&mut support::SupportPins>)->Result<bool> {
     let graph=&stream.navigation.drive;let world=GroundView::new(&mvp.world,Some(stream));
     let at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
     let season=sop_core::season::Season::at(progress.season_day).context("Source initial Crowd season")?;
     let wardrobe=sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]};
     if !traffic.initial_complete(){
+        anyhow::ensure!(!crowd.source_population_enabled()||pins.is_some(),"Source initial Traffic support owner absent");
         if !renderer.city_cars_ready()||!renderer.simple_people_ready(){return Ok(false);}
         if !traffic.signal_status().requested{traffic.require_signals();}
         if !traffic.signal_status().ready{traffic.install_signals(signals.clone(),stream.index())?;}
@@ -281,7 +282,11 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
         let admission=native_traffic::VehicleAdmission{wardrobe,spare_ejections:crowd.shared_rider_admission(stop_waiting,buses,traffic.mounted_riders()+motion.mounted_riders())};
         let mut ready=|need:sop_core::traffic::VehicleNeed|match need.kind{sop_core::driving::VehicleKind::FourWheel(c)=>mvp.traffic_bodies.as_ref().is_some_and(|b|b.get(c).is_some()),sop_core::driving::VehicleKind::TwoWheel(_)=>cycle_ready};
         let mut rng=||random.draw();
-        if traffic.initialized(){traffic.resume_initial_vehicles(graph,&world,frame,&mut rng,admission,&mut ready)?;}else{traffic.initialize_vehicles(graph,&world,frame,&mut rng,admission,&mut ready)?;}
+        let mut support_error=None;
+        let mut support=|bounds|accepted_region(stream,&world,&mut pins,&mut support_error,bounds);
+        let readiness=native_traffic::InitialReadiness{admission,ready:&mut ready,support:&mut support};
+        if traffic.initialized(){traffic.resume_supported_initial_vehicles(graph,&world,frame,&mut rng,readiness)?;}else{traffic.initialize_supported_vehicles(graph,&world,frame,&mut rng,readiness)?;}
+        if let Some(error)=support_error{return Err(error);}
         if !traffic.initial_complete(){return Ok(false);}
     }
     if crowd.source_population_ready(){return Ok(true);}

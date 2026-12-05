@@ -126,6 +126,13 @@ pub struct VehicleAdmission {
     pub wardrobe: Wardrobe,
     pub spare_ejections: usize,
 }
+/// A chosen initial body keeps its real support before constructor/admission
+/// draws or a new lease. The callback borrows the same bootstrap pin owner.
+pub(crate) struct InitialReadiness<'a>{
+    pub admission:VehicleAdmission,
+    pub ready:&'a mut dyn FnMut(VehicleNeed)->bool,
+    pub support:&'a mut dyn FnMut([[f64;2];2])->bool,
+}
 enum Readiness<'a> {
     Legacy(&'a mut dyn FnMut(FourWheelClass) -> bool),
     #[allow(
@@ -135,6 +142,7 @@ enum Readiness<'a> {
     Vehicles {
         admission: VehicleAdmission,
         ready: &'a mut dyn FnMut(VehicleNeed) -> bool,
+        support:Option<&'a mut dyn FnMut([[f64;2];2])->bool>,
     },
 }
 impl Readiness<'_> {
@@ -1127,10 +1135,13 @@ impl NativeTraffic {
             world,
             frame,
             random,
-            &mut Readiness::Vehicles { admission, ready },
+            &mut Readiness::Vehicles { admission, ready, support:None },
         )
     }
     pub(crate) fn initial_complete(&self)->bool {self.initialized&&!self.initial_cancelled&&!self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial))}
+    pub(crate) fn initialize_supported_vehicles(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,readiness:InitialReadiness<'_>)->Result<Receipt,NetworkError>{
+        self.initialize_impl(graph,world,frame,random,&mut Readiness::Vehicles{admission:readiness.admission,ready:readiness.ready,support:Some(readiness.support)})
+    }
     pub(crate) fn population_support_region(&self)->Option<[[f64;2];2]>{
         let p=self.batch.as_ref().and_then(|b|b.selection.as_ref()).and_then(|s|s.point).or_else(||self.pending.as_ref().map(|p|{let v=p.candidate.edge().path().at(p.candidate.station());[v.x,v.y]}))?;
         Some([[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]])
@@ -1141,12 +1152,13 @@ impl NativeTraffic {
     }
     /// Resume ONLY the already-drawn initial constructor batch. No mover, timer,
     /// contact, life/refill or world credit is replayed.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn resume_initial_vehicles(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,admission:VehicleAdmission,ready:&mut impl FnMut(VehicleNeed)->bool)->Result<Receipt,NetworkError>{
+    pub(crate) fn resume_supported_initial_vehicles(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,readiness:InitialReadiness<'_>)->Result<Receipt,NetworkError>{
+        self.resume_initial_impl(graph,world,frame,random,&mut Readiness::Vehicles{admission:readiness.admission,ready:readiness.ready,support:Some(readiness.support)})
+    }
+    fn resume_initial_impl(&mut self,graph:&DriveGraph,world:&impl Ground,frame:&mut Frame<'_>,random:&mut dyn FnMut()->f64,readiness:&mut Readiness<'_>)->Result<Receipt,NetworkError>{
         self.check(frame)?;let mut r=Receipt::default();
         if !self.initialized||self.initial_cancelled||self.pending_population.is_some()||self.batch.as_ref().is_some_and(|b|!matches!(b.kind,BatchKind::Initial)){return Err(NetworkError::Invalid("actual initial population cursor"));}
-        let mut readiness=Readiness::Vehicles{admission,ready};readiness.validate()?;
-        self.continue_batch(graph,world,frame,random,&mut readiness,&mut r)?;self.traffic.track_support(world)?;self.extract(world)?;Ok(r)
+        readiness.validate()?;self.continue_batch(graph,world,frame,random,readiness,&mut r)?;self.traffic.track_support(world)?;self.extract(world)?;Ok(r)
     }
     fn initialize_impl(
         &mut self,
@@ -1329,7 +1341,7 @@ impl NativeTraffic {
             bodies,
             people,
             random,
-            &mut Readiness::Vehicles { admission, ready },
+            &mut Readiness::Vehicles { admission, ready, support:None },
             true,
             None,
         )
@@ -1354,7 +1366,7 @@ impl NativeTraffic {
             bodies,
             people,
             random,
-            &mut Readiness::Vehicles { admission, ready },
+            &mut Readiness::Vehicles { admission, ready, support:None },
             true,
             Some(hosts),
         )
@@ -1843,6 +1855,11 @@ impl NativeTraffic {
             if world.base_cell(p.x,p.y)==255 {
                 return Err(NetworkError::Invalid("selected traffic Source avoidance changed after readiness"));
             }
+            if let Readiness::Vehicles{support:Some(support),..}=ready
+                && !support([[p.x-8.,p.y-8.],[p.x+8.,p.y+8.]]){
+                self.pending=Some(Pending{candidate,gate:None});
+                self.batch=Some(batch);return Ok(());
+            }
             let mounted = self.mounted_riders()
                 + self
                     .external_bodies
@@ -1865,7 +1882,7 @@ impl NativeTraffic {
                     Readiness::Legacy(ready) => {
                         self.traffic.admit(graph, candidate, ready, random)?
                     }
-                    Readiness::Vehicles { admission, ready } => {
+                    Readiness::Vehicles { admission, ready, .. } => {
                         if admission.spare_ejections > 7 {
                             return Err(NetworkError::Limit("native ejection preview reserve"));
                         }
