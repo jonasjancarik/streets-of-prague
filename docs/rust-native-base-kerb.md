@@ -23,3 +23,27 @@ The existing actual 2_1 kerb input test checks Source seeded distance, finite at
 The existing ordinary stair scenario extends `node scripts/rust-stairs-smoke.mjs --surface-sheen --noon --binary=PATH` with a pedestrian look at the genuine nearest sett boundary [0.23168243352018453,34.02987282763062] from the unchanged cold foot [-0.5,34]. It requires actual material-29 drawing with zero generic fallback, then reuses normal stair walking, Eye/TPV/top, Close relief pointer/persistence and one paused same-body/clock GPU recovery. It never places a body or injects a camera matrix.
 
 Parser/Node syntax checks are lane evidence only. Coherent declarations, actual whole Source preparation, shader execution and ordinary device appearance remain Root gates. The earlier failed physical/render work-limit receipts stay failed. The bright white edge in the actual litter-footway image is not declared repaired by a new material: the existing actual station test has a separate owner-ray probe, whose result must identify the actual family/normal/overlap before any geometry correction.
+
+## Paused CloseRelief edge follow-up
+
+R83 `1796473008049-30996` passed its ordinary walk, settings and recovery.
+The identical paused `granite-relief-on-eye` and `granite-relief-off-eye`
+views exposed a thin bright edge only with relief. The Standard surface
+closure omitted Three's `getGeometryRoughness`: it now adds derivatives of
+exactly the geometric view normal to the material roughness, as the existing
+avatar/formed Standard closures do. Rail/deck and actual city kerb/treads use
+that same operation, evaluated before material/cutaway branches.
+
+Source's pavement-facing vertical kerb intentionally carries an UP shading
+normal. Its unparametrized bump basis can therefore be singular. Only when
+its determinant is within eight f32 epsilons of perpendicular to the actual
+face, the shader keeps that unchanged authored normal. Defined bases retain
+the identical height/gradient operation. This is intentional singularity
+handling, not normal smoothing or a geometry/relief reduction. No vertices,
+UVs, collision, density, material family, texture or binding changes.
+
+The existing assembled Naga family check covers the changed closures and
+checks both hooks. Parser/source checks pass in the lane; authoritative
+Naga/compilation and the same paused view comparison remain Root's next
+combined candidate gate. No claim that the captured artifact is visually
+resolved before that comparison; the accepted R83 lifecycle is reused.
