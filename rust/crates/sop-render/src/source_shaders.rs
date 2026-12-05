@@ -380,6 +380,8 @@ mod tests {
             ("ShelterChips",crate::shelter_chips::shader(true)),
             ("ShelterChipsBase",crate::shelter_chips::shader(false)),
             ("LightFx",Ok(crate::light_fx::shader())),
+            ("PostGlowHigh",crate::source_post::module_source(crate::source_post::Module::HighGlow,1,crate::grade::WGSL)),
+            ("PostGlowOutput",crate::source_post::module_source(crate::source_post::Module::OutputGlow,1,crate::grade::WGSL)),
         ] {
             let source=match source{Ok(source)=>source,Err(error)=>{errors.push(format!("Source Ultra {family}: {error:#}"));continue;}};
             if matches!(family,"LandUse"|"StaticTram"|"TramPavement"|"Pavement"|"Setts"|"CharlesStone"|"CharlesSetts"|"MappedWater"|"Landmarks"|"Passages"|"ShelterChips"|"ShelterChipsBase"){

@@ -4,9 +4,10 @@
 //! `firstPersonOptions`, a nested page with the shared sop_app::first_person
 //! rows) and, where it draws a minimap, Minimap (Source `minimap`). Every other
 //! row the shared panel lists shows its stored value and an explicit gate: the
-//! browser has no driving motion blur, post chain (glow, AO) or wet-street
-//! reflections yet; its Graphics page shows the stored Source graphics keys
-//! read-only and never writes them.
+//! browser applies Source glow only with its current prepared HDR target. Driving
+//! motion blur, AO and wet-street
+//! reflections remain gated; their stored values stay opaque. The real Glow
+//! row writes only the existing graphics/graphicsCustom Source keys.
 //! Sound (Source's Sound tab: Sound, Car radio, Noise cancelling, Mixer) is a
 //! sibling page of the main rows, as Source keeps it on its own tab, with the
 //! shared sop_app::sound_settings rows; Car radio stays read-only until a
@@ -107,6 +108,9 @@ pub struct Settings<S> {
     /// Platform reduce-motion request read by the page (`prefers-reduced-motion`);
     /// None where the browser reports no such setting.
     reduced_motion: Option<bool>,
+    /// Cached only from the actual current renderer+target, never a stored claim.
+    glow_ready: bool,
+    post_asked:Option<bool>,
     last: Option<PersistenceOutcome>,
 }
 
@@ -162,9 +166,13 @@ impl<S: Storage> Settings<S> {
             sound,
             game: false,
             reduced_motion: None,
+            glow_ready:false,post_asked:None,
             last: None,
         }
     }
+    pub fn set_glow_ready(&mut self,ready:bool,asked:Option<bool>){self.glow_ready=ready;self.post_asked=asked;}
+    pub fn glow(&self)->bool{self.post_asked.unwrap_or(self.prefs.graphics.drawn().glow)}
+    fn supports(&self,minimap:bool)->Supports{let mut s=supports(minimap);s.glow=self.glow_ready&&self.post_asked.is_none();s}
     /// Same shared start rule as native: only a stored choice replaces TPV.
     pub fn startup_view(&self) -> Option<View> {
         self.prefs.startup_view()
@@ -328,7 +336,7 @@ impl<S: Storage> Settings<S> {
             minimap: self.prefs.minimap,
             crash_slow_mo: self.prefs.crash_slow_mo,
             graphics: self.graphics(),
-            supports: supports(minimap),
+            supports: self.supports(minimap),
             save: self.save(),
         }
     }
@@ -379,9 +387,15 @@ impl<S: Storage> Settings<S> {
                 self.first_person.open();
                 Applied::default()
             }
+            Action::Edit(Edit::Glow(on))=>{
+                // The prepared target already owns all Source bloom resources;
+                // the next packet changes only the cached uniform/request.
+                if self.glow_ready { self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:Some(on),ao:None})); }
+                Applied::default()
+            }
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::MotionBlur(_) | Edit::Glow(_) | Edit::Ambient(_)
+                Edit::MotionBlur(_) | Edit::Ambient(_)
                 | Edit::Reflections(_) | Edit::Water(_) | Edit::Shadows(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_),
             )
             | Action::Consumed
@@ -414,7 +428,8 @@ impl<S: Storage> Settings<S> {
         Graphics {
             choice: g.choice,
             auto_tier: AUTO_TIER,
-            glow: drawn.glow,
+            glow: self.glow(),
+            glow_fixed:self.post_asked.is_some(),
             ambient: drawn.ao,
             reflections: g.reflections,
             water: g.water(),
@@ -488,7 +503,7 @@ impl<S: Storage> Settings<S> {
             "motion_blur": self.prefs.motion_blur,
             "minimap": self.prefs.minimap,
             "crash_slow_mo": self.prefs.crash_slow_mo,
-            "supports": supports(minimap),
+            "supports": self.supports(minimap),
             "persistent": self.persistent,
             "last": self.last.map(|o| format!("{o:?}")),
             "handling": "physical",

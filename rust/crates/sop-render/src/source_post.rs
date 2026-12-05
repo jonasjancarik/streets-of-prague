@@ -36,6 +36,7 @@ pub struct ReadyPost {
     owner: Arc<()>,
     token: Arc<()>,
     samples: u32,
+    motion_blur: bool,
     colour_layout: wgpu::BindGroupLayout,
     blur_layout: wgpu::BindGroupLayout,
     composite_layout: wgpu::BindGroupLayout,
@@ -69,6 +70,20 @@ pub struct PostTargets {
     composite: wgpu::BindGroup,
     ambient: Option<AmbientTargets>,
 }
+/// Exact bounded owned records for one renderer and old/new target metadata.
+/// Pixel targets and mapped/Queue data have separate CPU/GPU charges.
+pub const GLOW_CPU_RETAINED_BYTES:usize=std::mem::size_of::<ReadyPost>()+2*std::mem::size_of::<usize>()
+    +2*(std::mem::size_of::<PostTargets>()
+        +(1+2*BLOOM_MIPS)*std::mem::size_of::<wgpu::Texture>()
+        +2*BLOOM_MIPS*std::mem::size_of::<wgpu::TextureView>()
+        +BLUR_PASSES*std::mem::size_of::<wgpu::BindGroup>());
+pub const GLOW_CPU_COLD_BYTES:usize=4*(SHADER.len()+crate::grade::WGSL.len())
+    +4*std::mem::size_of::<String>()+BLUR_BUFFER_BYTES as usize
+    +std::mem::size_of::<[BlurUniform;BLUR_PASSES]>()+(22+2*16)*std::mem::size_of::<f64>();
+/// Current frame uniform and its one actual rendered-frame Queue image.
+pub const GLOW_GPU_BYTES:u64=UNIFORM_BYTES;
+pub const GLOW_QUEUE_BYTES:u64=UNIFORM_BYTES;
+
 impl PostTargets {
     /// Bloom chain plus the GTAO target when present (one explicit cap).
     pub const fn bytes(&self) -> u64 {
@@ -96,6 +111,7 @@ pub struct AmbientStatus {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Status {
     pub samples: u32,
+    pub motion_blur: bool,
     pub uniform_bytes: u64,
     pub blur_uniform_bytes: u64,
     pub settings: Option<PostSettings>,
@@ -251,6 +267,7 @@ impl ReadyPost {
     /// A frame that asks for ambient shading needs the prepared pipelines and
     /// this target's GTAO texture; it is refused before any GPU work otherwise.
     pub(crate) fn check_frame(&self, t: &PostTargets, frame: &PostFrame) -> Result<()> {
+        ensure!(self.motion_blur||(!frame.settings.motion_blur&&frame.uniform.travel[..3].iter().all(|v|*v==0.)),"Source motion blur requested without prepared dependency");
         if frame.ambient.is_some() {
             ensure!(self.ambient.is_some(), "Source ambient shading requested without prepared GTAO pipelines");
             ensure!(t.ambient.is_some(), "Source ambient shading requested but this target has no GTAO texture");
@@ -502,11 +519,23 @@ impl Renderer {
     /// bloom (and GTAO) resources. `samples` must equal the actual scene sample
     /// count. `ambient`: also prepare Source GTAO + denoise (Custom level > 0).
     pub async fn prepare_source_post(&self, samples: u32, ambient: bool) -> Result<ReadyPost> {
+        self.prepare_source_post_dependencies(samples,ambient,true).await
+    }
+    /// Source bloom/grade/vignette only: motion and ambient remain unrequested.
+    /// Native's existing full preparation path and shader modules are unchanged.
+    pub async fn prepare_source_glow(&self,samples:u32)->Result<ReadyPost>{
+        self.prepare_source_post_dependencies(samples,false,false).await
+    }
+    async fn prepare_source_post_dependencies(&self,samples:u32,ambient:bool,motion_blur:bool)->Result<ReadyPost>{
+        let limits=self.device.limits();
+        ensure!(limits.max_sampled_textures_per_shader_stage>=5&&limits.max_samplers_per_shader_stage>=1
+            &&limits.max_uniform_buffers_per_shader_stage>=2&&limits.max_uniform_buffer_binding_size>=UNIFORM_BYTES as u32,
+            "Source post hardware limits");
         let d = &self.device;
         if let Some(scene) = &self.source_scene {
             ensure!(scene.sample_count() == samples, "post/scene sample count mismatch");
         }
-        let sources = [Module::High, Module::Output, Module::Blur, Module::Composite]
+        let sources = [if motion_blur{Module::High}else{Module::HighGlow}, if motion_blur{Module::Output}else{Module::OutputGlow}, Module::Blur, Module::Composite]
             .map(|m| module_source(m, samples, crate::grade::WGSL));
         let [high_s, output_s, blur_s, composite_s] = sources;
         let (high_s, output_s, blur_s, composite_s) = (high_s?, output_s?, blur_s?, composite_s?);
@@ -627,15 +656,23 @@ impl Renderer {
             ReadyAmbient { colour_layout, gtao_layout, gtao, high, output, uniform, _noise: texture, noise }
         });
         // Pop both (the guards are !Send) before awaiting either.
+        #[cfg(target_arch="wasm32")]
+        let submission=self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
+        #[cfg(target_arch="wasm32")]
+        let waited=crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,
+            std::time::Duration::from_secs(30),"Source post preparation acknowledgement").await;
         let validation = validation.await;
         let oom = oom.await;
+        #[cfg(target_arch="wasm32")]
+        if let Err(error)=waited {self.device.destroy();return Err(error);}
         ensure!(validation.is_none() && oom.is_none(), "Source post preparation failed: {validation:?} {oom:?}");
         Ok(ReadyPost {
             owner: Arc::clone(&self.lighting_owner),
             token: Arc::new(()),
             samples,
+            motion_blur,
             colour_layout,
             blur_layout,
             composite_layout,
@@ -684,6 +721,7 @@ impl Renderer {
     pub fn source_post_status(&self) -> Option<Status> {
         self.source_post.as_ref().map(|p| Status {
             samples: p.samples,
+            motion_blur:p.motion_blur,
             uniform_bytes: UNIFORM_BYTES,
             blur_uniform_bytes: BLUR_BUFFER_BYTES,
             settings: *p.settings.lock().unwrap(),

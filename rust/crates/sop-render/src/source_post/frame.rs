@@ -2,7 +2,7 @@
 //! Pure glam/bytemuck/anyhow: settings, per-frame uniform, bloom geometry,
 //! Gaussian kernels, resource accounting and shader assembly. No wgpu here,
 //! so the same code serves native, the browser adapter and CPU checks.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use glam::{DMat3, DMat4, DVec3, DVec4};
 
 /// Source bloom by day and at night: [strength, radius, threshold]; the
@@ -646,6 +646,9 @@ pub fn blur_uniforms(extent: [u32; 2]) -> [BlurUniform; BLUR_PASSES] {
 pub const SHADER: &str = include_str!("../../../../shaders/source_post.wgsl");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Module {
+    /// Genuine glow with no requested motion/depth or ambient dependency.
+    HighGlow,
+    OutputGlow,
     High,
     Output,
     Blur,
@@ -662,8 +665,8 @@ pub enum Module {
 pub fn module_source(module: Module, samples: u32, grade: &str) -> Result<String> {
     ensure!(matches!(samples, 1 | 4), "post supports the scene's explicit 1x/4x targets");
     let keep: &[&str] = match module {
-        Module::High => &["POST_COLOUR", "POST_PLAIN"],
-        Module::Output => &["POST_COLOUR", "POST_PLAIN", "POST_OUTPUT"],
+        Module::High | Module::HighGlow => &["POST_COLOUR", "POST_PLAIN"],
+        Module::Output | Module::OutputGlow => &["POST_COLOUR", "POST_PLAIN", "POST_OUTPUT"],
         Module::Blur => &["POST_BLUR"],
         Module::Composite => &["POST_COMPOSITE"],
         Module::HighAmbient => &["POST_COLOUR", "POST_AMBIENT_MATH", "POST_AMBIENT_COLOUR"],
@@ -671,7 +674,7 @@ pub fn module_source(module: Module, samples: u32, grade: &str) -> Result<String
         Module::Gtao => &["POST_AMBIENT_MATH", "POST_GTAO"],
     };
     let mut out = String::with_capacity(SHADER.len() + grade.len());
-    if matches!(module, Module::Output | Module::OutputAmbient) {
+    if matches!(module, Module::Output | Module::OutputGlow | Module::OutputAmbient) {
         out.push_str(grade);
         out.push('\n');
     }
@@ -694,5 +697,16 @@ pub fn module_source(module: Module, samples: u32, grade: &str) -> Result<String
     }
     ensure!(section.is_none(), "unterminated post shader section");
     let depth = if samples > 1 { "texture_depth_multisampled_2d" } else { "texture_depth_2d" };
+    if matches!(module,Module::HighGlow|Module::OutputGlow) {
+        // Installed dependency adapter over the unchanged frozen Source shader.
+        // This is exactly post_colour with travel=0 and ambient=off, compiled
+        // without unreachable depth reads (not supported by the GLES writer).
+        let start=out.find("fn post_depth(").context("Source post depth section")?;
+        let end=out[start..].find("// Three BloomNode luminosityHighPass").context("Source post high pass section")?+start;
+        out.replace_range(start..end,"fn post_colour(at: vec2<f32>, coord: vec2<f32>) -> vec4<f32> {\n    return textureSampleLevel(scene, linear_clamp, at, 0.);\n}\n\n");
+        let declaration="@group(0) @binding(1) var scene_depth: POST_DEPTH_TYPE;\n";
+        ensure!(out.matches(declaration).count()==1,"Source glow depth declaration");
+        out=out.replace(declaration,"");
+    }
     Ok(out.replace("POST_DEPTH_TYPE", depth))
 }
