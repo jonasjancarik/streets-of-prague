@@ -370,8 +370,8 @@ impl TileBytes {
         let raw = unpack(&self.metadata).map_err(|_| Error::Invalid("home metadata encoding"))?;
         #[derive(serde::Deserialize)]
         struct Identity {
-            i: u32,
-            j: u32,
+            i: i32,
+            j: i32,
             r#box: [f64; 4],
         }
         let identity: Identity =

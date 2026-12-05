@@ -149,22 +149,19 @@ fn mapped_neighbor(p: &PreparedTile, point: [f64; 2]) -> Option<TileId> {
     let y = ((point[1] + i.origin[1]) / i.tile).floor();
     if !x.is_finite()
         || !y.is_finite()
-        || x < 0.
-        || y < 0.
-        || x >= f64::from(i.cols)
-        || y >= f64::from(i.rows)
+        || x < f64::from(i32::MIN)
+        || y < f64::from(i32::MIN)
+        || x > f64::from(i32::MAX)
+        || y > f64::from(i32::MAX)
     {
         return None;
     }
-    let tile = TileId(x as u32, y as u32);
+    let tile = TileId(x as i32, y as i32);
     let m = &p.world.tiles.first()?.metadata;
     if tile == TileId(m.i, m.j) || tile.0.abs_diff(m.i) > 1 || tile.1.abs_diff(m.j) > 1 {
         return None;
     }
-    i.tiles
-        .iter()
-        .any(|v| v[0] == tile.0 && v[1] == tile.1)
-        .then_some(tile)
+    i.contains_tile(tile).then_some(tile)
 }
 fn failed(row: &mut Row, p: &PreparedTile, e: WireError) {
     row.error = Some(Failure {

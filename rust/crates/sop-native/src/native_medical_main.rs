@@ -217,7 +217,7 @@ impl<'a, 'b> native_medical::Environment for Environment<'a, 'b> {
         let Some(last) = self.stream.coverage.at(hi) else {
             return Err(NetworkError::Invalid("medical source region outside map"));
         };
-        let count = u64::from(last.0 - first.0 + 1) * u64::from(last.1 - first.1 + 1);
+        let count = first.cells_through(last).unwrap_or(u64::MAX);
         if count > 128 {
             return Err(NetworkError::Limit("medical whole source region"));
         }

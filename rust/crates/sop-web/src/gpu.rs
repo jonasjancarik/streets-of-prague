@@ -41,7 +41,7 @@ impl BrowserGpu {
         // tile cache. Its page lease lasts exactly as long as this WebGame.
         let first = &mvp.world.index.tiles[0];
         let ticket = sop_world::streaming::Ticket {
-            tile: sop_world::streaming::TileId(first[0], first[1]),
+            tile: sop_world::streaming::TileId(i32::try_from(first[0])?, i32::try_from(first[1])?),
             generation: 1,
         };
         if !streamed { renderer

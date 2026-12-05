@@ -70,7 +70,7 @@ pub struct Provenance {
     pub origin: [f64; 2],
     pub bbox: Option<[f64; 4]>,
     pub reference: f64,
-    pub tile: [u32; 2],
+    pub tile: [i32; 2],
     pub r#box: [f64; 4],
     pub ipr_sha256: String,
     pub ipr_triangles: usize,

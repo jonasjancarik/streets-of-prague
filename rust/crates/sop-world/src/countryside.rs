@@ -21,14 +21,14 @@ pub struct Archive {pub bytes:u64,pub ranges:Vec<Range>}
 #[derive(Clone,Debug,Deserialize)]
 pub struct Base {pub area:String,pub index_sha256:String,pub index_bytes:usize}
 #[derive(Clone,Debug,Deserialize)]
-pub struct Tile {pub tile:[u32;2],pub r#box:[f64;4],pub partial:bool,pub json:File,pub heights:File}
+pub struct Tile {pub tile:[i32;2],pub r#box:[f64;4],pub partial:bool,pub json:File,pub heights:File}
 #[derive(Clone,Debug,Deserialize)]
 pub struct Recipe {
     pub version:u32,pub profile:String,pub sources:BTreeMap<String,String>,pub base:Base,
     pub archive:Archive,pub inputs:Vec<File>,pub elevation:Vec<File>,pub records:Vec<Tile>,
 }
 #[derive(Clone,Debug)]
-pub struct Extent {recipe:Recipe,digest:[u8;32],size:[f64;2]}
+pub struct Extent {recipe:Recipe,digest:[u8;32],size:[f64;2],bounds:[f64;4]}
 pub fn hex(bytes:[u8;32])->String{bytes.iter().map(|b|format!("{b:02x}")).collect()}
 fn digest(s:&str)->bool{s.len()==64&&s.bytes().all(|c|c.is_ascii_digit()||(b'a'..=b'f').contains(&c))}
 impl Extent {
@@ -47,21 +47,22 @@ impl Extent {
         }
         ensure!(range_bytes<=64*1024*1024,"country archive dependency work bound");
         for f in recipe.inputs.iter().chain(&recipe.elevation){f.validate()?;}
-        let mut size=index.size;let mut seen=std::collections::BTreeSet::new();
+        let mut size=index.size;let mut bounds=[-index.origin[0],-index.origin[1],index.size[0]-index.origin[0],index.size[1]-index.origin[1]];let mut seen=std::collections::BTreeSet::new();
         for t in &recipe.records {
-            ensure!(t.tile.into_iter().all(|n|n<1_048_576),"country effective grid coordinate bound");
+            ensure!(t.tile.into_iter().all(|n|n.unsigned_abs()<1_048_576),"country effective grid coordinate bound");
             ensure!(seen.insert(t.tile),"duplicate countryside tile");
             t.json.validate()?;t.heights.validate()?;
             ensure!(t.json.path==format!("tiles/{}_{}.json",t.tile[0],t.tile[1])&&t.heights.path==format!("tiles/{}_{}.height.bin{}",t.tile[0],t.tile[1],if index.gzip{".gz"}else{""}),"country ordinary file identity");
             let [i,j]=t.tile;let x=f64::from(i)*index.tile-index.origin[0];let y=f64::from(j)*index.tile-index.origin[1];
             ensure!(t.r#box.into_iter().zip([x,y,x+index.tile,y+index.tile]).all(|(a,b)|a.is_finite()&&(a-b).abs()<0.02),"country authored full tile bounds");
-            let built=index.tiles.iter().any(|a|a[0]==i&&a[1]==j);
+            let built=index.tiles.iter().any(|a|i64::from(a[0])==i64::from(i)&&i64::from(a[1])==i64::from(j));
             ensure!(built==t.partial,"country partial/original membership differs");
-            if built{ensure!((i==index.cols-1&&index.size[0]<f64::from(index.cols)*index.tile-0.5)||(j==index.rows-1&&index.size[1]<f64::from(index.rows)*index.tile-0.5),"country cannot replace a complete city tile");}
-            else{ensure!(i>=index.cols||j>=index.rows,"country cannot fill an unexplained city hole");}
+            if built{ensure!((i64::from(i)==i64::from(index.cols)-1&&index.size[0]<f64::from(index.cols)*index.tile-0.5)||(i64::from(j)==i64::from(index.rows)-1&&index.size[1]<f64::from(index.rows)*index.tile-0.5),"country cannot replace a complete city tile");}
+            else{ensure!(i<0||j<0||i64::from(i)>=i64::from(index.cols)||i64::from(j)>=i64::from(index.rows),"country cannot fill an unexplained city hole");}
             for(a,end)in size.iter_mut().zip([x+index.tile+index.origin[0],y+index.tile+index.origin[1]]){*a=a.max(end);}
+            bounds=[bounds[0].min(x),bounds[1].min(y),bounds[2].max(x+index.tile),bounds[3].max(y+index.tile)];
         }
-        let result=Self{recipe,digest:asset_hash::sha256(encoded),size};result.check_index(raw_index,index)?;
+        let result=Self{recipe,digest:asset_hash::sha256(encoded),size,bounds};result.check_index(raw_index,index)?;
         ensure!(result.retained_bytes()?<=encoded.len()*16+size_of::<Self>(),"country actual retained descriptor envelope");Ok(result)
     }
     pub fn check_index(&self,raw:&[u8],index:&MapIndex)->Result<()>{
@@ -70,6 +71,7 @@ impl Extent {
     pub fn recipe(&self)->&Recipe{&self.recipe}
     pub fn digest(&self)->[u8;32]{self.digest}
     pub fn size(&self)->[f64;2]{self.size}
+    pub fn bounds(&self)->[f64;4]{self.bounds}
     pub fn tile(&self,id:TileId)->Option<&Tile>{self.recipe.records.binary_search_by_key(&[id.0,id.1],|t|t.tile).ok().map(|i|&self.recipe.records[i])}
     pub fn file(&self,path:&str)->Option<&File>{self.recipe.records.iter().flat_map(|t|[&t.json,&t.heights]).find(|f|f.path==path)}
     pub fn retained_bytes(&self)->Result<usize>{
@@ -89,6 +91,11 @@ mod tests{
         let extent=Arc::new(Extent::prepare(&manifest,&raw,&index)?);let retained=extent.retained_bytes()?;
         index.countryside=Some(extent.clone());let coverage=Coverage::new(&index);assert!(coverage.matches_index(&index));assert_eq!(index.size,original.size);assert_eq!(index.tiles,original.tiles);assert_eq!(index.effective_grid(),[7,5]);
         assert_eq!(coverage.at([746.07,278.31]),Some(TileId(5,3)));assert_eq!(Coverage::new(&original).at([746.07,278.31]),None);
+        for t in extent.recipe().records.iter().filter(|t|t.tile[0]<0||t.tile[1]<0){
+            let id=TileId(t.tile[0],t.tile[1]);let centre=[(t.r#box[0]+t.r#box[2])*0.5,(t.r#box[1]+t.r#box[3])*0.5];
+            assert_eq!(coverage.at(centre),Some(id));assert_eq!(Coverage::new(&original).at(centre),None);
+            assert_eq!(index.tile_bounds(id),Some(t.r#box));assert!(index.tile_ids().any(|t|t==id));
+        }
         // A global larger bounding rectangle must not invent an unprepared
         // north strip beside another partial city tile.
         assert_eq!(coverage.at([300.,600.]),None);

@@ -36,9 +36,10 @@ impl crate::streaming::Streaming {
         let origin=[(eye[0]/8.).floor()*8.-36.,(eye[2]/8.).floor()*8.-36.];
         let Some(lo)=self.coverage.at([origin[0]+1.,-origin[1]-71.])else{return Ok(owners);};
         let Some(hi)=self.coverage.at([origin[0]+71.,-origin[1]-1.])else{return Ok(owners);};
-        let first=[lo.0.saturating_sub(1),lo.1.saturating_sub(1)];
-        let last=[hi.0.saturating_add(1).min(self.index().cols.saturating_sub(1)),hi.1.saturating_add(1).min(self.index().rows.saturating_sub(1))];
-        ensure!(u64::from(last[0]-first[0]+1)*u64::from(last[1]-first[1]+1)<=owners.len()as u64,"weather actual roof-owner proof envelope");
+        let limits=self.index().grid_limits();
+        let first=[lo.0.saturating_sub(1).max(limits[0][0]),lo.1.saturating_sub(1).max(limits[0][1])];
+        let last=[hi.0.saturating_add(1).min(limits[1][0]),hi.1.saturating_add(1).min(limits[1][1])];
+        ensure!(sop_world::streaming::TileId(first[0],first[1]).cells_through(sop_world::streaming::TileId(last[0],last[1])).is_some_and(|n|n<=owners.len()as u64),"precipitation source cohort bound");
         let mut next=0;
         for i in first[0]..=last[0]{for j in first[1]..=last[1]{
             let id=sop_world::streaming::TileId(i,j);let index=self.index();

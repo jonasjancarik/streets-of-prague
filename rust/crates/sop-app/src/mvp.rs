@@ -34,7 +34,7 @@ pub async fn load(data: &impl AssetSource, assets: &impl AssetSource) -> Result<
     let mut terrain_triangles = 0;
     let mut building_triangles = 0;
     for entry in &index.tiles {
-        let (i, j) = (entry[0], entry[1]);
+        let (i, j) = (i32::try_from(entry[0])?, i32::try_from(entry[1])?);
         let base = format!("tiles/{i}_{j}");
         let suffix = if index.gzip { ".gz" } else { "" };
         let m = TileMetadata::decode(&data.read(&format!("{base}.json")).await?, &index, i, j)

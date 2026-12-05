@@ -5087,7 +5087,7 @@ impl App {
                     let tile = if let Some(mvp) = &mvp {
                         let first = mvp.world.index.tiles.first()
                             .context("resident world has no tile")?;
-                        sop_world::streaming::TileId(first[0], first[1])
+                        sop_world::streaming::TileId(i32::try_from(first[0])?, i32::try_from(first[1])?)
                     } else {
                         let tile = &scene.as_ref().context("resident scene absent")?.tile;
                         sop_world::streaming::TileId(tile.i, tile.j)
@@ -10342,7 +10342,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         "--benchmark needs --metrics-out and the ordinary MVP frame loop"
     );
     let (i, j) = options.tile.split_once('_').context("--tile must be i_j")?;
-    let (i, j) = (i.parse::<u32>()?, j.parse::<u32>()?);
+    let (i, j) = (i.parse::<i32>()?, j.parse::<i32>()?);
     anyhow::ensure!(
         (options.at.is_empty() || options.at.len() == 2)
             && options.at.iter().all(|v| v.is_finite())

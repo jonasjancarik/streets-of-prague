@@ -181,7 +181,7 @@ impl State {
         let coverage=self.coverage.as_ref().context("aircraft Source coverage absent")?;
         let lo=coverage.at(bounds[0]).context("aircraft Source demand outside map")?;
         let hi=coverage.at(bounds[1]).context("aircraft Source demand outside map")?;
-        ensure!(hi.0>=lo.0&&hi.1>=lo.1&&u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=9,"aircraft chosen query Source envelope");
+        ensure!(hi.0>=lo.0&&hi.1>=lo.1&&lo.cells_through(hi).unwrap_or(u64::MAX)<=9,"aircraft chosen query Source envelope");
         let mut wanted=self.air_required;
         for x in lo.0..=hi.0 {for y in lo.1..=hi.1 {
             let tile=TileId(x,y);
@@ -895,9 +895,8 @@ impl State {
         // All actual consumers preflight before replacing the old CPU owner.
         // The global map/Coverage are shared and separately charged. The actual
         // Scene pin grid and body/chunk/host records fit the declared mode reservation.
-        let grid=index.effective_grid();
-        let records = (grid[0] as usize)
-            .checked_mul(grid[1] as usize)
+        let records = (index.cols as usize)
+            .checked_mul(index.rows as usize)
             .and_then(|n| n.checked_add(scene_inline_bytes()))
             .and_then(|n| n.checked_add(128 * 1024))
             .context("R1 owner-record bound overflow")?;

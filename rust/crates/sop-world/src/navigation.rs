@@ -93,8 +93,8 @@ impl Input {
         );
         #[derive(serde::Deserialize)]
         struct Header<'a> {
-            i: u32,
-            j: u32,
+            i: i32,
+            j: i32,
             r#box: [f64; 4],
             #[serde(borrow)]
             drive: &'a serde_json::value::RawValue,
@@ -225,8 +225,8 @@ mod tests {
         let index = MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
         for p in [[-4373.75, 2443.97], [-3314.47, 1871.]] {
             let id = TileId(
-                ((p[0] + index.origin[0]) / index.tile).floor() as u32,
-                ((p[1] + index.origin[1]) / index.tile).floor() as u32,
+                ((p[0] + index.origin[0]) / index.tile).floor() as i32,
+                ((p[1] + index.origin[1]) / index.tile).floor() as i32,
             );
             let raw = std::fs::read(root.join(format!("tiles/{}_{}.json", id.0, id.1))).unwrap();
             let full =

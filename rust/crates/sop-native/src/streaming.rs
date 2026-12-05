@@ -729,7 +729,7 @@ impl Streaming {
                 if let SupportRegion::Rider(bounds)=region {
                 let lo=self.coverage.at(bounds[0]).ok_or_else(||anyhow::anyhow!("actual rider support outside map"))?;
                 let hi=self.coverage.at(bounds[1]).ok_or_else(||anyhow::anyhow!("actual rider support outside map"))?;
-                anyhow::ensure!(u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)<=16,"actual chosen rider support envelope");
+                anyhow::ensure!(lo.cells_through(hi).unwrap_or(u64::MAX)<=16,"actual chosen rider support envelope");
                 for i in lo.0..=hi.0{for j in lo.1..=hi.1{
                     let tile=TileId(i,j);if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.required=true;row.priority=0;}else{demand.push(sop_world::streaming::Demand{tile,priority:0,required:true});}
                 }}
@@ -1568,7 +1568,7 @@ impl Ground for Streaming {
     fn ready_region(&self,bounds:[[f64;2];2])->bool {
         if !bounds.iter().flatten().all(|v|v.is_finite())||(0..2).any(|a|bounds[0][a]>bounds[1][a]){return false;}
         let Some(lo)=self.coverage.at(bounds[0])else{return false;};let Some(hi)=self.coverage.at(bounds[1])else{return false;};
-        if u64::from(hi.0-lo.0+1)*u64::from(hi.1-lo.1+1)>16{return false;}
+        if lo.cells_through(hi).unwrap_or(u64::MAX)>16{return false;}
         (lo.0..=hi.0).all(|i|(lo.1..=hi.1).all(|j|self.cache.playable(TileId(i,j))&&self.landmark_tile_ready(TileId(i,j))))
     }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {

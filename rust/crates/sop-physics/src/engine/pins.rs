@@ -21,7 +21,6 @@ pub struct Footprint {
 }
 pub struct Pins {
     map: Arc<MapIndex>,
-    grid:[u32;2],
     available: Vec<u8>,
     tiles: Vec<TileId>,
     next: Vec<TileId>,
@@ -33,22 +32,23 @@ impl Pins {
         if limit == 0 || limit > 64 || bodies == 0 || bodies > super::actors::contact_capacity::FOOTPRINTS {
             return Err(Error::Limit);
         }
-        let grid=map.effective_grid();
-        let count = (grid[0] as usize)
-            .checked_mul(grid[1] as usize)
+        // Keep only the actual built city's dense membership. Countryside
+        // membership is authenticated by the SAME map owner, never an eager
+        // allocation of its full geographical extent.
+        let count = (map.cols as usize)
+            .checked_mul(map.rows as usize)
             .ok_or(Error::Limit)?;
         if count == 0 || count > 1_048_576 || !map.tile.is_finite() || map.tile <= 0. {
             return Err(Error::Limit);
         }
         let mut available = vec![0; count];
-        for tile in map.tile_ids() {
-            if tile.0 >= grid[0] || tile.1 >= grid[1] {
+        for tile in &map.tiles {
+            if tile.len()<2||tile[0] >= map.cols || tile[1] >= map.rows {
                 return Err(Error::Invalid);
             }
-            available[tile.1 as usize * grid[0] as usize + tile.0 as usize] = 1;
+            available[tile[1] as usize * map.cols as usize + tile[0] as usize] = 1;
         }
         Ok(Self {
-            grid,
             available,
             map,
             tiles: Vec::with_capacity(limit),
@@ -83,7 +83,7 @@ impl Pins {
             }
             let a = self.at([x0, y0]).ok_or(Error::Outside([x0, y0]))?;
             let b = self.at([x1, y1]).ok_or(Error::Outside([x1, y1]))?;
-            let count = u64::from(b.0 - a.0 + 1) * u64::from(b.1 - a.1 + 1);
+            let count = a.cells_through(b).ok_or(Error::Limit)?;
             if count > self.limit as u64 {
                 return Err(Error::Limit);
             }
@@ -126,20 +126,16 @@ impl Pins {
             + (self.tiles.capacity() + self.next.capacity()) * std::mem::size_of::<TileId>()
     }
     pub(super) fn at(&self, p: [f64; 2]) -> Option<TileId> {
-        if p.iter().any(|v| !v.is_finite())
-            || (0..2).any(|a| {
-                p[a] < -self.map.origin[a] || p[a] >= self.map.countryside.as_ref().map_or(self.map.size,|c|c.size())[a] - self.map.origin[a]
-            })
-        {
+        if p.iter().any(|v| !v.is_finite()) {
             return None;
         }
-        let i = ((p[0] + self.map.origin[0]) / self.map.tile).floor() as u32;
-        let j = ((p[1] + self.map.origin[1]) / self.map.tile).floor() as u32;
-        let bounds=self.map.tile_bounds(TileId(i,j))?;
-        (i < self.grid[0]
-            && j < self.grid[1]
-            && (0..2).all(|a|p[a]>=bounds[a]&&p[a]<bounds[a+2])
-            && self.available[j as usize * self.grid[0] as usize + i as usize] != 0)
+        let grid=std::array::from_fn::<_,2,_>(|a|((p[a]+self.map.origin[a])/self.map.tile).floor());
+        if grid.iter().any(|v|*v<f64::from(i32::MIN)||*v>f64::from(i32::MAX)){return None;}
+        let [i,j]=grid.map(|v|v as i32);let id=TileId(i,j);let bounds=self.map.tile_bounds(id)?;
+        let city=i>=0&&j>=0&&i64::from(i)<i64::from(self.map.cols)&&i64::from(j)<i64::from(self.map.rows)
+            &&self.available[j as usize*self.map.cols as usize+i as usize]!=0;
+        ((city||self.map.countryside.as_ref().is_some_and(|c|c.tile(id).is_some()))
+            && (0..2).all(|a|p[a]>=bounds[a]&&p[a]<bounds[a+2]))
             .then_some(TileId(i, j))
     }
 }
@@ -192,4 +188,23 @@ mod tests {
         ));
         assert!(pins.requires(TileId(2, 0)));
     }
+    #[test]
+    #[ignore="requires SOP_COUNTRY_DATA/CACHE genuine signed Source corridor"]
+    fn actual_signed_country_sleeping_support_is_sparse_and_cancel_safe() {
+        let data=std::path::PathBuf::from(std::env::var_os("SOP_COUNTRY_DATA").unwrap());
+        let cache=std::path::PathBuf::from(std::env::var_os("SOP_COUNTRY_CACHE").unwrap());
+        let raw=std::fs::read(data.join("index.json")).unwrap();let mut map=MapIndex::decode(&raw).unwrap();
+        let extent=sop_world::countryside::Extent::prepare(&std::fs::read(cache.join("manifest.json")).unwrap(),&raw,&map).unwrap();
+        let negative=extent.recipe().records.iter().find(|t|t.tile[0]<0).unwrap().clone();map.countryside=Some(Arc::new(extent));
+        let map=Arc::new(map);let mut pins=Pins::new(map.clone(),4,2).unwrap();
+        assert_eq!(pins.available.len(),map.cols as usize*map.rows as usize);
+        let b=negative.r#box;let p=[(b[0]+b[2])*0.5,(b[1]+b[3])*0.5];let id=TileId(negative.tile[0],negative.tile[1]);
+        pins.prepare(&map,[Footprint{bounds:[p[0],p[1],p[0]+1.,p[1]+1.]}]).unwrap();assert!(pins.requires(id));
+        let bytes=pins.owned_bytes();let prior=pins.demands().map(|d|d.tile).collect::<Vec<_>>();
+        assert!(pins.prepare(&map,[Footprint{bounds:[-1e9,-1e9,-1e9+1.,-1e9+1.]}]).is_err());
+        assert_eq!(pins.demands().map(|d|d.tile).collect::<Vec<_>>(),prior);assert_eq!(pins.owned_bytes(),bytes);
+        assert_eq!(pins.prepare(&Arc::new((*map).clone()),[]),Err(Error::ForeignMap));
+        pins.prepare(&map,[]).unwrap();assert!(!pins.requires(id));
+    }
+
 }

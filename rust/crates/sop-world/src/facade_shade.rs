@@ -372,18 +372,18 @@ fn needed_geometry_work(
             p.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
             p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
         ];
-        let size=index.countryside.as_ref().map_or(index.size,|c|c.size());
-        if bounds[0] < -index.origin[0]
-            || bounds[1] < -index.origin[1]
-            || bounds[2] > size[0] - index.origin[0]
-            || bounds[3] > size[1] - index.origin[1]
+        let map_bounds=index.countryside.as_ref().map_or([-index.origin[0],-index.origin[1],index.size[0]-index.origin[0],index.size[1]-index.origin[1]],|c|c.bounds());
+        if bounds[0] < map_bounds[0]
+            || bounds[1] < map_bounds[1]
+            || bounds[2] > map_bounds[2]
+            || bounds[3] > map_bounds[3]
         {
             return Err(Error::MissingGround);
         }
-        let x0 = ((bounds[0] + index.origin[0]) / index.tile).floor() as u32;
-        let y0 = ((bounds[1] + index.origin[1]) / index.tile).floor() as u32;
-        let x1 = ((bounds[2] + index.origin[0]) / index.tile).floor() as u32;
-        let y1 = ((bounds[3] + index.origin[1]) / index.tile).floor() as u32;
+        let x0 = ((bounds[0] + index.origin[0]) / index.tile).floor() as i32;
+        let y0 = ((bounds[1] + index.origin[1]) / index.tile).floor() as i32;
+        let x1 = ((bounds[2] + index.origin[0]) / index.tile).floor() as i32;
+        let y1 = ((bounds[3] + index.origin[1]) / index.tile).floor() as i32;
         if x1 - x0 > 2 || y1 - y0 > 2 {
             return Err(Error::Limit);
         }
