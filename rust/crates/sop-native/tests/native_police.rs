@@ -1,4 +1,6 @@
 //! CPU carrier for actual police owners/assets. No device/game acceptance.
+#[path="../src/native_car_environment.rs"]
+pub mod native_car_environment;
 #[allow(dead_code)]
 #[path="../src/native_crowd_view.rs"]
 mod native_crowd_view;

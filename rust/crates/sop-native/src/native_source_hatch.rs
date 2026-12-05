@@ -74,7 +74,7 @@ impl State {
         (game, player): (&Game, &NativePlayerVehicle),
         motion: &NativeMotion,
         ground: &impl Ground,
-        (renderer, areas): (&mut Renderer, &mut crate::native_car_environment_main::CarAreas),
+        (renderer, areas): (&mut Renderer, &mut crate::native_car_environment::CarAreas),
     ) -> Result<()> {
         ensure!(
             self.epoch == epoch && model.model.owns(&self.model),
