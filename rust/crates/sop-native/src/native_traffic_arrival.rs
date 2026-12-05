@@ -68,8 +68,6 @@ impl NativeTraffic {
         self.snapshot.circles.retain(|c|!matches!(c.body,Some(BodyKey::City(id)) if self.retired_mask.get(id.slot()as usize).copied().flatten()==Some(id)));
         self.poses.clear();
         self.next_poses.clear();
-        self.cycle_poses.clear();
-        self.next_cycle_poses.clear();
         self.honk_origins.clear();
         self.cycle_honk_origins.clear();
         self.held_actors.clear();

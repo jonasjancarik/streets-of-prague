@@ -95,3 +95,33 @@ impl PreparedAvatar {
         )
     }
 }
+
+/// The two actual mounted-action weights retained per full City identity.
+/// No evaluator, pose clock, random state or palette belongs to this record.
+#[derive(Clone,Copy,Debug,Default)]
+pub struct MountedWeights { weights:[f64;2], claimed:bool }
+impl MountedWeights {
+    pub fn consume(&mut self,foot_down:f64,dt:f64)->Result<()> {
+        ensure!(foot_down.is_finite()&&(0. ..=1.).contains(&foot_down)&&dt.is_finite()&&dt>=0.,"actual mounted weights/dt");
+        let want=[1.-foot_down,foot_down];
+        if !self.claimed {self.weights=want;self.claimed=true;}
+        else {for (v,w) in self.weights.iter_mut().zip(want){*v+=(w-*v)*(dt*8.).min(1.);if *v<0.01&&w==0.{*v=0.;}}}
+        Ok(())
+    }
+}
+impl PreparedAvatar {
+    /// Same first-claim/foot-down blend as the non-SELF controller, with one
+    /// scratch evaluator reset between full identities. Packet storage is inline.
+    pub fn mounted_packet(&self,evaluator:&mut AvatarEvaluator,weights:MountedWeights,
+        action:AvatarAction<'_>,target:DMat4,figure_size:f64,outfit:i8)->Result<AvatarDrawPacket>{
+        ensure!(weights.claimed&&matrix_valid(target)&&(figure_size==1.||figure_size==1.35),"mounted packet actual claim/root");
+        let stand=match action.name{"bike"=>"bikeStand","moto"=>"motoStand",_=>anyhow::bail!("actual mounted action")};
+        let index=|name|self.clips.index(name).context("actual mounted clip absent");
+        let current=index(action.name)?;let standing=index(stand)?;
+        let samples=[AvatarClipSample{clip:current,time:action.time.rem_euclid(self.clips.clips[current].duration),weight:weights.weights[0]},
+            AvatarClipSample{clip:standing,time:action.time.rem_euclid(self.clips.clips[standing].duration),weight:weights.weights[1]}];
+        evaluator.reset_source_action(&self.source,&self.clips)?;
+        evaluator.sample(&self.source,&self.clips,&samples)?;
+        AvatarDrawPacket::new(&self.source,evaluator,target*DMat4::from_quat(avatar_front())*DMat4::from_scale(DVec3::splat(figure_size)),self.wardrobe.wear(outfit)?,&self.phone,false)
+    }
+}

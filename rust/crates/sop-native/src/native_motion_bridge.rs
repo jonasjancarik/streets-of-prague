@@ -147,11 +147,13 @@ enum BodyReadiness<'a> {
 #[derive(Clone,Copy)]
 enum ContactPhase{Cars,Standing,Trams}
 pub struct NativeMotionBridge {
+    _memory: sop_core::network::GraphMemory,
     contact_phase:Option<ContactPhase>,
     external: Vec<ExternalBody>,
     poses: Vec<Pose>,
     next: Vec<Pose>,
     cycle_poses: Vec<CyclePose>,
+    traffic_cycles: usize,
     next_cycles: Vec<CyclePose>,
     colors: Vec<Option<(CityActorId, [f32; 4])>>,
     seen: Vec<Option<CityActorId>>,
@@ -170,7 +172,15 @@ impl NativeMotionBridge {
         if self.fault.is_some()||self.pending.is_some(){return Err(Error::Sequence)}
         motion.pre_snapshot_return(epoch,stamp,id).map_err(Error::Motion)
     }
-    pub fn new() -> Result<Self, Error> {
+    /// Both active and candidate bridges own a real reservation until retirement.
+    pub const fn capacity_bytes()->usize {
+        std::mem::size_of::<Self>() + 1024*(std::mem::size_of::<ExternalBody>()
+            +2*std::mem::size_of::<Pose>()+2*std::mem::size_of::<CyclePose>()
+            +std::mem::size_of::<Option<(CityActorId,[f32;4])>>()
+            +std::mem::size_of::<Option<CityActorId>>())
+    }
+    pub fn new(budget: &sop_core::network::GraphBudget) -> Result<Self, Error> {
+        let memory=budget.reserve_memory(Self::capacity_bytes()).map_err(Error::Traffic)?;
         fn reserve<T>(n: usize) -> Result<Vec<T>, Error> {
             let mut v = Vec::new();
             v.try_reserve_exact(n).map_err(|_| Error::Limit)?;
@@ -181,11 +191,13 @@ impl NativeMotionBridge {
         let mut seen = reserve(1024)?;
         seen.resize(1024, None);
         Ok(Self {
+            _memory:memory,
             contact_phase:None,
             external: reserve(1024)?,
             poses: reserve(1024)?,
             next: reserve(1024)?,
             cycle_poses: reserve(1024)?,
+            traffic_cycles: 0,
             next_cycles: reserve(1024)?,
             colors,
             seen,
@@ -200,17 +212,18 @@ impl NativeMotionBridge {
         reason = "Additive cycle host API; old main keeps its four-wheel path"
     )]
     pub fn loose_cycle_poses(&self) -> &[CyclePose] {
-        &self.cycle_poses
+        &self.cycle_poses[self.traffic_cycles..]
     }
+    pub fn traffic_cycle_poses(&self)->&[CyclePose]{&self.cycle_poses[..self.traffic_cycles]}
     #[allow(
         dead_code,
         reason = "Additive cycle host API; old main keeps its four-wheel path"
     )]
     pub fn merged_cycle_poses<'a>(
         &'a self,
-        traffic: &'a NativeTraffic,
+        _traffic: &'a NativeTraffic,
     ) -> impl Iterator<Item = &'a CyclePose> {
-        traffic.cycle_poses().iter().chain(&self.cycle_poses)
+        self.cycle_poses.iter()
     }
     /// Real source CPU presentation phase. Actual close-rider claims stay in
     /// the host view, which mutates these same leased cars before extraction.
@@ -224,9 +237,6 @@ impl NativeMotionBridge {
         motion: &mut NativeMotion,
         dt: f64,
     ) -> Result<(), Error> {
-        if traffic.mounted_riders() + motion.mounted_riders() > 7 {
-            return Err(Error::Limit);
-        }
         let result = traffic
             .advance_cycle_presentation(dt)
             .map_err(Error::Traffic)
@@ -1126,7 +1136,9 @@ impl NativeMotionBridge {
                 }
                 *slot = Some(pose.id);
             }
-            for pose in traffic.cycle_poses() {
+            traffic.append_cycle_poses(&mut self.next_cycles).map_err(Error::Traffic)?;
+            let traffic_cycles=self.next_cycles.len();
+            for pose in &self.next_cycles {
                 let slot = self
                     .seen
                     .get_mut(pose.id.slot() as usize)
@@ -1215,6 +1227,7 @@ impl NativeMotionBridge {
             }
             std::mem::swap(&mut self.poses, &mut self.next);
             std::mem::swap(&mut self.cycle_poses, &mut self.next_cycles);
+            self.traffic_cycles=traffic_cycles;
             Ok(())
         })();
         self.latch(result)
@@ -1391,7 +1404,7 @@ impl NativeMotionBridge {
     pub fn status(&self, motion: &NativeMotion) -> serde_json::Value {
         let c = motion.counters();
         serde_json::json!({"profile":"native_known_actors","fault":self.fault.map(|e|format!("{e:?}")).or_else(||motion.fatal().map(|e|format!("{e:?}"))),
-            "loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":self.poses,"cycles":self.cycle_poses,"cycle_poses":self.cycle_poses,"skipped_contacts":self.skipped,
+            "loose":motion.loose().len(),"reserved_returns":motion.reserved_returns(),"poses":self.poses,"cycles":self.loose_cycle_poses(),"cycle_poses":self.loose_cycle_poses(),"skipped_contacts":self.skipped,
             "events":motion.events().iter().map(|e|serde_json::json!({"a":format!("{:?}",e.a),"b":format!("{:?}",e.b),"detached":e.detached,"detached_source":e.detached_source,"hit":e.contact.hit,"crash":e.crash,"mass":e.mass,"point":e.contact.point,"normal":e.contact.normal,"kinematic_a":e.kinematic_a,"kinematic_b":e.kinematic_b})).collect::<Vec<_>>(),
             "counters":{"queries":c.queries,"candidates":c.candidates,"pairs":c.pairs,"moved":c.moved,"held":c.held,"resumed":c.resumed,
                 "standing_queries":c.standing_queries,"standing_circles":c.standing_circles,"standing_hits":c.standing_hits,"standing_resolved":c.standing_resolved,"standing_work":c.standing_work},
@@ -1399,6 +1412,6 @@ impl NativeMotionBridge {
             "external_retired_before_effects":c.external_retired_before_effects,
             "tram_event_graph_bytes":motion.tram_event_reservation_bytes(),
             "body_states":motion.loose().iter().map(|v|serde_json::json!({"id":v.vehicle().id(),"settled":v.settled(),"held":v.held(),"hold_reason":v.hold_reason().map(|r|format!("{r:?}"))})).collect::<Vec<_>>(),
-            "scratch_bytes":self.scratch_bytes()+motion.scratch_bytes()})
+            "bridge_graph_bytes":self._memory.bytes(),"scratch_bytes":self.scratch_bytes()+motion.scratch_bytes()})
     }
 }

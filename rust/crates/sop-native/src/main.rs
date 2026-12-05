@@ -2167,7 +2167,7 @@ impl App {
                 None,
             )
         };
-        if source_startup{native_startup_stock_main::attach_starter(&mut motion,starter,&world)?;}
+        if source_startup{native_startup_stock_main::attach_starter(&mut motion,starter,&world,self.streaming.as_ref().context("startup bridge graph absent")?.navigation.drive.budget())?;}
         let mut controlled_view = native_controlled_view::State::default();
         if let Some(motion) = controlled_motion {
             controlled_view.adopt(epoch, motion)?;
@@ -3553,7 +3553,7 @@ impl App {
                 self.city_motion = Some((
                     native_motion::NativeMotion::new(Default::default())
                         .map_err(|e| anyhow::anyhow!("native motion owner: {e:?}"))?,
-                    native_motion_bridge::NativeMotionBridge::new()
+                    native_motion_bridge::NativeMotionBridge::new(graph.budget())
                         .map_err(|e| anyhow::anyhow!("native motion bridge: {e:?}"))?,
                 ));
             }
@@ -5042,7 +5042,7 @@ impl App {
         let cycle_source = self.cycle_visuals.as_ref().map(|v| v.assets.clone());
         let external_bike=self.options.rapier_r2;
         let people_source = self.people_visuals.as_ref().map(|v| v.assets.clone());
-        let source_people = self.streaming.as_ref().filter(|_|self.options.crowd).map(|s|(self.source_crowd_settings().capacity()+9,s.navigation.drive.budget().clone()));
+        let source_people = self.streaming.as_ref().filter(|_|self.options.crowd).map(|s|(self.source_crowd_settings().capacity()+64+2,s.navigation.drive.budget().clone()));
         let near_traffic_source = self.near_traffic_source.clone();
         let formed_sedan_source = self.formed_sedan_source.clone();
         let formed_coupe_source = self.formed_coupe_source.clone();
@@ -6081,7 +6081,7 @@ impl App {
         record["frames"] = self.frames.into();
         record["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
         record["traffic"] = serde_json::json!({"state":self.city_traffic.as_ref().map(|t|t.status()),
-            "poses":self.city_traffic.as_ref().map(|t|t.poses()),"cycle_poses":self.city_traffic.as_ref().map(|t|t.cycle_poses()),"render":r.city_car_status(),
+            "poses":self.city_traffic.as_ref().map(|t|t.poses()),"cycle_poses":self.city_motion.as_ref().map(|(_,b)|b.traffic_cycle_poses()),"render":r.city_car_status(),
             "gpu_buffer_bytes":r.retained_city_car_buffer_bytes(),"render_cpu_bytes":r.retained_city_car_cpu_bytes()});
         record["traffic_signals"] = self.traffic_signals.status();
         record["street_lamps"]=self.street_lamp_status();
@@ -8049,7 +8049,10 @@ impl App {
         )?;
         Ok(())
     }
-    fn refresh_cycle_view(&mut self, dt: f64) -> Result<()> {
+    fn refresh_cycle_view(&mut self, _camera_dt: f64) -> Result<()> {
+        if self.city_continuation.is_some(){return Ok(());}
+        let elapsed=self.game.elapsed;
+        let tier=self.graphics_settings.inputs().street;
         let detail=self.render_detail();let life_size=self.render_life_size();
         if !(self.options.cycles || self.options.stream && !self.options.foundation) {
             return self.refresh_people_view();
@@ -8087,6 +8090,8 @@ impl App {
             native_motion_bridge::PresentationReadiness::Ready => {}
             native_motion_bridge::PresentationReadiness::SupportUnavailable => return Ok(()),
         }
+        if !native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(){return Ok(());}
+        let dt=view.consume_gameplay_elapsed(elapsed)?;
         bridge
             .advance_cycle_presentation(traffic, motion, dt)
             .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
@@ -8106,8 +8111,8 @@ impl App {
                 street: detail,
                 bag_life_size: self.game.view != View::Overhead && mvp.detailed_avatar.is_some()
                     && gpu.renderer.detailed_avatar_active(),
-                car_reach: self.graphics_settings.inputs().street.car_reach,
-                avatar_reach: self.graphics_settings.inputs().street.avatar_reach,
+                car_reach: tier.car_reach,
+                avatar_reach: tier.avatar_reach, avatar_budget:tier.avatars.saturating_sub(u8::from(self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some()))+u8::from(self.police.inspector.as_ref().is_some_and(|i|i.id().is_some()))),
                 night: self
                     .lighting_state
                     .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
@@ -8192,8 +8197,9 @@ impl App {
             let detailed= civilian.inspector.as_ref().filter(|i|i.owns(&civilian.prepared)&&i.ready(&gpu.renderer)).and_then(|i|i.instance());
             // Validate and publish all actual same-model roles in ONE retained
             // cohort; the coarse inspector is suppressed only for that same ID.
-            let roles=[civilian.instance(),view.instance(),detailed];
-            if let Some(first)=roles.iter().flatten().next().copied(){let mut cohort=[first;3];let mut count=0;for role in roles.into_iter().flatten(){cohort[count]=role;count+=1;}gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}else{gpu.renderer.clear_city_avatars();}
+            {let roles=civilian.instance().into_iter().chain(detailed).chain(view.instances());
+            let mut roles=roles.peekable();
+            if let Some(first)=roles.peek().copied(){let mut cohort=[first;50];let mut count=0;for role in roles{anyhow::ensure!(count<cohort.len(),"actual shared avatar packet capacity");cohort[count]=role;count+=1;}gpu.renderer.update_city_avatars(&civilian.prepared.source,&cohort[..count])?;}else{gpu.renderer.clear_city_avatars();}}
             let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten().filter(|p|detailed.is_none_or(|d|d.id!=p.id));
             view.render_with_player_and_inspector(&mut gpu.renderer,&mvp.avatar,cycle_packet,simple_packet,inspector)
         } else {
@@ -8256,7 +8262,7 @@ impl App {
             value["presentation_frame_ready"] = self.presentation_frame_ready.into();
             value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
                 "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
-                "cycle_poses":self.city_traffic.as_ref().map(|t|t.cycle_poses()),
+                "cycle_poses":self.city_motion.as_ref().map(|(_,b)|b.traffic_cycle_poses()),
                 "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
                 "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
             value["traffic_signals"] = self.traffic_signals.status();

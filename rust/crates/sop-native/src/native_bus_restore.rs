@@ -72,7 +72,7 @@ pub(crate) fn prepare(
     ensure!(poses.avatar_packet(mvp)?.is_some(), "actual Bus SELF rig");
     let motion = native_motion::NativeMotion::new(Default::default())
         .map_err(|e| anyhow::anyhow!("Bus Motion: {e:?}"))?;
-    let bridge = native_motion_bridge::NativeMotionBridge::new()
+    let bridge = native_motion_bridge::NativeMotionBridge::new(graph.budget())
         .map_err(|e| anyhow::anyhow!("Bus Bridge: {e:?}"))?;
     let traffic = native_traffic::NativeTraffic::new(graph, ids.clone(), Default::default())?;
     let city = CityVehicle::from_restored_four_wheel(

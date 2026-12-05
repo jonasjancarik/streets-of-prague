@@ -13,6 +13,7 @@ pub enum SpawnProgress {
 enum Phase {
     Nearest,
     Anywhere,
+    Reuse,
     Construct,
     PlaceIndoor,
     Adjacent,
@@ -27,6 +28,7 @@ pub struct SpawnAtCursor {
     phase: Phase,
     spot: Option<Spot>,
     person: Option<Person>,
+    reuse: Option<(CityActorId,PoseRevision)>,
     loops: usize,
     adjacent: usize,
     origin: usize,
@@ -132,7 +134,7 @@ impl Crowd {
         topology: Option<Arc<PopulationTopology>>) -> Result<SpawnAtCursor, Error> {
         if self.fault.is_some()
             || self.pending.is_some()
-            || self.available() == 0 && !matches!(mode, Mode::Relocate(_))
+            || self.available() == 0 && !self.source_reuses() && !matches!(mode, Mode::Relocate(_))
             || self.indexed.is_empty()
             || !point.into_iter().all(|v| v.is_finite() && v.abs() < 1e8)
             || self
@@ -181,6 +183,7 @@ impl Crowd {
             phase: Phase::Nearest,
             spot: None,
             person: None,
+            reuse: None,
             loops: 0,
             adjacent: 0,
             origin: 0,
@@ -243,7 +246,9 @@ impl Crowd {
             match c.phase {
                 Phase::Nearest => {
                     c.spot = self.nearest_inner(q, c.request.point[0], c.request.point[1]);
-                    c.phase = if c.spot.is_some() {
+                    c.phase = if self.source_reuses() {
+                        Phase::Reuse
+                    } else if c.spot.is_some() {
                         Phase::Construct
                     } else {
                         Phase::Anywhere
@@ -272,6 +277,22 @@ impl Crowd {
                         edge: e,
                     });
                     c.loops += 1;
+                }
+                Phase::Reuse => {
+                    let mut i=(q.random(r)*self.people.len() as f64).floor() as usize;
+                    for _ in 0..8 {
+                        let p=&self.people[i].data;
+                        if !p.kept && p.state!=State::Hold { break; }
+                        i=(q.random(r)*self.people.len() as f64).floor() as usize;
+                    }
+                    let actor=&self.people[i];
+                    actor.revision.0.checked_add(1).ok_or(Error::Limit("Source person pose revision"))?;
+                    let mut p=actor.data.clone();
+                    if let Some(at)=c.spot.take(){p.edge=at.edge;p.station=at.station;}
+                    p.state=State::Walk;p.vx=0.;p.vy=0.;p.cap=f64::INFINITY;p.stuck=0.;
+                    p.hurt=None;p.grave=false;p.hold=None;p.target=None;p.kept=false;
+                    c.reuse=Some((actor.id(),actor.revision));c.person=Some(p);
+                    c.phase=Phase::PlaceIndoor;
                 }
                 Phase::Construct => {
                     c.person = Some(
@@ -392,7 +413,8 @@ impl Crowd {
                         self.people.iter_mut().find(|p| p.id() == id)
                             .ok_or(Error::Invalid("Source scatter retired full ID"))?.data = c.person.take().unwrap();
                     } else {
-                        self.serial = self.serial.checked_add(1).ok_or(Error::Limit("crowd serial"))?;
+                        if c.reuse.is_none(){self.serial = self.serial.checked_add(1).ok_or(Error::Limit("crowd serial"))?;}
+                        self.pending_reuse=c.reuse;
                         self.pending = c.person.take();
                         self.pending_spawn = matches!(c.mode, Mode::Callback).then_some(c.request);
                     }
@@ -414,6 +436,7 @@ impl Crowd {
             }
             self.pending = None;
             self.pending_spawn = None;
+            self.pending_reuse=None;
         }
         Ok(())
     }

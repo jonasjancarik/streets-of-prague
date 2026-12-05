@@ -1258,7 +1258,7 @@ fn final_settling_mover_is_in_both_hash_groups_but_body_keys_are_unique() {
 }
 
 #[test]
-fn actual_cycle_candidate_resumes_only_with_real_kind_and_reserved_rider_slot() {
+fn actual_cycle_candidate_resumes_with_real_kind_without_a_visual_person_slot() {
     use sop_core::{crowd::Wardrobe, driving::VehicleKind};
     let f: serde_json::Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/cycle_admission.json"
@@ -1294,6 +1294,8 @@ fn actual_cycle_candidate_resumes_only_with_real_kind_and_reserved_rider_slot() 
         .unwrap();
         assert_eq!(t.status()["pending"]["gate"], "UnsupportedProfile");
         let selected = t.status()["pending"].clone();
+        let existing:Vec<_>=(0..7).map(|i|{let mut car=sop_core::driving::Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,1000.+i as f64*16.,0.,0.).unwrap();car.seat_cycle(sop_core::crowd::Look::SOURCE_SELF).unwrap();let mut support=sop_core::support::Support::default();support.track(&world,car.x,car.y);sop_core::traffic::CityVehicle::from_restored_cycle(graph.budget(),&ids,car,support,"#112233").unwrap()}).collect();
+        let external:Vec<_>=existing.iter().map(|v|ExternalBody::from_vehicle(v,false,false).unwrap()).collect();
         let before = draws.get();
         let admission = VehicleAdmission {
             wardrobe: Wardrobe::default(),
@@ -1304,27 +1306,25 @@ fn actual_cycle_candidate_resumes_only_with_real_kind_and_reserved_rider_slot() 
                 &graph,
                 &world,
                 &mut input,
-                std::iter::empty(),
+                external.iter().copied(),
                 &[],
                 &mut r,
                 admission,
-                &mut |_| panic!("no real rider reserve"),
+                &mut |_| false,
             )
             .unwrap();
         assert!(receipt.updated);
         assert_eq!(draws.get(), before);
         assert_eq!(t.status()["pending"]["station"], selected["station"]);
-        assert_eq!(ids.available(), 1024);
-        let admission = VehicleAdmission {
-            spare_ejections: 7,
-            ..admission
-        };
+        assert_eq!(ids.available(), 1017);
+        // Logical admission never borrows a future civilian or visual slot.
+        assert_eq!(admission.spare_ejections,0);
         let mut need = None;
         t.step_with_vehicles(
             &graph,
             &world,
             &mut input,
-            std::iter::empty(),
+            external.iter().copied(),
             &[],
             &mut r,
             admission,
@@ -1342,13 +1342,13 @@ fn actual_cycle_candidate_resumes_only_with_real_kind_and_reserved_rider_slot() 
         assert!(matches!(need.unwrap().kind,VehicleKind::TwoWheel(k)if k==p.kind));
         assert_eq!(p.courier, need.unwrap().courier.map(Into::into));
         assert!(p.rider.is_some() && p.ride.is_some());
-        assert_eq!(ids.available(), 1023);
+        assert_eq!(ids.available(), 1016);
         let id = p.id;
         t.step_with_vehicles(
             &graph,
             &world,
             &mut input,
-            std::iter::empty(),
+            external.iter().copied(),
             &[],
             &mut r,
             admission,
@@ -1365,9 +1365,9 @@ fn actual_cycle_candidate_resumes_only_with_real_kind_and_reserved_rider_slot() 
         assert!(v.car.four_wheel().is_none());
         t.refresh_poses(&world).unwrap();
         assert_eq!(t.cycle_poses().len(), 0);
-        assert_eq!(ids.available(), 1023);
+        assert_eq!(ids.available(), 1016);
         drop(v);
-        assert_eq!(ids.available(), 1024);
+        assert_eq!(ids.available(), 1017);
     }
 }
 
