@@ -2883,7 +2883,7 @@ impl App {
         let key = match action {
             // Graphics page -> Settings; Settings -> the pause menu.
             SettingsAction::Back => {
-                if self.settings_panel.page()==sop_app::settings::Page::Materials{self.graphics_settings.cancel_ground();}
+                if matches!(self.settings_panel.page(),sop_app::settings::Page::Materials|sop_app::settings::Page::Roofs){self.graphics_settings.cancel_ground();}
                 if !self.settings_panel.back() {
                     self.graphics_settings.closed();
                 }
@@ -2899,7 +2899,7 @@ impl App {
         match self.settings_panel.input(key, snapshot) {
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::Roof(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -2948,6 +2948,7 @@ impl App {
             crash_slow_mo: prefs.crash_slow_mo(),
             graphics: self.graphics_view(),
             supports: Supports {
+                roof_quality:self.roof_edit_available(),
                 first_person: true,
                 motion_blur: self.settings_motion_blur.is_some(),
                 minimap: true,
@@ -5314,7 +5315,7 @@ impl App {
                     } else {
                         lighting::frame(&state)?
                     };
-                    let packet=packet.with_ground_materials(material_controls);
+                    let packet=packet.with_ground_materials(material_controls).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
                     let profile = if source_atmosphere {
                         if sky_source.is_none() {
                             sky_source = Some(Arc::new(
@@ -5985,7 +5986,7 @@ impl App {
                         .context("source frame absent")?,
                 )?
             };
-            let packet=packet.with_ground_materials(self.graphics_settings.ground());
+            let packet=packet.with_ground_materials(self.graphics_settings.ground()).with_native_roof_quality(self.graphics_settings.inputs().roofs,self.graphics_settings.inputs().clutter);
             let packet=self.charles_arches_packet(packet)?;
             let packet=self.charles_statues_packet(packet)?;
             let packet=self.charles_stone_packet(packet)?;

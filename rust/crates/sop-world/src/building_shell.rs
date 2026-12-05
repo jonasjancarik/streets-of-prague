@@ -2,6 +2,7 @@
 //! replacement terrain or guessed rectangular buildings enter this producer.
 mod placement;
 mod roof_clutter;
+mod roof_surface;
 mod sky;
 #[cfg(test)]
 mod tests;
@@ -230,6 +231,7 @@ pub struct Stats {
     pub eligible_triangles: usize,
     pub output_triangles: usize,
     pub excluded_parents: usize,
+    pub unprepared_roof_parents:usize,
     pub bytes: usize,
     pub preparation_bound: usize,
     pub worker_phase_bound: usize,
@@ -240,6 +242,8 @@ pub struct Stats {
 }
 pub struct Prepared {
     pub roof_chunks:Vec<StoneChunk>,
+    pub surface_chunks:Vec<StoneChunk>,
+    pub surface_parents:Vec<u32>,
     pub close:Result<Arc<crate::building_close::Source>,String>,
     pub chunks: Vec<StoneChunk>,
     pub parents: Vec<u32>,
@@ -262,8 +266,8 @@ impl Prepared {
         mesh: &mut Mesh,
         start: usize,
     ) -> Result<(Receipt, Vec<crate::facade_route::FacadeChunk>)> {
-        let mut ranges = Vec::<std::ops::Range<usize>>::new();
-        for &p in &self.parents {
+        let mut ranges = Vec::<(std::ops::Range<usize>,bool)>::new();
+        for (&p,roof) in self.parents.iter().map(|p|(p,false)).chain(self.surface_parents.iter().map(|p|(p,true))) {
             let at = start + p as usize * 3;
             ensure!(
                 at + 3 <= mesh.vertices.len(),
@@ -275,15 +279,15 @@ impl Prepared {
                     .all(|r| r.vertices.end <= at || r.vertices.start >= at + 3),
                 "shell selected fine parent overlap"
             );
-            if let Some(last) = ranges.last_mut().filter(|r| r.end == at) {
-                last.end += 3;
+            if let Some(last) = ranges.last_mut().filter(|(r,k)| r.end == at&&*k==roof) {
+                last.0.end += 3;
             } else {
-                ranges.push(at..at + 3);
+                ranges.push((at..at + 3,roof));
             }
         }
         mesh.visibility.try_reserve_exact(ranges.len())?;
         let mut chunks = Vec::new();
-        chunks.try_reserve_exact(self.chunks.len()+self.roof_chunks.len())?;
+        chunks.try_reserve_exact(self.chunks.len()+self.roof_chunks.len()+self.surface_chunks.len())?;
         chunks.extend(
             self.chunks
                 .into_iter()
@@ -294,13 +298,16 @@ impl Prepared {
         );
         chunks.extend(self.roof_chunks.into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::RoofClutter,geometry}));
         mesh.visibility
-            .extend(ranges.into_iter().map(|vertices| crate::VisibilityRange {
+            .extend(ranges.into_iter().map(|(vertices,roof)| crate::VisibilityRange {
                 vertices,
                 policy: crate::Visibility {
-                    above_only: true,street_only:self.all_views,
+                    above_only: true,street_only:self.all_views||roof,
                     ..Default::default()
                 },
             }));
+        // Core roofs replace their own raw parents at every view; wall shell
+        // visibility remains Source street-only. Exact ranges cannot overlap.
+        chunks.extend(self.surface_chunks.into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::RoofSurface,geometry}));
         mesh.visibility.sort_unstable_by_key(|r| r.vertices.start);
         Ok((
             Receipt {
@@ -342,7 +349,7 @@ impl Receipt {
                 let mut source=crate::building_close::Source::new(index,a.tile,digest,a.walls)?;source.context_work=work;Ok(Arc::new(source))
             },(Err(a),Err(b))=>Err(format!("IPR: {a}; OSM: {b}")),(Err(e),_)|(_,Err(e))=>Err(e),
         };
-        self.stats.raw_triangles+=other.stats.raw_triangles;self.stats.groups+=other.stats.groups;self.stats.party_groups+=other.stats.party_groups;self.stats.mapped_groups+=other.stats.mapped_groups;self.stats.eligible_triangles+=other.stats.eligible_triangles;self.stats.output_triangles+=other.stats.output_triangles;self.stats.excluded_parents+=other.stats.excluded_parents;self.stats.bytes+=other.stats.bytes;self.stats.context_bytes+=other.stats.context_bytes;self.stats.work=self.stats.work.checked_add(other.stats.work).context("whole building Shell work")?;self.stats.preparation_bound=self.stats.preparation_bound.max(other.stats.preparation_bound);self.stats.worker_phase_bound=self.stats.worker_phase_bound.max(other.stats.worker_phase_bound);self.source_digest=digest;Ok(self)
+        self.stats.raw_triangles+=other.stats.raw_triangles;self.stats.groups+=other.stats.groups;self.stats.party_groups+=other.stats.party_groups;self.stats.mapped_groups+=other.stats.mapped_groups;self.stats.eligible_triangles+=other.stats.eligible_triangles;self.stats.output_triangles+=other.stats.output_triangles;self.stats.excluded_parents+=other.stats.excluded_parents;self.stats.unprepared_roof_parents+=other.stats.unprepared_roof_parents;self.stats.bytes+=other.stats.bytes;self.stats.context_bytes+=other.stats.context_bytes;self.stats.work=self.stats.work.checked_add(other.stats.work).context("whole building Shell work")?;self.stats.preparation_bound=self.stats.preparation_bound.max(other.stats.preparation_bound);self.stats.worker_phase_bound=self.stats.worker_phase_bound.max(other.stats.worker_phase_bound);self.source_digest=digest;Ok(self)
     }
     pub fn close_status(&self)->serde_json::Value{match &self.close{Ok(s)=>serde_json::json!({"groups":s.walls.len(),"context_bytes":s.bytes,"context_work":s.context_work,"wall_ids":s.walls.iter().take(32).map(|w|w.id).collect::<Vec<_>>()}),Err(e)=>serde_json::json!({"error":e})}}
 }
@@ -432,30 +439,35 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
     let mut digest=Vec::from(source_hash);digest.extend(input.digest);digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&faces)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&attrs)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&sky)));digest.extend(crate::asset_hash::sha256(include_bytes!("../../../assets/close-facade-data-v1.json")));let digest=crate::asset_hash::sha256(&digest);
     let (mut close,close_owners)=match crate::building_close::gather(&world.index,input.tile,digest,specs,&faces,&attrs,&parents,&sky,excluded,&input.rays){Ok((s,o))=>(Ok(s),o),Err(e)=>(Err(format!("{e:#}")),BTreeMap::new())};
     if let Ok(source)=&close{charge(&mut stats.work,source.context_work as u64)?;}
-    let mut groups = BTreeMap::<(i32, i32), Vec<usize>>::new();
+    let mut groups = BTreeMap::<(bool, i32, i32), Vec<usize>>::new();
     let mut selected = Vec::new();
+    let mut surface_parents = Vec::new();
+    let mut landmark_parents=world.landmarks.parents();landmark_parents.sort_unstable();landmark_parents.dedup();
     for t in 0..parents.len() {
         charge(&mut stats.work, 1)?;
         let p = parents[t];
         let a = attrs[t * 3];
-        if !all_views&&(a[2] <= 0. || a[3].floor() >= 5. || a[3] < 0.) {
+        let roof=!all_views&&faces[t*3].normal[1]>0.15;
+        if !all_views&&!roof&&(a[2] <= 0. || a[3].floor() >= 5. || a[3] < 0.) {
             continue;
         }
         if excluded.binary_search(&p).is_ok() {
             stats.excluded_parents += 1;
+            if roof&&landmark_parents.binary_search(&p).is_err(){stats.unprepared_roof_parents+=1;}
             continue;
         }
         let pos = faces[t * 3].position;
         groups
-            .entry(((pos[0] / 64.).floor() as i32, (pos[2] / 64.).floor() as i32))
+            .entry((roof,(pos[0] / 64.).floor() as i32, (pos[2] / 64.).floor() as i32))
             .or_default()
             .push(t);
-        selected.push(p);
+        if roof{surface_parents.push(p);}else{selected.push(p);}
     }
     selected.sort_unstable();
     selected.dedup();
     let mut chunks = Vec::new();
-    for tris in groups.values() {
+    let mut surface_chunks=Vec::new();
+    for (&(roof,_,_),tris) in &groups {
         for batch in tris.chunks(8192) {
             let mut vertices = Vec::new();
             let mut attributes = Vec::new();
@@ -490,24 +502,27 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
                     });
                 }
             }
-            chunks.push(StoneChunk {
+            let chunk=StoneChunk {
                 vertices,
                 attributes,
                 indices,
                 bounds,
                 visibility: crate::Visibility {
-                    street_only: !all_views,
+                    street_only: !all_views&&!roof,
                     ..Default::default()
                 },
-            });
+            };
+            if roof{surface_chunks.push(chunk);}else{chunks.push(chunk);}
         }
     }
+    surface_parents.sort_unstable();surface_parents.dedup();
     if let Ok(source)=&mut close{source.bytes=std::mem::size_of_val(source)+source.walls.capacity()*std::mem::size_of::<crate::building_close::Wall>()+source.walls.iter().map(crate::building_close::Wall::bytes).sum::<usize>();}
     if close.as_ref().is_ok_and(|source|source.bytes>8*1024*1024){close=Err("shell linked close context exceeds 8MiB".into());}
-    stats.output_triangles = chunks.iter().map(|c| c.indices.len() / 3).sum();
-    stats.eligible_triangles = selected.len();
+    stats.output_triangles = chunks.iter().chain(&surface_chunks).map(|c| c.indices.len() / 3).sum();
+    stats.eligible_triangles = selected.len()+surface_parents.len();
     stats.bytes = roof_stats.retained_bytes+size_of::<Prepared>()
-        + selected.capacity() * 4
+        + (selected.capacity()+surface_parents.capacity()) * 4
+        +surface_chunks.capacity()*size_of::<StoneChunk>()+surface_chunks.iter().map(StoneChunk::retained_bytes).sum::<usize>()
         + chunks.capacity() * size_of::<StoneChunk>()
         + chunks.iter().map(StoneChunk::retained_bytes).sum::<usize>()+close.as_ref().map_or_else(|e|e.capacity(),|s|s.bytes);
     ensure!(
@@ -516,6 +531,7 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
     );
     Ok(Prepared {
         roof_chunks,
+        surface_chunks,surface_parents,
         close:close.map(Arc::new),
         chunks,
         parents: selected,
@@ -533,7 +549,7 @@ pub(crate) fn prepare_osm(world:&World,input:&Inputs,source:&crate::osm_building
     if source.vertices.is_empty(){
         let bytes=size_of::<Prepared>()+size_of::<crate::building_close::Source>()+2*size_of::<usize>();ensure!(bytes<=available,"genuine empty OSM Shell prepayment");
         let close=crate::building_close::Source::new(&world.index,input.tile,source.metadata_digest(),Vec::new())?;
-        return Ok(Prepared{roof_chunks:Vec::new(),close:Ok(Arc::new(close)),chunks:Vec::new(),parents:Vec::new(),stats:Stats{bytes,preparation_bound:bytes,preparation_limit:available,..Default::default()},source_digest:source.metadata_digest(),owner:Arc::downgrade(&world.index),all_views:true});
+        return Ok(Prepared{roof_chunks:Vec::new(),surface_chunks:Vec::new(),surface_parents:Vec::new(),close:Ok(Arc::new(close)),chunks:Vec::new(),parents:Vec::new(),stats:Stats{bytes,preparation_bound:bytes,preparation_limit:available,..Default::default()},source_digest:source.metadata_digest(),owner:Arc::downgrade(&world.index),all_views:true});
     }
     let n=source.vertices.len()/3;let bound=input.bytes.checked_add(n*4096).and_then(|b|b.checked_add(10*1024*1024)).context("OSM facade preparation bound")?;
     ensure!(bound<=available&&bound<=crate::facade_route::MAX_PREPARATION_BYTES,"OSM same facade preparation envelope before copies");

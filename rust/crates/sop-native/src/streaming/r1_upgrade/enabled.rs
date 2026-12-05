@@ -17,6 +17,7 @@ use passage_neighbors::{GroundNeighbor,ground_neighbors,ground_neighbors_ready};
 #[derive(Clone)]
 struct Key {
     spacing:Option<sop_world::ground_quality::Spacing>,
+    roof_clutter:bool,
     physical:Option<Weak<sop_world::physics_source::Prepared>>,
     capture:bool,
     scene:bool,
@@ -75,15 +76,15 @@ struct Pending {
 impl Pending {
     /// Cancellation is sealed even if demand returns before the worker's ack.
     /// Both update and completion must use this SAME live ownership predicate.
-    fn current(&self,epoch:u64,cache:&Cache<PreparedTile>,spacing:Option<sop_world::ground_quality::Spacing>,required:bool)->bool{
-        !self.cancel.load(Ordering::Acquire)&&self.key.spacing==spacing&&required&&self.key.current(epoch,cache)
+    fn current(&self,epoch:u64,cache:&Cache<PreparedTile>,spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,required:bool)->bool{
+        !self.cancel.load(Ordering::Acquire)&&self.key.spacing==spacing&&self.key.roof_clutter==roof_clutter&&required&&self.key.current(epoch,cache)
     }
 }
 #[derive(Default)]
 pub(crate) struct State {
     epoch: u64,
     pending: Option<Pending>,
-    failed: Vec<(u64, Ticket, Option<sop_world::ground_quality::Spacing>)>,
+    failed: Vec<(u64, Ticket, Option<sop_world::ground_quality::Spacing>,bool)>,
     error: Option<String>,
     prepared: u64,
     published: u64,
@@ -102,7 +103,7 @@ impl State {
             cache.resident(ticket.tile).is_some_and(|r|
                 r.ticket==ticket&&r.required()&&r.payload.is_some()))
     }
-    fn fail(&mut self, epoch: u64, old: Ticket, spacing:Option<sop_world::ground_quality::Spacing>,mut error: String) -> Result<()> {
+    fn fail(&mut self, epoch: u64, old: Ticket, spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,mut error: String) -> Result<()> {
         ensure!(self.failed.len() < 9, "R1 failed upgrade record limit");
         if self.failed.capacity() < 9 {
             self.failed.try_reserve_exact(9 - self.failed.len())?;
@@ -115,13 +116,13 @@ impl State {
             error.truncate(end);
             error.push_str("...");
         }
-        self.failed.push((epoch, old,spacing));
+        self.failed.push((epoch, old,spacing,roof_clutter));
         self.error = Some(error);
         self.wait = Some("failed_source_or_preflight");
         Ok(())
     }
-    pub(crate) fn spacing_error(&self,cache:&Cache<PreparedTile>,target:Option<sop_world::ground_quality::Spacing>)->Option<&str>{
-        self.failed.iter().any(|(epoch,ticket,spacing)|*epoch==self.epoch&&*spacing==target&&cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket)).then_some(self.error.as_deref().unwrap_or("actual Source candidate refused; prior descriptor retained"))
+    pub(crate) fn spacing_error(&self,cache:&Cache<PreparedTile>,target:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool)->Option<&str>{
+        self.failed.iter().any(|(epoch,ticket,spacing,clutter)|*epoch==self.epoch&&*spacing==target&&*clutter==roof_clutter&&cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket)).then_some(self.error.as_deref().unwrap_or("actual Source candidate refused; prior descriptor retained"))
     }
     pub fn active(&self) -> bool {
         self.pending.is_some()
@@ -175,7 +176,7 @@ impl Work {
                 "R1 upgrade map owner changed"
             );
             let (standing,standing_admitted,land,fences,tram)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some(),old.land_use_request,old.mapped_fences_request,old.static_tram_request)};
-            let bytes=bytes.with_worker_budget(self.budget).with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram);
+            let bytes=bytes.with_worker_budget(self.budget).with_roof_clutter(self.key.roof_clutter).with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram);
             let bytes=if let Some(spacing)=self.key.spacing{bytes.with_ground_spacing(spacing)?}else{bytes};
             let tile=if self.key.capture {
                 bytes.build_r1_with_coverage(index,sources,catalogue,&self.neighbors,||self.cancel.load(Ordering::Acquire))?
@@ -183,8 +184,10 @@ impl Work {
             {let old=self.key.world.upgrade().context("landmark old Source World retired")?;
                 for admitted in &old.landmarks.replacements{ensure!(tile.world.landmarks.replacements.iter().any(|new|new.digest==admitted.digest&&Arc::ptr_eq(&new.model,&admitted.model)),"Source landmark candidate lost admitted model/ownership; retaining old World");}
             }
+            if self.key.world.upgrade().is_some_and(|w|w.render_roof_clutter!=self.key.roof_clutter){ensure!(tile.shell.as_ref().is_ok_and(|s|s.as_ref().is_some_and(|s|s.stats.unprepared_roof_parents==0)),"Source roof quality has another unprepared exact-parent owner; retaining previous page");}
+            ensure!(tile.world.render_roof_clutter==self.key.roof_clutter,"roof visual descriptor lost before publication");
             ensure!(tile.world.render_spacing==self.key.spacing,"ground render descriptor lost before publication");
-            if self.key.world.upgrade().is_some_and(|w|w.render_spacing!=self.key.spacing) && let Some(old)=self.key.physical.as_ref().and_then(Weak::upgrade){
+            if self.key.world.upgrade().is_some_and(|w|w.render_spacing!=self.key.spacing||w.render_roof_clutter!=self.key.roof_clutter) && let Some(old)=self.key.physical.as_ref().and_then(Weak::upgrade){
                 let new=tile.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("existing physical source lost")?;
                 ensure!(old.same_geometry(new),"render-only request changed exact authoritative Source geometry");
             }
@@ -193,7 +196,7 @@ impl Work {
             ensure!(tile.world.source_ground,"requested actual Source ground candidate refused; retaining old World");
             ensure!(!self.key.capture||matches!(&tile.physics,Ok(Some(_))),"captured Source candidate lost actual IR; retaining old World");
             ensure!(!self.key.passage_admitted||tile.world.passages.prepared.is_some(),"actual neighboring passage candidate refused; retaining coherent old World");
-            ensure!(!self.key.shell_admitted||tile.shell.as_ref().is_ok_and(|p|p.as_ref().is_some_and(|p|p.owns(&tile.world.index))),"R1 Source shell candidate refused; retaining old family");
+            ensure!(!(self.key.shell_admitted||!self.key.roof_clutter)||tile.shell.as_ref().is_ok_and(|p|p.as_ref().is_some_and(|p|p.owns(&tile.world.index))),"R1 Source shell candidate refused; retaining old family");
             ensure!(!self.key.tram_admitted||tile.static_tram.as_ref().is_ok_and(|p|p.is_some()),"R1 static tram candidate refused; retaining old family");
             ensure!(tile.world.static_tram_request==tram,"R1 static tram request lost");
             ensure!(!self.key.fences_admitted||tile.mapped_fences.as_ref().is_ok_and(|p|p.is_some()),"R1 mapped fence candidate refused; retaining old family");
@@ -329,9 +332,9 @@ impl Streaming {
                 self.upgrades.wait = Some("constructor_support_transfer");
                 return Ok(true);
             }
-            let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,
+            let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,self.roof_clutter,
                 pending.key.scene==physics.capture_required(pending.key.replacement.old().tile)
-                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing))));
+                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter))));
             if !current {
                 pending.cancel.store(true, Ordering::Release);
                 // Still-running workers retain their real shared slot/permit
@@ -576,7 +579,7 @@ impl Streaming {
                 self.cancel_upgrade_scene(physics,&mut pending)?;
                 self.upgrades.fail(
                     pending.key.epoch,
-                    pending.key.replacement.old(),pending.key.spacing,
+                    pending.key.replacement.old(),pending.key.spacing,pending.key.roof_clutter,
                     format!("{error:#}"),
                 )?;
                 Ok(())
@@ -606,7 +609,7 @@ impl Streaming {
         if !self.physics_jobs.is_empty(){return Ok(());}
         self.upgrades
             .failed
-            .retain(|(epoch, _, spacing)| *epoch == physics::epoch(physics,self.source_epoch)&&*spacing==self.ground_spacing);
+            .retain(|(epoch, _, spacing,clutter)| *epoch == physics::epoch(physics,self.source_epoch)&&*spacing==self.ground_spacing&&*clutter==self.roof_clutter);
         let mut selected = None;
         let distance=|tile:TileId| {
             let x=(f64::from(tile.0)+0.5)*self.index.tile-self.index.origin[0]-eye[0];
@@ -621,7 +624,7 @@ impl Streaming {
             // their distant detail must not spend the next chosen query's worker
             // credit or evict its neighbors during a held scene replacement.
             // Actual body support and required chosen/donor pages still qualify.
-            let quality_needed=p.world.render_spacing!=self.ground_spacing;
+            let quality_needed=p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter;
             if !self.constructor_required && !scene && !r.required()&&!quality_needed{continue;}
             if scene!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));
@@ -629,7 +632,7 @@ impl Streaming {
             let landmark_needed=renderer.native_landmarks_ready()&&self.landmark_assets.is_some()&&(!p.world.landmarks.attempted||!self.landmark_neighbors_current(p))&&self.sources.as_ref().is_some_and(|sources|sources.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|e.home==Some(r.ticket.tile))));
             let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile))
                 ||renderer.native_landmarks_ready()&&self.landmark_ground_required(r.ticket.tile);
-            if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing)){continue;}
+            if !matches!(r.readiness,Readiness::Coarse|Readiness::Fine)||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing,self.roof_clutter)){continue;}
             let capture=scene||matches!(&p.physics,Ok(Some(_)));
             let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
             let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(r.ticket.tile))));
@@ -679,7 +682,7 @@ impl Streaming {
             return Ok(());
         };
         let key = Key {
-            spacing:self.ground_spacing,
+            spacing:self.ground_spacing,roof_clutter:self.roof_clutter,
             physical,
             capture,scene,
             passage_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.passages.prepared.is_some()||!p.world.passages.required_ground_neighbors().is_empty()),
@@ -786,7 +789,7 @@ impl Streaming {
         if !matching {
             return Ok(());
         }
-        let current = self.upgrades.pending.as_ref().unwrap().current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,
+        let current = self.upgrades.pending.as_ref().unwrap().current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,self.roof_clutter,
             done.key.scene==physics.capture_required(done.key.replacement.old().tile));
         if !current {
             self.cache.cancel_replacement(&done.key.replacement);
@@ -818,7 +821,7 @@ impl Streaming {
                 self.cache.cancel_replacement(&done.key.replacement);
                 if let Some(mut pending)=self.upgrades.pending.take(){self.cancel_upgrade_scene(physics,&mut pending)?;}
                 self.upgrades
-                    .fail(done.key.epoch, done.key.replacement.old(),done.key.spacing,error)?;
+                    .fail(done.key.epoch, done.key.replacement.old(),done.key.spacing,done.key.roof_clutter,error)?;
                 self.upgrades.pending = None;
             }
         }
@@ -830,7 +833,7 @@ impl Streaming {
             "ground_demand_refusals":self.upgrades.ground_demand_refusals,"budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
             "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),
             "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,
-                "old":p.key.replacement.old(),"next":p.key.replacement.next(),"render_spacing":p.key.spacing,"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
+                "old":p.key.replacement.old(),"next":p.key.replacement.next(),"render_spacing":p.key.spacing,"roof_clutter":p.key.roof_clutter,"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
                 "cpu_bytes":p.candidate.as_ref().map_or(0,|c|c.tile.cpu_budget_bytes),"uploaded":p.uploaded,
                 "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"worker_reservation_bytes":p.budget.bytes(),"worker_profile":format!("{:?}",p.budget)}))})
     }

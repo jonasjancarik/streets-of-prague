@@ -137,6 +137,8 @@ pub struct Drawn {
     pub ao: u8,
 }
 /// Part of Custom's settings (settings.ts CUSTOM rows) for setCustom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoofEdit{Detail(bool),Clutter(bool)}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CustomEdit {
     /// 'Glow round bright lights'.
@@ -461,6 +463,17 @@ impl GraphicsPrefs {
         } else {
             PersistenceOutcome::Failed
         }
+    }
+    pub fn with_roof(&self,change:RoofEdit)->Self{let mut next=self.clone();next.roof_memory(change);next}
+    fn roof_memory(&mut self,change:RoofEdit)->bool{
+        let switched=self.custom_memory(CustomEdit::default());let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
+        let(key,on)=match change{RoofEdit::Detail(on)=>("roofs",on),RoofEdit::Clutter(on)=>("clutter",on)};
+        o.set(key,raw(if on{"true"}else{"false"})).expect("Source roof key");self.custom=Some(o.encode());self.refresh();switched
+    }
+    pub fn edit_roof(&mut self,change:RoofEdit,store:&mut impl Storage)->PersistenceOutcome{
+        let switched=self.roof_memory(change);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
+        if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }
     pub fn with_ground_fine(&self,fine:u8)->Self{let mut next=self.clone();next.ground_memory(fine);next}
     fn ground_memory(&mut self,fine:u8)->bool{

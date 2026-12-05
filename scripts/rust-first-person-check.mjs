@@ -543,3 +543,26 @@ export async function checkGlobalLook({call,shot,profile}) {
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return receipt;
 }
+
+export async function checkRoofQuality({call,shot,profile}) {
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms)),ui=pointer(call);
+  let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+  const held=freeze(s),epoch=s.physics.epoch,original=structuredClone(s.settings.graphics.source_inputs);
+  const controls=()=>s.settings.graphics.material_controls,stored=()=>readSettings(profile,'graphicsCustom');
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();await ui.item('settings',4);
+  s=await ui.ready('settings',(_,s)=>s.settings.page==='Roofs');assert(controls().roof_quality_ready,'actual core roof/optional clutter owners unavailable');
+  const physical=new Map(controls().ground_replacement.pages.filter(p=>p.required&&p.physical).map(p=>[p.ticket.tile.join('_'),p.physical]));
+  async function settled(detail,clutter){const until=Date.now()+90000;for(;;){s=await call({op:'status'});assert.deepEqual(freeze(s),held);assert.equal(s.physics.epoch,epoch);const c=controls();assert.equal(c.ground_replacement.error,null,s.settings.graphics.last_error??'real roof candidate refusal');assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);if(!c.ground_edit_pending&&c.roof_quality_ready){assert.equal(c.roof_detail,detail);assert.equal(c.roof_clutter,clutter);assert(c.ground_replacement.roof_clutter_ready);assert(c.ground_replacement.pages.filter(p=>p.required).every(p=>p.roof_clutter===clutter));for(const p of c.ground_replacement.pages.filter(p=>p.required&&physical.has(p.ticket.tile.join('_'))))assert.deepEqual(p.physical,physical.get(p.ticket.tile.join('_')),'roof controls changed physical recipe');return;}assert(Date.now()<until,'bounded required roof publication');await sleep(30);}}
+  const start=[original.roofs,original.clutter];
+  await ui.item('settings',0);await settled(!start[0],start[1]);assert.equal(JSON.parse(stored()).roofs,!start[0]);
+  await shot('roof-detail-toggled-eye','eye');await shot('roof-detail-toggled-top','overhead');
+  await ui.item('settings',1);await settled(!start[0],!start[1]);assert.equal(JSON.parse(stored()).clutter,!start[1]);
+  await shot('roof-clutter-toggled-third','third');await shot('roof-clutter-toggled-eye','eye');const c=await shot('roof-clutter-toggled-top','overhead');assert(c.capture_draw.roof_surface_draws>0,'core roof partition missing');
+  const generation=s.graphics.generation;await call({op:'gpu_destroy'});const until=Date.now()+90000;
+  for(;;){s=await call({op:'status'});assert.deepEqual(freeze(s),held);if(s.graphics.generation===generation+1&&s.graphics.ready&&controls().roof_quality_ready)break;assert(Date.now()<until,'roof same-owner GPU recovery');await sleep(30);}
+  await settled(!start[0],!start[1]);await shot('roof-recovered-eye','eye');
+  await ui.item('settings',1);await settled(!start[0],start[1]);await ui.item('settings',0);await settled(...start);
+  const source=structuredClone(s.settings.graphics.source_inputs);source.tier=original.tier;assert.deepEqual(source,original,'roof edit changed another Source consumer');
+  const receipt={core_roofs_preserved:true,clutter_prepared:true,physical_unchanged:true,page_atomic:true,global_atomic:false,recovery:true,source_inputs:s.settings.graphics.source_inputs};
+  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);return receipt;
+}

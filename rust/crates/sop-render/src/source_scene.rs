@@ -365,6 +365,9 @@ impl SourceFramePacket {
         self.native_asphalt=self.native_asphalt.map(|f|f.with_ground_controls(c));
         self
     }
+    /// Same accepted Source roof controls; the existing16B roof weather owner
+    /// is shared by raw IPR, OSM, optional clutter and SurveyRoof landmarks.
+    pub fn with_native_roof_quality(mut self,detail:bool,clutter:bool)->Self{if let Some(w)=&mut self.native_windows{w.set_roof_quality(detail,clutter);}self}
     pub fn with_native_roof_snow(mut self,snow:f64)->Result<Self>{if let Some(w)=&mut self.native_windows{w.set_roof_snow(snow)?;}Ok(self)}
     pub fn with_native_windows(mut self, room_detail: bool) -> Result<Self> {
         self.native_windows = Some(crate::native_windows::NativeWindowFrame::new(
@@ -1953,7 +1956,7 @@ impl Renderer {
                         let typed = match chunk.family {
                             sop_world::facade_route::FacadeFamily::Stone => stone.is_some(),
                             sop_world::facade_route::FacadeFamily::Display => display.is_some(),
-                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter|sop_world::facade_route::FacadeFamily::RoofClutter|sop_world::facade_route::FacadeFamily::OsmBuilding=> windows.is_some(),
+                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter|sop_world::facade_route::FacadeFamily::RoofSurface|sop_world::facade_route::FacadeFamily::RoofClutter|sop_world::facade_route::FacadeFamily::OsmBuilding=> windows.is_some(),
                             sop_world::facade_route::FacadeFamily::Masonry => masonry.is_some(),
                             sop_world::facade_route::FacadeFamily::Metal => metals.is_some(),
                             sop_world::facade_route::FacadeFamily::Finish => finish.is_some(),
@@ -1971,7 +1974,7 @@ impl Renderer {
                                     kit.bind(&mut pass, stone);
                                 }
                                 sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter if typed => {let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
-                                sop_world::facade_route::FacadeFamily::RoofClutter|sop_world::facade_route::FacadeFamily::OsmBuilding if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
+                                sop_world::facade_route::FacadeFamily::RoofSurface|sop_world::facade_route::FacadeFamily::RoofClutter|sop_world::facade_route::FacadeFamily::OsmBuilding if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
                                 sop_world::facade_route::FacadeFamily::Atlas if typed => {
                                     let (kit, _, stone) = windows.unwrap();
                                     kit.bind(&mut pass, stone);
@@ -2030,6 +2033,8 @@ impl Renderer {
                             stats.world_paint_fallback_draws += u64::from(!typed);
                         } else if matches!(chunk.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding) {
                             stats.world_shell_draws+=1;stats.world_shell_fallback_draws+=u64::from(!typed);
+                        } else if chunk.family==sop_world::facade_route::FacadeFamily::RoofSurface {
+                            stats.roof_surface_draws+=1;stats.roof_surface_triangles+=u64::from(chunk.count)/3;
                         } else if chunk.family==sop_world::facade_route::FacadeFamily::RoofClutter {
                             stats.roof_clutter_draws+=1;stats.roof_clutter_triangles+=u64::from(chunk.count)/3;
                         } else if chunk.family==sop_world::facade_route::FacadeFamily::Shelter {

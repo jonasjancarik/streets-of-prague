@@ -18,6 +18,7 @@ pub struct TileBytes {
     landmarks:Option<crate::landmarks::Inputs>,
     source_ground_requested:bool,
     ground_spacing:Option<crate::ground_quality::Spacing>,
+    roof_clutter:bool,
     worker_budget:physics_budget::WorkerBudget,
     passages:crate::passages::State,
     shell:Result<Option<crate::building_shell::Inputs>,String>,
@@ -167,6 +168,7 @@ impl TileBytes {
     /// neighboring support uses the same producer; never a readiness flag alone.
     pub fn with_source_ground(mut self)->Self{self.source_ground_requested=true;self}
     /// Render-only Source subdivision; the physical default recipe stays fixed.
+    pub fn with_roof_clutter(mut self, on:bool)->Self{self.roof_clutter=on;self}
     pub fn with_ground_spacing(mut self, spacing:crate::ground_quality::Spacing)->Result<Self>{self.ground_spacing=Some(spacing.validate()?);self.source_ground_requested=true;Ok(self)}
     /// Host must hold this SAME validated recipe through worker/completion.
     /// Every cold phase below uses its ceiling before allocating.
@@ -275,7 +277,7 @@ impl TileBytes {
         let passages=crate::passages::State::from_fetch(crate::passages::fetch(source,index,id,&metadata).await,declared);
         Ok(Self {
             signs:None,signs_flags:Default::default(),
-            ground_spacing:Default::default(),
+            ground_spacing:Default::default(),roof_clutter:true,
             landmarks:None,
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
             worker_budget:physics_budget::WorkerBudget::Maximum,
@@ -783,6 +785,7 @@ impl TileBytes {
         let surfaces = crate::bounded::TileSurfaces {
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,
             ground_spacing:self.ground_spacing,
+            roof_clutter:Some(self.roof_clutter),
             marking_sources:sources.clone(),
             markings_requested:self.land_use_request==crate::land_use::Request::Requested,
             landmarks,
@@ -913,7 +916,7 @@ impl TileBytes {
                 let live=checked_bytes([world.retained_bytes()?,metadata_budget,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),relief_field.as_ref().map_or(0,crate::sky_view::Field::retained_bytes),64*1024])?;
                 ensure!(live+crate::building_shell::preparation_bound(input,raw)?<=worker_bytes,"shell same actual worker envelope");
                 let mut prepared=crate::building_shell::prepare_limited_with_sky(&world,input,raw,&excluded,worker_bytes-live,relief_field.as_ref())?;prepared.stats.worker_phase_bound=live+prepared.stats.preparation_bound;
-                facade_chunks.try_reserve_exact(prepared.chunks.len()+prepared.roof_chunks.len())?;let(ready,mut chunks)=prepared.install(&mut world.mesh,start)?;
+                facade_chunks.try_reserve_exact(prepared.chunks.len()+prepared.roof_chunks.len()+prepared.surface_chunks.len())?;let(ready,mut chunks)=prepared.install(&mut world.mesh,start)?;
                 facade_chunks.append(&mut chunks);receipt=Some(ready);
             }
             let source=world.osm_buildings.as_ref().context("requested Source OSM producer absent")?.clone();

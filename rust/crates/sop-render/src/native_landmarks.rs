@@ -187,6 +187,7 @@ impl Ready {
 }
 impl crate::Renderer {
     pub async fn prepare_native_landmarks(&mut self, samples: u32) -> Result<()> {
+        ensure!(self.device.limits().max_uniform_buffers_per_shader_stage>=8,"landmark shared roof flag uniform limit");
         let generation = self.next_source_generation()?;
         ensure!(
             self.native_landmarks.is_none() && [1, 2, 4, 8].contains(&samples),
@@ -259,6 +260,7 @@ impl crate::Renderer {
                         },
                         count: None,
                     },
+                    wgpu::BindGroupLayoutEntry{binding:4,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:std::num::NonZeroU64::new(16)},count:None},
                 ],
             });
         let cut = self.device.create_buffer(&wgpu::BufferDescriptor {
