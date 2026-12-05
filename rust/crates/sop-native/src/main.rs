@@ -8048,6 +8048,7 @@ impl App {
         Ok(())
     }
     fn refresh_cycle_view(&mut self, _camera_dt: f64) -> Result<()> {
+        if self.city_continuation.is_some(){return Ok(());}
         let elapsed=self.game.elapsed;
         let tier=self.graphics_settings.inputs().street;
         let detail=self.render_detail();let life_size=self.render_life_size();
@@ -8087,6 +8088,7 @@ impl App {
             native_motion_bridge::PresentationReadiness::Ready => {}
             native_motion_bridge::PresentationReadiness::SupportUnavailable => return Ok(()),
         }
+        if !native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(){return Ok(());}
         let dt=view.consume_gameplay_elapsed(elapsed)?;
         bridge
             .advance_cycle_presentation(traffic, motion, dt)

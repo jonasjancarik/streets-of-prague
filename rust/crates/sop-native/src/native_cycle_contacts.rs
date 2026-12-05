@@ -224,8 +224,9 @@ impl NativeCycleContacts {
         {
             return Err(Error::Limit);
         }
-        // Same maximum8 ejections, each bounded by Source100k work plus fixed
-        // side/knock/drop overhead, fit the existing1M whole Step work envelope.
+        // Requests are bounded by the existing1024-car union; only actual
+        // Source callbacks execute their retained100k-work cursor. Bag capacity
+        // and every real request are checked before the sole solve.
         self.bags
             .preflight_drops(requests.iter().flatten().filter(|r| r.bag).count())
             .map_err(Error::Bag)?;
@@ -717,7 +718,7 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
             .owner
             .work
             .checked_add(self.owner.throw.work())
-            .filter(|w| *w <= 1024*100_000)
+            .filter(|w| *w <= 1024*(100_000+8))
             .ok_or_else(|| {
                 self.owner.fault = Some(Error::Limit);
                 native_motion::Error::Limit

@@ -598,7 +598,7 @@ impl App {
             let traffic=self.city_traffic.as_ref();
             let requests=traffic.into_iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()),false)))
                 .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|a|(a.vehicle(),a.held(),true))))
-                .filter(|(v,held,loose)|!held&&Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
+                .filter(|(v,held,loose)|v.car.cycle_rider().is_some()&&!held&&Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
                     ||original.into_iter().chain(owned.map(|(_,c,m)|(c,m))).any(|(c,m)|crate::native_physics::driver::contact_reachable(&v.car,v.support.height,c,Some(m[3][1])))
                     ||traffic.into_iter().flat_map(|t|t.agents()).map(|a|a.vehicle()).chain(motion.into_iter().flat_map(|m|m.loose()).map(|a|a.vehicle()))
                         .any(|other|other.id()!=v.id()&&crate::native_physics::driver::contact_reachable(&v.car,v.support.height,&other.car,other.support.height))))

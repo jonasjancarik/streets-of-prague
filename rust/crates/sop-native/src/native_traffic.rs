@@ -118,9 +118,9 @@ impl Default for Limits {
         }
     }
 }
-/// Actual mounted allowance after shared civilian/ambient/pending reservations,
-/// supplied by
-/// NativeCrowd. This never declares frame/audio/rider asset readiness.
+/// Shared wardrobe and contact-credit snapshot. Logical car admission uses only
+/// its primary City pool and real body/Look readiness; future ejections reserve
+/// from the actual contact request set independently.
 #[derive(Clone, Copy)]
 pub struct VehicleAdmission {
     pub wardrobe: Wardrobe,

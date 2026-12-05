@@ -253,12 +253,6 @@ impl NativeCrowd {
         self.source_coverage.as_ref().map(|w|w.upgrade().ok_or(NetworkError::Invalid("Source Crowd coverage retired"))).transpose()
     }
     pub(crate) fn capacity(&self)->usize {self.capacity}
-    #[cfg(feature="rapier-physics")]
-    pub(crate) fn extra_picture_count(&self)->usize{
-        self.core.people().iter().filter(|p|{
-            let a=p.person().appearance;!(a.group==1&&a.person==0)
-        }).count()
-    }
     fn r2_ejection_count(&self)->usize{
         #[cfg(feature="rapier-physics")]
         {self.riders.as_ref().map_or(0,|r|r.remaining())}
@@ -267,7 +261,7 @@ impl NativeCrowd {
     }
     fn r2_ejection_bytes(&self)->usize{
         #[cfg(feature="rapier-physics")]
-        {std::mem::size_of::<Option<rider_reservation::Reservation>>()}
+        {std::mem::size_of::<Option<rider_reservation::Reservation>>()+self.rider_requests.capacity()*std::mem::size_of::<Option<rider_reservation::Request>>()}
         #[cfg(not(feature="rapier-physics"))]
         {0}
     }
@@ -916,7 +910,8 @@ impl NativeCrowd {
     /// Genuine Core serial, never render slot/City identity used as umbrella seed.
     pub(crate) fn umbrella_serial(&self,id:CityActorId)->Option<u64>{self.contact_person(id).map(|(p,_)|p.serial)}
     pub(crate) fn umbrella_capacity(&self)->usize{self.capacity}
-    pub(crate) fn contact_revision(&self,id:CityActorId)->Option<crowd::PoseRevision>{self.core.people().iter().find(|p|p.id()==id).map(|p|p.pose_revision())}
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn contact_revision(&self,id:CityActorId)->Option<crowd::PoseRevision>{let i=*self.indices.get(id.slot() as usize)? as usize;self.core.people().get(i).filter(|p|p.id()==id).map(|p|p.pose_revision())}
     pub(crate) fn contact_people(&self) -> impl Iterator<Item = (CityActorId, &Person, bool)> {
         self.core
             .people()

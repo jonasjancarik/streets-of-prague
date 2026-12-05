@@ -57,26 +57,26 @@ mod tests{
     struct Clear;
     impl Ground for Clear{fn height(&self,_:f64,_:f64)->f64{0.}fn solid(&self,_:f64,_:f64)->bool{false}fn road_at(&self,_:f64,_:f64)->Option<bool>{Some(false)}}
     #[test]
-    fn actual_seven_spares_keep_stop_and_bus_driver_before_future_mounts(){
+    fn actual_stop_and_driver_credits_do_not_reserve_all_far_logical_mounts(){
         let fixture:serde_json::Value=serde_json::from_slice(include_bytes!("../../../../tests/fixtures/crowd.json")).unwrap();
         let mut graph=WalkGraph::default();let _batch=graph.add_batch(serde_json::from_value(fixture["cases"][0]["definition"]["edges"].clone()).unwrap()).unwrap();
         let ids=CityIds::new(graph.budget(),16).unwrap();let mut c=NativeCrowd::new_with_capacity(&graph,ids.clone(),1,8).unwrap();
         let p=graph.edges()[0].path().at(2.);c.prepare_first(&graph,&Clear,[p.x,p.y],Wardrobe::default(),&mut||0.4).unwrap();
         let ambient=c.admit(&Clear,&mut|_|true).unwrap().unwrap();let before=ids.available();
-        assert_eq!(c.spare_ejections(),7);assert_eq!(c.shared_rider_admission(true,true,0),5);
+        assert_eq!(c.spare_ejections(),7);assert_eq!(c.shared_rider_admission(true,true,0),1024);
         assert_eq!(ids.available(),before);assert!(c.core.people().iter().any(|a|a.id()==ambient));assert!(c.pending().is_none());
         assert_eq!(c.shared_admission.reserved_people,2);assert_eq!(c.shared_admission.reservation_shortfall,0);
-        assert_eq!(c.shared_rider_admission(true,true,7),5);assert!(c.shared_admission.mounted_backpressure);assert_eq!(c.shared_admission.reservation_shortfall,2);
+        assert_eq!(c.shared_rider_admission(true,true,7),1024);assert!(!c.shared_admission.mounted_backpressure);assert_eq!(c.shared_admission.reservation_shortfall,0);
         assert_eq!(ids.available(),before); // Already admitted obligations are not removed.
-        let protected=c.waiting_protected(5,true);assert_eq!(protected,6);assert!(c.waiting_available(protected));
+        let protected=c.waiting_protected(5,true);assert_eq!(protected,1);assert!(c.waiting_available(protected));
         let alighter=c.waiting_spawn(&graph,&Clear,[p.x,p.y],[0.,1.],Wardrobe::default(),protected,&mut||0.4,&mut|_|true).unwrap().unwrap();
-        assert_ne!(alighter,ambient);assert!(c.shared_role_live(Role::Stop));assert_eq!(c.shared_rider_admission(true,true,5),5);
-        assert!(!c.waiting_available(c.waiting_protected(5,true)),"second alighter cannot consume driver's real credit");
+        assert_ne!(alighter,ambient);assert!(c.shared_role_live(Role::Stop));assert_eq!(c.shared_rider_admission(true,true,5),1024);
+        assert!(c.waiting_available(c.waiting_protected(5,true)),"far logical riders do not consume actual vacant people");
         let driver=c.reserve_bus_driver(&graph,5,true).unwrap();assert_eq!(c.spare_ejections(),5);
-        assert_eq!(c.shared_rider_admission(true,true,5),5);assert_eq!(c.shared_admission.owned_driver,1);
-        assert!(!c.waiting_available(c.waiting_protected(5,true)));
+        assert_eq!(c.shared_rider_admission(true,true,5),1024);assert_eq!(c.shared_admission.owned_driver,1);
+        assert!(c.waiting_available(c.waiting_protected(5,true)));
         c.cancel_bus_driver_reservation(driver);assert_eq!(c.spare_ejections(),6);
-        assert!(c.retire(alighter));assert!(!c.shared_role_live(Role::Stop));assert_eq!(c.shared_rider_admission(true,true,0),5);
+        assert!(c.retire(alighter));assert!(!c.shared_role_live(Role::Stop));assert_eq!(c.shared_rider_admission(true,true,0),1024);
         assert!(c.core.people().iter().any(|a|a.id()==ambient));assert_eq!(c.capacity,8);
     }
     #[cfg(feature="rapier-physics")]
@@ -92,7 +92,7 @@ mod tests{
         let drawn=draws;let candidate=c.pending().unwrap().clone();let before=ids.available();
         let leases:Vec<_>=(0..5).map(|_|ids.allocate().unwrap()).collect();
         let mut car=Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,p.x,p.y,0.).unwrap();car.seat_cycle(crowd::Look::SOURCE_SELF).unwrap();
-        let requests=std::array::from_fn(|i|leases.get(i).map(|lease|rider_reservation::Request{id:lease.id(),rider:car.cycle_rider().unwrap(),region:[[p.x-0.1,p.y-0.1],[p.x+0.1,p.y+0.1]],bag:false}));
+        let requests:[Option<rider_reservation::Request>;8]=std::array::from_fn(|i|leases.get(i).map(|lease|rider_reservation::Request{id:lease.id(),rider:car.cycle_rider().unwrap(),region:[[p.x-0.1,p.y-0.1],[p.x+0.1,p.y+0.1]],bag:false}));
         assert_eq!(c.spare_ejections(),0);
         assert!(c.reserve_r2_ejections((7,1),&graph,&Clear,&requests,&mut|_|panic!("pending capacity refuses before support queries")).is_err());
         c.prepare_r2_pending(&Clear,&mut|_|false).unwrap();
@@ -102,7 +102,7 @@ mod tests{
         assert_eq!(graph.budget().usage().bytes,before_park+std::mem::size_of::<crowd::ParkedPerson>()+64);
         assert_eq!(draws,drawn);assert!(c.core.pending().is_none()&&c.ambient_pending.is_some());
         assert_eq!(ids.available(),before-5);assert_eq!(c.core.people().len(),1);assert_eq!(c.future_actor_obligations(),1);
-        assert_eq!(c.spare_ejections(),6);assert_eq!(c.shared_rider_admission(true,true,5),5);
+        assert_eq!(c.spare_ejections(),6);assert_eq!(c.shared_rider_admission(true,true,5),1024);
         let (token,_)=c.reserve_r2_ejections((7,1),&graph,&Clear,&requests,&mut|_|true).unwrap();
         assert_eq!(c.spare_ejections(),1);assert!(c.core.people().iter().any(|p|p.id()==stop));
         c.prepare_first(&graph,&Clear,[p.x,p.y],Wardrobe::default(),&mut||panic!("restoring a ready constructor cannot draw again")).unwrap();

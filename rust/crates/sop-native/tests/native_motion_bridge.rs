@@ -860,3 +860,15 @@ fn actual_loose_door_clock_refreshes_same_id_picture_and_owned_handoff() {
     assert!(ids.is_live(id));
     assert_eq!(player.controlled_key(), native_motion::Key::City(id));
 }
+
+#[test]
+fn actual_bridge_bank_is_prepaid_for_each_scene_candidate_and_released_on_drop(){
+    use sop_core::network::{GraphBudget,GraphLimits};
+    let bytes=NativeMotionBridge::capacity_bytes();
+    let budget=GraphBudget::new(GraphLimits{bytes:bytes*2,..Default::default()});
+    let first=NativeMotionBridge::new(&budget).unwrap();assert_eq!(budget.usage().bytes,bytes);
+    let candidate=NativeMotionBridge::new(&budget).unwrap();assert_eq!(budget.usage().bytes,bytes*2);
+    assert!(NativeMotionBridge::new(&budget).is_err());assert_eq!(budget.usage().bytes,bytes*2);
+    drop(candidate);assert_eq!(budget.usage().bytes,bytes);drop(first);assert_eq!(budget.usage().bytes,0);
+    println!("actual bridge whole owner={bytes}B, old+candidate={}B",bytes*2);
+}

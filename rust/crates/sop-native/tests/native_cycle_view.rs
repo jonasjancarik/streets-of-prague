@@ -146,7 +146,7 @@ mod native_cycle_view {
             v.frames
                 .extend(leases[..MAX_CYCLES - 1].iter().map(|l| make(l.id())));
             v.simple
-                .extend(leases[..MAX_MOUNTED].iter().map(|l| simple(l.id())));
+                .extend(leases[..SIMPLE_RIDERS].iter().map(|l| simple(l.id())));
             let player = make(leases[MAX_CYCLES - 1].id());
             let self_simple = simple(player.id);
             let capacities = (v.frames.capacity(), v.simple.capacity());
@@ -154,7 +154,7 @@ mod native_cycle_view {
             for _ in 0..32 {
                 v.push_player(Some(player), Some(self_simple)).unwrap();
                 assert_eq!(v.frames.len(), MAX_CYCLES);
-                assert_eq!(v.simple.len(), MAX_MOUNTED + 1);
+                assert_eq!(v.simple.len(), SIMPLE_RIDERS + 1);
                 assert_eq!(v.frames.last().unwrap().id, player.id);
                 v.pop_player(true, true);
             }
@@ -164,7 +164,7 @@ mod native_cycle_view {
             assert_eq!(v.frames.len(), MAX_CYCLES - 1);
             assert!(v.push_player(Some(v.frames[0]), None).is_err());
             assert!(v.push_player(None, Some(self_simple)).is_err());
-            assert_eq!(v.simple.len(), MAX_MOUNTED);
+            assert_eq!(v.simple.len(), SIMPLE_RIDERS);
             assert_eq!(v.frames.len(), MAX_CYCLES - 1);
         }
         #[test]
@@ -197,17 +197,17 @@ mod native_cycle_view {
                     let packet=v.frames.iter().find(|p|p.id==id).unwrap();
                     assert_eq!(sop_render::car_environment::frame::unpack_area(packet.lamps),(lamps,6));
                 }
-                assert_eq!(v.status().extra_people,3);assert_eq!(v.simple.len()+usize::from(v.instance().is_some()),8);
+                assert_eq!(v.status().extra_people,3);assert_eq!(v.simple.len()+v.instances().count(),8);
                 assert_eq!(v.retained_bytes(),capacity);assert_eq!((v.people.capacity(),v.pending.capacity(),v.simple.capacity()),tables);
                 let expected:std::collections::BTreeSet<_>=leases[..8].iter().map(|l|l.id().encoded()).collect();
-                let actual:std::collections::BTreeSet<_>=v.simple.iter().map(|p|p.id.encoded()).chain(v.instance().map(|p|p.id.encoded())).collect();assert_eq!(actual,expected);
+                let actual:std::collections::BTreeSet<_>=v.simple.iter().map(|p|p.id.encoded()).chain(v.instances().map(|p|p.id.encoded())).collect();assert_eq!(actual,expected);
             }
             let duplicate=PersonPose{id:leases[0].id(),..people[0]};
             assert!(v.update_with_people(&a.model,poses(&cars),[duplicate],&[],0.).is_err());
             let ninth=PersonPose{id:leases[8].id(),..people[0]};
             v.update_with_people(&a.model,poses(&cars),people.iter().copied().chain([ninth]),&[],0.).unwrap();
             assert_eq!(v.status().extra_people,4);
-            assert_eq!(v.simple.len()+usize::from(v.instance().is_some()),9);
+            assert_eq!(v.simple.len()+v.instances().count(),9);
             assert_eq!(v.retained_bytes(),capacity);
             let overflow=leases[5..].iter().map(|l|PersonPose{id:l.id(),..people[0]});
             assert!(v.update_with_people(&a.model,poses(&cars),overflow,&[],0.).is_err());
@@ -291,7 +291,7 @@ mod native_cycle_view {
             assert_eq!(v.frames[0].figure_size, 1.35);
             assert!(v.frames[0].cranks.is_some());
             assert_eq!(v.status().detailed_riders, 1);
-            let picture = glam::Mat4::from_cols_array_2d(&v.detailed.packet.uniform().body.model);
+            let picture = glam::Mat4::from_cols_array_2d(&v.instance().unwrap().packet.uniform().body.model);
             for i in 0..3 {
                 assert!((picture.col(i).truncate().length() - 1.35).abs() < 1e-5);
             }
