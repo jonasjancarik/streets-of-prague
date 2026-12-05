@@ -195,9 +195,17 @@ pub(crate) fn upload_mips_levels(r:&Renderer,encoder:&mut wgpu::CommandEncoder,r
 impl Renderer {
     /// Cold, complete and UNINSTALLED family. Parent owns atomic draw routing.
     pub async fn prepare_formed_sedan(&self, s: &PreparedFormedSedan) -> Result<ReadyFormedSedan> {
+        self.prepare_formed_sedan_profile(s,Profile::NativeSunHemi).await
+    }
+    /// Explicit browser request; exactly the same authenticated geometry,
+    /// material, real device limits and source lighting contract as Native.
+    pub async fn prepare_formed_sedan_portable(&self,s:&PreparedFormedSedan)->Result<ReadyFormedSedan>{
+        self.prepare_formed_sedan_profile(s,Profile::PortableSunHemi).await
+    }
+    async fn prepare_formed_sedan_profile(&self,s:&PreparedFormedSedan,preparation:Profile)->Result<ReadyFormedSedan>{
         ensure!(
-            !cfg!(target_arch = "wasm32"),
-            "formed NativeSunHemi GPU preparation is not browser-qualified"
+            !cfg!(target_arch = "wasm32")||preparation==Profile::PortableSunHemi,
+            "browser formed preparation requires explicit portable request"
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -451,10 +459,7 @@ impl Renderer {
         let submission = self.queue.submit([encoder.finish()]);
         let validation = validation.pop();
         let oom = oom.pop();
-        self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(PREPARATION_WAIT),
-        })?;
+        crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,PREPARATION_WAIT,"formed complete GPU acknowledgement").await?;
         let validation = validation.await;
         let oom = oom.await;
         self.device_loss
@@ -470,7 +475,7 @@ impl Renderer {
             generation: self.source_generation,
             scene: scene.city_token().clone(),
             lighting: light.atmosphere_resources().3.clone(),
-            profile: scene.profile(),
+            profile: scene.profile(),preparation,
             samples: scene.sample_count(),
             vertices,
             indices,
