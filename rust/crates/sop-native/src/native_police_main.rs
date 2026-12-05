@@ -637,6 +637,14 @@ impl App {
         Ok(())
     }
     pub(super) fn refresh_police_view(&mut self, dt: f64) -> Result<()> {
+        if self.population_picture_held()? {
+            if let (Some(owner),Some(view),Some(gpu),Some(camera))=(&self.police.owner,&self.police.view,&mut self.gpu,self.camera)
+                && gpu.renderer.police_cars_ready(&owner.assets().bodies)
+            {
+                view.refresh_camera(owner.assets(),&mut gpu.renderer,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32)?;
+            }
+            return Ok(());
+        }
         self.police.air_spot=None;
         self.police.fade.target(
             self.police.arrest.as_ref().is_some_and(|s| s.fade),

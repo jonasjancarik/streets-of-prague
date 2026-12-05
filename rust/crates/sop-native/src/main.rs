@@ -3473,6 +3473,24 @@ impl App {
         if dt > 0. && !self.game.paused { self.source_crowd.complete_support(self.scene_epoch); }
         Ok(true)
     }
+    /// Population can retire/create genuine owners before its Source life
+    /// callback finishes. All published car/light pictures still belong to the
+    /// preceding complete tail; never resolve their IDs against that partial
+    /// roster. The opaque population and sole-step receipt authenticate this
+    /// presentation-only hold, including an already acknowledged R2 step.
+    fn population_picture_held(&self) -> Result<bool> {
+        let Some(credit)=self.city_continuation.filter(|c|c.phase==native_city_continuation::Phase::Population) else{return Ok(false);};
+        let prefix=self.contact_prefix.as_ref().context("held population picture prefix absent")?;
+        anyhow::ensure!(credit.epoch==self.scene_epoch&&prefix.frame.epoch==credit.epoch&&prefix.frame.dt==credit.dt&&prefix.frame.scope.0==u64::from(credit.epoch)&&prefix.frame.scope.1>0&&prefix.frame.initialized&&prefix.frame.receipt.updated,"held population picture epoch/credit");
+        let traffic=self.city_traffic.as_ref().context("held population picture Traffic owner absent")?;
+        traffic.check_population_picture(prefix.population.as_ref().context("held population picture token absent")?,credit.dt)?;
+        let (motion,_)=self.city_motion.as_ref().context("held population picture Motion owner absent")?;
+        anyhow::ensure!(motion.fatal().is_none()&&!motion.frame_pending(),"held population picture unfinished Motion");
+        if let Some(frame)=&prefix.source_frame{motion.completed_source_frame(frame,credit.epoch).map_err(|e|anyhow::anyhow!("held population picture Source frame: {e:?}"))?;}
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2{anyhow::ensure!(self.physics.r2_contacts_stamp()?==prefix.frame.scope,"held population picture sole R2 receipt");}
+        Ok(true)
+    }
     fn update_city_traffic(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,false)}
     fn update_city_traffic_initial(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,true)}
     fn update_city_traffic_mode(&mut self, dt: f64, initial_only: bool) -> Result<()> {
@@ -10193,7 +10211,7 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
-                if let Err(error)=self.update_vehicle_lights().and_then(|_|self.refresh_spray_picture()).and_then(|_|self.update_lamp_shadows()){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
+                if let Err(error)=self.refresh_vehicle_light_picture(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 // Source streaks.update after the lights as drawn, for this frame's camera.
                 self.refresh_streaks();
                 // Source car environment frame (strips on, street view, wet, snow).
