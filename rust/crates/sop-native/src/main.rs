@@ -3750,7 +3750,8 @@ impl App {
                 let stamp=motion.source_frame_stamp().context("actual police pre-snapshot stamp")?;
                 let environment=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()};
                 let mut target=if let Some(target)=police.air_frame_target(){target}else if let Some(target)=self.player_air.target(&world)?{target}else{native_police_main::target(&base_bodies,&world)?};target.riding=self.tram_service.active()||self.bus_service.active();
-                let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
+                let mounted=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
+                let protected=crowd.primary_actor_protection(traffic.police_ids(),mounted)?;
                 let pictures=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)+usize::from(matches!(base_bodies.controlled_key(),native_motion::Key::City(_))&&base_bodies.body(base_bodies.controlled_key()).is_some_and(|b|sop_core::traffic::CityVehicle::supported_police_body(b.car)))};
                 let policy_physics=std::cell::RefCell::new(&mut self.physics);
                 let policy_fire=std::cell::RefCell::new((&mut self.fire.sources,&mut self.fire.fires));
@@ -3895,7 +3896,7 @@ impl App {
                 |key|key==controlled&&player||matches!(key,native_motion::Key::City(id) if hosted.police.as_deref().is_some_and(|p|p.cars().iter().any(|c|c.vehicle.id()==id&&(!c.wrecked||c.vehicle.car.rollover().is_some())))),
                 |key|self.missions.as_ref().is_some_and(|m|m.owns_fetch_car(key)))?;
             let environment=native_fire_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets:Some(assets),camera:prefix.camera,radius:prefix.radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.fire.waits,population:1024};
-            let protected=traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations();
+            let protected=crowd.primary_actor_protection(traffic.police_ids(),traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations())?;
             self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Brigade});
             let complete={
                 let routes=self.police.owner.as_mut().context("Fire shared emergency network owner")?.medical_routes();
@@ -3916,7 +3917,7 @@ impl App {
                 let prefix=native_medical_main::Prefix{epoch:self.scene_epoch,dt,stamp,me:at,camera,radius,conditions};self.medical.waits.borrow_mut().target=None;self.medical.credit=Some(prefix);prefix
             };
             let env=native_medical_main::Environment{world:&world,stream,renderer:Some(&gpu.renderer),assets,camera:prefix.camera,radius:prefix.radius,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,waits:&self.medical.waits,population:1024};
-            let protected=traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations();
+            let protected=crowd.primary_actor_protection(traffic.police_ids(),traffic.mounted_riders()+motion.mounted_riders()+crowd.future_actor_obligations())?;
             let retirement=std::cell::RefCell::new(|vehicle:sop_core::traffic::CityVehicle,driven:bool|{
                 if let(Some(sources),Some(fires))=(&mut self.fire.sources,&mut self.fire.fires){let key=sop_core::fire::Key::City(vehicle.id());let referenced=self.fire.owner.as_deref().is_some_and(|f|f.references(key));sources.retire_actual(vehicle,fires,referenced,driven)}else{drop(vehicle);Ok(())}
             });
@@ -4497,7 +4498,10 @@ impl App {
             native_physics_host::finish_owned(&mut self.physics,u64::from(self.scene_epoch),&bodies,&world)?;
         }
         if let Some(population)=population {
-            let protected=if traffic.initialized()&&traffic.fault().is_none()&&motion.fatal().is_none(){traffic.mounted_riders().checked_add(motion.mounted_riders()).ok_or(native_shared_bikes::Error::Limit)}else{Err(native_shared_bikes::Error::Unready)};
+            let protected=if traffic.initialized()&&traffic.fault().is_none()&&motion.fatal().is_none(){
+                traffic.mounted_riders().checked_add(motion.mounted_riders()).ok_or(native_shared_bikes::Error::Limit)
+                    .and_then(|mounted|self.city_crowd.as_ref().map_or(Ok(mounted),|crowd|crowd.primary_actor_protection(traffic.police_ids(),mounted).map_err(native_shared_bikes::Error::Graph)))
+            }else{Err(native_shared_bikes::Error::Unready)};
             let mut random=||self.random.draw();
             let mut query=||stream.navigation.traffic_edges(&stream.coverage,at,&mut self.city_nearby);
             let mut post_frame=native_traffic::Frame {game:bodies.game(),dt,clock:self.progress.clock.t,
