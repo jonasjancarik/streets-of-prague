@@ -69,6 +69,14 @@ export function deriveBrowserOrdinary(seed,vehicle){
   assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
   return deriveCarFields(seed,vehicle,name);
 }
+export const SOURCE_BUS_PAINT='#c8102e';
+export function deriveBrowserBus(seed,vehicle){
+  assert(['bus','minibus'].includes(vehicle),'actual saved Source bus class required');
+  assert.equal(seed.v,2);assert.equal(seed.area,'ujezd');assert.equal(seed.car,null);
+  assert(Number.isFinite(seed.clock)&&seed.clock>=0&&seed.clock<604800);
+  assert.equal(seed.heat,0);assert.deepEqual(seed.weather,{kind:'clear',fixed:true});
+  const result=deriveCarFields(seed,vehicle,null);result.car.paint=SOURCE_BUS_PAINT;return result;
+}
 function deriveCarFields(seed,vehicle,sourceName){
   const result={...structuredClone(seed),car:{type:vehicle,paint:vehicle==='taxi'?TAXI_PAINT:vehicle==='garbage'?'#e8701e':'#12AbEF',variant:sourceName,damage:0,broken:0,blows:[],ram:false,radio:3},heading:180};
   if(vehicle!=='sedan')delete result.car.ram;

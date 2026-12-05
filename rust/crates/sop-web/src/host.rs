@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 mod xr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Profile { Base, Source, Materials, Detailed, Rapier{materials:bool,detailed:bool}, Van, Ordinary, Formed(crate::van::Request) }
+enum Profile { Base, Source, Materials, Detailed, Rapier{materials:bool,detailed:bool}, Van, Ordinary, Formed(crate::van::Request), Bus(crate::van::Request) }
 
 fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&format!("{error:#}"))
@@ -109,6 +109,12 @@ impl WebGame {
         let request=match class.as_str(){"sedan"=>crate::van::Request::Sedan,"coupe"=>crate::van::Request::Coupe,_=>return Err(js_error("actual selected formed class required"))};
         let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
         Self::prepare(canvas,data,assets,backend,session,Profile::Formed(request)).await.map_err(js_error)
+    }
+    #[allow(clippy::too_many_arguments,reason="Explicit selected Source bus family; existing browser constructors stay compatible")]
+    pub async fn create_source_bus(canvas:web_sys::HtmlCanvasElement,data:String,assets:String,backend:String,day:i32,seconds:f64,season:f64,class:String)->Result<WebGame,JsValue>{
+        let request=match class.as_str(){"bus"=>crate::van::Request::Bus,"minibus"=>crate::van::Request::Minibus,_=>return Err(js_error("actual selected bus class required"))};
+        let session=crate::session::Session::new(day,seconds,season).map_err(js_error)?;
+        Self::prepare(canvas,data,assets,backend,session,Profile::Bus(request)).await.map_err(js_error)
     }
     pub async fn resize_materials(&mut self,width:u32,height:u32)->Result<(),JsValue>{
         let bytes=crate::gpu::BrowserGpu::target_bytes(width,height).map_err(js_error)?;
@@ -393,10 +399,12 @@ impl WebGame {
         if let Some((camera,input))=initial {
             let source=self.source.as_mut().ok_or_else(||js_error("Source material scope"))?;
             let bytes=crate::gpu::BrowserGpu::target_bytes(next.config.width,next.config.height).map_err(js_error)?;
-            let _cold=source.begin_material_gpu(bytes).map_err(js_error)?;
+            let deferred=self.van.as_ref().map(|v|v.deferred_gpu_bytes(&next.renderer)).transpose().map_err(js_error)?.unwrap_or(0);
+            let _cold=if deferred==0{source.begin_material_gpu(bytes)}else{source.begin_material_gpu_deferred(bytes,deferred)}.map_err(js_error)?;
             next.prepare_materials(source.materials().as_deref().ok_or_else(||js_error("Source material pixels"))?,&self.mvp,input,camera).await.map_err(js_error)?;
             source.material_ready(bytes);
             drop(_cold);
+            source.admit_actor_gpu().map_err(js_error)?;
             if let Some(v)=self.van.as_ref(){v.prepare_near(&mut next.renderer,&source.cache).await.map_err(js_error)?;}
         }
         if let Some(source)=self.source.as_mut(){source.restore_pages(&mut next.renderer).await.map_err(js_error)?;}
@@ -431,6 +439,9 @@ impl WebGame {
             owner.picture(assets,&game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,session.progress.clock.night()).map_err(js_error)?;
             if let Some(state)=detailed.as_mut(){state.update_with_owner(&self.mvp,&game,&ground,camera,0.,session.progress.clock.night(),Some((owner,assets))).map_err(js_error)?;}
         }
+        // All candidate checks above are complete. Reset only the actual new
+        // city namespace; failed/cancelled imports and GPU recovery retain it.
+        if let Some(gpu)=self.gpu.as_mut(){gpu.renderer.reset_city_car_scene();gpu.renderer.clear_buses();}
         self.session=session;self.game=game;self.detailed=detailed;
         if let Some(source)=self.source.as_mut(){if physics.is_some(){source.cancel();}source.physics=physics;}
         if let Some(x)=self.xr_graphics.as_mut(){
@@ -545,14 +556,14 @@ impl WebGame {
         profile:Profile,
     ) -> Result<Self> {
         let streamed=profile!=Profile::Base;
-        let materials=matches!(profile,Profile::Materials|Profile::Detailed|Profile::Rapier{materials:true,..}|Profile::Van|Profile::Ordinary|Profile::Formed(_));
-        let physics=matches!(profile,Profile::Rapier{..}|Profile::Van|Profile::Ordinary|Profile::Formed(_));
-        let foreground=if matches!(profile,Profile::Detailed|Profile::Rapier{detailed:true,..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)){sop_app::mvp::ForegroundRequest::Detailed{character:0}}else{sop_app::mvp::ForegroundRequest::PortableCanonical};
+        let materials=matches!(profile,Profile::Materials|Profile::Detailed|Profile::Rapier{materials:true,..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_));
+        let physics=matches!(profile,Profile::Rapier{..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_));
+        let foreground=if matches!(profile,Profile::Detailed|Profile::Rapier{detailed:true,..}|Profile::Van|Profile::Ordinary|Profile::Formed(_)|Profile::Bus(_)){sop_app::mvp::ForegroundRequest::Detailed{character:0}}else{sop_app::mvp::ForegroundRequest::PortableCanonical};
         let assets=FetchAssets(assets);
         let (mut source,mvp)=if streamed {
             let (s,m)=crate::source::State::load(data,&assets,materials,foreground,physics).await?;(Some(s),m)
         }else{(None,sop_app::mvp::load(&FetchAssets(data), &assets).await?)};
-        let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Formed(request)=>Some(request),_=>None};
+        let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
         let van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.actor_gpu=state.actor_gpu.checked_add(data.gpu_bytes()).context("saved road actual GPU invoice overflow")?;ensure!(state.actor_gpu*2<512*1024*1024,"saved road actor cold GPU admission");Some(data)}else{None};
         let mut game=Game::default();game.refresh_support(mvp.world.as_ref());
         ensure!(game.step_ready(mvp.world.as_ref(),1./60.),"initial browser collision support absent");
@@ -565,13 +576,15 @@ impl WebGame {
             let state=source.as_mut().context("Source material scope")?;
             state.load_materials(&assets,mvp.tunnel_finishes.as_ref().context("Source tunnel inputs")?).await?;
             let bytes=crate::gpu::BrowserGpu::target_bytes(gpu.config.width,gpu.config.height)?;
-            let _cold=state.begin_material_gpu(bytes)?;
+            let deferred=van.as_ref().map(|v|v.deferred_gpu_bytes(&gpu.renderer)).transpose()?.unwrap_or(0);
+            let _cold=if deferred==0{state.begin_material_gpu(bytes)}else{state.begin_material_gpu_deferred(bytes,deferred)}?;
             let mut query=Game::default();query.refresh_support(mvp.world.as_ref());
             let camera=query.camera(mvp.world.as_ref(),0.);
             let input=Self::source_input(&session,&query);
             gpu.prepare_materials(state.materials().as_deref().context("Source material pixels")?,&mvp,input,camera).await?;
             state.material_ready(bytes);
             drop(_cold);
+            state.admit_actor_gpu()?;
             if let Some(v)=van.as_ref(){v.prepare_near(&mut gpu.renderer,&state.cache).await?;}
         }
         // Initial page is small and uses the same bounded upload batches. Yield
@@ -792,6 +805,7 @@ impl WebGame {
             presentation_dt,
         );
         let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
+        if owner.is_none(){gpu.renderer.clear_buses();}
         if let Some(owner)=owner.as_deref_mut(){
             let assets=self.van.as_ref().context("same saved Van Source assets absent")?;
             owner.picture(assets,&self.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,self.session.progress.clock.night())?;
@@ -845,7 +859,7 @@ impl WebGame {
             &serde_json::json!({"game":self.game,"handling":"physical",
             "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
-            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status()),"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
+            "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()&&g.renderer.hatch_pose_ready()&&g.renderer.detailed_avatar_active()),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"audio":self.audio.snapshot(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status()),"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))}),
 
         )?)
     }

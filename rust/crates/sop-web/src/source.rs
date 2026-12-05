@@ -224,10 +224,17 @@ impl State {
             .context("Source detailed GPU preparation CPU credit")
     }
     pub fn begin_material_gpu(&mut self,target_bytes:usize)->Result<TemporaryCpu>{
+        self.begin_material_gpu_deferred(target_bytes,0)
+    }
+    pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize)->Result<TemporaryCpu>{
+        let current=self.actor_gpu.checked_sub(deferred).context("deferred road GPU exceeds actual actor recipe")?;
         let charge=usize::try_from(sop_render::source_material_assets::Prepared::gpu_bound()+sop_render::source_material_assets::Prepared::upload_overlap_bound())?.checked_add(target_bytes).context("Source material GPU charge overflow")?;
-        ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+charge<=GPU,"Source whole material/target GPU cold admission");
+        ensure!(self.cache.counts().gpu_bytes+current*2+charge<=GPU,"Source whole current material/target GPU cold admission");
         let permit=self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).context("Source GPU preparation CPU credit")?;
         self.material_gpu_charge=charge;Ok(permit)
+    }
+    pub fn admit_actor_gpu(&self)->Result<()>{
+        ensure!(self.cache.counts().gpu_bytes+self.actor_gpu*2+self.material_gpu_charge<=GPU,"Source complete actor/current-material/page GPU admission");Ok(())
     }
     pub fn material_ready(&mut self,target_bytes:usize){self.material_gpu_charge=sop_render::source_material_assets::Prepared::gpu_bound()as usize+target_bytes;}
     pub fn begin_target(&mut self,new_bytes:usize)->Result<usize>{
