@@ -1,4 +1,4 @@
-//! Public attribution and source destinations shared by platform hosts.
+//! Fixed public attribution, source and hosted-service destinations.
 use crate::persistence::preferences::Lang;
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -6,11 +6,13 @@ pub enum Destination {
     Credits,
     Source,
     Audio,
+    Newsletter,
 }
 impl Destination {
     pub fn url(self) -> &'static str {
         match self {
             Self::Credits => "https://github.com/jonasjancarik/streets-of-prague#credits",
+            Self::Newsletter => "https://play.streetsofprague.com/?menu",
             Self::Source => "https://github.com/jonasjancarik/streets-of-prague",
             Self::Audio => {
                 "https://github.com/jonasjancarik/streets-of-prague/blob/main/public/audio/SOURCES.md"

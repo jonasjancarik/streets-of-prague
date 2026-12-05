@@ -77,6 +77,8 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
             "R" => KeyCode::KeyR,
             "E" => KeyCode::KeyE,
             "C" => KeyCode::KeyC,
+            "W" => KeyCode::KeyW,
+            "N" => KeyCode::KeyN,
             "S" => KeyCode::KeyS,
             "A" => KeyCode::KeyA,
             "P" => KeyCode::KeyP,
